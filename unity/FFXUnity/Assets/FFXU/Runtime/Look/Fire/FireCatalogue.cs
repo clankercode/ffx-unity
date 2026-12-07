@@ -154,6 +154,28 @@ namespace FFXU.Runtime.Looks.Fire
         public int FlameQuads;
         /// <summary>Smoke quad count across all visible non-halo draws of the fire.</summary>
         public int SmokeQuads;
+
+        // Lane B136: what the fire's Classic draws put on screen (FireScreenProbe), median of the probes of a visit.
+        /// <summary>True when the fields below were measured on screen.</summary>
+        public bool HasScreen;
+        /// <summary>Mean seen light over the fire's lit pixels (0..1, as a screenshot has it).</summary>
+        public float ScreenMean;
+        /// <summary>95th percentile of that light (0..1).</summary>
+        public float ScreenPeak;
+        /// <summary>Share of the fire's projected box it lights or darkens (0..1).</summary>
+        public float ScreenCoverage;
+        /// <summary>How much of what is behind the fire it hides (0..1).</summary>
+        public float ScreenOpacity;
+        /// <summary>Share of the covered pixels the fire darkens (its dark smoke).</summary>
+        public float ScreenSmoke;
+        /// <summary>Share of the lit pixels that are dim and grey (its pale smoke).</summary>
+        public float ScreenGrey;
+        /// <summary>Mean colour of the fire's light, largest channel 1.</summary>
+        public float ScreenR, ScreenG, ScreenB;
+        /// <summary>Flicker: variation of the light summed over the fire between probes (coefficient of variation).</summary>
+        public float ScreenFlicker;
+        /// <summary>Probes the medians come from.</summary>
+        public int ScreenSamples;
     }
 
     /// <summary>Lane B122/B131: measured Remastered fire dimensions and Classic look metrics derived from Classic draws.</summary>
@@ -389,12 +411,33 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>
-        /// Lane B131: single shared strength rule across every fire in every room.
-        /// Derives intensity, opacity/alpha, core temperature, smoke share, flicker amplitude, light power,
-        /// and active ember count directly from the game's measured Classic fire (<paramref name="look"/>),
-        /// using <paramref name="style"/> for silhouette and ember style only (never hand-set strength).
+        /// Lane B136: <c>--fire-rule=b131</c> keeps B131's vertex-colour rule (with its faint-wisp smoke guess), for
+        /// the census's "before" columns. Otherwise a fire measured on screen follows <see cref="ApplyScreenRule"/>.
+        /// </summary>
+        internal static bool UseB131Rule = string.Equals(GameSettings.Arg("fire-rule"), "b131", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Lane B131/B136: single shared strength rule across every fire in every room. A fire whose Classic draws
+        /// were measured on screen (<see cref="FireLookMetrics.HasScreen"/>) follows <see cref="ApplyScreenRule"/>;
+        /// one that was not yet (or a device without read-backs) follows the vertex-colour rule. <paramref name="style"/>
+        /// gives silhouette and ember style only (never strength).
         /// </summary>
         internal static void ApplyStrengthRule(ref FireSource src, in FireLookMetrics look, in FireRecipe style)
+            => ApplyStrengthRule(ref src, in look, in style, FireLook.MeasuredHue, UseB131Rule);
+
+        internal static void ApplyStrengthRule(ref FireSource src, in FireLookMetrics look, in FireRecipe style,
+            bool measuredHue, bool b131)
+        {
+            if (look.HasScreen && !b131) ApplyScreenRule(ref src, in look, in style, measuredHue);
+            else ApplyVertexRule(ref src, in look, in style, faintWisp: b131);
+        }
+
+        /// <summary>
+        /// Lane B131's rule, from the fire's mean vertex colour (before its texture and its stacked quads). Lane B136:
+        /// the faint-wisp smoke guess (smoke for dim, thin, many-quad fires) is only kept for <c>--fire-rule=b131</c>;
+        /// it gave fires smoke the game doesn't draw (bjyt08, nagi06).
+        /// </summary>
+        internal static void ApplyVertexRule(ref FireSource src, in FireLookMetrics look, in FireRecipe style, bool faintWisp)
         {
             float meanLum = Mathf.Clamp01(look.MeanLum);
             float peakLum = Mathf.Clamp01(look.PeakLum);
@@ -405,18 +448,73 @@ namespace FFXU.Runtime.Looks.Fire
             float alpha = Mathf.Clamp(Mathf.Lerp(0.20f, 1.00f, Mathf.Clamp01(0.65f * opacity + 0.35f * peakLum)), 0.20f, 1.00f);
             float tempScale = Mathf.Clamp(Mathf.Lerp(0.44f, 0.96f, Mathf.Clamp01((peakLum - 0.18f) / 0.78f)), 0.44f, 0.96f);
 
-            // Smoke share: direct Classic smoke draws (non-additive dark/neutral or subtractive), plus diffuse faint wisps
-            // (multi-quad low-peak, low-opacity plumes that read as smoky wisps in Classic).
             float faintWispSmoke = 0f;
-            if (peakLum < 0.52f && opacity < 0.45f && look.FlameQuads >= 16)
+            if (faintWisp && peakLum < 0.52f && opacity < 0.45f && look.FlameQuads >= 16)
             {
                 float dim = Mathf.Clamp01((0.52f - peakLum) / 0.22f);
                 float thin = Mathf.Clamp01((0.45f - opacity) / 0.22f);
                 faintWispSmoke = 0.35f * dim * thin;
             }
             float smokeShare = Mathf.Clamp(Mathf.Max(look.SmokeShare, faintWispSmoke), 0f, 0.65f);
-
             float flickerAmp = Mathf.Clamp(look.Flicker * 1.6f, 0.04f, 0.28f);
+            Finish(ref src, in style, intensity, alpha, tempScale, smokeShare, flickerAmp, strength);
+            src.TintAmount = 0f;
+        }
+
+        /// <summary>
+        /// Lane B136: what the Remastered fire's flames add on screen per unit of gain (intensity × alpha), seen
+        /// luminance over their lit pixels, fitted on the screen census (FireCensusSelfTest, fire-screen.tsv):
+        /// seen = 1 - exp(-k·gain). <see cref="ApplyScreenRule"/> inverts it to give each fire the gain whose flames
+        /// show the light the game's own draws showed.
+        /// </summary>
+        internal const float ScreenGainK = 1.885f;
+        /// <summary>Lane B136: the 95th-percentile light per unit of gain, fitted the same way.</summary>
+        internal const float ScreenPeakGainK = 3.392f;
+
+        /// <summary>
+        /// Lane B136: the rule from what the game's fire shows on screen (<see cref="FireScreenProbe"/>): its light
+        /// (mean and 95th percentile over its lit pixels), how much it hides, its dark or pale smoke, its flicker and
+        /// its hue. The flame gain is the one whose Remastered light matches the game's (the inverse of the fitted
+        /// response), the core is hotter where the game's peak is brighter, smoke only where the game's fire darkens
+        /// or greys what is behind it, and the measured hue tints the flame when <paramref name="measuredHue"/> asks
+        /// for it (orange otherwise).
+        /// </summary>
+        internal static void ApplyScreenRule(ref FireSource src, in FireLookMetrics look, in FireRecipe style, bool measuredHue)
+        {
+            float mean = Mathf.Clamp(look.ScreenMean, 0f, 0.98f);
+            float peak = Mathf.Clamp(Mathf.Max(look.ScreenPeak, mean), 0f, 0.98f);
+            float opacity = Mathf.Clamp01(look.ScreenOpacity);
+
+            // the gain each statistic asks for (inverse of 1 - exp(-k·gain)); the mean and the peak have their say
+            float gainMean = -Mathf.Log(1f - mean) / ScreenGainK;
+            float gainPeak = -Mathf.Log(1f - peak) / ScreenPeakGainK;
+            float gain = Mathf.Clamp(0.5f * gainMean + 0.5f * gainPeak, 0.04f, 1.6f);
+
+            float alpha = Mathf.Clamp(Mathf.Lerp(0.45f, 1.00f, opacity), 0.45f, 1.00f);
+            float intensity = Mathf.Clamp(gain / alpha, 0.05f, 1.8f);
+            float tempScale = Mathf.Clamp(Mathf.Lerp(0.44f, 0.96f, Mathf.Clamp01((peak - 0.30f) / 0.62f)), 0.44f, 0.96f);
+
+            // smoke where the game's fire darkens (dark smoke) or lays dim grey light (pale smoke) over what is behind it
+            float smoky = Mathf.Max(look.ScreenSmoke, look.ScreenGrey);
+            float smokeShare = smoky < SmokeShareFloor ? 0f : Mathf.Clamp(smoky, 0f, 0.65f);
+            float flickerAmp = Mathf.Clamp(look.ScreenFlicker * 1.6f, 0.04f, 0.28f);
+            float strength = Mathf.Clamp(0.5f * mean + 0.5f * peak, 0.10f, 1.00f);
+            Finish(ref src, in style, intensity, alpha, tempScale, smokeShare, flickerAmp, strength);
+
+            // hue: a fire far from the flame ramp's orange (Remiem's blue-violet) tints its flames when asked to
+            src.TintR = look.ScreenR;
+            src.TintG = look.ScreenG;
+            src.TintB = look.ScreenB;
+            float warmth = FireDetector.WarmthOf(look.ScreenR, look.ScreenG, look.ScreenB);
+            src.TintAmount = measuredHue ? Mathf.Clamp01((0.60f - warmth) / 0.40f) : 0f;
+        }
+
+        /// <summary>Lane B136: less of the game's fire than this reads as smoke is no smoke (edge pixels, dim tips).</summary>
+        internal const float SmokeShareFloor = 0.12f;
+
+        private static void Finish(ref FireSource src, in FireRecipe style, float intensity, float alpha, float tempScale,
+            float smokeShare, float flickerAmp, float strength)
+        {
             float lightPower = Mathf.Clamp(Mathf.Lerp(0.14f, 0.78f, strength) * (1f - 0.45f * smokeShare), 0.08f, 0.80f);
             float emberActivity = Mathf.Clamp01(0.12f + 0.88f * strength) * (1f - 0.50f * smokeShare);
             int emberCount = style.MaxEmbers > 0

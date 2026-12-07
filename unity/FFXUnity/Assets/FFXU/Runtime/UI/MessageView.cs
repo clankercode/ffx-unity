@@ -625,8 +625,10 @@ namespace FFXU.Runtime.UI
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);
                 ApplyWidthLimit(view, maxWidth);
-                Panel.style.left = at.x;
-                Panel.style.top = at.y;
+                if (Panel.style.left.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.left.value.value - at.x) > 0.05f)
+                    Panel.style.left = at.x;
+                if (Panel.style.top.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.top.value.value - at.y) > 0.05f)
+                    Panel.style.top = at.y;
             }
         }
     }

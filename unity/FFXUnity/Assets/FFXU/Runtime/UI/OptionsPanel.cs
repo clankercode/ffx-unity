@@ -108,8 +108,7 @@ namespace FFXU.Runtime.UI
                 var scroll = new ScrollView();
                 scroll.AddToClassList("pc-settings-scroll");
                 scroll.AddToClassList("pc-page-fill");
-                scroll.focusable = false;
-                scroll.contentContainer.focusable = false;
+                FfxuKeys.DisableFocusRecursive(scroll);
                 scroll.usageHints = UsageHints.DynamicTransform;
                 _pages[i] = scroll; _rows[i] = new List<Row>();
                 _stack.Add(scroll); ShowPage(i, false);
@@ -289,9 +288,9 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Skip FMV button", () => OnOff(SkipFmvEffective()),
                 _ => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = !_prefs.SkipFmvButton; },
                 commandLine: SkipFmvOverridden);
-            // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default Off, Remastered only)
+            // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default On, Remastered only)
             bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
-            Choice(GraphicsPage, "60 fps movies (experimental)",
+            Choice(GraphicsPage, "60 fps movies",
                 () => Looks.FrameGen.MovieFrameGenRuntime.Label(_prefs, Looks.FrameGen.MovieFrameGenResources.HasComputeSupport),
                 _ =>
                 {

@@ -180,6 +180,9 @@ namespace FFXU.Runtime.DebugTools
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
+            FfxuKeys.SetInputFocusable(_searchField, true);
+            FfxuKeys.SetInputFocusable(_watchTargetField, true);
+            FfxuKeys.SetInputFocusable(_watchOffsetField, true);
             _lastPcLine = -1;
             _lastRenderedSeq = 0;
             _repeatDir = 0;
@@ -208,9 +211,9 @@ namespace FFXU.Runtime.DebugTools
                 }
             }
             ReleasePause();
-            if (_searchField != null) _searchField.Blur();
-            if (_watchTargetField != null) _watchTargetField.Blur();
-            if (_watchOffsetField != null) _watchOffsetField.Blur();
+            FfxuKeys.SetInputFocusable(_searchField, false);
+            FfxuKeys.SetInputFocusable(_watchTargetField, false);
+            FfxuKeys.SetInputFocusable(_watchOffsetField, false);
             if (_layer != null) Ui.Show(_layer, false);
             Debug.Log("ffx atel-view: closed");
         }

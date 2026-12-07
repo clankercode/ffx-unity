@@ -1983,13 +1983,7 @@ namespace FFXU.Runtime.DebugTools
             _navRoot = null;
         }
 
-        private void SetSearchFocusable(bool focusable)
-        {
-            if (_searchField == null) return;
-            _searchField.focusable = focusable;
-            if (_searchField.Q(className: TextField.inputUssClassName) is { } searchInput)
-                searchInput.focusable = focusable;
-        }
+        private void SetSearchFocusable(bool focusable) => FfxuKeys.SetInputFocusable(_searchField, focusable);
 
         internal void FocusSearch(bool fromSlash = false)
         {
