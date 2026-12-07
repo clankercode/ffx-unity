@@ -146,7 +146,7 @@ namespace FFXU.Runtime.DebugTools
     /// </summary>
     public static class RoomGraphData
     {
-        public const int SchemaVersion = 3;
+        public const int SchemaVersion = 4; // v4: B137 review: stricter exit conditions (exits.rs)
         private const int FallbackMaxInFlight = 4;
 
         /// <summary>Location of the JSON cache under the data folder.</summary>

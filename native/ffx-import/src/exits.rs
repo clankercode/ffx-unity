@@ -421,9 +421,7 @@ impl SymVal {
         match (a, b) {
             (Self::StoryPred(x), Self::StoryPred(y)) => Self::StoryPred(x.union(&y)),
             (Self::StoryPred(x) | Self::StoryOrUnknown(x), Self::StoryOrUnknown(y))
-            | (Self::StoryOrUnknown(y), Self::StoryPred(x)) => {
-                Self::StoryOrUnknown(x.union(&y))
-            }
+            | (Self::StoryOrUnknown(y), Self::StoryPred(x)) => Self::StoryOrUnknown(x.union(&y)),
             (Self::StoryPred(x) | Self::StoryOrUnknown(x), _)
             | (_, Self::StoryPred(x) | Self::StoryOrUnknown(x)) => Self::StoryOrUnknown(x),
             _ => Self::Unknown,
@@ -503,7 +501,119 @@ fn is_story_var(script: &ffx_script::Script, worker: usize, var_idx: u16) -> boo
     };
     let storage = (loc >> 25) & 7;
     let offset = loc & 0x00ff_ffff;
-    storage == 0 && offset == STORY_PROGRESS_OFFSET
+    // Only a `u16`/`i16` read of the whole value is the live story progress.
+    storage == 0 && offset == STORY_PROGRESS_OFFSET && matches!(loc >> 28, 2 | 3)
+}
+
+/// Whether variable `var_idx` of `worker` covers any byte of `story_progress` (a `u16` at storage-0
+/// offset `0x0a00`): the variable itself, or a storage-0 array or wider value that overlaps it.
+fn var_covers_story(script: &ffx_script::Script, worker: usize, var_idx: u16) -> bool {
+    let Some((loc, len)) = script.variable(worker, var_idx) else {
+        return false;
+    };
+    if (loc >> 25) & 7 != 0 {
+        return false;
+    }
+    let offset = loc & 0x00ff_ffff;
+    let size: u32 = match loc >> 28 {
+        0 | 1 => 1,
+        2 | 3 => 2,
+        _ => 4,
+    };
+    let count = if (loc >> 24) & 1 != 0 {
+        u32::from(len.max(1))
+    } else {
+        1
+    };
+    let end = offset.saturating_add(size.saturating_mul(count));
+    offset < STORY_PROGRESS_OFFSET + 2 && end > STORY_PROGRESS_OFFSET
+}
+
+/// Trigger natives (ffx-rust `docs/formats/script.md`, "Trigger entries" and the native table):
+/// `0x0035` `Native_DisableTrigger` (clears a trigger kind's bit; `0x0034` sets it again),
+/// `0x0056`/`0x005c` `Native_TriggerSetActive`/`2` (the worker's own trigger on or off) and
+/// `0x0132` `Native_0132_WorkerTriggerSetActive` (another worker's trigger: worker, on).
+const TRIGGER_DISABLE: u16 = 0x0035;
+const TRIGGER_SET_ACTIVE: [u16; 2] = [0x0056, 0x005c];
+const WORKER_TRIGGER_SET_ACTIVE: u16 = 0x0132;
+
+/// What the whole script says about each worker's soundness for story-guard analysis.
+struct ScriptFacts {
+    /// Workers whose own code (or a worker they `call`) can write `story_progress`: a later story
+    /// check in them may test a value the event itself just set, not the live one.
+    story_written: Vec<bool>,
+    /// Workers whose trigger another worker may switch on or off (`0x0132` with that worker, or
+    /// with a worker that isn't a constant).
+    trigger_switched_elsewhere: Vec<bool>,
+}
+
+fn script_facts(script: &ffx_script::Script, pushimm: usize, pushc: usize) -> ScriptFacts {
+    let n = script.workers().len();
+    let mut writes = vec![false; n];
+    let mut calls: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut switched = vec![false; n];
+    for (w, worker) in script.workers().iter().enumerate() {
+        let Ok(code) = script.decode(worker.range.clone()) else {
+            // Unreadable code: assume the worst for both facts.
+            writes[w] = true;
+            switched.fill(true);
+            continue;
+        };
+        let constant = |i: &ffx_script::Instr| -> Option<i32> {
+            let v = i.operand?;
+            match usize::from(i.opcode) {
+                o if o == pushimm => Some(i32::from(v.cast_signed())),
+                o if o == pushc => script.int_const(w, v),
+                _ => None,
+            }
+        };
+        for (k, ins) in code.iter().enumerate() {
+            let op = &OPCODES[usize::from(ins.opcode)];
+            match op.name {
+                "popv" | "popv_1" | "popva" | "popva_1" | "pushvref"
+                    if ins.operand.is_some_and(|v| var_covers_story(script, w, v)) =>
+                {
+                    writes[w] = true;
+                }
+                "call" => {
+                    if let Some(callee) = ins.operand {
+                        calls[w].push(usize::from(callee));
+                    }
+                }
+                _ => {}
+            }
+            if op.operand == Operand::Func && ins.operand == Some(WORKER_TRIGGER_SET_ACTIVE) {
+                match k.checked_sub(2).and_then(|at| constant(&code[at])) {
+                    Some(target) => {
+                        if let Some(s) = usize::try_from(target)
+                            .ok()
+                            .and_then(|t| switched.get_mut(t))
+                        {
+                            *s = true;
+                        }
+                    }
+                    None => switched.fill(true),
+                }
+            }
+        }
+    }
+    // A worker that calls a story writer writes too (calls nest up to three deep).
+    loop {
+        let mut changed = false;
+        for w in 0..n {
+            if !writes[w] && calls[w].iter().any(|&c| c >= n || writes[c]) {
+                writes[w] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    ScriptFacts {
+        story_written: writes,
+        trigger_switched_elsewhere: switched,
+    }
 }
 
 fn cmp_op_for(name: &str) -> Option<CmpOp> {
@@ -618,6 +728,7 @@ pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitConditi
         return out;
     };
     let requested_entries = collect_requested_entries(script, pushimm, pushc);
+    let facts = script_facts(script, pushimm, pushc);
 
     for (w, worker) in script.workers().iter().enumerate() {
         let Ok(code) = script.decode(worker.range.clone()) else {
@@ -652,6 +763,28 @@ pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitConditi
         if !has_map_change {
             continue;
         }
+        // A worker that writes story_progress itself may test its own write: no story checks.
+        let story_readable = !facts.story_written[w];
+        // Can this worker's trigger be off when the player reaches it? Its own code switching it
+        // (a kind's bit off, active off or not a constant 1, or its trigger-entry table rewritten
+        // by opcode 79), or another worker switching it (0x0132).
+        let trigger_switchable = facts.trigger_switched_elsewhere[w]
+            || code.iter().enumerate().any(|(k, ins)| {
+                let op = &OPCODES[usize::from(ins.opcode)];
+                if op.name == "op_79" {
+                    return true;
+                }
+                if op.operand != Operand::Func {
+                    return false;
+                }
+                match ins.operand {
+                    Some(TRIGGER_DISABLE) => true,
+                    Some(f) if TRIGGER_SET_ACTIVE.contains(&f) => {
+                        k.checked_sub(1).and_then(|at| constant(&code[at])) != Some(1)
+                    }
+                    _ => false,
+                }
+            });
 
         // Map code offset -> instruction index.
         let mut offset_to_idx: HashMap<u32, usize> = HashMap::with_capacity(code.len());
@@ -772,7 +905,9 @@ pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitConditi
                         stack.push(val);
                     }
                     "pushv" => {
-                        let val = if ins.operand.is_some_and(|v| is_story_var(script, w, v)) {
+                        let val = if story_readable
+                            && ins.operand.is_some_and(|v| is_story_var(script, w, v))
+                        {
                             SymVal::Story
                         } else {
                             SymVal::Unknown
@@ -942,9 +1077,21 @@ pub fn exit_conditions(script: &ffx_script::Script) -> BTreeMap<u16, ExitConditi
                 continue;
             };
             let eb = idx_to_block[ins_idx];
-            let seed = if entry_idx == 0 {
+            // Entries 0 (init) and 1 (main) run when the room loads. Higher entries run only
+            // when asked: a trigger (types 1-3, 5, 6) whose state this worker or another may
+            // change, or a request (`req*`, also with arguments that aren't constants), so
+            // they are open only for an always-armed trigger nobody requests.
+            let trigger_kind = matches!(worker.kind, 1 | 2 | 3 | 5 | 6);
+            // Type 0 (function workers) run only through another worker's `call`.
+            let seed = if worker.kind == 0 {
+                PathState::guarded()
+            } else if entry_idx <= 1 && !(entry_idx == 1 && init_has_branch) {
                 PathState::entry()
-            } else if init_has_branch || requested_entries.contains(&(w, entry_idx)) {
+            } else if !trigger_kind
+                || init_has_branch
+                || trigger_switchable
+                || requested_entries.contains(&(w, entry_idx))
+            {
                 PathState::guarded()
             } else {
                 PathState::entry()
@@ -1067,6 +1214,18 @@ mod tests {
         entry_indices: &[usize],
         label_indices: &[usize],
     ) -> ffx_script::Script {
+        build_worker_script(4, vars, int_consts, instrs, entry_indices, label_indices)
+    }
+
+    /// As [`build_single_worker_script`], with the worker type (`kind`) given.
+    fn build_worker_script(
+        kind: u16,
+        vars: &[(u32, u16)],
+        int_consts: &[i32],
+        instrs: &[ffx_script::Instr],
+        entry_indices: &[usize],
+        label_indices: &[usize],
+    ) -> ffx_script::Script {
         let mut code = Vec::new();
         let mut offsets = Vec::with_capacity(instrs.len());
         for ins in instrs {
@@ -1080,8 +1239,10 @@ mod tests {
         // 0x40..0x74: worker header (0x34 bytes)
         // followed by var table, int_const table, entries table, labels table, then code.
         let mut buf = vec![0u8; 0x74];
-        let write_u16 = |b: &mut [u8], at: usize, v: u16| b[at..at + 2].copy_from_slice(&v.to_le_bytes());
-        let write_u32 = |b: &mut [u8], at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        let write_u16 =
+            |b: &mut [u8], at: usize, v: u16| b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+        let write_u32 =
+            |b: &mut [u8], at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
 
         let var_off = u32::try_from(buf.len()).unwrap();
         for &(loc, arr_len) in vars {
@@ -1112,10 +1273,23 @@ mod tests {
         write_u32(&mut buf, 0x38, 0x40);
 
         let wh = 0x40;
+        write_u16(&mut buf, wh, kind);
         write_u16(&mut buf, wh + 0x02, u16::try_from(vars.len()).unwrap());
-        write_u16(&mut buf, wh + 0x04, u16::try_from(int_consts.len()).unwrap());
-        write_u16(&mut buf, wh + 0x08, u16::try_from(entry_indices.len()).unwrap());
-        write_u16(&mut buf, wh + 0x0a, u16::try_from(label_indices.len()).unwrap());
+        write_u16(
+            &mut buf,
+            wh + 0x04,
+            u16::try_from(int_consts.len()).unwrap(),
+        );
+        write_u16(
+            &mut buf,
+            wh + 0x08,
+            u16::try_from(entry_indices.len()).unwrap(),
+        );
+        write_u16(
+            &mut buf,
+            wh + 0x0a,
+            u16::try_from(label_indices.len()).unwrap(),
+        );
         write_u32(&mut buf, wh + 0x14, var_off);
         write_u32(&mut buf, wh + 0x18, int_off);
         write_u32(&mut buf, wh + 0x20, entry_off);
@@ -1123,6 +1297,9 @@ mod tests {
 
         ffx_script::Script::parse(buf).expect("valid synthetic script")
     }
+
+    /// `story_progress` as the game declares it: a `u16` (type 2) at storage 0, offset `0x0a00`.
+    const STORY_U16: u32 = (2 << 28) | STORY_PROGRESS_OFFSET;
 
     fn ins(name: &str, operand: Option<u16>) -> ffx_script::Instr {
         ffx_script::Instr {
@@ -1179,7 +1356,7 @@ mod tests {
     #[test]
     fn exit_conditions_extract_always_story_partial_and_unknown() {
         // Var 0: story_progress (storage 0, offset 0x0a00); Var 1: some other save flag (storage 0, offset 0x0200).
-        let vars = [(STORY_PROGRESS_OFFSET, 1), (0x0200, 1)];
+        let vars = [(STORY_U16, 1), (0x0200, 1)];
         let instrs = [
             // Entry 0 (idx 0): unconditional map change to 17
             ins("pushimm", Some(17)),
@@ -1222,7 +1399,8 @@ mod tests {
             ins("func", Some(0x0011)),
             ins("end", None),
         ];
-        let script = build_single_worker_script(&vars, &[], &instrs, &[0, 4, 16, 28], &[15, 27, 35]);
+        let script =
+            build_single_worker_script(&vars, &[], &instrs, &[0, 4, 16, 28], &[15, 27, 35]);
         let conds = exit_conditions(&script);
 
         assert_eq!(conds[&17].kind_name(), "always");
@@ -1243,13 +1421,15 @@ mod tests {
 
     #[test]
     fn branched_init_req_entries_and_unhandled_opcodes_never_overclaim_always() {
-        let op = |name: &str| u8::try_from(OPCODES.iter().position(|o| o.name == name).unwrap()).unwrap();
+        let op = |name: &str| {
+            u8::try_from(OPCODES.iter().position(|o| o.name == name).unwrap()).unwrap()
+        };
         let ins = |name: &str, operand: Option<u16>| ffx_script::Instr {
             offset: 0,
             opcode: op(name),
             operand,
         };
-        let vars = [(STORY_PROGRESS_OFFSET, 1), (0x0100, 1)];
+        let vars = [(STORY_U16, 1), (0x0100, 1)];
         let instrs = [
             // Entry 0 (init, idx 0): branches on other_flag (e.g. conditionally enables trigger)
             ins("pushv", Some(1)),
@@ -1288,8 +1468,7 @@ mod tests {
             ins("func", Some(0x0011)),
             ins("end", None),
         ];
-        let script =
-            build_single_worker_script(&vars, &[], &instrs, &[0, 6, 10, 18], &[5, 17, 28]);
+        let script = build_single_worker_script(&vars, &[], &instrs, &[0, 6, 10, 18], &[5, 17, 28]);
         let conds = exit_conditions(&script);
 
         assert_eq!(conds[&19].kind_name(), "unknown");
@@ -1302,5 +1481,103 @@ mod tests {
         assert_eq!(conds[&21].kind_name(), "unknown");
         assert!(conds[&21].open.is_empty());
         assert!(conds[&21].possible.is_all());
+    }
+
+    /// Review of B137: an exit is open only when nothing the scan can't see may stop it.
+    #[test]
+    fn switchable_triggers_story_writes_and_function_workers_are_never_open() {
+        // Entry 0 (init, idx 0): end. Entry 1 (main, idx 1): end.
+        // Entry 2 (touch, idx 2): story >= 100 -> map 30, else map 31.
+        let touch = |extra: &[ffx_script::Instr]| {
+            let mut v = vec![ins("end", None), ins("end", None)];
+            v.extend_from_slice(extra);
+            v.extend([
+                ins("pushv", Some(0)),
+                ins("pushimm", Some(100)),
+                ins("ge", None),
+                ins("popa_jz", Some(0)),
+                ins("pushimm", Some(30)),
+                ins("pushimm", Some(0)),
+                ins("func", Some(0x0011)),
+                ins("end", None),
+                ins("pushimm", Some(31)), // label 0
+                ins("pushimm", Some(0)),
+                ins("func", Some(0x0011)),
+                ins("end", None),
+            ]);
+            v
+        };
+        let vars = [(STORY_U16, 1)];
+
+        // A line trigger nothing switches off: the story guard decides.
+        let plain = touch(&[]);
+        let label = plain.len() - 4;
+        let c = exit_conditions(&build_worker_script(
+            2,
+            &vars,
+            &[],
+            &plain,
+            &[0, 1, 2],
+            &[label],
+        ));
+        assert_eq!(c[&30].kind_name(), "story");
+        assert_eq!(c[&30].open.intervals(), &[(100, u16::MAX)]);
+        assert_eq!(c[&31].kind_name(), "story");
+
+        // The same trigger switching itself off (0x0056 with 0): never open, story bounds kept.
+        let off = touch(&[ins("pushimm", Some(0)), ins("func", Some(0x0056))]);
+        let label = off.len() - 4;
+        let c = exit_conditions(&build_worker_script(
+            2,
+            &vars,
+            &[],
+            &off,
+            &[0, 1, 2],
+            &[label],
+        ));
+        assert_eq!(c[&30].kind_name(), "story_partial");
+        assert!(c[&30].open.is_empty());
+        assert_eq!(c[&30].possible.intervals(), &[(100, u16::MAX)]);
+
+        // A worker that writes story_progress: its own checks may test its write.
+        let mut writes = touch(&[]);
+        writes.extend([
+            ins("pushimm", Some(5)),
+            ins("popv", Some(0)),
+            ins("end", None),
+        ]);
+        let label = writes.len() - 7;
+        let c = exit_conditions(&build_worker_script(
+            2,
+            &vars,
+            &[],
+            &writes,
+            &[0, 1, 2],
+            &[label],
+        ));
+        assert_eq!(c[&30].kind_name(), "unknown");
+        assert_eq!(c[&31].kind_name(), "unknown");
+
+        // A function worker (type 0) runs only through `call`: never open.
+        let f = [
+            ins("pushimm", Some(40)),
+            ins("pushimm", Some(0)),
+            ins("func", Some(0x0011)),
+            ins("end", None),
+        ];
+        let c = exit_conditions(&build_worker_script(0, &vars, &[], &f, &[0], &[]));
+        assert_eq!(c[&40].kind_name(), "unknown");
+
+        // A logic worker's (type 4) entry 2 runs only on request: never open.
+        let l = [
+            ins("end", None),
+            ins("end", None),
+            ins("pushimm", Some(41)),
+            ins("pushimm", Some(0)),
+            ins("func", Some(0x0011)),
+            ins("end", None),
+        ];
+        let c = exit_conditions(&build_worker_script(4, &vars, &[], &l, &[0, 1, 2], &[]));
+        assert_eq!(c[&41].kind_name(), "unknown");
     }
 }
