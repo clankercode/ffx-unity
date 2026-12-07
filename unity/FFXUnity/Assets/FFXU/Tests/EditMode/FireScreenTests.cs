@@ -296,4 +296,48 @@ public sealed class FireScreenTests
             probe.Dispose(); // idempotent and safe in EditMode
         }
     }
+
+    [Test]
+    public void EmptyProbesStopRetryingAndClassicReleasesProbe()
+    {
+        // Consecutive empty read-backs exhaust the slot so invisible fires do not loop forever
+        var slot = new FireRuntime.MeasuredSlot();
+        slot.Reset();
+        for (int i = 0; i < FireRuntime.MeasuredSlot.MaxEmptyScreenProbes - 1; i++)
+        {
+            slot.AddEmptyScreen();
+            Assert.That(slot.ScreenDone, Is.False);
+        }
+        slot.AddEmptyScreen();
+        Assert.That(slot.ScreenDone, Is.True);
+        Assert.That(slot.ScreenLocked, Is.False);
+
+        // Switching to Classic releases the probe; 10 room changes keep no leaks and leave Classic clean
+        var go = new GameObject("FireScreenLifecycleTest");
+        var rt = go.AddComponent<FireRuntime>();
+        try
+        {
+            rt.InitForTest();
+            var frame = new FFXU.Runtime.Effects.EffectDrawView.Frame();
+            var emptyFp = new System.Collections.Generic.List<FpEntry>(0);
+            rt.AttachProbeForTest();
+            Assert.That(rt.HasScreenProbe, Is.True);
+
+            for (int r = 0; r < 10; r++)
+            {
+                string lvl = $"/map/test/room{r:D2}/";
+                rt.StepDetection(lvl, lvl, true, frame, _ => null, r + 1, assumeMaster: true, fpEntries: emptyFp);
+                Assert.That(rt.HasScreenProbe, Is.True, "probe is reused across rooms under Remastered");
+            }
+
+            LiveLook.ResetForTest(classic: true, pinned: false);
+            rt.StepDetection("/map/test/room09/", "/map/test/room09/", true, frame, _ => null, 11, assumeMaster: true, fpEntries: emptyFp);
+            Assert.That(rt.HasScreenProbe, Is.False, "Classic releases the probe");
+        }
+        finally
+        {
+            rt.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
 }
