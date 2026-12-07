@@ -532,7 +532,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   2. The census row for revive-targets needs `--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
   3. menu-open's 6 ms `open_warm` gate failed once on a busy x-boss (14.88 ms); release.sh's retry covers it.
   4. Any UI built off screen ahead of time with a focusable text field needs the same focus rule (B139 is asked to
-     make it a shared rule).
+     make it a shared rule). **Done by B139 `cloister-stuck`, landed b8b67674** (owner bug, owner check 131; Opus-high
+     review: land with follow-ups, 1 fix 24352c5c: `DisableFocusRecursive` kept a ListView's focus delegate off, so
+     Enter/pad South chose nothing on the save screens, and scrolled lists past 10000 px counted as off screen;
+     `.scratch/landed/cloister-stuck/REVIEW.md`). One panel-wide rule (`FfxuKeys.WatchTextFocus`, `BlurHiddenFocus`)
+     refuses focus to anything not visible on screen; `GameInput.BlockHeld` skips FFXU's own keys; bug-report bench
+     longest 23-24 → 12.2 ms. Left: (a) add `--selftest-saves --selftest-save-input` to the release checks or the
+     input lanes' set (the lane's own self-tests never opened a save screen); (b) live typing checks for name entry
+     and the enemy editor's search fields (EditMode only); (c) `DisableFocusRecursive` is broad: any composite
+     control with a focus delegate (`TextField`) needs the same care: a per-type list, or rely on the panel rule.
   8. The pack and load-hold wait before a shot applies to every `--shot` run; harmless, worth a comment.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
