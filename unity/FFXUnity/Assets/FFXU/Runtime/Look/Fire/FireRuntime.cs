@@ -650,6 +650,7 @@ namespace FFXU.Runtime.Looks.Fire
         private void TakeScreenProbes()
         {
             if (_probe == null) return;
+            _probe.Poll();
             while (_probe.TryTake(out int key, out int generation, out var sample))
             {
                 if (generation != _probeGeneration || (uint)key >= (uint)_measuredPoolUsed) continue;

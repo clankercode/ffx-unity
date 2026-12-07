@@ -7,6 +7,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using FFXU.Runtime.Effects;
 using Unity.Collections;
 using UnityEngine;
@@ -44,11 +45,14 @@ namespace FFXU.Runtime.Looks.Fire
     {
         /// <summary>Tile side in pixels; the fire's projected box is stretched over it.</summary>
         internal const int Tile = 48;
-        // one row: tiles are told apart by column only, so an API that reads rows back flipped can't swap two fires
-        private const int Cols = 8;
+        // one row: tiles are told apart by column only, so an API that reads rows back flipped can't swap two fires.
+        // 4 tiles per batch spreads draw upload, ExecuteCommandBuffer and pixel analysis so no single frame hitches.
+        private const int Cols = 4;
         private const int Rows = 1;
         /// <summary>Fires probed in one batch (one tile each, one read-back pair per batch).</summary>
         internal const int MaxTiles = Cols * Rows;
+        /// <summary>Frames to wait before abandoning an in-flight read-back that never returns.</summary>
+        internal const int ReadbackTimeoutFrames = 120;
         private const int MaxVertices = 16384;
         private const int MaxIndices = 49152;
         private const int MaxParts = 256;
@@ -97,37 +101,61 @@ namespace FFXU.Runtime.Looks.Fire
         private RenderTexture? _grey;
         private readonly CommandBuffer _cmd = new CommandBuffer { name = "FFXU fire screen probe" };
 
-        // the batch in flight: its jobs and its two read-backs
+        private enum FlightState : byte { Idle, Rendered, Reading }
+
+        // the batch in flight: rendered on one frame, read back on the next (no same-frame GPU flush), polled until done or timed out
         private readonly Job[] _flight = new Job[MaxTiles];
         private int _flightCount;
-        private bool _inFlight;
+        private FlightState _state;
+        private int _flightFrame;
         private bool _blackDone, _greyDone, _failed;
+        private AsyncGPUReadbackRequest _blackReq;
+        private AsyncGPUReadbackRequest _greyReq;
         private NativeArray<byte> _blackPixels;
         private NativeArray<byte> _greyPixels;
-        private readonly Action<AsyncGPUReadbackRequest> _onBlack;
-        private readonly Action<AsyncGPUReadbackRequest> _onGrey;
 
         private readonly List<(int Key, int Generation, FireScreenSample Sample)> _results = new(MaxTiles);
         private bool _disposed;
+
+        // per-frame main-thread work tracking (zero allocation, for the cost report)
+        private int _accumFrame = -1;
+        private double _accumMs;
+        internal double MaxFrameMs { get; private set; }
+        internal int MaxFrame { get; private set; }
+        internal double TotalMs { get; private set; }
+        internal int WorkFrames { get; private set; }
+        internal int LastActiveFrame { get; private set; } = -1;
 
         /// <summary>Probes done since start (for the checks and the cost report).</summary>
         internal int Batches { get; private set; }
         internal int Probes { get; private set; }
         internal int Failures { get; private set; }
 
-        internal FireScreenProbe()
-        {
-            _onBlack = OnBlack;
-            _onGrey = OnGrey;
-        }
+        internal FireScreenProbe() { }
 
         /// <summary>Whether this device can run the probe at all (a GPU and asynchronous read-backs).</summary>
         internal static bool Supported =>
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null && SystemInfo.supportsAsyncGPUReadback;
 
         /// <summary>A batch is drawn and its read-backs are not back yet: nothing new can be queued.</summary>
-        internal bool Busy => _inFlight;
+        internal bool Busy => _state != FlightState.Idle;
         internal int Queued => _jobCount;
+
+        private void RecordWork(long startTicks)
+        {
+            double ms = (Stopwatch.GetTimestamp() - startTicks) * (1000.0 / Stopwatch.Frequency);
+            int frame = Time.frameCount;
+            LastActiveFrame = frame;
+            TotalMs += ms;
+            if (frame != _accumFrame)
+            {
+                _accumFrame = frame;
+                _accumMs = ms;
+                WorkFrames++;
+            }
+            else _accumMs += ms;
+            if (_accumMs > MaxFrameMs) { MaxFrameMs = _accumMs; MaxFrame = frame; }
+        }
 
         /// <summary>
         /// Queues fire <paramref name="id"/> (plus <paramref name="mirroredId"/>'s draws) from <paramref name="view"/>'s
@@ -137,7 +165,18 @@ namespace FFXU.Runtime.Looks.Fire
         internal bool Queue(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId, Camera camera,
             int key, int generation)
         {
-            if (_disposed || _inFlight || _jobCount >= MaxTiles || view == null || camera == null) return false;
+            if (_disposed || _state != FlightState.Idle || _jobCount >= MaxTiles || view == null || camera == null) return false;
+            long t0 = Stopwatch.GetTimestamp();
+            try
+            {
+                return QueueInner(view, idOf, id, mirroredId, camera, key, generation);
+            }
+            finally { RecordWork(t0); }
+        }
+
+        private bool QueueInner(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId, Camera camera,
+            int key, int generation)
+        {
             var frame = view.Capture;
             int vertLimit = Math.Min(frame.VertexCount, Math.Min(frame.Positions.Length, frame.Colours.Length));
             Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
@@ -261,39 +300,97 @@ namespace FFXU.Runtime.Looks.Fire
             return true;
         }
 
-        /// <summary>Draws the queued fires (one tile each, over black and over grey) and asks for both read-backs.</summary>
+        /// <summary>Draws the queued fires (one tile each, over black and over grey); read-backs are requested on the next frame.</summary>
         internal void Flush()
         {
-            if (_disposed || _jobCount == 0 || _inFlight) return;
-            if (!EnsureResources()) { ClearQueue(); return; }
+            if (_disposed || _jobCount == 0 || _state != FlightState.Idle) return;
+            long t0 = Stopwatch.GetTimestamp();
+            try
+            {
+                if (!EnsureResources()) { ClearQueue(); return; }
 
-            _mesh!.Clear(true);
-            _mesh.SetVertices(_positions, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
-            _mesh.SetColors(_colours, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
-            _mesh.SetUVs(0, _uvs, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
-            // the blend's starts (TEXCOORD1/2) are the vertices themselves: drawn as they are whatever _ffx_fx_t is
-            _mesh.SetUVs(1, _positions, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
-            _mesh.SetUVs(2, _starts, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
-            _mesh.indexFormat = IndexFormat.UInt32;
-            _mesh.subMeshCount = _partCount;
-            _partFirst[_partCount] = _indexCount;
-            for (int p = 0; p < _partCount; p++)
-                _mesh.SetIndices(_indices, _partFirst[p], _partFirst[p + 1] - _partFirst[p], MeshTopology.Triangles, p, false);
-            _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
+                _mesh!.Clear(true);
+                _mesh.SetVertices(_positions, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
+                _mesh.SetColors(_colours, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
+                _mesh.SetUVs(0, _uvs, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
+                // the blend's starts (TEXCOORD1/2) are the vertices themselves: drawn as they are whatever _ffx_fx_t is
+                _mesh.SetUVs(1, _positions, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
+                _mesh.SetUVs(2, _starts, 0, _vertexCount, MeshUpdateFlags.DontRecalculateBounds);
+                _mesh.indexFormat = IndexFormat.UInt32;
+                _mesh.subMeshCount = _partCount;
+                _partFirst[_partCount] = _indexCount;
+                for (int p = 0; p < _partCount; p++)
+                    _mesh.SetIndices(_indices, _partFirst[p], _partFirst[p + 1] - _partFirst[p], MeshTopology.Triangles, p, false);
+                _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
 
-            _cmd.Clear();
-            Record(_black!, Color.black);
-            Record(_grey!, new Color(GreyClear, GreyClear, GreyClear, 0f));
-            Graphics.ExecuteCommandBuffer(_cmd);
+                _cmd.Clear();
+                Record(_black!, Color.black);
+                Record(_grey!, new Color(GreyClear, GreyClear, GreyClear, 0f));
+                Graphics.ExecuteCommandBuffer(_cmd);
 
-            Array.Copy(_jobs, _flight, _jobCount);
-            _flightCount = _jobCount;
-            _inFlight = true;
+                Array.Copy(_jobs, _flight, _jobCount);
+                _flightCount = _jobCount;
+                _state = FlightState.Rendered;
+                _flightFrame = Time.frameCount;
+                _blackDone = _greyDone = _failed = false;
+                Batches++;
+                ClearQueue();
+            }
+            finally { RecordWork(t0); }
+        }
+
+        /// <summary>
+        /// Advances an in-flight batch: requests the async read-backs one frame after drawing (avoiding a synchronous
+        /// GPU flush on the draw frame), polls completion without callbacks, and recovers if a read-back never returns.
+        /// Costs nothing when idle.
+        /// </summary>
+        internal void Poll() => PollAt(Time.frameCount);
+
+        internal void PollAt(int frame)
+        {
+            if (_disposed || _state == FlightState.Idle) return;
+            long t0 = Stopwatch.GetTimestamp();
+            try
+            {
+                if (_state == FlightState.Rendered)
+                {
+                    if (frame <= _flightFrame) return;
+                    if (_black == null || _grey == null)
+                    {
+                        AbandonFlight(countFailure: true);
+                        return;
+                    }
+                    _blackReq = AsyncGPUReadback.Request(_black, 0, TextureFormat.RGBA32);
+                    _greyReq = AsyncGPUReadback.Request(_grey, 0, TextureFormat.RGBA32);
+                    _blackDone = _greyDone = _failed = false;
+                    _flightFrame = frame;
+                    _state = FlightState.Reading;
+                    return;
+                }
+
+                if (!_blackDone && _blackReq.done) TakeReadback(_blackReq, ref _blackPixels, ref _blackDone);
+                if (!_greyDone && _greyReq.done) TakeReadback(_greyReq, ref _greyPixels, ref _greyDone);
+                if (_blackDone && _greyDone) Finish();
+                else if (frame - _flightFrame > ReadbackTimeoutFrames) AbandonFlight(countFailure: true);
+            }
+            finally { RecordWork(t0); }
+        }
+
+        internal void SimulateReadingForTest(int flightFrame)
+        {
+            _state = FlightState.Reading;
+            _flightFrame = flightFrame;
             _blackDone = _greyDone = _failed = false;
-            Batches++;
-            AsyncGPUReadback.Request(_black, 0, TextureFormat.RGBA32, _onBlack);
-            AsyncGPUReadback.Request(_grey, 0, TextureFormat.RGBA32, _onGrey);
-            ClearQueue();
+        }
+
+        private void AbandonFlight(bool countFailure)
+        {
+            if (countFailure) Failures++;
+            _state = FlightState.Idle;
+            _flightCount = 0;
+            _blackDone = _greyDone = _failed = false;
+            _blackReq = default;
+            _greyReq = default;
         }
 
         private void Record(RenderTexture target, Color clear)
@@ -348,30 +445,24 @@ namespace FFXU.Runtime.Looks.Fire
             return rt;
         }
 
-        private void OnBlack(AsyncGPUReadbackRequest r) => OnReadback(r, ref _blackPixels, ref _blackDone);
-        private void OnGrey(AsyncGPUReadbackRequest r) => OnReadback(r, ref _greyPixels, ref _greyDone);
-
-        private void OnReadback(AsyncGPUReadbackRequest r, ref NativeArray<byte> into, ref bool done)
+        private void TakeReadback(AsyncGPUReadbackRequest r, ref NativeArray<byte> into, ref bool done)
         {
-            if (_disposed) return;
             done = true;
-            if (r.hasError) _failed = true;
-            else
+            if (r.hasError) { _failed = true; return; }
+            var data = r.GetData<byte>();
+            if (!into.IsCreated || into.Length != data.Length)
             {
-                var data = r.GetData<byte>();
-                if (!into.IsCreated || into.Length != data.Length)
-                {
-                    if (into.IsCreated) into.Dispose();
-                    into = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
-                }
-                into.CopyFrom(data);
+                if (into.IsCreated) into.Dispose();
+                into = new NativeArray<byte>(data.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
             }
-            if (_blackDone && _greyDone) Finish();
+            into.CopyFrom(data);
         }
 
         private void Finish()
         {
-            _inFlight = false;
+            _state = FlightState.Idle;
+            _blackReq = default;
+            _greyReq = default;
             if (_failed)
             {
                 Failures++;
@@ -410,11 +501,18 @@ namespace FFXU.Runtime.Looks.Fire
             return true;
         }
 
-        /// <summary>Forgets everything queued or finished (room change); a batch in flight finishes and is dropped by generation.</summary>
+        /// <summary>Forgets everything queued, in flight or finished (room change); reuses GPU buffers without growth.</summary>
         internal void Reset()
         {
             ClearQueue();
+            AbandonFlight(countFailure: false);
             _results.Clear();
+            _accumFrame = -1;
+            _accumMs = 0;
+            MaxFrameMs = 0;
+            MaxFrame = 0;
+            TotalMs = 0;
+            WorkFrames = 0;
         }
 
         private static readonly int[] Histogram = new int[256];
@@ -511,10 +609,13 @@ namespace FFXU.Runtime.Looks.Fire
         {
             if (_disposed) return;
             _disposed = true;
+            AbandonFlight(countFailure: false);
+            ClearQueue();
+            _results.Clear();
             _cmd.Release();
-            if (_mesh != null) UnityEngine.Object.Destroy(_mesh);
-            if (_black != null) { _black.Release(); UnityEngine.Object.Destroy(_black); }
-            if (_grey != null) { _grey.Release(); UnityEngine.Object.Destroy(_grey); }
+            if (_mesh != null) CoreUtils.Destroy(_mesh);
+            if (_black != null) { _black.Release(); CoreUtils.Destroy(_black); }
+            if (_grey != null) { _grey.Release(); CoreUtils.Destroy(_grey); }
             if (_blackPixels.IsCreated) _blackPixels.Dispose();
             if (_greyPixels.IsCreated) _greyPixels.Dispose();
             _mesh = null;
