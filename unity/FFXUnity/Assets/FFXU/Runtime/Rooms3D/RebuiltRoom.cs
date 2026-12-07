@@ -118,13 +118,15 @@ namespace FFXU.Runtime.Rooms3D
         /// <summary>The floor drawn for a 2D scene (tests), or null.</summary>
         internal MeshRenderer? FloorOf(int scene) => _floors.TryGetValue(scene, out var f) ? f.Renderer : null;
 
-        /// <summary>Pre-loads the two rebuild shaders once at boot so the first painted room pays no shader-load hitch.</summary>
+        /// <summary>Pre-loads the two rebuild shaders and initializes their material property sheets once at boot so the first painted room pays no hitch.</summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void PrewarmShaders()
         {
             if (Looks.LiveLook.ClassicOnly || MapLayers.RebuildOff) return;
             _projectedShader ??= Resources.Load<Shader>("ClassicProjectedLayer");
             _floorShader ??= Resources.Load<Shader>("FfxuRoomFloor");
+            if (_projectedShader != null) Kill(new Material(_projectedShader));
+            if (_floorShader != null) Kill(new Material(_floorShader));
         }
 
         internal RebuiltRoom(string level, int map, IReadOnlyList<Source> layers, FFXU.Interop.FfxGame game)
