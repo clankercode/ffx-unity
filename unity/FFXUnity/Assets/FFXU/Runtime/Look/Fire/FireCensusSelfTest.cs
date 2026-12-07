@@ -633,6 +633,8 @@ namespace FFXU.Runtime.Looks.Fire
             // it; pixels that differ between the two move on their own and are left out)
             Color32[]? rem = null, lightOnly = null, none = null, none2 = null, cl = null;
             yield return Grab(px => rem = px);
+            // the rule's outputs as drawn in that picture (the sources are gone while Classic is shown)
+            int activeNow = fireRt.Fire != null ? fireRt.Fire.CopyActiveSources(_srcBuf) : 0;
             FireReplacement.CensusHide = FireReplacement.CensusHideMode.Flames;
             for (int i = 0; i < 3; i++) yield return null;
             yield return Grab(px => lightOnly = px);
@@ -664,7 +666,6 @@ namespace FFXU.Runtime.Looks.Fire
 
             if (rem == null || lightOnly == null || none == null || cl == null) yield break;
             var moving = FireScreenCensus.MovingPixels(none, none2);
-            int activeNow = fireRt.Fire != null ? fireRt.Fire.CopyActiveSources(_srcBuf) : 0;
             for (int i = 0; i < fpEntries.Count; i++)
             {
                 var fe = fpEntries[i];
