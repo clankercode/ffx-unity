@@ -108,7 +108,7 @@ namespace FFXU.Runtime.Looks.Fire
         private int _flightCount;
         private FlightState _state;
         private int _flightFrame;
-        private bool _blackDone, _greyDone, _failed;
+        private bool _blackDone, _greyDone, _failed, _hasRequests;
         private AsyncGPUReadbackRequest _blackReq;
         private AsyncGPUReadbackRequest _greyReq;
         private NativeArray<byte> _blackPixels;
@@ -363,13 +363,17 @@ namespace FFXU.Runtime.Looks.Fire
                     _blackReq = AsyncGPUReadback.Request(_black, 0, TextureFormat.RGBA32);
                     _greyReq = AsyncGPUReadback.Request(_grey, 0, TextureFormat.RGBA32);
                     _blackDone = _greyDone = _failed = false;
+                    _hasRequests = true;
                     _flightFrame = frame;
                     _state = FlightState.Reading;
                     return;
                 }
 
-                if (!_blackDone && _blackReq.done) TakeReadback(_blackReq, ref _blackPixels, ref _blackDone);
-                if (!_greyDone && _greyReq.done) TakeReadback(_greyReq, ref _greyPixels, ref _greyDone);
+                if (_hasRequests)
+                {
+                    if (!_blackDone && _blackReq.done) TakeReadback(_blackReq, ref _blackPixels, ref _blackDone);
+                    if (!_greyDone && _greyReq.done) TakeReadback(_greyReq, ref _greyPixels, ref _greyDone);
+                }
                 if (_blackDone && _greyDone) Finish();
                 else if (frame - _flightFrame > ReadbackTimeoutFrames) AbandonFlight(countFailure: true);
             }
@@ -380,7 +384,7 @@ namespace FFXU.Runtime.Looks.Fire
         {
             _state = FlightState.Reading;
             _flightFrame = flightFrame;
-            _blackDone = _greyDone = _failed = false;
+            _blackDone = _greyDone = _failed = _hasRequests = false;
         }
 
         private void AbandonFlight(bool countFailure)
@@ -388,7 +392,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (countFailure) Failures++;
             _state = FlightState.Idle;
             _flightCount = 0;
-            _blackDone = _greyDone = _failed = false;
+            _blackDone = _greyDone = _failed = _hasRequests = false;
             _blackReq = default;
             _greyReq = default;
         }
@@ -461,6 +465,7 @@ namespace FFXU.Runtime.Looks.Fire
         private void Finish()
         {
             _state = FlightState.Idle;
+            _hasRequests = false;
             _blackReq = default;
             _greyReq = default;
             if (_failed)
