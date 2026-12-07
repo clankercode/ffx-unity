@@ -506,6 +506,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   6. Plain `--shot` on the title gives an all-black picture (predates the lane, same in 083).
   7. `--selftest-shop=weapon --devsave=55` fails before the shop opens: O'aka's talk never starts (predates the
      lane).
+- **Self-tests that fail for the wrong reason** (lane B135 `selftest-fails`). **Landed 2f324405** (8aee6fdd; Opus-high
+  review: land with follow-ups, 3 fixes; review `.scratch/landed/selftest-fails/REVIEW.md`). Taps survive hitches
+  (`SelfTestInput`), Echuilles bench, pose/multipart fail fast only on dialogue that waits for a press (a cutscene
+  that keeps playing fails after 3600 game updates), 5 census fixes. The review found a product bug from B111: the
+  bug-report box, built off screen at boot, kept a focusable text field, so an arrow key could move focus into it and
+  every FFXU hotkey and click-to-move were refused as typing until a click (fixed 92e48b2c: focusable only while the
+  box warms up or is open; likely the owner's B139 cloister bug, handed to that lane). Left:
+  1. The tap fix is not yet the class fix: only `UiSelfTest` uses `ScanTapRetry`/`SendPointer`; NameEntrySelfTest,
+     MessageFadeTest and MenuOverTest keep their own pointer copies, and 42 self-test files call `TapUpdates` with
+     no retry.
+  2. The census row for revive-targets needs `--devsave=12 --battle=34,0,0 --party=01000405ff020306`.
+  3. menu-open's 6 ms `open_warm` gate failed once on a busy x-boss (14.88 ms); release.sh's retry covers it.
+  4. Any UI built off screen ahead of time with a focusable text field needs the same focus rule (B139 is asked to
+     make it a shared rule).
   8. The pack and load-hold wait before a shot applies to every `--shot` run; harmless, worth a comment.
 - **The new-game choices step instead of fading** (owner, 2026-12-04, build 020: "when choosing sphere grid and
   music type: it feels like it lags when fading them in and out. fps graph says smooth 60 tho"). Likely cause, not
