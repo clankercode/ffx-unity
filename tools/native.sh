@@ -62,7 +62,28 @@ case "$command" in
         git -C "$repo" rev-parse --short HEAD > "$own.rev"
         printf 'Built %s (this checkout'"'"'s copy: %s)\n' "$artifact" "$own"
         ;;
-    test) "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core ;;
+    test)
+        # Game-gated tests (the editors' round trips, the archive readers, the headless boot) run only with
+        # the game; without FFX_GAME_DIR they returned early and passed unseen in lanes and releases (B134
+        # review). Find the game when unset, and print how many skipped (test_support::skipped lists them).
+        if [[ -z "${FFX_GAME_DIR:-}" ]] && game="$("$repo/tools/find-game.sh" 2>/dev/null)"; then
+            export FFX_GAME_DIR="$game"
+        fi
+        skips="$(mktemp "${TMPDIR:-/tmp}/ffxu-native-skips.XXXXXX")"
+        export FFXU_TEST_SKIPS="$skips"
+        status=0
+        "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core || status=$?
+        skipped="$(sort -u "$skips" | grep -c . || true)"
+        if [[ "$skipped" -gt 0 ]]; then
+            printf 'native: SKIPPED %s game-gated test(s) without the game (FFX_GAME_DIR %s):\n' "$skipped" \
+                "$([[ -n "${FFX_GAME_DIR:-}" ]] && echo 'is set but holds no data/FFX_Data.vbf' || echo 'unset; tools/find-game.sh found nothing')"
+            sort -u "$skips" | sed 's/^/  /'
+        else
+            printf 'native: game-gated tests ran with the game (0 skipped)\n'
+        fi
+        rm -f -- "$skips"
+        exit "$status"
+        ;;
     clippy) "${cap[@]}" cargo clippy -j "${CARGO_BUILD_JOBS:-4}" -p ffx-unity-core --all-targets -- -D warnings ;;
     install-unity)
         if [[ ! -f "$own" ]]; then

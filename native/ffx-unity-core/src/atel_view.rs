@@ -1185,7 +1185,7 @@ mod tests {
     #[test]
     fn besaid_beach_disassembly_round_trips_byte_exact_and_annotates_natives() {
         let Some(game_dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("skipping Besaid beach script test (FFX_GAME_DIR is unset)");
+            crate::test_support::skipped("atel_view::besaid_beach_disassembly_round_trips_byte_exact_and_annotates_natives");
             return;
         };
         let game_dir = PathBuf::from(game_dir);
