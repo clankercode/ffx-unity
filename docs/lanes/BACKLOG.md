@@ -620,9 +620,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - A live touch-tap self-test; multi-finger and pad-cursor walking.
 
 - **B119 `movie-fsr3` follow-ups** (landed cc86c4de, owner check 116; review
-  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) the owner's pick in the gallery
-  `http://xsm:10435/ffxu/movie-fsr3/index.html` (live FSR 3, an offline RIFE cache, both or neither) decides whether
-  it stays experimental or becomes the default; (2) once the owner's silent AV1 movies go through the replacement
+  `.scratch/landed/movie-fsr3/REVIEW.md`): (1) **done**: the owner picked live FSR 3 for all four clips in the
+  gallery and "fsr3 should be on by default for movies (60fps + upscaling)" (2026-12-07 11:44). The lead made
+  `UserSettings.MovieFrameGen` default On, with a one-time `MovieFrameGenVersion` migration so settings saved
+  while Off was the default also get On. The row is now "60 fps movies" (Remastered only; FSR 1 already upscales
+  by default); (2) once the owner's silent AV1 movies go through the replacement
   path, try one 640×480 and one 1280×720 movie with `--movie-fg=fsr3`.
 
 - **B116 `hands-smooth` follow-ups** (landed 8796b7e1, owner check 117; review
