@@ -178,7 +178,7 @@ namespace FFXU.Runtime.RoomMap
             bool own = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
                 || GameSettings.Flag("selftest-hotkey-capture");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
-            _automated = FpsHud.IsAutomated(args) && !own && GameSettings.Arg("minimap") != "on";
+            _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
             foreach (var arg in args)
                 if (arg.StartsWith("--minimap", StringComparison.Ordinal)) { _run = UserSettings.Current.Minimap.WithOverrides(GameSettings.Arg); break; }
             _roomNumberOverride = MapSettings.ParseSwitch(GameSettings.Arg("minimap-room-number"));

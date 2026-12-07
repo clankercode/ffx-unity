@@ -312,6 +312,104 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void HiddenOrOffScreenTextInputsNeverCountAsVisibleTextInput()
+        {
+            var root = new VisualElement();
+            var container = new VisualElement();
+            var tf = new TextField();
+            container.Add(tf);
+            root.Add(container);
+
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.True, "visible text field counts");
+            var inner = tf.Q(className: TextField.inputUssClassName);
+            Assert.That(FfxuKeys.IsVisibleTextInput(inner), Is.True, "visible inner text input counts");
+
+            // display: none on ancestor
+            container.style.display = DisplayStyle.None;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "display:none ancestor hides text field");
+            Assert.That(FfxuKeys.IsVisibleTextInput(inner), Is.False, "display:none ancestor hides inner input");
+            container.style.display = DisplayStyle.Flex;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.True, "restored display:flex counts again");
+
+            // visibility: hidden on ancestor
+            container.style.visibility = Visibility.Hidden;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "visibility:hidden ancestor hides text field");
+            container.style.visibility = Visibility.Visible;
+
+            // opacity: 0 on ancestor
+            container.style.opacity = 0f;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "zero-opacity ancestor hides text field");
+            container.style.opacity = 1f;
+
+            // off-screen translate (OptionsPanel.Move / BugReports / PauseView)
+            OptionsPanel.Move(container, false);
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "off-screen translated ancestor hides text field");
+            Assert.That(FfxuKeys.IsVisibleTextInput(inner), Is.False, "off-screen translated ancestor hides inner input");
+            Assert.That(FfxuKeys.ShouldRejectFocus(tf, warming: false), Is.True, "FocusIn guard rejects off-screen field when not warming");
+            Assert.That(FfxuKeys.ShouldRejectFocus(tf, warming: true), Is.False, "FocusIn guard allows off-screen field during boot warm-up");
+            OptionsPanel.Move(container, true);
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.True, "moved back on screen counts again");
+            Assert.That(FfxuKeys.ShouldRejectFocus(tf, warming: false), Is.False, "FocusIn guard allows visible on-screen field");
+
+            // read-only field still rejected even when visible
+            tf.isReadOnly = true;
+            Assert.That(FfxuKeys.IsVisibleTextInput(tf), Is.False, "read-only field never counts");
+        }
+
+        [Test]
+        public void SetInputFocusableAndDisableFocusRecursiveClearNestedFocusables()
+        {
+            var tf = new TextField();
+            var inner = tf.Q(className: TextField.inputUssClassName);
+            var textEl = inner?.Q<TextElement>();
+
+            FfxuKeys.SetInputFocusable(tf, false);
+            Assert.That(tf.focusable, Is.False);
+            if (inner != null) Assert.That(inner.focusable, Is.False);
+            if (textEl != null) Assert.That(textEl.focusable, Is.False);
+
+            FfxuKeys.SetInputFocusable(tf, true);
+            Assert.That(tf.focusable, Is.True);
+            if (inner != null) Assert.That(inner.focusable, Is.True);
+            if (textEl != null) Assert.That(textEl.focusable, Is.True);
+
+            var scroll = new ScrollView();
+            FfxuKeys.DisableFocusRecursive(scroll);
+            Assert.That(scroll.focusable, Is.False);
+            Assert.That(scroll.verticalScroller.slider.focusable, Is.False);
+            Assert.That(scroll.horizontalScroller.slider.focusable, Is.False);
+        }
+
+        [Test]
+        public void DisableFocusRecursiveKeepsAListViewsFocusDelegate()
+        {
+            // A ListView's Focus() goes to its scroll view's content (delegatesFocus): turning that off left the save
+            // screens' list without focus, so Enter and the pad's South chose nothing (review of B139).
+            var list = new ListView();
+            var scroll = list.Q<ScrollView>();
+            FfxuKeys.DisableFocusRecursive(list);
+            Assert.That(list.focusable, Is.False, "the list itself is off until its owner turns it on");
+            Assert.That(scroll.contentContainer.focusable, Is.True, "the list's focus delegate stays focusable");
+            Assert.That(scroll.verticalScroller.slider.focusable, Is.False, "its scroll bars take no focus");
+            Assert.That(scroll.horizontalScroller.slider.focusable, Is.False);
+        }
+
+        [Test]
+        public void AScrolledFarDownListIsStillOnScreen()
+        {
+            // ScrollView scrolls by translating its content; a long list scrolled past 10000 px is not hidden.
+            var root = new VisualElement();
+            var scroll = new ScrollView();
+            var row = new Button();
+            scroll.Add(row);
+            root.Add(scroll);
+            scroll.contentContainer.style.translate = new Translate(0, -16000);
+            Assert.That(FfxuKeys.IsElementVisibleOnScreen(row), Is.True, "scrolled content counts as on screen");
+            OptionsPanel.Move(scroll, false);
+            Assert.That(FfxuKeys.IsElementVisibleOnScreen(row), Is.False, "a moved-away scroll view is still hidden");
+        }
+
+        [Test]
         public void HeldKeysAndPadButtonsAtCaptureReleaseStayBlockedUntilReleased()
         {
             try
