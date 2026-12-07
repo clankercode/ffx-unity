@@ -52,6 +52,8 @@ namespace FFXU.Runtime
         /// The box is open, or was closed this frame: it owns the keys (Esc cancels it), so no other FFXU view acts on them.
         /// </summary>
         internal static bool Active => Instance != null && (Instance._state == State.Open || Time.frameCount <= Instance._shieldUntil);
+        /// <summary>True during the two-frame boot warm-up that briefly focuses the off-screen text field.</summary>
+        internal static bool Warming => Instance != null && Instance._warmUntil >= 0;
 
         internal bool Open => _state == State.Open;
         internal string TypedText => _input?.text ?? "";
@@ -401,9 +403,8 @@ namespace FFXU.Runtime
             }
             _warmed = true;
             _warmFocus = _input!.panel.focusController.focusedElement;
-            SetInputFocusable(true);
+            _warmUntil = frame + 2; // set before Focus() so FfxuKeys' hidden-focus guard lets boot warm-up finish
             _input.Focus();
-            _warmUntil = frame + 2;
         }
 
         private void EndWarm()
@@ -413,21 +414,7 @@ namespace FFXU.Runtime
             var had = _warmFocus;
             _warmFocus = null;
             _input!.Blur();
-            SetInputFocusable(false);
             if (had is VisualElement { panel: not null }) had.Focus(); // still in its panel: it gets the focus back
-        }
-
-        /// <summary>
-        /// The box stays built off screen between reports (moved by translate, so still laid out and focusable). Its
-        /// field takes focus only while the box warms up or is open: otherwise an arrow key's navigation moved the focus
-        /// into the hidden field, where it stayed, and every FFXU hotkey and click-to-move's hover and click were refused
-        /// as typing (<see cref="FfxuKeys.TextFieldFocused"/>) until a click blurred it.
-        /// </summary>
-        private void SetInputFocusable(bool focusable)
-        {
-            if (_input == null) return;
-            _input.focusable = focusable;
-            if (_input.Q(className: TextField.inputUssClassName) is { } inner) inner.focusable = focusable;
         }
 
         /// <summary>Everything but the text, the snapshot (dumped across frames while paused) and the saves.</summary>
@@ -720,7 +707,6 @@ namespace FFXU.Runtime
             OptionsPanel.Move(_layer!, true);
             _layer!.pickingMode = PickingMode.Position;
             _input!.SetValueWithoutNotify("");
-            SetInputFocusable(true);
             _input.Focus();
             _boxMs = Ms(Stopwatch.GetTimestamp() - t0);
         }
@@ -746,7 +732,6 @@ namespace FFXU.Runtime
             _input.style.height = 116;
             _input.RegisterCallback<KeyDownEvent>(BoxKeys, TrickleDown.TrickleDown);
             _box.Add(_input);
-            SetInputFocusable(false);
             Ui.Label(_box, "pc-report-help", "[Ctrl+Enter] Save report      [Esc] Cancel");
             OptionsPanel.Move(_layer, false);
             return true;
@@ -811,7 +796,6 @@ namespace FFXU.Runtime
                 _layer.pickingMode = PickingMode.Ignore;
             }
             _input?.Blur();
-            SetInputFocusable(false);
             if (GameHost.Instance is { } host)
             {
                 if (_held) host.HoldPause(PauseOwner, false);
@@ -988,7 +972,12 @@ namespace FFXU.Runtime
                 work = Math.Max(0, work);
                 _work.Add(work);
                 if (work > _longestMs) { _longestMs = work; _longestAt = Time.frameCount - 1 - _keyFrame; }
-                if (work > HeavyMs) _heavy.Add("+" + (Time.frameCount - 1 - _keyFrame) + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
+                if (work > HeavyMs)
+                {
+                    int rel = Time.frameCount - 1 - _keyFrame;
+                    _heavy.Add("+" + rel + ": " + work.ToString("F0", CultureInfo.InvariantCulture));
+                    if (_trace) Trace("heavy +" + rel);
+                }
                 if (_keyFrameMs < 0) _keyFrameMs = work;
             }
             if (_render.Valid && _render.LastValue > 0) _renderTimes.Add(_render.LastValue * 1e-6);

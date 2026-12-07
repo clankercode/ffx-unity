@@ -123,6 +123,8 @@ namespace FFXU.Runtime.DebugTools
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!);
             Ui.Show(_layer, true);
+            FfxuKeys.SetInputFocusable(_monsterSearchField, true);
+            FfxuKeys.SetInputFocusable(_fieldSearchField, true);
             _preview ??= new EnemyModelPreview();
 
             ReloadMonsters(selectId: _state.CurrentMonster?.Id);
@@ -138,6 +140,12 @@ namespace FFXU.Runtime.DebugTools
             _preview?.Dispose();
             _preview = null;
             if (_previewImage != null) _previewImage.image = null;
+            if (_layer?.panel?.focusController?.focusedElement is VisualElement focused && (focused == _layer || _layer.Contains(focused)))
+                focused.Blur();
+            FfxuKeys.SetInputFocusable(_monsterSearchField, false);
+            FfxuKeys.SetInputFocusable(_fieldSearchField, false);
+            FfxuKeys.DisableFocusRecursive(_monsterDetailHost);
+            FfxuKeys.DisableFocusRecursive(_fieldsDetailHost);
             if (_layer != null) Ui.Show(_layer, false);
             Debug.Log("ffx enemy-editor: closed");
         }

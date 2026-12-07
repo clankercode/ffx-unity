@@ -152,6 +152,8 @@ namespace FFXU.Runtime
             host.Capture(this, full);
             if (_layer == null && (compact || full)) CreatePanel();
             if (_layer == null) return;
+            if (!compact && !full && _layer.GetComponent<UIDocument>()?.rootVisualElement?.panel?.focusController?.focusedElement is VisualElement focused)
+                focused.Blur();
             _layer.SetActive(compact || full);
             if (compact || full) CreateContent(_layer.GetComponent<UIDocument>().rootVisualElement);
             _next = 0;
