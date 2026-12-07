@@ -1,0 +1,266 @@
+// FFXU (lane B136, fire-screen): EditMode tests for the fire screen probe's analysis, its tile framing, the screen
+// strength rule, the measured-hue tint and the census's box comparison.
+using System;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.Fire;
+using NUnit.Framework;
+using UnityEngine;
+
+public sealed class FireScreenTests
+{
+    [SetUp]
+    public void SetUp() => LiveLook.ResetForTest(classic: false, pinned: false);
+
+    [TearDown]
+    public void TearDown() => LiveLook.ForgetForTest();
+
+    private const int W = 16, H = 16, Stride = W * 4;
+
+    private static byte Enc(float linear)
+    {
+        linear = Mathf.Clamp01(linear);
+        float s = linear <= 0.0031308f ? linear * 12.92f : 1.055f * Mathf.Pow(linear, 1f / 2.4f) - 0.055f;
+        return (byte)Mathf.RoundToInt(s * 255f);
+    }
+
+    /// <summary>Two RGBA8 sRGB tiles: over black and over the grey background, with <paramref name="paint"/> per pixel.</summary>
+    private static (byte[] Black, byte[] Grey) Tiles(Func<int, int, (Color Add, float Cover)> paint, float bg = FireScreenProbe.GreyClear)
+    {
+        var black = new byte[Stride * H];
+        var grey = new byte[Stride * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                var (add, cover) = paint(x, y);
+                int o = y * Stride + x * 4;
+                // over black: what the fire adds; over grey: the grey it lets through plus what it adds
+                black[o] = Enc(add.r); black[o + 1] = Enc(add.g); black[o + 2] = Enc(add.b); black[o + 3] = 255;
+                float g = bg * (1f - cover);
+                grey[o] = Enc(g + add.r); grey[o + 1] = Enc(g + add.g); grey[o + 2] = Enc(g + add.b); grey[o + 3] = 255;
+            }
+        return (black, grey);
+    }
+
+    [Test]
+    public void ProbeAnalysisMeasuresLightCoverageOpacityHueAndSmoke()
+    {
+        // half the tile lit by an additive orange flame (opacity 0), nothing elsewhere
+        var (black, grey) = Tiles((x, y) => x < W / 2 ? (new Color(0.6f, 0.25f, 0.03f), 0f) : (Color.black, 0f));
+        var s = FireScreenProbe.Analyse(black, grey, Stride, 0, 0, W, H);
+        Assert.That(s.LitPixels, Is.EqualTo(W * H / 2));
+        Assert.That(s.Coverage, Is.EqualTo(0.5f).Within(0.01f));
+        Assert.That(s.Opacity, Is.LessThan(0.05f), "an additive flame hides nothing behind it");
+        Assert.That(s.SmokeShare, Is.EqualTo(0f));
+        Assert.That(s.R, Is.EqualTo(1f).Within(0.001f));
+        Assert.That(s.G, Is.InRange(0.45f, 0.75f), "orange: green about half of red, as seen");
+        float seen = FireDetector.Luminance(Enc(0.6f) / 255f, Enc(0.25f) / 255f, Enc(0.03f) / 255f);
+        Assert.That(s.MeanLum, Is.EqualTo(seen).Within(0.01f));
+        Assert.That(s.PeakLum, Is.EqualTo(seen).Within(0.01f));
+
+        // a dark smoke card over a quarter: it hides most of what is behind and adds no light
+        var (b2, g2) = Tiles((x, y) => y < H / 4 ? (Color.black, 0.8f) : (Color.black, 0f));
+        var smoke = FireScreenProbe.Analyse(b2, g2, Stride, 0, 0, W, H);
+        Assert.That(smoke.LitPixels, Is.EqualTo(0));
+        Assert.That(smoke.Coverage, Is.EqualTo(0.25f).Within(0.01f));
+        Assert.That(smoke.SmokeShare, Is.EqualTo(1f).Within(0.01f));
+        Assert.That(smoke.Opacity, Is.EqualTo(0.8f).Within(0.06f));
+
+        // a dim grey light is pale smoke, a bright orange one isn't
+        var (b3, g3) = Tiles((x, y) => (new Color(0.06f, 0.06f, 0.06f), 0f));
+        Assert.That(FireScreenProbe.Analyse(b3, g3, Stride, 0, 0, W, H).GreyShare, Is.EqualTo(1f));
+        Assert.That(s.GreyShare, Is.EqualTo(0f));
+    }
+
+    [Test]
+    public void ProbeAnalysisReadsItsOwnTileOnly()
+    {
+        // two tiles side by side in one row: a bright one and an empty one
+        const int stride = 2 * W * 4;
+        var black = new byte[stride * H];
+        var grey = new byte[stride * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < 2 * W; x++)
+            {
+                int o = y * stride + x * 4;
+                byte v = x < W ? Enc(0.5f) : (byte)0;
+                black[o] = black[o + 1] = black[o + 2] = v;
+                grey[o] = grey[o + 1] = grey[o + 2] = x < W ? Enc(0.7f) : Enc(FireScreenProbe.GreyClear);
+            }
+        Assert.That(FireScreenProbe.Analyse(black, grey, stride, 0, 0, W, H).LitPixels, Is.EqualTo(W * H));
+        Assert.That(FireScreenProbe.Analyse(black, grey, stride, W, 0, W, H).LitPixels, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void TileCropFramesTheFireBoxOverTheWholeTile()
+    {
+        // the camera 20 units back on -z, looking along +z (Unity's view space looks down -z)
+        var view = Matrix4x4.Translate(new Vector3(0f, 0f, -20f));
+        var proj = Matrix4x4.Perspective(60f, 16f / 9f, 0.3f, 1000f);
+        var vp = proj * view;
+        var min = new Vector3(-1f, 0f, -1f);
+        var max = new Vector3(1f, 4f, 1f);
+        Assert.That(FireScreenProbe.TileCrop(vp, min, max, out var crop, out var ndc), Is.True);
+        Assert.That(ndc.width, Is.GreaterThan(0f).And.LessThan(2f));
+        // every corner of the box lands inside the tile's clip square, and the box fills most of it
+        float lo = 1f, hi = -1f;
+        for (int c = 0; c < 8; c++)
+        {
+            var p = new Vector4((c & 1) == 0 ? min.x : max.x, (c & 2) == 0 ? min.y : max.y, (c & 4) == 0 ? min.z : max.z, 1f);
+            var q = crop * (vp * p);
+            float x = q.x / q.w, y = q.y / q.w;
+            Assert.That(Mathf.Abs(x), Is.LessThanOrEqualTo(1.001f));
+            Assert.That(Mathf.Abs(y), Is.LessThanOrEqualTo(1.001f));
+            lo = Mathf.Min(lo, y); hi = Mathf.Max(hi, y);
+        }
+        Assert.That(hi - lo, Is.GreaterThan(1.8f), "the box is stretched over the tile (4 % margin)");
+
+        // a box behind the camera can't be framed
+        Assert.That(FireScreenProbe.TileCrop(vp, new Vector3(-1f, 0f, 30f), new Vector3(1f, 1f, 31f), out _, out _), Is.False);
+    }
+
+    private static FireLookMetrics Screen(float mean, float peak, float op = 0.1f, float smoke = 0f, float grey = 0f,
+        float r = 1f, float g = 0.55f, float b = 0.12f) => new FireLookMetrics
+    {
+        HasScreen = true, ScreenMean = mean, ScreenPeak = peak, ScreenCoverage = 0.4f, ScreenOpacity = op,
+        ScreenSmoke = smoke, ScreenGrey = grey, ScreenR = r, ScreenG = g, ScreenB = b, ScreenFlicker = 0.05f,
+        ScreenSamples = FireRuntime.ScreenProbes,
+        // the vertex fields say "faint" for every fire: the screen rule must not follow them
+        MeanLum = 0.15f, PeakLum = 0.30f, Opacity = 0.2f, FlameQuads = 40,
+    };
+
+    [Test]
+    public void ScreenRuleFollowsWhatTheGameShowsNotTheVertexColour()
+    {
+        var style = FireCatalogue.RecipeOf(FireType.TempleBrazier);
+        var faint = new FireSource();
+        var bright = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref faint, Screen(0.20f, 0.40f), style, measuredHue: false, b131: false);
+        FireCatalogue.ApplyStrengthRule(ref bright, Screen(0.60f, 0.92f), style, measuredHue: false, b131: false);
+        Assert.That(bright.Intensity * bright.Alpha, Is.GreaterThan(faint.Intensity * faint.Alpha * 2f),
+            "same vertex colours, brighter on screen: a stronger flame");
+        Assert.That(bright.TempScale, Is.GreaterThan(faint.TempScale));
+        Assert.That(bright.LightPower, Is.GreaterThan(faint.LightPower));
+
+        // monotone: more light on screen never gives a weaker flame
+        float last = 0f;
+        for (float m = 0.05f; m < 0.9f; m += 0.05f)
+        {
+            var s = new FireSource();
+            FireCatalogue.ApplyStrengthRule(ref s, Screen(m, Mathf.Min(0.95f, m * 1.5f)), style, false, false);
+            float gain = s.Intensity * s.Alpha;
+            Assert.That(gain, Is.GreaterThanOrEqualTo(last - 1e-4f));
+            last = gain;
+        }
+
+        // the same measured fire is as strong whatever its type (type gives style only)
+        var candle = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref candle, Screen(0.60f, 0.92f), FireCatalogue.RecipeOf(FireType.Candle), false, false);
+        Assert.That(candle.Intensity, Is.EqualTo(bright.Intensity).Within(1e-4f));
+        Assert.That(candle.EmberCount, Is.EqualTo(0));
+
+        // B131's rule is kept for the census's before columns
+        var b131 = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref b131, Screen(0.60f, 0.92f), style, false, b131: true);
+        Assert.That(b131.Intensity, Is.Not.EqualTo(bright.Intensity).Within(1e-3f));
+    }
+
+    [Test]
+    public void ScreenRuleAddsSmokeOnlyWhereTheGameFireIsSmoky()
+    {
+        var style = FireCatalogue.RecipeOf(FireType.TempleBrazier);
+        var clean = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref clean, Screen(0.15f, 0.30f), style, false, false);
+        Assert.That(clean.SmokeShare, Is.EqualTo(0f), "a faint fire with no dark or grey pixels has no smoke (bjyt08, nagi06)");
+
+        var speck = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref speck, Screen(0.3f, 0.6f, smoke: 0.05f), style, false, false);
+        Assert.That(speck.SmokeShare, Is.EqualTo(0f), "a few dark edge pixels are not smoke");
+
+        var dark = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref dark, Screen(0.3f, 0.6f, op: 0.6f, smoke: 0.4f), style, false, false);
+        Assert.That(dark.SmokeShare, Is.EqualTo(0.4f).Within(1e-4f));
+        var pale = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref pale, Screen(0.2f, 0.3f, grey: 0.5f), style, false, false);
+        Assert.That(pale.SmokeShare, Is.EqualTo(0.5f).Within(1e-4f));
+        Assert.That(dark.LightPower, Is.LessThan(clean.LightPower + 0.5f));
+    }
+
+    [Test]
+    public void MeasuredHueTintsOnlyWhenAskedAndOnlyFiresFarFromOrange()
+    {
+        var style = FireCatalogue.RecipeOf(FireType.TempleBrazier);
+        var violet = Screen(0.4f, 0.8f, r: 0.55f, g: 0.45f, b: 1f);
+        var orange = Screen(0.4f, 0.8f);
+
+        var byDefault = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref byDefault, violet, style, measuredHue: false, b131: false);
+        Assert.That(byDefault.TintAmount, Is.EqualTo(0f), "orange is the default (OWNER-CHECKS 127)");
+
+        var asked = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref asked, violet, style, measuredHue: true, b131: false);
+        Assert.That(asked.TintAmount, Is.GreaterThan(0.9f), "Remiem's blue-violet brazier takes its hue when asked");
+        Assert.That(asked.TintB, Is.EqualTo(1f));
+
+        var warm = new FireSource();
+        FireCatalogue.ApplyStrengthRule(ref warm, orange, style, measuredHue: true, b131: false);
+        Assert.That(warm.TintAmount, Is.EqualTo(0f), "an orange fire stays on the ramp");
+
+        Assert.That(FireLook.ParseHue("game"), Is.True);
+        Assert.That(FireLook.ParseHue("orange"), Is.False);
+        Assert.That(FireLook.ParseHue(null), Is.False);
+    }
+
+    [Test]
+    public void MeasuredSlotTakesTheMedianOfItsScreenProbesAndLocks()
+    {
+        var slot = new FireRuntime.MeasuredSlot();
+        slot.Reset();
+        var scratch = new float[FireRuntime.MeasuredSettleSamples];
+        float[] means = { 0.30f, 0.90f, 0.32f, 0.31f, 0.29f, 0.33f, 0.80f };
+        foreach (float m in means)
+            slot.AddScreen(new FireScreenSample { MeanLum = m, PeakLum = m + 0.1f, Coverage = 0.5f, R = 1f, G = 0.5f, B = 0.1f, Total = m * 100f }, scratch);
+        Assert.That(slot.ScreenCount, Is.EqualTo(FireRuntime.ScreenProbes), "locked after its probes");
+        Assert.That(slot.ScreenLocked, Is.True);
+        Assert.That(slot.Current.HasLook, Is.True);
+        Assert.That(slot.Current.Look.HasScreen, Is.True);
+        Assert.That(slot.Current.Look.ScreenMean, Is.InRange(0.30f, 0.33f), "the median ignores the odd bright probe");
+        Assert.That(slot.Current.Look.ScreenFlicker, Is.GreaterThan(0f));
+
+        // a later draw sample keeps the screen look
+        slot.Add(new FireMeasuredSize { Radius = 2f, Height = 6f, HasLook = true, Look = new FireLookMetrics { MeanLum = 0.1f } }, scratch);
+        Assert.That(slot.Current.Look.HasScreen, Is.True);
+        Assert.That(slot.Current.Look.ScreenMean, Is.InRange(0.30f, 0.33f));
+    }
+
+    [Test]
+    public void CensusBoxStatsCompareEachLookWithTheNoFirePicture()
+    {
+        const int w = 20, h = 10;
+        var none = new Color32[w * h];
+        var look = new Color32[w * h];
+        var none2 = new Color32[w * h];
+        for (int i = 0; i < none.Length; i++)
+        {
+            none[i] = new Color32(40, 40, 40, 255);
+            none2[i] = none[i];
+            look[i] = none[i];
+        }
+        // the fire lights the left half orange
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w / 2; x++)
+                look[y * w + x] = new Color32(230, 140, 60, 255);
+        // a pixel that moves on its own (water) is left out
+        none2[5 * w + 15] = new Color32(90, 90, 90, 255);
+        var st = FireScreenCensus.Measure(look, none, FireScreenCensus.MovingPixels(none, none2), w, new RectInt(0, 0, w, h));
+        Assert.That(st.Pixels, Is.EqualTo(w * h - 1));
+        Assert.That(st.Lit, Is.EqualTo(w * h / 2));
+        Assert.That(st.Coverage, Is.EqualTo(0.5f).Within(0.01f));
+        Assert.That(st.Hue, Is.InRange(15f, 45f), "orange");
+        Assert.That(st.Mean, Is.GreaterThan(0.3f));
+        Assert.That(st.BoxMean, Is.GreaterThan(0.2f));
+
+        FireScreenCensus.HueOf(0.5f, 0.4f, 1f, out float violetHue, out float sat);
+        Assert.That(violetHue, Is.InRange(230f, 270f));
+        Assert.That(sat, Is.EqualTo(0.6f).Within(0.01f));
+    }
+}
