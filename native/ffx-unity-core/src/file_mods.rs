@@ -18,8 +18,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use ffx_bridge::Mem as _;
 use ffx_host::exec::{Exec, Next};
@@ -95,6 +96,20 @@ static BOOT_EDITOR_FILES: LazyLock<RwLock<HashSet<String>>> =
     LazyLock::new(|| RwLock::new(HashSet::new()));
 static LIVE_OVERRIDES: LazyLock<RwLock<HashMap<String, LiveSlot>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Lane B138 (the B134 size/open race): the bytes a size call answered for, per archive path.
+/// The game sizes a PS2 file (`CDfileSize_PC`) and opens it later; an editor save or a Lua
+/// override landing in between used to give it the new file with the old size. A size call now
+/// reads the override once and pins those bytes; the open that follows serves exactly them.
+struct Pin {
+    bytes: Arc<Vec<u8>>,
+    at: Instant,
+}
+
+static PINS: LazyLock<Mutex<HashMap<String, Pin>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PIN_FILES: AtomicU64 = AtomicU64::new(0);
+/// A pin the game never opened is dropped after this long.
+const PIN_TTL: Duration = Duration::from_secs(30);
 
 /// Configures boot-time file mods (called from Unity before `ffxu_start`).
 pub fn configure(roots: Vec<PathBuf>, enabled_ids: Vec<String>, allow_live_overlay: bool) {
@@ -193,6 +208,7 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
         boot_ed.clear();
     }
     HAS_LIVE_ENTRIES.store(false, Ordering::Release);
+    PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
 
     let cfg = BOOT_CONFIG
         .lock()
@@ -212,14 +228,14 @@ pub fn setup_at_boot(table: &mut Table) -> BootSummary {
             .filter_map(|id| found.iter().find(|m| &m.id == id).cloned())
             .collect();
         let combined = FileIndex::build(&selected_mods);
-        if let Some(ed_mod) = selected_mods.iter().find(|m| m.id == crate::enemy_editor::EDITOR_MOD_ID) {
+        if let Some(ed_mod) = selected_mods.iter().find(|m| m.id == crate::editor_mod::EDITOR_MOD_ID) {
             let ed_index = FileIndex::build(std::slice::from_ref(ed_mod));
             if let Ok(mut boot_ed) = BOOT_EDITOR_FILES.write() {
                 for key in walk_mod_keys(ed_mod) {
                     if ed_index.get(&key).is_some()
                         && combined
                             .get(&key)
-                            .is_some_and(|mf| mf.owner == crate::enemy_editor::EDITOR_MOD_ID)
+                            .is_some_and(|mf| mf.owner == crate::editor_mod::EDITOR_MOD_ID)
                     {
                         boot_ed.insert(key);
                     }
@@ -458,6 +474,59 @@ fn c_string(e: &Exec, at: u32) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// The live override's size for archive path `key` (`None` when it has none), and the bytes it
+/// was read from pinned for the open that follows (see [`Pin`]). A reverted boot-mod file answers
+/// the archive's size.
+fn live_size(key: &str) -> Option<u64> {
+    let (active, reverted) = {
+        let map = LIVE_OVERRIDES.read().ok()?;
+        let slot = map.get(key)?;
+        (slot.active_file().map(|(_, p)| p.to_path_buf()), slot.reverted_size)
+    };
+    let Some(path) = active else {
+        return reverted;
+    };
+    // one read: an atomic save (rename) gives either the whole old file or the whole new one
+    let bytes = std::fs::read(&path).ok()?;
+    let len = bytes.len() as u64;
+    let mut pins = PINS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pins.retain(|_, p| p.at.elapsed() < PIN_TTL);
+    pins.insert(
+        key.to_owned(),
+        Pin {
+            bytes: Arc::new(bytes),
+            at: Instant::now(),
+        },
+    );
+    Some(len)
+}
+
+/// What an open of archive path `key` should read: the owner, the host file, and whether that
+/// file is a one-use copy of pinned bytes the caller deletes once it has a handle (the open after
+/// a size call serves the bytes the size came from, whatever was saved since).
+fn live_open(key: &str) -> Option<(String, PathBuf, bool)> {
+    let owner = {
+        let map = LIVE_OVERRIDES.read().ok()?;
+        let slot = map.get(key)?;
+        let (owner, path) = slot.active_file()?;
+        (owner.to_owned(), path.to_path_buf())
+    };
+    let pin = PINS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(key)
+        .filter(|p| p.at.elapsed() < PIN_TTL);
+    let Some(pin) = pin else {
+        return Some((owner.0, owner.1, false));
+    };
+    let n = PIN_FILES.fetch_add(1, Ordering::Relaxed);
+    let copy = std::env::temp_dir().join(format!("ffxu-live-{}-{n}.bin", std::process::id()));
+    match std::fs::write(&copy, pin.bytes.as_slice()) {
+        Ok(()) => Some((owner.0, copy, true)),
+        Err(_) => Some((owner.0, owner.1, false)),
+    }
+}
+
 fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !HAS_LIVE_ENTRIES.load(Ordering::Relaxed) {
         return next.call(e, args);
@@ -474,20 +543,17 @@ fn open_file(e: &mut Exec, args: &Args, next: Next) -> Ret {
         };
         let full = normalize(&c_string(e, path));
         let key = full.get(root..).unwrap_or(&full);
-        let active: Option<(String, PathBuf)> = LIVE_OVERRIDES
-            .read()
-            .ok()
-            .and_then(|map| {
-                map.get(key)
-                    .and_then(|slot| slot.active_file().map(|(o, p)| (o.to_owned(), p.to_path_buf())))
-            });
-        if let Some((owner, host_path)) = active {
+        if let Some((owner, host_path, one_use)) = live_open(key) {
             let handle = e
                 .shared()
                 .files
                 .lock()
                 .ok()
                 .and_then(|mut f| f.open_host(&host_path));
+            if one_use {
+                // the handle keeps the copy's bytes; the name goes at once
+                let _ = std::fs::remove_file(&host_path);
+            }
             if let Some(h) = handle {
                 eprintln!("ffx mods: {key} from {owner} (live)");
                 let mut mem = e.mem();
@@ -520,14 +586,7 @@ fn cd_file_size(e: &mut Exec, args: &Args, next: Next) -> Ret {
             .strip_prefix("host0:")
             .or_else(|| path.strip_prefix("cdrom0:"))?;
         let key = format!("ffx_ps2/{}", rest.trim_start_matches('/'));
-        let resolved_size: Option<u64> = LIVE_OVERRIDES.read().ok().and_then(|map| {
-            let slot = map.get(&key)?;
-            if let Some((_, p)) = slot.active_file() {
-                return std::fs::metadata(p).ok().map(|m| m.len());
-            }
-            slot.reverted_size
-        });
-        u32::try_from(resolved_size?.next_multiple_of(16)).ok()
+        u32::try_from(live_size(&key)?.next_multiple_of(16)).ok()
     })();
     match size {
         Some(s) => Ret::eax(s),
@@ -694,6 +753,48 @@ mod tests {
             assert!(!map.contains_key(key));
         }
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Lane B138: a save between the game's size call and its open (an atomic rename to a file
+    /// of another size) must not give the open other bytes than the size was taken from.
+    #[test]
+    fn open_after_size_serves_the_sized_bytes_across_a_save() {
+        let dir = std::env::temp_dir().join(format!("ffxu-pin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("m998.bin");
+        write_file(&file, &[1u8; 100]);
+        let key = "ffx_ps2/ffx/master/jppc/battle/mon/_m998/m998.bin";
+        set_editor_override(key, file.clone()).unwrap();
+
+        // the game sizes the file, then the editor saves a larger one over it
+        assert_eq!(live_size(key), Some(100));
+        let tmp = dir.join("m998.bin.ffxu-tmp");
+        std::fs::write(&tmp, [2u8; 300]).unwrap();
+        std::fs::rename(&tmp, &file).unwrap();
+
+        // the open reads the 100 bytes it was sized for, from a one-use copy
+        let (owner, served, one_use) = live_open(key).unwrap();
+        assert_eq!(owner, "ffxu-editor");
+        assert!(one_use);
+        assert_eq!(std::fs::read(&served).unwrap(), vec![1u8; 100]);
+        std::fs::remove_file(&served).unwrap();
+
+        // without a size call first, the open reads the file as it is now
+        let (_, served, one_use) = live_open(key).unwrap();
+        assert!(!one_use);
+        assert_eq!(served, file);
+        assert_eq!(std::fs::metadata(&served).unwrap().len(), 300);
+
+        // the next size and open agree again on the new file
+        assert_eq!(live_size(key), Some(300));
+        let (_, served, one_use) = live_open(key).unwrap();
+        assert!(one_use);
+        assert_eq!(std::fs::read(&served).unwrap().len(), 300);
+        std::fs::remove_file(&served).unwrap();
+
+        revert_editor_override(key, None);
+        assert!(live_open(key).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

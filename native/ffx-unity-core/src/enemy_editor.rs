@@ -2,27 +2,26 @@
 // FFXU (lane B134, enemy-editor): Enemies and Formations editor backend over ffx-monster,
 // ffx-kernel, ffx-battle, ffx-text and ffx-vbf. Edits are saved exclusively into FFXU's
 // editor file mod (<mods_dir>/ffxu-editor/files/<archive path>), never into the game folder.
+// Lane B138 (kernel-text-editor): the archive, charsets, editor mod and saves are the shared
+// backend's (`editor_mod`); this module keeps only what is about monsters and formations.
 
 //! Backend for the in-game Enemies & Formations editor (`~` › Enemies editor) and Lua API v3's
 //! monster record reads.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Component, Path, PathBuf};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::path::Path;
+use std::sync::Arc;
 
 use ffx_battle::{ENCOUNTER_TABLE, EncounterTable, FormationFile, formation_path};
 use ffx_kernel::record::hex;
 use ffx_kernel::schema::{Field, Kind, MONSTER_FIELDS, SCHEMAS, Schema};
 use ffx_kernel::Table;
 use ffx_monster::{MonsterFile, SPOILS_FIELDS, archive_path};
-use ffx_text::{Charset, Language};
-use ffx_vbf::Archive;
 use serde_json::{Map, Value, json};
 
-use crate::file_mods;
+use crate::editor_mod::{self, Ctx, GameData};
 
-/// The id of FFXU's built-in editor file mod (`<mods_dir>/ffxu-editor/`).
-pub const EDITOR_MOD_ID: &str = "ffxu-editor";
+pub use crate::editor_mod::EDITOR_MOD_ID;
 
 const MONSTER_TABLES: [&str; 3] = ["monster1", "monster2", "monster3"];
 
@@ -77,115 +76,29 @@ struct BattleRef {
     map: i16,
 }
 
-struct EditorCache {
-    game_dir: PathBuf,
-    language: Language,
-    archive: Archive,
-    charset: Charset,
-    /// Lazily built reverse index from monster id (0..=360) to battles containing it.
-    battles_by_monster: OnceLock<HashMap<u16, Vec<BattleRef>>>,
-    /// Cached item options `[(0x2000 + id, name)]`.
-    items: Vec<(u64, String)>,
-}
-
-static CACHE: LazyLock<Mutex<Option<EditorCache>>> = LazyLock::new(|| Mutex::new(None));
-
-fn with_cache<T>(
-    game_dir: &Path,
-    lang_code: &str,
-    f: impl FnOnce(&EditorCache) -> Result<T, String>,
-) -> Result<T, String> {
-    let language = Language::from_code(lang_code).unwrap_or(Language::English);
-    let mut guard = CACHE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let reuse = guard
-        .as_ref()
-        .is_some_and(|c| c.game_dir == game_dir && c.language == language);
-    if !reuse {
-        *guard = Some(EditorCache::open(game_dir, language)?);
-    }
-    let cache = guard.as_ref().expect("cache populated");
-    f(cache)
-}
-
-impl EditorCache {
-    fn open(game_dir: &Path, language: Language) -> Result<Self, String> {
-        let vbf = game_dir.join("data/FFX_Data.vbf");
-        if !vbf.is_file() {
-            return Err(format!(
-                "game folder has no data/FFX_Data.vbf: {}",
-                game_dir.display()
-            ));
-        }
-        let archive = Archive::open(&vbf).map_err(|e| format!("opening archive: {e}"))?;
-        let table = read_archive(&archive, &language.charset_path())?;
-        let charset = Charset::from_table(&table, language).map_err(|e| format!("charset: {e}"))?;
-        let items = load_item_options(&archive, &charset, language);
-        Ok(Self {
-            game_dir: game_dir.to_path_buf(),
-            language,
-            archive,
-            charset,
-            battles_by_monster: OnceLock::new(),
-            items,
+impl BattleRef {
+    fn json(&self) -> Value {
+        json!({
+            "field": self.field,
+            "group": self.group,
+            "formation": self.formation,
+            "field_name": self.field_name,
+            "file": self.file,
+            "map": self.map,
         })
     }
-
-    fn battles(&self) -> &HashMap<u16, Vec<BattleRef>> {
-        self.battles_by_monster
-            .get_or_init(|| build_battle_index(&self.archive))
-    }
-
-    /// Reads an archive file, taking the editor mod's file if present, else the original archive.
-    fn read(&self, mod_files_dir: Option<&Path>, path: &str) -> Result<Vec<u8>, String> {
-        if let Some(dir) = mod_files_dir {
-            let candidate = dir.join(safe_relative(path)?);
-            if candidate.is_file() {
-                return std::fs::read(&candidate)
-                    .map_err(|e| format!("reading {}: {e}", candidate.display()));
-            }
-        }
-        self.original(path)
-    }
-
-    fn original(&self, path: &str) -> Result<Vec<u8>, String> {
-        read_archive(&self.archive, path)
-    }
-
-    fn original_size(&self, path: &str) -> Option<u64> {
-        self.archive.find(path).map(|e| e.size)
-    }
-
-    fn model_name(&self, id: u16) -> String {
-        let name = format!("m{id:03}");
-        let path = format!("ffx_data/gamedata/ps3data/chr/mon/{name}/mdl/d3d11/{name}.dae.phyre");
-        if self.archive.find(&path).is_some() {
-            name
-        } else {
-            String::new()
-        }
-    }
 }
 
-fn read_archive(archive: &Archive, path: &str) -> Result<Vec<u8>, String> {
-    let entry = archive
-        .find(path)
-        .ok_or_else(|| format!("archive has no file {path}"))?;
-    archive
-        .read(entry)
-        .map_err(|e| format!("reading {path}: {e}"))
+/// The reverse index from monster id to the battles containing it (the archive's formations),
+/// built once per game folder.
+fn battles(game: &GameData) -> Arc<HashMap<u16, Vec<BattleRef>>> {
+    game.extra("enemy_editor.battles", |g| build_battle_index(&g.archive))
 }
 
-fn safe_relative(path: &str) -> Result<PathBuf, String> {
-    let rel = PathBuf::from(path);
-    if rel
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_)))
-    {
-        return Err(format!("not a plain relative path: {path}"));
-    }
-    Ok(rel)
+fn model_name(game: &GameData, id: u16) -> String {
+    let name = format!("m{id:03}");
+    let path = format!("ffx_data/gamedata/ps3data/chr/mon/{name}/mdl/d3d11/{name}.dae.phyre");
+    if game.has(&path) { name } else { String::new() }
 }
 
 fn kernel_schema(name: &str) -> Result<&'static Schema, String> {
@@ -195,48 +108,33 @@ fn kernel_schema(name: &str) -> Result<&'static Schema, String> {
         .ok_or_else(|| format!("unknown kernel table {name}"))
 }
 
-fn load_kernel(
-    cache: &EditorCache,
-    mod_files_dir: Option<&Path>,
-    schema: &'static Schema,
-) -> Result<Table, String> {
-    let bytes = cache.read(mod_files_dir, &schema.path(cache.language))?;
+fn load_kernel(ctx: &Ctx, mods: Option<&Path>, schema: &'static Schema) -> Result<Table, String> {
+    let bytes = ctx.game.read(mods, &schema.path(ctx.language))?;
     Table::parse(&bytes).map_err(|e| format!("kernel {}: {e}", schema.file))
 }
 
-fn load_item_options(archive: &Archive, charset: &Charset, language: Language) -> Vec<(u64, String)> {
+/// Item options `[(0x2000 + id, name)]` for the drop/steal/bribe pickers.
+fn item_options(ctx: &Ctx) -> Vec<(u64, String)> {
     let mut out = vec![(0, "(none)".to_owned())];
-    let Ok(schema) = kernel_schema("item") else {
-        return out;
-    };
-    let Ok(bytes) = read_archive(archive, &schema.path(language)) else {
-        return out;
-    };
-    let Ok(table) = Table::parse(&bytes) else {
+    let Ok(table) = kernel_schema("item").and_then(|s| load_kernel(ctx, None, s)) else {
         return out;
     };
     for id in table.ids() {
-        let label = charset.decode(table.string(id, 0).unwrap_or_default());
-        let label = if label.is_empty() {
-            format!("Item {id}")
-        } else {
-            label
-        };
+        let label = ctx.charset.decode(table.string(id, 0).unwrap_or_default());
+        let label = if label.is_empty() { format!("Item {id}") } else { label };
         out.push((0x2000 + u64::from(id), label));
     }
     out
 }
 
-fn build_battle_index(archive: &Archive) -> HashMap<u16, Vec<BattleRef>> {
+fn build_battle_index(archive: &ffx_vbf::Archive) -> HashMap<u16, Vec<BattleRef>> {
     let mut index: HashMap<u16, Vec<BattleRef>> = HashMap::new();
-    let Ok(btl_bytes) = read_archive(archive, ENCOUNTER_TABLE) else {
+    let Ok(btl_bytes) = editor_mod::read_archive(archive, ENCOUNTER_TABLE) else {
         return index;
     };
     let Ok(table) = EncounterTable::parse(&btl_bytes) else {
         return index;
     };
-    // Deduplicate identical formation files per monster? Keep every (field, group, formation)
-    // referencing the monster, capped cleanly so bosses/common fiends show useful battles first.
     let mut parsed_cache: HashMap<String, Vec<u16>> = HashMap::new();
     for (fi, field) in table.fields.iter().enumerate() {
         let field_name = field.name();
@@ -248,7 +146,7 @@ fn build_battle_index(archive: &Archive) -> HashMap<u16, Vec<BattleRef>> {
                 };
                 let monster_ids = parsed_cache.entry(file.clone()).or_insert_with(|| {
                     let path = formation_path(&file);
-                    let Ok(bytes) = read_archive(archive, &path) else {
+                    let Ok(bytes) = editor_mod::read_archive(archive, &path) else {
                         return Vec::new();
                     };
                     let Ok(form) = FormationFile::parse(bytes) else {
@@ -282,137 +180,20 @@ fn build_battle_index(archive: &Archive) -> HashMap<u16, Vec<BattleRef>> {
     index
 }
 
-/// The editor mod root (`<mods_dir>/ffxu-editor`) and its `files/` folder.
+/// The editor mod's `files/` folder (`<mods_dir>/ffxu-editor/files`).
 #[must_use]
-pub fn editor_mod_dir(mods_dir: &Path) -> PathBuf {
-    mods_dir.join(EDITOR_MOD_ID)
-}
-
-#[must_use]
-pub fn editor_files_dir(mods_dir: &Path) -> PathBuf {
-    editor_mod_dir(mods_dir).join("files")
-}
-
-fn canonical_or_ancestor(path: &Path) -> PathBuf {
-    if let Ok(c) = path.canonicalize() {
-        return c;
-    }
-    if let Some(anc) = path.ancestors().find(|p| p.exists())
-        && let Ok(canon) = anc.canonicalize()
-        && let Ok(rest) = path.strip_prefix(anc)
-    {
-        return canon.join(rest);
-    }
-    path.to_path_buf()
-}
-
-/// Ensures `<mods_dir>/ffxu-editor/mod.toml` exists on first save, never touching the game folder.
-fn ensure_editor_mod(mods_dir: &Path, game_dir: &Path) -> Result<PathBuf, String> {
-    let mod_dir = editor_mod_dir(mods_dir);
-    let canon_game = canonical_or_ancestor(game_dir);
-    let canon_mod = canonical_or_ancestor(&mod_dir);
-    if canon_mod.starts_with(&canon_game) {
-        return Err("refusing to write editor mod inside the game folder".into());
-    }
-    let files_dir = mod_dir.join("files");
-    std::fs::create_dir_all(&files_dir)
-        .map_err(|e| format!("creating {}: {e}", files_dir.display()))?;
-    let manifest = mod_dir.join("mod.toml");
-    if !manifest.is_file() {
-        let toml = "id = \"ffxu-editor\"\nname = \"FFXU Editor\"\nversion = \"1.0.0\"\napi = 2\nenabled = true\n";
-        std::fs::write(&manifest, toml)
-            .map_err(|e| format!("writing {}: {e}", manifest.display()))?;
-    }
-    Ok(files_dir)
-}
-
-fn write_editor_file(
-    mods_dir: &Path,
-    game_dir: &Path,
-    archive_rel: &str,
-    bytes: &[u8],
-) -> Result<PathBuf, String> {
-    let files_dir = ensure_editor_mod(mods_dir, game_dir)?;
-    let dest = files_dir.join(safe_relative(archive_rel)?);
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("creating {}: {e}", parent.display()))?;
-    }
-    write_atomically(&dest, bytes)?;
-    let _ = file_mods::set_editor_override(archive_rel, dest.clone());
-    Ok(dest)
-}
-
-/// Writes `bytes` to a temporary file beside `dest` and renames it over `dest`. The game's file
-/// thread may open or size `dest` through the live overlay at any moment: an in-place write
-/// (truncate, then write) would let it read an empty or half-written file, while a rename swaps
-/// the whole file at once (a handle already open keeps the old file).
-fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".ffxu-tmp");
-    let tmp = dest.with_file_name(tmp_name);
-    std::fs::write(&tmp, bytes).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, dest).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("replacing {}: {e}", dest.display())
-    })
-}
-
-fn remove_editor_file(cache: &EditorCache, mods_dir: &Path, archive_rel: &str) -> Result<bool, String> {
-    let files_dir = editor_files_dir(mods_dir);
-    let dest = files_dir.join(safe_relative(archive_rel)?);
-    let existed = dest.is_file();
-    if existed {
-        std::fs::remove_file(&dest).map_err(|e| format!("removing {}: {e}", dest.display()))?;
-        prune_empty_parents(&dest, &files_dir);
-    }
-    file_mods::revert_editor_override(archive_rel, cache.original_size(archive_rel));
-    Ok(existed)
-}
-
-fn prune_empty_parents(file: &Path, stop_at: &Path) {
-    let mut cur = file.parent();
-    while let Some(dir) = cur {
-        if dir == stop_at || !dir.starts_with(stop_at) {
-            break;
-        }
-        if std::fs::remove_dir(dir).is_err() {
-            break;
-        }
-        cur = dir.parent();
-    }
-}
-
-fn collect_mod_files(files_dir: &Path) -> Vec<String> {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(base, &p, out);
-            } else if let Ok(rel) = p.strip_prefix(base) {
-                out.push(rel.to_string_lossy().replace('\\', "/"));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    if files_dir.is_dir() {
-        walk(files_dir, files_dir, &mut out);
-    }
-    out.sort();
-    out
+pub fn editor_files_dir(mods_dir: &Path) -> std::path::PathBuf {
+    editor_mod::editor_files_dir(mods_dir)
 }
 
 fn kernel_table_for_monster(
-    cache: &EditorCache,
-    mod_files_dir: Option<&Path>,
+    ctx: &Ctx,
+    mods: Option<&Path>,
     id: u16,
 ) -> Result<(&'static str, Table), String> {
     for name in MONSTER_TABLES {
         let schema = kernel_schema(name)?;
-        let table = load_kernel(cache, mod_files_dir, schema)?;
+        let table = load_kernel(ctx, mods, schema)?;
         if table.ids().any(|i| i == id) {
             return Ok((name, table));
         }
@@ -457,7 +238,7 @@ fn stat_doc(f: &Field) -> &'static str {
 }
 
 fn extract_monster_values(
-    cache: &EditorCache,
+    ctx: &Ctx,
     file: &MonsterFile,
     kernel: &Table,
     id: u16,
@@ -465,11 +246,11 @@ fn extract_monster_values(
     let mut values = Map::new();
     values.insert(
         "name".into(),
-        json!(cache.charset.decode(kernel.string(id, 0).unwrap_or_default())),
+        json!(ctx.charset.decode(kernel.string(id, 0).unwrap_or_default())),
     );
     values.insert(
         "scan".into(),
-        json!(cache.charset.decode(kernel.string(id, 3).unwrap_or_default())),
+        json!(ctx.charset.decode(kernel.string(id, 3).unwrap_or_default())),
     );
     let doc: toml::Table = file
         .export()
@@ -591,7 +372,8 @@ fn monster_schema_fields() -> Vec<Value> {
             "label": pretty_field_label(f.name),
             "doc": f.doc,
             "group": "Rewards",
-            "kind": if is_item { "item" } else { "int" },
+            "kind": if is_item { "ref" } else { "int" },
+            "ref": if is_item { "item" } else { "" },
             "min": 0,
             "max": max,
             "requires_restart": false,
@@ -619,22 +401,22 @@ fn monster_schema_fields() -> Vec<Value> {
 /// Lists every monster that has a monster file: id, name, HP (overlay + original), modified flag,
 /// and the battles it appears in.
 pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
+    editor_mod::with_game(game_dir, language, |ctx| {
         let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
-        let mod_files = collect_mod_files(&files_dir);
+        let overlay = editor_mod::overlay(mods_dir);
+        let mod_files = editor_mod::mod_files(mods_dir);
         let mut rows = Vec::new();
 
         for name in MONSTER_TABLES {
             let schema = kernel_schema(name)?;
-            let orig_table = load_kernel(cache, None, schema)?;
-            let cur_table = load_kernel(cache, overlay, schema)?;
+            let orig_table = load_kernel(ctx, None, schema)?;
+            let cur_table = load_kernel(ctx, overlay, schema)?;
             for id in orig_table.ids() {
                 let path = archive_path(id);
-                if cache.archive.find(&path).is_none() {
+                if ctx.game.archive.find(&path).is_none() {
                     continue;
                 }
-                let label = cache
+                let label = ctx
                     .charset
                     .decode(cur_table.string(id, 0).unwrap_or_default());
                 let orig_hp = orig_table.record(id).map_or(0, |r| {
@@ -657,24 +439,10 @@ pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result
                 };
                 let modified_text = cur_table.string(id, 0) != orig_table.string(id, 0)
                     || cur_table.string(id, 3) != orig_table.string(id, 3);
-                let battles_map = cache.battles();
+                let battles_map = battles(ctx.game);
                 let battles: Vec<Value> = battles_map
                     .get(&id)
-                    .map(|list| {
-                        list.iter()
-                            .take(12)
-                            .map(|b| {
-                                json!({
-                                    "field": b.field,
-                                    "group": b.group,
-                                    "formation": b.formation,
-                                    "field_name": b.field_name,
-                                    "file": b.file,
-                                    "map": b.map,
-                                })
-                            })
-                            .collect()
-                    })
+                    .map(|list| list.iter().take(12).map(BattleRef::json).collect())
                     .unwrap_or_default();
                 let total_battles = battles_map
                     .get(&id)
@@ -686,7 +454,7 @@ pub fn list_monsters(game_dir: &Path, mods_dir: &Path, language: &str) -> Result
                     "hp": cur_hp,
                     "original_hp": orig_hp,
                     "modified": modified_file || modified_text,
-                    "model": cache.model_name(id),
+                    "model": model_name(ctx.game, id),
                     "battle_count": total_battles,
                     "battles": battles,
                 }));
@@ -708,64 +476,40 @@ pub fn get_monster(
     language: &str,
     id: u16,
 ) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
-        let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
+    editor_mod::with_game(game_dir, language, |ctx| {
+        let overlay = editor_mod::overlay(mods_dir);
         let path = archive_path(id);
 
-        let orig_file = MonsterFile::parse(cache.original(&path)?)
+        let orig_file = MonsterFile::parse(ctx.game.original(&path)?)
             .map_err(|e| format!("parsing original {path}: {e}"))?;
-        let cur_file = MonsterFile::parse(cache.read(overlay, &path)?)
+        let cur_file = MonsterFile::parse(ctx.game.read(overlay, &path)?)
             .map_err(|e| format!("parsing {path}: {e}"))?;
-        let (_, orig_kernel) = kernel_table_for_monster(cache, None, id)?;
-        let (_, cur_kernel) = kernel_table_for_monster(cache, overlay, id)?;
+        let (_, orig_kernel) = kernel_table_for_monster(ctx, None, id)?;
+        let (_, cur_kernel) = kernel_table_for_monster(ctx, overlay, id)?;
 
-        let originals = extract_monster_values(cache, &orig_file, &orig_kernel, id)?;
-        let values = extract_monster_values(cache, &cur_file, &cur_kernel, id)?;
-        let modified_keys: Vec<String> = values
-            .iter()
-            .filter(|(k, v)| originals.get(*k) != Some(*v))
-            .map(|(k, _)| k.clone())
-            .collect();
-
-        let battles: Vec<Value> = cache
-            .battles()
+        let originals = extract_monster_values(ctx, &orig_file, &orig_kernel, id)?;
+        let values = extract_monster_values(ctx, &cur_file, &cur_kernel, id)?;
+        let battles: Vec<Value> = battles(ctx.game)
             .get(&id)
-            .map(|list| {
-                list.iter()
-                    .map(|b| {
-                        json!({
-                            "field": b.field,
-                            "group": b.group,
-                            "formation": b.formation,
-                            "field_name": b.field_name,
-                            "file": b.file,
-                            "map": b.map,
-                        })
-                    })
-                    .collect()
-            })
+            .map(|list| list.iter().map(BattleRef::json).collect())
             .unwrap_or_default();
-
-        let items: Vec<Value> = cache
-            .items
+        let items: Vec<Value> = item_options(ctx)
             .iter()
             .map(|(v, label)| json!({"value": v, "label": label}))
             .collect();
-
-        Ok(json!({
-            "id": id,
-            "code": format!("m{id:03}"),
-            "archive_path": path,
-            "model": cache.model_name(id),
-            "modified": !modified_keys.is_empty(),
-            "modified_keys": modified_keys,
-            "values": values,
-            "originals": originals,
-            "fields": monster_schema_fields(),
-            "items": items,
-            "battles": battles,
-        }))
+        Ok(editor_mod::record_json(
+            &values,
+            &originals,
+            monster_schema_fields(),
+            json!({
+                "id": id,
+                "code": format!("m{id:03}"),
+                "archive_path": path,
+                "model": model_name(ctx.game, id),
+                "options": {"item": items},
+                "battles": battles,
+            }),
+        ))
     })
 }
 
@@ -782,13 +526,12 @@ pub fn save_monster(
     let obj = changes
         .as_object()
         .ok_or_else(|| "changes must be a JSON object".to_owned())?;
-    with_cache(game_dir, language, |cache| {
-        let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
+    editor_mod::with_game(game_dir, language, |ctx| {
+        let overlay = editor_mod::overlay(mods_dir);
         let path = archive_path(id);
 
-        let orig_bytes = cache.original(&path)?;
-        let mut file = MonsterFile::parse(cache.read(overlay, &path)?)
+        let orig_bytes = ctx.game.original(&path)?;
+        let mut file = MonsterFile::parse(ctx.game.read(overlay, &path)?)
             .map_err(|e| format!("parsing {path}: {e}"))?;
 
         let mut stats_tbl = toml::Table::new();
@@ -882,21 +625,21 @@ pub fn save_monster(
             let text = toml::to_string(&doc).map_err(|e| format!("toml: {e}"))?;
             file.import(&text).map_err(|e| format!("import: {e}"))?;
             if file.bytes() == orig_bytes.as_slice() {
-                let _ = remove_editor_file(cache, mods_dir, &path)?;
+                let _ = editor_mod::revert_file(ctx.game, mods_dir, &path)?;
             } else {
-                write_editor_file(mods_dir, game_dir, &path, file.bytes())?;
+                editor_mod::save_file(ctx.game, mods_dir, &path, file.bytes())?;
                 saved_paths.push(path);
             }
         }
 
         if !texts.is_empty() {
-            let (table_name, mut table) = kernel_table_for_monster(cache, overlay, id)?;
+            let (table_name, mut table) = kernel_table_for_monster(ctx, overlay, id)?;
             let schema = kernel_schema(table_name)?;
-            let kpath = schema.path(cache.language);
-            let orig_kbytes = cache.original(&kpath)?;
+            let kpath = schema.path(ctx.language);
+            let orig_kbytes = ctx.game.original(&kpath)?;
             let mut changed = false;
             for (field_idx, text) in texts {
-                let encoded = cache
+                let encoded = ctx
                     .charset
                     .encode(&text)
                     .map_err(|e| format!("encoding text: {e}"))?;
@@ -910,9 +653,9 @@ pub fn save_monster(
             if changed {
                 let bytes = table.to_bytes().map_err(|e| format!("kernel write: {e}"))?;
                 if bytes == orig_kbytes {
-                    let _ = remove_editor_file(cache, mods_dir, &kpath)?;
+                    let _ = editor_mod::revert_file(ctx.game, mods_dir, &kpath)?;
                 } else {
-                    write_editor_file(mods_dir, game_dir, &kpath, &bytes)?;
+                    editor_mod::save_file(ctx.game, mods_dir, &kpath, &bytes)?;
                     saved_paths.push(kpath);
                     requires_restart = true;
                 }
@@ -935,16 +678,15 @@ pub fn revert_monster(
     language: &str,
     id: u16,
 ) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
+    editor_mod::with_game(game_dir, language, |ctx| {
         let path = archive_path(id);
-        let removed_mon = remove_editor_file(cache, mods_dir, &path)?;
+        let removed_mon = editor_mod::revert_file(ctx.game, mods_dir, &path)?;
 
-        let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
-        let (table_name, mut cur_kernel) = kernel_table_for_monster(cache, overlay, id)?;
-        let (_, orig_kernel) = kernel_table_for_monster(cache, None, id)?;
+        let overlay = editor_mod::overlay(mods_dir);
+        let (table_name, mut cur_kernel) = kernel_table_for_monster(ctx, overlay, id)?;
+        let (_, orig_kernel) = kernel_table_for_monster(ctx, None, id)?;
         let schema = kernel_schema(table_name)?;
-        let kpath = schema.path(cache.language);
+        let kpath = schema.path(ctx.language);
         let mut kernel_changed = false;
         for field_idx in [0usize, 3usize] {
             if cur_kernel.string(id, field_idx) != orig_kernel.string(id, field_idx) {
@@ -959,10 +701,10 @@ pub fn revert_monster(
             let bytes = cur_kernel
                 .to_bytes()
                 .map_err(|e| format!("kernel write: {e}"))?;
-            if bytes == cache.original(&kpath)? {
-                let _ = remove_editor_file(cache, mods_dir, &kpath)?;
+            if bytes == ctx.game.original(&kpath)? {
+                let _ = editor_mod::revert_file(ctx.game, mods_dir, &kpath)?;
             } else {
-                write_editor_file(mods_dir, game_dir, &kpath, &bytes)?;
+                editor_mod::save_file(ctx.game, mods_dir, &kpath, &bytes)?;
             }
         }
         Ok(json!({
@@ -972,21 +714,13 @@ pub fn revert_monster(
     })
 }
 
-/// Deletes the entire `<mods_dir>/ffxu-editor` mod folder and reverts every live override it held.
+/// Deletes the entire `<mods_dir>/ffxu-editor` mod folder and reverts every live override it held
+/// (the shared backend's revert-all: every editor's edits go).
 pub fn revert_all_mod(game_dir: &Path, mods_dir: &Path, language: &str) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
-        let mod_dir = editor_mod_dir(mods_dir);
-        let files_dir = editor_files_dir(mods_dir);
-        let existing = collect_mod_files(&files_dir);
-        for rel in &existing {
-            file_mods::revert_editor_override(rel, cache.original_size(rel));
-        }
-        if mod_dir.is_dir() {
-            std::fs::remove_dir_all(&mod_dir)
-                .map_err(|e| format!("removing {}: {e}", mod_dir.display()))?;
-        }
+    editor_mod::with_game(game_dir, language, |ctx| {
+        let removed = editor_mod::revert_all(ctx.game, mods_dir)?;
         Ok(json!({
-            "removed_files": existing.len(),
+            "removed_files": removed,
             "mod_id": EDITOR_MOD_ID,
         }))
     })
@@ -994,20 +728,20 @@ pub fn revert_all_mod(game_dir: &Path, mods_dir: &Path, language: &str) -> Resul
 
 // ---- Formations and Encounters (Item 3) ---------------------------------------------------------
 
-fn monster_name_map(cache: &EditorCache, overlay: Option<&Path>) -> BTreeMap<u16, String> {
+fn monster_name_map(ctx: &Ctx, overlay: Option<&Path>) -> BTreeMap<u16, String> {
     let mut out = BTreeMap::new();
     for name in MONSTER_TABLES {
         let Ok(schema) = kernel_schema(name) else {
             continue;
         };
-        let Ok(table) = load_kernel(cache, overlay, schema) else {
+        let Ok(table) = load_kernel(ctx, overlay, schema) else {
             continue;
         };
         for id in table.ids() {
-            if cache.archive.find(&archive_path(id)).is_none() {
+            if ctx.game.archive.find(&archive_path(id)).is_none() {
                 continue;
             }
-            let label = cache.charset.decode(table.string(id, 0).unwrap_or_default());
+            let label = ctx.charset.decode(table.string(id, 0).unwrap_or_default());
             let display = if label.is_empty() {
                 format!("m{id:03}")
             } else {
@@ -1026,15 +760,15 @@ pub fn list_fields(
     language: &str,
     current_map: i32,
 ) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
+    editor_mod::with_game(game_dir, language, |ctx| {
         let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
-        let btl_bytes = cache.read(overlay, ENCOUNTER_TABLE)?;
+        let overlay = editor_mod::overlay(mods_dir);
+        let btl_bytes = ctx.game.read(overlay, ENCOUNTER_TABLE)?;
         let btl_modified = files_dir.join(ENCOUNTER_TABLE).is_file();
         let table = EncounterTable::parse(&btl_bytes).map_err(|e| format!("btl.bin: {e}"))?;
         let orig_table = btl_modified
             .then(|| {
-                cache
+                ctx.game
                     .original(ENCOUNTER_TABLE)
                     .ok()
                     .and_then(|b| EncounterTable::parse(&b).ok())
@@ -1097,13 +831,13 @@ pub fn get_field(
     language: &str,
     field_index: usize,
 ) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
+    editor_mod::with_game(game_dir, language, |ctx| {
         let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
+        let overlay = editor_mod::overlay(mods_dir);
         let orig_table =
-            EncounterTable::parse(&cache.original(ENCOUNTER_TABLE)?).map_err(|e| format!("{e}"))?;
+            EncounterTable::parse(&ctx.game.original(ENCOUNTER_TABLE)?).map_err(|e| format!("{e}"))?;
         let cur_table =
-            EncounterTable::parse(&cache.read(overlay, ENCOUNTER_TABLE)?).map_err(|e| format!("{e}"))?;
+            EncounterTable::parse(&ctx.game.read(overlay, ENCOUNTER_TABLE)?).map_err(|e| format!("{e}"))?;
 
         let f = cur_table
             .fields
@@ -1114,7 +848,7 @@ pub fn get_field(
             .get(field_index)
             .ok_or_else(|| format!("no original battle field {field_index}"))?;
 
-        let names = monster_name_map(cache, overlay);
+        let names = monster_name_map(ctx, overlay);
         let name_of = |id: u16| -> String {
             names
                 .get(&id)
@@ -1133,11 +867,11 @@ pub fn get_field(
                     .formation_file(field_index, gi, ki)
                     .unwrap_or_default();
                 let fpath = formation_path(&file);
-                let cur_parsed = cache
+                let cur_parsed = ctx.game
                     .read(overlay, &fpath)
                     .ok()
                     .and_then(|b| FormationFile::parse(b).ok());
-                let orig_parsed = cache
+                let orig_parsed = ctx.game
                     .original(&fpath)
                     .ok()
                     .and_then(|b| FormationFile::parse(b).ok());
@@ -1235,11 +969,10 @@ pub fn save_group(
     language: &str,
     args: &Value,
 ) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
-        let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
-        let orig_bytes = cache.original(ENCOUNTER_TABLE)?;
-        let mut table = EncounterTable::parse(&cache.read(overlay, ENCOUNTER_TABLE)?)
+    editor_mod::with_game(game_dir, language, |ctx| {
+        let overlay = editor_mod::overlay(mods_dir);
+        let orig_bytes = ctx.game.original(ENCOUNTER_TABLE)?;
+        let mut table = EncounterTable::parse(&ctx.game.read(overlay, ENCOUNTER_TABLE)?)
             .map_err(|e| format!("btl.bin: {e}"))?;
 
         let fi = usize::try_from(args["field"].as_u64().ok_or("missing field")?)
@@ -1280,9 +1013,9 @@ pub fn save_group(
 
         let bytes = table.write();
         if bytes == orig_bytes {
-            let _ = remove_editor_file(cache, mods_dir, ENCOUNTER_TABLE)?;
+            let _ = editor_mod::revert_file(ctx.game, mods_dir, ENCOUNTER_TABLE)?;
         } else {
-            write_editor_file(mods_dir, game_dir, ENCOUNTER_TABLE, &bytes)?;
+            editor_mod::save_file(ctx.game, mods_dir, ENCOUNTER_TABLE, &bytes)?;
         }
         Ok(json!({
             "saved": ENCOUNTER_TABLE,
@@ -1299,13 +1032,12 @@ pub fn save_formation(
     language: &str,
     args: &Value,
 ) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
-        let files_dir = editor_files_dir(mods_dir);
-        let overlay = files_dir.is_dir().then_some(files_dir.as_path());
+    editor_mod::with_game(game_dir, language, |ctx| {
+        let overlay = editor_mod::overlay(mods_dir);
         let name = args["file"].as_str().ok_or("missing file")?;
         let path = formation_path(name);
-        let orig_bytes = cache.original(&path)?;
-        let mut form = FormationFile::parse(cache.read(overlay, &path)?)
+        let orig_bytes = ctx.game.original(&path)?;
+        let mut form = FormationFile::parse(ctx.game.read(overlay, &path)?)
             .map_err(|e| format!("parsing {path}: {e}"))?;
 
         let mut t = toml::Table::new();
@@ -1334,9 +1066,9 @@ pub fn save_formation(
         form.import(&text).map_err(|e| format!("import: {e}"))?;
 
         if form.bytes() == orig_bytes.as_slice() {
-            let _ = remove_editor_file(cache, mods_dir, &path)?;
+            let _ = editor_mod::revert_file(ctx.game, mods_dir, &path)?;
         } else {
-            write_editor_file(mods_dir, game_dir, &path, form.bytes())?;
+            editor_mod::save_file(ctx.game, mods_dir, &path, form.bytes())?;
         }
         Ok(json!({
             "saved": path,
@@ -1353,13 +1085,13 @@ pub fn revert_formation(
     language: &str,
     name: &str,
 ) -> Result<Value, String> {
-    with_cache(game_dir, language, |cache| {
+    editor_mod::with_game(game_dir, language, |ctx| {
         let path = if name == "btl.bin" || name == ENCOUNTER_TABLE {
             ENCOUNTER_TABLE.to_owned()
         } else {
             formation_path(name)
         };
-        let removed = remove_editor_file(cache, mods_dir, &path)?;
+        let removed = editor_mod::revert_file(ctx.game, mods_dir, &path)?;
         Ok(json!({
             "reverted": removed,
             "archive_path": path,
@@ -1371,10 +1103,6 @@ pub fn revert_formation(
 mod tests {
     use super::*;
 
-    fn test_game_dir() -> Option<PathBuf> {
-        let dir = std::env::var_os("FFX_GAME_DIR").map(PathBuf::from)?;
-        dir.join("data/FFX_Data.vbf").is_file().then_some(dir)
-    }
 
     #[test]
     fn schema_covers_stats_elements_statuses_and_rewards() {
@@ -1400,7 +1128,9 @@ mod tests {
 
     #[test]
     fn round_trip_monster_and_formation_edits_in_temp_mod_dir() {
-        let Some(game_dir) = test_game_dir() else {
+        let Some(game_dir) =
+            crate::test_support::game_dir("enemy_editor::round_trip_monster_and_formation_edits_in_temp_mod_dir")
+        else {
             return;
         };
         let root = std::env::temp_dir().join(format!("ffxu-enemy-ed-test-{}", std::process::id()));
@@ -1434,7 +1164,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(save["applies_next_battle"], true);
-        assert!(editor_mod_dir(&mods_dir).join("mod.toml").is_file());
+        assert!(editor_mod::editor_mod_dir(&mods_dir).join("mod.toml").is_file());
         assert!(editor_files_dir(&mods_dir).join(archive_path(1)).is_file());
 
         // Reload and verify values + originals
@@ -1456,7 +1186,7 @@ mod tests {
 
         // review B134: an HP edit changes only the HP bytes (stats section and its copy), the
         // file stays the archive's size, and saving the original value back leaves no mod file
-        let orig_bytes = with_cache(&game_dir, "en", |c| c.original(&archive_path(1))).unwrap();
+        let orig_bytes = editor_mod::game(&game_dir).unwrap().original(&archive_path(1)).unwrap();
         save_monster(&game_dir, &mods_dir, "en", 1, &json!({"stats.hp": 241})).unwrap();
         let saved = std::fs::read(editor_files_dir(&mods_dir).join(archive_path(1))).unwrap();
         assert_eq!(saved.len(), orig_bytes.len());
@@ -1492,7 +1222,7 @@ mod tests {
         // Revert whole mod
         let rall = revert_all_mod(&game_dir, &mods_dir, "en").unwrap();
         assert!(rall["removed_files"].as_u64().unwrap() >= 1);
-        assert!(!editor_mod_dir(&mods_dir).exists());
+        assert!(!editor_mod::editor_mod_dir(&mods_dir).exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }

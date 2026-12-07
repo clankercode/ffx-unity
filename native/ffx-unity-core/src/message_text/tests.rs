@@ -203,6 +203,7 @@ fn besaid_dialogue_and_kernel_names_expand_from_the_installed_archive() {
     use ffx_text::{Language::English, messages::MessageTable};
     use std::path::Path;
     let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+        crate::test_support::skipped("message_text::besaid_dialogue_and_kernel_names_expand_from_the_installed_archive");
         return;
     };
     let archive = ffx_import::Importer::open(Path::new(&game)).unwrap();
@@ -369,7 +370,7 @@ fn zanarkand_quote_opens_from_the_installed_archive() {
     use ffx_text::{Language::English, messages::MessageTable};
     use std::path::Path;
     let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-        eprintln!("skipping archive test: FFX_GAME_DIR is unset");
+        crate::test_support::skipped("message_text::zanarkand_quote_opens_from_the_installed_archive");
         return;
     };
     let archive = ffx_import::Importer::open(Path::new(&game)).unwrap();
