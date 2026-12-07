@@ -33,6 +33,8 @@ namespace FFXU.Runtime.Rooms3D
         internal const int FloorQueue = 2450;
         /// <summary>Main-thread time a frame the build may take (ms); the rest waits for the next frame.</summary>
         internal static double BuildBudgetMs = 1.0;
+        /// <summary>Checks only: draw the flat layers whatever the camera (the rebuilt/flat comparison in one frame).</summary>
+        internal static bool ForceFlat;
 
         private static readonly int TexId = Shader.PropertyToID("_Tex"), SceneViewId = Shader.PropertyToID("_SceneView"),
             SceneTanId = Shader.PropertyToID("_SceneTan"), LayerRectId = Shader.PropertyToID("_LayerRect"),
@@ -98,6 +100,10 @@ namespace FFXU.Runtime.Rooms3D
         public int DressedCount { get; private set; }
         /// <summary>The time the build took on the main thread, summed over its frames (ms).</summary>
         public double BuildMs { get; private set; }
+        /// <summary>The longest single frame's share of the build (ms): what a room load can add to one frame.</summary>
+        public double BuildStepMaxMs { get; private set; }
+        /// <summary>The frames the build was spread over.</summary>
+        public int BuildFrames { get; private set; }
         public RoomGameData? Data => _data;
         /// <summary>The game data are still being read (tests wait on it).</summary>
         internal bool Loading => _loading != null && !_loading.IsCompleted;
@@ -157,6 +163,7 @@ namespace FFXU.Runtime.Rooms3D
                 if (!Built) { SetDrawing(false, "building"); return; }
             }
             if (classic) { SetDrawing(false, "Classic look"); return; }
+            if (ForceFlat) { SetDrawing(false, "flat forced (a check)"); return; }
             int scene = s.Layers.Valid ? s.Layers.Scene : 0;
             if (_data == null || !_data.Cameras.TryGetValue(scene, out var sc)) { SetDrawing(false, $"no camera for scene {scene}"); return; }
             if (s.Camera.Squeezed != _squeezed) { SetDrawing(false, "the window's squeeze changed"); return; }
@@ -249,7 +256,10 @@ namespace FFXU.Runtime.Rooms3D
                 foreach (var p in _planes) if (p.Dressed) dressed++;
                 DressedCount = dressed;
             }
-            BuildMs += watch.Elapsed.TotalMilliseconds;
+            double ms = watch.Elapsed.TotalMilliseconds;
+            BuildMs += ms;
+            BuildFrames++;
+            if (ms > BuildStepMaxMs) BuildStepMaxMs = ms;
         }
 
         private Plane? MakePlane(Source src, in RoomProjector projector)
