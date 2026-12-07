@@ -105,6 +105,7 @@ namespace FFXU.Runtime.Rooms3D
             var game = Host.Game!;
             int save = GameSettings.Int("devsave", 7);
             yield return Settle(20, false, "developer save");
+            int devsaveMap = Host.View.Current?.World.Map ?? -1;
             var maps = Ints(GameSettings.Arg("rooms-3d-maps"));
             var look = new HashSet<int>(Ints(GameSettings.Arg("rooms-3d-look")));
             bool pictures = GameSettings.Flag("rooms-3d-pictures");
@@ -129,11 +130,10 @@ namespace FFXU.Runtime.Rooms3D
             {
                 int map = maps[mi];
                 // from the developer save before each subsequent map (the first map already settled on --devsave)
-                if (mi > 0)
+                if (mi > 0 && Host.View.Current?.World.Map != devsaveMap)
                 {
                     if (!game.RequestDevSave(save)) { _failures.Add($"devsave {save}: {game.LastError}"); continue; }
-                    yield return Frames(6, $"devsave trigger before {map}");
-                    yield return Settle(20, false, $"devsave before {map}");
+                    yield return Settle(20, false, $"devsave before {map}", devsaveMap);
                 }
                 Progress($"warp {map}");
                 if (Host.View.Current?.World.Map != map && !game.RequestMapJump(map, 0))
@@ -230,7 +230,7 @@ namespace FFXU.Runtime.Rooms3D
         private static void OptionsPanelShadows(ShadowLevel? level) =>
             UI.OptionsPanel.ApplyShadowsForRun(level.HasValue ? (int)level.Value : UserSettings.Effective().Shadows);
 
-        private IEnumerator Settle(double seconds, bool needRebuild, string where)
+        private IEnumerator Settle(double seconds, bool needRebuild, string where, int expectedMap = -1)
         {
             double end = Time.realtimeSinceStartupAsDouble + seconds, since = -1;
             while (Time.realtimeSinceStartupAsDouble < end)
@@ -238,7 +238,10 @@ namespace FFXU.Runtime.Rooms3D
                 Progress(where);
                 var s = Host.View.Current;
                 var w = StateView3D.Instance;
-                bool ok = s != null && w != null && !s.World.MapChange && !s.World.SceneLoading && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                bool ok = s != null && w != null && !s.World.MapChange && !s.World.SceneLoading
+                          && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                          && !s.World.Level.StartsWith("/map/titl/", StringComparison.Ordinal)
+                          && (expectedMap < 0 || s.World.Map == expectedMap)
                           && w.MapLevel == s.World.Level && w.ModelsPending == 0 && (!needRebuild || w.RoomRebuilt);
                 if (ok) { if (since < 0) since = Time.realtimeSinceStartupAsDouble; if (Time.realtimeSinceStartupAsDouble - since > 1) yield break; }
                 else since = -1;
