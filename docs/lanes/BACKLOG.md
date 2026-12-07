@@ -1352,6 +1352,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   vector change). Behind `FFXMP_G5B_HOLD` (unset = no change). On: a shared battle holds Wakka's reel result for one
   ordered proposal (the owner proposes, the others park); deadline the turn timeout + 5 s, or 15 s with no turn
   limit, after which a game finishes its reels natively. Nothing to do until FFXU does overdrive minigames.
+  **Wire bit added** (batch 15, mod main e416c63): Pose caps2 (byte 39) bit 0x04 `SLOTS_HOLD` means this game holds
+  Wakka's Slots (hold on, hooks queued, no fault, not safe mode). Known caps2 bits are 0x07; others are sent 0 and
+  masked on receive. Peers park reels or arm the host no-input fallback only for a holder that sets 0x04, so a FFXU
+  client that never sets it gets the old behaviour. Vectors unchanged (e08d4cd9 / 9dedac64 / b44e2de1 / 534a6d76).
+  Not wire: early-end toasts; Blitz ch 10 invites refused outside Wander, from/to a watcher, a non-member or id 0;
+  Blitz answers Busy during a PvP duel. Their lanes pause after the current UX fix; no wire changes queued.
 - **Chat text: ZWJ policy** (exe-wasm-conversion, 2026-12-07; ffx-multiplayer `protocol.md` §6.2 step 4 and §6.3,
   live in the browser build). U+200D is kept only between emoji (78 Extended_Pictographic ranges, Unicode 15.1);
   player handles always drop it. A FFXU client that normalizes chat text must apply the same rule and pass
