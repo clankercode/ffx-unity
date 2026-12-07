@@ -136,7 +136,7 @@ fn config_kit_lines_use_tk_encoding_in_english_and_japanese() {
     use crate::classic::Classic;
     use std::path::Path;
     let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-        eprintln!("skipping archive test: FFX_GAME_DIR is unset");
+        crate::test_support::skipped("abi::message_text::config_kit_lines_use_tk_encoding_in_english_and_japanese");
         return;
     };
     let cache = Path::new(env!("CARGO_MANIFEST_DIR"))

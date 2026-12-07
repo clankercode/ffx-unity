@@ -22,6 +22,11 @@ namespace FFXU.Runtime.DebugTools
                 AtelView.OpenFromLauncher);
             LauncherEntries.Add("enemy-editor", "Enemies editor", "Edit monster stats, elements, statuses, rewards, formations and encounters as a file mod.",
                 EnemyEditorView.OpenFromLauncher);
+            // lane B138: the editors on the shared backend (ffxu_editor_call) and record view
+            LauncherEntries.Add("kernel-editor", "Kernel tables", "Edit items, abilities, equipment, treasure, shops, characters and kernel text as a file mod (after a restart).",
+                KernelEditorView.OpenFromLauncher);
+            LauncherEntries.Add("text-editor", "Text", "Edit scene, battle, menu and kernel text with the other languages beside it (scenes and battles at their next load).",
+                TextEditorView.OpenFromLauncher);
         }
     }
 }
