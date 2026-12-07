@@ -937,6 +937,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the pad's Start while walking; also Enter or pad South on the title's Load page and on a save sphere's Save page.
      Result:
 
+132. **Kernel tables and text editors** (lane B138 `kernel-text-editor`; landed c33f779c; next build). Dev builds:
+     `~` › Kernel tables shows the game's 30 data tables (items, abilities, shops, ...) grouped, with search, what each
+     field means, the original value beside your edit, and Save/Revert. `~` › Text shows all 458 text documents in all
+     8 languages side by side, control codes as tags, with search and Save/Revert. Edits go only to the `ffxu-editor`
+     mod; tables and menu text need a restart (the windows say so), scene and battle lines apply at the next load.
+     The editors follow the game's language when Settings › Text language is "Game default". Opening is quick now
+     (about 10 ms of main-thread work, the rest on a worker). Try: set Potion's power to 10, save, restart with mods on
+     and use one in a fight; change one of Keepa's lines in Besaid and talk to Keepa; then Revert whole mod.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

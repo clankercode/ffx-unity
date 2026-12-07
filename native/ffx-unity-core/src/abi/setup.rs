@@ -174,6 +174,7 @@ mod tests {
     #[test]
     fn game_check_accepts_the_supported_copy_when_supplied() {
         let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
+            crate::test_support::skipped("abi::setup::game_check_accepts_the_supported_copy_when_supplied");
             return;
         };
         let result = check(Path::new(&game));

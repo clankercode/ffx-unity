@@ -1,4 +1,4 @@
-// FFXU (lane B134, enemy-editor): pure C# data model, JSON codecs, filtering, diff tracking,
+// FFXU (lane B134, enemy-editor; B138 moved the record onto the shared EditorRecord): pure C# data model, JSON codecs, filtering, diff tracking,
 // and save-payload builders for the in-game Enemies & Formations editor.
 #nullable enable
 using System;
@@ -34,128 +34,25 @@ namespace FFXU.Runtime.DebugTools
         public List<EnemyBattleRef> Battles = new List<EnemyBattleRef>();
     }
 
-    public sealed class EnemyFieldDef
-    {
-        public string Key = "";
-        public string Label = "";
-        public string Doc = "";
-        public string Group = "";
-        public string Kind = "int";
-        public long Min;
-        public long Max = 255;
-        public bool RequiresRestart;
-    }
-
-    public sealed class EnemyOption
-    {
-        public int Value;
-        public string Label = "";
-    }
-
-    public sealed class EnemyMonsterRecord
+    /// <summary>A monster record: the shared <see cref="EditorRecord"/> (values, originals, draft, fields, options)
+    /// plus the monster's code, archive path, model and battles.</summary>
+    public sealed class EnemyMonsterRecord : EditorRecord
     {
         public int Id;
         public string Code = "";
         public string ArchivePath = "";
         public string Model = "";
-        public bool Modified;
-        public Dictionary<string, object> Values = new Dictionary<string, object>(StringComparer.Ordinal);
-        public Dictionary<string, object> Originals = new Dictionary<string, object>(StringComparer.Ordinal);
-        public Dictionary<string, object> Draft = new Dictionary<string, object>(StringComparer.Ordinal);
-        public List<EnemyFieldDef> Fields = new List<EnemyFieldDef>();
-        public List<EnemyOption> Items = new List<EnemyOption>();
         public List<EnemyBattleRef> Battles = new List<EnemyBattleRef>();
 
-        public bool IsDirty => Draft.Count > 0;
-
-        public object GetCurrent(string key)
-        {
-            if (Draft.TryGetValue(key, out var d)) return d;
-            return Values.TryGetValue(key, out var v) ? v : 0L;
-        }
-
-        public object GetOriginal(string key) =>
-            Originals.TryGetValue(key, out var v) ? v : 0L;
-
-        public long GetLong(string key) => ToLong(GetCurrent(key));
-        public long GetOriginalLong(string key) => ToLong(GetOriginal(key));
-        public string GetString(string key) => GetCurrent(key)?.ToString() ?? "";
-        public string GetOriginalString(string key) => GetOriginal(key)?.ToString() ?? "";
-
-        public bool IsDrafted(string key) => Draft.ContainsKey(key);
-
-        public bool IsChangedFromOriginal(string key) => !ValuesEqual(GetCurrent(key), GetOriginal(key));
-
-        public void SetDraft(string key, object value)
-        {
-            if (Values.TryGetValue(key, out var saved) && ValuesEqual(saved, value))
-                Draft.Remove(key);
-            else
-                Draft[key] = value;
-        }
-
-        public void RevertFieldToOriginal(string key)
-        {
-            if (!Originals.TryGetValue(key, out var orig)) return;
-            SetDraft(key, orig);
-        }
-
-        public void DiscardDraft() => Draft.Clear();
-
-        public string BuildSaveChangesJson()
-        {
-            var obj = new JObject();
-            foreach (var kv in Draft)
-                obj[kv.Key] = kv.Value is string s ? new JValue(s) : new JValue(ToLong(kv.Value));
-            return obj.ToString(Formatting.None);
-        }
-
-        public string FormatValue(EnemyFieldDef field, object value)
-        {
-            if (field.Kind == "text" || field.Kind == "textarea")
-                return value?.ToString() ?? "";
-            long n = ToLong(value);
-            if (field.Kind == "elem_mask")
-                return FormatElementMask((int)n);
-            if (field.Kind == "item")
-                return ItemName((int)n);
-            return n.ToString(CultureInfo.InvariantCulture);
-        }
+        /// <summary>The item picker's options (drops, steal, bribe).</summary>
+        public List<EditorOption> Items => Options.TryGetValue("item", out var l) ? l : new List<EditorOption>();
 
         public string ItemName(int value)
         {
-            for (int i = 0; i < Items.Count; i++)
-                if (Items[i].Value == value) return Items[i].Label;
+            var items = Items;
+            for (int i = 0; i < items.Count; i++)
+                if (items[i].Value == value) return items[i].Label;
             return value == 0 ? "(none)" : $"0x{value:x4}";
-        }
-
-        public static string FormatElementMask(int mask)
-        {
-            if ((mask & 0x1f) == 0) return "(none)";
-            var parts = new List<string>(5);
-            if ((mask & 0x01) != 0) parts.Add("Fire");
-            if ((mask & 0x02) != 0) parts.Add("Ice");
-            if ((mask & 0x04) != 0) parts.Add("Lightning");
-            if ((mask & 0x08) != 0) parts.Add("Water");
-            if ((mask & 0x10) != 0) parts.Add("Holy");
-            return string.Join(", ", parts);
-        }
-
-        public static long ToLong(object? value)
-        {
-            if (value == null) return 0;
-            if (value is long l) return l;
-            if (value is int i) return i;
-            if (value is ulong ul) return unchecked((long)ul);
-            if (value is double d) return (long)d;
-            return long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
-        }
-
-        public static bool ValuesEqual(object? a, object? b)
-        {
-            if (a is string sa && b is string sb) return string.Equals(sa, sb, StringComparison.Ordinal);
-            if (a is string || b is string) return string.Equals(a?.ToString(), b?.ToString(), StringComparison.Ordinal);
-            return ToLong(a) == ToLong(b);
         }
     }
 
@@ -217,7 +114,7 @@ namespace FFXU.Runtime.DebugTools
         public bool BtlModified;
         public List<string> SharedWith = new List<string>();
         public List<EncounterGroupDetail> Groups = new List<EncounterGroupDetail>();
-        public List<EnemyOption> MonsterOptions = new List<EnemyOption>();
+        public List<EditorOption> MonsterOptions = new List<EditorOption>();
     }
 
     /// <summary>Pure state and JSON parsers for the Enemies &amp; Formations editor.</summary>
@@ -287,40 +184,12 @@ namespace FFXU.Runtime.DebugTools
                 Code = root.Value<string>("code") ?? "",
                 ArchivePath = root.Value<string>("archive_path") ?? "",
                 Model = root.Value<string>("model") ?? "",
-                Modified = root.Value<bool?>("modified") ?? false,
             };
-            ReadValueMap(root["values"] as JObject, rec.Values);
-            ReadValueMap(root["originals"] as JObject, rec.Originals);
-            if (root["fields"] is JArray fields)
-            {
-                foreach (var f in fields)
-                {
-                    if (f is not JObject fo) continue;
-                    rec.Fields.Add(new EnemyFieldDef
-                    {
-                        Key = fo.Value<string>("key") ?? "",
-                        Label = fo.Value<string>("label") ?? "",
-                        Doc = fo.Value<string>("doc") ?? "",
-                        Group = fo.Value<string>("group") ?? "Stats",
-                        Kind = fo.Value<string>("kind") ?? "int",
-                        Min = fo.Value<long?>("min") ?? 0,
-                        Max = fo.Value<long?>("max") ?? 255,
-                        RequiresRestart = fo.Value<bool?>("requires_restart") ?? false,
-                    });
-                }
-            }
-            if (root["items"] is JArray items)
-            {
-                foreach (var it in items)
-                {
-                    if (it is not JObject io) continue;
-                    rec.Items.Add(new EnemyOption
-                    {
-                        Value = io.Value<int?>("value") ?? 0,
-                        Label = io.Value<string>("label") ?? "",
-                    });
-                }
-            }
+            rec.ReadShared(root);
+            // B134's shape (top-level "items", kind "item") still reads: as the "item" reference list
+            if (root["items"] is JArray items) rec.Options["item"] = EditorRecord.ParseOptions(items);
+            foreach (var f in rec.Fields)
+                if (f.Kind == "item") { f.Kind = "ref"; f.Ref = "item"; }
             if (root["battles"] is JArray battles)
             {
                 foreach (var b in battles)
@@ -432,7 +301,7 @@ namespace FFXU.Runtime.DebugTools
                 foreach (var o in opts)
                 {
                     if (o is not JObject oo) continue;
-                    detail.MonsterOptions.Add(new EnemyOption
+                    detail.MonsterOptions.Add(new EditorOption
                     {
                         Value = oo.Value<int?>("value") ?? 0,
                         Label = oo.Value<string>("label") ?? "",
@@ -528,22 +397,5 @@ namespace FFXU.Runtime.DebugTools
             FieldName = bo.Value<string>("field_name") ?? "",
             File = bo.Value<string>("file") ?? "",
         };
-
-        private static void ReadValueMap(JObject? src, Dictionary<string, object> dst)
-        {
-            dst.Clear();
-            if (src == null) return;
-            foreach (var prop in src.Properties())
-            {
-                if (prop.Value.Type == JTokenType.String)
-                    dst[prop.Name] = prop.Value.Value<string>() ?? "";
-                else if (prop.Value.Type == JTokenType.Integer)
-                    dst[prop.Name] = prop.Value.Value<long>();
-                else if (prop.Value.Type == JTokenType.Float)
-                    dst[prop.Name] = (long)prop.Value.Value<double>();
-                else if (prop.Value.Type == JTokenType.Boolean)
-                    dst[prop.Name] = prop.Value.Value<bool>() ? 1L : 0L;
-            }
-        }
     }
 }

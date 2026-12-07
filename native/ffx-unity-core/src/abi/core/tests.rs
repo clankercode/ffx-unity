@@ -312,7 +312,7 @@ fn check_hidden(g: *mut Game, shown_rate: f64) {
 #[test]
 fn headless_real_clock_and_besaid_devsave() {
     let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("skipping headless test (FFX_GAME_DIR is unset)");
+        crate::test_support::skipped("abi::core::headless_real_clock_and_besaid_devsave");
         return;
     };
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));

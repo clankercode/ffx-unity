@@ -49,6 +49,12 @@ namespace FFXU.Modding
         bool ClearFileOverride(string modId, string archivePath);
         /// <summary>Lane B134 (API 3): clears every live file override owned by <paramref name="modId"/>.</summary>
         void ClearFileOverrides(string modId);
+        /// <summary>Lane B138 (API 4): kernel table <paramref name="table"/>'s record <paramref name="id"/> as the game sees it
+        /// (editor mod included), as a JSON object of its fields; null with <paramref name="error"/> when unavailable.</summary>
+        string ReadKernelJson(string table, int id, out string error);
+        /// <summary>Lane B138 (API 4): line <paramref name="key"/> of message document <paramref name="document"/>
+        /// (<c>scene:bsil0000</c> …) in the player's language with its codes as tags; null with <paramref name="error"/>.</summary>
+        string ReadMessage(string document, string key, out string error);
     }
 
     /// <summary>

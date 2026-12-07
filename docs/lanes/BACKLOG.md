@@ -143,6 +143,19 @@ entry, move it into that lane's brief and delete it here.
   - Dev builds keep the live overlay hook with mods off (for the editor): the owner's call if "mods off = no hook"
     should hold in dev builds too.
   - Next editors: kernel tables and text, then story and plot.
+  - **Kernel tables and text: landed c33f779c** (lane B138 `kernel-text-editor`, owner check 132; agy Neon review:
+    land with follow-ups, 8 fixes: editor paths and symbolic links contained, unclosed/NUL text tags refused, size/open
+    pins bounded with the revert race closed, opens on a worker (Enemies cold 254 → 11 ms main thread), hidden editor
+    windows take no focus, Lua API 4 key checks, a native test race, the editors follow the game's language). One
+    native backend (`editor_mod`, `ffxu_editor_call`) for every editor; Lua API 4 reads (`ffxu.data.kernel`,
+    `ffxu.data.message`). The first two items above are done. Left:
+    - `--battle-ui-click-target` stops at step 1 on devsave 7, even with mods off (BattleUiSelfTest.cs:545-572).
+    - Upstream: `ffx-text` `Charset::encode` accepts unclosed `{01`, a lone `}` and `{raw:00}` (lib.rs:315); write
+      it up in `docs/upstream/` (FFXU guards it in `editor_mod::encode_text`).
+    - `tools/native.sh test` with `FFX_GAME_DIR=""` exported (empty, not unset) and no game found.
+    - Text editor: brighter other-language text on edited rows; Kernel editor: long table subtitles ellipsized.
+    - Next editor: story and plot (`story.*` ops over the story value and flags, per-map event scripts through
+      atel_view's decoder, jump to the room through room-warp; it writes developer saves, so no restart).
 - **Lua mods with live reload** (REQUIREMENTS: "pluggable architecture"; the owner: "support lua mods or something
   like that which allows live reloading"; design section 11.0). Lane B62 `lua-mods` (Opus high, brief
   `docs/lanes/briefs/B62-lua-mods.md`, 2026-12-06 02:33): MoonSharp, `<data>/mods/<id>/mod.toml`, a sandboxed API v1
