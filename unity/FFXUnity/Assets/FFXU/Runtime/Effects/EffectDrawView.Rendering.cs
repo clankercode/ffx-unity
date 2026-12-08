@@ -717,6 +717,7 @@ namespace FFXU.Runtime.Effects
         private Material MaterialFor(string name, Look l, bool linear, uint update, TextureFetcher fetch)
         {
             var key = (name, l, linear);
+            if (name == VideoTextureName) return VideoMaterial(key, l, linear);
             if (_materials.TryGetValue(key, out var m)) return m;
             Texture2D texture = null;
             if (name.Length != 0 && name != FrameBufferName && !_textures.TryGetValue(name, out texture))
@@ -757,6 +758,41 @@ namespace FFXU.Runtime.Effects
             m.SetInt("_SrcAlpha", (int)l.SrcAlpha); m.SetInt("_DstAlpha", (int)l.DstAlpha); m.SetInt("_AlphaOp", (int)l.AlphaOp);
             return _materials[key] = m;
         }
+
+        /// <summary>
+        /// Lane B163: the material of a texture-video draw, sampling the open movie's live picture
+        /// (<see cref="Media.TextureVideo.Picture"/>; a new movie gets its own texture, so it is set on every call). Null
+        /// while the picture is still coming (the draw waits, and the capture is drawn again); with no movie at all, or
+        /// one that cannot be decoded, the draw is left out rather than drawn as a white quad.
+        /// </summary>
+        private Material VideoMaterial((string, Look, bool) key, Look l, bool linear)
+        {
+            var picture = Media.TextureVideo.Picture;
+            if (picture == null)
+            {
+                if (Media.TextureVideo.Waiting) { _pending = true; _atRetry = true; }
+                return null;
+            }
+            if (!_materials.TryGetValue(key, out var m))
+            {
+                m = new Material(_shader);
+                m.EnableKeyword("FFX_TEXTURE");
+                if (linear) m.EnableKeyword("FFX_AFTER_POST");
+                m.SetInt("_Form", l.Form); m.SetInt("_AddressU", l.U); m.SetInt("_AddressV", l.V);
+                m.SetInt("_ZTest", (int)l.Test); m.SetInt("_ZWrite", l.Write ? 1 : 0); m.SetInt("_ColorMask", l.Mask);
+                m.SetInt("_SrcBlend", (int)l.Src); m.SetInt("_DstBlend", (int)l.Dst); m.SetInt("_BlendOp", (int)l.Op);
+                m.SetInt("_SrcAlpha", (int)l.SrcAlpha); m.SetInt("_DstAlpha", (int)l.DstAlpha); m.SetInt("_AlphaOp", (int)l.AlphaOp);
+                _materials[key] = m;
+            }
+            if (m.GetTexture(TexId) != picture)
+            {
+                m.SetTexture(TexId, picture);
+                m.SetFloat(TexSrgbId, Media.TextureVideo.PictureIsSrgb(picture) ? 1 : 0);
+            }
+            return m;
+        }
+
+        private static readonly int TexId = Shader.PropertyToID("_Tex"), TexSrgbId = Shader.PropertyToID("_TexSrgb");
 
         private bool _fallsHidden;
 
