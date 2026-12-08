@@ -228,7 +228,6 @@ pub unsafe extern "C" fn ffxu_decode_text(
 }
 
 text_call!(ffxu_kernel_name(id: i64); language; u16::try_from(id).ok().and_then(|id| classic().kernel_name(language, id)).unwrap_or_default());
-// lane B152 (abilities-page): the same id's description, "" without one
 text_call!(ffxu_kernel_help(id: i64); language; u16::try_from(id).ok().and_then(|id| classic().kernel_help(language, id)).unwrap_or_default());
 text_call!(ffxu_grid_node_name(kind: i64); language; u16::try_from(kind).ok().and_then(|id| classic().grid_node_name(language, id)).unwrap_or_default());
 text_call!(ffxu_place_name(index: i64); language; u16::try_from(index).ok().and_then(|id| classic().place_name(language, id)).unwrap_or_default());

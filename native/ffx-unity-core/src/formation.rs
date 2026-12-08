@@ -105,7 +105,7 @@ impl Default for FormationState {
     }
 }
 
-fn read_help_bytes<S: Source>(mem: &Overlay<'_, S>, addr: u32, out: &mut [u8; HELP_BYTES]) -> u8 {
+pub(crate) fn read_help_bytes<S: Source>(mem: &Overlay<'_, S>, addr: u32, out: &mut [u8; HELP_BYTES]) -> u8 {
     if addr == 0 {
         return 0;
     }
@@ -242,7 +242,7 @@ pub fn state() -> FormationState {
     *newest().lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn read_u32_arena(arena: &Arena, addr: u32) -> u32 {
+pub(crate) fn read_u32_arena(arena: &Arena, addr: u32) -> u32 {
     if !arena.is_mapped(addr, 4) {
         return 0;
     }
