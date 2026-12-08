@@ -392,5 +392,63 @@ namespace FFXU.Tests.EditMode
             }
             finally { Object.DestroyImmediate(go); }
         }
+
+        [Test]
+        public void ViewShareClipsAtTheNearPlaneNotTheEye()
+        {
+            // lane B163: lchb13's light shafts pass between 0.5 and 1 in front of the camera; at the game's near plane
+            // (1) the camera draws none of a sheet at 0.75, so the share is 0 there and the whole view at 0.5
+            var go = new GameObject("uw-near-cam");
+            try
+            {
+                var cam = go.AddComponent<Camera>();
+                cam.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                cam.fieldOfView = 90f;
+                cam.aspect = 1f;
+                cam.farClipPlane = 1000f;
+                var frame = new EffectDrawView.Frame { VertexCount = 4, IndexCount = 6 };
+                EffectDrawView.Grow(ref frame.Positions, 4);
+                EffectDrawView.Grow(ref frame.Colours, 4);
+                EffectDrawView.Grow(ref frame.Indices, 6);
+                frame.Positions[0] = new Vector3(-5, -5, .75f);
+                frame.Positions[1] = new Vector3(5, -5, .75f);
+                frame.Positions[2] = new Vector3(5, 5, .75f);
+                frame.Positions[3] = new Vector3(-5, 5, .75f);
+                for (int i = 0; i < 4; i++) frame.Colours[i] = Color.white;
+                frame.Indices[0] = 0; frame.Indices[1] = 1; frame.Indices[2] = 2;
+                frame.Indices[3] = 0; frame.Indices[4] = 2; frame.Indices[5] = 3;
+                var draw = new EffectDrawView.Draw { Pass = EffectDrawView.PassMain, First = 0, Vertices = 4, IndexFirst = 0, IndexCount = 6 };
+
+                cam.nearClipPlane = .5f;
+                Assert.AreEqual(1f, EffectDrawView.ViewShare(frame, draw, cam.projectionMatrix * cam.worldToCameraMatrix), 1e-3f);
+                cam.nearClipPlane = 1f;
+                Assert.AreEqual(0f, EffectDrawView.ViewShare(frame, draw, cam.projectionMatrix * cam.worldToCameraMatrix), 1e-4f);
+
+                // a floor sheet from 0.5 to 3 in front: at near 1 only its part beyond 1 counts
+                frame.Positions[0] = new Vector3(-10, -.5f, .5f);
+                frame.Positions[1] = new Vector3(10, -.5f, .5f);
+                frame.Positions[2] = new Vector3(10, -.5f, 3);
+                frame.Positions[3] = new Vector3(-10, -.5f, 3);
+                var vp = cam.projectionMatrix * cam.worldToCameraMatrix;
+                float share = EffectDrawView.ViewShare(frame, draw, vp);
+                // viewport y = (1 + y / z) / 2: the floor at y = -0.5 fills 0.25..5/12 from z = 1 to 3, and 0..5/12 from 0.5
+                Assert.AreEqual(5f / 12 - .25f, share, 2e-3f);
+                cam.nearClipPlane = .5f;
+                Assert.AreEqual(5f / 12, EffectDrawView.ViewShare(frame, draw, cam.projectionMatrix * cam.worldToCameraMatrix), 2e-3f);
+            }
+            finally { Object.DestroyImmediate(go); }
+        }
+
+        [TestCase(1f, true, 1f)]
+        [TestCase(2f, true, 2f)]
+        [TestCase(-1f, true, 1f)]
+        [TestCase(0f, true, 1f)]
+        [TestCase(float.NaN, true, 1f)]
+        [TestCase(.001f, true, StateView3D.OwnModeNear)]
+        [TestCase(1000f, true, 100f)]
+        [TestCase(1f, false, StateView3D.OwnModeNear)]
+        [TestCase(-1f, false, StateView3D.OwnModeNear)]
+        public void TheGameCameraDrawsWithTheGamesNearPlane(float gameNear, bool gameCamera, float expected) =>
+            Assert.AreEqual(expected, StateView3D.NearFor(gameNear, gameCamera), 1e-6f);
     }
 }
