@@ -990,6 +990,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      until you pick).
      Result:
 
+138. **Plants are there when a room appears, and reach twice as far** (lane B141 `foliage-distance`; landed
+     e9eb73ac; next build). Your report: grass and plants pop in a frame or two after leaving Besaid's huts, and
+     shrink away too close. Try in Remastered: walk out of the three huts on the right of Besaid village, then
+     across the beach, crossroads and falls, and into Kilika woods or Mi'ihen. Are the plants already there as each
+     room fades in? Down a long outdoor stretch, do plants stay about twice as far and still shrink away smoothly at
+     the far edge? Also at ×2/×4, coming back from a battle, and after F7 to Classic (Classic and Foliage Off never
+     pause or hold black). A white story fade should stay white.
+     Known: debug warps (Room Graph) have no fade, so plants still appear over a few frames there.
+     Result:
+
+139. **Reserve members pose on the battle swap screen** (lane B145 `reserve-pose`; landed b386cd53; next build).
+     Your report: reserve avatars stand in a T-pose. Try: any battle with reserve members (a 7-member save), open
+     Party (the swap screen) in both looks, at 16:9 and 21:9. Does each reserve portrait play that character's own
+     smooth battle idle at the same framing as the active portraits, with no T-pose flash or hitch on first open?
+     Does it follow ×2/×4, freeze under Pause and Esc, and stop when the swap screen shuts?
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

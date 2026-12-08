@@ -1366,6 +1366,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   with distance from the camera too soon: about 2x the distance (today `FoliageGrass` 400, `FloraGroundCover` 300,
   `FloraJointPlants` 240, `FloraDetail` 175, `FloraBushes` 420, `FloraVines` 380, `FloraUnderwater` 460, each
   shrinking over its last 25-30%). Measure the cost. Lane B141 `foliage-distance`.
+  **Done: B141 `foliage-distance` landed e9eb73ac** (Opus lane dd9a3e5c; agy Neon review: land with follow-ups, 5
+  fixes: live Classic never holds or blacks out, the hold only over black fades (additive flashes don't count),
+  the room decided on release and the hold cleared on disable or refusal, non-finite distance scales clamped,
+  `LastHoldMs` reset on a room change). A room's first picture is held under its fade until foliage is revealed;
+  every distance is 2x and still shrinks over its last stretch. Pop-in 0 frames in every measured room (75/22/40
+  frames with the hold off); results-load-flash, shatter and load-hold self-tests PASS; sweep 3/3; GPU at 2x
+  about ±0.02 ms; post-land 166/0/4. Follow-ups: a 3D indoor room with 0 plants still runs its probe pass (≤2 s cap,
+  usually a few hundred ms) before it knows; debug warps (`--foliage-jump`, Room Graph) have no fade, so no hold.
 
 - **The bug report box should word-wrap** (owner, 2026-12-08 17:2x: "change: bug report should word wrap"). The box
   is a multiline `TextField` (`Debug/BugReports.cs:853`, USS `.pc-report-input` in `UI/Resources/pc-menu.uss`) with
@@ -1386,6 +1394,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `Bones.Rest()`; `BattlePortraits.AimReserve` frames the wide T-pose box). Give them the character's own battle
   idle (animated, blended between updates like every 3D animation), or at least a still idle frame, and refit the
   framing. Lane B145 `reserve-pose`.
+  **Done: B145 `reserve-pose` landed b386cd53** (Opus lane 2fce2102; agy Neon review: land, 4 fixes: the idle clock
+  follows `GameTime` and holds under Pause and the Esc menu, clips load off the main thread (the first open blocked
+  about 21 ms) with the cache capped at 64, `c008` Seymour's idle and pruning fixed, native clip bounds guarded with
+  C header and ABI tests). Each reserve portrait plays its character's own battle idle (`ReserveIdle`, read from
+  the `.chr` motion table by a new native call), blended between updates and framed like the active portraits.
+  Full EditMode 2034/0/10, native 346, x-boss 16:9 and 21:9 PASS. No follow-ups.
 
 - **Monster HP labels follow their monster in steps, not smoothly** (owner bug report 2026-12-08 17:20, `kami00_a`,
   Buer and Kusariqqu, 90 fps, 2×: "Are their positions only updated at 30fps?"). The labels are the `encounters` Lua
