@@ -180,6 +180,7 @@ namespace FFXU.Runtime.UI
             var layer = new GameObject("FFXU game UI");
             layer.transform.SetParent(GameHost.Instance.transform, false);
             layer.AddComponent<Ui>();
+            layer.AddComponent<UiFollowers>();
             layer.AddComponent<UiSelfTest>();
         }
 
@@ -478,6 +479,7 @@ namespace FFXU.Runtime.UI
                 {
                     _hud.Place();
                     Battle.Place();
+                    _followersFrame = Time.frameCount;
                     _legacySaves.Render(s, Flash);
                 }
                 // A sphere's prompt/fade removes field control before the native save
@@ -1040,6 +1042,29 @@ namespace FFXU.Runtime.UI
         }
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
+
+        /// <summary>Lane B146: the frame <see cref="LateUpdate"/> placed the battle UI in (the followers go after it).</summary>
+        private int _followersFrame = -1;
+
+        /// <summary>
+        /// Lane B146: what the battle UI puts over a battler (damage numbers, target hands), placed after the camera
+        /// and the models (<see cref="UiFollowers"/>), and only in a frame the battle UI was placed in.
+        /// </summary>
+        internal void PlaceFollowers()
+        {
+            if (_followersFrame != Time.frameCount || Pause.Blocking) return;
+            try
+            {
+                _hud.PlaceFollowers();
+                Battle.PlaceFollowers();
+            }
+            catch (Exception e)
+            {
+                if (_reportedFailure) return;
+                _reportedFailure = true;
+                Debug.LogException(e);
+            }
+        }
     }
 
     internal sealed class UiText
