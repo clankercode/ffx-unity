@@ -75,18 +75,13 @@ namespace FFXU.Runtime.UI.PartyPicker
             _sentAny = false; _lastWasCommit = false;
         }
 
-        private bool CommitInFlight(PartyPickerState s, double now)
-        {
-            Observe(s);
-            return _lastWasCommit && now - _commitAt < CommitHoldSeconds;
-        }
-
         /// <summary>A click on the member in the game's row <paramref name="row"/>: refused when the game would refuse it.</summary>
         public bool Click(int row, PartyPickerState s, double now)
         {
+            Observe(s);
             if (s == null || !s.Open || !s.CanChoose(row)) return false;
             if (s.Mode == PickerMode.Target && (!s.Single || !s.InputReady)) return false;
-            if (CommitInFlight(s, now)) return false;
+            if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
             var goal = s.Mode == PickerMode.Page ? Goal.Switch : Goal.Pick;
             if (_goal == goal && _target == row && _mode == s.Mode) return true;
             Start(goal, row, s, now);
@@ -99,8 +94,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// </summary>
         public bool ConfirmAll(PartyPickerState s, double now)
         {
+            Observe(s);
             if (s == null || s.Mode != PickerMode.Target || s.Single || s.TargetMask == 0 || !s.InputReady) return false;
-            if (CommitInFlight(s, now)) return false;
+            if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
             if (_goal == Goal.Pick && _target < 0 && _mode == s.Mode) return true;
             Start(Goal.Pick, -1, s, now);
             return true;
@@ -109,8 +105,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>Back: the game's own cancel, once.</summary>
         public bool Cancel(PartyPickerState s, double now)
         {
+            Observe(s);
             if (s == null || !s.Open || s.Mode == PickerMode.Page) return false;
-            if (CommitInFlight(s, now)) return false;
+            if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
             if (_goal == Goal.Cancel && _mode == s.Mode) return true;
             Start(Goal.Cancel, -1, s, now);
             return true;
