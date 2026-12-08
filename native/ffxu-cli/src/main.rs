@@ -171,6 +171,10 @@ fn doctor(game: &Path, cache: Option<&Path>) -> Result<(), Box<dyn std::error::E
         Ok(None) => println!("cache: pass --cache DIR to check free space"),
         Err(e) => println!("cache: {e}"),
     }
+    // lane B166 (B156 follow-up): stale or missing rig maps, and how to rebuild them
+    if let Some(cache) = cache {
+        println!("{}", ffx_import::rig::rig_cache_status(cache).describe());
+    }
     check.archive?;
     if !check.executable?.supported {
         return Err("FFX.exe does not match the pinned core's supported build".into());

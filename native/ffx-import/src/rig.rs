@@ -2469,6 +2469,95 @@ fn is_current_rig_file(path: &Path) -> bool {
         .is_some_and(|v| v.get("format").and_then(Value::as_u64) == Some(FORMAT))
 }
 
+/// What the cache holds of the rig maps (lane B166, the B156 follow-up: doctor
+/// and first run notice missing or stale maps). Read from the cache's files
+/// only: no archive is opened, so it is cheap enough for every start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RigCacheStatus {
+    /// Classic character models in the cache (`chr/<model>.glb`).
+    pub models: usize,
+    /// Rig maps in [`FORMAT`].
+    pub current: usize,
+    /// Rig maps of another format, or unreadable: rewritten by the next import.
+    pub stale: usize,
+    /// Classic models without a rig map beside them.
+    pub missing: usize,
+    /// A few stale or missing model names, for the message.
+    pub examples: Vec<String>,
+}
+
+impl RigCacheStatus {
+    /// True when every map is current and none is missing (an empty cache too).
+    #[must_use]
+    pub const fn ok(&self) -> bool {
+        self.stale == 0 && self.missing == 0
+    }
+
+    /// One line for doctor and the first-run log, with how to rebuild.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        if self.ok() {
+            return format!(
+                "rig maps: {} current for {} cached character model(s)",
+                self.current, self.models
+            );
+        }
+        let names = if self.examples.is_empty() {
+            String::new()
+        } else {
+            format!(" (e.g. {})", self.examples.join(", "))
+        };
+        format!(
+            "rig maps: {} stale and {} missing of {} cached character model(s){names}; \
+rebuild them all with `ffx-import --game-dir DIR --out CACHE rig-maps` (no model is \
+re-imported); FFX Unity also rewrites each one when its model next loads",
+            self.stale, self.missing, self.models
+        )
+    }
+}
+
+/// Checks the rig maps in `cache` (`<cache>/chr/*.rig.json`) against the
+/// classic models there (`<cache>/chr/*.glb`). A map without a model is
+/// counted as current or stale like the others (the `rig-maps` step writes
+/// maps for models not imported yet). Reads only the `format` field.
+#[must_use]
+pub fn rig_cache_status(cache: &Path) -> RigCacheStatus {
+    const EXAMPLES: usize = 5;
+    let mut status = RigCacheStatus::default();
+    let Ok(entries) = std::fs::read_dir(cache.join("chr")) else {
+        return status;
+    };
+    let mut models = Vec::new();
+    let mut maps = HashSet::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(model) = name.strip_suffix(".rig.json") {
+            maps.insert(model.to_ascii_lowercase());
+            if is_current_rig_file(&entry.path()) {
+                status.current += 1;
+            } else {
+                status.stale += 1;
+                if status.examples.len() < EXAMPLES {
+                    status.examples.push(model.to_string());
+                }
+            }
+        } else if let Some(model) = name.strip_suffix(".glb") {
+            models.push(model.to_ascii_lowercase());
+        }
+    }
+    models.sort_unstable();
+    status.models = models.len();
+    for model in models {
+        if !maps.contains(&model) {
+            status.missing += 1;
+            if status.examples.len() < EXAMPLES {
+                status.examples.push(model);
+            }
+        }
+    }
+    status
+}
+
 fn write_rig_file(out: &Path, rig: &RigMap) -> std::io::Result<()> {
     if is_current_rig_file(out) {
         return Ok(());
@@ -3203,5 +3292,49 @@ mod tests {
         let m001 = imp.rig_map("m001").unwrap();
         assert_eq!(m001.kind, RigKind::Creature);
         assert!(m001.bone("Root").is_some() && m001.bone("Head").is_some());
+    }
+
+    /// Lane B166: doctor and first run tell current, stale and missing maps
+    /// apart from the cache's files alone.
+    #[test]
+    fn rig_cache_status_counts_current_stale_and_missing() {
+        let dir = std::env::temp_dir().join(format!("ffxu-rig-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // no cache folder yet: nothing to say, and nothing wrong
+        let empty = rig_cache_status(&dir);
+        assert_eq!(empty, RigCacheStatus::default());
+        assert!(empty.ok());
+
+        let chr = dir.join("chr");
+        std::fs::create_dir_all(&chr).unwrap();
+        let (bones, points) = synthetic_person(false, false);
+        let rig = label_person("c_ok", &bones, &points).unwrap();
+        // c_ok: model and current map; c_old: model and a format-1 map; c_none: model only;
+        // c_map: a current map without its model (the rig-maps step writes those)
+        for model in ["c_ok", "c_old", "c_none"] {
+            std::fs::write(chr.join(format!("{model}.glb")), b"glb").unwrap();
+        }
+        write_rig_file(&rig_path(&dir, "c_ok"), &rig).unwrap();
+        write_rig_file(&rig_path(&dir, "c_map"), &rig).unwrap();
+        std::fs::write(rig_path(&dir, "c_old"), b"{\"format\":1}").unwrap();
+        std::fs::write(chr.join("c_ok.anim.json"), b"{}").unwrap();
+
+        let s = rig_cache_status(&dir);
+        assert_eq!((s.models, s.current, s.stale, s.missing), (3, 2, 1, 1));
+        assert!(!s.ok());
+        assert!(s.examples.contains(&"c_old".to_string()));
+        assert!(s.examples.contains(&"c_none".to_string()));
+        let line = s.describe();
+        assert!(line.contains("1 stale and 1 missing of 3"), "{line}");
+        assert!(line.contains("rig-maps"), "{line}");
+
+        // rewriting brings it back to ok
+        write_rig_file(&rig_path(&dir, "c_old"), &rig).unwrap();
+        write_rig_file(&rig_path(&dir, "c_none"), &rig).unwrap();
+        let s = rig_cache_status(&dir);
+        assert!(s.ok(), "{}", s.describe());
+        assert_eq!((s.current, s.stale, s.missing), (4, 0, 0));
+        assert!(s.describe().starts_with("rig maps: 4 current for 3"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
