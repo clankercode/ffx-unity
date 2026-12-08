@@ -8,6 +8,7 @@ using FFXU.Api;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
 
@@ -389,13 +390,40 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, "Key Items opened with 0 visible cells");
                     yield break;
                 }
+                int firstKey = -1;
+                for (int k = 0; k < page.State.ListTotal && k < ItemsState.MaxItems; k++)
+                {
+                    if (!page.State.Items[k].Empty) { firstKey = k; break; }
+                }
+                if (firstKey >= 0)
+                {
+                    yield return ScrollSlotIntoView(host, page, firstKey);
+                    if (_done) yield break;
+                    if (page.State.ListCursor != firstKey)
+                    {
+                        if (!page.ClickGridCellForTest(firstKey))
+                        {
+                            Finish(false, $"mouse click on key item slot {firstKey} refused");
+                            yield break;
+                        }
+                        yield return WaitUntil(() => page.State.Focus == ItemsFocus.KeyItems && page.State.ListCursor == firstKey && page.State.InputReady,
+                            $"walk to owned key item slot {firstKey}");
+                        if (_done) yield break;
+                    }
+                    yield return WaitSeconds(0.15);
+                    if (string.IsNullOrEmpty(page.Model.HelpLine))
+                    {
+                        Finish(false, $"expected non-empty description for owned key item slot {firstKey} (0x{page.State.Items[firstKey].Id:x4})");
+                        yield break;
+                    }
+                }
                 yield return Capture("11-key-items-remastered.png");
                 LiveLook.Set(true, "items selftest");
                 yield return WaitSeconds(0.2);
                 yield return Capture("12-key-items-classic.png");
                 LiveLook.Set(false, "items selftest");
                 yield return WaitSeconds(0.2);
-                Debug.Log($"ffx selftest items: Key Items OK (count={page.Model.NonEmptyCount}, help='{page.Model.HelpLine}')");
+                Debug.Log($"ffx selftest items: Key Items OK (count={page.Model.NonEmptyCount}, firstSlot={firstKey}, help='{page.Model.HelpLine}')");
 
                 // Back from Key Items -> Bar.
                 if (!page.ClickBackForTest()) { Finish(false, "Back from Key Items refused"); yield break; }
@@ -476,29 +504,52 @@ namespace FFXU.Runtime.SelfTests
         {
             Debug.Log("ffx selftest items: starting quick battle (8,0,0) to hurt a party member cleanly");
             host.Game!.RequestBattle(8, 0, 0);
-            yield return WaitUntil(() => host.View.Current is { } cs && cs.World.Battle && cs.Menus.BattleWindow != 0,
-                "battle command menu open", timeoutOverride: 25.0);
-            if (_done) yield break;
-            yield return WaitSeconds(0.35);
-
-            // Confirm Attack (cursor 0), switch target to party side (Right or Left), confirm to hurt an ally once.
-            host.TapUpdates(ConfirmScan);
-            yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.BattleTarget.Open,
-                "battle target select open", timeoutOverride: 10.0);
-            if (_done) yield break;
-            // Walk onto party side (Side == 0).
-            double sideDeadline = Time.realtimeSinceStartupAsDouble + 5.0;
-            int sideTries = 0;
-            while (host.View.Current is { } ts && ts.Menus.BattleTarget.Open && ts.Menus.BattleTarget.Side != 0
-                && Time.realtimeSinceStartupAsDouble < sideDeadline)
+            double battleDeadline = Time.realtimeSinceStartupAsDouble + 35.0;
+            double nextTap = 0;
+            double aimedAt = 0;
+            int victim = -1;
+            while (!_done)
             {
-                host.TapUpdates((sideTries++ & 1) == 0 ? LeftScan : RightScan);
-                yield return WaitUpdates(host, 10);
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > battleDeadline) { Finish(false, "timed out hurting an ally in battle"); yield break; }
+                var cs = host.View.Current;
+                if (cs == null || !cs.World.Battle) { yield return null; continue; }
+                if (AnyBattlerHurt(cs) && BattleData.Shared.View.ActingActor == BattleView.NoActor) break;
+                if (cs.Messages.Count > 0)
+                {
+                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.35; }
+                    yield return null;
+                    continue;
+                }
+                var data = BattleData.Shared;
+                if (cs.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
+                {
+                    if (victim >= 0 && now - aimedAt > 1.2)
+                    {
+                        aimedAt = now;
+                        Debug.Log($"ffx selftest items: aiming Attack at party battler {victim}");
+                        BattleData.Shared.PickTarget?.Invoke(victim, true);
+                    }
+                    yield return null;
+                    continue;
+                }
+                if (cs.Menus.BattleWindow != 0 && cs.Menus.BattleDepth == 0
+                    && data.View.ActingActor == BattleView.NoActor && ui.Battle.PanelOpen && now >= nextTap)
+                {
+                    int actor = data.View.List.Actor;
+                    victim = -1;
+                    foreach (var b in cs.Battlers)
+                    {
+                        if (b.Exists && b.Index < BattleHudView.FirstMonster && !b.Dead && b.MaxHp > 0 && b.Index != actor) { victim = b.Index; break; }
+                    }
+                    if (victim >= 0)
+                    {
+                        host.TapUpdates(ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan);
+                        nextTap = now + 0.35;
+                    }
+                }
+                yield return null;
             }
-            // Confirm attack on ally and wait for HP of some party member to drop.
-            host.TapUpdates(ConfirmScan);
-            yield return WaitUntil(() => AnyMemberHurt(host.View.Current),
-                "ally HP drops from battle attack", timeoutOverride: 15.0);
             if (_done) yield break;
             yield return WaitSeconds(0.5);
 
@@ -520,7 +571,7 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, "timed out returning to field after battle win");
                     yield break;
                 }
-                if (now - lastTap > 0.6 && (ui.Battle?.End?.Open == true || (cs != null && cs.Menus.MainMask != 0)))
+                if (now - lastTap > 0.6 && (ui.Battle?.End?.Open == true || (cs != null && (cs.Menus.MainMask != 0 || cs.Messages.Count > 0))))
                 {
                     host.TapUpdates(ConfirmScan);
                     lastTap = now;
@@ -530,15 +581,11 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitSeconds(0.5);
         }
 
-        private static bool AnyMemberHurt(Snapshot? s)
+        private static bool AnyBattlerHurt(Snapshot? s)
         {
-            if (s == null || !s.Save.Valid) return false;
-            foreach (byte id in s.Save.Frontline)
-            {
-                if (id < s.Save.Members.Count && s.Save.Members[id].MaxHp > 0
-                    && s.Save.Members[id].Hp < s.Save.Members[id].MaxHp)
-                    return true;
-            }
+            if (s == null || !s.World.Battle) return false;
+            foreach (var b in s.Battlers)
+                if (b.Exists && b.Index < BattleHudView.FirstMonster && b.MaxHp > 0 && b.Hp < b.MaxHp) return true;
             return false;
         }
 
