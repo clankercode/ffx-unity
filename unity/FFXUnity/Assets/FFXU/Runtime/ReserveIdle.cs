@@ -1,0 +1,173 @@
+#nullable enable
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Lane B145: the idle a party member out of the battle plays on the swap screen (Change, 0xa). The game
+    /// poses only the characters in the battle; a reserve member keeps whatever it was doing in the field, or
+    /// nothing, so FFXU plays the member's own motion clip itself (read from the archive by
+    /// <c>ffxu_classic_motion_clip</c>), blended between the clip's frames by real time at the game's speed.
+    /// </summary>
+    internal static class ReserveIdle
+    {
+        /// <summary>
+        /// Each party model's battle idle: the motion it plays from the battle's start and goes back to after its
+        /// turn (<c>Actor.Motion</c> logged live, devsave 52 battle 34,0,0; the first clip of its battle group
+        /// <c>resident1</c>). 0x1011 for Kimahri (c005) is that group's first motion; c008 (Seymour) has none.
+        /// </summary>
+        internal static int BattleIdle(string model) => model switch
+        {
+            "c001" => 0x109e, // Tidus
+            "c002" => 0x1047, // Yuna
+            "c003" => 0x1000, // Auron
+            "c004" => 0x1006, // Wakka
+            "c005" => 0x1011, // Kimahri
+            "c006" => 0x1003, // Lulu
+            "c007" => 0x1000, // Rikku
+            _ => -1,
+        };
+
+        /// <summary>
+        /// The motions to try for a reserve member, best first: its battle idle, then the motion the game left on
+        /// the actor (the field idle it stood in before the battle). The caller falls back to the rest pose.
+        /// </summary>
+        internal static void Candidates(string model, uint actorMotion, List<int> into)
+        {
+            into.Clear();
+            int battle = BattleIdle(model);
+            if (battle >= 0) into.Add(battle);
+            int own = (int)(actorMotion & 0xffff);
+            // a motion id is `character << 16 | number`; only the actor's own character's motions are in its groups
+            if (own != 0 && own != battle && actorMotion >> 16 == CharacterId(model)) into.Add(own);
+        }
+
+        /// <summary>A model name's character id (<c>kind &lt;&lt; 12 | number</c>): c001 is 1, m009 0x1009; -1 unknown.</summary>
+        internal static int CharacterId(string model)
+        {
+            if (model.Length != 4) return -1;
+            int kind = model[0] switch { 'c' => 0, 'm' => 1, 'n' => 2, 's' => 3, 'w' => 4, 'f' => 5, 'k' => 6, _ => -1 };
+            if (kind < 0 || !int.TryParse(model.AsSpan(1), out int number)) return -1;
+            return kind << 12 | number;
+        }
+
+        /// <summary>One motion clip: per frame, per PS2 bone, the local pose (translation, rotation, scale).</summary>
+        internal sealed class Clip
+        {
+            internal const int Stride = 10;
+            public readonly int Frames, Bones;
+            public readonly float Fps;
+            public readonly float[] Values;
+            /// <summary>Which motion this is (for the log and the report).</summary>
+            public int Motion;
+            /// <summary>0 the battle idle, 1 the field idle the actor stood in.</summary>
+            public int Kind;
+
+            public Clip(int frames, int bones, float fps, float[] values)
+            { Frames = frames; Bones = bones; Fps = fps; Values = values; }
+
+            /// <summary>The seconds one loop takes.</summary>
+            public float Length => Frames / Fps;
+
+            /// <summary>The bytes <c>ffxu_classic_motion_clip</c> gives (u32 frames, u32 bones, f32 fps, then the floats), in Unity's space.</summary>
+            internal static Clip? Parse(byte[] bytes)
+            {
+                if (bytes.Length < 12) return null;
+                int frames = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0));
+                int bones = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
+                float fps = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(8)));
+                if (frames <= 0 || bones <= 0 || frames > 100_000 || bones > 1024 || !(fps > 0.5f && fps < 1000f)) return null;
+                long count = (long)frames * bones * Stride;
+                if (bytes.Length != 12 + count * 4) return null;
+                var values = new float[count];
+                Buffer.BlockCopy(bytes, 12, values, 0, (int)count * 4);
+                for (int i = 0; i < values.Length; i++) if (!float.IsFinite(values[i])) return null;
+                // the export is in glTF's right-handed space; the models came in through glTFast, which mirrors X:
+                // a position (-x, y, z), a rotation (x, -y, -z, w), the same as every SkeletonNode_ it imported
+                for (int o = 0; o < values.Length; o += Stride)
+                {
+                    values[o] = -values[o];
+                    values[o + 4] = -values[o + 4];
+                    values[o + 5] = -values[o + 5];
+                }
+                return new Clip(frames, bones, fps, values);
+            }
+
+            /// <summary>
+            /// Bone <paramref name="bone"/>'s pose at <paramref name="seconds"/> into the loop: the two frames around it
+            /// blended (positions and scales linearly, rotations by shortest-path slerp), the last frame blending back
+            /// into the first so the loop has no seam.
+            /// </summary>
+            internal void Sample(int bone, float seconds, out Vector3 position, out Quaternion rotation, out Vector3 scale)
+            {
+                float f = Frame(seconds);
+                int a = (int)f;
+                float t = f - a;
+                int b = a + 1 >= Frames ? 0 : a + 1;
+                int ia = (a * Bones + bone) * Stride, ib = (b * Bones + bone) * Stride;
+                var v = Values;
+                position = Vector3.LerpUnclamped(new Vector3(v[ia], v[ia + 1], v[ia + 2]), new Vector3(v[ib], v[ib + 1], v[ib + 2]), t);
+                var qa = new Quaternion(v[ia + 3], v[ia + 4], v[ia + 5], v[ia + 6]);
+                var qb = new Quaternion(v[ib + 3], v[ib + 4], v[ib + 5], v[ib + 6]);
+                rotation = Quaternion.Slerp(qa, qb, t);
+                scale = Vector3.LerpUnclamped(new Vector3(v[ia + 7], v[ia + 8], v[ia + 9]), new Vector3(v[ib + 7], v[ib + 8], v[ib + 9]), t);
+            }
+
+            /// <summary>The fractional frame at <paramref name="seconds"/>, wrapped into the loop.</summary>
+            internal float Frame(float seconds)
+            {
+                if (!float.IsFinite(seconds)) seconds = 0;
+                float f = seconds * Fps % Frames;
+                if (f < 0) f += Frames;
+                return f >= Frames ? 0 : f;
+            }
+        }
+
+        private static readonly Dictionary<(string Model, int Motion), Clip?> Cache = new();
+        private static readonly List<int> Tried = new(4);
+        /// <summary>For the checks and the report: the clip each model got last ("c001 0x109e battle", or "rest").</summary>
+        internal static readonly Dictionary<string, string> Chosen = new();
+        /// <summary>For the tests: replaces the archive read (model, motion) → bytes.</summary>
+        internal static Func<string, int, byte[]>? ReadOverride;
+
+        /// <summary>
+        /// The clip a reserve member plays, or null for the rest pose: the first of <see cref="Candidates"/> the
+        /// archive has. Each (model, motion) is read once and kept for the session (a clip is 30-120 KB).
+        /// </summary>
+        internal static Clip? For(string model, uint actorMotion)
+        {
+            Candidates(model, actorMotion, Tried);
+            for (int k = 0; k < Tried.Count; k++)
+            {
+                var key = (model, Tried[k]);
+                if (!Cache.TryGetValue(key, out var clip))
+                {
+                    byte[] bytes = ReadOverride != null ? ReadOverride(model, Tried[k]) : Interop.FfxGame.ClassicMotionClip(model, Tried[k]);
+                    clip = Clip.Parse(bytes);
+                    if (clip != null) { clip.Motion = Tried[k]; clip.Kind = k == 0 && BattleIdle(model) == Tried[k] ? 0 : 1; }
+                    Cache[key] = clip;
+                }
+                if (clip != null)
+                {
+                    Note(model, $"{model} 0x{clip.Motion:x4} {(clip.Kind == 0 ? "battle idle" : "field idle")}");
+                    return clip;
+                }
+            }
+            Note(model, $"{model} rest pose (no idle clip)");
+            return null;
+        }
+
+        private static void Note(string model, string what)
+        {
+            if (Chosen.TryGetValue(model, out var was) && was == what) return;
+            Chosen[model] = what;
+            Debug.Log($"ffx reserve idle: {what}");
+        }
+
+        /// <summary>For the tests.</summary>
+        internal static void ResetForTests() { Cache.Clear(); Chosen.Clear(); ReadOverride = null; }
+    }
+}
