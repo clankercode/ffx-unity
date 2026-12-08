@@ -25,6 +25,8 @@ namespace FFXU.Interop
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_take_save_pack(IntPtr game, [Out] byte[] bytes, uint len, [Out] byte[] text, uint cap);
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_validate_save_load(IntPtr game, byte[] bytes, uint len, int book);
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_request_load_pack(IntPtr game, byte[] bytes, uint len, int book);
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_take_save_load(IntPtr game, [Out] byte[] text, uint cap);
@@ -73,6 +75,14 @@ namespace FFXU.Interop
         public bool SavesTestHook(int action) => ffxu_saves_test_hook(_game, action) == 1;
         public bool AnywhereActive => ffxu_save_book(_game) == 1;
         public bool RequestSavePack() => ffxu_request_save_pack(_game) == 1;
+        /// <summary>Lane B148 (review): validates size, playable map, CRC and target book folder before leaving a
+        /// battle for a load. False sets <see cref="LastError"/>.</summary>
+        public bool ValidateSaveLoad(byte[] bytes, bool classic)
+        {
+            if (bytes == null || bytes.Length != 0x6900) return false;
+            try { return ffxu_validate_save_load(_game, bytes, (uint)bytes.Length, classic ? 0 : 1) == 1; }
+            catch (EntryPointNotFoundException) { return true; }
+        }
         public bool RequestSaveLoad(byte[] bytes, bool classic) => ffxu_request_load_pack(_game, bytes, (uint)bytes.Length, classic ? 0 : 1) == 1;
         public int TakeSavePack(byte[] bytes, byte[] text) => ffxu_take_save_pack(_game, bytes, (uint)bytes.Length, text, (uint)text.Length);
         public int TakeSaveLoad(byte[] text) => ffxu_take_save_load(_game, text, (uint)text.Length);

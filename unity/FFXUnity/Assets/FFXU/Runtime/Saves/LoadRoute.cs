@@ -45,6 +45,20 @@ namespace FFXU.Runtime.Saves
         /// title). <paramref name="movie"/>: a movie is on screen; <paramref name="menu"/>: one of the game's menus is
         /// open (the field menu, a shop).
         /// </summary>
+        /// <summary>Valid developer save numbers in <c>FFX_Data.vbf</c> (<c>ffx_host::devsave::LAST</c>).</summary>
+        internal const int MinDevSave = 1, MaxDevSave = 110;
+        internal static bool ValidDevSave(int n) => n >= MinDevSave && n <= MaxDevSave;
+
+        /// <summary>Whether a native load refusal reflects a transient state change that raced with C#'s check (e.g.
+        /// a post-battle map jump or wave 2 of a multi-part battle) and should be retried instead of aborting.</summary>
+        internal static bool IsTransientLoadError(int loadAvailability, string message) =>
+            Step(loadAvailability) is LoadStep.LeaveBattle or LoadStep.Wait
+            || loadAvailability is 0 or 2
+            || message.StartsWith("Not in battle", System.StringComparison.Ordinal)
+            || message.StartsWith("Not while the map is changing", System.StringComparison.Ordinal)
+            || message.StartsWith("The title screen is not ready", System.StringComparison.Ordinal)
+            || message.StartsWith("The game has not started", System.StringComparison.Ordinal);
+
         /// <summary>The game's menu slot for the battle results (<c>MainMask</c> bit 0x20000, slot 0x11).</summary>
         internal const uint ResultsMask = 1u << 0x11;
         internal const int ConfirmScan = 0x1c, CancelScan = 0x2d;
@@ -77,7 +91,7 @@ namespace FFXU.Runtime.Saves
         /// <summary>A battle still opening (its start message, its reads) takes no leave yet: asked again this often
         /// while it stays a battle; one already ending just reports so.</summary>
         internal const double SettleSeconds = 0.3, LimitSeconds = 30, LeaveAgainSeconds = 0.5;
-        internal enum Act { None, Leave, SkipMovie, CloseMenu, Fire, Fail }
+        internal enum Act { None, Leave, SkipMovie, CloseMenu, CloseSaveScreen, Fire, Fail }
         private double _since = -1, _allowedSince = -1, _leftAt = -1;
         private int _lastCode = -1;
         internal bool Left { get; private set; }
@@ -109,8 +123,12 @@ namespace FFXU.Runtime.Saves
 
         private Act Step(int code, double now, bool moviePlaying, bool menuOpen)
         {
+            var step = LoadRoute.Step(code);
             if (now - _since > LimitSeconds)
             {
+                // If a battle was already left and the game is now loadable (1 or 7), fire the load rather than
+                // abandoning the player in the field with the battle skipped.
+                if (Left && step == LoadStep.Load) return Act.Fire;
                 // what holds the load now, else what it went through
                 Reason = code == 3 ? "The battle did not end, so nothing was loaded."
                     : moviePlaying ? "The movie did not end, so nothing was loaded."
@@ -121,9 +139,15 @@ namespace FFXU.Runtime.Saves
                     : "The game did not allow the load in time.";
                 return Act.Fail;
             }
-            var step = LoadRoute.Step(code);
+            // If a post-battle cutscene opened the game's save screen after we left a battle, close it so the load
+            // still runs instead of leaving the player past the battle.
+            if (Left && code == 8)
+            {
+                _allowedSince = -1;
+                return Act.CloseSaveScreen;
+            }
             // between a battle's end and the field it returns to, the game briefly has no event: wait it out
-            if (step == LoadStep.Refuse && Left && code != 8) step = LoadStep.Wait;
+            if (Left && code is 0 or 2) step = LoadStep.Wait;
             switch (step)
             {
                 case LoadStep.Load:
