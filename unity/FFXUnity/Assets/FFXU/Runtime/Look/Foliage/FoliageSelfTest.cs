@@ -133,8 +133,12 @@ namespace FFXU.Runtime.Looks.Foliage
                     + FormattableString.Invariant($"joints {foliage.JointPlantCount} ({foliage.JointTuftCount}t/{foliage.JointMossCount}m/{foliage.JointFernCount}f, worker {foliage.JointPlantsComputeMs:F2}ms, up {foliage.JointPlantsBuildMs:F2}ms), ")
                     + FormattableString.Invariant($"vines {foliage.VineCount} ({foliage.HangingVineCount}h/{foliage.CatenaryVineCount}c/{foliage.ClimbingVineCount}cl, {foliage.VineTriangles}t, up {foliage.VinesBuildMs:F2}ms)], ")
                     + FormattableString.Invariant($"water {(foliage.WaterLevel is { } w ? w.ToString("F1", CultureInfo.InvariantCulture) : "none")}, ")
-                    + FormattableString.Invariant($"set up {foliage.SetupMs:F1} ms (max {foliage.MaxSetupFrameMs:F1} ms/f over {foliage.SetupFrames}f, arrival {foliage.ArrivalMs:F1} ms)"));
+                    + FormattableString.Invariant($"set up {foliage.SetupMs:F1} ms (max {foliage.MaxSetupFrameMs:F1} ms/f over {foliage.SetupFrames}f, arrival {foliage.ArrivalMs:F1} ms), ")
+                    + FormattableString.Invariant($"pop-in {foliage.UncoveredFramesBeforeReveal}f uncovered before the reveal (hold {foliage.LastRevealHoldMs:F0} ms)"));
                 if (GameSettings.Flag("foliage-audit")) _report.Append(foliage.AuditSummary());
+                // lane B141 (--foliage-popin-check): a planted room must not be seen before its foliage is revealed
+                if (GameSettings.Flag("foliage-popin-check") && foliage.UncoveredFramesBeforeReveal > 0 && PlantedRoom(foliage))
+                { ok = false; _report.AppendLine($"  FAIL: {room} showed {foliage.UncoveredFramesBeforeReveal} frame(s) before its foliage was revealed"); }
                 if (besaid && foliage.Plants == 0) { ok = false; _report.AppendLine($"  FAIL: no plant recognised in {room}"); }
                 if (besaid && foliage.Plants >= 5 && foliage.MossMaterials == 0) { ok = false; _report.AppendLine($"  FAIL: no moss material in {room}"); }
                 if (foliage.WaterLevel != null && room.Contains("bsil0") && (room.EndsWith("bsil00") || room.EndsWith("bsil03")) && foliage.UnderwaterCount == 0)
@@ -232,6 +236,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 Buffer.BlockCopy(row, 0, data, bottom * stride, stride);
             }
         }
+
+        /// <summary>The room has foliage of any layer to reveal (lane B141's pop-in check counts only these).</summary>
+        private static bool PlantedRoom(FoliageRuntime f) => f.Plants > 0 || f.Blades > 0 || f.CoverCount > 0 || f.BushCount > 0
+            || f.UnderwaterCount > 0 || f.DetailCount > 0 || f.VineCount > 0 || f.JointPlantCount > 0;
 
         private static bool ParseMapNum(string text, out int value) =>
             text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
@@ -828,7 +836,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 double plantsMs = plantsFrame >= 0 ? (plantsTime - changeTime) * 1000.0 : -1;
                 double grassMs = grassFrame >= 0 ? (grassTime - changeTime) * 1000.0 : -1;
                 _report.AppendLine(FormattableString.Invariant(
-                    $"room-change {startRoom} -> {newRoom}: {kept} frames at 60 fps cap in {dir}; changeFrame={changeFrame}, plantsFrame={plantsFrame} (+{(plantsFrame >= 0 ? plantsFrame - changeFrame : -1)}f, {plantsMs:F1} ms), grassFrame={grassFrame} (+{(grassFrame >= 0 ? grassFrame - changeFrame : -1)}f, {grassMs:F1} ms), maxChangeDt={maxChangeDtMs:F1} ms, plants={foliage.Plants}, blades={foliage.Blades}, cover={foliage.CoverCount}, setupMs={foliage.SetupMs:F1}"));
+                    $"room-change {startRoom} -> {newRoom}: {kept} frames at 60 fps cap in {dir}; changeFrame={changeFrame}, plantsFrame={plantsFrame} (+{(plantsFrame >= 0 ? plantsFrame - changeFrame : -1)}f, {plantsMs:F1} ms), grassFrame={grassFrame} (+{(grassFrame >= 0 ? grassFrame - changeFrame : -1)}f, {grassMs:F1} ms), maxChangeDt={maxChangeDtMs:F1} ms, plants={foliage.Plants}, blades={foliage.Blades}, cover={foliage.CoverCount}, setupMs={foliage.SetupMs:F1}, popin={foliage.UncoveredFramesBeforeReveal}f uncovered, hold={foliage.LastRevealHoldMs:F0} ms"));
+                if (GameSettings.Flag("foliage-popin-check") && foliage.UncoveredFramesBeforeReveal > 0)
+                { ok = false; _report.AppendLine($"FAIL: {newRoom} showed {foliage.UncoveredFramesBeforeReveal} frame(s) before its foliage was revealed"); }
             }
             verdict(ok);
         }
