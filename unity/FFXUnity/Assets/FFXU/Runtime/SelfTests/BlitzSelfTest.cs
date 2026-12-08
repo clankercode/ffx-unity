@@ -132,6 +132,7 @@ namespace FFXU.Runtime.SelfTests
                     nextLine = now + 1;
                     Log($"tick u{s.Update} map {s.World.Map} ev {s.World.Event} story {s.World.Story} ctl {s.World.PlayerControl}"
                         + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}");
+                    if (ui?.Blitz is { } radar && radar.State.Active) Log(DescribeMatch(radar));
                 }
                 if (now >= nextShot && sawMatch)
                 {
@@ -256,6 +257,27 @@ namespace FFXU.Runtime.SelfTests
                 if (tex != null) Destroy(tex);
                 if (rgb != null) Destroy(rgb);
             }
+        }
+
+        /// <summary>The native match record in one line: score, clock, holder, decisions, four swimmers, stats.</summary>
+        private static string DescribeMatch(FFXU.Runtime.UI.Blitz.BlitzRadar radar)
+        {
+            var m = radar.State;
+            var b = new System.Text.StringBuilder(256);
+            b.Append("match ").Append(m.ScoreA).Append('-').Append(m.ScoreB)
+                .Append(" clock ").Append(m.Clock).Append('/').Append(m.HalfLength).Append(" left ").Append(m.SecondsLeft)
+                .Append(" holder ").Append(m.Holder).Append(" base ").Append(m.SlotBase).Append(" flags 0x").Append(m.Flags.ToString("x"))
+                .Append(" move ").Append(m.Movement).Append(" met ").Append(m.Met)
+                .Append(" bt ").Append(m.Breakthrough).Append(" act ").Append(m.Action).Append(" pass ").Append(m.PassTo)
+                .Append(" aim ").Append(m.AimX).Append(',').Append(m.AimY).Append(" keeper ").Append(m.Keeper)
+                .Append(" mask 0x").Append(m.SlotMask.ToString("x4")).Append(" shown ").Append(radar.Shown);
+            b.Append(" ball ").Append(m.BallX.ToString("0")).Append(',').Append(m.BallY.ToString("0")).Append(',').Append(m.BallZ.ToString("0"));
+            foreach (int i in new[] { 0, 4, 5, 8, 13 })
+                b.Append(" s").Append(i).Append(' ').Append(m.X[i].ToString("0")).Append(',').Append(m.Y[i].ToString("0"))
+                    .Append(',').Append(m.Z[i].ToString("0"));
+            for (int st = 0; st < FFXU.Runtime.UI.Blitz.BlitzState.Stats; st++)
+                b.Append(" st").Append(st).Append(' ').Append(m.StatOf(st, 0)).Append('/').Append(m.StatOf(st, 8));
+            return b.ToString();
         }
 
         private static void Log(string line) => Debug.Log("ffx selftest blitz: " + line);
