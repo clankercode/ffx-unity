@@ -37,6 +37,7 @@ Shader "FFXU/Classic/Effect"
             #pragma multi_compile_local _ FFX_AFTER_POST
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+            #include "../RoomSceneryClip.hlsl"
             TEXTURE2D(_Tex);
             TEXTURE2D_X(_ffx_effect_copy);
             CBUFFER_START(UnityPerMaterial)
@@ -60,6 +61,7 @@ Shader "FFXU/Classic/Effect"
                 return saturate(mode>4.5 ? abs(v) : v);
             }
             float4 Frag(Varyings i):SV_Target {
+                RoomSceneryClip(i.p);
                 float4 t=1;
                 #if FFX_FRAME_BUFFER
                     // Same copy as the distortion grid, and the same y-down UVs (v = 0 is the
