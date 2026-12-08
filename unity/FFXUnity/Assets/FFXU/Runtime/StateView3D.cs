@@ -654,10 +654,18 @@ namespace FFXU.Runtime
             return new BoneDriver(inst, retarget);
         }
 
-        private static Looks.ModelDetail.ProceduralBlink? CreateBlink(ClassicLibrary.Instance inst, string gameModel, string visualModel, int seed) =>
-            string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
-                ? null
-                : Looks.ModelDetail.ProceduralBlink.TryCreate(visualModel, inst.Root.transform, seed);
+        /// <summary>
+        /// The eyelid blink of a swapped high-detail model (lane B116). Lane B166: its lids are the shown model's
+        /// <c>Eyelid.*</c> chains, read from its rig map (only for the few models that blink: never in Classic, where no
+        /// model is swapped).
+        /// </summary>
+        private Looks.ModelDetail.ProceduralBlink? CreateBlink(ClassicLibrary.Instance inst, string gameModel, string visualModel, int seed)
+        {
+            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
+                || !Looks.ModelDetail.ProceduralBlink.Supported(visualModel) || _library == null) return null;
+            var map = Animation.RigMaps.For(visualModel, _library.Path("chr", visualModel, quiet: true));
+            return Looks.ModelDetail.ProceduralBlink.TryCreate(visualModel, inst.Root.transform, seed, map);
+        }
 
         /// <summary>
         /// Gives a node's freshly attached instance its bone driver, its blink and (lane B166) its rig view. The classic

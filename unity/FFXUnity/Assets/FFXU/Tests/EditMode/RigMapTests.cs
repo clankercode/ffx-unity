@@ -369,6 +369,15 @@ namespace FFXU.Tests.EditMode
                 Assert.AreEqual(259, people, "party + NPC models, every one a person (spec 2.4: 259)");
                 Assert.AreEqual(856, person + creature + prop);
             }
+            // every high-detail model that blinks has the eyelid chains its blink names
+            foreach (var model in new[] { "c101", "c102", "c103", "c104", "c105", "c106", "c108" })
+            {
+                var path = Path.Combine(dir, model + ".rig.json");
+                if (!File.Exists(path)) continue;
+                var map = RigMap.Parse(File.ReadAllText(path), out _)!;
+                foreach (var chain in FFXU.Runtime.Looks.ModelDetail.ProceduralBlink.Eyelids(model))
+                    Assert.IsNotEmpty(map.ChainElements(chain), $"{model} has no {chain} chain for its blink");
+            }
         }
     }
 }
