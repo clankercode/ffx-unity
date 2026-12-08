@@ -45,5 +45,34 @@ namespace FFXU.Runtime.Looks.Fire
 
         /// <summary>Whether the Remastered fire look is active this frame (always false under Classic).</summary>
         public static bool On => Effective(Override ?? Forced, LiveLook.Classic, UserSettings.Current.RemasteredEffects);
+
+        /// <summary>Lane B161: whether Remastered battle weapon/gear fire is enabled (always off under Classic).</summary>
+        public static bool WeaponFireEnabled { get; set; } = true;
+        public static bool WeaponFireOn => On && WeaponFireEnabled;
+
+        /// <summary>
+        /// Lane B161: safe runtime tuning multipliers for Remastered fire brightness (0.5..1.5, default 1) and
+        /// flame temperature/warmth scale (0.75..1.25, default 1), exposed cleanly to Lua mods and reset on unload.
+        /// </summary>
+        public static float BrightnessScale
+        {
+            get => _brightnessScale;
+            set => _brightnessScale = float.IsNaN(value) || float.IsInfinity(value) ? 1f : Math.Min(1.5f, Math.Max(0.5f, value));
+        }
+        public static float WarmthScale
+        {
+            get => _warmthScale;
+            set => _warmthScale = float.IsNaN(value) || float.IsInfinity(value) ? 1f : Math.Min(1.25f, Math.Max(0.75f, value));
+        }
+        private static float _brightnessScale = 1f;
+        private static float _warmthScale = 1f;
+
+        /// <summary>Resets runtime tuning overrides back to defaults (used on mod unload/reload and tests).</summary>
+        public static void ResetTuning()
+        {
+            WeaponFireEnabled = true;
+            _brightnessScale = 1f;
+            _warmthScale = 1f;
+        }
     }
 }

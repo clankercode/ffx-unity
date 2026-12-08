@@ -454,4 +454,110 @@ public sealed class FireScreenTests
         Assert.That(hotSat, Is.GreaterThan(0.60f), "hot core does not wash out to pale beige in daylight");
         Assert.That(FireDetector.Luminance(hot.x, hot.y, hot.z), Is.GreaterThan(0.85f), "hot core stays luminous");
     }
+
+    [Test]
+    public void WeaponFireTrackerFollowsWeaponTransformAndSkipsClassicDrawsInRemastered()
+    {
+        var charGo = new GameObject("Lulu");
+        var wepGo = new GameObject("FireMoogle");
+        var bangleGo = new GameObject("Bangle");
+        var bladeGo = new GameObject("Flametongue");
+        try
+        {
+            charGo.transform.position = new Vector3(10f, 0f, 20f);
+            wepGo.transform.position = new Vector3(12f, 5f, 22f);
+            bangleGo.transform.position = new Vector3(7f, 5f, 18f);
+            bladeGo.transform.position = new Vector3(-5f, 4f, 15f);
+
+            var actors = new System.Collections.Generic.List<FFXU.Api.Actor>
+            {
+                new FFXU.Api.Actor { Slot = 4, Kind = 1, Parent = -1, Model = "c005" },
+                new FFXU.Api.Actor { Slot = 9, Kind = 4, Parent = 4, Model = "w053" },
+                new FFXU.Api.Actor { Slot = 10, Kind = 4, Parent = 4, Model = "w080" },
+                new FFXU.Api.Actor { Slot = 1, Kind = 1, Parent = -1, Model = "c001" },
+                new FFXU.Api.Actor { Slot = 11, Kind = 4, Parent = 1, Model = "w002" },
+            };
+
+            Transform RootOf(ushort slot) => slot switch
+            {
+                4 => charGo.transform,
+                9 => wepGo.transform,
+                10 => bangleGo.transform,
+                11 => bladeGo.transform,
+                _ => null,
+            };
+
+            var frame = new FFXU.Runtime.Effects.EffectDrawView.Frame(128, 256);
+            void AddQuad(Vector3 center, Vector3 halfExt)
+            {
+                int first = frame.VertexCount;
+                frame.Positions[first + 0] = center + new Vector3(-halfExt.x, -halfExt.y, -halfExt.z);
+                frame.Positions[first + 1] = center + new Vector3(halfExt.x, -halfExt.y, halfExt.z);
+                frame.Positions[first + 2] = center + new Vector3(halfExt.x, halfExt.y, halfExt.z);
+                frame.Positions[first + 3] = center + new Vector3(-halfExt.x, halfExt.y, -halfExt.z);
+                for (int k = 0; k < 4; k++) frame.Colours[first + k] = new Color(0.5f, 0.35f, 0.05f, 0.5f);
+                frame.VertexCount += 4;
+                frame.Draws.Add(new FFXU.Runtime.Effects.EffectDrawView.Draw
+                {
+                    Pass = FFXU.Runtime.Effects.EffectDrawView.PassMain,
+                    Flags = 0xA,
+                    First = first,
+                    Vertices = 4,
+                    IndexFirst = 0,
+                    IndexCount = 6,
+                    BlendAt = -1,
+                });
+            }
+
+            // Draw 0: compact Fire Moogle flame centered 1u above wepGo (slot 9, parent chr slot 4).
+            AddQuad(wepGo.transform.position + new Vector3(0f, 1.0f, 0f), new Vector3(1.2f, 1.4f, 1.0f));
+            // Draw 1: elongated Flametongue blade flame spanning 6u along bladeGo local X (slot 11, parent chr slot 1).
+            AddQuad(bladeGo.transform.position + new Vector3(0f, 0.5f, 0f), new Vector3(3.2f, 0.6f, 0.5f));
+
+            uint luluOwner = (FFXU.Runtime.Effects.Remaster.EffectReplacements.KindWeaponFire << 24) | (1u << 8) | 4u;
+            uint tidusOwner = (FFXU.Runtime.Effects.Remaster.EffectReplacements.KindWeaponFire << 24) | (3u << 8) | 1u;
+            uint OwnerOf(int drawIdx) => drawIdx == 0 ? luluOwner : drawIdx == 1 ? tidusOwner : 0u;
+
+            var tracker = new WeaponFireTracker();
+            tracker.ObserveCapture(frame, revision: 1, OwnerOf, actors, RootOf);
+            Assert.That(tracker.ActiveWeapons, Is.EqualTo(2));
+
+            var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+            int n = tracker.EmitSources(RootOf, sources);
+            Assert.That(n, Is.GreaterThanOrEqualTo(3), "compact moogle emits 1 plume and elongated blade emits >=2 plumes");
+            Assert.That(sources[0].IsWeaponFire, Is.True);
+            Vector3 initialMoogleBase = sources[0].Base;
+            Assert.That(Vector3.Distance(initialMoogleBase, wepGo.transform.position), Is.LessThan(2.0f),
+                "bound to Fire Moogle (slot 9), not distant Bangle (slot 10)");
+
+            // Move weapon Transform between captures (60 fps interpolation) -> fire follows immediately with zero lag.
+            var delta = new Vector3(3.5f, 1.2f, -2.0f);
+            wepGo.transform.position += delta;
+            int n2 = tracker.EmitSources(RootOf, sources);
+            Assert.That(n2, Is.EqualTo(n));
+            Assert.That(Vector3.Distance(sources[0].Base, initialMoogleBase + delta), Is.LessThan(0.01f),
+                "weapon fire moves frame-for-frame with weapon Transform");
+
+            // Hide weapon -> its fire vanishes immediately while other active weapons remain.
+            wepGo.SetActive(false);
+            int n3 = tracker.EmitSources(RootOf, sources);
+            Assert.That(n3, Is.EqualTo(n - 1), "hidden weapon emits no flame");
+
+            // EffectReplacements skipping and Offered semantics for KindWeaponFire.
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Offered(luluOwner), Is.True, "weapon fire never triggers FxEarlyDraws");
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.SkipWeaponFire = true;
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, luluOwner), Is.True, "Remastered skips Classic weapon fire draws");
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Master = false;
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, luluOwner), Is.False, "Classic keeps Classic weapon fire draws");
+        }
+        finally
+        {
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+            UnityEngine.Object.DestroyImmediate(charGo);
+            UnityEngine.Object.DestroyImmediate(wepGo);
+            UnityEngine.Object.DestroyImmediate(bangleGo);
+            UnityEngine.Object.DestroyImmediate(bladeGo);
+        }
+    }
 }

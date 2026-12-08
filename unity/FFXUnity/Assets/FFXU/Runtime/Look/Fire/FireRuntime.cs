@@ -353,6 +353,12 @@ namespace FFXU.Runtime.Looks.Fire
         private Func<string, bool>? _isOwnCard;
         private EffectDrawView? _cachedDraw;
         private Func<int, string?>? _cachedIdOf;
+        private Func<int, uint>? _cachedFxOwnerOf;
+        private StateView3D? _cachedWorld;
+        private Func<ushort, Transform?>? _cachedActorRootOf;
+        private readonly WeaponFireTracker _weaponFires = new WeaponFireTracker();
+        /// <summary>Lane B161: count of active battle weapons/gear currently burning with Remastered fire.</summary>
+        internal int ActiveWeaponFires => _weaponFires.ActiveWeapons;
         /// <summary>A hidden card not seen for this many captures (about a second at ×1) is the game's again.</summary>
         internal const int HoldCaptures = 30;
         private bool _ui2dAdded;
@@ -375,6 +381,7 @@ namespace FFXU.Runtime.Looks.Fire
             Instance = this;
             Ui2d = new Ui2dOverlay();
             Fire = new FireReplacement();
+            Fire.RefreshWeaponFires = RefreshWeaponFiresForFrame;
             Pyreflies = new OpeningPyreflies();
             RegisterReplacements();
             IntroFireSelfTest.Install(this);
@@ -393,6 +400,55 @@ namespace FFXU.Runtime.Looks.Fire
             return _cachedIdOf;
         }
 
+        private Func<int, uint> GetFxOwnerOf(EffectDrawView draw)
+        {
+            if (!ReferenceEquals(_cachedDraw, draw) || _cachedFxOwnerOf == null)
+            {
+                _cachedDraw = draw;
+                _cachedIdOf = draw.IdOf;
+                _cachedFxOwnerOf = draw.FxOwner;
+            }
+            return _cachedFxOwnerOf;
+        }
+
+        private Func<ushort, Transform?> GetActorRootOf(StateView3D world)
+        {
+            if (!ReferenceEquals(_cachedWorld, world) || _cachedActorRootOf == null)
+            {
+                _cachedWorld = world;
+                _cachedActorRootOf = world.ActorRoot;
+            }
+            return _cachedActorRootOf;
+        }
+
+        /// <summary>
+        /// Lane B161: invoked by <see cref="FireReplacement.Tick"/> (execution order 150, immediately after
+        /// <see cref="StateView3D"/> has posed interpolated characters/weapons at order 100) so weapon fire
+        /// observes new captures and transforms into live weapon space on the exact same rendered frame.
+        /// </summary>
+        private void RefreshWeaponFiresForFrame()
+        {
+            if (Fire == null) return;
+            var host = GameHost.Instance;
+            var snap = host?.View?.Current;
+            var world = StateView3D.Instance;
+            var effects = EffectsRuntime.Instance;
+            bool inBattle = snap != null && snap.World.Battle;
+            bool active = FireLook.WeaponFireOn && EffectReplacements.Master && inBattle && world != null && effects?.Draw != null;
+            EffectReplacements.SkipWeaponFire = FireLook.WeaponFireOn && EffectReplacements.IsEnabled(FireLook.Setting);
+            EffectReplacements.NeedsWeaponFireOwners = active;
+            if (!active)
+            {
+                if (_weaponFires.ActiveWeapons > 0) _weaponFires.Reset();
+                Fire.UpdateWeaponFires(_weaponFires.ScratchSources, 0);
+                return;
+            }
+            var rootOf = GetActorRootOf(world!);
+            _weaponFires.ObserveCapture(effects!.Draw.Capture, effects.Draw.Revision, GetFxOwnerOf(effects.Draw), snap!.Actors, rootOf);
+            int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources);
+            Fire.UpdateWeaponFires(_weaponFires.ScratchSources, n);
+        }
+
         private void OnLook(bool classic)
         {
             using (LiveLookProfile.Enter(OnLookSlot))
@@ -406,6 +462,9 @@ namespace FFXU.Runtime.Looks.Fire
                     // Keep settled anchors parked for the current room so F7 Classic -> Remastered restores exact bases,
                     // while releasing the probe's GPU targets and native buffers under Classic.
                     ReleaseProbe();
+                    _weaponFires.Reset();
+                    EffectReplacements.SkipWeaponFire = false;
+                    EffectReplacements.NeedsWeaponFireOwners = false;
                     Fire?.SuspendExtraFires();
                     ReleaseAll();
                     _lastDetectRevision = -1;
@@ -446,6 +505,8 @@ namespace FFXU.Runtime.Looks.Fire
         private void SyncFireSetting(bool force)
         {
             bool on = FireLook.On;
+            bool skipWep = FireLook.WeaponFireOn && on;
+            EffectReplacements.SkipWeaponFire = skipWep;
             if (!force && _fireSettingApplied && on == _lastFireOn) return;
             _fireSettingApplied = true;
             _lastFireOn = on;
@@ -554,6 +615,8 @@ namespace FFXU.Runtime.Looks.Fire
                 if (!sameRoom)
                 {
                     Fire.ResetAnchors();
+                    _weaponFires.Reset();
+                    EffectReplacements.NeedsWeaponFireOwners = false;
                     RoomSetupCount = 0;
                     _roomSeenIds.Clear();
                     _fpIdCache.Clear();
