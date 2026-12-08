@@ -136,6 +136,54 @@ pub fn points_in(chr: &[u8]) -> Vec<Point> {
         .collect()
 }
 
+/// Lane B145: one motion clip as plain floats, for a player that animates a
+/// character without the game (the battle's reserve portraits).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MotionClip {
+    /// Frames a second (the clip's rate / 256; the game runs 30).
+    pub fps: f32,
+    pub frames: usize,
+    pub bones: usize,
+    /// `frames × bones × 10` floats: translation xyz, rotation quaternion
+    /// xyzw, scale xyz, the bone's local pose (`SkeletonNode_<bone>`).
+    pub values: Vec<f32>,
+}
+
+impl MotionClip {
+    /// Floats per bone per frame.
+    pub const STRIDE: usize = 10;
+
+    fn from_clip(clip: &ffx_motion::Clip) -> Self {
+        let frames = usize::from(clip.frames);
+        let bones = clip.bones();
+        let mut values = Vec::with_capacity(frames * bones * Self::STRIDE);
+        for f in 0..frames {
+            for b in 0..bones {
+                let (t, r, s) = ffx_motion::trs(clip.bone_at(b, f));
+                values.extend_from_slice(&t);
+                values.extend_from_slice(&r);
+                values.extend_from_slice(&s);
+            }
+        }
+        Self { fps: f32::from(clip.rate) / 256.0, frames, bones, values }
+    }
+
+    /// Little-endian bytes: `u32` frames, `u32` bones, `f32` fps, then the
+    /// values as `f32`.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(12 + self.values.len() * 4);
+        for v in [self.frames, self.bones] {
+            out.extend_from_slice(&u32::try_from(v).unwrap_or(0).to_le_bytes());
+        }
+        out.extend_from_slice(&self.fps.to_le_bytes());
+        for v in &self.values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+}
+
 /// The clips of `character`'s sequences in a motion group as glTF
 /// animations, named `<group>/<clip>` with the motions that start by
 /// playing them (as ffx-rust's `ffx model export` names them).
@@ -291,6 +339,40 @@ impl Importer {
         )
     }
 
+    /// Lane B145: the clip motion `number` of model `name` starts with, from
+    /// its own resident groups (the first group holding the motion wins), as
+    /// [`MotionClip`]: per frame, per PS2 bone, the local translation,
+    /// rotation and scale ([`ffx_motion::trs`]). `None` when the model has no
+    /// such motion, or its first op does not play a clip (`script[0] == 1`,
+    /// the clip index after it).
+    #[must_use]
+    pub fn motion_clip(&self, name: &str, number: u16) -> Option<MotionClip> {
+        let (dir, _) = kind_of(name)?;
+        let character = ffx_motion::character_id(name)?;
+        for path in resident(dir, name) {
+            if !self.has(&path) {
+                continue;
+            }
+            let Ok(bytes) = self.read(&path) else { continue };
+            if bytes.len() <= 16 {
+                continue;
+            }
+            let Ok(group) = ffx_motion::MotionGroup::parse(&bytes) else { continue };
+            for seq in group.sequences.iter().filter(|s| s.character == character) {
+                let Some(m) = seq.motions.iter().find(|m| m.number == number) else { continue };
+                if m.script.first() != Some(&1) {
+                    continue;
+                }
+                let Some(k) = m.script.get(1..3).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]]))) else {
+                    continue;
+                };
+                let Some(entry) = seq.clips.get(k) else { continue };
+                return Some(MotionClip::from_clip(&entry.clip));
+            }
+        }
+        None
+    }
+
     /// The motions of model `name` as glTF animations: its own motion
     /// groups, or (a monster without its own that shares another's
     /// skeleton) those of the first character its `.chr` names
@@ -436,6 +518,40 @@ mod tests {
             Some("ffx_ps2/ffx/master/jppc/chr/pc/c001/mdl/c001.chr")
         );
         assert_eq!(chr_path("x001"), None);
+    }
+
+    #[test]
+    fn motion_clip_bytes_round_trip() {
+        let c = MotionClip { fps: 30.0, frames: 2, bones: 1, values: (0..20).map(|v| v as f32).collect() };
+        let b = c.to_bytes();
+        assert_eq!(b.len(), 12 + 20 * 4);
+        assert_eq!(u32::from_le_bytes(b[0..4].try_into().unwrap()), 2);
+        assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()), 1);
+        assert!((f32::from_le_bytes(b[8..12].try_into().unwrap()) - 30.0).abs() < 1e-6);
+        assert!((f32::from_le_bytes(b[12 + 19 * 4..].try_into().unwrap()) - 19.0).abs() < 1e-6);
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`): lane B145's battle idles. Every party
+    /// member's battle-start motion is a looping clip of its own; a motion that is not there is
+    /// `None`.
+    #[test]
+    fn party_battle_idles_from_the_players_archive() {
+        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
+            eprintln!("FFX_GAME_DIR is not set; skipping");
+            return;
+        };
+        let imp = Importer::open(std::path::Path::new(&dir)).unwrap();
+        for (name, motion) in [("c001", 0x109e), ("c002", 0x1047), ("c003", 0x1000), ("c004", 0x1006),
+            ("c005", 0x1011), ("c006", 0x1003), ("c007", 0x1000)]
+        {
+            let c = imp.motion_clip(name, motion).unwrap_or_else(|| panic!("{name} {motion:#x}"));
+            assert!(c.frames > 4 && c.bones > 30, "{name}: {} frames, {} bones", c.frames, c.bones);
+            assert_eq!(c.values.len(), c.frames * c.bones * MotionClip::STRIDE);
+            assert!((c.fps - 30.0).abs() < 1.0, "{name} fps {}", c.fps);
+            assert!(c.values.iter().all(|v| v.is_finite()));
+        }
+        assert!(imp.motion_clip("c001", 0x0fff).is_none());
+        assert!(imp.motion_clip("x001", 0x1000).is_none());
     }
 
     /// On the player's game (skips without `FFX_GAME_DIR`): Tidus's points
