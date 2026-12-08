@@ -156,8 +156,8 @@
 /* lane B154 (blitz-ui): the whole-pool radar, left middle (the game's own windows take the corners) */
 .blitz-radar {
     position: absolute;
-    left: 1.5%;
-    top: 34%;
+    right: 1.5%;
+    top: 38%;
     width: 18%;
     min-width: 150px;
     max-width: 260px;

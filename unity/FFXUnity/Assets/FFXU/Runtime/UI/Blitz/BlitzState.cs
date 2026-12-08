@@ -16,10 +16,12 @@ namespace FFXU.Runtime.UI.Blitz
         public const int WireBytes = 384;
         public const int Slots = 16;
         public const int Stats = 4;
-        /// <summary>Slots 0-7 are the player's team (the Aurochs in the story match), 8-15 the opponents.</summary>
+        /// <summary>
+        /// Slots 0-7 are the player's team (the Aurochs in the story match), 8-15 the opponents. <see cref="ScoreA"/> is the
+        /// player's team's score and <see cref="ScoreB"/> the opponents' (live: the Goers' goal raised B); the game's own
+        /// HUD shows the opponents' number first.
+        /// </summary>
         public const int TeamSize = 8;
-        /// <summary>Clock ticks a displayed minute (worker 23: <c>v52 / 600</c>).</summary>
-        public const int TicksPerMinute = 600;
 
         public const ushort FlagActive = 0x01;
         public const ushort FlagMenu = 0x02;
@@ -50,8 +52,11 @@ namespace FFXU.Runtime.UI.Blitz
         public bool HasSlot(int slot) => (uint)slot < Slots && (SlotMask & (1 << slot)) != 0;
         public short StatOf(int stat, int slot) => (uint)stat < Stats && (uint)slot < Slots ? Stat[stat * Slots + slot] : (short)0;
 
-        /// <summary>Seconds left in the half, as the game's TIME box counts them, -1 when the half length is unknown.</summary>
-        public int SecondsLeft => HalfLength > 0 ? Math.Max(0, HalfLength - Clock) * 60 / TicksPerMinute : -1;
+        /// <summary>
+        /// Seconds left in the half, -1 when the half length is unknown. The clock counts seconds up (the game's TIME box
+        /// shows it as m:ss; live: clock 186 of 300 with TIME 03:06).
+        /// </summary>
+        public int SecondsLeft => HalfLength > 0 ? Math.Max(0, HalfLength - Clock) : -1;
 
         public void Clear()
         {

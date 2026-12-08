@@ -16,8 +16,8 @@ namespace FFXU.Tests
             BitConverter.GetBytes(4242u).CopyTo(b, 8);
             BitConverter.GetBytes((ushort)(BlitzState.FlagActive | BlitzState.FlagMenu | BlitzState.FlagBall)).CopyTo(b, 12);
             b[14] = 9; b[15] = 2; b[16] = 1; b[17] = 0; b[18] = 0; b[19] = 2;
-            BitConverter.GetBytes(1800).CopyTo(b, 20); // 3 minutes in
-            BitConverter.GetBytes(3000).CopyTo(b, 24); // a 5-minute half
+            BitConverter.GetBytes(186).CopyTo(b, 20); // TIME 03:06
+            BitConverter.GetBytes(300).CopyTo(b, 24); // a 5-minute half
             b[28] = 0; b[29] = 1; b[30] = 0xff;
             BitConverter.GetBytes(55).CopyTo(b, 32);
             BitConverter.GetBytes(-7).CopyTo(b, 36);
@@ -50,7 +50,7 @@ namespace FFXU.Tests
             Assert.That(s.ScoreA, Is.EqualTo(1));
             Assert.That(s.ScoreB, Is.EqualTo(0));
             Assert.That(s.Met, Is.EqualTo(2));
-            Assert.That(s.SecondsLeft, Is.EqualTo(120), "1200 ticks left at 600 a minute");
+            Assert.That(s.SecondsLeft, Is.EqualTo(114), "the clock counts seconds: 300 - 186");
             Assert.That((s.Breakthrough, s.Action, s.PassTo), Is.EqualTo(((sbyte)0, (sbyte)1, (sbyte)-1)));
             Assert.That((s.AimX, s.AimY, s.Keeper), Is.EqualTo((55, -7, 12)));
             Assert.That(s.HasSlot(1), Is.True);
@@ -107,7 +107,7 @@ namespace FFXU.Tests
         [Test]
         public void TheRadarTextIsTheScoreAndTheClock()
         {
-            Assert.That(BlitzRadar.ScoreText(2, 1), Is.EqualTo("2 – 1"));
+            Assert.That(BlitzRadar.ScoreText(2, 1), Is.EqualTo("<color=#60B0FF>2</color> – <color=#FF9648>1</color>"));
             Assert.That(BlitzRadar.ClockText(125), Is.EqualTo("2:05"));
             Assert.That(BlitzRadar.ClockText(0), Is.EqualTo("0:00"));
         }
