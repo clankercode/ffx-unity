@@ -327,28 +327,50 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary><c>--no-foliage-hold</c>: show a room without waiting for its foliage (the pop-in check's before run).</summary>
         private static readonly bool NoRevealHold = GameSettings.Flag("no-foliage-hold") || GameSettings.Flag("no-hold");
 
-        /// <summary>The screen hides the world this frame: the game's own fade at full black, or the loading screen.</summary>
-        internal static bool ScreenCovered()
+        /// <summary>
+        /// The screen hides the world this frame: the game's own room fade (<c>Sg_FadeOut</c>/<c>Sg_FadeIn</c>, the
+        /// screen filter's fade slot, modes 2-5: <see cref="FadeFilterAlpha"/>) at full strength, the effects' screen fade
+        /// or black cover, or the loading screen.
+        /// </summary>
+        internal static bool ScreenCovered(Snapshot? s)
         {
-            float fade = 0f;
+            float fade = FadeFilterAlpha(s);
             if (Effects.EffectsRuntime.Instance is { } fx)
-                fade = Mathf.Max(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible ? fx.Fade.Colour.a : 0f);
+                fade = Mathf.Max(fade, Mathf.Max(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible ? fx.Fade.Colour.a : 0f));
             return FoliageRevealHold.Covered(fade, Setup.LoadingScreen.Instance is { FullyShown: true });
+        }
+
+        /// <summary>The alpha the game's fade filter drew in the update shown (modes 2-5: from/to black or white; 0 if none).</summary>
+        internal static float FadeFilterAlpha(Snapshot? s)
+        {
+            float alpha = 0f;
+            if (s?.Effects?.Filters is not { } filters) return 0f;
+            for (int i = 0; i < filters.Count; i++)
+            {
+                var f = filters[i];
+                if (f.Drawn && f.Mode >= 2 && f.Mode <= 5) alpha = Mathf.Max(alpha, Mathf.Clamp01(f.Alpha));
+            }
+            return alpha;
         }
 
         private void TickRevealHold(GameHost? host, StateView3D? world, string room)
         {
             double now = Time.realtimeSinceStartupAsDouble;
             bool settingUp = _setup != null && !Ready && _setup.Room == room;
-            bool covered = ScreenCovered();
+            bool covered = ScreenCovered(host?.View.Current);
             bool allowed = !NoRevealHold && host != null && host.Game is { IsRunning: true } && world != null
                 && world.MapLevel == room && host.View.Current?.World.Level == room
                 && Setup.SetupFlow.Instance is not { Covering: true }
                 && Media.MovieView.Instance is not { IsActive: true };
             // the measure behind the check: frames the room is drawn, uncovered, before its foliage is revealed
             if (room != _uncoveredRoom) { _uncoveredRoom = room; UncoveredFramesBeforeReveal = 0; }
-            if (settingUp && !covered && world != null && world.MapLevel == room) UncoveredFramesBeforeReveal++;
+            // a held room is drawn under the game's black (ScreenFilterView.HoldBlack), so it counts as covered
+            if (settingUp && !covered && !_revealHold.Holding && world != null && world.MapLevel == room) UncoveredFramesBeforeReveal++;
+            bool firstLook = settingUp && room != _revealHold.Room;
             var decision = _revealHold.Step(room, settingUp, covered, allowed, now);
+            if (firstLook && decision != FoliageRevealHold.Decision.Hold)
+                Debug.Log(FormattableString.Invariant(
+                    $"ffx foliage: {room} shown without a reveal hold (covered={covered}, allowed={allowed}, fade filter {FadeFilterAlpha(host?.View.Current):F2})"));
             if (decision == FoliageRevealHold.Decision.Hold && host != null)
             {
                 host.HoldPause(_revealPauseOwner, true, out bool refused);
@@ -360,6 +382,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     return;
                 }
                 AudioPause.Hold(_revealAudioOwner, true);
+                Effects.ScreenFilterView.HoldBlack = true;
                 _revealHost = host;
                 Debug.Log($"ffx foliage: holding {room} under its cover until the foliage is revealed");
                 return;
@@ -372,6 +395,7 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             if (decision != FoliageRevealHold.Decision.Release && decision != FoliageRevealHold.Decision.TimedOutRelease) return;
             AudioPause.Hold(_revealAudioOwner, false);
+            Effects.ScreenFilterView.HoldBlack = false;
             (_revealHost ?? GameHost.Instance)?.HoldPause(_revealPauseOwner, false);
             _revealHost = null;
             if (decision == FoliageRevealHold.Decision.TimedOutRelease)

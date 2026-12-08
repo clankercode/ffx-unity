@@ -1,7 +1,9 @@
 // FFXU (lane B141, foliage-distance): EditMode tests for the foliage reveal hold and the doubled fade distances.
 #nullable enable
+using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks.Foliage;
 using NUnit.Framework;
+using UnityEngine;
 using Decision = FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision;
 
 namespace FFXU.Tests
@@ -118,6 +120,25 @@ namespace FFXU.Tests
             Assert.That(FoliageRevealHold.Covered(.9f, false), Is.False);
             Assert.That(FoliageRevealHold.Covered(0f, false), Is.False);
             Assert.That(FoliageRevealHold.Covered(0f, true), Is.True);
+        }
+
+        [Test]
+        public void AHeldRoomKeepsTheGamesBlackFadeFullyBlack()
+        {
+            var fadingIn = new Color(0, 0, 0, .93f);
+            try
+            {
+                ScreenFilterView.HoldBlack = false;
+                Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, fadingIn).a, Is.EqualTo(.93f).Within(1e-5));
+                ScreenFilterView.HoldBlack = true;
+                Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, fadingIn).a, Is.EqualTo(1f));
+                // only the black fade slot: a white fade, a flash or a colour filter keeps its own strength
+                var white = new Color(1, 1, 1, .5f);
+                Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, white), Is.EqualTo(white));
+                Assert.That(ScreenFilterView.Drawn(2, fadingIn), Is.EqualTo(fadingIn));
+                Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, Color.clear), Is.EqualTo(Color.clear));
+            }
+            finally { ScreenFilterView.HoldBlack = false; }
         }
 
         [Test]
