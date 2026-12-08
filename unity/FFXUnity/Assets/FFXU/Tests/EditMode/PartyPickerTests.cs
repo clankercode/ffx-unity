@@ -70,6 +70,18 @@ namespace FFXU.Tests
             var t = new PartyPickerState();
             Assert.That(t.Decode(bad, bad.Length), Is.False);
             Assert.That(t.Open, Is.False);
+
+            // short buffer, unknown mode and out-of-range negative cursor fail/clamp cleanly
+            Assert.That(t.Decode(Record(PickerMode.Select, 1, new byte[] { 0 }, 1, 0), 63), Is.False);
+            Assert.That(t.Decode(new byte[16], 16), Is.False);
+            var badMode = Record(PickerMode.Select, 1, new byte[] { 0, 1 }, 2, 0);
+            badMode[12] = 99;
+            Assert.That(t.Decode(badMode, badMode.Length), Is.False);
+            Assert.That(t.Rows, Is.Zero);
+            var negCursor = Record(PickerMode.Select, 1, new byte[] { 0, 1 }, 2, 0);
+            negCursor[17] = unchecked((byte)(sbyte)-2);
+            Assert.That(t.Decode(negCursor, negCursor.Length), Is.True);
+            Assert.That(t.Cursor, Is.EqualTo(-1));
         }
 
         [Test]

@@ -64,19 +64,20 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (b == null || length < WireBytes || b.Length < WireBytes || b[0] != 'F' || b[1] != 'X' || b[2] != 'P' || b[3] != 'P'
                 || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(4)) != WireVersion
-                || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(6)) != WireBytes)
+                || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(6)) != WireBytes
+                || b[12] > (byte)PickerMode.Page)
             {
                 Clear();
                 return false;
             }
             Update = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(8));
-            Mode = b[12] <= 3 ? (PickerMode)b[12] : PickerMode.None;
+            Mode = (PickerMode)b[12];
             Flags = b[13];
             Rows = Math.Min(b[14], (byte)MaxRows);
             Selectable = Math.Min(b[15], Rows);
             PartyMask = Math.Min(b[16], (byte)3);
             Cursor = (sbyte)b[17];
-            if (Cursor >= Rows) Cursor = -1;
+            if (Cursor < 0 || Cursor >= Rows) Cursor = -1;
             Option = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(18));
             CtrlState = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(20));
             TargetMask = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(24));
