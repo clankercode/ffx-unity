@@ -202,6 +202,8 @@ pub(crate) struct Game {
     /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
     pub(crate) shop: Vec<u8>,
     pub(crate) equipment: Vec<u8>,
+    /// Lane B151: `ffxu_items_state`'s held binary buffer (only filled while Items is open).
+    pub(crate) items: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -363,6 +365,7 @@ impl Game {
             atel_workers: Vec::new(),
             shop: Vec::new(),
             equipment: Vec::new(),
+            items: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -429,6 +432,8 @@ impl Game {
         crate::shop::reset();
         crate::formation::reset();
         crate::equipment::reset();
+        crate::party_picker::reset();
+        crate::items::reset();
         true
     }
 
@@ -921,6 +926,10 @@ fn run_game(
     crate::formation::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
     crate::equipment::observe(s);
+    // lane B150: the Triangle menu's character selects (member select, target window, member pages)
+    crate::party_picker::observe(s);
+    // lane B151: Triangle › Items page state, stored before the snapshot it goes with is published
+    crate::items::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
@@ -991,6 +1000,7 @@ mod tests {
             atel_workers: Vec::new(),
             shop: Vec::new(),
             equipment: Vec::new(),
+            items: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),

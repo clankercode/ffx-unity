@@ -30,9 +30,18 @@ int ffxu_c_smoke(void) {
     uint8_t formation[192];
     if (ffxu_formation_state(NULL, formation, sizeof formation) != 0) return 11;
     if (ffxu_formation_state(NULL, NULL, sizeof formation) != 0) return 12;
+    /* lane B150: no party-picker state without a game, null buffer or short cap */
+    uint8_t picker[64];
+    if (ffxu_party_picker_state(NULL, picker, sizeof picker) != 0) return 13;
+    if (ffxu_party_picker_state(NULL, NULL, sizeof picker) != 0) return 14;
+    if (ffxu_party_picker_state(NULL, picker, 63) != 0) return 15;
+    /* lane B151: no items state without a game */
+    ffxu_buf items = { (const uint8_t *)buf, 1 };
+    if (ffxu_items_state(NULL, &items) != 0 || items.ptr != NULL || items.len != 0) return 16;
+    if (ffxu_items_state(NULL, NULL) != 0) return 17;
     /* lane B153: no equipment state without a game */
     ffxu_buf equip = { (const uint8_t *)buf, 1 };
-    if (ffxu_equipment_state(NULL, &equip) != 0 || equip.ptr != NULL || equip.len != 0) return 13;
-    if (ffxu_equipment_state(NULL, NULL) != 0) return 14;
+    if (ffxu_equipment_state(NULL, &equip) != 0 || equip.ptr != NULL || equip.len != 0) return 18;
+    if (ffxu_equipment_state(NULL, NULL) != 0) return 19;
     return 0;
 }

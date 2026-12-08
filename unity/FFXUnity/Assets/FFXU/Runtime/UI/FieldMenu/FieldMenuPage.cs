@@ -23,11 +23,23 @@ namespace FFXU.Runtime.UI.FieldMenu
         void Show(bool show);
         /// <summary>Draws it from the snapshot (called once per game update while open).</summary>
         void Render(Snapshot s, UiText text);
+        /// <summary>Draws it from the snapshot and native game handle (called once per game update while open).</summary>
+        void Render(Snapshot s, FfxGame? game, UiText text);
+        /// <summary>Updates look classes on live F7 toggle.</summary>
+        void SyncLook();
+        /// <summary>Pumps planned mouse/touch inputs while open (lane B29).</summary>
+        void Pump(GameHost host, Snapshot s, bool blocked, double now);
         /// <summary>
         /// The rows' input: the list that walks the game's cursor (lane B29: it drives only while this page's section is
         /// the one open), null for a page without rows.
         /// </summary>
         MenuList? Rows { get; }
+        /// <summary>
+        /// Where the page embeds lane B150's member strip (<c>PartyPicker.MemberStrip</c>: the shown member large, the
+        /// others small, a click switches member through the game's L1/R1), or null for none. Read while the page is
+        /// open; the strip is put first in it.
+        /// </summary>
+        VisualElement? StripHost { get; }
     }
 
     /// <summary>The text a page needs, so a page's rows can be built in a test without the game (lane B150).</summary>
@@ -78,6 +90,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>For the checks: the rows last built.</summary>
         internal FieldMenuRows Built => _built;
         internal VisualElement Panel => _panel;
+        /// <summary>No member strip by default; a member page that wants one returns its panel (see <see cref="StatusPage"/>).</summary>
+        public virtual VisualElement? StripHost => null;
 
         /// <param name="ui">The UI that pumps the rows' walks; null in the EditMode checks (rows drawn, never pumped).</param>
         protected FieldMenuPage(VisualElement safe, Ui? ui)
@@ -96,6 +110,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             _open = show;
             Ui.Show(_panel, show);
         }
+
+        public void Render(Snapshot s, FfxGame? game, UiText text) => Render(s, text);
+        public virtual void SyncLook() { }
+        public virtual void Pump(GameHost host, Snapshot s, bool blocked, double now) { }
 
         public void Render(Snapshot s, UiText text)
         {
