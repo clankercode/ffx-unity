@@ -104,16 +104,23 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
 - Lane B141 (`foliage-distance`): every layer fades at twice its pre-B141 distance (`FoliageDistances`, `Scale` 2:
   grass 800/440, ground cover 600/360, bushes 840/480, underwater 920/560, detail 350, vines 760/480, joint plants
   480/300, High/Low), still shrinking over the last 25-30% in each shader. Underwater motes keep their 220 cap.
-- Lane B141: a room shown under a full cover (the game's black fade, or the loading screen) holds the game and its
-  sound at that update until its foliage is revealed (`FoliageRevealHold`, capped at 2 s, set-up budget 6 ms a frame
-  while held), so the picture the cover lifts to has its plants. Uncovered arrivals (warps), Classic, Foliage Off and
-  rooms with nothing to set up never hold. `--no-foliage-hold` (or `--no-hold`) turns it off.
+  `FoliageRuntime.DistanceScale` changes them live (a shader constant); `--foliage-distance-scale=F` sets it for a run.
+- Lane B141: a room shown under a full cover holds the game and its sound at that update until its foliage is
+  revealed (`FoliageRevealHold`, capped at 2 s, set-up budget 6 ms a frame while held), so the picture the cover lifts
+  to has its plants. The cover is the game's own room fade (`Sg_FadeOut`/`Sg_FadeIn`, the screen filter's fade slot
+  4, modes 2-5), the effects' black, or the full loading screen. While held, `ScreenFilterView.HoldBlack` draws the
+  fade slot opaque black (the update in flight steps the fade-in once). A room the game entered under its black but
+  FFXU has not shown yet (StateView3D waits for its map or characters while the game runs on and starts its fade-in)
+  keeps that black drawn until it shows (at most 3 s), and then holds as above. Uncovered arrivals (warps), Classic,
+  Foliage Off and rooms with nothing to set up never hold. `--no-foliage-hold` (or `--no-hold`) turns it off.
 
 ## Checks
 
 - `tools/unity.sh test`: `FoliageRulesTests`, `FoliageGrassTests`, `FloraTests`, `FoliageRevealHoldTests`, `LevelImportGuardTests`.
 - Pop-in (lane B141): each room line in `report.txt` ends `pop-in Nf uncovered before the reveal (hold M ms)`;
   `--foliage-popin-check` fails a planted room with N above 0. `--foliage-room-clip=S` reports the same for bsil00 to bsil02.
+- Distances (lane B141): `--foliage-distance-ab=S` takes a held picture of each room at 1x and 2x (and each
+  `--foliage-cam` view), then S s of each, two rounds: main-thread work, render thread and GPU, mean and p95/p99.
 - `--selftest-foliage=DIR --devsave=7 --foliage-walk=20,41` (and `--devsave=10 --foliage-walk=69,17/83` for Besaid village): captures `classic`, `r6`, and full `foliage` stills per view (`FoliageViews`), verifies each flora kind is present and drawn in Remastered only; `--foliage-audit` adds per-class material counts and isolated feature diff×8 pictures; `--foliage-view-clip=S` records S seconds at 60 fps per view; `--foliage-cost=S` measures step-by-step per-frame work (main work, render thread, GPU Frame Time, mean and p95) for `off`, `r6`, `+cover`, `+moss`, `+bushes`, `+underwater`, `+detail`.
 
 ## Applying it everywhere

@@ -16,19 +16,19 @@ namespace FFXU.Runtime.Looks.Foliage
         public const float Scale = 2f;
 
         /// <summary>Generated grass (<see cref="FoliageGrass"/>).</summary>
-        public static float Grass(bool high) => (high ? 400f : 220f) * Scale;
+        public static float Grass(bool high, float scale = Scale) => (high ? 400f : 220f) * scale;
         /// <summary>Ferns and clovers (<c>FloraGroundCover</c>).</summary>
-        public static float GroundCover(bool high) => (high ? 300f : 180f) * Scale;
+        public static float GroundCover(bool high, float scale = Scale) => (high ? 300f : 180f) * scale;
         /// <summary>Bushes and bush ferns (<c>FloraBushes</c>).</summary>
-        public static float Bushes(bool high) => (high ? 420f : 240f) * Scale;
+        public static float Bushes(bool high, float scale = Scale) => (high ? 420f : 240f) * scale;
         /// <summary>Sea grass, kelp and coral (<c>FloraUnderwater</c>); motes keep their own short reach in the shader.</summary>
-        public static float Underwater(bool high) => (high ? 460f : 280f) * Scale;
+        public static float Underwater(bool high, float scale = Scale) => (high ? 460f : 280f) * scale;
         /// <summary>Flowers, seed heads and fallen leaves (<c>FloraDetail</c>, High only).</summary>
-        public static float Detail() => 175f * Scale;
+        public static float Detail(float scale = Scale) => 175f * scale;
         /// <summary>Vines (<c>FloraVines</c>): the full distance whenever the foliage look itself is off or on High.</summary>
-        public static float Vines(bool fullDetail) => (fullDetail ? 380f : 240f) * Scale;
+        public static float Vines(bool fullDetail, float scale = Scale) => (fullDetail ? 380f : 240f) * scale;
         /// <summary>Path-joint tufts, moss and ferns (<c>FloraJointPlants</c>).</summary>
-        public static float JointPlants(bool fullDetail) => (fullDetail ? 240f : 150f) * Scale;
+        public static float JointPlants(bool fullDetail, float scale = Scale) => (fullDetail ? 240f : 150f) * scale;
     }
 
     /// <summary>
