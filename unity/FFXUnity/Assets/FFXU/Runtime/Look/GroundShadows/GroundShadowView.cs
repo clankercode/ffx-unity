@@ -44,6 +44,12 @@ namespace FFXU.Runtime.Looks
             go.AddComponent<Driver>();
         }
 
+        /// <summary>Lane B166: the node a replacement's shadow foot follows: the socket (the game's foot point) when the
+        /// bone driver poses it, or, failing that, the bone of the same meaning (an unposed attach point would hold the
+        /// shadow's foot at rest).</summary>
+        internal static Transform? Named(Animation.IRigView rig, string socket, string bone) =>
+            rig is Animation.RigMappedView mapped ? mapped.PosedSocketNode(socket, bone) : rig.Bone(bone);
+
         private sealed class CasterCache
         {
             public ClassicLibrary.Instance? Model;
@@ -418,7 +424,11 @@ namespace FFXU.Runtime.Looks
                 entry.SkeletonSampled = true;
                 entry.ResampleAttempts++;
                 _bonePositions.Clear();
-                if (world.Skeleton(slot, _bones, _parents, _elements, _rests) && _bones.Count > 0)
+                // lane B166: read through the rig seam. Classic (and Remastered without a replacement) lists the same driven
+                // bones as before and keeps the height-band pick; a replacement names its own feet, hips, chest and head.
+                var rig = world.RigView(slot);
+                if (rig is { Mapped: true } && SampleNamed(rig, rootPos, rootRight, entry)) return;
+                if (rig != null && rig.Skeleton(_bones, _parents, _elements, _rests) && _bones.Count > 0)
                 {
                     for (int b = 0; b < _bones.Count; b++)
                     {
@@ -441,6 +451,29 @@ namespace FFXU.Runtime.Looks
                     }
                 }
                 _bones.Clear(); _parents.Clear(); _elements.Clear(); _rests.Clear(); _bonePositions.Clear();
+            }
+
+            /// <summary>
+            /// Lane B166: a replacement's shadow anchors by canonical name (Foot.L, Foot.R and Hips sockets, the Chest and
+            /// Head bones), so a model whose proportions differ from classic still casts from its own feet. False when the
+            /// map lacks a foot or the hips: the height-band pick runs instead.
+            /// </summary>
+            private static bool SampleNamed(Animation.IRigView rig, Vector3 rootPos, Vector3 rootRight, CasterCache entry)
+            {
+                var footL = Named(rig, Animation.CanonicalRig.FootL, Animation.CanonicalRig.LeftFoot);
+                var footR = Named(rig, Animation.CanonicalRig.FootR, Animation.CanonicalRig.RightFoot);
+                var hips = rig.Bone(Animation.CanonicalRig.Hips);
+                if (footL == null || footR == null || hips == null) return false;
+                var chest = rig.Bone(Animation.CanonicalRig.Chest);
+                var head = rig.Bone(Animation.CanonicalRig.Head);
+                entry.FootL = footL; entry.FootR = footR;
+                entry.PelvisA = hips; entry.PelvisB = null;
+                entry.TorsoA = chest; entry.TorsoB = null;
+                entry.HeadA = head; entry.HeadB = null;
+                entry.Top = head;
+                entry.Selection = new GroundShadowBoneSelection(true, 0, 1, 2, -1, chest != null ? 3 : -1, -1,
+                    head != null ? 4 : -1, -1, head != null ? 4 : -1, false, 0f, false, 0f);
+                return true;
             }
 
             private static GroundShadowShape BuildFromCachedBones(Vector3 rootPos, Vector3 rootRight, CasterCache entry)

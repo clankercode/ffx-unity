@@ -515,6 +515,9 @@ namespace FFXU.Runtime.Setup
                 string error = FirstError(check);
                 if (error.Length > 0) { Picker(error, game); return; }
                 Debug.Log("FFXU setup: check passed");
+                // Lane B166 (B156 follow-up): stale or missing rig maps only cost replacement models their sockets
+                // until each map is rewritten, so this is a notice with the rebuild command, never a refusal.
+                if (!check.rigMapsOk && check.rigMaps.Length > 0) Debug.LogWarning("FFXU setup: " + check.rigMaps);
                 // A returning start keeps the language the game's settings now hold (the player may have changed it
                 // in the game's own options since): it writes no language.
                 if (returning) { Launch(game, null, _saved!.language, false, null, check.cacheFormat); return; }
