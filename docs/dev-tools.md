@@ -348,7 +348,7 @@ F12's developer save all take the same route (`Saves/LoadRoute.cs`, from the nat
 |---|---|---|
 | Free control, the title, the game's Load screen | 1 | the stock load |
 | A cutscene, dialogue, a movie, a menu | 7 | the load's map jump takes control, as the developers' loader does |
-| A battle | 3 | `ffxu_request_battle_leave` ends it as an escape (the game's own end of battle), then the load |
+| A battle | 3 | `ffxu_request_battle_leave` ends it as an escape (the game's own end of battle), asked again while it is still opening or a command is queued; a scripted battle's camera is released and its results closed with Confirm, then the load |
 | A map change, the title fading in | 5, 6 | waited out, then the load |
 | The game's own save screen | 8 | refused: "Not while the game's save screen is open" |
 
