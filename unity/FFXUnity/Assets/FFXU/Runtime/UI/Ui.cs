@@ -924,6 +924,7 @@ namespace FFXU.Runtime.UI
                 RoomMap.MapView.StillSize = null;
                 RoomMap.MapView.StillScale = null;
             }
+            Messages?.Dispose(); // lane B154: the band's look listener
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();

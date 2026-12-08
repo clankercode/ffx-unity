@@ -589,13 +589,43 @@ namespace FFXU.Runtime.SelfTests
                 File.WriteAllBytes(path, rgb.EncodeToPNG());
                 string bare = Ui.Instance?.Messages?.BareBoxesForTest() ?? "";
                 Log($"picture {path}" + (bare.Length > 0 ? $" bare {bare}" : ""));
+                if (bare.Length > 0) _backdropFor = path;
             }
             finally
             {
                 if (tex != null) Destroy(tex);
                 if (rgb != null) Destroy(rgb);
             }
+            // lane B154: the same frame without the glyphs (band kept): the contrast measure's true background
+            if (_backdropFor is { } shown && Ui.Instance?.Messages is { } mv)
+            {
+                _backdropFor = null;
+                mv.HideBareTextForTest(true);
+                try
+                {
+                    yield return null;
+                    yield return new WaitForEndOfFrame();
+                    string under = Path.ChangeExtension(shown, null) + "-under.png";
+                    Texture2D? t2 = null, c2 = null;
+                    try
+                    {
+                        t2 = ScreenCapture.CaptureScreenshotAsTexture();
+                        c2 = new Texture2D(t2.width, t2.height, TextureFormat.RGB24, false);
+                        c2.SetPixels32(t2.GetPixels32());
+                        c2.Apply();
+                        File.WriteAllBytes(under, c2.EncodeToPNG());
+                        Log($"backdrop {under}");
+                    }
+                    finally
+                    {
+                        if (t2 != null) Destroy(t2);
+                        if (c2 != null) Destroy(c2);
+                    }
+                }
+                finally { mv.HideBareTextForTest(false); }
+            }
         }
+        private string? _backdropFor;
 
         /// <summary>
         /// With the game held on a choice window: a picture at each <c>--blitz-sizes</c> size in both looks, then the window
