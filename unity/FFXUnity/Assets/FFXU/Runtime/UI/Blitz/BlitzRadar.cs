@@ -160,10 +160,22 @@ namespace FFXU.Runtime.UI.Blitz
                     _plot.MarkDirtyRepaint();
                 }
             }
+            Cover(blocked);
+        }
+
+        /// <summary>
+        /// Shown or hidden for the frame, and the look's class: each frame, not only on a new game update. The Esc menu
+        /// holds the game, so a radar left to the next update stayed up under the menu (and kept the old look after F7).
+        /// </summary>
+        internal void Cover(bool blocked)
+        {
             bool show = State.Active && !blocked && Bounds.Valid;
             if (show != _shown) { _shown = show; Ui.Show(_box, show); }
-            _box.EnableInClassList("blitz-radar-classic", Looks.LiveLook.Classic);
+            bool classic = Looks.LiveLook.Classic;
+            if (classic != _classic) { _classic = classic; _box.EnableInClassList("blitz-radar-classic", classic); }
         }
+
+        private bool _classic;
 
         private void UpdateLabels()
         {
