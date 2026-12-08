@@ -1212,12 +1212,17 @@ fn label_leg(
     };
     let foot = js[u + 2];
     // Toes: either already on the chain past Foot (like Wakka c003 where point 0x7 is at the toe),
-    // or a forward (-Z) child extending beyond Foot (like Tidus c001 bone 96).
-    let toes = if u + 3 < js.len() {
+    // or a forward (-Z) child extending beyond Foot (like Tidus c001 bone 96). A joint on the
+    // chain that is not in front of the foot is a heel helper (the n076 family's point 0x7 sits
+    // behind the ankle), so the toe is then searched below it like any other.
+    let toes = if u + 3 < js.len() && is_forward_of(globals, foot, js[u + 3], eps) {
         Some(js[u + 3])
     } else {
         find_toe_child(children, globals, foot, eps)
-    };
+    }
+    // Keep the last bone of the toe's co-located cluster, as merge_joints does for every
+    // other joint: its global rotation carries the helpers' (most clips animate the last one).
+    .map(|t| last_colocated(children, globals, t, eps));
     Ok(LimbResult {
         shoulder: None,
         upper: js[u],
@@ -1236,28 +1241,53 @@ fn find_toe_child(
     eps: f32,
 ) -> Option<usize> {
     let foot_pos = globals[foot].pos;
-    // Walk through any co-located helper bones under `foot` to find the first child moving forward (-Z).
-    let mut stack = vec![foot];
+    // Walk through co-located helper bones under `foot`, and short heel helpers behind it
+    // (within 3 eps), to find the first child moving forward (-Z).
+    let mut stack = vec![(foot, 0usize)];
     let mut visited = HashSet::new();
     let mut best: Option<(usize, f32)> = None;
-    while let Some(cur) = stack.pop() {
+    while let Some((cur, depth)) = stack.pop() {
         if !visited.insert(cur) {
             continue;
         }
         for &c in &children[cur] {
             let d = dist3(globals[c].pos, foot_pos);
-            if d <= eps {
-                stack.push(c);
-            } else {
-                // Forward in game space is -Z (toes point forward).
+            if is_forward_of(globals, foot, c, eps) {
                 let dz = foot_pos[2] - globals[c].pos[2];
-                if dz > 0.25 * d && best.is_none_or(|(_, bd)| dz > bd) {
+                if best.is_none_or(|(_, bd)| dz > bd) {
                     best = Some((c, dz));
                 }
+            } else if d <= 3.0 * eps && depth < 4 {
+                stack.push((c, depth + 1));
             }
         }
     }
     best.map(|(b, _)| b)
+}
+
+/// Whether `bone` lies in front of `foot` (forward is -Z in game space).
+fn is_forward_of(globals: &[GlobalPose], foot: usize, bone: usize, eps: f32) -> bool {
+    let d = dist3(globals[bone].pos, globals[foot].pos);
+    let dz = globals[foot].pos[2] - globals[bone].pos[2];
+    d > eps && dz > 0.25 * d
+}
+
+/// The last bone of `start`'s co-located run of single children.
+fn last_colocated(children: &[Vec<usize>], globals: &[GlobalPose], start: usize, eps: f32) -> usize {
+    let mut cur = start;
+    let mut seen = HashSet::new();
+    while seen.insert(cur) {
+        let near: Vec<usize> = children[cur]
+            .iter()
+            .copied()
+            .filter(|&c| dist3(globals[c].pos, globals[start].pos) <= eps)
+            .collect();
+        match near.as_slice() {
+            [only] => cur = *only,
+            _ => break,
+        }
+    }
+    cur
 }
 
 /// Checks whether two limb segment-length slices match within `tol` (used for
@@ -2895,6 +2925,40 @@ mod tests {
     /// Review (B156): a model sharing the donor's parent list can number its
     /// legs the other way round (`n199`/`n200` against `n066`). The inherited
     /// map must follow the child's own bind pose, not copy the donor's sides.
+    /// Review (B156): the toe keeps the last bone of its co-located cluster (the
+    /// one most clips animate, `k001`-`k003`: first two constant, third 34-58°),
+    /// and a heel helper behind the ankle (the `n076` family's point 0x7) is
+    /// never the toe.
+    #[test]
+    fn toes_keep_the_last_colocated_bone_and_skip_heel_helpers() {
+        let (mut bones, mut points) = synthetic_person(false, false);
+        // Left toe 23 gets two co-located helpers 30 -> 31 under it.
+        let helper = bones.len();
+        bones.push(bone(Some(23), [0.0, 0.0, 0.0])); // 30
+        bones.push(bone(Some(30), [0.0, 0.0, 0.0])); // 31
+        // Right foot: point 0x08 moves to a heel helper 32 behind the ankle,
+        // with the real toe 33 in front below it (26 -> 32 -> 33).
+        bones[27].parent = Some(0); // retire the old right toe from the leg
+        bones[27].translation = [5.0, 0.0, 5.0];
+        bones.push(bone(Some(26), [0.0, 0.0, 0.2])); // 32 heel helper (+Z = behind)
+        bones.push(bone(Some(32), [0.0, 0.3, -1.4])); // 33 toe
+        for p in &mut points {
+            if p.id == 0x08 {
+                p.element = 32;
+            }
+        }
+        let rig = label_person("n_toes", &bones, &points).expect("should label");
+        assert_eq!(rig.bone("LeftFoot").unwrap().element, 22);
+        assert_eq!(rig.bone("LeftToes").unwrap().element, helper as u16 + 1);
+        assert_eq!(rig.bone("RightFoot").unwrap().element, 26);
+        assert_eq!(rig.bone("RightToes").unwrap().element, 33);
+        for side in ["Left", "Right"] {
+            let foot = rig.bone(&format!("{side}Foot")).unwrap().rest_position;
+            let toes = rig.bone(&format!("{side}Toes")).unwrap().rest_position;
+            assert!(toes[2] < foot[2], "{side}Toes must be in front of the foot");
+        }
+    }
+
     #[test]
     fn inherited_map_swaps_sides_mirrored_in_the_childs_own_skeleton() {
         let (donor_bones, donor_pts) = synthetic_person(false, false);
