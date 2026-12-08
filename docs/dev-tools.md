@@ -1071,8 +1071,9 @@ Remastered look a feathered dark band (no edges) sits behind them for contrast, 
   and passes when the story returns to room 124. `--blitz-probe` passes as soon as room 62 is seen. It logs the match
   record once a second (`ffx selftest blitz: match ...`).
 - `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.
-  `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks into a point
-  given in game space, for the game's area triggers (type-3 workers), which fire on entry.
+  `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks to a point
+  given in game space and presses Confirm on arrival, for the game's point triggers (type-3 workers), which run their
+  talk entry (2) when the player confirms in range, not on entry (B167).
 - Story recipe from developer save 28 (Luca café, story 518): `--devsave=28 --assume-focus --mute --selftest-blitz
   '--blitz-talk=72@-102.39;-3.96;-6.46' --blitz-speed=8 --blitz-match-speed=4 --blitz-seconds=2300` (player
   `--timeout 2400`; quote the `;`s). The point is lchb13 worker 33's trigger. The run plays the locker-room scenes,

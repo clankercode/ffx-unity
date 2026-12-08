@@ -364,6 +364,19 @@ namespace FFXU.Runtime.SelfTests
             return "not found";
         }
 
+        /// <summary>The leader's flat distance to <paramref name="goal"/> (infinity when not found).</summary>
+        private static float LeaderDistanceTo(GameHost host, Vector3 goal)
+        {
+            if (host.View == null) return float.PositiveInfinity;
+            foreach (var f in host.View.Actors())
+            {
+                if (!f.Actor.Player) continue;
+                Vector3 p = f.Root.Origin;
+                return new Vector2(p.x - goal.x, p.z - goal.z).magnitude;
+            }
+            return float.PositiveInfinity;
+        }
+
         /// <summary>Shown non-player actors within 12 units of the leader (the walk swerves around them).</summary>
         private static string NearActors(GameHost host)
         {
@@ -407,7 +420,9 @@ namespace FFXU.Runtime.SelfTests
                 while (!ctrl.HasNav && Time.realtimeSinceStartupAsDouble < until) { yield return null; ctrl.WarmUpNow(); }
                 if (point.IsPoint)
                 {
-                    // Walk into the point (an area trigger fires on entry; no Confirm). Click-to-move steers once per
+                    // Walk to the point, then press Confirm there (lane B167): a type-3 worker such as lchb13's worker 33
+                    // runs its entry 2 on a talk (the type's default table: talk 2, touch 5), not on entry, so the
+                    // scene starts only when the player confirms in its range. Click-to-move steers once per
                     // drawn frame and its stuck timer is wall-clock, so on a loaded box (x-left at 0.7 fps, x-boss at
                     // 2.5) a sped-up game overshoots between corrections: walk at x1, restart a walk that stops short,
                     // and bound the step by game updates (about 60 s of game time), not seconds.
@@ -416,13 +431,24 @@ namespace FFXU.Runtime.SelfTests
                     double speed0 = host.Game!.Speed;
                     if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(1);
                     uint u0 = s0.Update, lastTrace = s0.Update;
-                    int lastCorner = -1, heldTraces = 0;
+                    int lastCorner = -1, heldTraces = 0, confirms = 0;
                     try
                     {
                         while (walks < 60 && host.View.Current is { World: { PlayerControl: true } } cur
                                && cur.World.Map == point.Map && cur.World.Story == story0
                                && unchecked(cur.Update - u0) < 1800)
                         {
+                            if (!ctrl.IsWalking && walks > 0 && ctrl.LastStopReason == WalkCancelReason.Arrived
+                                && confirms < 6 && LeaderDistanceTo(host, goal) < 8f)
+                            {
+                                // arrived in range: Confirm, as a player talks to the trigger, then give the game a moment
+                                confirms++;
+                                host.TapUpdates(ConfirmScan, 2);
+                                Log($"talk {point}: Confirm {confirms} leader {LeaderDistance(host, goal)}");
+                                uint tapped = cur.Update;
+                                while (host.View.Current is { } w && unchecked(w.Update - tapped) < 30) yield return null;
+                                continue;
+                            }
                             if (!ctrl.IsWalking)
                             {
                                 bool walking = ctrl.StartWalkToWorldPoint(goal);
@@ -461,7 +487,7 @@ namespace FFXU.Runtime.SelfTests
                         if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(speed0);
                     }
                     if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
-                    Log($"talk {point}: {walks} walk(s), last {ctrl.LastStopReason}, story {host.View.Current?.World.Story}"
+                    Log($"talk {point}: {walks} walk(s), {confirms} Confirm(s), last {ctrl.LastStopReason}, story {host.View.Current?.World.Story}"
                         + $" ctl {host.View.Current?.World.PlayerControl} leader {LeaderDistance(host, goal)}");
                     yield break;
                 }
