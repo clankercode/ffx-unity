@@ -278,14 +278,16 @@ namespace FFXU.Runtime.Looks
 
         /// <summary>
         /// Lane B165: whether a placed, prop-sized map part is a card by its mesh: flat by its own axes, then sheet
-        /// share and density from its triangles (all submeshes). An unreadable mesh is judged by its bounds alone.
+        /// share and density from its triangles (all submeshes). An unreadable mesh is never a card: its triangles can't
+        /// be told from a gate's or a relief's, so it keeps casting as before lane B165 (B165 review: by bounds alone,
+        /// every thin gate, wheel and relief would have gone dark if map meshes were ever uploaded non-readable).
         /// </summary>
         internal static bool IsCardMesh(Mesh mesh, Matrix4x4 localToWorld)
         {
             var bounds = mesh.bounds;
             var size = OrientedSize(bounds, localToWorld);
             if (!IsFlatCard(size)) return false;
-            if (!mesh.isReadable) return true;
+            if (!mesh.isReadable) return false;
             var scale = OrientedSize(new Bounds(Vector3.zero, Vector3.one), localToWorld);
             CardVertices.Clear();
             mesh.GetVertices(CardVertices);
