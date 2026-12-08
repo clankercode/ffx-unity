@@ -334,10 +334,21 @@ namespace FFXU.Tests.EditMode
             late.Record(2, Sample(0x11040, 4, 2, false, 2f, 0f, 40f));
             Assert.IsNull(late.Failure, late.Failure);
             Assert.AreEqual(1, late.BlendsChecked);
+            // local-box: a script set a hokan-1 motion after the frame step, before the blend step (frame 0, done).
+            var afterStep = new MotionBlendSelfTest.BlendTracker("leader");
+            afterStep.Record(91, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
+            afterStep.Record(92, Sample(0x11040, 1, 1, true, 0f, 0f, 40f));
+            afterStep.Record(93, Sample(0x11040, 1, 1, true, 1f, 0f, 40f));
+            Assert.IsNull(afterStep.Failure, afterStep.Failure);
+
             var lateBad = new MotionBlendSelfTest.BlendTracker("leader");
             lateBad.Record(1, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
             lateBad.Record(2, Sample(0x11040, 4, 1, true, 2f, 0f, 40f));
             Assert.That(lateBad.Failure, Does.Contain("expected hokan-2=2"));
+            var tooFar = new MotionBlendSelfTest.BlendTracker("leader");
+            tooFar.Record(1, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
+            tooFar.Record(2, Sample(0x11040, 4, 1, false, 1f, 0f, 40f));
+            Assert.That(tooFar.Failure, Does.Contain("expected hokan-1=3"));
 
             var bad = new MotionBlendSelfTest.BlendTracker("leader");
             bad.Record(110, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
