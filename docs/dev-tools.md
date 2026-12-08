@@ -1052,3 +1052,22 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   work … span … main-thread CPU … the box's hold …`, with the player loop's systems over 0.5 ms for a heavy frame.
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
+
+## Character rig maps (lane B156)
+
+Every character, monster, aeon, skeleton family, weapon and object with a PS2 `.chr` skeleton gets a canonical rig map `<cache>/chr/<model>.rig.json` beside its classic `.glb` (`native/ffx-import/src/rig.rs`, animation layer spec §4.1 and §4.5). Maps are generated at import time on the player's machine from the game's `.chr` skeletons and attachment points (never committed to git, except the 3-entry fallback override table `rig::OVERRIDES` for `c051`, `c999`, `n240`).
+
+- **Automatic import:** `ffx_import::setup::import_all` (first-run full import) writes all `<model>.rig.json` files after importing classic models, and `Importer::import_character` writes `<model>.rig.json` beside `<model>.glb` on demand (when `<model>.glb` is already cached at `FORMAT`, only the missing/stale `.rig.json` is written).
+- **Standalone step (existing data folders, no `.glb` re-import):**
+  - CLI: `ffx-import --game-dir DIR --out CACHE rig-maps` writes/updates `<CACHE>/chr/<model>.rig.json` for every model with a skeleton and prints the JSON report (counts per `person`/`creature`/`prop`, `people_before_overrides`, `people_after_overrides`, `no_skeleton`, `failures`).
+  - Library: `ffx_import::setup::import_rig_maps(game, cache)` or `Importer::import_rig_maps(cache)`.
+  - Read-only inspection: `ffx-import --game-dir DIR rig [report | <model>...]` prints the archive-wide rig report or a single model's rig JSON without writing files.
+- **File shape (`format: 2`):** `model`, `kind`, `source`, `bone_count`, `bones` (one object per HumanBodyBone:
+  `name`, `element`, `rest_position`, `rest_rotation`), `chains` (`name`, `elements`, and `joints`: one object per
+  joint with `element`, `rest_position`, `rest_rotation`), `sockets` and `alignment`. Every array holds numbers,
+  strings or objects, never arrays, so Unity's `JsonUtility` reads it into plain `[Serializable]` classes. A cached
+  map of another format is rewritten on the next import or `rig-maps` step.
+- **Space:** positions and rotations are the game's global bind pose with scale stripped: right-handed, y down,
+  -z forward, +x the character's left; rotations are `[x, y, z, w]`. To reach Unity a position is `K · S · p` and a
+  rotation `K · S · R · S`, with `S = diag(-1, 1, 1)` (`StateView3D.RowMajor`) and `K` the `alignment.rotation`
+  (`StateView3D.GameBone`); `alignment.mirror_x` and `alignment.space` say so in each file.
