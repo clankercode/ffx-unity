@@ -350,7 +350,10 @@ F12's developer save all take the same route (`Saves/LoadRoute.cs`, from the nat
 | A cutscene, dialogue, a movie, a menu | 7 | the load's map jump takes control, as the developers' loader does |
 | A battle | 3 | `ffxu_request_battle_leave` ends it as an escape (the game's own end of battle), asked again while it is still opening or a command is queued; a scripted battle's camera is released and its results closed with Confirm, then the load |
 | A map change, the title fading in | 5, 6 | waited out, then the load |
-| The game's own save screen | 8 | refused: "Not while the game's save screen is open" |
+| The game's own save screen or active save write | 8 | refused: "Not while the game's save screen is open" |
+| Name entry | 9 | refused: "Not during name entry" |
+| Blitzball match | 10 | refused: "Not during a blitzball match" |
+| Battle game over | 11 | refused: "Not during game over" |
 
 A movie playing is skipped first, through the game's own skip, and the load fires once the game has closed its player:
 a load under a movie leaves the player running behind the loaded room, with its picture over the field and the main menu

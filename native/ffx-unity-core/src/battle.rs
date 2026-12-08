@@ -1462,19 +1462,33 @@ pub fn win_battle(mem: &mut impl Mem) -> Result<String, String> {
 /// while the battle is ending.
 pub fn leave_battle(mem: &mut impl Mem) -> Result<String, String> {
     use ffx_battle::atel::bridge::CAMERA_STATE;
-    match STATUS.get(mem) {
+    use ffx_battle::battle_end::bridge::END_GAME_OVER;
+    use ffx_battle::menu::bridge::END_FORCED;
+    let status = STATUS.get(mem);
+    if status != 0 && (END_GAME_OVER.get(mem) != 0 || END_FORCED.get(mem) == 1) {
+        return Err("battle leave refused: battle is in game over".into());
+    }
+    let busy = COMMAND_CUE_COUNT.get(mem) != 0 || ffx_battle::minor::bridge::NUMBERS_SHOWN.get(mem) != 0;
+    match status {
         0 => Err("battle leave refused: not in a battle".into()),
-        1 if COMMAND_CUE_COUNT.get(mem) != 0 || ffx_battle::minor::bridge::NUMBERS_SHOWN.get(mem) != 0 => {
+        1 if busy => {
             Ok("battle leave: the battle is busy (a command or its numbers); ask again".into())
         }
         1 => {
             let camera = CAMERA_STATE.get(mem);
             CAMERA_STATE.set(mem, 0);
-            ffx_battle::menu::bridge::END_FORCED.set(mem, 3);
+            END_FORCED.set(mem, 3);
             STATUS.set(mem, 2);
             Ok(format!(
                 "battle leave: ended as an escape through the game's end-of-battle path (END_FORCED=3; script camera {camera} released)"
             ))
+        }
+        // If step 2 inserted a dismissal command (e.g. Magus Sisters, battle_end.rs) and
+        // END_FORCED=3 bounced STATUS back to 2 before it drained, resume step 1 so the cue drains.
+        2 if END_FORCED.get(mem) == 3 && busy => {
+            END_FORCED.set(mem, 0);
+            STATUS.set(mem, 1);
+            Ok("battle leave: resuming step 1 to drain a queued command; ask again".into())
         }
         s @ (2 | 0x17..=0x21) => {
             let holds = end_holds(mem);
@@ -2390,6 +2404,21 @@ mod tests {
             assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "an opening battle is not touched");
             assert_eq!(mem.read::<u8>(0x0112_a8e0), opening);
         }
+        // Game over is refused (END_GAME_OVER=1 or END_FORCED=1)
+        m.put(0x0112_a8e0, &[0x1e]);
+        m.put(0x0112_c9f4, &[1]);
+        assert!(leave_battle(&mut Overlay::new(&m)).is_err(), "game over refused");
+        m.put(0x0112_c9f4, &[0]);
+        m.put(0x0112_c9f1, &[1]);
+        assert!(leave_battle(&mut Overlay::new(&m)).is_err(), "END_FORCED=1 game over refused");
+        // Magus Sisters / queued-command deadlock at STATUS=2 with END_FORCED=3: bounce back to 1
+        m.put(0x0112_a8e0, &[2]);
+        m.put(0x0112_c9f1, &[3]);
+        m.put(0x0112_bde1, &[1]);
+        let mut mem = Overlay::new(&m);
+        assert!(leave_battle(&mut mem).unwrap().contains("resuming step 1"));
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "END_FORCED cleared so step 1 drains");
+        assert_eq!(mem.read::<u8>(0x0112_a8e0), 1, "STATUS resumed to 1");
     }
 
     #[test]

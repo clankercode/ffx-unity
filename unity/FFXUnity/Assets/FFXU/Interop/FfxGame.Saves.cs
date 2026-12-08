@@ -52,7 +52,8 @@ namespace FFXU.Interop
         /// lane B148): 0 unknown, 1 allowed (free control in the field, or the title's menu or Load page), 7 allowed,
         /// leaving what runs (a cutscene, dialogue, a movie, a menu), 3 battle (leave it first:
         /// <see cref="RequestBattleLeave"/>), 5 the map is changing, 6 the title is not ready yet, 8 the game's save
-        /// screen is open, 2 no event runs yet.</summary>
+        /// screen is open or writing, 9 name entry is open, 10 a blitzball match is running, 11 a battle's game over
+        /// is running, 2 no event runs yet.</summary>
         public int LoadAvailability => ffxu_load_availability(_game);
         /// <summary>Lane B148: ends the active battle as an escape through the game's own end-of-battle path, so that a
         /// load can follow in the field. The outcome arrives in <see cref="RequestResults"/> ("battle leave: ...").</summary>
