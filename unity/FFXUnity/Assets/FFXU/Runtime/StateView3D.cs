@@ -2401,6 +2401,111 @@ namespace FFXU.Runtime
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
 
+        /// <summary>Lane B159: per-room geometry audit counts comparing game drawn state vs FFXU drawn state.</summary>
+        internal readonly struct SceneGeometryAudit
+        {
+            public readonly int GameObjMeshes, FfxuObjMeshes, UnmatchedObjMeshes, ForceOffObjMeshes, WaterMirroredHidden;
+            public readonly int GameActorsDrawn, WiderFrustumActors, FfxuActorsDrawn;
+            public readonly int ActorRigidParts, ActorRigidPosed;
+            public readonly string MissingNames;
+
+            public SceneGeometryAudit(
+                int gameObjMeshes, int ffxuObjMeshes, int unmatchedObjMeshes, int forceOffObjMeshes, int waterMirroredHidden,
+                int gameActorsDrawn, int widerFrustumActors, int ffxuActorsDrawn,
+                int actorRigidParts, int actorRigidPosed, string missingNames)
+            {
+                GameObjMeshes = gameObjMeshes; FfxuObjMeshes = ffxuObjMeshes;
+                UnmatchedObjMeshes = unmatchedObjMeshes; ForceOffObjMeshes = forceOffObjMeshes;
+                WaterMirroredHidden = waterMirroredHidden;
+                GameActorsDrawn = gameActorsDrawn; WiderFrustumActors = widerFrustumActors;
+                FfxuActorsDrawn = ffxuActorsDrawn;
+                ActorRigidParts = actorRigidParts; ActorRigidPosed = actorRigidPosed;
+                MissingNames = missingNames;
+            }
+        }
+
+        /// <summary>Lane B159: counts the game's drawn map meshes and actors against FFXU's active renderers.</summary>
+        internal SceneGeometryAudit AuditSceneGeometry(Snapshot s, GameStateView view)
+        {
+            int gameObj = 0, ffxuObj = 0, unmatchedObj = 0, forceOffObj = 0;
+            var notes = new List<string>();
+            if (_map != null)
+            {
+                foreach (var obj in s.Objects)
+                {
+                    for (int k = 0; k < obj.Meshes.Count; k++)
+                    {
+                        if (!obj.Meshes[k].Drawn) continue;
+                        gameObj++;
+                        if (!_objectNodes.TryGetValue((obj.Id, k), out var entry))
+                        {
+                            unmatchedObj++;
+                            if (notes.Count < 12) notes.Add($"unmatched:obj{obj.Id}#{k}");
+                            continue;
+                        }
+                        bool anyVisible = false, anyForceOff = false;
+                        string firstName = "";
+                        for (int i = 0; i < entry.Parts.Length; i++)
+                        {
+                            var r = entry.Parts[i].Renderer;
+                            if (r == null) continue;
+                            if (firstName.Length == 0) firstName = r.gameObject.name;
+                            if (r.enabled && !r.forceRenderingOff && r.gameObject.activeInHierarchy) anyVisible = true;
+                            else if (r.forceRenderingOff) anyForceOff = true;
+                        }
+                        if (anyVisible) ffxuObj++;
+                        else
+                        {
+                            if (anyForceOff) forceOffObj++;
+                            if (notes.Count < 12) notes.Add($"{(anyForceOff ? "forceOff" : "disabled")}:obj{obj.Id}#{k}({firstName})");
+                        }
+                    }
+                }
+            }
+            int waterMirrored = Looks.Water.WaterRuntime.Instance?.MirroredHidden ?? 0;
+
+            int gameActors = 0, widerFrustum = 0, ffxuActors = 0, rigidParts = 0, rigidPosed = 0;
+            int magic = s.Effects.Magic;
+            var vpFrame = Viewport.Current;
+            bool checkWider = s.Camera.Valid && GameStateView.ViewWiderThanGame(vpFrame, s.Camera.Aspect);
+            Plane[]? planes = null;
+            if (checkWider && view.Camera() is { } camFrame)
+            {
+                planes = new Plane[6];
+                GameStateView.GameFrustumPlanes(camFrame, vpFrame, planes);
+            }
+            foreach (var f in view.Actors())
+            {
+                var a = f.Actor;
+                bool gDrawn = GameStateView.Drawn(a);
+                if (gDrawn) gameActors++;
+                bool wFrustum = planes != null && GameStateView.CulledByGameFrustum(a, magic)
+                    && GameStateView.InPaddedFrustum(planes, f.Root.Origin);
+                if (wFrustum) widerFrustum++;
+
+                bool active = _actors.TryGetValue(a.Slot, out var n) && n.Instance != null
+                    && n.Root.activeInHierarchy && n.Root.layer == 0;
+                if (active)
+                {
+                    ffxuActors++;
+                    if (n!.Bones != null && n.Instance != null)
+                    {
+                        var expectedRigid = BoneDriver.BuildRigid(n.Instance.Root.transform, n.Instance.Parts);
+                        rigidParts += expectedRigid.Length;
+                        rigidPosed += n.Bones.RigidCount;
+                        if (n.Bones.RigidCount < expectedRigid.Length && notes.Count < 12)
+                            notes.Add($"unposedRigid:{a.Model}#{a.Slot}({n.Bones.RigidCount}/{expectedRigid.Length})");
+                    }
+                }
+                else if (gDrawn || wFrustum)
+                {
+                    if (notes.Count < 12) notes.Add($"actorMissing:{a.Model}#{a.Slot}(h=0x{a.Hidden:x})");
+                }
+            }
+            return new SceneGeometryAudit(gameObj, ffxuObj, unmatchedObj, forceOffObj, waterMirrored,
+                gameActors, widerFrustum, ffxuActors, rigidParts, rigidPosed, string.Join(",", notes));
+        }
+
         /// <summary>
         /// Lane B145, for the checks: each staged reserve member's slot, model, the motion it plays (-1: rest pose) and
         /// a sum of its bones' local rotations (it changes from frame to frame while the idle plays).
