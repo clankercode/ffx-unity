@@ -13,6 +13,8 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// game's own page state (<see cref="AbilitiesState"/>, read natively once per update): the member and their MP,
     /// category tabs, the two-column list with MP costs and the game's greying, a description panel with the game's
     /// help text for the row under the cursor, and the target window for field spells (Cure, Esuna, Life ...).
+    /// Lane B150's party picker draws the "use on whom" cards and the L1/R1 member strip (<see cref="StripHost"/>);
+    /// the page's own target list and member buttons show only where the picker shows nothing (aeon targets).
     /// Mouse and touch walk the game's own cursor with taps, then Confirm (<see cref="AbilitiesDriver"/>); keyboard and
     /// pad go straight to the game. Hover only highlights.
     /// </summary>
@@ -20,7 +22,8 @@ namespace FFXU.Runtime.UI.FieldMenu
     {
         private const float StickDeadzone = 0.55f;
 
-        private readonly VisualElement _layer, _panel;
+        private readonly Ui? _ui;
+        private readonly VisualElement _layer, _panel, _stripHost;
         private readonly Label _title, _member, _memberPos, _mpText, _prompt;
         private readonly VisualElement _mpFill;
         private readonly Button _prevMember, _nextMember;
@@ -44,7 +47,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly byte[] _buffer = new byte[AbilitiesState.WireBytes];
         private readonly OwnedTaps _taps = new();
 
-        private bool _sectionOpen, _visible, _logged, _hasKey;
+        private bool _sectionOpen, _visible, _logged, _hasKey, _pickerCards, _pickerStrip;
         private ulong _key;
         private double _lastWheelAt;
 
@@ -56,6 +59,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string Title => "Abilities";
         public bool Open => _visible;
         public MenuList? Rows => null;
+        /// <summary>Lane B150's member strip goes atop the panel (a click switches member with the game's L1/R1).</summary>
+        public VisualElement? StripHost => _stripHost;
+        /// <summary>The picker's "use on whom" cards are drawn over the page (the page's own target list is hidden).</summary>
+        internal bool PickerCards => _pickerCards;
+        /// <summary>The picker's member strip is attached (the page's own member buttons are hidden).</summary>
+        internal bool PickerStrip => _pickerStrip;
+        internal bool OwnTargetsShown => _targetPane.style.display.value != DisplayStyle.None && _model.TargetOpen;
 
         internal AbilitiesState State => _state;
         internal AbilitiesModel Model => _model;
@@ -79,7 +89,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         internal AbilitiesPage(VisualElement safe, Ui? ui)
         {
-            _ = ui;
+            _ui = ui;
             _layer = new VisualElement { name = "abilities-layer", pickingMode = PickingMode.Ignore };
             _layer.AddToClassList("abilities-layer");
             var sheet = Resources.Load<StyleSheet>("ffxu-abilities");
@@ -94,6 +104,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             _panel.pickingMode = PickingMode.Position;
             _panel.AddToClassList("abilities-panel");
             _panel.RegisterCallback<WheelEvent>(e => e.StopPropagation());
+
+            // ---- lane B150's member strip (attached by the picker while the game shows this page) ----
+            _stripHost = Box(_panel, "abilities-strip-host");
+            _stripHost.pickingMode = PickingMode.Ignore;
 
             // ---- header: title, member (with prev/next), MP ----
             var header = Box(_panel, "abilities-header");
@@ -225,7 +239,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("abilities-classic", classic);
             ulong key = AbilitiesModel.ChangeKey(_state, s, classic);
-            if (_visible && _hasKey && key == _key) return;
+            // the picker renders first each update: what it shows decides the page's own target list and buttons
+            var picker = _ui?.Field?.Picker;
+            bool cards = picker is { CardsOpen: true }, strip = picker is { StripOpen: true };
+            bool pickerChanged = cards != _pickerCards || strip != _pickerStrip;
+            _pickerCards = cards; _pickerStrip = strip;
+            if (_visible && _hasKey && key == _key && !pickerChanged) return;
             _hasKey = true; _key = key;
             _text.Bind(text, s);
             _model.Build(_state, s, _text);
@@ -290,8 +309,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             _prompt.EnableInClassList("abilities-prompt-target", _model.TargetOpen);
             Ui.Text(_member, _model.MemberName);
             Ui.Text(_memberPos, _model.MemberPosition);
-            Ui.Show(_prevMember, _model.CanSwitchMember);
-            Ui.Show(_nextMember, _model.CanSwitchMember);
+            Ui.Show(_prevMember, _model.CanSwitchMember && !_pickerStrip);
+            Ui.Show(_nextMember, _model.CanSwitchMember && !_pickerStrip);
             _prevMember.SetEnabled(!_model.TargetOpen);
             _nextMember.SetEnabled(!_model.TargetOpen);
             Ui.Text(_mpText, _model.MemberMp);
@@ -337,8 +356,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Text(_detailUse, _model.DetailUse);
             _detailUse.EnableInClassList("abilities-detail-use-warn", _model.DetailNotEnoughMp);
 
-            Ui.Show(_targetPane, _model.TargetOpen);
-            if (_model.TargetOpen)
+            bool ownTargets = _model.TargetOpen && !_pickerCards;
+            Ui.Show(_targetPane, ownTargets);
+            if (ownTargets)
             {
                 Ui.Text(_targetHeader, _model.TargetHeader);
                 Ui.Text(_targetSub, _model.TargetSubPrompt);
@@ -355,7 +375,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void Hide()
         {
-            _visible = false; _hasKey = false;
+            _visible = false; _hasKey = false; _pickerCards = false; _pickerStrip = false;
             _driver.Reset();
             _taps.ClearAll(null);
             Ui.Show(_layer, false);

@@ -691,3 +691,9 @@ Button.abilities-back:hover {
 .abilities-classic .abilities-scroll-thumb {
     background-color: #a9b0db;
 }
+
+/* lane B150's member strip sits in this host atop the panel (empty, no height, when the strip is not attached) */
+.abilities-strip-host {
+    flex-shrink: 0;
+    flex-direction: column;
+}

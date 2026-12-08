@@ -361,5 +361,31 @@ namespace FFXU.Tests
             page.RenderStagedForTest(shut, Snap(), new FakeText(), classic: false);
             Assert.That(page.Open, Is.False);
         }
+
+        [Test]
+        public void ThePageHostsTheMemberStripAtopItsPanel()
+        {
+            // lane B150's picker attaches its member strip to IFieldMenuPage.StripHost while the game shows the page
+            var root = new VisualElement();
+            var page = new AbilitiesPage(root, null);
+            Assert.That(page.StripHost, Is.Not.Null);
+            Assert.That(page.StripHost!.parent, Is.Not.Null);
+            Assert.That(page.StripHost.parent.IndexOf(page.StripHost), Is.EqualTo(0), "strip host first in the panel");
+            Assert.That(page.StripHost.childCount, Is.EqualTo(0), "empty until the picker attaches");
+        }
+
+        [Test]
+        public void WithoutThePickerThePageDrawsItsOwnTargetList()
+        {
+            // no picker (EditMode, or aeon targets the picker draws no cards for): the page's own list shows
+            var root = new VisualElement();
+            var page = new AbilitiesPage(root, null);
+            var s = Yuna();
+            s.Flags |= AbilitiesState.FlagTargetOpen | AbilitiesState.FlagTargetReady | AbilitiesState.FlagSingleTarget;
+            s.TargetCount = 3; s.TargetCursor = 0; s.TargetMask = 0b010;
+            page.RenderStagedForTest(s, Snap(), new FakeText(), classic: false);
+            Assert.That(page.PickerCards, Is.False);
+            Assert.That(page.OwnTargetsShown, Is.True);
+        }
     }
 }
