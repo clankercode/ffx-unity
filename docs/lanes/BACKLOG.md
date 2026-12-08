@@ -332,6 +332,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - **B150 `party-picker`** (brief `docs/lanes/briefs/B150-party-picker.md`): split `FieldMenuView` into one class
     per page first; then the game's character select drawn as posed 3D party models, picked like battle targets
     (B85/B87 portraits, B145's battle idles), plus a member strip pages can embed.
+    **Landed 167a0d2c** (owner check 140; agy Gemini 4 Neon review: land with follow-ups, 7 fix commits: MenuUp
+    covers the picker and pages, the page under "on whom" hidden and inert, strip outline follows, double-confirm
+    and held-scroll guards, C header include + ABI smoke tests + decode guards, open GC 404 → 193 B/frame with the
+    outline pre-warmed, Classic strip border; `.scratch/landed/party-picker/REVIEW.md`). Follow-ups: (1) Seymour
+    (`c008`) only checked in EditMode (no developer save has him); (2) first open's worst frame is 26 ms once per
+    session (RT allocation, pipeline warm-up, first UI Toolkit display); (3) the Status page stays teal in Classic
+    and its bottom row clips below 720p under the strip: for the Status page lane.
   - **Then one lane per page, in parallel, stacked on B150's page split (fb43b6ba):** B151 `items-page`, B152
     `abilities-page`, B153 `equipment-page` (briefs `docs/lanes/briefs/B15[123]-*.md`); Status/Overdrive after
     B150's member strip.
