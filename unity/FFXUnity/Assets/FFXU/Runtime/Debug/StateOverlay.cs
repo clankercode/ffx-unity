@@ -23,7 +23,7 @@ namespace FFXU.Runtime
         private StringBuilder _text = new();
         private readonly Dictionary<Type, FieldInfo[]> _fields = new();
         private string _page = "Actors", _section = "World", _response = "";
-        private bool _compact, _full, _held, _request, _battleAsked, _automation;
+        private bool _compact, _full, _held, _request, _battleAsked, _devSaveAsked, _automation;
         /// <summary>F12's own hold on the game (lane B31): through <see cref="GameHost.HoldPause(object, bool)"/>, so
         /// releasing it never unpauses a hold of the Free camera, the operations menu's Pause row or the room map.</summary>
         private static readonly PauseHolds.Owner PauseOwner = new PauseHolds.Owner("F12's Pause updates");
@@ -71,13 +71,24 @@ namespace FFXU.Runtime
                 bool started = false;
                 foreach (var response in game.RequestResults())
                 {
+                    if (_devSaveAsked && response.StartsWith("battle leave:", StringComparison.Ordinal))
+                    {
+                        SetStatus(response);
+                        continue;
+                    }
                     SetStatus(response);
                     _request = false;
+                    if (_devSaveAsked)
+                    {
+                        _devSaveAsked = false;
+                        if (response.StartsWith("err", StringComparison.Ordinal)) Saves.LoadCover.Fail();
+                    }
                     started = _battleAsked && BattleStarted(response);
                 }
                 if (_request && now > _requestDeadline)
                 {
                     _request = false;
+                    if (_devSaveAsked) { _devSaveAsked = false; Saves.LoadCover.Fail(); }
                     SetStatus(NoResult(_requestUpdate, host.View.Current?.Update ?? -1L));
                 }
                 // The open panel holds the player's keys, so a battle started from it could not be played. It closes
@@ -205,7 +216,14 @@ namespace FFXU.Runtime
             var actions = new VisualElement(); card.Add(actions);
             var devsave = new IntegerField("Developer save") { value = 7 };
             var battle = new TextField("Battle (field,group,formation)") { value = "3,0,0" };
-            AttachAction(actions, devsave, "Load", () => Request(g => g.RequestDevSave(devsave.value)));
+            // lane B148: from anywhere: a battle is left first, under the loading cover (SaveController.LoadDevSave)
+            AttachAction(actions, devsave, "Load", () =>
+            {
+                if (GameHost.Instance?.Game is not { } g || UI.Ui.Instance is not { } ui) return;
+                int before = ui.SaveNoticeSeq;
+                if (ui.LoadDevSave(g, devsave.value)) DevSaveAsked(g);
+                else SetStatus(ui.SaveNoticeSeq != before ? ui.SaveNotice : "Another save or load is running.");
+            });
             AttachAction(actions, battle, "Start", () =>
             {
                 var parts = battle.value.Split(',');
@@ -328,12 +346,24 @@ namespace FFXU.Runtime
             row.Add(new Button(action) { text = text }); parent.Add(row);
         }
 
+        /// <summary>Lane B148: the developer save waits in the save controller (a battle is left first); its reply comes
+        /// through the request results as before, so the panel waits for it as for any request.</summary>
+        private void DevSaveAsked(FfxGame game)
+        {
+            if (_request) return;
+            if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
+            _request = true; _battleAsked = false; _devSaveAsked = true;
+            _requestUpdate = GameHost.Instance!.View.Current?.Update ?? -1L;
+            _requestDeadline = Time.realtimeSinceStartupAsDouble + 45; // a battle left first, then the load
+            SetStatus(game.LoadAvailability == 3 ? "Leaving the battle, then loading…" : "Request queued");
+        }
+
         private void Request(Func<FfxGame, bool> send, bool battle = false)
         {
             if (_request || GameHost.Instance?.Game is not { } game) return;
             if (!send(game)) { SetStatus(game.LastError); return; }
             if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
-            _request = true; _battleAsked = battle;
+            _request = true; _battleAsked = battle; _devSaveAsked = false;
             _requestUpdate = GameHost.Instance!.View.Current?.Update ?? -1L;
             // the game answers a battle request within 600 of its updates (20 s at full speed)
             _requestDeadline = Time.realtimeSinceStartupAsDouble + (battle ? 30 : 10);
