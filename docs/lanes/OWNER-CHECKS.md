@@ -957,6 +957,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      layers separate; a free-camera lane is next); the first 2D room of a run costs a few ms once.
      Result:
 
+134. **Smooth faces in Remastered** (lane B143 `faceted-models`; landed 17c284ec; next build). Your kami04 report:
+     faces showed their triangles in Remastered. The models were smooth; the ambient occlusion (soft shadow in
+     creases) worked out surface directions from depth, one flat direction per triangle. It now reads the models'
+     own normals. Try: developer save 52, walk to kami04, free camera close on Tidus's face (Remastered, High
+     detail on and off), and any other close-up. Do faces and bodies look smooth, with no triangle pattern?
+     Known: about 0.1 ms more GPU per frame with ambient occlusion on.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

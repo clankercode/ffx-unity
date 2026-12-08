@@ -659,6 +659,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `SplitNormalPositions`, its backface cutoff on cards, UV-seam splits), whether the swapped models bring their own
   flat-shaded normals, and whether skinning or the cloth drape replaces the smoothed normals. Fix the shared cause
   for every model (RULES), with before/after close-ups of each party member in both looks.
+  **Done: B143 `faceted-models` landed 17c284ec** (lane 64864651; agy Neon review: land, no fixes). The meshes were
+  smooth; Remastered SSAO (`Source: Depth`, default since B124) rebuilt one flat normal per triangle. SSAO now reads
+  mesh normals (`Source: DepthNormals`) and GPU flora/grass draw into the depth-normals prepass. Faceted corners
+  27-62% → 1-12% on 21 models; SSAO GPU +0.12 → +0.22-0.26 ms, render +0.07-0.16 ms, main flat; 130/130, sweep 3/3.
+  Follow-ups: cache `FindPass("DepthNormals")` per material in `FloraBatch`/`FoliageGrass`; skip tiny `FloraDetail`
+  in the prepass if it ever costs on slow GPUs; `ClassicProjectedLayer` DepthNormals ignores `_ZWrite < 0.5`.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
