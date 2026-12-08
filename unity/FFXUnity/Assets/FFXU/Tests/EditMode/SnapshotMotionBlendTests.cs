@@ -306,6 +306,26 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TrackerResyncsAcrossUnsampledUpdates()
+        {
+            // test-box (2026-12-08): updates 113 and 115-116 were not sampled mid-blend and after it.
+            var t = new MotionBlendSelfTest.BlendTracker("leader");
+            t.Record(110, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
+            t.Record(111, Sample(0x11040, 4, 3, false, 1f, 0f, 40f));
+            t.Record(112, Sample(0x11040, 4, 2, false, 2f, 0f, 40f));
+            t.Record(114, Sample(0x11040, 4, 1, true, 4f, 0f, 40f));
+            t.Record(117, Sample(0x11040, 4, 1, true, 7f, 0f, 40f));
+            t.Record(118, Sample(0x11040, 4, 1, true, 8f, 0f, 40f));
+            Assert.IsNull(t.Failure, t.Failure);
+
+            var bad = new MotionBlendSelfTest.BlendTracker("leader");
+            bad.Record(110, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
+            bad.Record(111, Sample(0x11040, 4, 3, false, 1f, 0f, 40f));
+            bad.Record(113, Sample(0x11040, 4, 1, true, 3f, 0f, 40f));
+            Assert.That(bad.Failure, Does.Contain("gap of 2"));
+        }
+
+        [Test]
         public void TrackerAllowsHeldUpdatesAndChecksLoops()
         {
             var t = new MotionBlendSelfTest.BlendTracker("npc");
