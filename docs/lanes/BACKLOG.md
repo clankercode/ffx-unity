@@ -689,11 +689,12 @@ and room). Grouped by cause; started lanes first.
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
   back faces on first load, also once in the encounter editor (klyt00); the results screen's equipment flips faces
   between looks (cdsp02); "ice moomba won" but it looks like a fire moomba (lchb04: check the game's own text first).
-- **Shadows and outlines** (queued): Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
+- **Shadows and outlines**: Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
   objects shouldn't cast (lchb13: "a way to identify classes of objects that shouldn't cast"); line-art halos around
-  characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). Check B149 room-shadows first.
+  characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). B149 room-shadows landed first.
 - **Polygonal NPCs** (kami04, ptkl18, lchb08 in both looks): normal smoothing on NPCs and crowd models. B143
-  (faceted-models, in 091) fixed SSAO's normals; the 090 reports predate it. Recheck on 092+ before a lane.
+  (faceted-models, in 091) fixed SSAO's normals, but two lchb08 reports are 091 Classic.
+  Both bullets: **lane B165 `shadows-outlines`** (Opus, brief `docs/lanes/briefs/B165-shadows-outlines.md`).
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
   `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`).
