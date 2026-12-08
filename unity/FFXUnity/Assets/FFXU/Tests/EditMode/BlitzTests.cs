@@ -207,6 +207,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BareBandBlendsInLinearToTheApprovedSrgbDarkening()
+        {
+            // linear colour: a texture alpha a keeps 1 - a of the light; the approved look keeps (1 - 0.72)^2.2 at the middle
+            float mid = FFXU.Runtime.UI.MessageView.BandBlendAlpha(0.5f, 0.5f);
+            Assert.That(1f - mid, Is.EqualTo(UnityEngine.Mathf.Pow(1f - FFXU.Runtime.UI.MessageView.BandPeak, 2.2f)).Within(1e-4f));
+            Assert.That(mid, Is.GreaterThan(0.93f).And.LessThan(0.95f));
+            Assert.That(FFXU.Runtime.UI.MessageView.BandBlendAlpha(0f, 0.5f), Is.EqualTo(0f).Within(1e-4f), "no edge");
+        }
+
+        [Test]
         public void TalkListParsesWorkersAndPointsAndSkipsBadOnes()
         {
             var t = FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks("72:33, 124:5,bad,-1:3,9:,72@-102.4;-3.96;-6.46,7@1;2,8@a;b;c");
