@@ -317,7 +317,7 @@ namespace FFXU.Runtime
                     if (page.Status != "Deleted." || File.Exists(deleted) || File.Exists(deleted + ".json") || File.Exists(deleted + ".png")
                         || Length(deleted + ".bak") != SaveLibrary.SaveSize)
                     { Fail($"after Delete in battle: status '{page.Status}', file {Length(deleted)}, backup {Length(deleted + ".bak")}"); break; }
-                    Debug.Log("ffx selftest: ok   in battle: Keep as a save, Rename and Delete worked; Load and Quick save were off with the reason");
+                    Debug.Log("ffx selftest: ok   in battle: Keep as a save, Rename and Delete worked; Load was on, Quick save off with the reason");
                     Keys(ui, back: true);
                     if (ui.Pause.Screen != "Home" || ui.Pause.Cursor != (int)PauseView.HomeRow.Saves || ui.SavesPageOpen)
                     { Fail($"Back from the page: menu {ui.Pause.Screen}, cursor {ui.Pause.Cursor}, page open {ui.SavesPageOpen}"); break; }
@@ -326,7 +326,7 @@ namespace FFXU.Runtime
                 case Phase.BattleQuit when elapsed > .3:
                     if (ui.Pause.RowCountForTest != 2) { Fail("the Quit page offers Quick save and quit in battle"); break; }
                     ui.Pause.Resume();
-                    Finish(true, FieldSummary + "; in battle (" + s.World.Level + "): Load and Quick save disabled with 'Not in battle', "
+                    Finish(true, FieldSummary + "; in battle (" + s.World.Level + "): Load enabled (B148), Quick save disabled with 'Not in battle', "
                         + "Keep as a save, Rename and Delete worked, and the pure-run setting hid Quick save and Keep only");
                     break;
 

@@ -65,6 +65,20 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AMovieIsSkippedUntilItClosesThenTheLoadSettles()
+        {
+            var w = new LoadWait();
+            Assert.That(w.Tick(7, 0, moviePlaying: true), Is.EqualTo(LoadWait.Act.SkipMovie), "a load under a movie leaves its player running");
+            Assert.That(w.Tick(7, 0.1, moviePlaying: true), Is.EqualTo(LoadWait.Act.SkipMovie), "asked until the game takes it");
+            Assert.That(w.Tick(7, 0.5, moviePlaying: false), Is.EqualTo(LoadWait.Act.None), "closed: the scene settles first");
+            Assert.That(w.Tick(7, 0.5 + LoadWait.SettleSeconds, moviePlaying: false), Is.EqualTo(LoadWait.Act.Fire));
+            var stuck = new LoadWait();
+            stuck.Tick(7, 0, moviePlaying: true);
+            Assert.That(stuck.Tick(7, LoadWait.LimitSeconds + 1, moviePlaying: true), Is.EqualTo(LoadWait.Act.Fail));
+            Assert.That(stuck.Reason, Is.EqualTo("The movie did not end, so nothing was loaded."));
+        }
+
+        [Test]
         public void UnsafePlacesAndLongWaitsGiveUpWithTheReason()
         {
             var w = new LoadWait();

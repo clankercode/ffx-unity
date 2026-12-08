@@ -258,6 +258,8 @@ namespace FFXU.Runtime
             if (_sawTitle) { Finish(false, $"{Name()} {what}: the title showed on the way"); return false; }
             if (_longestBlack > BlackCap) { Finish(false, $"{Name()} {what}: black for {_longestBlack:F2} s (cap {BlackCap:F0} s)"); return false; }
             if (GameAudio.LoadDucked) { Finish(false, $"{Name()} {what}: the game's sound is still ducked after the load"); return false; }
+            if (Media.MovieView.Instance is { Playing: true })
+            { Finish(false, $"{Name()} {what}: a movie is still open after the load ({Media.MovieView.Instance.MovieName})"); return false; }
             return true;
         }
 

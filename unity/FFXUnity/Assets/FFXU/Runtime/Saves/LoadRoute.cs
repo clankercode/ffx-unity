@@ -52,24 +52,31 @@ namespace FFXU.Runtime.Saves
     /// <summary>
     /// One load waiting for its moment (lane B148): asks once for a battle to be left, waits out map changes, and fires
     /// once the game allows the load, or gives up with the reason. After a battle was left, the load waits until the
-    /// game has allowed it for <see cref="SettleSeconds"/> (the field it returns to restarts its event first).
+    /// game has allowed it for <see cref="SettleSeconds"/> (the field it returns to restarts its event first). A movie
+    /// playing is skipped first (the game's own skip), as a load under it leaves the game's movie player running behind
+    /// the loaded room (its picture over the field, the main menu held shut); the load fires once it has ended.
     /// </summary>
     internal sealed class LoadWait
     {
         internal const double SettleSeconds = 0.3, LimitSeconds = 30;
-        internal enum Act { None, Leave, Fire, Fail }
+        internal enum Act { None, Leave, SkipMovie, Fire, Fail }
         private double _since = -1, _allowedSince = -1;
         private int _lastCode = -1;
         internal bool Left { get; private set; }
+        /// <summary>A movie was playing when the load was allowed: it is skipped before the load.</summary>
+        internal bool SkippedMovie { get; private set; }
         internal string Reason { get; private set; } = "";
 
-        internal Act Tick(int code, double now)
+        /// <param name="moviePlaying">The game's movie player plays a movie (one not over or skipped yet).</param>
+        internal Act Tick(int code, double now, bool moviePlaying = false)
         {
             if (_since < 0) _since = now;
             if (code != _lastCode) _lastCode = code;
             if (now - _since > LimitSeconds)
             {
-                Reason = Left ? "The battle did not end, so nothing was loaded." : "The game did not allow the load in time.";
+                Reason = Left ? "The battle did not end, so nothing was loaded."
+                    : SkippedMovie ? "The movie did not end, so nothing was loaded."
+                    : "The game did not allow the load in time.";
                 return Act.Fail;
             }
             var step = LoadRoute.Step(code);
@@ -78,7 +85,14 @@ namespace FFXU.Runtime.Saves
             switch (step)
             {
                 case LoadStep.Load:
-                    if (!Left) return Act.Fire;
+                    if (moviePlaying)
+                    {
+                        // asked again each frame until the game takes it (a skip waits for the movie's first frames)
+                        SkippedMovie = true;
+                        _allowedSince = -1;
+                        return Act.SkipMovie;
+                    }
+                    if (!Left && !SkippedMovie) return Act.Fire;
                     if (_allowedSince < 0) _allowedSince = now;
                     return now - _allowedSince >= SettleSeconds ? Act.Fire : Act.None;
                 case LoadStep.LeaveBattle:

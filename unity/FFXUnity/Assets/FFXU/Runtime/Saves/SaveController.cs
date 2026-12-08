@@ -177,8 +177,14 @@ namespace FFXU.Runtime.Saves
             if (!LoadWaiting || _wait is not { } wait) return;
             int code = game.LoadAvailability;
             if (code != 1) LoadCover.Leaving(); // a battle, a scene or a map change: covered from now on
-            switch (wait.Tick(code, Time.realtimeSinceStartupAsDouble))
+            var movie = Media.MovieView.Instance;
+            switch (wait.Tick(code, Time.realtimeSinceStartupAsDouble, movie != null && movie.Playing))
             {
+                case LoadWait.Act.SkipMovie:
+                    LoadCover.Leaving();
+                    if (movie != null && movie.Skip()) Debug.Log("ffx: saves: load: skipping the movie first");
+                    TellWaiting();
+                    return;
                 case LoadWait.Act.Leave:
                     if (!game.RequestBattleLeave()) Drop(game.LastError.Length != 0 ? game.LastError : "The battle could not be left.");
                     else { Debug.Log("ffx: saves: load: leaving the battle first"); TellWaiting(); }
