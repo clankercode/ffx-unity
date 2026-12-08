@@ -501,7 +501,7 @@ namespace FFXU.Runtime.UI
                 d = Mathf.Clamp01(d);
                 return d * d * (3 - 2 * d);
             }
-            return Edge(u, 0.22f) * Edge(v, 0.45f);
+            return Edge(u, 0.14f) * Edge(v, 0.22f);
         }
 
         /// <summary>
