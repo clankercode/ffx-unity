@@ -295,6 +295,43 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FlatCardsNeverCastButSolidPropsDo()
+        {
+            // lane B165: lchb13's door leaf (GLB 3.0 x 2.4 x 0.1: 30 x 24 x 1 units placed) threw a long hard blade across
+            // the floor; posters, banners and floor decals are sheets too. Crates, pots and statues keep casting.
+            var mapScale = Matrix4x4.Scale(Vector3.one * ClassicLibrary.MapScale);
+            var door = new Bounds(Vector3.zero, new Vector3(3f, 2.4f, .1f));
+            Assert.IsTrue(ShadowSettings.IsPropSized(ShadowSettings.WorldBoundsSize(door, mapScale)), "the door is prop-sized");
+            Assert.IsTrue(ShadowSettings.IsFlatCard(ShadowSettings.OrientedSize(door, mapScale)));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(door, mapScale));
+
+            var poster = new Bounds(Vector3.zero, new Vector3(0, .8f, 3f));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(poster, mapScale));
+            var rug = new Bounds(Vector3.zero, new Vector3(2f, .02f, 2f));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(rug, mapScale));
+
+            var crate = new Bounds(Vector3.zero, new Vector3(1f, 1f, 1f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(crate, mapScale));
+            var pot = new Bounds(Vector3.zero, new Vector3(.6f, .9f, .6f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(pot, mapScale));
+            // a thin pole is not a card: thin on two axes, its middle side is no wider than 2 units either
+            var signpost = new Bounds(Vector3.zero, new Vector3(.3f, 3f, .3f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(signpost, mapScale));
+            // a slab 2.5 units thick is solid enough to cast
+            var bench = new Bounds(Vector3.zero, new Vector3(3f, .25f, 1f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(bench, mapScale));
+
+            // turned 45° about the vertical, the door's world AABB is no longer thin, but its own axes still are
+            var turned = Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(0, 45, 0), Vector3.one * ClassicLibrary.MapScale);
+            Assert.IsFalse(ShadowSettings.IsFlatCard(ShadowSettings.WorldBoundsSize(door, turned)));
+            Assert.IsTrue(ShadowSettings.IsFlatCard(ShadowSettings.OrientedSize(door, turned)));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(door, turned));
+
+            Assert.IsFalse(ShadowSettings.IsFlatCard(Vector3.zero));
+            Assert.IsFalse(ShadowSettings.IsFlatCard(new Vector3(float.NaN, 1, 1)));
+        }
+
+        [Test]
         public void SwappedFoliageAndMossMapMaterialsStillCountAsMapCasters()
         {
             // lane B65: Foliage/Flora swap FFXU/Classic/Map for their own copies on a room's first frame; switching
