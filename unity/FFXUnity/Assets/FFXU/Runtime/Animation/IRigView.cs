@@ -84,7 +84,7 @@ namespace FFXU.Runtime.Animation
     /// </summary>
     internal sealed class RigMappedView : IRigView
     {
-        private readonly IRigView _classic;
+        private readonly ClassicRigView _classic;
         private readonly Dictionary<int, Transform> _nodes;
         private readonly Dictionary<string, Transform> _bones = new Dictionary<string, Transform>(StringComparer.Ordinal);
 
@@ -94,7 +94,7 @@ namespace FFXU.Runtime.Animation
         public RigMap Game => GameMap!;
         public RigMap Shown => ShownMap!;
 
-        private RigMappedView(IRigView classic, RigMap game, RigMap shown, Dictionary<int, Transform> nodes)
+        private RigMappedView(ClassicRigView classic, RigMap game, RigMap shown, Dictionary<int, Transform> nodes)
         {
             _classic = classic; GameMap = game; ShownMap = shown; _nodes = nodes;
             foreach (var b in shown.Bones)
@@ -103,7 +103,7 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>The view over <paramref name="root"/>'s skeleton nodes (<c>SkeletonNode_&lt;element&gt;</c>), or null
         /// when the shown model has none of its map's bones (it then keeps its classic path).</summary>
-        public static RigMappedView? Create(IRigView classic, RigMap game, RigMap shown, Transform root)
+        public static RigMappedView? Create(ClassicRigView classic, RigMap game, RigMap shown, Transform root)
         {
             var nodes = new Dictionary<int, Transform>();
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -147,14 +147,16 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>
         /// The shown model's frame for the game's element <paramref name="gameElement"/> (gd-ffx's AttachMap rule): the
-        /// socket or bone the game map names on it, found on the shown model by that name; else the nearest named element
-        /// in the game's pose this update ("via"), carried by its relation to the element in that pose.
+        /// socket or bone the game map names on it, found on the shown model by that name, when that node is posed; else
+        /// the nearest named element whose shown node is posed, in the game's pose this update ("via"), carried by its
+        /// relation to the element in that pose. Attach points such as Weapon.R are not skin joints, so the bone driver
+        /// never poses them: their nodes sit at rest under their parent while the game swings the element itself.
         /// </summary>
         public bool ElementFrame(Actor holder, Actor? previous, float alpha, int gameElement, out Matrix4x4 frame)
         {
             frame = Matrix4x4.identity;
             string name = RigSeam.NameOn(Game, gameElement);
-            if (name.Length > 0 && ShownFrame(name, out frame)) return true;
+            if (name.Length > 0 && Posed(name) && ShownFrame(name, out frame)) return true;
             // via: the nearest element the game map names, where the game has them now
             if (!GameElementPose(holder, previous, alpha, gameElement, out var at, out var turn)) return false;
             string via = ""; int viaElement = -1; float least = float.MaxValue;
@@ -168,10 +170,18 @@ namespace FFXU.Runtime.Animation
 
             void Consider(string n, int e)
             {
-                if (e == gameElement || !GameElementPose(holder, previous, alpha, e, out var p, out _)) return;
+                if (e == gameElement || !Posed(n) || !GameElementPose(holder, previous, alpha, e, out var p, out _)) return;
                 float d = (p - at).sqrMagnitude;
                 if (d < least) { least = d; via = n; viaElement = e; }
             }
+        }
+
+        /// <summary>Whether the shown node <paramref name="name"/> names (a socket's element, else a bone) is one the bone
+        /// driver poses each frame.</summary>
+        private bool Posed(string name)
+        {
+            Transform? node = Shown.TrySocket(name, out var s) ? Node(s.Element) : Bone(name);
+            return node != null && _classic.Bones != null && _classic.Bones.TryMappedElement(node, out int e) && e >= 0;
         }
 
         private bool ShownFrame(string name, out Matrix4x4 frame)
