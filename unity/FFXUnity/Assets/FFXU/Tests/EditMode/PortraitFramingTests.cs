@@ -405,5 +405,36 @@ namespace FFXU.Tests
                     }
                 }
         }
+
+        // Lane B160: a party member's picture is taken from the way it faces (its heading), whatever side the foes are on
+        [Test]
+        public void APartyMemberIsSeenFromTheWayItFaces()
+        {
+            var foesBehind = BattlePortraits.FromSide(new Vector3(-1, 0, 0));
+            foreach (float heading in new[] { 0f, Mathf.PI / 2, Mathf.PI, -2.5f })
+            {
+                var d = BattlePortraits.PersonFacing(heading, foesBehind);
+                var flat = new Vector3(d.x, 0, d.z).normalized;
+                var faces = new Vector3(Mathf.Cos(heading), 0, Mathf.Sin(heading));
+                // in front of it (turned 24 degrees to one side), a little above
+                Assert.That(Vector3.Angle(flat, faces), Is.EqualTo(24).Within(.5f), $"heading {heading}");
+                Assert.That(d.y, Is.GreaterThan(0).And.LessThan(.2f));
+                Assert.That(d.magnitude, Is.EqualTo(1).Within(1e-4f));
+            }
+            // facing away from the foes: still its face, not the back of its head
+            var away = BattlePortraits.PersonFacing(0, foesBehind);
+            Assert.That(Vector3.Dot(away, Vector3.right), Is.GreaterThan(.8f));
+        }
+
+        [Test]
+        public void APartyMemberWithoutAHeadingIsSeenFromTheFoesSide()
+        {
+            var fallback = BattlePortraits.FromSide(Vector3.back);
+            Assert.That(BattlePortraits.PersonFacing(float.NaN, fallback), Is.EqualTo(fallback));
+            Assert.That(BattlePortraits.PersonFacing(float.PositiveInfinity, fallback), Is.EqualTo(fallback));
+            // a zero or broken flat direction falls back to forward, never NaN
+            Assert.That(float.IsNaN(BattlePortraits.FromSide(Vector3.zero).x), Is.False);
+            Assert.That(float.IsNaN(BattlePortraits.FromSide(new Vector3(float.NaN, 0, 0)).x), Is.False);
+        }
     }
 }

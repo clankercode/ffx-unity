@@ -491,6 +491,8 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_disposed || !_renderRequested || SuppressRender || _drawnFrame == Time.frameCount || cameras.Count == 0)
                 return;
+            // lane B160: never inside the water mirror's inverted render (models inside out), only the world's
+            if (!OffscreenStage.Allow(cameras)) return;
             _rpFrame = Time.frameCount;
             EnsureTarget();
             if (!BuildCommands()) return;
