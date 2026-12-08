@@ -57,3 +57,35 @@ pub unsafe extern "C" fn ffxu_save_place(g: *mut Game) -> i32 {
         })
     }
 }
+
+/// `g_PhyreScene` (`0x00ccb9d8`); `+0xdc` its main camera, whose `+0xb8` is the near plane the scene projects with
+/// (`getNearPlane`, `PhyreScene_getViewProjectionMatrix`; ffx-rust's docs/formats/render.md, "g_PhyreScene").
+const PHYRE_SCENE: u32 = 0x00cc_b9d8;
+const SCENE_CAMERA: u32 = 0xdc;
+const CAMERA_NEAR: u32 = 0xb8;
+
+/// Lane B163: the game camera's near plane, when it is a usable one (finite, above 0, below 1e4).
+fn camera_near(arena: &Arc<Arena>) -> Option<f32> {
+    let scene = read::<u32>(arena, PHYRE_SCENE).filter(|&s| s != 0)?;
+    let camera = read::<u32>(arena, scene.wrapping_add(SCENE_CAMERA)).filter(|&c| c != 0)?;
+    let near = f32::from_bits(read::<u32>(arena, camera.wrapping_add(CAMERA_NEAR))?);
+    (near.is_finite() && near > 0.0 && near < 1.0e4).then_some(near)
+}
+
+/// Lane B163: the near plane the game's camera projects with (1 in the field rooms seen), so the frontend clips what
+/// the game clips; an effect sheet passing between the camera and that plane is cut away there. -1 before the game
+/// runs, without its memory, or with an unusable value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_camera_near(g: *mut Game) -> f32 {
+    if g.is_null() {
+        return -1.0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            g.shared()
+                .filter(|_| g.running())
+                .and_then(|s| camera_near(s.arena()))
+                .unwrap_or(-1.0)
+        })
+    }
+}
