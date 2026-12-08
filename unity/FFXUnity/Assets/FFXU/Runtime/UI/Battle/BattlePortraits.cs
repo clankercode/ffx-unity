@@ -320,8 +320,9 @@ namespace FFXU.Runtime.UI.Battle
         private void BeforeRendering(ScriptableRenderContext context, List<UnityEngine.Camera> cameras)
         {
             if (_request is not { } s || _requestView is not { } v) return;
-            // another view's own render (a map, a preview) may come first: wait for the frame's
-            if (StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
+            // another view's own render (a map, a preview, the water mirror) may come first: wait for the frame's
+            // (lane B160: and never inside an inverted one, where the avatars would be drawn inside out)
+            if (!OffscreenStage.Allow(cameras) || StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
             _request = null;
             if (SkipRender) { ClearForcedSkins(); return; }
             long ticks = 0, bytes = 0;
