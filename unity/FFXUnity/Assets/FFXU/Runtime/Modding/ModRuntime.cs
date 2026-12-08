@@ -840,6 +840,73 @@ namespace FFXU.Modding
         public void ClearFileOverrides(string modId) =>
             FfxGame.ModClearOwnerOverrides(modId);
 
+        // ---- API 5 (lane B161): Remastered fire state and bounded tuning -------------------------------------------
+
+        private struct FireTuningEntry
+        {
+            public string ModId;
+            public float? Brightness;
+            public float? Warmth;
+            public bool? WeaponFire;
+        }
+
+        private readonly List<FireTuningEntry> _fireTunings = new List<FireTuningEntry>(4);
+
+        public ModFireState ReadFireState() => new ModFireState(
+            Runtime.Looks.Fire.FireLook.On,
+            Runtime.Looks.Fire.FireLook.WeaponFireOn,
+            Runtime.Looks.Fire.FireLook.ActiveFires,
+            Runtime.Looks.Fire.FireLook.ActiveWeaponFires,
+            Runtime.Looks.Fire.FireLook.BrightnessScale,
+            Runtime.Looks.Fire.FireLook.WarmthScale);
+
+        public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire)
+        {
+            for (int i = 0; i < _fireTunings.Count; i++)
+            {
+                if (string.Equals(_fireTunings[i].ModId, modId, StringComparison.Ordinal))
+                {
+                    _fireTunings.RemoveAt(i);
+                    break;
+                }
+            }
+            _fireTunings.Add(new FireTuningEntry
+            {
+                ModId = modId,
+                Brightness = brightness,
+                Warmth = warmth,
+                WeaponFire = weaponFire,
+            });
+            ApplyFireTunings();
+            return null;
+        }
+
+        public void ClearFireTuning(string modId)
+        {
+            bool removed = false;
+            for (int i = _fireTunings.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(_fireTunings[i].ModId, modId, StringComparison.Ordinal))
+                {
+                    _fireTunings.RemoveAt(i);
+                    removed = true;
+                }
+            }
+            if (removed) ApplyFireTunings();
+        }
+
+        private void ApplyFireTunings()
+        {
+            Runtime.Looks.Fire.FireLook.ResetTuning();
+            for (int i = 0; i < _fireTunings.Count; i++)
+            {
+                var t = _fireTunings[i];
+                if (t.Brightness.HasValue) Runtime.Looks.Fire.FireLook.BrightnessScale = t.Brightness.Value;
+                if (t.Warmth.HasValue) Runtime.Looks.Fire.FireLook.WarmthScale = t.Warmth.Value;
+                if (t.WeaponFire.HasValue) Runtime.Looks.Fire.FireLook.WeaponFireEnabled = t.WeaponFire.Value;
+            }
+        }
+
         public string RequestSpeed(double speed)
         {
             if (GameHost.Instance?.Game is not { } game) return "the game is not running";

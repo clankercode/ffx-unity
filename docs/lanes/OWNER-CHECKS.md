@@ -1103,6 +1103,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (Classic). Also checked in Japanese.
      Result:
 
+149. **Remastered fire: the cloister pit, brighter daylight flames, weapon fire** (lane B161 `fire-fixes`; landed
+     2ad6728e; next build). Your reports: klyt10 cloister flames almost missing in Remastered; klyt01 flames pale;
+     fire on weapons and gear left Classic. Try: Kilika Trials (klyt10): the fire pit burns across its full width in
+     Remastered. Kilika road (klyt01) in daylight: braziers read vivid orange-gold, not pale. A battle with Lulu's
+     Fire Moogle (or any Firestrike weapon): a smooth Remastered flame follows the weapon, with no Classic cards
+     left over; F7 to Classic shows the game's own cards. Known: some narrow fires in bright rooms still read a little
+     brighter than Classic.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
