@@ -110,6 +110,32 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void WireFormatRejectsShortOrCorruptRecords()
+        {
+            byte[] good = MakeUseState().Encode();
+            var dst = new ItemsState();
+            Assert.That(dst.Parse(good, good.Length), Is.True);
+            // Every truncation fails cleanly (header, entries or strings cut short).
+            for (int n = 0; n < good.Length; n++)
+                Assert.That(new ItemsState().Parse(good, n), Is.False, $"length {n}");
+            Assert.That(dst.Parse(good, good.Length + 1), Is.False, "length past the buffer");
+            Assert.That(dst.Parse(null!, 64), Is.False);
+
+            var bad = (byte[])good.Clone();
+            bad[0] = (byte)'X';
+            Assert.That(dst.Parse(bad, bad.Length), Is.False, "magic");
+            bad = (byte[])good.Clone();
+            bad[4] = 2;
+            Assert.That(dst.Parse(bad, bad.Length), Is.False, "version");
+            bad = (byte[])good.Clone();
+            bad[24] = 0xff; bad[25] = 0xff; // entry count 65535: entries run past the end
+            Assert.That(dst.Parse(bad, bad.Length), Is.False, "entry count");
+            bad = (byte[])good.Clone();
+            bad[38] = 200; // target count clamps to 10, whose rows run past the end of this record
+            Assert.That(new ItemsState().Parse(bad, bad.Length), Is.False, "target count");
+        }
+
+        [Test]
         public void ModelBuildsBarListGreyingIconsAndHelpLine()
         {
             var s = MakeUseState();
