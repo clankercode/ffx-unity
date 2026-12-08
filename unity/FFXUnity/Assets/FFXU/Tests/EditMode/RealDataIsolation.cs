@@ -152,6 +152,7 @@ public sealed class RealDataIsolation
         SkipFmvButton.ForcedEnabled = null;
         OptionsPanel.SkipFmvArgForTest = null;
         OptionsPanel.MessageSkipArgForTest = null;
+        OptionsPanel.ResetDisplayForTest();
         BackgroundPower.TestUnityFocus = null;
         BackgroundPower.TestProbe = null;
         BackgroundPower.TestCommandLineFullSpeed = null;

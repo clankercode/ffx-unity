@@ -25,6 +25,7 @@ mod esc;
 mod flash;
 mod fmod_trace;
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
+mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
 mod party_picker; // lane B150 (party-picker): the Triangle menu's character selects
 mod fxevents;
 mod fxglow;
@@ -32,6 +33,7 @@ mod fxtopology;
 mod fxowner;
 mod game;
 mod heading; // lane B39 (first-person-turn)
+mod items; // lane B151 (items-page): Triangle › Items page state
 mod hidden; // lane B69 (hidden-power): the game's picture work stops while minimized
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
