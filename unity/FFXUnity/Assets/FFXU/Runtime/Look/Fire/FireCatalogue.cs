@@ -26,6 +26,8 @@ namespace FFXU.Runtime.Looks.Fire
         WreckageFire = 5,
         /// <summary>Opening Zanarkand campfire (znkd06-fp0), handled by FireReplacement's dedicated hero campfire pass.</summary>
         HeroCampfire = 6,
+        /// <summary>Lane B161: wide burning doorways, fire pits, and multi-plume walls of fire (e.g. Kilika Cloister).</summary>
+        FireWall = 7,
     }
 
     /// <summary>One live field-program entry read from native <c>g_FpData</c> / <c>g_FpRun</c> / <c>g_FpDisp</c>.</summary>
@@ -178,7 +180,7 @@ namespace FFXU.Runtime.Looks.Fire
         public int ScreenSamples;
     }
 
-    /// <summary>Lane B122/B131: measured Remastered fire dimensions and Classic look metrics derived from Classic draws.</summary>
+    /// <summary>Lane B122/B131/B161: measured Remastered fire dimensions and Classic look metrics derived from Classic draws.</summary>
     internal struct FireMeasuredSize
     {
         public float Radius;
@@ -187,6 +189,11 @@ namespace FFXU.Runtime.Looks.Fire
         public float RawHoriz;
         public float RawSpanY;
         public float RawMinY;
+        /// <summary>Lane B161: measured horizontal X/Z footprint and offset from entryPos for wide fire walls/pits.</summary>
+        public float RawSpanX;
+        public float RawSpanZ;
+        public float OffsetX;
+        public float OffsetZ;
         public FireLookMetrics Look;
         public bool HasLook;
     }
@@ -255,7 +262,18 @@ namespace FFXU.Runtime.Looks.Fire
             new FireRecipe(7.5f, 24.0f, -4.0f, 1.8f, 18.0f, 5.0f, 64.0f, 0.35f, 1.15f, 12, 0.85f),
             // HeroCampfire: handled by FireReplacement's CampfireKey path (same campfire style)
             new FireRecipe(4.2f, 12.5f, -1.2f, 1.5f, 16.0f, 4.0f, 48.0f, 0.40f, 1.05f, 18, 1.05f),
+            // FireWall: broad multi-plume wall/pit of roaring flames (Kilika Cloister pit & burning doorways)
+            new FireRecipe(24.0f, 48.0f, -6.0f, 6.0f, 42.0f, 14.0f, 140.0f, 0.36f, 1.12f, 18, 1.15f),
         };
+
+        /// <summary>
+        /// Lane B161: horizontal footprint threshold (world units) at which any catalogued fire automatically promotes
+        /// to a multi-plume wide fire spanning its measured X/Z footprint instead of capping to a single brazier cone.
+        /// </summary>
+        internal const float WideFireSpanThreshold = 48.0f;
+        internal const float MaxWideFireHeight = 140.0f;
+        internal const float MaxWidePlumeRadius = 24.0f;
+        internal const int MaxWallPlumes = 10;
 
         /// <summary>
         /// All catalogued orange-fire field programs across Final Fantasy X (41 maps: 40 field maps + 1 battle stage).
@@ -265,7 +283,9 @@ namespace FFXU.Runtime.Looks.Fire
         /// - Static 1-frame lamp/lens glows (S.S. Liki/Winno, Zanarkand streetlights, Bevelle lamps).
         /// - Multi-emitter room-wide rings anchored at (0,0,0) (<c>bsyt05</c> p1/p2/p3 184u sanctuary sconce ring).
         /// - Cutscene infernos and scripted puzzle/glyph effects (<c>sins06</c> p0 292x501u arena inferno &amp; inactive p8,
-        ///   <c>bika04</c> p13 inactive 0.08u origin spark, <c>klyt10</c> p13/p14 burning doorways &amp; p28 0.01u glyph sparks).
+        ///   <c>bika04</c> p13 inactive 0.08u origin spark, <c>klyt10</c> p28 0.01u glyph sparks).
+        ///   Lane B161: <c>klyt10</c> p15/p16 (140u roaring cloister fire pit) and p12/p13/p14 (burning doorways) are now
+        ///   catalogued as <see cref="FireType.FireWall"/> so they render as full-width multi-plume Remastered walls of fire.
         /// Sizes, vertical offsets, and visual strength/opacity/smoke/flicker are measured live from each fire's own
         /// Classic draws once per room visit.
         /// </summary>
@@ -282,9 +302,11 @@ namespace FFXU.Runtime.Looks.Fire
             new FireRule("klyt09", 1, FireType.TempleBrazier, expectedCount: 4),
             new FireRule("klyt09", 3, FireType.TempleBrazier, expectedCount: 2),
             new FireRule("klyt09", 0, FireType.TempleBrazier, hideOnly: true, expectedCount: 6), // co-located helper layer on klyt09 braziers
-            new FireRule("klyt10", 12, FireType.TempleBrazier, expectedCount: 3),
-            new FireRule("klyt10", 16, FireType.TempleBrazier, expectedCount: 1),
-            new FireRule("klyt10", 15, FireType.TempleBrazier, hideOnly: true, expectedCount: 1), // co-located helper layer on fp19
+            new FireRule("klyt10", 12, FireType.FireWall, expectedCount: 3), // burning doorways & central wall
+            new FireRule("klyt10", 13, FireType.FireWall, hideOnly: true, expectedCount: 2), // co-located burning doorway layer
+            new FireRule("klyt10", 14, FireType.FireWall, hideOnly: true, expectedCount: 2), // co-located burning doorway layer
+            new FireRule("klyt10", 15, FireType.FireWall, expectedCount: 1), // 140u roaring cloister fire pit (primary, 315 quads)
+            new FireRule("klyt10", 16, FireType.FireWall, hideOnly: true, expectedCount: 1), // co-located cloister fire pit layer on fp18
             new FireRule("klyt10", 17, FireType.TempleBrazier, expectedCount: 6),
             new FireRule("klyt10", 18, FireType.TempleBrazier, expectedCount: 5),
             new FireRule("klyt11", 0, FireType.TempleBrazier, expectedCount: 4),
@@ -547,17 +569,53 @@ namespace FFXU.Runtime.Looks.Fire
             float radius;
             float height;
             float offsetY;
+            float offsetX = 0f;
+            float offsetZ = 0f;
+            float spanX = 0f;
+            float spanZ = 0f;
+            int plumeCount = 1;
             if (hasMeasured)
             {
-                radius = Mathf.Clamp(measured.Radius, recipe.MinRadius, recipe.MaxRadius);
-                height = Mathf.Clamp(measured.Height, recipe.MinHeight, recipe.MaxHeight);
-                float rawOffsetY = measured.OffsetY;
-                // When MaxHeight caps a giant fire (e.g. distant scale 2-6 wreckage flames), preserve the measured
-                // vertical midpoint rather than anchoring the capped flame at the bottom skirt of the uncapped plume.
-                if (height < measured.Height)
-                    rawOffsetY += (measured.Height - height) * 0.5f;
-                float maxOff = Mathf.Max(height * 1.5f, 12.0f);
-                offsetY = Mathf.Clamp(rawOffsetY, -maxOff, maxOff);
+                float maxSpanXZ = Mathf.Max(measured.RawSpanX, measured.RawSpanZ);
+                bool wideFire = rule.Type == FireType.FireWall
+                    || maxSpanXZ >= WideFireSpanThreshold
+                    || measured.RawHoriz >= WideFireSpanThreshold * 1.2f;
+                if (wideFire)
+                {
+                    float effSpanX = Mathf.Max(measured.RawSpanX, measured.RawHoriz * 0.55f);
+                    float effSpanZ = Mathf.Max(measured.RawSpanZ, measured.RawHoriz * 0.55f);
+                    float maxH = Mathf.Max(recipe.MaxHeight, MaxWideFireHeight);
+                    height = Mathf.Clamp(measured.Height * 1.08f, recipe.MinHeight, maxH);
+                    float rawOffsetY = measured.OffsetY;
+                    if (height < measured.Height)
+                        rawOffsetY += (measured.Height - height) * 0.5f;
+                    float maxOff = Mathf.Max(height * 1.5f, 24.0f);
+                    offsetY = Mathf.Clamp(rawOffsetY, -maxOff, maxOff);
+                    float maxOffXZ = Mathf.Max(maxSpanXZ * 0.75f, 32.0f);
+                    offsetX = Mathf.Clamp(measured.OffsetX, -maxOffXZ, maxOffXZ);
+                    offsetZ = Mathf.Clamp(measured.OffsetZ, -maxOffXZ, maxOffXZ);
+
+                    // Distribute overlapping plumes across the Classic footprint so a 140u pit or 200u inferno stays massive.
+                    float plumeRad = Mathf.Clamp(Mathf.Min(Mathf.Max(effSpanX, effSpanZ) * 0.22f, height * 0.38f), 7.5f, MaxWidePlumeRadius);
+                    int cols = Mathf.Clamp(Mathf.RoundToInt(effSpanX / Mathf.Max(plumeRad * 1.35f, 6f)), 1, 5);
+                    int rows = Mathf.Clamp(Mathf.RoundToInt(effSpanZ / Mathf.Max(plumeRad * 1.55f, 6f)), 1, 3);
+                    plumeCount = Mathf.Clamp(cols * rows, 2, MaxWallPlumes);
+                    radius = plumeRad;
+                    spanX = Mathf.Clamp(effSpanX, plumeRad * 2f, 280f);
+                    spanZ = Mathf.Clamp(effSpanZ, plumeRad * 1.2f, 280f);
+                }
+                else
+                {
+                    radius = Mathf.Clamp(measured.Radius, recipe.MinRadius, recipe.MaxRadius);
+                    height = Mathf.Clamp(measured.Height, recipe.MinHeight, recipe.MaxHeight);
+                    float rawOffsetY = measured.OffsetY;
+                    // When MaxHeight caps a giant fire (e.g. distant scale 2-6 wreckage flames), preserve the measured
+                    // vertical midpoint rather than anchoring the capped flame at the bottom skirt of the uncapped plume.
+                    if (height < measured.Height)
+                        rawOffsetY += (measured.Height - height) * 0.5f;
+                    float maxOff = Mathf.Max(height * 1.5f, 12.0f);
+                    offsetY = Mathf.Clamp(rawOffsetY, -maxOff, maxOff);
+                }
             }
             else
             {
@@ -569,11 +627,19 @@ namespace FFXU.Runtime.Looks.Fire
                 radius = Mathf.Clamp(recipe.BaseRadius * sXZ, recipe.MinRadius, recipe.MaxRadius);
                 height = Mathf.Clamp(recipe.BaseHeight * sY, recipe.MinHeight, recipe.MaxHeight);
                 offsetY = recipe.BaseOffsetY * sY;
+                if (rule.Type == FireType.FireWall)
+                {
+                    spanX = Mathf.Clamp(radius * 4.0f, 24f, 160f);
+                    spanZ = Mathf.Clamp(radius * 2.0f, 12f, 80f);
+                    radius = Mathf.Clamp(radius * 0.65f, 7.5f, MaxWidePlumeRadius);
+                    plumeCount = 6;
+                }
             }
-            Vector3 basePos = new Vector3(entry.Pos.x, entry.Pos.y + offsetY, entry.Pos.z);
+            Vector3 basePos = new Vector3(entry.Pos.x + offsetX, entry.Pos.y + offsetY, entry.Pos.z + offsetZ);
 
-            float lightRadius = FireDetector.LightRadiusFor(radius);
-            float lightReach = FireDetector.LightReachFor(radius);
+            float lightRefRad = plumeCount > 1 ? Mathf.Max(radius, Mathf.Max(spanX, spanZ) * 0.35f) : radius;
+            float lightRadius = FireDetector.LightRadiusFor(lightRefRad);
+            float lightReach = FireDetector.LightReachFor(lightRefRad);
             var src = new FireSource
             {
                 Base = basePos,
@@ -582,6 +648,9 @@ namespace FFXU.Runtime.Looks.Fire
                 LightRadius = lightRadius,
                 LightReach = lightReach,
                 Seed = FireDetector.HashId(id),
+                SpanX = spanX,
+                SpanZ = spanZ,
+                PlumeCount = plumeCount,
             };
             if (hasMeasured && measured.HasLook)
                 ApplyStrengthRule(ref src, in measured.Look, in recipe);

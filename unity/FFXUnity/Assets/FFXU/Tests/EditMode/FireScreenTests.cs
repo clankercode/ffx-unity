@@ -340,4 +340,107 @@ public sealed class FireScreenTests
             UnityEngine.Object.DestroyImmediate(go);
         }
     }
+
+    [Test]
+    public void WideFireWallKeepsFullFootprintAndEmitsMultiplePlumes()
+    {
+        // klyt10 p15 massive fire pit (140u wide x 98u tall) stays a multi-plume wide fire instead of collapsing
+        // into one capped 18u brazier cone.
+        Assert.That(FireCatalogue.TryMatch("klyt10", 15, out var rulePit), Is.True);
+        Assert.That(rulePit.Type, Is.EqualTo(FireType.FireWall));
+        Assert.That(rulePit.HideOnly, Is.False);
+
+        var entry = new FpEntry
+        {
+            EntryIndex = 18, ProgIndex = 15, StateFlags = FpEntry.FlagActive,
+            Pos = new Vector3(0f, 3f, 220f), Scale = Vector3.one,
+        };
+        var measured = new FireMeasuredSize
+        {
+            Radius = 42f, Height = 85f, OffsetY = -10f, OffsetX = 2f, OffsetZ = -4f,
+            RawHoriz = 140.9f, RawSpanX = 140.9f, RawSpanZ = 28.0f, RawSpanY = 98.9f,
+            HasLook = true,
+            Look = Screen(0.55f, 0.93f),
+        };
+        var src = FireCatalogue.BuildSource(in entry, in rulePit, "klyt10-fp18", in measured, hasMeasured: true);
+        Assert.That(src.PlumeCount, Is.GreaterThanOrEqualTo(3), "wide fire pit spawns multiple staggered plumes");
+        Assert.That(src.SpanX, Is.GreaterThan(100f), "wide fire pit preserves horizontal span");
+        Assert.That(src.Height, Is.GreaterThan(64f), "wide fire wall is not clamped to single-brazier MaxHeight");
+        Assert.That(src.Base.x, Is.EqualTo(2f).Within(0.01f), "wide fire centers on measured horizontal offset");
+
+        // Any other archetype (e.g. WreckageFire) also promotes to wide multi-plume when its measured span exceeds threshold.
+        var wreckRule = new FireRule("azit06", 0, FireType.WreckageFire, expectedCount: 1);
+        var wreckSrc = FireCatalogue.BuildSource(in entry, in wreckRule, "azit06-fp0", in measured, hasMeasured: true);
+        Assert.That(wreckSrc.PlumeCount, Is.GreaterThanOrEqualTo(3));
+        Assert.That(wreckSrc.SpanX, Is.GreaterThan(100f));
+
+        // FireReplacement emits multi-plume geometry within vertex/index capacity.
+        var camGo = new GameObject("WideFireCam");
+        var cam = camGo.AddComponent<Camera>();
+        camGo.transform.position = new Vector3(0f, 40f, 120f);
+        camGo.transform.LookAt(src.Base + Vector3.up * 30f);
+        var fire = new FireReplacement();
+        try
+        {
+            var singleSrc = src;
+            singleSrc.PlumeCount = 1;
+            fire.BuildForTest(singleSrc, cam, 1f / 60f, gamma: true);
+            int singleVerts = fire.Vertices;
+
+            fire.BuildForTest(src, cam, 1f / 60f, gamma: true);
+            Assert.That(fire.Vertices, Is.GreaterThan(singleVerts), "multi-plume wide fire builds more geometry than a single brazier cone");
+            Assert.That(fire.Indices, Is.GreaterThan(singleVerts));
+        }
+        finally
+        {
+            fire.Dispose();
+            UnityEngine.Object.DestroyImmediate(camGo);
+        }
+    }
+
+    [Test]
+    public void UnpairedHideOnlyNeverHidesClassicFireWhenPrimaryInactive()
+    {
+        var go = new GameObject("HideOnlySafetyTest");
+        var rt = go.AddComponent<FireRuntime>();
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.SetEnabled(FireLook.Setting, true);
+            rt.InitForTest();
+
+            var emptyFrame = new FFXU.Runtime.Effects.EffectDrawView.Frame();
+            var pitPos = new Vector3(0f, 3f, 220f);
+
+            // Only klyt10 p16 (HideOnly) is active; its primary p15 is inactive -> MUST NOT hide klyt10-fp19.
+            var orphanOnly = new System.Collections.Generic.List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 19, ProgIndex = 16, StateFlags = FpEntry.FlagActive, Pos = pitPos, Scale = Vector3.one },
+            };
+            rt.StepDetection("/map/klyt/klyt10/", "/map/klyt/klyt10/", true, emptyFrame, _ => null, 1, assumeMaster: true, fpEntries: orphanOnly);
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.IsRegistered("klyt10-fp19"), Is.False, "unpaired HideOnly entry must never vanish");
+
+            // Now primary p15 (fp18) is active at the same position -> both fp18 and co-located HideOnly partner fp19 are replaced.
+            var paired = new System.Collections.Generic.List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 18, ProgIndex = 15, StateFlags = FpEntry.FlagActive, Pos = pitPos, Scale = Vector3.one },
+                new FpEntry { EntryIndex = 19, ProgIndex = 16, StateFlags = FpEntry.FlagActive, Pos = pitPos, Scale = Vector3.one },
+            };
+            rt.StepDetection("/map/klyt/klyt10/", "/map/klyt/klyt10/", true, emptyFrame, _ => null, 2, assumeMaster: true, fpEntries: paired);
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.IsRegistered("klyt10-fp18"), Is.True, "active primary fire is hidden and replaced");
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.IsRegistered("klyt10-fp19"), Is.True, "co-located HideOnly partner is hidden with its primary");
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(go);
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+        }
+    }
 }
