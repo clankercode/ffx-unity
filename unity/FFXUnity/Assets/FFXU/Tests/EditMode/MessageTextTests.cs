@@ -349,6 +349,88 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AFieldWindowSitsAtItsScriptAnchorCorner()
+        {
+            // lane B154: TOSetMessageWindowPosition's anchors on the 512x416 screen: 0 top-left, 1 bottom-left,
+            // 2 top-right, 3 bottom-right (the blitzball holder tags sit left of the stat strips at (390, 85) anchor 3)
+            var view = new UnityEngine.Vector2(1024, 832);
+            var size = new UnityEngine.Vector2(120, 40);
+            var tl = FFXU.Runtime.UI.MessageView.AnchorCorner(view, size, 35, 30, 0);
+            Assert.That(tl.x, Is.EqualTo(70).Within(0.01f)); Assert.That(tl.y, Is.EqualTo(60).Within(0.01f));
+            var bl = FFXU.Runtime.UI.MessageView.AnchorCorner(view, size, 35, 300, 1);
+            Assert.That(bl.x, Is.EqualTo(70).Within(0.01f)); Assert.That(bl.y, Is.EqualTo(560).Within(0.01f));
+            var tr = FFXU.Runtime.UI.MessageView.AnchorCorner(view, size, 390, 85, 2);
+            Assert.That(tr.x, Is.EqualTo(660).Within(0.01f)); Assert.That(tr.y, Is.EqualTo(170).Within(0.01f));
+            var br = FFXU.Runtime.UI.MessageView.AnchorCorner(view, size, 390, 85, 3);
+            Assert.That(br.x, Is.EqualTo(660).Within(0.01f)); Assert.That(br.y, Is.EqualTo(130).Within(0.01f));
+            // the box stays on screen
+            var off = FFXU.Runtime.UI.MessageView.AnchorCorner(view, size, 10, 5, 3);
+            Assert.That(off.x, Is.EqualTo(FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.01f));
+            Assert.That(off.y, Is.EqualTo(FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.01f));
+            var far = FFXU.Runtime.UI.MessageView.AnchorCorner(view, size, 512, 416, 0);
+            Assert.That(far.x + size.x, Is.EqualTo(view.x - FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.01f));
+            Assert.That(far.y + size.y, Is.EqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.01f));
+            // centred (4) and unknown anchors keep the dialogue placement
+            Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(4), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(-1), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(3), Is.True);
+        }
+
+        [Test]
+        public void ABlankWindowIsOnlySpacesAndBlitzEventsAreNamed()
+        {
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlank("\u3000\u3000\n\u3000 \n"), Is.True, "the encounter log opens with full-width spaces");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlank(""), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlank("\u3000Tidus"), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent("bltz0000"), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent("bltz0201"), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent("lchb1300"), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent(null), Is.False);
+        }
+
+        [Test]
+        public void AConfirmedChoiceTakesNoSecondPickUntilTheGameOpensItAgain()
+        {
+            var pick = new FFXU.Runtime.UI.MessageView.OnePick();
+            int confirms = 0;
+            pick.Track(2, "Pass\nShoot", 100, confirms);
+            Assert.That(pick.Armed(confirms), Is.True, "a new opening takes a pick");
+            confirms++; // the click's confirm tap went out
+            pick.Track(2, "Pass\nShoot", 101, confirms);
+            Assert.That(pick.Armed(confirms), Is.False, "no second pick into the same opening");
+            // the game swaps the text in place (the next menu in the same window): a new opening
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", 104, confirms);
+            Assert.That(pick.Armed(confirms), Is.True);
+            confirms++;
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", 105, confirms);
+            Assert.That(pick.Armed(confirms), Is.False);
+            // the window closes and opens again with the same text: a new opening
+            pick.Track(3, "Tidus\nWakka\nLetty\nJassu", 110, confirms);
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", 120, confirms);
+            Assert.That(pick.Armed(confirms), Is.True);
+            // a confirm the game dropped: the same opening stays up, and the list re-arms after LatchUpdates
+            confirms++;
+            uint at = 200;
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", at, confirms);
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", at + FFXU.Runtime.UI.MessageView.OnePick.LatchUpdates, confirms);
+            Assert.That(pick.Armed(confirms), Is.False, "still latched within the grace");
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", at + FFXU.Runtime.UI.MessageView.OnePick.LatchUpdates + 1, confirms);
+            Assert.That(pick.Armed(confirms), Is.True, "re-armed once the game plainly didn't take it");
+        }
+
+        [Test]
+        public void AListThatDoesNotHoverSelectStillTakesAClick()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "blitz", false);
+            list.GameMenuOpen = () => true;
+            list.HoverSelects = false;
+            list.Present(new[] { "Pass", "Shoot" }, 0, 0);
+            list.Select(1, true);
+            Assert.That(list.Pending, Is.EqualTo(1), "a click walks the game's cursor and confirms");
+        }
+
+        [Test]
         public void AListWithoutAGameMenuStillDrivesLocally()
         {
             var root = new UnityEngine.UIElements.VisualElement();
