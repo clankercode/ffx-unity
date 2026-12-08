@@ -45,6 +45,9 @@ int32_t ffxu_localized_text(ffxu_game *g, uint32_t index, const char *language, 
 /* A kernel id's name, encoded: id >> 12 2 an item, 3 a command, 4 and 6 a monster's ability, 8 an
  * equipment auto-ability (0x8000 + a_ability id, lane B80). */
 int32_t ffxu_kernel_name(ffxu_game *g, int64_t id, const char *language, char *buf, uint32_t cap);
+/* The same id's description, the help line the game's menus show under it (the kernel record's third
+ * string), decoded; "" without one (lane B152). */
+int32_t ffxu_kernel_help(ffxu_game *g, int64_t id, const char *language, char *buf, uint32_t cap);
 /* PNG bytes: face 0 for 2D, 0–5 for cube; runtime by game name. */
 int32_t ffxu_classic_texture(ffxu_game *g, const char *path, int64_t face, ffxu_buf *out);
 int32_t ffxu_runtime_texture(ffxu_game *g, const char *name, ffxu_buf *out);

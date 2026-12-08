@@ -336,6 +336,17 @@ impl Classic {
         self.decode(language, &name)
     }
 
+    /// The same id's description (the help line under a command, item or
+    /// auto-ability; `ffx_import::Importer::kernel_help`) in `language` as
+    /// text; `None` without the archive, the record or a description (lane
+    /// B152).
+    #[must_use]
+    pub fn kernel_help(&self, language: &str, id: u16) -> Option<String> {
+        let open = lock(&self.open).clone()?;
+        let help = open.importer.kernel_help(language, id)?;
+        self.decode(language, &help)
+    }
+
     /// Sphere grid node kind `kind`'s name in `language`, decoded
     /// (`ffx_import::Importer::grid_node_name`).
     #[must_use]
