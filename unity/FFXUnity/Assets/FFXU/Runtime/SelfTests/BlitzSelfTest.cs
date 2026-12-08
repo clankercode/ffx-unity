@@ -312,6 +312,17 @@ namespace FFXU.Runtime.SelfTests
             return "not found";
         }
 
+        private static string Corners(ClickToMoveController ctrl)
+        {
+            var b = new StringBuilder();
+            for (int i = 0; i < ctrl.WaypointCount; i++)
+            {
+                Vector3 w = ctrl.Waypoint(i);
+                b.Append(string.Format(CultureInfo.InvariantCulture, " ({0:F1}, {1:F1}, {2:F1})", w.x, w.y, w.z));
+            }
+            return b.Length == 0 ? "none" : b.ToString();
+        }
+
         private IEnumerator Talk(GameHost host, Snapshot s0, StoryPoint point)
         {
             _talking = true;
@@ -332,7 +343,7 @@ namespace FFXU.Runtime.SelfTests
                     int story0 = s0.World.Story, walks = 0;
                     double speed0 = host.Game!.Speed;
                     if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(1);
-                    uint u0 = s0.Update;
+                    uint u0 = s0.Update, lastTrace = s0.Update;
                     try
                     {
                         while (walks < 60 && host.View.Current is { World: { PlayerControl: true } } cur
@@ -347,6 +358,13 @@ namespace FFXU.Runtime.SelfTests
                                     Log($"talk {point}: walk {walks} to {goal:F1} {(walking ? "started" : "refused")}"
                                         + $" leader {LeaderDistance(host, goal)}");
                                 if (!walking) yield break;
+                                if (walks == 1) Log($"talk {point}: path {Corners(ctrl)}");
+                            }
+                            else if (unchecked(cur.Update - lastTrace) >= 60)
+                            {
+                                lastTrace = cur.Update;
+                                Log($"talk {point}: u{unchecked(cur.Update - u0)} corner {ctrl.WaypointIndex}/{ctrl.WaypointCount}"
+                                    + $" leader {LeaderDistance(host, goal)}");
                             }
                             yield return null;
                         }
