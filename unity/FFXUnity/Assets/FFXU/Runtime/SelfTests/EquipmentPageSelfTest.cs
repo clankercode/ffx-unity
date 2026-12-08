@@ -210,6 +210,12 @@ namespace FFXU.Runtime.SelfTests
 
                 Debug.Log($"ffx selftest equipment: member pos={st.PlayerPos} chr={st.CurrentPlayer} name={mdl.MemberName} "
                     + $"weapon='{mdl.WeaponSlot.GearName}'({st.WeaponCount}) armour='{mdl.ArmourSlot.GearName}'({st.ArmourCount})");
+                // The raw flag byte (+3) and formula of every key or celestial weapon, so a log shows the game's own
+                // marks: TkFindLegendWeapon tests +3 & 4; Brotherhood and other key weapons carry 0x1 or 0x8.
+                foreach (var e in st.Entries)
+                    if (e.Valid && !e.IsUnequip && !e.IsArmor && ((e.EquipFlags & 0x0d) != 0 || e.Formula >= 0x11))
+                        Debug.Log($"ffx selftest equipment: special weapon slot=0x{e.SlotId:x4} chr={st.CurrentPlayer} "
+                            + $"flags=0x{e.EquipFlags:x2} formula=0x{e.Formula:x2} celestial={e.IsCelestial}");
 
                 if (memberCount > 1 && step + 1 < memberCount)
                 {
