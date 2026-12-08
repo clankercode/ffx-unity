@@ -50,7 +50,7 @@ The motion id names the character whose motions play, not always the actor itsel
 is `0x00011040` (`c001`), and an Echuilles motion is `0x10721000` (`m114`). The layout fields named above are in
 `upstream/ffx-rust/crates/ffx-chara/src/layout.rs` (and `motion.rs` for the sequence cursor). That record also holds
 state the snapshot does not carry:
-- the blend frames into the next motion (`HOKAN` `+0x73a`, `NEXT_HOKAN` `+0x73c`, remaining hokan countdown `+0x752`;
+- the blend frames into the next motion (`HOKAN` `+0x73a`, `NEXT_HOKAN` `+0x73c`, blend steps left `+0x752`, done bit `+0x194` bit 16;
   game memory does not keep a previous motion id or frame, it steps each bone toward the new clip);
 - the active clip's live start, end and length (`+0x718`, `+0x71c`, `+0x720`, 8.8 fixed, `Ch_SetMotionSeq`);
 - the loop counters (`MOTION_LOOP`, `MOTION_LOOPS_LEFT`);
@@ -361,11 +361,15 @@ The clip is authored on the canonical rig, so one clip drives every model mapped
 Mixamo) is converted once, offline, by the content SDK, not at run time. Clip data is per bone, per frame:
 a rotation, plus a position for the `Hips`.
 
-Blending in and out of motions. The game blends into the next motion over `HOKAN` frames (`Ch_MotionSetHokan`, counted
-down in `+0x752` by stepping each bone toward the new clip; game memory does not store a previous motion id or frame).
-Those fields, the live clip start/length (`+0x718`/`+0x720`) and loop count are not in the snapshot today. Lane 2
-(section 9) adds them. On a motion change the layer cross-fades from its own last drawn pose over `HOKAN` frames (or a
-fixed 4 frames without lane 2).
+Blending in and out of motions. The game blends into the next motion over `HOKAN` updates (`Ch_MotionSetHokan`; game
+memory does not store a previous motion id or frame). `Ch_SetMotionSeq` loads the countdown `+0x752` with `HOKAN` (0 as
+1); each update that applies the motion moves every bone `1/left` of the way to the new clip (`SG_BlendToTarget`), then
+counts it down while above 1. With `HOKAN` 4 the snapshots read 3, 2, 1, and the first 1 is still a quarter short; the
+next update lands and sets `Actor.Flags` bit 16 (`0x10000`). So the weight toward the new clip is
+`1 - MotionHokanLeft / MotionHokan` until that bit is set, then 1; `MotionHokanLeft <= 1` alone is not "done". Lane 2
+(B157, API 14) adds these fields with the live clip start/length (`+0x718`/`+0x720`, `MotionLength` the span in frames)
+and loop counts. On a motion change the layer cross-fades from its own last drawn pose with that weight (or over a fixed
+4 updates without lane 2).
 
 A layer may also add to the pose rather than replace it: a look-at, a breathing layer, a pack's idle fidget, with a
 weight and a bone mask. Additive layers apply after the game pose or override, before `ApplyBonesJob`.
