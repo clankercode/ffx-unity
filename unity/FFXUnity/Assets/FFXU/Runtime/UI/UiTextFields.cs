@@ -25,7 +25,8 @@ namespace FFXU.Runtime.UI
             field.style.whiteSpace = WhiteSpace.Normal;
             field.style.minWidth = 0;
 
-            if (field.Q(className: TextField.inputUssClassName) is { } input)
+            var input = field.Q(className: TextField.inputUssClassName);
+            if (input != null)
             {
                 input.style.whiteSpace = WhiteSpace.Normal;
                 input.style.minWidth = 0;
@@ -41,7 +42,8 @@ namespace FFXU.Runtime.UI
                 scroll.contentContainer.style.minWidth = 0;
             }
 
-            if (field.Q<TextElement>() is { } textElement)
+            // Inside the input only: a labelled field's first TextElement is its Label, not the text being typed.
+            if (input?.Q<TextElement>() is { } textElement)
             {
                 textElement.style.whiteSpace = WhiteSpace.Normal;
                 textElement.style.minWidth = 0;
