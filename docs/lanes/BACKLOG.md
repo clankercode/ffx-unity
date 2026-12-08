@@ -1315,6 +1315,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   row dropped (an empty mirror costs 0.46-0.69 ms); README fixed. Left: water settings from Lua (with the Lua API
   lane).
 
+- **Remastered water still looks bad: "the water clouds / effects"** (owner, 2026-12-08 16:1x). The owner's quick
+  save Q-35 shows it: a read-only copy is `.scratch/owner-2026-12-08/q35-water/` (`ffx_001`, `save.json`,
+  `preview.png`; map 22, a Besaid cliff path above the open sea; load with `--loadpack`). Compare Classic and
+  Remastered there and on other sea views (Besaid beach `bsil00`, Kilika dock `ptkl01`, Luca `lchb05`): the sea's
+  surface, the clouds and sky it reflects, and the game's water effects (foam, spray, surf strips) under the
+  Remastered water. Lane B142 `water-3`.
+
+- **Remastered grass and plants pop in a frame or two after a room appears, and shrink away too close** (owner,
+  2026-12-08 16:1x). (1) Leaving any of the three huts on the right of Besaid village, the room shows first and the
+  grass and plants appear a frame or two later. `FoliageRuntime` sets a room up over several frames and reveals
+  every layer at once when ready, so the room is drawn without foliage until then: hold the room's first picture
+  until the reveal, or finish the set-up behind the load (every room, not only Besaid). (2) Plants shrink to nothing
+  with distance from the camera too soon: about 2x the distance (today `FoliageGrass` 400, `FloraGroundCover` 300,
+  `FloraJointPlants` 240, `FloraDetail` 175, `FloraBushes` 420, `FloraVines` 380, `FloraUnderwater` 460, each
+  shrinking over its last 25-30%). Measure the cost. Lane B141 `foliage-distance`.
+
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
   `Source: 1` (DepthNormals), so URP draws a DepthNormals prepass into `_CameraDepthTexture` and skips its
