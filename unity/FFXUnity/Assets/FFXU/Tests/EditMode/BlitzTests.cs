@@ -133,11 +133,41 @@ namespace FFXU.Tests
             var b = BlitzRadar.PoolBounds.WholePool();
             Assert.That(b.Valid, Is.True);
             // both keepers (z ±580) are inside the circle, not on its clamped edge
-            var top = b.Map(0f, -580f, 200f);
-            var bottom = b.Map(0f, 580f, 200f);
+            var top = b.Map(0f, 580f, 200f);
+            var bottom = b.Map(0f, -580f, 200f);
             Assert.That(top.y, Is.GreaterThan(4f));
             Assert.That(bottom.y, Is.LessThan(196f));
             Assert.That((top + bottom) * 0.5f, Is.EqualTo(new UnityEngine.Vector2(100f, 100f)));
+        }
+
+        /// <summary>
+        /// Review: the radar is the pool seen from above as the 3D view shows it, not mirrored. The 3D world puts game
+        /// (x, y, z) at Unity (x, -y, z) (<c>GameStateView.FieldPoint</c>); a camera looking down with Unity +z up has
+        /// Unity +x on its right. Before the fix game +z went down the plot, which with +x right is the view from below.
+        /// </summary>
+        [Test]
+        public void TheRadarIsThePoolSeenFromAboveAsTheWorldIsDrawn()
+        {
+            var b = BlitzRadar.PoolBounds.WholePool();
+            var centre = b.Map(0f, 0f, 200f);
+            var east = b.Map(300f, 0f, 200f);
+            var north = b.Map(0f, 300f, 200f);
+            // the same view from above in Unity space: look down, Unity +z up the picture
+            var down = UnityEngine.Quaternion.LookRotation(UnityEngine.Vector3.down, UnityEngine.Vector3.forward);
+            var worldEast = FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(300f, 0f, 0f));
+            var worldNorth = FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(0f, 0f, 300f));
+            var inv = UnityEngine.Quaternion.Inverse(down);
+            var camEast = inv * worldEast;
+            var camNorth = inv * worldNorth;
+            // camera space: +x right, +y up; the plot: +x right, +y down
+            Assert.That(UnityEngine.Mathf.Sign(east.x - centre.x), Is.EqualTo(UnityEngine.Mathf.Sign(camEast.x)), "game +x");
+            Assert.That(UnityEngine.Mathf.Sign(centre.y - north.y), Is.EqualTo(UnityEngine.Mathf.Sign(camNorth.y)), "game +z");
+            Assert.That(north.y, Is.LessThan(centre.y), "game +z is up the plot");
+            Assert.That(east.x, Is.GreaterThan(centre.x), "game +x is right");
+            // a heading points where Map moves the swimmer
+            var step = b.Map(30f, 40f, 200f) - centre;
+            var h = BlitzRadar.ScreenHeading(0.6f, 0.8f);
+            Assert.That(UnityEngine.Vector2.Dot(step.normalized, h.normalized), Is.GreaterThan(0.999f));
         }
 
         [Test]
