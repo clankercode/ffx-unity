@@ -1085,6 +1085,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      snap when the rebuild stops drawing mid-room during a camera pan.
      Result:
 
+147. **Blitzball, part 1: the match's windows and free-text names** (lane B154 `blitz-ui` slice 1; landed 044a415d;
+     next build). Your asks: "prioritize the blizball interface", and "the player's name here shouldn't be drawn
+     with a box around it, should just be free text". Try: the Luca match (your locker-room save, or devsave 24).
+     Breakthrough, Action Commands and Pass targets open crisp and whole at the top left; the encounter log sits at
+     the bottom left without covering the choice rows; the names beside the stat bars are outlined text with no box,
+     in Remastered and Classic (F7). Hover a choice row: the game's cursor doesn't move; one click confirms once.
+     Try 4:3 and 21:9. Known: at 4:3 the names sit a little above their stat rows and at 21:9 a little right (slice
+     2's own HUD fixes both); halftime and the second half come with slice 2 (the map of the pool is slice 2 too).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
