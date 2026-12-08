@@ -150,11 +150,12 @@ namespace FFXU.Tests.EditMode
             Assert.That(c.Holding(1, "/map/a", "/map/a", false, false, 20), Is.True, "the press: the file is read");
             Assert.That(c.Holding(5, "/btlmap/x", "/btlmap/x", false, false, 30), Is.True, "a battle being left");
             c.Queued(6);
+            Assert.That(c.Immediate, Is.True, "once queued, cover shows immediately with no old-room flash");
             Assert.That(c.Holding(6, "/map/a", "/map/a", false, false, 40), Is.True, "the game took the load: nothing moved yet");
             Assert.That(c.Holding(7, "/map/b", "/map/a", true, false, 0), Is.True, "the jump");
             Assert.That(c.Holding(8, "/map/b", "/map/b", false, true, 3), Is.True, "B95's room hold holds the game");
             Assert.That(c.Holding(9, "/map/b", "/map/b", false, false, 6), Is.False, "the loaded room is shown");
-            Assert.That(c.Active, Is.False);
+            Assert.That(c.Active || c.Immediate, Is.False);
         }
 
         [Test]
