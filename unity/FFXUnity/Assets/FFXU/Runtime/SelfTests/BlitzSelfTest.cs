@@ -312,6 +312,26 @@ namespace FFXU.Runtime.SelfTests
             return "not found";
         }
 
+        /// <summary>Shown non-player actors within 12 units of the leader (the walk swerves around them).</summary>
+        private static string NearActors(GameHost host)
+        {
+            var actors = host.View.Actors();
+            Vector3 lead = default;
+            bool found = false;
+            foreach (var f in actors) if (f.Actor.Player) { lead = f.Root.Origin; found = true; break; }
+            if (!found) return " ?";
+            var b = new StringBuilder();
+            foreach (var f in actors)
+            {
+                if (!f.Shown || f.Actor.Player || f.Actor.Parent >= 0) continue;
+                Vector3 p = f.Root.Origin;
+                float d = new Vector2(p.x - lead.x, p.z - lead.z).magnitude;
+                if (d > 12f) continue;
+                b.Append(string.Format(CultureInfo.InvariantCulture, " #{0}@({1:F1}, {2:F1}) {3:F1}", f.Actor.Slot, p.x, p.z, d));
+            }
+            return b.Length == 0 ? " none" : b.ToString();
+        }
+
         private static string Corners(ClickToMoveController ctrl)
         {
             var b = new StringBuilder();
@@ -344,6 +364,7 @@ namespace FFXU.Runtime.SelfTests
                     double speed0 = host.Game!.Speed;
                     if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(1);
                     uint u0 = s0.Update, lastTrace = s0.Update;
+                    int lastCorner = -1, heldTraces = 0;
                     try
                     {
                         while (walks < 60 && host.View.Current is { World: { PlayerControl: true } } cur
@@ -363,8 +384,22 @@ namespace FFXU.Runtime.SelfTests
                             else if (unchecked(cur.Update - lastTrace) >= 60)
                             {
                                 lastTrace = cur.Update;
-                                Log($"talk {point}: u{unchecked(cur.Update - u0)} corner {ctrl.WaypointIndex}/{ctrl.WaypointCount}"
-                                    + $" leader {LeaderDistance(host, goal)}");
+                                int corner = ctrl.WaypointIndex;
+                                Log($"talk {point}: u{unchecked(cur.Update - u0)} corner {corner}/{ctrl.WaypointCount}"
+                                    + $" leader {LeaderDistance(host, goal)} near{NearActors(host)}");
+                                // Held off a corner (an actor or a wall edge keeps the leader swinging, never stuck):
+                                // walk straight to the next corner, then path again from there.
+                                if (corner == lastCorner && ++heldTraces >= 3 && corner + 1 < ctrl.WaypointCount)
+                                {
+                                    Vector3 next = ctrl.Waypoint(corner + 1);
+                                    ctrl.StopWalk(WalkCancelReason.Stuck);
+                                    bool skip = ctrl.StartWalkToWorldPoint(next);
+                                    walks++;
+                                    heldTraces = 0;
+                                    Log($"talk {point}: held at corner {corner}; walk {walks} to the next corner {next:F1}"
+                                        + $" {(skip ? "started" : "refused")}, path {Corners(ctrl)}");
+                                }
+                                else if (corner != lastCorner) { lastCorner = corner; heldTraces = 0; }
                             }
                             yield return null;
                         }
