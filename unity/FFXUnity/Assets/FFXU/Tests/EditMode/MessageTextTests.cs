@@ -495,6 +495,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BlitzSelfTestOnlyWarpsWithExplicitFlagAndStallsAfterTwentySeconds()
+        {
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp(null, out int m, out int e), Is.False);
+            Assert.That(m, Is.EqualTo(-1));
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("", out m, out e), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("bad", out m, out e), Is.False);
+            Assert.That(m, Is.EqualTo(-1), "malformed warp argument must never warp to map 0");
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("-1,0", out m, out e), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("62,0", out m, out e), Is.True);
+            Assert.That((m, e), Is.EqualTo((62, 0)));
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.HasStalled(100.0, 80.0), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.HasStalled(100.1, 80.0), Is.True);
+        }
+
+        [Test]
         public void AListThatDoesNotHoverSelectStillTakesAClick()
         {
             var root = new UnityEngine.UIElements.VisualElement();
