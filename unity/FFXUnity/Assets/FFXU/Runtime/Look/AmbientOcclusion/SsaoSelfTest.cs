@@ -23,6 +23,8 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
     /// <c>_ScreenSpaceOcclusionTexture</c> on the GPU.</item>
     /// <item><c>--ssao-shots=s7,w42,b7</c>: captures paired Remastered (SSAO on/off + 8x diff) and Classic stills in
     /// each room (<c>--ssao-raw-toggle</c> toggles the URP feature directly for before-state baselines).</item>
+    /// <item><c>--ssao-source=depth|depthnormals</c>: overrides the shipped SSAO normal source for this run (lane B143
+    /// before/after: <c>depth</c> is the old per-triangle normal rebuilt from depth).</item>
     /// <item><c>--ssao-cost=S</c> (<c>--ssao-cost-rooms=s7,w42</c>): uncapped frame-work cost (main work, render thread,
     /// GPU, gap; mean/p95/p99) and URP profiler markers for SSAO off/on/off/on.</item>
     /// </list>
@@ -293,6 +295,7 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             yield return WaitRoomSettled(10.0);
 
             var ssao = FindSsao();
+            ApplySourceArg(ssao, Log);
             Log(DescribeSsao(ssao));
 
             bool rawToggle = GameSettings.Flag("ssao-raw-toggle");
@@ -441,6 +444,21 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             }
 
             Finish(true, "ssao self-test complete");
+        }
+
+        /// <summary>
+        /// <c>--ssao-source=depth</c> puts back the pre-B143 normals (rebuilt from depth, one per triangle) for this
+        /// run, for before/after shots and cost (also read by the model-detail self-test); no argument, no change.
+        /// </summary>
+        internal static void ApplySourceArg(ScreenSpaceAmbientOcclusion? ssao, Action<string> log)
+        {
+            string? arg = GameSettings.Arg("ssao-source");
+            if (string.IsNullOrEmpty(arg)) return;
+            var s = TuneSettings(ssao, out string? why);
+            if (s == null) { log($"--ssao-source skipped: {why}"); return; }
+            bool depth = string.Equals(arg, "depth", StringComparison.OrdinalIgnoreCase);
+            SetField(s, "Source", depth ? 0 : 1);
+            log($"--ssao-source: {(depth ? "Depth" : "DepthNormals")}");
         }
 
         private static void SetField(object target, string name, object value)
