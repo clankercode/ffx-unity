@@ -398,6 +398,15 @@ namespace FFXU.Runtime.UI
             }
             _overdrive.Place(GameHost.Instance?.View.Alpha ?? 1f);
             _cameraBar.Place(GameHost.Instance);
+        }
+
+        /// <summary>
+        /// Lane B146: the damage numbers over their battlers, each frame after <see cref="StateView3D"/> (100) and
+        /// <see cref="Cameras.CameraModes"/> (120) have placed the camera and posed the models (<see cref="UiFollowers"/>,
+        /// 125): projected with this frame's camera at the body's drawn place, not last frame's camera or the game's update.
+        /// </summary>
+        internal void PlaceFollowers()
+        {
             if (_popCount == 0 || Ui.Camera == null) return;
             var panelSize = new Vector2(_root.layout.width, _root.layout.height);
             if (!(panelSize.x > 0) || !(panelSize.y > 0)) return;
@@ -413,6 +422,8 @@ namespace FFXU.Runtime.UI
                 Vector2 pos;
                 if (p.HasActor)
                 {
+                    // lane B146: over the body where it is drawn this frame (Update set it at the game's update)
+                    p.Follow(GameHost.Instance?.View.Current);
                     bool hasBounds = false;
                     Bounds bounds = default;
                     if (world != null)
@@ -634,6 +645,11 @@ namespace FFXU.Runtime.UI
             internal sbyte Anchor = -1;
             private int _value = int.MinValue, _word = -1, _digits = -1, _age = -1;
             internal Pop(Label label) => Label = label;
+            /// <summary>Lane B146: <see cref="At"/> again from where the battler's body is drawn this frame.</summary>
+            internal void Follow(Snapshot s)
+            {
+                if (s != null && ActorOf(s, Battler) is { } a) At = StateView3D.BodyPoint(a) + 14f * Vector3.up;
+            }
             internal void Update(Actor a, BattleNumber n, int above)
             {
                 // a pop is reused by list position: another battler, another value or a younger age is a new number
