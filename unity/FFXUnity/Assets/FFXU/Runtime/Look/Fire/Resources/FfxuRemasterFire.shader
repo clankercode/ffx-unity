@@ -115,18 +115,18 @@ Shader "FFXU/Look/RemasterFire"
                 return s;
             }
 
-            // Warm physical fire colour ramp from deep ember crimson through orange-amber to golden-white core.
+            // Lane B161: rich physical fire colour ramp (deep ember crimson -> vivid blazing orange-amber -> golden core).
+            // Kept low in blue so additive flames stay vivid orange-gold in bright daylight instead of washing out to beige.
             float3 FireRamp(float temp)
             {
                 float t = saturate(temp);
-                // Warm physical fire colour ramp from deep ember crimson through rich orange-amber to pale gold core.
-                float3 c0 = float3(0.55, 0.05, 0.004);
-                float3 c1 = float3(0.98, 0.26, 0.02);
-                float3 c2 = float3(1.00, 0.58, 0.11);
-                float3 c3 = float3(1.00, 0.90, 0.62);
-                float3 col = lerp(c0, c1, smoothstep(0.0, 0.38, t));
-                col = lerp(col, c2, smoothstep(0.32, 0.72, t));
-                col = lerp(col, c3, smoothstep(0.70, 1.0, t));
+                float3 c0 = float3(0.62, 0.05, 0.002);
+                float3 c1 = float3(1.00, 0.28, 0.01);
+                float3 c2 = float3(1.00, 0.62, 0.05);
+                float3 c3 = float3(1.00, 0.92, 0.32);
+                float3 col = lerp(c0, c1, smoothstep(0.0, 0.36, t));
+                col = lerp(col, c2, smoothstep(0.30, 0.72, t));
+                col = lerp(col, c3, smoothstep(0.68, 1.0, t));
                 return col;
             }
 
@@ -145,15 +145,15 @@ Shader "FFXU/Look/RemasterFire"
                 float t = _FireTime * speed;
 
                 // Strictly zero well before every quad edge so no rectangular card silhouette can ever appear.
-                float edgeX = smoothstep(1.0, 0.42, abs(u));
-                float edgeTop = smoothstep(1.0, 0.62, v);
-                float edgeBot = smoothstep(0.0, 0.16, v);
+                float edgeX = smoothstep(1.0, 0.32, abs(u));
+                float edgeTop = smoothstep(1.0, 0.60, v);
+                float edgeBot = smoothstep(0.0, 0.14, v);
                 float window = edgeX * edgeTop * edgeBot;
                 if (window <= 0.001) return 0;
 
                 // Silhouette profile driven by archetype style (broad billowing wreckage vs slim calm candle).
-                float baseW = lerp(0.84, 0.64, taper);
-                float tipW = lerp(0.32, 0.12, taper);
+                float baseW = lerp(0.92, 0.72, taper);
+                float tipW = lerp(0.38, 0.16, taper);
                 float baseWidth = lerp(baseW, tipW, pow(saturate(v), lerp(0.58, 0.88, taper)));
                 // Gentle wind sway increasing with height and turbulence.
                 float sway = (0.14 * sin(t * 2.1 + seed * 6.2832 + v * 2.6) + 0.07 * sin(t * 4.7 + seed * 13.1)) * v * v * turb;
@@ -205,7 +205,7 @@ Shader "FFXU/Look/RemasterFire"
                 float falloff = pow(saturate(1.0 - r2), 2.4);
                 float fl = c.x;
                 float flicker = (1.0 - fl) + fl * sin(_FireTime * 4.9 + a.z * 11.0) * cos(_FireTime * 7.6 + a.z * 5.0);
-                float3 col = lerp(float3(0.95, 0.28, 0.03), float3(1.0, 0.62, 0.15), falloff * b.w);
+                float3 col = lerp(float3(0.98, 0.28, 0.01), float3(1.0, 0.66, 0.06), falloff * b.w);
                 return col * falloff * b.x * flicker;
             }
 
@@ -217,7 +217,7 @@ Shader "FFXU/Look/RemasterFire"
                            : EvalCoalGlow(i.a, i.b, i.c);
                 col = Tint(col, i.d);
                 // Soft-clip so overlapping additive tongues build rich glowing volume instead of hard flat white.
-                col = 1.0 - exp(-col * 1.15);
+                col = 1.0 - exp(-col * 1.25);
                 if (_FireGamma < 0.5) col = pow(max(col, 0.0), 2.2);
                 return float4(col, 0.0);
             }

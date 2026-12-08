@@ -935,8 +935,8 @@ namespace FFXU.Runtime.Looks.Fire
             float peakLum = 0f;
             int totalSamples = 0;
 
-            float baseW = Mathf.Lerp(0.84f, 0.64f, Mathf.Clamp01(taper));
-            float tipW = Mathf.Lerp(0.32f, 0.12f, Mathf.Clamp01(taper));
+            float baseW = Mathf.Lerp(0.92f, 0.72f, Mathf.Clamp01(taper));
+            float tipW = Mathf.Lerp(0.38f, 0.16f, Mathf.Clamp01(taper));
             float taperPow = Mathf.Lerp(0.58f, 0.88f, Mathf.Clamp01(taper));
 
             for (int ti = 0; ti < timeSteps; ti++)
@@ -947,13 +947,13 @@ namespace FFXU.Runtime.Looks.Fire
                 for (int iy = 0; iy < 5; iy++)
                 {
                     float v = 0.16f + iy * 0.17f; // 0.16 .. 0.84
-                    float edgeTop = Smoothstep(1.0f, 0.62f, v);
-                    float edgeBot = Smoothstep(0.0f, 0.16f, v);
+                    float edgeTop = Smoothstep(1.0f, 0.60f, v);
+                    float edgeBot = Smoothstep(0.0f, 0.14f, v);
                     float baseWidth = Mathf.Lerp(baseW, tipW, Mathf.Pow(Mathf.Clamp01(v), taperPow));
                     for (int ix = 0; ix < 5; ix++)
                     {
                         float u = -0.56f + ix * 0.28f; // -0.56 .. +0.56
-                        float edgeX = Smoothstep(1.0f, 0.42f, Mathf.Abs(u));
+                        float edgeX = Smoothstep(1.0f, 0.32f, Mathf.Abs(u));
                         float window = edgeX * edgeTop * edgeBot;
                         if (window <= 0.001f) continue;
 
@@ -977,9 +977,9 @@ namespace FFXU.Runtime.Looks.Fire
                             float flicker = (1.0f - flickerAmp) + flickerAmp * Mathf.Sin(lt * 5.3f + layerSeed * 19.0f) * Mathf.Sin(lt * 8.7f + layerSeed * 7.0f);
                             Vector3 ramp = EvalFireRamp(temp);
                             float gain = (density * 0.95f + core * 0.85f + wisp) * window * layerInt * flicker;
-                            sumR += 1.0f - Mathf.Exp(-ramp.x * gain * 1.15f);
-                            sumG += 1.0f - Mathf.Exp(-ramp.y * gain * 1.15f);
-                            sumB += 1.0f - Mathf.Exp(-ramp.z * gain * 1.15f);
+                            sumR += 1.0f - Mathf.Exp(-ramp.x * gain * 1.25f);
+                            sumG += 1.0f - Mathf.Exp(-ramp.y * gain * 1.25f);
+                            sumB += 1.0f - Mathf.Exp(-ramp.z * gain * 1.25f);
                         }
                         float cr = Mathf.Clamp01(sumR);
                         float cg = Mathf.Clamp01(sumG);
@@ -1042,16 +1042,16 @@ namespace FFXU.Runtime.Looks.Fire
             return t * t * (3f - 2f * t);
         }
 
-        private static Vector3 EvalFireRamp(float temp)
+        internal static Vector3 EvalFireRamp(float temp)
         {
             float t = Mathf.Clamp01(temp);
-            Vector3 c0 = new Vector3(0.55f, 0.05f, 0.004f);
-            Vector3 c1 = new Vector3(0.98f, 0.26f, 0.02f);
-            Vector3 c2 = new Vector3(1.00f, 0.58f, 0.11f);
-            Vector3 c3 = new Vector3(1.00f, 0.90f, 0.62f);
-            Vector3 col = Vector3.Lerp(c0, c1, Smoothstep(0f, 0.38f, t));
-            col = Vector3.Lerp(col, c2, Smoothstep(0.32f, 0.72f, t));
-            col = Vector3.Lerp(col, c3, Smoothstep(0.70f, 1.0f, t));
+            Vector3 c0 = new Vector3(0.62f, 0.05f, 0.002f);
+            Vector3 c1 = new Vector3(1.00f, 0.28f, 0.01f);
+            Vector3 c2 = new Vector3(1.00f, 0.62f, 0.05f);
+            Vector3 c3 = new Vector3(1.00f, 0.92f, 0.32f);
+            Vector3 col = Vector3.Lerp(c0, c1, Smoothstep(0f, 0.36f, t));
+            col = Vector3.Lerp(col, c2, Smoothstep(0.30f, 0.72f, t));
+            col = Vector3.Lerp(col, c3, Smoothstep(0.68f, 1.0f, t));
             return col;
         }
 

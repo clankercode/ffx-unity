@@ -35,24 +35,18 @@ namespace FFXU.Runtime.Looks.Fire
         private static readonly int[] Histogram = new int[256];
         private static readonly int[] BoxHistogram = new int[256];
 
-        private static float Lin(byte v) => FireScreenProbe.SrgbToLinear(v);
-
-        private static float Encode(float lin)
-        {
-            lin = Mathf.Clamp01(lin);
-            return lin <= 0.0031308f ? lin * 12.92f : 1.055f * Mathf.Pow(lin, 1f / 2.4f) - 0.055f;
-        }
-
         /// <summary>
-        /// Lane B136: the stats of one look in <paramref name="box"/> (pixels, rows bottom first as Unity reads the
+        /// Lane B136/B161: the stats of one look in <paramref name="box"/> (pixels, rows bottom first as Unity reads the
         /// screen). <paramref name="look"/> and <paramref name="none"/> are the same frame with and without the fire;
         /// <paramref name="moving"/> marks pixels that move on their own (<see cref="MovingPixels"/>), left out.
-        /// The light the fire adds is the linear difference, seen (encoded) as if over black, as the probe measures it.
+        /// Both Classic and Remastered fires blend additively into ClassicPost's UNorm target, so the light added over
+        /// the no-fire picture is measured directly in UNorm, matching <see cref="FireScreenProbe"/>.
         /// </summary>
         internal static FireBoxStats Measure(Color32[] look, Color32[] none, bool[]? moving, int width, RectInt box)
         {
             Array.Clear(Histogram, 0, Histogram.Length);
             Array.Clear(BoxHistogram, 0, BoxHistogram.Length);
+            const float inv = 1f / 255f;
             var st = new FireBoxStats();
             double sum = 0, boxSum = 0, rSum = 0, gSum = 0, bSum = 0;
             int lit = 0, covered = 0, pixels = 0;
@@ -67,15 +61,14 @@ namespace FFXU.Runtime.Looks.Fire
                     if (moving != null && (uint)i < (uint)moving.Length && moving[i]) continue;
                     var l = look[i];
                     pixels++;
-                    float seen = FireDetector.Luminance(l.r, l.g, l.b) / 255f;
+                    float seen = FireDetector.Luminance(l.r, l.g, l.b) * inv;
                     boxSum += seen;
                     BoxHistogram[Mathf.Clamp(Mathf.RoundToInt(seen * 255f), 0, 255)]++;
-                    float ar = Mathf.Max(0f, Lin(l.r) - Lin(n.r));
-                    float ag = Mathf.Max(0f, Lin(l.g) - Lin(n.g));
-                    float ab = Mathf.Max(0f, Lin(l.b) - Lin(n.b));
-                    float er = Encode(ar), eg = Encode(ag), eb = Encode(ab);
+                    float er = Mathf.Max(0f, (l.r - n.r) * inv);
+                    float eg = Mathf.Max(0f, (l.g - n.g) * inv);
+                    float eb = Mathf.Max(0f, (l.b - n.b) * inv);
                     float added = FireDetector.Luminance(er, eg, eb);
-                    float drop = FireDetector.Luminance(n.r, n.g, n.b) / 255f - seen;
+                    float drop = FireDetector.Luminance(n.r, n.g, n.b) * inv - seen;
                     bool isLit = added >= LitThreshold;
                     if (isLit || drop >= DarkThreshold) covered++;
                     if (!isLit) continue;
