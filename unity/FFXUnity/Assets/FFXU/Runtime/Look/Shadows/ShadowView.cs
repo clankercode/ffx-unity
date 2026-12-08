@@ -71,6 +71,7 @@ namespace FFXU.Runtime.Looks
             _rebuiltRoom = false;
             _fallbackPending = 0;
             _level = "";
+            ShadowSettings.ResetFloorCache();
         }
 
         /// <summary>Lane B75: in a switchable run starting in Classic, pre-classifies map shadow casters and caches the inactive light so the first switch to Remastered does no scan.</summary>

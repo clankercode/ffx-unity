@@ -58,7 +58,7 @@ Shader "FFXU/Rooms3D/Floor"
                 if (k <= .001) clip(-1);
                 float f = 1 - k;
                 // the target holds the classic shaders' output: gamma values, or linear ones when _ffx_linear_out is set
-                if (_ffx_linear_out > .5) f = pow(f, 2.2);
+                if (_ffx_linear_out > .5) f = pow(max(f, 0.0), 2.2);
                 return float4(f, f, f, 1);
             #else
                 clip(-1);

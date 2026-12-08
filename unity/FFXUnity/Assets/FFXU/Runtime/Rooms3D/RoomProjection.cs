@@ -200,23 +200,32 @@ namespace FFXU.Runtime.Rooms3D
             outVertices.Clear(); outNormals.Clear(); outColors?.Clear(); outTriangles.Clear();
             var v = page.Vertices;
             var t = page.Triangles;
-            var validTris = new List<(Vector3 A, Vector3 B, Vector3 C, Vector3 N, (int, int, int) Ka, (int, int, int) Kb, (int, int, int) Kc)>(t.Length / 3);
-            var directedEdges = new HashSet<((int, int, int), (int, int, int))>();
+            bool buildSkirt = outColors != null;
+            var validTris = buildSkirt
+                ? new List<(Vector3 A, Vector3 B, Vector3 C, Vector3 N, (int, int, int) Ka, (int, int, int) Kb, (int, int, int) Kc)>(t.Length / 3)
+                : null;
+            var directedEdges = buildSkirt ? new HashSet<((int, int, int), (int, int, int))>() : null;
+            static bool IsFiniteVec(Vector3 p) => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
             static (int, int, int) Quantize(Vector3 p) =>
                 (Mathf.RoundToInt(p.x * 100f), Mathf.RoundToInt(p.y * 100f), Mathf.RoundToInt(p.z * 100f));
 
             for (int i = 0; i + 2 < t.Length; i += 3)
             {
                 Vector3 a = v[t[i]], b = v[t[i + 1]], c = v[t[i + 2]];
+                if (!IsFiniteVec(a) || !IsFiniteVec(b) || !IsFiniteVec(c)) continue;
                 var n = Vector3.Cross(b - a, c - a);
-                if (n.sqrMagnitude < 1e-12f) continue;
+                float sq = n.sqrMagnitude;
+                if (!(sq >= 1e-12f) || !float.IsFinite(sq)) continue;
                 if (n.y < 0) { n = -n; (b, c) = (c, b); }
                 n.Normalize();
-                var ka = Quantize(a); var kb = Quantize(b); var kc = Quantize(c);
-                validTris.Add((a, b, c, n, ka, kb, kc));
-                directedEdges.Add((ka, kb));
-                directedEdges.Add((kb, kc));
-                directedEdges.Add((kc, ka));
+                if (buildSkirt && n.y >= 1e-4f)
+                {
+                    var ka = Quantize(a); var kb = Quantize(b); var kc = Quantize(c);
+                    validTris!.Add((a, b, c, n, ka, kb, kc));
+                    directedEdges!.Add((ka, kb));
+                    directedEdges.Add((kb, kc));
+                    directedEdges.Add((kc, ka));
+                }
 
                 int k = outVertices.Count;
                 outVertices.Add(a); outVertices.Add(b); outVertices.Add(c);
@@ -224,23 +233,26 @@ namespace FFXU.Runtime.Rooms3D
                 if (outColors != null) { outColors.Add(Color.white); outColors.Add(Color.white); outColors.Add(Color.white); }
                 outTriangles.Add(k); outTriangles.Add(k + 1); outTriangles.Add(k + 2);
             }
-            if (outColors == null || validTris.Count == 0) return;
+            if (!buildSkirt || validTris!.Count == 0) return;
 
             // Collect boundary edges (directed half-edges whose reverse is not shared) and accumulate mitered outward directions.
             var boundary = new List<(Vector3 A, Vector3 B, Vector3 N, Vector3 Out, (int, int, int) Ka, (int, int, int) Kb)>();
             var vertexOut = new Dictionary<(int, int, int), Vector3>();
             void TryEdge(Vector3 ea, Vector3 eb, Vector3 opposite, Vector3 n, (int, int, int) ka, (int, int, int) kb)
             {
-                if (directedEdges.Contains((kb, ka))) return;
+                if (directedEdges!.Contains((kb, ka))) return;
                 var outDir = Vector3.Cross(eb - ea, n);
-                if (outDir.sqrMagnitude < 1e-12f) return;
+                float outSq = outDir.sqrMagnitude;
+                if (!(outSq >= 1e-12f) || !float.IsFinite(outSq)) return;
                 if (Vector3.Dot(outDir, opposite - ea) > 0f) outDir = -outDir;
                 outDir.Normalize();
-                // Keep skirt slopes gentle so steep steps never shoot vertically into the air.
+                // Cap skirt slope strictly to |y| <= 0.35 without re-normalizing y back up (steep risers stay flat/dropped).
                 if (Mathf.Abs(outDir.y) > 0.35f)
                 {
-                    outDir.y = Mathf.Clamp(outDir.y, -0.35f, 0.35f);
-                    if (outDir.sqrMagnitude > 1e-8f) outDir.Normalize();
+                    float horizSq = outDir.x * outDir.x + outDir.z * outDir.z;
+                    if (!(horizSq >= 1e-8f)) return;
+                    float horizScale = Mathf.Sqrt((1f - 0.35f * 0.35f) / horizSq);
+                    outDir = new Vector3(outDir.x * horizScale, Mathf.Sign(outDir.y) * 0.35f, outDir.z * horizScale);
                 }
                 boundary.Add((ea, eb, n, outDir, ka, kb));
                 vertexOut[ka] = vertexOut.TryGetValue(ka, out var sa) ? sa + outDir : outDir;
