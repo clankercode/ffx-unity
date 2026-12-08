@@ -24,12 +24,15 @@ namespace FFXU.Runtime.UI
         private readonly List<bool> _enabled = new();
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
+        private readonly EquipmentPage _equipment;
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
         private bool _main;
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
+        internal EquipmentPage Equipment => _equipment;
+        internal bool EquipmentOpen => _equipment.Open;
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -42,9 +45,10 @@ namespace FFXU.Runtime.UI
             _menu = Ui.Panel(safe, "field-menu", 280);
             _menu.style.left = Length.Percent(6); _menu.style.bottom = Length.Percent(6);
             Ui.Label(_menu, "ui-title", "Menu"); _choices = ui.Menu(_menu, "field-choices");
+            _equipment = new EquipmentPage(safe, ui);
             _pages = new IFieldMenuPage[]
             {
-                new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), new EquipmentPage(safe, ui), new StatusPage(safe, ui),
+                new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
                 new ConfigPage(safe, ui), new HelpPage(safe, ui), new OverdrivePage(safe, ui),
             };
             _grid = new SphereGridView(root);
@@ -54,10 +58,17 @@ namespace FFXU.Runtime.UI
             _choices.GameMenuOpen = () => _main;
         }
 
-        internal void SyncLook() => _formation.SyncLook();
+        internal void SyncLook()
+        {
+            _formation.SyncLook();
+            _equipment.SyncLook();
+        }
 
-        internal void Pump(GameHost host, Snapshot s, bool blocked, double now) =>
+        internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        {
             _formation.Pump(host, s, blocked, now);
+            _equipment.Pump(host, s, blocked, now);
+        }
 
         /// <summary>
         /// The open section's bit (0: the main menu or none): the first of the pages' bits and the sphere grid's
@@ -95,7 +106,12 @@ namespace FFXU.Runtime.UI
             foreach (var p in _pages) p.Show(p == open);
             _main = main && bit == 0 && !formationOpen;
             if (formationOpen) return;
-            if (open != null) { open.Render(s, text); return; }
+            if (open != null)
+            {
+                if (ReferenceEquals(open, _equipment)) _equipment.Render(s, game, text);
+                else open.Render(s, text);
+                return;
+            }
             if (!_main) return;
             _members.Clear();
             Span<bool> seen = stackalloc bool[256]; seen.Clear();

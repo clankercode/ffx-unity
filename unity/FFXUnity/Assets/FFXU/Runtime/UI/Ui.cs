@@ -360,6 +360,7 @@ namespace FFXU.Runtime.UI
             if (NameEntry is { Open: true }) why.Append("name entry; ");
             if (Shop is { Open: true }) why.Append("shop; ");
             if (_field is { FormationOpen: true }) why.Append("formation; ");
+            if (_field is { EquipmentOpen: true }) why.Append("equipment; ");
             if (_saveScreen != 0) why.Append($"save screen {_saveScreen}; ");
             if (_menuSaves) why.Append("Saves page; ");
             if (RoomMap.MapView.Active) why.Append("map; ");
@@ -374,7 +375,7 @@ namespace FFXU.Runtime.UI
         }
         private bool MenuUp()
         {
-            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _field is { FormationOpen: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _field is { FormationOpen: true } || _field is { EquipmentOpen: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
             if (Battle?.End is { Open: true } || Battle is { ReserveOpen: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
