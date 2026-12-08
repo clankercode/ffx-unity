@@ -158,6 +158,7 @@ namespace FFXU.Runtime
                     if (!ui.SavesPageOpen) { Finish(false, $"ShotHome did not open Saves (screen '{ui.Pause.Screen}')"); return; }
                     Next(Phase.ShotPage, now); break;
                 case Phase.ShotPage when ui.OwnedSaves.Listed && elapsed > .7:
+                    if (!ui.OwnedSaves.SelectForTest(false, false, "")) break;
                     ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
                     ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
                     if (!ui.OwnedSaves.Confirming) { Finish(false, $"ShotPage did not open confirmation prompt (status '{ui.OwnedSaves.Status}')"); return; }
