@@ -932,6 +932,12 @@ Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` 
 
 - `--selftest-formation --devsave=N [--party=HEX] [--formation-shots=DIR] [--formation-cost=S]`: opens Triangle › Formation, checks panel bounds and both looks (Remastered & Classic), swaps front↔reserve (when reserve exists) with keyboard and mouse click-pairs, swaps two front members by mouse, cancels a pending pick with Back then closes the page, verifies `Snapshot.Save.Frontline` matches the drawn active order after closing, checks Items opens unaffected, and optionally measures shut vs open main-thread work. Every wait enforces a 5 s stall fail guard.
 
+## Equipment page (lane B153)
+
+Triangle-menu Equipment (`MainMask` bit 4 / `0x10`, slot 4, `TkMenuCtrlEquip`) reads live state via `ffxu_equipment_state` (`"FXEQ"` v1, `native/include/ffx_unity_equipment.h`), separates state/model/driver (`Runtime/UI/FieldMenu/EquipmentState.cs`, `EquipmentModel.cs`, `EquipmentDriver.cs`) from UI Toolkit drawing (`EquipmentPage.cs`, `Resources/ffxu-equipment.uss`), reuses lane B80's `GearCompareModel`, and equips strictly through the game's scan-code inputs.
+
+- `--selftest-equipment-page --devsave=N [--party=HEX] [--equipment-shots=DIR] [--equipment-cost=S]`: opens Triangle › Equipment, checks panel bounds and both looks (Remastered & Classic), cycles every member via R1 and member-strip click, verifies hover-only compare preview, equips weapons and armour via mouse click and keyboard confirm (handling HP/MP drop confirmation dialogs), checks Armour's unequip row, closes via Back, verifies `Snapshot.Save.Members[chr]` matches what was drawn, and optionally measures shut vs open work. Every wait enforces a 5 s stall fail guard.
+
 ## In-game bug report (lane B111)
 
 **Insert** in the game (Settings › Controls › FFXU › Bug report; rebindable) opens a small box over whatever is up: the field, a battle, a game menu, a cutscene or the Esc menu (not while the game changes rooms or shows its title screens: a notice says so). The game is held while the box is open. Type what is wrong; **Ctrl+Enter** files the report, **Esc** leaves nothing behind. It is in dev and release builds alike: it only writes files under the data folder and sends nothing.
