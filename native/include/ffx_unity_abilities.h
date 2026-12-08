@@ -40,7 +40,7 @@ typedef struct ffxu_game ffxu_game;
  *   80 u8[128] help (g_TkMenuHelpMessage, game-encoded)
  * Rows from 208, 8 bytes each (128 of them):
  *   +0 u16 command id   +2 u8 flags (0x01 usable: the game's own byte)
- *   +3 u8 MP cost (+0x25)   +4 u8 category (+0x17: 1 black, 2 white, 3 skill,
+ *   +3 u8 MP cost (+0x25)   +4 u8 category (+0x18: 1 black, 2 white, 3 skill,
  *   14 special, 4 overdrive-style)   +5 u8 command flags (+0x22: 0x40 party
  *   use outside battle, 0x80 aeons)  +6 u8 recovery (+0x23)  +7 reserved */
 int32_t ffxu_abilities_state(ffxu_game *g, uint8_t *out, uint32_t cap);

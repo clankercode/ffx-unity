@@ -19,7 +19,7 @@
 //! (`MenuAbility_CommandTargetMask`, `0x008c6bc0`).
 //!
 //! Each row also carries what the command record says (`command.bin` through
-//! the kernel pointer `0x0112a92c`): the menu category `+0x17`, the flags
+//! the kernel pointer `0x0112a92c`): the menu category `+0x18`, the flags
 //! byte `+0x22` (bit 6 usable outside battle on the party, bit 7 on aeons),
 //! the recovery kind `+0x23` and the MP cost `+0x25`.
 //!
@@ -246,10 +246,10 @@ pub fn read<S: Source>(source: &S, update: u32) -> AbilitiesState {
             r.flags |= ROW_USABLE;
         }
         if let Some(cmd) = command_record(&mem, id) {
-            r.category = mem.read::<u8>(cmd + 0x17);
-            r.command_flags = mem.read::<u8>(cmd + 0x22);
-            r.recovery = mem.read::<u8>(cmd + 0x23);
-            r.mp = mem.read::<u8>(cmd + 0x25);
+            r.category = mem.read::<u8>(cmd.wrapping_add(0x18));
+            r.command_flags = mem.read::<u8>(cmd.wrapping_add(0x22));
+            r.recovery = mem.read::<u8>(cmd.wrapping_add(0x23));
+            r.mp = mem.read::<u8>(cmd.wrapping_add(0x25));
         }
     }
     let w = mem.read::<u32>(ITEM_WINDOW);
@@ -449,7 +449,7 @@ mod tests {
         }
         fn command(&self, id: u16, category: u8, flags: u8, recovery: u8, mp: u8) {
             let rec = TABLE + 0x100 + u32::from(id & 0xfff) * 0x60;
-            self.u8(rec + 0x17, category);
+            self.u8(rec + 0x18, category);
             self.u8(rec + 0x22, flags);
             self.u8(rec + 0x23, recovery);
             self.u8(rec + 0x25, mp);
@@ -530,6 +530,15 @@ mod tests {
         assert_eq!(s.row[2].category, 14);
         assert_eq!((s.cursor_row, s.column, s.lines, s.visible_lines), (1, 1, 2, 9));
         assert_eq!(&s.help[..usize::from(s.help_len)], &[0x41, 0x42]);
+
+        // Use / Doublecast open another submenu (+0x17), while +0x18 holds their own Special category (14)
+        mem.command(0x3017, 14, 0x00, 0, 0);
+        mem.u8(TABLE + 0x100 + 0x17 * 0x60 + 0x17, 17);
+        mem.command(0x3029, 14, 0x00, 0, 0);
+        mem.u8(TABLE + 0x100 + 0x29 * 0x60 + 0x17, 1);
+        mem.rows(&[(0x3017, false), (0x3029, false)]);
+        let sub = read(&mem, 79);
+        assert_eq!((sub.row[0].category, sub.row[1].category), (14, 14));
 
         // the list window still opening: open, not ready
         mem.u32(LIST_W + 0x28, 0);
