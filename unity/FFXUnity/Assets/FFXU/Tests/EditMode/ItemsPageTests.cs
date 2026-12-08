@@ -1,5 +1,6 @@
 #nullable enable
 using System.Text;
+using FFXU.Api;
 using FFXU.Runtime.UI.FieldMenu;
 using NUnit.Framework;
 using UnityEngine.UIElements;
@@ -320,6 +321,44 @@ namespace FFXU.Tests
             Assert.That(d.ClickGridCell(2, s, 1.0), Is.True);
             Assert.That(d.NextScan(s, itemsMenuOpen: true, blocked: true, playerActed: false, 1.0), Is.EqualTo(0));
             Assert.That(d.Busy, Is.False);
+        }
+
+        [Test]
+        public void FallbackStateWithoutNativeRecordNeverDrivesTheGame()
+        {
+            // Lane B29 (review): with no FXIT record the page draws the save's inventory, but it knows neither the
+            // game's focus nor its cursor, so no click, wheel or Back may send a key (a Confirm would use whatever item
+            // the game's real cursor is on).
+            var snap = new Snapshot();
+            snap.Save.Valid = true;
+            snap.Save.Items.Add(new ItemStack { Slot = 0, Id = 0x2000, Count = 5 });
+            snap.Save.Items.Add(new ItemStack { Slot = 3, Id = 0x2006, Count = 2 });
+            var s = new ItemsState();
+            ItemsPage.PopulateFallback(snap, s);
+            Assert.That(s.Open, Is.True);
+            Assert.That(s.InputReady, Is.False);
+            Assert.That(s.Focus, Is.EqualTo(ItemsFocus.Transition));
+            Assert.That(s.ListCursor, Is.EqualTo(-1));
+            Assert.That(s.ListTotal, Is.EqualTo(4));
+
+            var d = new ItemsDriver();
+            Assert.That(d.ClickGridCell(0, s, 1.0), Is.False);
+            Assert.That(d.ClickGridCell(3, s, 1.0), Is.False);
+            for (int i = 0; i < 20; i++)
+            {
+                d.ClickBarTab(1, s, 1.0 + i * 0.1);
+                d.RequestCancel(s, 1.0 + i * 0.1);
+                d.TapOnFocus(ItemsDriver.ScanDown, s, 1.0 + i * 0.1);
+                s.Update += ItemsDriver.SettleUpdates;
+                Assert.That(d.NextScan(s, true, false, false, 1.0 + i * 0.1), Is.EqualTo(0));
+            }
+
+            var model = new ItemsModel();
+            model.Build(s, snap, new FakeText());
+            Assert.That(model.Visible, Is.True);
+            Assert.That(model.ListFocused, Is.False);
+            Assert.That(model.GridCells.Count, Is.EqualTo(4));
+            foreach (var c in model.GridCells) Assert.That(c.Selected, Is.False);
         }
 
         [Test]
