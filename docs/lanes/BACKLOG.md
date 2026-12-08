@@ -315,6 +315,29 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Triangle menu pages** (owner, 2026-12-08 18:4x): "we need to build menu pages (for triangle menu)". Today
+  `Runtime/UI/FieldMenuView.cs` draws Items, Abilities, Equipment, Status and Overdrive as plain text rows, and the
+  game's character select before Abilities/Equipment/Status is never drawn (the player moves the game's cursor
+  blind). Order (owner): "do the character selector for the party members first, then each of the other menu pages
+  that are rather basic can get an agent to go over them and fix them up to be fully featured."
+  - **B150 `party-picker`** (brief `docs/lanes/briefs/B150-party-picker.md`): split `FieldMenuView` into one class
+    per page first; then the game's character select drawn as posed 3D party models, picked like battle targets
+    (B85/B87 portraits, B145's battle idles), plus a member strip pages can embed.
+  - **Then one lane per page, in parallel, stacked on B150's page split (fb43b6ba):** B151 `items-page`, B152
+    `abilities-page`, B153 `equipment-page` (briefs `docs/lanes/briefs/B15[123]-*.md`); Status/Overdrive after
+    B150's member strip.
+    - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
+      B80 `gear-compare` pane, equip/remove through the game's inputs.
+    - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
+      yet?)"): likely cause, not checked yet: FFXU draws only the item list, and the game's own top bar
+      (Use / Sort / Key Items) is hidden, so the first Back moves the game's focus to that bar and the second closes.
+      Draw the whole page (the bar, sort, key items, use on whom with the B150 picker) and confirm the cause.
+    - **Abilities** (owner: "Is there any description to go along with them or just a list?"): the game has a help
+      line for every command and ability (kernel `command` and `a_ability` tables: name plus description;
+      `ffx_import::kernel_name` reads only the name today). Show descriptions, MP cost, the categories (Skill,
+      Special, White/Black Magic), greyed rows, and using an ability outside battle (Cure on whom).
+    - **Status** and **Overdrive**: the game's full pages (stats, elements and statuses, overdrive modes and their
+      counts), with the B150 strip.
 - **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
   build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
   cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since
@@ -659,6 +682,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `SplitNormalPositions`, its backface cutoff on cards, UV-seam splits), whether the swapped models bring their own
   flat-shaded normals, and whether skinning or the cloth drape replaces the smoothed normals. Fix the shared cause
   for every model (RULES), with before/after close-ups of each party member in both looks.
+  **Done: B143 `faceted-models` landed 17c284ec** (lane 64864651; agy Neon review: land, no fixes). The meshes were
+  smooth; Remastered SSAO (`Source: Depth`, default since B124) rebuilt one flat normal per triangle. SSAO now reads
+  mesh normals (`Source: DepthNormals`) and GPU flora/grass draw into the depth-normals prepass. Faceted corners
+  27-62% → 1-12% on 21 models; SSAO GPU +0.12 → +0.22-0.26 ms, render +0.07-0.16 ms, main flat; 130/130, sweep 3/3.
+  Follow-ups: cache `FindPass("DepthNormals")` per material in `FloraBatch`/`FoliageGrass`; skip tiny `FloraDetail`
+  in the prepass if it ever costs on slow GPUs; `ClassicProjectedLayer` DepthNormals ignores `_ZWrite < 0.5`.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
@@ -1321,6 +1350,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Remastered there and on other sea views (Besaid beach `bsil00`, Kilika dock `ptkl01`, Luca `lchb05`): the sea's
   surface, the clouds and sky it reflects, and the game's water effects (foam, spray, surf strips) under the
   Remastered water. Lane B142 `water-3`.
+  **Done: B142 water-3 landed 386c1b92** (agy lane 642821b2; Opus-high review: land with follow-ups, 1 fix c437c96d:
+  Besaid's wrap-addressed fall strips shimmer again now their UVs hold still; Water|FallingWater 67/67, water and
+  falling-water self-tests PASS at Q-35 and bsil05, sweep 3/3 exact; planar High +0.38 ms main, +0.23 ms render).
+  Owner check 137; gallery `~/served-html/ffxu/water-3/` (balanced/deep/bright) waits for the owner's pick.
+  Follow-ups: (1) measure the sea's GPU cost unpaced (every option read 4.00 ms, paced); (2) once the owner picks a
+  look make it the default, and add `lchb01` (Luca bay reads paler than Classic under balanced) to the gallery;
+  (3) falls found in more rooms later get listed by id with their part.
 
 - **Remastered grass and plants pop in a frame or two after a room appears, and shrink away too close** (owner,
   2026-12-08 16:1x). (1) Leaving any of the three huts on the right of Besaid village, the room shows first and the
@@ -1330,11 +1366,27 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   with distance from the camera too soon: about 2x the distance (today `FoliageGrass` 400, `FloraGroundCover` 300,
   `FloraJointPlants` 240, `FloraDetail` 175, `FloraBushes` 420, `FloraVines` 380, `FloraUnderwater` 460, each
   shrinking over its last 25-30%). Measure the cost. Lane B141 `foliage-distance`.
+  **Done: B141 `foliage-distance` landed e9eb73ac** (Opus lane dd9a3e5c; agy Neon review: land with follow-ups, 5
+  fixes: live Classic never holds or blacks out, the hold only over black fades (additive flashes don't count),
+  the room decided on release and the hold cleared on disable or refusal, non-finite distance scales clamped,
+  `LastHoldMs` reset on a room change). A room's first picture is held under its fade until foliage is revealed;
+  every distance is 2x and still shrinks over its last stretch. Pop-in 0 frames in every measured room (75/22/40
+  frames with the hold off); results-load-flash, shatter and load-hold self-tests PASS; sweep 3/3; GPU at 2x
+  about ±0.02 ms; post-land 166/0/4. Follow-ups: a 3D indoor room with 0 plants still runs its probe pass (≤2 s cap,
+  usually a few hundred ms) before it knows; debug warps (`--foliage-jump`, Room Graph) have no fade, so no hold.
 
 - **The bug report box should word-wrap** (owner, 2026-12-08 17:2x: "change: bug report should word wrap"). The box
   is a multiline `TextField` (`Debug/BugReports.cs:853`, USS `.pc-report-input` in `UI/Resources/pc-menu.uss`) with
   no wrap, so a long line runs off to the right. Same class: every multiline text field FFXU makes (the text editor's
   `l-text`, `Debug/Editors/TextEditorView.cs:477`). Lane B144 `text-wrap`.
+  **Done: B144 `text-wrap` landed 053950e5** (agy lane b58e59d3; Opus-medium review: land with follow-ups, fix
+  379db79d). Cause: Unity's runtime theme sets `white-space: nowrap` on `.unity-base-text-field__input`. One helper,
+  `UiTextFields.ConfigureMultiline`, wraps the input's own text element and gives a vertical-only scroller. It is
+  used by the bug report, the text editor's `l-text` and `EditorUi` `textarea` rows (the kernel and enemy
+  editors). Shared rules are in `ffxu.uss`, and a census test keeps new multiline fields on the helper. 58/58; the
+  bug report PASS at 1280x720 and 1920x1080, main thread p99 8.4 ms. The review fixed a labelled field wrapping
+  its label instead of its text. Follow-up: the census misses a positional `new TextField(label, max, true, ...)`;
+  a runtime census over panels would catch that.
 
 - **Reserve party avatars on the battle swap screen stand in a T-pose** (owner, 2026-12-08 17:2x: "They should have a
   proper pose at least, if not their idle battle animations or something appropriate"). B85 `battle-menu-ux` stages
@@ -1342,6 +1394,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `Bones.Rest()`; `BattlePortraits.AimReserve` frames the wide T-pose box). Give them the character's own battle
   idle (animated, blended between updates like every 3D animation), or at least a still idle frame, and refit the
   framing. Lane B145 `reserve-pose`.
+  **Done: B145 `reserve-pose` landed b386cd53** (Opus lane 2fce2102; agy Neon review: land, 4 fixes: the idle clock
+  follows `GameTime` and holds under Pause and the Esc menu, clips load off the main thread (the first open blocked
+  about 21 ms) with the cache capped at 64, `c008` Seymour's idle and pruning fixed, native clip bounds guarded with
+  C header and ABI tests). Each reserve portrait plays its character's own battle idle (`ReserveIdle`, read from
+  the `.chr` motion table by a new native call), blended between updates and framed like the active portraits.
+  Full EditMode 2034/0/10, native 346, x-boss 16:9 and 21:9 PASS. No follow-ups.
 
 - **Monster HP labels follow their monster in steps, not smoothly** (owner bug report 2026-12-08 17:20, `kami00_a`,
   Buer and Kusariqqu, 90 fps, 2×: "Are their positions only updated at 30fps?"). The labels are the `encounters` Lua
@@ -1354,6 +1412,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
   `_dragPan3D`). Swap them, make the orbit "grab the world" (map-viewer convention), keep click-to-select and keep
   keyboard/pad orbit in the same sense. Lane B147 `graph-mouse`.
+  **Done: B147 graph-mouse landed 11f43424** (agy lane fe721adc; Opus-high review: land, 2 fixes: the drawn camera
+  pans with the pointer instead of easing behind it (e4ba41f8), a drag whose release was lost outside the window
+  ends instead of panning on plain moves (977374ea); RoomGraph 24/24, room-graph self-tests default/keys/pad PASS).
+  Owner check 136.
 
 - **Load a save from a cutscene (or anywhere)** (owner, 2026-12-08 17:5x: "if need be, soft reset then load ...
   restarting the game is annoying just to load a new save cause you get stuck in a cutscene"). Loading needs free
@@ -1364,7 +1426,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 - **Thunder Plains shadow bugs** (owner, 2026-12-08 17:2x, devsave 52 in `kami01`: "there are some shadow bugs, but
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,
-  where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms.
+  where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms. Lane B149 `room-shadows`
+  (agy, 2026-12-08 18:2x, brief `docs/lanes/briefs/B149-room-shadows.md`) finds and fixes them without waiting.
 
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and

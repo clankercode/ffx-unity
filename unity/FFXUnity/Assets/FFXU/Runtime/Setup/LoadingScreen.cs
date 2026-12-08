@@ -142,6 +142,8 @@ namespace FFXU.Runtime.Setup
             bool immediate = loadCover && cover.Immediate;
             GameAudio.LoadDucked = immediate;
             waiting |= loadCover;
+            // lane B141: a room shown under the screen keeps it until its foliage is revealed (the foliage holds the game)
+            if (!waiting && Shown && Looks.Foliage.FoliageRuntime.Instance is { RevealHolding: true }) waiting = true;
             // Build during play too, so the next showcase can be instantiated before a wait begins.
             if (_view == null) { if (!waiting && !shown) return; Build(); }
             _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory, immediate);
