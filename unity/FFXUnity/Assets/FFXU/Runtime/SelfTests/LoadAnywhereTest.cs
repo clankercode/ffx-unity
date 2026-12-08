@@ -38,6 +38,9 @@ namespace FFXU.Runtime
         /// <summary>The places to load from: all, or <c>--load-anywhere-places=FieldMenu,Battle</c> (a retry of some).</summary>
         private Place[] Places = AllPlaces;
         private const int Title = 0x17, Triangle = 0x2f, Repeats = 10;
+        /// <summary>The most resident memory may grow over loads 2-10 (nine round trips through a cutscene): about
+        /// 20 MB a load, well above allocator noise; a load that kept its map, movie or effects would go over it.</summary>
+        private const double LeakLimitMb = 180;
         /// <summary>B95's cap on one room load (RoomLoadHold.DefaultLimitSeconds), plus the cover's fade.</summary>
         private const double BlackCap = RoomLoadHold.DefaultLimitSeconds + 1;
         private Phase _phase;
@@ -127,7 +130,6 @@ namespace FFXU.Runtime
                     if (_target == null) { Finish(false, "the quick save was not written"); return; }
                     (_map, _story, _party) = (w.Map, w.Story, Party(s));
                     Debug.Log($"ffx selftest: load anywhere: save A is {_target.ShortName}: map {_map}, story {_story}, party {_party}");
-                    _before = Measure(s);
                     Next(Phase.Arrange, now); break;
                 case Phase.Arrange:
                     if (!Arrange(game, ui, now)) return;
@@ -157,6 +159,10 @@ namespace FFXU.Runtime
                     Load(game, ui, s, now, Phase.RepeatLoading); break;
                 case Phase.RepeatLoading when !_armed && Loaded(s, settled):
                     if (!Check(s, game, $"load {_repeat + 1} of {Repeats}")) return;
+                    // the baseline is the first round trip's end: the places before it and that trip read what a load
+                    // reads once (maps, movies, battle data, caches); what grows over the rest is what each load keeps
+                    if (_repeat == 0) { GC.Collect(); _before = Measure(s); }
+                    Debug.Log(FormattableString.Invariant($"ffx selftest: load anywhere: after load {_repeat + 1}: {Measure(s)}"));
                     if (++_repeat < Repeats) { Next(Phase.Repeat, now); break; }
                     LeakCheck(s);
                     return;
@@ -282,18 +288,18 @@ namespace FFXU.Runtime
         {
             GC.Collect();
             var after = Measure(s);
-            Debug.Log($"ffx selftest: load anywhere: before {_before}");
-            Debug.Log($"ffx selftest: load anywhere: after {Repeats} loads {after}");
+            Debug.Log($"ffx selftest: load anywhere: after load 1 {_before}");
+            Debug.Log($"ffx selftest: load anywhere: after load {Repeats} {after}");
             double grown = after.ResidentMb - _before.ResidentMb, managed = after.ManagedMb - _before.ManagedMb;
             var problems = new List<string>();
-            if (grown > 400) problems.Add(FormattableString.Invariant($"resident memory grew {grown:F0} MB"));
+            if (grown > LeakLimitMb) problems.Add(FormattableString.Invariant($"resident memory grew {grown:F0} MB over loads 2-{Repeats}"));
             if (managed > 64) problems.Add(FormattableString.Invariant($"managed memory grew {managed:F0} MB"));
             if (after.Effects > _before.Effects) problems.Add($"effects running {after.Effects} (were {_before.Effects})");
             if (after.Filters > _before.Filters) problems.Add($"screen filters active {after.Filters} (were {_before.Filters})");
             if (after.Music != _before.Music) problems.Add($"music {after.Music} (was {_before.Music})");
             if (GameAudio.LoadDucked) problems.Add("the game's sound left ducked");
             if (problems.Count > 0) { Finish(false, $"after {Repeats} loads: {string.Join("; ", problems)}"); return; }
-            _results.Add(FormattableString.Invariant($"{Repeats} loads in a row: resident {grown:+0.0;-0.0} MB, managed {managed:+0.0;-0.0} MB, no effects/filters/music left"));
+            _results.Add(FormattableString.Invariant($"{Repeats} loads in a row: resident {grown:+0.0;-0.0} MB and managed {managed:+0.0;-0.0} MB over loads 2-{Repeats}, no effects/filters/music left"));
             Finish(true, string.Join(" | ", _results));
         }
 
