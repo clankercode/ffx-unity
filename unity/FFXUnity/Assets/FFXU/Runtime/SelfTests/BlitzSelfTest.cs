@@ -298,6 +298,20 @@ namespace FFXU.Runtime.SelfTests
         /// Walks to the room's talk target for <paramref name="worker"/> with click-to-move (its walk mesh path and its
         /// own Confirm on arrival), then taps Confirm once more if the game still gives control.
         /// </summary>
+        /// <summary>The leader's flat distance to <paramref name="goal"/> and its position, for the walk's log lines.</summary>
+        private static string LeaderDistance(GameHost host, Vector3 goal)
+        {
+            if (host.View == null) return "?";
+            foreach (var f in host.View.Actors())
+            {
+                if (!f.Actor.Player) continue;
+                Vector3 p = f.Root.Origin;
+                float d = new Vector2(p.x - goal.x, p.z - goal.z).magnitude;
+                return string.Format(CultureInfo.InvariantCulture, "{0:F1} away at ({1:F1}, {2:F1}, {3:F1})", d, p.x, p.y, p.z);
+            }
+            return "not found";
+        }
+
         private IEnumerator Talk(GameHost host, Snapshot s0, StoryPoint point)
         {
             _talking = true;
@@ -310,29 +324,40 @@ namespace FFXU.Runtime.SelfTests
                 while (!ctrl.HasNav && Time.realtimeSinceStartupAsDouble < until) { yield return null; ctrl.WarmUpNow(); }
                 if (point.IsPoint)
                 {
-                    // walk into the point (an area trigger fires on entry; no Confirm)
-                    // The walk's stuck timer is wall-clock (1.1 s per 1.5 units), so on a slow box (2-3 fps) one
-                    // walk gives up early: walk again from where it stopped until the trigger takes control.
+                    // Walk into the point (an area trigger fires on entry; no Confirm). Click-to-move steers once per
+                    // drawn frame and its stuck timer is wall-clock, so on a loaded box (test-box at 0.7 fps, local-box at
+                    // 2.5) a sped-up game overshoots between corrections: walk at x1, restart a walk that stops short,
+                    // and bound the step by game updates (about 60 s of game time), not seconds.
                     Vector3 goal = FFXU.Runtime.RoomMap.MapData.World(point.Game.x, point.Game.y, point.Game.z);
                     int story0 = s0.World.Story, walks = 0;
-                    until = Time.realtimeSinceStartupAsDouble + 120;
-                    while (Time.realtimeSinceStartupAsDouble < until && walks < 40
-                           && host.View.Current is { World: { PlayerControl: true } } cur
-                           && cur.World.Map == point.Map && cur.World.Story == story0)
+                    double speed0 = host.Game!.Speed;
+                    if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(1);
+                    uint u0 = s0.Update;
+                    try
                     {
-                        if (!ctrl.IsWalking)
+                        while (walks < 60 && host.View.Current is { World: { PlayerControl: true } } cur
+                               && cur.World.Map == point.Map && cur.World.Story == story0
+                               && unchecked(cur.Update - u0) < 1800)
                         {
-                            bool walking = ctrl.StartWalkToWorldPoint(goal);
-                            walks++;
-                            if (walks == 1 || !walking)
-                                Log($"talk {point}: walk {walks} to {goal:F1} {(walking ? "started" : "refused")}");
-                            if (!walking) yield break;
+                            if (!ctrl.IsWalking)
+                            {
+                                bool walking = ctrl.StartWalkToWorldPoint(goal);
+                                walks++;
+                                if (walks == 1 || walks % 10 == 0 || !walking)
+                                    Log($"talk {point}: walk {walks} to {goal:F1} {(walking ? "started" : "refused")}"
+                                        + $" leader {LeaderDistance(host, goal)}");
+                                if (!walking) yield break;
+                            }
+                            yield return null;
                         }
-                        yield return null;
+                    }
+                    finally
+                    {
+                        if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(speed0);
                     }
                     if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
                     Log($"talk {point}: {walks} walk(s), last {ctrl.LastStopReason}, story {host.View.Current?.World.Story}"
-                        + $" ctl {host.View.Current?.World.PlayerControl}");
+                        + $" ctl {host.View.Current?.World.PlayerControl} leader {LeaderDistance(host, goal)}");
                     yield break;
                 }
                 int worker = point.Worker;
