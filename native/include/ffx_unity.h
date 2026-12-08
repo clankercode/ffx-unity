@@ -41,6 +41,7 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_talk.h"
 #include "ffx_unity_shop.h"
 #include "ffx_unity_formation.h"
+#include "ffx_unity_equipment.h"
 #include "ffx_unity_party_picker.h"
 #include "ffx_unity_items.h"
 #include "ffx_unity_status_overdrive.h"

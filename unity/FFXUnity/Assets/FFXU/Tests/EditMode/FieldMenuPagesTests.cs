@@ -59,7 +59,8 @@ namespace FFXU.Tests
         {
             var s = Snap();
             Assert.That(Rows(new AbilitiesPage(Root, null), s), Is.EqualTo(new[] { "k3000", "k3002", "k305f", "k3061" }));
-            Assert.That(Rows(new EquipmentPage(Root, null), s), Is.EqualTo(new[] { "Weapon  Rod", "Armour  #9" }));
+            // EquipmentPage (B153), StatusPage & OverdrivePage (B162) are full custom UI pages (covered by their dedicated tests).
+            Assert.That(new EquipmentPage(Root, null).Bit, Is.EqualTo(4));
         }
 
         [Test]

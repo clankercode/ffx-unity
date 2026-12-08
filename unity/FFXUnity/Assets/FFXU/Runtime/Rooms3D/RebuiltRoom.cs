@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using FFXU.Runtime.Looks.AmbientOcclusion;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -79,6 +80,7 @@ namespace FFXU.Runtime.Rooms3D
         private readonly Transform _root;
         private readonly List<Source> _pending = new List<Source>();
         private readonly List<Vector3> _vertices = new List<Vector3>(), _normals = new List<Vector3>(), _planeVertices = new List<Vector3>();
+        private readonly List<Color> _floorColors = new List<Color>();
         private readonly List<Vector2> _uvs = new List<Vector2>();
         private readonly List<int> _triangles = new List<int>();
         private readonly List<Vector2> _uvA = new List<Vector2>(), _uvB = new List<Vector2>();
@@ -117,6 +119,28 @@ namespace FFXU.Runtime.Rooms3D
         internal MeshRenderer? PlaneOf(Renderer flat) => _byFlat.TryGetValue(flat, out var p) ? p.Renderer : null;
         /// <summary>The floor drawn for a 2D scene (tests), or null.</summary>
         internal MeshRenderer? FloorOf(int scene) => _floors.TryGetValue(scene, out var f) ? f.Renderer : null;
+        /// <summary>Lane B149: true while the rebuild is drawing and the shown 2D scene has an active walk-mesh floor.</summary>
+        internal bool HasActiveFloor => _drawing && _floors.TryGetValue(Scene, out var f) && f.Renderer != null && f.Renderer.enabled;
+        /// <summary>Lane B149: census/test audit of all built plane materials.</summary>
+        internal void AuditPlanes(out int undressedReceiving, out int undressedDepthNormals, out int maskDepthPrepass)
+        {
+            undressedReceiving = 0;
+            undressedDepthNormals = 0;
+            maskDepthPrepass = 0;
+            for (int i = 0; i < _planes.Count; i++)
+            {
+                var p = _planes[i];
+                for (int k = 0; k < p.Materials.Length; k++)
+                {
+                    var m = p.Materials[k];
+                    if (m == null) continue;
+                    bool writes = m.GetFloat(ZWriteId) > 0.5f;
+                    if (!p.Dressed && m.GetFloat(ShadowReceiveId) > 0.5f) undressedReceiving++;
+                    if (!p.Dressed && m.GetShaderPassEnabled("DepthNormals")) undressedDepthNormals++;
+                    if (!writes && (m.GetShaderPassEnabled("DepthOnly") || m.GetShaderPassEnabled("DepthNormals"))) maskDepthPrepass++;
+                }
+            }
+        }
 
         /// <summary>Pre-loads the two rebuild shaders and initializes their material property sheets once at boot so the first painted room pays no hitch.</summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -273,6 +297,9 @@ namespace FFXU.Runtime.Rooms3D
             }
             foreach (var kv in _floors)
                 if (kv.Value.Renderer != null) kv.Value.Renderer.enabled = on && kv.Key == Scene;
+            // lane B149: suppress URP DepthNormals SSAO while an undressed painted 2D room is drawn (avoids depth-card grime
+            // on archways/pillars/crates and lets CopyDepth supply real floor depth to Remastered water)
+            AmbientOcclusionRuntime.SetRoomSuppressed(on && DressedCount == 0);
             Debug.Log(on ? $"ffx rooms-3d: {Level}: rebuilt room drawn (scene {Scene}, {_planes.Count} planes, {DressedCount} dressed, built in {BuildMs:F1} ms)"
                 : $"ffx rooms-3d: {Level}: flat layers drawn ({why})");
         }
@@ -410,6 +437,11 @@ namespace FFXU.Runtime.Rooms3D
                 m.SetVector(LayerRectId, dressed ? fit.Rect : Vector4.zero);
                 m.SetVector(LayerUvId, fit.Uv);
                 m.SetFloat(ShadowReceiveId, dressed ? 1 : 0);
+                // lane B149: MASK_DEPTH / additive glow planes (_ZWrite == 0) never join DepthOnly or DepthNormals;
+                // undressed flat billboard planes never join DepthNormals (prevents SSAO grime on painted layers).
+                bool writesDepth = m.GetFloat(ZWriteId) > 0.5f;
+                m.SetShaderPassEnabled("DepthOnly", writesDepth);
+                m.SetShaderPassEnabled("DepthNormals", writesDepth && dressed);
                 m.renderQueue = PlaneQueue;
                 mats[k] = m;
             }
@@ -420,7 +452,7 @@ namespace FFXU.Runtime.Rooms3D
 
         private void MakeFloor(int scene, WalkPage page)
         {
-            RoomGeometry.Floor(page, _vertices, _normals, _triangles);
+            RoomGeometry.Floor(page, _vertices, _normals, _floorColors, _triangles);
             if (_triangles.Count == 0) return;
             if (_floorMaterial == null)
             {
@@ -432,6 +464,7 @@ namespace FFXU.Runtime.Rooms3D
             mesh.indexFormat = _vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             mesh.SetVertices(_vertices);
             mesh.SetNormals(_normals);
+            mesh.SetColors(_floorColors);
             mesh.SetTriangles(_triangles, 0);
             mesh.RecalculateBounds();
             mesh.UploadMeshData(true);

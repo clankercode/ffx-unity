@@ -353,5 +353,86 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(glass);
             }
         }
+
+        [Test]
+        public void RebuiltRoomRuleRaisesHorizontalFillLightsAndCapsIndoorStrength()
+        {
+            // Horizontal character fill light (0 deg, kami01) raises to RebuiltMinElevation (58 deg) and caps strength at 0.42
+            var horiz = -ShadowRule.FromAngles(0f, 0f);
+            var rebuilt = ShadowRule.For("/map/kami/kami01/", horiz, new Vector3(.8f, .8f, .8f), new Vector3(.3f, .3f, .3f), rebuiltRoom: true);
+            Assert.That(ShadowRule.Elevation(rebuilt.Travel), Is.EqualTo(ShadowRule.RebuiltMinElevation).Within(.05f));
+            Assert.That(rebuilt.Strength, Is.EqualTo(ShadowRule.RebuiltMaxStrength).Within(1e-4f));
+
+            // Overhead light (90 deg, ptkl14) clamps to RebuiltMaxElevation (72 deg)
+            var overhead = ShadowRule.For("/map/ptkl/ptkl14/", Vector3.up, Vector3.one, Vector3.zero, rebuiltRoom: true);
+            Assert.That(ShadowRule.Elevation(overhead.Travel), Is.EqualTo(ShadowRule.RebuiltMaxElevation).Within(.05f));
+            Assert.That(overhead.Strength, Is.EqualTo(ShadowRule.RebuiltMaxStrength).Within(1e-4f));
+
+            // Explicit Table override (bsvr04 = 0.30) still wins
+            var hut = ShadowRule.For("/map/bsvr/bsvr04/", horiz, Vector3.one, Vector3.zero, rebuiltRoom: true);
+            Assert.That(hut.Strength, Is.EqualTo(.3f).Within(1e-4f));
+
+            // 3D outdoor rooms (rebuiltRoom: false) keep MinElevation=38 and MaxStrength=0.58 unchanged
+            var outdoor = ShadowRule.For("/map/bsil/bsil00/", horiz, Vector3.one, Vector3.zero, rebuiltRoom: false);
+            Assert.That(ShadowRule.Elevation(outdoor.Travel), Is.EqualTo(ShadowRule.MinElevation).Within(.05f));
+            Assert.That(outdoor.Strength, Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
+        }
+
+        [Test]
+        public void Has3DFloorReceiverDistinguishesPropOnlyHybridMapsFromRealFloors()
+        {
+            ShadowSettings.ResetFloorCache();
+            Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(null));
+            Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(System.Array.Empty<ClassicLibrary.Part>()));
+
+            var mapShader = Resources.Load<Shader>("ClassicMap");
+            Assert.IsNotNull(mapShader);
+            var goProp = new GameObject("prop");
+            var goWall = new GameObject("wall");
+            var goSky = new GameObject("sky");
+            var goFloor = new GameObject("floor");
+            var mProp = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(1, 1, 1)) };
+            var mWall = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(10, 6, 0.2f)) }; // thin vertical wall (minXZ=2 < 10)
+            var mFloor = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(10, 0.2f, 10)) };
+            var matRecv = new Material(mapShader);
+            var matNoRecv = new Material(mapShader);
+            try
+            {
+                matRecv.SetFloat("_ShadowReceive", 1f);
+                matNoRecv.SetFloat("_ShadowReceive", 0f);
+                goProp.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 10x10x10 prop (<= PropSize 45)
+                goWall.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 100x60x2 thin vertical wall
+                goSky.transform.localScale = Vector3.one * ClassicLibrary.MapScale;  // 100x2x100 sky dome (DobjKind == 1)
+                goFloor.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 100x2x100 horizontal floor
+
+                var rProp = goProp.AddComponent<MeshRenderer>(); rProp.sharedMaterial = matRecv;
+                var rWall = goWall.AddComponent<MeshRenderer>(); rWall.sharedMaterial = matRecv;
+                var rSky = goSky.AddComponent<MeshRenderer>(); rSky.sharedMaterial = matRecv;
+                var rFloor = goFloor.AddComponent<MeshRenderer>(); rFloor.sharedMaterial = matRecv;
+
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0) }), "prop-only hybrid map has no 3D floor");
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rWall, mWall, default, 1, 0) }), "thin vertical wall is not a 3D floor");
+                var skyMeta = GltfExtras.Parse("{\"meshes\":[{\"extras\":{\"ffx_dobj_kind\":1}}]}").Meshes[0];
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rSky, mFloor, skyMeta, 2, 0) }), "sky dome is never a 3D floor");
+
+                rFloor.sharedMaterial = matNoRecv;
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rFloor, mFloor, default, 3, 0) }), "non-receiving floor does not count");
+                rFloor.sharedMaterial = matRecv;
+                Assert.IsTrue(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0), new ClassicLibrary.Part(rFloor, mFloor, default, 3, 0) }), "large horizontal receiving mesh counts as 3D floor");
+            }
+            finally
+            {
+                ShadowSettings.ResetFloorCache();
+                Object.DestroyImmediate(goProp);
+                Object.DestroyImmediate(goWall);
+                Object.DestroyImmediate(goSky);
+                Object.DestroyImmediate(goFloor);
+                Object.DestroyImmediate(mProp);
+                Object.DestroyImmediate(mWall);
+                Object.DestroyImmediate(mFloor);
+                Object.DestroyImmediate(matRecv);
+                Object.DestroyImmediate(matNoRecv);
+            }
+        }
     }
 }
