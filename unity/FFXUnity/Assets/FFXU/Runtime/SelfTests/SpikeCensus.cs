@@ -46,6 +46,9 @@ namespace FFXU.Runtime.SelfTests
         private readonly List<Transform> _bones = new();
         private readonly List<int> _parents = new(), _elements = new();
         private readonly List<Matrix4x4> _rests = new();
+        // one sample's working arrays, reused (grown to the largest skeleton): no allocation per update or frame
+        private Vector3[] _now = System.Array.Empty<Vector3>(), _axes = System.Array.Empty<Vector3>(), _probe = System.Array.Empty<Vector3>();
+        private float[] _det = System.Array.Empty<float>();
         private uint _lastUpdate = uint.MaxValue;
         internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults;
         internal readonly HashSet<string> Models = new();
@@ -98,9 +101,8 @@ namespace FFXU.Runtime.SelfTests
                 t.GameA = new Vector3[n]; t.GameB = new Vector3[n]; t.DetA = new float[n]; t.DetB = new float[n];
                 t.GameProbeA = new Vector3[n]; t.GameProbeB = new Vector3[n]; t.GameUnit = new float[n]; t.GameSeen = 0;
             }
-            var now = new Vector3[n];
-            var det = new float[n];
-            var axes = new Vector3[n];
+            Scratch(n);
+            var now = _now; var det = _det; var axes = _axes; var probe = _probe;
             Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
             for (int i = 0; i < n; i++)
             {
@@ -113,7 +115,6 @@ namespace FFXU.Runtime.SelfTests
             }
             float size = (hi - lo).magnitude;
             if (size > t.Size) t.Size = size;
-            var probe = new Vector3[n];
             for (int i = 0; i < n; i++)
             {
                 float len = axes[i].magnitude;
@@ -156,9 +157,8 @@ namespace FFXU.Runtime.SelfTests
             }
             var root = _bones[0] != null ? _bones[0].root : null;
             var toRoot = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
-            var now = new Vector3[n];
-            var probe = new Vector3[n];
-            var det = new float[n];
+            Scratch(n);
+            var now = _now; var probe = _probe; var det = _det;
             Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
             for (int i = 0; i < n; i++)
             {
@@ -198,6 +198,16 @@ namespace FFXU.Runtime.SelfTests
             System.Array.Copy(t.DrawnDetB, t.DrawnDetA, n); System.Array.Copy(det, t.DrawnDetB, n);
             t.DrawnSeen++;
         }
+
+        /// <summary>The working arrays hold at least <paramref name="n"/> bones (grown only, so a sample allocates nothing).</summary>
+        internal void Scratch(int n)
+        {
+            if (_now.Length >= n) return;
+            _now = new Vector3[n]; _axes = new Vector3[n]; _probe = new Vector3[n]; _det = new float[n];
+        }
+
+        /// <summary>For the checks: the working arrays (they only grow; the same arrays sample after sample).</summary>
+        internal Vector3[] ScratchArray => _now;
 
         internal string Summary()
         {
