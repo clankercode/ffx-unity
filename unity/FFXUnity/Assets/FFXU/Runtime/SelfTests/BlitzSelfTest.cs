@@ -311,15 +311,27 @@ namespace FFXU.Runtime.SelfTests
                 if (point.IsPoint)
                 {
                     // walk into the point (an area trigger fires on entry; no Confirm)
+                    // The walk's stuck timer is wall-clock (1.1 s per 1.5 units), so on a slow box (2-3 fps) one
+                    // walk gives up early: walk again from where it stopped until the trigger takes control.
                     Vector3 goal = FFXU.Runtime.RoomMap.MapData.World(point.Game.x, point.Game.y, point.Game.z);
-                    bool walking = ctrl.StartWalkToWorldPoint(goal);
-                    Log($"talk {point}: walk to {goal:F1} {(walking ? "started" : "refused")}");
-                    if (!walking) yield break;
-                    until = Time.realtimeSinceStartupAsDouble + 30;
-                    while (ctrl.IsWalking && Time.realtimeSinceStartupAsDouble < until
-                           && host.View.Current is { World: { PlayerControl: true } }) yield return null;
+                    int story0 = s0.World.Story, walks = 0;
+                    until = Time.realtimeSinceStartupAsDouble + 120;
+                    while (Time.realtimeSinceStartupAsDouble < until && walks < 40
+                           && host.View.Current is { World: { PlayerControl: true } } cur
+                           && cur.World.Map == point.Map && cur.World.Story == story0)
+                    {
+                        if (!ctrl.IsWalking)
+                        {
+                            bool walking = ctrl.StartWalkToWorldPoint(goal);
+                            walks++;
+                            if (walks == 1 || !walking)
+                                Log($"talk {point}: walk {walks} to {goal:F1} {(walking ? "started" : "refused")}");
+                            if (!walking) yield break;
+                        }
+                        yield return null;
+                    }
                     if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
-                    Log($"talk {point}: walk ended {ctrl.LastStopReason} story {host.View.Current?.World.Story}"
+                    Log($"talk {point}: {walks} walk(s), last {ctrl.LastStopReason}, story {host.View.Current?.World.Story}"
                         + $" ctl {host.View.Current?.World.PlayerControl}");
                     yield break;
                 }
