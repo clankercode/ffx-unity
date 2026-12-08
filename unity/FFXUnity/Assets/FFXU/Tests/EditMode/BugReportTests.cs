@@ -35,7 +35,7 @@ namespace FFXU.Tests
             Assert.That(scroll.horizontalScrollerVisibility, Is.EqualTo(ScrollerVisibility.Hidden), context + ": no horizontal scrollbar");
             Assert.That(scroll.verticalScrollerVisibility, Is.EqualTo(ScrollerVisibility.Auto), context + ": auto vertical scrollbar");
 
-            var te = tf.Q<TextElement>();
+            var te = input.Q<TextElement>();
             Assert.That(te, Is.Not.Null, context + ": inner TextElement");
             Assert.That(te!.style.whiteSpace.value, Is.EqualTo(WhiteSpace.Normal), context + ": TextElement whiteSpace");
             Assert.That(te.style.minWidth.value.value, Is.EqualTo(0f), context + ": TextElement minWidth");
@@ -57,6 +57,15 @@ namespace FFXU.Tests
             Assert.That(FfxuKeys.IsTextInput(tf.Q(className: TextField.inputUssClassName)), Is.True, "inner input recognized");
             Assert.That(FfxuKeys.IsTextInput(tf.Q<ScrollView>()), Is.True, "internal ScrollView recognized");
             Assert.That(FfxuKeys.IsTextInput(tf.Q<TextElement>()), Is.True, "inner TextElement recognized");
+        }
+
+        [Test]
+        public void ConfigureMultilineWrapsTheInputTextNotTheLabel()
+        {
+            var tf = UiTextFields.ConfigureMultiline(new TextField("Notes"));
+            AssertMultilineWrapped(tf, "labelled field");
+            Assert.That(tf.labelElement.style.whiteSpace.keyword, Is.EqualTo(StyleKeyword.Null), "label left alone");
+            Assert.That(tf.labelElement.style.minWidth.keyword, Is.EqualTo(StyleKeyword.Null), "label min-width left alone");
         }
 
         [Test]
@@ -114,7 +123,7 @@ namespace FFXU.Tests
             {
                 if (Path.GetFileName(file) == "UiTextFields.cs") continue;
                 string src = File.ReadAllText(file);
-                if (!Regex.IsMatch(src, @"\bmultiline\s*=")) continue;
+                if (!Regex.IsMatch(src, @"\bmultiline\s*[=:]")) continue;
                 checkedFiles++;
                 bool usesHelper = src.Contains("ConfigureMultiline(") || src.Contains("StyleTextField(");
                 if (!usesHelper) missing.Add(Path.GetRelativePath(runtimeDir, file));
