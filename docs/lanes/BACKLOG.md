@@ -320,10 +320,22 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   VM; its HUD, minimap and play menus are the game's 2D layer and windows, which FFXU doesn't fully draw. **Lane
   B154 `blitz-ui`** (Opus high, brief `docs/lanes/briefs/B154-blitz-ui.md`, started 20:2x, top priority): diagnose
   what's missing, read the match state, draw the HUD and play menu, play a whole match.
+  **Slice 1 landed 044a415d** (owner check 147; agy Gemini 4 Neon review: land with follow-ups, 5 fixes: holder
+  names as free text, blitzball-only anchors with the a4 centre, one pick reset on close and no stale row after an
+  in-place menu swap, the self-test's stall check fires, the match pass needs room 62; touched EditMode 53/53, full
+  2173/0/10, x-boss blitz PASS at 16:9 both looks, 4:3 and 21:9, sweep 3/3). Follow-ups for slice 2: names line up
+  with the 2D stat rows at 4:3 and 21:9 (SafeArea vs the 16:9 frame); halftime (map 212, `bltz0201`), second half,
+  results and the return to room 124; a 1440p still.
 - **F11 toggles fullscreen; a soft movie side fill** (owner, 2026-12-08 20:1x: "f11 should toggle full screen";
   "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
   / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane
   B155 `f11-movie-fill`** (agy Gemini 4 Neon, brief `docs/lanes/briefs/B155-f11-movie-fill.md`).
+  **Landed ddb87a51** (owner check 145; Opus-high review: land with follow-ups, 2 fixes: a fast third F11 during the
+  pending switch saved the fullscreen size as the window size; the window keeper allocated a string every windowed
+  frame; full EditMode 2109/2099/0/10, F11 live PASS on Vulkan and OpenGL with 0 black frames, sweep 3/3).
+  Follow-ups: re-run the fill cost bench on a free x-left GPU; update the fill on real frames only, not FSR 3
+  midpoints; free the fill textures while minimised; Windows Exclusive → borderless on F11; ResetDisplayForTest
+  Sizes.
 - **Triangle menu pages** (owner, 2026-12-08 18:4x): "we need to build menu pages (for triangle menu)". Today
   `Runtime/UI/FieldMenuView.cs` draws Items, Abilities, Equipment, Status and Overdrive as plain text rows, and the
   game's character select before Abilities/Equipment/Status is never drawn (the player moves the game's cursor
@@ -344,6 +356,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     B150's member strip.
     - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
       B80 `gear-compare` pane, equip/remove through the game's inputs.
+      **Landed 29fd2fe9** (owner check 144; Opus-high review: land with follow-ups, 1 fix: CELESTIAL is the game's
+      own `+3 & 4` test (`TkFindLegendWeapon`), Brotherhood no longer tagged; lead merge with B150+B151 kept both,
+      Equipment on the generic page interface; native 363/0/3, FieldMenu|PartyPicker|Items|Equipment|Formation|
+      Portrait 137/137, sweep 3/3). Follow-ups: self-test `celestials=` counts sightings; pass `--language=en` in
+      self-tests; dim the current HP while the game's max-HP prompt is up; worn-by-another badges live-checked once.
     - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
       yet?)"): likely cause, not checked yet: FFXU draws only the item list, and the game's own top bar
       (Use / Sort / Key Items) is hidden, so the first Back moves the game's focus to that bar and the second closes.
@@ -678,19 +695,22 @@ and room). Grouped by cause; started lanes first.
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
   back faces on first load, also once in the encounter editor (klyt00); the results screen's equipment flips faces
   between looks (cdsp02); "ice moomba won" but it looks like a fire moomba (lchb04: check the game's own text first).
-- **Shadows and outlines** (queued): Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
+- **Shadows and outlines**: Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
   objects shouldn't cast (lchb13: "a way to identify classes of objects that shouldn't cast"); line-art halos around
-  characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). Check B149 room-shadows first.
+  characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). B149 room-shadows landed first.
 - **Polygonal NPCs** (kami04, ptkl18, lchb08 in both looks): normal smoothing on NPCs and crowd models. B143
-  (faceted-models, in 091) fixed SSAO's normals; the 090 reports predate it. Recheck on 092+ before a lane.
+  (faceted-models, in 091) fixed SSAO's normals, but two lchb08 reports are 091 Classic.
+  Both bullets: **lane B165 `shadows-outlines`** (Opus, brief `docs/lanes/briefs/B165-shadows-outlines.md`).
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
   `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`).
-- **Small items** (queued): reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
+- **Small items**: reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
   shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
-  (luca08); the swin02 travel scene shows a boat and place names where a world map is expected (check the game);
-  a sidebar or fill to hide the water background at ptkl18; a graphics glitch at lchb13 (owner save 133);
-  Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it (R11/B142 water distance).
+  (luca08); a teal underwater-like tint in a dry room at lchb13 (owner save 133). **Lane B163 `small-fixes`** (Opus,
+  brief `docs/lanes/briefs/B163-small-fixes.md`).
+  The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
+  the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
+  **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
@@ -1163,6 +1183,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   carried ffx-state patch is approved. Q8 yes, but lane 6 (B90 `c10x` onto the layer) starts only once lip sync,
   animations and fingers on the high-detail models are fixed ("once we've figured out lip sync, animations, fingers,
   etc."). The 10 lanes are approved; lanes 1 (B156 anim-rig-maps) and 2 (B157 anim-snapshot) start now.
+  **B156 `anim-rig-maps` landed e5275b28** (agy lane; Opus-high review: land with follow-ups, 4 fixes: inherited
+  maps follow the child's own sides (5 mirrored models), toes keep a bone that moves (337/506 frozen → 0), eyes only
+  under the head, chain JSON readable by JsonUtility + mirror-X stated, FORMAT 2; 16 models pass the bind-pose check,
+  output byte-identical over 856 files; ffx-import tests 58+4/0, native 366/0/3). Follow-ups: doctor and first-run
+  don't notice missing or stale rig maps; Lulu's skirt and hair aren't chains; 31 creature limb tips on the far side;
+  lane 3 retargets with global rotations (static Chest/Neck helpers); `clippy -p ffx-import --all-targets` has 5 test
+  lints (2 in rig.rs, 3 older in chars.rs/lib.rs) outside the `--lib --bins` gate.
 
 ## Remaster look
 
@@ -1505,6 +1532,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,
   where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms. Lane B149 `room-shadows`
   (agy, 2026-12-08 18:2x, brief `docs/lanes/briefs/B149-room-shadows.md`) finds and fixes them without waiting.
+  **Landed d1dcd06b** (owner check 146; Opus-high review: land with follow-ups, no fixes; 6 fault classes over 78
+  rebuilt rooms: collision-inset walk meshes clipped shadows, the floor pulled ahead of boots, flat cards wrote
+  SSAO grime, low fill lights threw long shadows (clamped 58°-72°, ≤0.42), blob spray, prop-only 3D rooms; census
+  78/78, full EditMode 2169/0/10, rooms-3d self-test 10/10, sweep 3/3; GPU kami01 2.62 → 1.80 ms). Follow-ups:
+  owner's call on AO for characters in rebuilt rooms (SSAO off there now); the light snaps when the rebuild stops
+  mid-room; the R13 self-test's plain pass keeps blob shadows (kami01 diff 0.0001 → 0.24); census skirt bounds.
 
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
@@ -1619,6 +1652,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **BattleSmall kind 15 "After"** (ffx-multiplayer, 2026-12-08, batch 23; spec
+  `/data/ff33-wt/notes/mp-common/notices/2026-12-08-spec-after-hash-v1.md`, digest and skip list still in review, a
+  delta notice follows at merge). Channel 3, 13 bytes little-endian: `u8 15, u32 battle id, u32 A, u32 B`, host to
+  others. A future FFXU client need not implement it; its channel-3 reader must ignore an unknown Small kind with no
+  error and keep the link up (told them FFXU has no reader yet).
 - **Rejoin after a failed resume** (ffx-multiplayer, 2026-12-07, mod main d349770; spec `docs/design.md` §3.11; no
   wire change, vectors byte-equal, relay unchanged). After a cut longer than the relay's resume grace, the desktop
   client redials for up to 120 s with backoff and jitter, on network failures only, and rejoins its room on the

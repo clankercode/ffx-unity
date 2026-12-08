@@ -18,6 +18,8 @@ namespace FFXU.Runtime
         LookToggle,
         // lane B111 (pause-info): the in-game bug report's box
         BugReport,
+        // lane B155 (f11-movie-fill): toggle between windowed and borderless fullscreen
+        Fullscreen,
     }
 
     /// <summary>
@@ -102,6 +104,8 @@ namespace FFXU.Runtime
             // lane B111 (pause-info): the bug report's box. Insert: no action of the game's default table, no FFXU key, and no
             // desktop screenshot on it (Print Screen is the desktops' own)
             Always(FfxuAction.BugReport, "bug-report", "Bug report", Key.Insert),
+            // lane B155 (f11-movie-fill): gd-ffx's Fullscreen key; toggles windowed <-> borderless fullscreen everywhere
+            Fixed(FfxuAction.Fullscreen, "fullscreen", "Fullscreen", Key.F11, "F11"),
         };
 
         private static FfxuKeyInfo Always(FfxuAction a, string id, string label, Key key, string? pad = null) =>
@@ -110,7 +114,7 @@ namespace FFXU.Runtime
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Scope = scope };
         private static FfxuKeyInfo Fixed(FfxuAction a, string id, string label, Key key, string shown, string? pad = null) =>
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Pad = pad, Rebindable = false,
-                Withheld = key is Key.Escape or Key.F7 or Key.F9 or Key.F12 or Key.Backquote, Fixed = shown };
+                Withheld = key is Key.Escape or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote, Fixed = shown };
 
         internal static FfxuKeyInfo Info(FfxuAction a) => Table[(int)a];
 
@@ -657,12 +661,28 @@ namespace FFXU.Runtime
         internal static bool BindingKey() =>
             BindingOverrideForTest != null ? BindingOverrideForTest() : UI.Ui.Instance?.Pause?.Options?.Editing == true;
 
+        /// <summary>True when the player window is focused (or <c>--assume-focus</c> is active).</summary>
+        internal static bool WindowFocused(GameHost? host) =>
+            host != null ? host.Focused : (Application.isFocused || AssumeFocus());
+
+        /// <summary>Pure gate for the F11 fullscreen key: fires whenever focused and not capturing a Controls binding.</summary>
+        internal static bool FullscreenKeyAllowed(bool focused, bool bindingKey) =>
+            focused && !bindingKey;
+
+        /// <summary>F11 pressed while the window is focused and Settings › Controls is not waiting for a key bind.</summary>
+        internal static bool FullscreenKeyReady(GameHost? host, Keyboard? k)
+        {
+            if (k == null || !FullscreenKeyAllowed(WindowFocused(host), BindingKey())) return false;
+            var key = KeyOf(FfxuAction.Fullscreen);
+            return key != Key.None && k[key].wasPressedThisFrame && !IsKeyBlocked(k, key);
+        }
+
         /// <summary>True while the window is focused, no view captures input (including the PC menu unless
         /// <paramref name="allowPcMenu"/> is true and Settings › Controls is not waiting for a key bind, plus game
         /// name entry), and no UI Toolkit text field has keyboard focus.</summary>
         internal static bool HotkeysFree(GameHost? host, bool allowPcMenu = false)
         {
-            bool focused = host != null ? host.Focused : (Application.isFocused || AssumeFocus());
+            bool focused = WindowFocused(host);
             bool pcBlocked = host != null && host.PcCaptured && (!allowPcMenu || BindingKey());
             bool captured = host != null && (host.Captured || pcBlocked
                 || (host.View.Current is { } s && (s.Menus.MainMask & NameEntryMask) != 0));
