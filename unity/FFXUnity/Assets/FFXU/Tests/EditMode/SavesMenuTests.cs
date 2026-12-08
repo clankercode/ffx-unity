@@ -136,6 +136,9 @@ namespace FFXU.Tests.EditMode
         [TestCase(6, 2, "Load", true, "Quick save · Not during a cutscene", false, TestName = "Title on its way in (waited out)")]
         [TestCase(5, 1, "Load", true, "Quick save", true, TestName = "Map change queued (waited out)")]
         [TestCase(8, 2, "Load · Not while the game's save screen is open", false, "Quick save · Not during a cutscene", false, TestName = "The game's save screen")]
+        [TestCase(9, 2, "Load · Not during name entry", false, "Quick save · Not during a cutscene", false, TestName = "Name entry")]
+        [TestCase(10, 2, "Load · Not during a blitzball match", false, "Quick save · Not during a cutscene", false, TestName = "Blitzball match")]
+        [TestCase(11, 3, "Load · Not during game over", false, "Quick save · Not in battle", false, TestName = "Battle game over")]
         [TestCase(2, 2, "Load · Not available yet", false, "Quick save · Not during a cutscene", false, TestName = "No event yet")]
         [TestCase(0, 0, "Load · Not available yet", false, "Quick save · Not available yet", false, TestName = "Before the game answers")]
         public void LoadAndQuickSaveFollowThePlace(int load, int save, string loadText, bool loadOn, string saveText, bool saveOn)

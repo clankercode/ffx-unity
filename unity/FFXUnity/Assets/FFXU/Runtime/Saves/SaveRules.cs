@@ -12,7 +12,8 @@ namespace FFXU.Runtime.Saves
     {
         /// <summary>Loading (lane B148, load anywhere): allowed everywhere a load can be made safely: free control, the
         /// title, a cutscene, dialogue, a movie or a menu (the load takes control), a battle (left first) and a map
-        /// change (waited out). Refused only while the game's own save screen is open, or before the game runs.</summary>
+        /// change (waited out). Refused while the game's own save screen is open, during name entry, a blitzball match,
+        /// a battle's game over, or before the game runs.</summary>
         internal static string LoadReason(int loadAvailability) => LoadRoute.Refusal(loadAvailability);
 
         /// <summary>Saving: free control in the field or on the world map only (code 1).</summary>

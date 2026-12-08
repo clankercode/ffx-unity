@@ -95,7 +95,9 @@ int32_t ffxu_save_availability(ffxu_game *g);
  * control, the title's idle menu or its own Load screen), 7 yes, leaving what
  * runs (a cutscene, dialogue, a movie, a menu), 3 battle (leave it first with
  * ffxu_request_battle_leave), 5 a map change is queued, 6 the title is not
- * ready yet, 8 the game's save screen is open, 2 no event runs yet. */
+ * ready yet, 8 the game's save screen is open or saving, 9 name entry is open,
+ * 10 a blitzball match is running, 11 a battle's game over is running, 2 no
+ * event runs yet. */
 int32_t ffxu_load_availability(ffxu_game *g);
 /* Request one pack on the game thread; free field control is rechecked there. */
 int32_t ffxu_request_save_pack(ffxu_game *g);

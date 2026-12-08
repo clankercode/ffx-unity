@@ -68,6 +68,16 @@ const MSG_BANK: u32 = 0x0132_6b82;
 const MSG_TABLE: u32 = 0x0186_8a90;
 /// `AtelJumpGameOver`: back to the title, as after a lost battle.
 const JUMP_GAME_OVER: u32 = 0x0086_da10;
+/// `g_TkMenuMainActiveMask` (`0x0184_08ec`) bit `0x4000` (slot `0xe`): name entry.
+const MENU_ACTIVE_MASK: u32 = 0x0184_08ec;
+const NAME_ENTRY_MASK: u32 = 0x4000;
+/// Luca Stadium pool: blitzball match (`CutsceneSkip.BlitzMatchMap`).
+const BLITZ_MATCH_MAP: u32 = 62;
+/// `g_SaveMachineState` (`0x00ce_72e8`): 1..=6 saving, 0x15..=0x1b Al Bhed merge;
+/// `g_SaveScreenState` (`0x00cc_b994`) / `g_SaveScreenIsSave` (`0x00cc_b99c`): unowned save screen.
+const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
+const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
+const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
 
 static AVAILABILITY: AtomicI32 = AtomicI32::new(0);
 static LOAD_AVAILABILITY: AtomicI32 = AtomicI32::new(0);
@@ -150,15 +160,31 @@ fn eligibility(exec: &mut Exec) -> Result<i32, String> {
 /// - 3: a battle runs: the frontend leaves it first (`ffxu_request_battle_leave`);
 /// - 5: a map jump is queued (wait for its scene step);
 /// - 6: the title is not ready yet (wait);
-/// - 8: the game's own save screen is open (close it first);
+/// - 8: the game's own save screen is open or writing a save (refused);
+/// - 9: name entry is open (refused);
+/// - 10: a blitzball match is running (refused);
+/// - 11: a battle's game over is running (refused);
 /// - 2: no event runs yet (boot).
 fn load_eligibility(exec: &mut Exec, field: i32) -> i32 {
     let mem = exec.mem();
     let map = mem.read::<u32>(CURRENT_MAP);
     let event = mem.read::<u32>(load::SCRIPT_CONTEXT);
+    let screen = screen::current();
+    let save_machine = mem.read::<u32>(SAVE_MACHINE_STATE);
+    let save_screen = screen == screen::SAVE
+        || matches!(save_machine, 1..=6 | 0x15..=0x1b)
+        || (mem.read::<u32>(SAVE_SCREEN_STATE) != 0 && mem.read::<u32>(SAVE_SCREEN_IS_SAVE) == 1);
+    let name_entry = mem.read::<u32>(MENU_ACTIVE_MASK) & NAME_ENTRY_MASK != 0;
+    let battle_game_over = field == 3
+        && (ffx_battle::battle_end::bridge::END_GAME_OVER.get(&mem) != 0
+            || ffx_battle::menu::bridge::END_FORCED.get(&mem) == 1);
     load_rule(LoadPlace {
         jump_queued: mem.read::<u32>(JUMP_REQUEST) != 0,
-        screen: screen::current(),
+        screen,
+        save_screen,
+        name_entry,
+        blitz_match: map == BLITZ_MATCH_MAP,
+        battle_game_over,
         field,
         title: map == TITLE,
         booted: map != 0 && event != 0,
@@ -170,6 +196,10 @@ fn load_eligibility(exec: &mut Exec, field: i32) -> i32 {
 struct LoadPlace {
     jump_queued: bool,
     screen: i32,
+    save_screen: bool,
+    name_entry: bool,
+    blitz_match: bool,
+    battle_game_over: bool,
     field: i32,
     title: bool,
     booted: bool,
@@ -179,10 +209,20 @@ fn load_rule(p: LoadPlace) -> i32 {
     if p.jump_queued {
         return 5;
     }
-    match p.screen {
-        screen::LOAD => return 1,
-        screen::SAVE => return 8,
-        _ => (),
+    if p.screen == screen::LOAD {
+        return 1;
+    }
+    if p.save_screen {
+        return 8;
+    }
+    if p.name_entry {
+        return 9;
+    }
+    if p.blitz_match {
+        return 10;
+    }
+    if p.battle_game_over {
+        return 11;
     }
     match p.field {
         1 | 4 => 1,
@@ -524,18 +564,30 @@ mod tests {
 
     #[test]
     fn load_rule_allows_everywhere_but_the_save_screen_battle_and_changes() {
-        let p = |field, screen, title, booted, jump_queued| {
-            load_rule(LoadPlace { jump_queued, screen, field, title, booted })
+        let base = LoadPlace {
+            jump_queued: false,
+            screen: 0,
+            save_screen: false,
+            name_entry: false,
+            blitz_match: false,
+            battle_game_over: false,
+            field: 2,
+            title: false,
+            booted: true,
         };
-        assert_eq!(p(1, 0, false, true, false), 1, "free control in the field");
-        assert_eq!(p(4, 0, true, true, false), 1, "the title's idle menu");
-        assert_eq!(p(2, screen::LOAD, true, true, false), 1, "the game's own Load screen");
-        assert_eq!(p(2, 0, false, true, false), 7, "a cutscene, a menu or a movie: leave it");
-        assert_eq!(p(3, 0, false, true, false), 3, "a battle: leave it first");
-        assert_eq!(p(2, screen::SAVE, false, true, false), 8, "the save screen is open");
-        assert_eq!(p(1, 0, false, true, true), 5, "a map change is queued");
-        assert_eq!(p(2, 0, true, true, false), 6, "the title is not ready");
-        assert_eq!(p(2, 0, false, false, false), 2, "no event yet");
+        assert_eq!(load_rule(LoadPlace { field: 1, ..base }), 1, "free control in the field");
+        assert_eq!(load_rule(LoadPlace { field: 4, title: true, ..base }), 1, "the title's idle menu");
+        assert_eq!(load_rule(LoadPlace { screen: screen::LOAD, title: true, ..base }), 1, "the game's own Load screen");
+        assert_eq!(load_rule(base), 7, "a cutscene, a menu or a movie: leave it");
+        assert_eq!(load_rule(LoadPlace { field: 3, ..base }), 3, "a battle: leave it first");
+        assert_eq!(load_rule(LoadPlace { screen: screen::SAVE, save_screen: true, ..base }), 8, "the owned save screen is open");
+        assert_eq!(load_rule(LoadPlace { save_screen: true, ..base }), 8, "an unowned save screen or active save write");
+        assert_eq!(load_rule(LoadPlace { name_entry: true, ..base }), 9, "name entry is open");
+        assert_eq!(load_rule(LoadPlace { blitz_match: true, ..base }), 10, "a blitzball match runs");
+        assert_eq!(load_rule(LoadPlace { field: 3, battle_game_over: true, ..base }), 11, "a battle's game over runs");
+        assert_eq!(load_rule(LoadPlace { field: 1, jump_queued: true, ..base }), 5, "a map change is queued");
+        assert_eq!(load_rule(LoadPlace { title: true, ..base }), 6, "the title is not ready");
+        assert_eq!(load_rule(LoadPlace { booted: false, ..base }), 2, "no event yet");
     }
 
     #[test]

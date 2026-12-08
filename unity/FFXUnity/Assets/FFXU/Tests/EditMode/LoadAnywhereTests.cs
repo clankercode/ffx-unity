@@ -12,6 +12,9 @@ namespace FFXU.Tests.EditMode
         [TestCase(5, (int)LoadStep.Wait, TestName = "Anywhere: a map change is waited out")]
         [TestCase(6, (int)LoadStep.Wait, TestName = "Anywhere: the title on its way in is waited out")]
         [TestCase(8, (int)LoadStep.Refuse, TestName = "Anywhere: the game's save screen refuses")]
+        [TestCase(9, (int)LoadStep.Refuse, TestName = "Anywhere: name entry refuses")]
+        [TestCase(10, (int)LoadStep.Refuse, TestName = "Anywhere: a blitzball match refuses")]
+        [TestCase(11, (int)LoadStep.Refuse, TestName = "Anywhere: a battle's game over refuses")]
         [TestCase(2, (int)LoadStep.Refuse, TestName = "Anywhere: no event yet refuses")]
         [TestCase(0, (int)LoadStep.Refuse, TestName = "Anywhere: before the game answers refuses")]
         public void EveryPlaceHasARoute(int code, int step) => Assert.That((int)LoadRoute.Step(code), Is.EqualTo(step));
@@ -108,6 +111,15 @@ namespace FFXU.Tests.EditMode
             var w = new LoadWait();
             Assert.That(w.Tick(8, 0), Is.EqualTo(LoadWait.Act.Fail));
             Assert.That(w.Reason, Is.EqualTo("Loading is off here: not while the game's save screen is open."));
+            var ne = new LoadWait();
+            Assert.That(ne.Tick(9, 0), Is.EqualTo(LoadWait.Act.Fail));
+            Assert.That(ne.Reason, Is.EqualTo("Loading is off here: not during name entry."));
+            var bz = new LoadWait();
+            Assert.That(bz.Tick(10, 0), Is.EqualTo(LoadWait.Act.Fail));
+            Assert.That(bz.Reason, Is.EqualTo("Loading is off here: not during a blitzball match."));
+            var go = new LoadWait();
+            Assert.That(go.Tick(11, 0), Is.EqualTo(LoadWait.Act.Fail));
+            Assert.That(go.Reason, Is.EqualTo("Loading is off here: not during game over."));
             var left = new LoadWait();
             left.Tick(3, 0);
             Assert.That(left.Tick(3, LoadWait.LimitSeconds + 1), Is.EqualTo(LoadWait.Act.Fail));

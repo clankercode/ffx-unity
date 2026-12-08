@@ -162,6 +162,9 @@ pub(super) fn load(
         5 => return Err("Not while the map is changing.".into()),
         6 => return Err("The title screen is not ready yet.".into()),
         8 => return Err("Close the save screen first.".into()),
+        9 => return Err("Not during name entry.".into()),
+        10 => return Err("Not during a blitzball match.".into()),
+        11 => return Err("Not during game over.".into()),
         _ => return Err("The game has not started yet.".into()),
     }
     if [0, TITLE as u16, OPENING as u16].contains(&u16::from_le_bytes([bytes[0xfa], bytes[0xfb]])) {

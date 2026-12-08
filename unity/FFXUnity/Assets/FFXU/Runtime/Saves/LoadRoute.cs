@@ -11,7 +11,7 @@ namespace FFXU.Runtime.Saves
         LeaveBattle,
         /// <summary>A map jump is queued or the title is not ready yet: wait a moment, then load (codes 5, 6).</summary>
         Wait,
-        /// <summary>Unsafe or impossible: the game's own save screen is open, or no event runs yet (codes 8, 2, 0).</summary>
+        /// <summary>Unsafe or impossible: save screen, name entry, blitzball match, battle game over, or boot (codes 8-11, 2, 0).</summary>
         Refuse,
     }
 
@@ -31,7 +31,14 @@ namespace FFXU.Runtime.Saves
 
         /// <summary>Why a load is refused here (empty: it is not).</summary>
         internal static string Refusal(int loadAvailability) => Step(loadAvailability) != LoadStep.Refuse ? ""
-            : loadAvailability == 8 ? "Not while the game's save screen is open" : "Not available yet";
+            : loadAvailability switch
+            {
+                8 => "Not while the game's save screen is open",
+                9 => "Not during name entry",
+                10 => "Not during a blitzball match",
+                11 => "Not during game over",
+                _ => "Not available yet",
+            };
 
         /// <summary>
         /// What the load leaves, for its prompt ("Leaves this battle"): empty where nothing is left (free control, the
