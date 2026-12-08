@@ -83,6 +83,8 @@ namespace FFXU.Runtime.UI
         internal int Columns => _columns;
         /// <summary>The walks that gave up because a tap took the game's cursor away from the row asked for.</summary>
         internal int WrongWays { get; private set; }
+        /// <summary>The confirms this list has sent the game (lane B154: a window's rows take one pick per opening).</summary>
+        internal int Confirms { get; private set; }
         /// <summary>The row asked for in the game's entries, -1 none (for the checks).</summary>
         internal int Pending => _intent.Target;
         /// <summary>For the checks: a shown row's box, text and whether it can be picked.</summary>
@@ -291,6 +293,7 @@ namespace FFXU.Runtime.UI
             }
             int scan = _columns > 0 ? _intent.Next(current, _columns, Total) : _intent.Next(current, _horizontal);
             if (scan == 0) { _distance = -1; return; }
+            if (scan == 0x1c) Confirms++;
             _attempts++;
             host.TapUpdates(scan);
             _sentAt = state.Update;
