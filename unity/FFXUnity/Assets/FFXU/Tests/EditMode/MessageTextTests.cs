@@ -414,6 +414,14 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent("bltz0201"), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent("lchb1300"), Is.False);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent(null), Is.False);
+            // Blitzball holder/opponent name tags (a3, kind 1/2 pop window, no options) draw as free text without a box
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 3, 1, 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0002", 3, 2, 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 0, 0, 2), Is.False, "choice menu keeps its box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 3, 0, 0), Is.False, "kind 0 plate keeps its box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 3, 1, 2), Is.False, "options keep a box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 4, 1, 0), Is.False, "encounter log keeps its box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("lc/lchb1300", 3, 1, 0), Is.False, "non-blitz stays unchanged");
         }
 
         [Test]
