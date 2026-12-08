@@ -76,19 +76,22 @@ Shader "FFXU/Look/FallingWater"
                 float4 c = t * i.c * 2;
                 float part = i.kind.x, form = i.kind.z;
                 if (form > .5 && form < 1.5) c.rgb = c.a * min(c.rgb, 1);
+                else if (form > 1.5 && form < 2.5) c = float4(2 * i.c.a * i.c.rgb, i.c.a);
+                else if (form > 2.5) c = float4(2 * i.c.a * i.c.rgb, 2 * i.c.a);
                 c = saturate(c);
-                // a clamped fall holds its picture still: a soft shimmer runs down it instead
+                // a clamped sheet holds its picture still: a soft shimmer runs down it instead
                 bool still = i.address.x > 2.5 || i.address.y > 2.5;
-                if (still && part < 1.5)
+                if (still && part < .5)
                     c *= .8 + .4 * Noise2(float2(i.fall.x * .08 + i.fall.w * 9, (i.fall.y - _FwTime * 160) * .025));
                 // a splash breathes a little instead of holding one picture
-                if (part > 1.5) c *= .75 + .25 * sin(_FwTime * 3.1 + i.fall.w * 6.2831);
-                // soft foam where a sheet or a strip lands (only over visible water, never lighting alpha-0 tails)
+                if (part > 1.5) c *= .82 + .18 * sin(_FwTime * 3.1 + i.fall.w * 6.2831);
+                // soft foam where a sheet lands (sheets only: strips often end mid-cliff and are flipbooks, where
+                // adding extra white foam stacks across loop frames into bright blobs)
                 float down = i.fall.z;
                 float vis = saturate(c.a * 4);
-                float foam = part < 1.5 ? vis * smoothstep(.82, 1, down) * Noise2(float2(i.fall.x * .06, i.fall.y * .05 - _FwTime * 2.2)) : 0;
-                c.rgb = lerp(c.rgb, float3(.95, .97, 1), foam * .55);
-                c.a = saturate(c.a + foam * .20);
+                float foam = part < .5 ? vis * smoothstep(.84, 1, down) * Noise2(float2(i.fall.x * .06, i.fall.y * .05 - _FwTime * 2.2)) : 0;
+                c.rgb = lerp(c.rgb, float3(.95, .97, 1), foam * .45);
+                c.a = saturate(c.a + foam * .15);
                 // the game's blend, as one premultiplied blend (0 SrcAlpha/InvSrcAlpha, 1 SrcAlpha/One,
                 // 2 One/One, 3 One/InvSrcAlpha, 4 One/Zero): added draws put no alpha into the target
                 float b = i.kind.y;
@@ -124,17 +127,17 @@ Shader "FFXU/Look/FallingWater"
                 if (kind < .5)
                 {   // soft mist: a slow rise and spread above the landing surface
                     float life = 3.5 + r2 * 1.5, age = frac(_FwTime / life + seed);
-                    scale = size * (.55 + .65 * age);
-                    at += float3(dir.x, 0, dir.y) * age * size * .35 + float3(0, scale * .55 + age * size * .50, 0);
-                    alpha = .26 * sin(3.14159 * age);
+                    scale = size * (.55 + .75 * age);
+                    at += float3(dir.x, 0, dir.y) * (0.18 + age * .55) * size + float3(0, scale * .50 + age * size * .50, 0);
+                    alpha = .13 * sin(3.14159 * age);
                     rot = r3 * 6.2831 + _FwTime * (r1 > .5 ? .08 : -.08);
                 }
                 else
                 {   // a foam tuft where the water lands
                     float life = 1.4 + r2, age = frac(_FwTime / life + seed);
-                    scale = size * (.50 + .60 * age);
-                    at += float3(dir.x, 0, dir.y) * age * size * .25 + float3(0, scale * .48 + age * size * .20, 0);
-                    alpha = .55 * sin(3.14159 * age);
+                    scale = size * (.50 + .65 * age);
+                    at += float3(dir.x, 0, dir.y) * (0.14 + age * .40) * size + float3(0, scale * .42 + age * size * .20, 0);
+                    alpha = .24 * sin(3.14159 * age);
                     rot = r3 * 6.2831 + _FwTime * (r1 > .5 ? .20 : -.20);
                 }
                 float3 right = UNITY_MATRIX_V[0].xyz, upv = UNITY_MATRIX_V[1].xyz;
@@ -148,12 +151,12 @@ Shader "FFXU/Look/FallingWater"
                 float2 rp = float2(c * p.x - s * p.y, s * p.x + c * p.y);
                 float2 flow = float2(0, -_FwTime * (i.look.y < .5 ? .22 : .45));
                 // domain-warped 3-octave wispy noise: breaks up the circular rim into soft tufts
-                float wisp = Fbm3(rp * 1.9 + i.look.z * 31 + flow);
-                float warp = (Noise2(rp * 1.3 + i.look.z * 19 + flow * .6) - .5) * .48;
-                float r = length(p) * 1.25 + warp;
-                float radial = smoothstep(1, .05, r);
+                float wisp = Fbm3(rp * 2.1 + i.look.z * 31 + flow);
+                float warp = (Noise2(rp * 1.5 + i.look.z * 19 + flow * .6) - .5) * .62;
+                float r = length(p) * 1.32 + warp;
+                float radial = smoothstep(1, .08, r);
                 radial *= radial;
-                float density = smoothstep(.22, .82, wisp);
+                float density = smoothstep(.34, .88, wisp);
                 float a = saturate(radial * density * i.look.x);
                 float3 colour = float3(.92, .96, 1) * lerp(.86, 1, saturate(p.y * .5 + .5));
                 return float4(colour * a, a);
