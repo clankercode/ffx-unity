@@ -16,6 +16,8 @@ namespace FFXU.Runtime.UI
     {
         internal static Ui Instance { get; private set; }
         internal MessageView Messages { get; private set; }
+        /// <summary>Lane B154: the whole-pool radar while a blitzball match runs.</summary>
+        internal Blitz.BlitzRadar Blitz { get; private set; }
         /// <summary>
         /// The game's text as the views draw it (the bound language, cached), for tests and checks. Named apart from
         /// <see cref="Text(Label, string)"/>.
@@ -221,6 +223,9 @@ namespace FFXU.Runtime.UI
             Shop = new Shop.ShopView(root, this);
             Battle = new BattleMenuView(root, this);
             _legacySaves = new SaveLoadView(root, this);
+            // lane B154: the blitzball radar sits under the game's windows, in its own safe-area layer
+            var blitzLayer = UI.SafeArea.Attach(new VisualElement { name = "blitz-safe", pickingMode = PickingMode.Ignore }, root);
+            Blitz = new Blitz.BlitzRadar(blitzLayer);
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
             _pickups = new PickupFeed(root);
@@ -452,6 +457,7 @@ namespace FFXU.Runtime.UI
                     _field.Render(s, game, _text);
                     Shop.Render(s, game, _text);
                     Battle.Render(s, _text);
+                    Blitz.Render(s, game, Pause.Blocking);
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                     if (MessageCost != null) messageCost = System.Diagnostics.Stopwatch.GetTimestamp() - renderBegan;
