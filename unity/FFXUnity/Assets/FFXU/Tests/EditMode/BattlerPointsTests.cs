@@ -2,6 +2,7 @@
 using System;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 using UnityEngine;
@@ -262,6 +263,30 @@ namespace FFXU.Tests.EditMode
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.IsTrue(BattlerPoints.Finite(sink));
             Assert.AreEqual(0L, allocated, "10 battlers x 100 frames must allocate 0 bytes");
+        }
+
+        [Test]
+        public void DamageNumberAgeBlendsSmoothlyBetweenUpdates()
+        {
+            Assert.That(BattleHudView.BlendedPopAge(4, 5, 0.25f, cut: false, legacy: false), Is.EqualTo(4.25f).Within(1e-4f));
+            Assert.That(BattleHudView.BlendedPopAge(4, 6, 0.5f, cut: false, legacy: false), Is.EqualTo(5f).Within(1e-4f), "x2 two-tick update");
+            Assert.That(BattleHudView.BlendedPopAge(4, 5, 0.25f, cut: true, legacy: false), Is.EqualTo(5f).Within(1e-4f), "cut does not blend");
+            Assert.That(BattleHudView.BlendedPopAge(4, 5, 0.25f, cut: false, legacy: true), Is.EqualTo(5f).Within(1e-4f), "legacy steps");
+            Assert.That(BattleHudView.BlendedPopAge(5, 5, 0.25f, cut: false, legacy: false), Is.EqualTo(5f).Within(1e-4f), "first frame of a number");
+        }
+
+        [Test]
+        public void TargetHandProjectionRejectsBehindOffscreenAndNaN()
+        {
+            Assert.IsTrue(BattleMenuView.ProjectHand(new Vector3(0.5f, 0.5f, 10f), 1280f, 720f, out float left, out float top));
+            Assert.That(left, Is.EqualTo(640f - 11f).Within(1e-3f));
+            Assert.That(top, Is.EqualTo(360f - 30f).Within(1e-3f));
+
+            Assert.IsFalse(BattleMenuView.ProjectHand(new Vector3(0.5f, 0.5f, -1f), 1280f, 720f, out _, out _), "behind camera");
+            Assert.IsFalse(BattleMenuView.ProjectHand(new Vector3(1.5f, 0.5f, 10f), 1280f, 720f, out _, out _), "off screen");
+            Assert.IsFalse(BattleMenuView.ProjectHand(new Vector3(float.NaN, 0.5f, 10f), 1280f, 720f, out _, out _), "NaN viewport");
+            Assert.IsFalse(BattleMenuView.ProjectHand(new Vector3(0.5f, 0.5f, 10f), float.NaN, 720f, out _, out _), "unlaid-out root");
+            Assert.IsFalse(BattleMenuView.ProjectHand(new Vector3(0.5f, 0.5f, 10f), 0f, 720f, out _, out _), "zero-width root");
         }
     }
 }

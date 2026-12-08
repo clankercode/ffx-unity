@@ -507,7 +507,8 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Where a target hand points: over the body where it is drawn this frame (lanes R5, B146).</summary>
-        private static Vector3 HandPoint(Actor a) => StateView3D.BodyPoint(a) + 16 * Vector3.up;
+        private static Vector3 HandPoint(Actor a) =>
+            (BattlerPoints.Legacy ? GameStateView.FieldPoint(a.Position) : StateView3D.BodyPoint(a)) + 16 * Vector3.up;
 
         /// <summary>The command window's pages, as the tabs show them in the game's d-pad order.</summary>
         internal enum PageTab { Left = 0, Main = 1, Right = 2, None = -1 }
@@ -1384,12 +1385,28 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Projects a target hand's viewport point into panel coordinates, rejecting behind-camera, off-screen, or
+        /// non-finite values and unlaid-out panels so no hand writes NaN or sticks at the screen edge.
+        /// </summary>
+        internal static bool ProjectHand(Vector3 viewport, float width, float height, out float left, out float top)
+        {
+            left = top = 0f;
+            if (!(width > 0f) || !(height > 0f) || !float.IsFinite(width) || !float.IsFinite(height)) return false;
+            if (!(viewport.z > 0f) || !float.IsFinite(viewport.x) || !float.IsFinite(viewport.y)) return false;
+            if (viewport.x < -0.1f || viewport.x > 1.1f || viewport.y < -0.1f || viewport.y > 1.1f) return false;
+            left = viewport.x * width - 11f;
+            top = (1f - viewport.y) * height - 30f;
+            return float.IsFinite(left) && float.IsFinite(top);
+        }
+
+        /// <summary>
         /// Lane B146: the target hands over their battlers, each frame after the camera is placed and the models posed
         /// (<see cref="UiFollowers"/>, 125), at the body's drawn place.
         /// </summary>
         internal void PlaceFollowers()
         {
             var camera = Ui.Camera;
+            float rw = _root.layout.width, rh = _root.layout.height;
             for (int i = 0; i < _hands.Count; i++)
             {
                 var hand = _hands[i];
@@ -1397,10 +1414,11 @@ namespace FFXU.Runtime.UI
                 // lane B146: the body's drawn place this frame, not the one the target list was built at
                 if (GameHost.Instance?.View.Current is { } s && BattleHudView.ActorOf(s, _handBattlers[i]) is { } a)
                     _hands[i] = hand = (hand.Mark, HandPoint(a));
-                var at = camera.WorldToViewportPoint(hand.Point);
-                Ui.Show(hand.Mark, at.z > 0);
-                hand.Mark.style.left = at.x * _root.layout.width - 11;
-                hand.Mark.style.top = (1 - at.y) * _root.layout.height - 30;
+                bool show = ProjectHand(camera.WorldToViewportPoint(hand.Point), rw, rh, out float left, out float top);
+                Ui.Show(hand.Mark, show);
+                if (!show) continue;
+                hand.Mark.style.left = left;
+                hand.Mark.style.top = top;
             }
         }
     }
