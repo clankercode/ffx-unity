@@ -1123,6 +1123,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      "ice/fire" name is the game's own text.
      Result:
 
+151. **Shadows and outlines: flat cards, line-art halos** (lane B165 `shadows-outlines`; landed 643cc811; next
+     build). Your reports: the lchb13 door threw a long hard shadow; dark outlines round Yuna (swin02), the Guado and
+     Wakka (lchb07); shadows at ptkl18; faceted NPCs (kami04, ptkl18, lchb08). Try, in Remastered: the stadium
+     corridor (lchb13): the door and hanging banners no longer throw blades of shadow, and characters and solid props
+     still cast. The S.S. Winno deck at night (swin02) and the stadium (lchb07): no dark outline round arms and
+     shoulders. Kilika (ptkl18) and kami04: smooth shading, one shadow per character. Grass near the camera keeps its
+     shading. Classic is unchanged. Open: the blitzball sphere-pool cutscene in Classic (lchb08): is Wakka's face
+     still faceted? If so, a save from just before it would let us picture it.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

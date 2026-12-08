@@ -711,6 +711,10 @@ and room). Grouped by cause; started lanes first.
 - **Polygonal NPCs** (kami04, ptkl18, lchb08 in both looks): normal smoothing on NPCs and crowd models. B143
   (faceted-models, in 091) fixed SSAO's normals, but two lchb08 reports are 091 Classic.
   Both bullets: **lane B165 `shadows-outlines`** (Opus, brief `docs/lanes/briefs/B165-shadows-outlines.md`).
+  **Landed 643cc811** (owner check 151; Opus-high review: land with follow-ups, 2 fixes: grass normals the halo fix
+  had flipped, an unreadable mesh is never a card). Follow-ups: lchb08 Classic pool cutscene not reproduced (needs a
+  "picture at update N" for held cutscenes, or an owner save); bvyt09 and sins06 pictures (warps stall at a scene);
+  the x-left rooms-3d "game is paused" refusal (B105); a render test in place of the SSAO regex test.
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
   `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`). **Landed 2ad6728e** (owner check 149;
