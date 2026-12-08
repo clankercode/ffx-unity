@@ -15,7 +15,7 @@
         return ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(world, n, _LightDirection)));
     }
     float3 FfxuMapShadow(float3 baked, float3 world, float3 normal) { return 1; }
-    float FfxuKeyShadow(float3 world) { return 1; }
+    float FfxuKeyShadow(float3 world, float3 normal) { return 1; }
 #elif FFXU_SHADOWS
     // URP's cascaded main-light shadow map, soft filtered (the asset's soft shadows are on in Low and High)
     #ifndef _MAIN_LIGHT_SHADOWS_CASCADE
@@ -54,14 +54,24 @@
         float k = _FfxuShadow.x * lit * facing * (1 - FfxuShadow(world));
         return 1 - k;
     }
-    /// <summary>The characters' key light (light 0) under the shadow, by the room's strength.</summary>
-    float FfxuKeyShadow(float3 world)
+    /// <summary>
+    /// The characters' key light (light 0) under the shadow, by the room's strength. Lane B158: applies a
+    /// receiver-side slope-scaled normal offset and grazing-angle fade so close-up high-detail faces do not
+    /// self-shadow with diagonal shadow-map acne under B114's tight caster biases (0.14), without altering
+    /// ground shadows cast onto maps.
+    /// </summary>
+    float FfxuKeyShadow(float3 world, float3 normal)
     {
         if (_FfxuShadow.y < .5 || _FfxuShadow.x <= 0) return 1;
-        return 1 - _FfxuShadow.x * (1 - FfxuShadow(world));
+        float3 n = dot(normal, normal) > 1e-8 ? normalize(normal) : _FfxuShadowToLight.xyz;
+        float ndl = dot(n, _FfxuShadowToLight.xyz);
+        float slope = sqrt(saturate(1 - ndl * ndl));
+        float3 biased = world + n * (0.28 + 0.55 * slope) + _FfxuShadowToLight.xyz * 0.15;
+        float facing = smoothstep(0.05, 0.35, ndl);
+        return 1 - _FfxuShadow.x * facing * (1 - FfxuShadow(biased));
     }
 #else
     float3 FfxuMapShadow(float3 baked, float3 world, float3 normal) { return 1; }
-    float FfxuKeyShadow(float3 world) { return 1; }
+    float FfxuKeyShadow(float3 world, float3 normal) { return 1; }
 #endif
 #endif
