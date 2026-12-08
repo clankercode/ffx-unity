@@ -170,6 +170,15 @@ headers are the reference for each function and its JSON fields.
   (`g_TkMenuPlayers`), cursor and pending first pick (`g_TkMenuMainSwapFrom`/
   `g_TkMenuMainSwapTo`), per-row `ply_save + 0x2c` join/fix flags, and help
   bytes. Lock-free and zero-allocation while Formation is closed.
+- `ffxu_equipment_state` ([`include/ffx_unity_equipment.h`](include/ffx_unity_equipment.h),
+  `src/equipment.rs`, lane B153) returns a held `"FXEQ"` v1 buffer of the
+  Triangle-menu Equipment page (`MainMask` bit 4 / `0x10`, slot 4,
+  `TkMenuCtrlEquip` states `0..=30`): active member list and cursor, slot cursor
+  (`Weapon`/`Armour`), worn weapon & armour records, open gear list window
+  cursor/scroll/entries (including Armour's unequip row, `equipped_by`, celestial
+  flags, and read-only `MsSetSaveParam`-exact stat previews), HP/MP drop
+  confirmation dialog, and help line. Lock-free and zero-allocation while
+  Equipment is closed.
 
 Except for audio pull, call from Unity's main thread. Keep every held result
 read-only and copy it **before the next ABI call**. Strings are UTF-8; output

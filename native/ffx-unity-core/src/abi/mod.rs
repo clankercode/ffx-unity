@@ -20,6 +20,7 @@ pub(crate) use fx::{
 };
 mod flash;
 mod formation; // lane B117 (formation)
+mod equipment; // lane B153 (equipment-page)
 mod heading; // lane B39 (first-person-turn)
 mod fx;
 mod import_recent; // lane B8 (loading screens)

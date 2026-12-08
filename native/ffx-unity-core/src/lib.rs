@@ -24,6 +24,7 @@ mod esc;
 mod flash;
 mod fmod_trace;
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
+mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
 mod fxevents;
 mod fxglow;
 mod fxtopology;
