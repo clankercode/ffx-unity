@@ -396,6 +396,45 @@ namespace FFXU.Runtime.UI
         internal static bool IsCornerAnchor(int anchor) => anchor >= 0 && anchor <= 3;
 
         /// <summary>
+        /// Lane B154: a window the game draws without a plate. The script's <c>MsgSetStyle(window, style)</c> byte (the
+        /// Atel window's <c>+0x20</c>) becomes the TO window's kind at <c>MsgOpen</c> (<c>TOSetWindowKind</c>), and kinds
+        /// 1 and 2 draw through <c>yiWindowDrawPop</c>, which only sets a scissor: no plate, just the text. The
+        /// blitzball names and encounter log, the examine prompts and the movie subtitles are such windows; drawn in a
+        /// box they covered the game's stat strips. Outside battle, a window of these kinds with no choice rows is drawn
+        /// as bare outlined text (rows keep their panel: they are what the player picks from).
+        /// </summary>
+        internal static bool IsBare(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
+            !battle && frame.Known && (frame.Kind == 1 || frame.Kind == 2) && options == 0;
+
+        /// <summary>
+        /// Lane B154: bare windows (<see cref="IsBare"/>) shown together are kept from overlapping: the blitzball names
+        /// sit one per stat row and the text is taller than the game's. Sorted by top, each that overlaps the one above
+        /// moves down below it (or above it, when that would leave the view). Returns the new tops in the input order.
+        /// </summary>
+        internal static float[] Separate(IReadOnlyList<Rect> boxes, float viewHeight, float gap = 2f)
+        {
+            var tops = new float[boxes.Count];
+            var order = new int[boxes.Count];
+            for (int i = 0; i < boxes.Count; i++) { tops[i] = boxes[i].y; order[i] = i; }
+            Array.Sort(order, (a, b) => boxes[a].y.CompareTo(boxes[b].y));
+            for (int k = 1; k < order.Length; k++)
+            {
+                var b = boxes[order[k]];
+                for (int j = 0; j < k; j++)
+                {
+                    var a = boxes[order[j]];
+                    float aTop = tops[order[j]];
+                    bool across = b.x < a.xMax && a.x < b.xMax;
+                    float bTop = tops[order[k]];
+                    if (!across || bTop >= aTop + a.height + gap || aTop >= bTop + b.height + gap) continue;
+                    float below = aTop + a.height + gap;
+                    tops[order[k]] = below + b.height <= viewHeight - EdgeMargin ? below : Mathf.Max(EdgeMargin, aTop - gap - b.height);
+                }
+            }
+            return tops;
+        }
+
+        /// <summary>
         /// Lane B154: text with nothing to read (only spaces, full-width spaces and line breaks). The blitzball match's
         /// encounter log (window 6) opens with five full-width-space lines before any event is written into it; drawn,
         /// it was an empty dark box over the pool.
@@ -523,6 +562,8 @@ namespace FFXU.Runtime.UI
                 w.X = m.X; w.Y = m.Y;
                 // Lane B154: the anchor the script gave the window (outside battle, with --old-message-place off)
                 w.PointAnchor = !OldPlace && !snap.World.Battle && frame.Known ? frame.Anchor : -1;
+                // Lane B154: no plate where the game draws none (its window kind)
+                w.SetBare(!OldPlace && IsBare(snap.World.Battle, frame, layout.Options.Length));
                 switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
                 {
                     case FramePlace.Rect:
@@ -539,6 +580,7 @@ namespace FFXU.Runtime.UI
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
             }
+            SeparateBare();
             Ui.Show(_title, title);
             if (!title) _titleRows.Present(Array.Empty<string>(), -1);
             if (_testLine != null) DrawTestLine();
@@ -555,6 +597,28 @@ namespace FFXU.Runtime.UI
                 w.Fade.Update(0, -1, update);
                 if (!w.Fade.Visible || OldStep) w.HideNow();
             }
+        }
+
+        private readonly List<Window> _bare = new();
+        private readonly List<Rect> _bareBoxes = new();
+
+        /// <summary>Lane B154: the shown bare windows moved apart (<see cref="Separate"/>); no work when fewer than two.</summary>
+        private void SeparateBare()
+        {
+            _bare.Clear();
+            foreach (var w in _windows.Values)
+                if (w.Seen && w.Bare && w.Shown) _bare.Add(w);
+            if (_bare.Count < 2)
+            {
+                foreach (var w in _bare) w.SetTop(float.NaN);
+                return;
+            }
+            _bareBoxes.Clear();
+            foreach (var w in _bare) _bareBoxes.Add(w.PlacedBox);
+            float viewHeight = _root.layout.height;
+            if (!float.IsFinite(viewHeight) || viewHeight <= 0) return;
+            var tops = Separate(_bareBoxes, viewHeight);
+            for (int i = 0; i < _bare.Count; i++) _bare[i].SetTop(tops[i]);
         }
 
         /// <summary>
@@ -633,6 +697,28 @@ namespace FFXU.Runtime.UI
             private float _drawn = -1;
             private float _maxWidth = -1;
             private bool _tight;
+            /// <summary>Lane B154: drawn as bare outlined text, no plate (<see cref="IsBare"/>).</summary>
+            internal bool Bare { get; private set; }
+            /// <summary>Where <see cref="Place"/> put the panel before <see cref="SetTop"/> moved it.</summary>
+            internal Rect PlacedBox;
+            private float _topOverride = float.NaN;
+
+            internal void SetBare(bool bare)
+            {
+                if (bare == Bare) return;
+                Bare = bare;
+                Panel.EnableInClassList("message-bare", bare);
+                if (!bare) _topOverride = float.NaN;
+            }
+
+            /// <summary>Lane B154: a top set by <see cref="SeparateBare"/>; NaN gives the place back to the anchor.</summary>
+            internal void SetTop(float top)
+            {
+                bool same = float.IsNaN(top) ? float.IsNaN(_topOverride) : Mathf.Abs(top - _topOverride) < 0.05f;
+                if (same) return;
+                _topOverride = top;
+                Place();
+            }
             internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
                 Root = root;
@@ -673,6 +759,7 @@ namespace FFXU.Runtime.UI
                 UseFrameRect = false;
                 Openness = -1;
                 _drawn = -1;
+                _topOverride = float.NaN;
                 ResetWidthLimit();
             }
 
@@ -714,7 +801,9 @@ namespace FFXU.Runtime.UI
                 ApplyWidthLimit(view, maxWidth);
                 // Lane B154: a corner-placed window (a name tag, a small menu) is as wide as its text, as the game's
                 // is; the dialogue minimum made a four-letter name box a fifth of the screen wide.
-                bool tight = !UseFrameRect && IsCornerAnchor(PointAnchor);
+                bool tight = !UseFrameRect && (IsCornerAnchor(PointAnchor) || Bare);
+                PlacedBox = new Rect(at, size);
+                if (Bare && !float.IsNaN(_topOverride)) at.y = _topOverride;
                 if (tight != _tight)
                 {
                     _tight = tight;
