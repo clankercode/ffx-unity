@@ -258,6 +258,18 @@ pub unsafe extern "C" fn ffxu_weapon_model(_: *mut Game, record: i64) -> i32 {
     })
 }
 
+/// Lane B145: one motion clip of a character (`name` such as `c001`, `motion` its number such as
+/// `0x109e`), the bytes [`ffx_import::chars::MotionClip::to_bytes`] gives; 0 and an empty buffer
+/// when the archive is closed, the name unknown or the motion missing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_motion_clip(name: *const c_char, motion: u32, out: *mut Buf) -> i32 {
+    boundary(0, || unsafe {
+        let Ok(name) = string(name) else { return archive_bytes(out, Vec::new()) };
+        let bytes = u16::try_from(motion).ok().and_then(|m| classic().motion_clip(name, m)).unwrap_or_default();
+        archive_bytes(out, bytes)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_item_icon(_: *mut Game, id: i64) -> i32 {
     boundary(-1, || {
