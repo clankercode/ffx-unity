@@ -1699,6 +1699,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 24: bounded host wait and Cmd validity before first-wins** (ffx-multiplayer, 2026-12-09, desktop mod main
+  42a2b89, browser merge-perf1 08466f64; no wire change; spec and exact player lines in
+  `/data/ff33-wt/notes/mp-followups/notice-b24-merge.md`, rules 1-10 plus fix round 1). For 3+ players: the host may
+  send a Cmd for any seat in a shared battle; every game checks a Cmd (Overdrive gauge) before first-wins counts it;
+  the host plays the plain command after max(2 × turn timeout, 20 s) or 90 s; guests get their own bound on host-only
+  keys, stop sharing 5 s after the host's End, and warn 30 s after their own end with no End/After. Mirror it when
+  FFXU builds a battle client; live checks of rule 8 and G-noend are still owed on their side.
 - **BattleSmall kind 15 "After"** (ffx-multiplayer, 2026-12-08, batch 23; spec
   `/data/ff33-wt/notes/mp-common/notices/2026-12-08-spec-after-hash-v1.md`, digest and skip list still in review, a
   delta notice follows at merge). Channel 3, 13 bytes little-endian: `u8 15, u32 battle id, u32 A, u32 B`, host to
