@@ -254,12 +254,19 @@ pub fn read<S: Source>(source: &S, update: u32) -> AbilitiesState {
     }
     let w = mem.read::<u32>(ITEM_WINDOW);
     if w != 0 {
-        s.cursor_row = mem.read::<i16>(w + 0x48);
-        s.column = u8::from(mem.read::<u32>(w + 0x58) != 0);
-        s.top_line = mem.read::<i16>(w + 0x32);
-        s.lines = mem.read::<u16>(w + 0x30);
-        s.visible_lines = mem.read::<u16>(w + 0x3a).min(255) as u8;
-        if ctrl == CTRL_LIST && mem.read::<u32>(w + 0x28) == LIST_INPUT && mem.read::<i8>(w + 0x45) >= 0 {
+        s.cursor_row = mem.read::<i16>(w.wrapping_add(0x48));
+        s.column = u8::from(mem.read::<u32>(w.wrapping_add(0x58)) != 0);
+        s.top_line = mem.read::<i16>(w.wrapping_add(0x32));
+        let target_top = mem.read::<i16>(w.wrapping_add(0x34));
+        s.lines = mem.read::<u16>(w.wrapping_add(0x30));
+        s.visible_lines = mem.read::<u16>(w.wrapping_add(0x3a)).min(255) as u8;
+        let scroll_timer = mem.read::<u16>(w.wrapping_add(0x46));
+        if ctrl == CTRL_LIST
+            && mem.read::<u32>(w.wrapping_add(0x28)) == LIST_INPUT
+            && mem.read::<i8>(w.wrapping_add(0x45)) == 0
+            && scroll_timer == 0
+            && s.top_line == target_top
+        {
             s.flags |= FLAG_LIST_READY;
         }
     }
@@ -277,7 +284,7 @@ pub fn read<S: Source>(source: &S, update: u32) -> AbilitiesState {
             if mem.read::<u8>(TARGET_SINGLE) != 0 {
                 s.flags |= FLAG_SINGLE_TARGET;
             }
-            let aeons = mem.read::<u32>(tw + 0x58) != 0;
+            let aeons = mem.read::<u32>(tw.wrapping_add(0x58)) != 0;
             if aeons {
                 s.flags |= FLAG_AEONS;
                 for (i, a) in s.summons.iter_mut().enumerate() {
@@ -290,8 +297,11 @@ pub fn read<S: Source>(source: &S, update: u32) -> AbilitiesState {
                 max
             };
             s.targets = n.clamp(0, 16) as u8;
-            s.target_cursor = mem.read::<i16>(tw + 0x48).clamp(-1, 15) as i8;
-            if ctrl == CTRL_TARGET_WAIT && mem.read::<u32>(tw + 0x28) == TARGET_INPUT {
+            s.target_cursor = mem.read::<i16>(tw.wrapping_add(0x48)).clamp(-1, 15) as i8;
+            if ctrl == CTRL_TARGET_WAIT
+                && mem.read::<u32>(tw.wrapping_add(0x28)) == TARGET_INPUT
+                && mem.read::<i8>(tw.wrapping_add(0x45)) == 0
+            {
                 s.flags |= FLAG_TARGET_READY;
             }
         }
@@ -540,9 +550,31 @@ mod tests {
         let sub = read(&mem, 79);
         assert_eq!((sub.row[0].category, sub.row[1].category), (14, 14));
 
-        // the list window still opening: open, not ready
+        // the list window still opening, scrolling, or already picked: open, not ready
         mem.u32(LIST_W + 0x28, 0);
         assert_eq!(read(&mem, 78).flags, FLAG_OPEN);
+        mem.u32(LIST_W + 0x28, LIST_INPUT);
+        mem.u16(LIST_W + 0x46, 3); // scroll timer active
+        assert_eq!(read(&mem, 80).flags, FLAG_OPEN);
+        mem.u16(LIST_W + 0x46, 0);
+        mem.u16(LIST_W + 0x34, 2); // target top differs from top_line 0
+        assert_eq!(read(&mem, 81).flags, FLAG_OPEN);
+        mem.u16(LIST_W + 0x34, 0);
+        mem.u8(LIST_W + 0x45, 1); // row already picked
+        assert_eq!(read(&mem, 82).flags, FLAG_OPEN);
+    }
+
+    #[test]
+    fn guards_wrapping_bad_pointers() {
+        let mem = Fake::default();
+        mem.open(CTRL_TARGET_WAIT, 1, 10, 20);
+        mem.rows(&[(0x302b, true)]);
+        mem.u32(ITEM_WINDOW, u32::MAX - 4);
+        mem.u32(TARGET_WINDOW, u32::MAX - 8);
+        mem.u32(MENU_HELP_MESSAGE, u32::MAX - 2);
+        let s = read(&mem, 3);
+        assert_ne!(s.flags & FLAG_OPEN, 0);
+        assert_eq!(s.flags & (FLAG_LIST_READY | FLAG_TARGET_READY), 0);
     }
 
     #[test]
@@ -560,6 +592,9 @@ mod tests {
         let s = read(&mem, 9);
         assert_eq!(s.flags, FLAG_OPEN | FLAG_TARGET_OPEN | FLAG_TARGET_READY | FLAG_SINGLE_TARGET);
         assert_eq!((s.targets, s.target_cursor, s.target_mask, s.command, s.target_kind), (3, 2, 0b101, 0x302b, 1));
+        mem.u8(TARGET_W + 0x45, 1); // target already picked
+        assert_eq!(read(&mem, 9).flags & FLAG_TARGET_READY, 0);
+        mem.u8(TARGET_W + 0x45, 0);
 
         // aeons, and a state before the window exists
         mem.u32(TARGET_W + 0x58, 1);
