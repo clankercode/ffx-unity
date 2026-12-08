@@ -201,6 +201,8 @@ pub(crate) struct Game {
     pub(crate) atel_workers: Vec<u8>,
     /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
     pub(crate) shop: Vec<u8>,
+    /// Lane B151: `ffxu_items_state`'s held binary buffer (only filled while Items is open).
+    pub(crate) items: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -361,6 +363,7 @@ impl Game {
             parts: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
+            items: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -426,6 +429,7 @@ impl Game {
         crate::vfx_cull::reset();
         crate::shop::reset();
         crate::formation::reset();
+        crate::items::reset();
         true
     }
 
@@ -916,6 +920,8 @@ fn run_game(
     crate::shop::observe(s);
     // lane B117: Triangle-menu Formation page state, stored before the snapshot it goes with is published
     crate::formation::observe(s);
+    // lane B151: Triangle › Items page state, stored before the snapshot it goes with is published
+    crate::items::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
@@ -985,6 +991,7 @@ mod tests {
             parts: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
+            items: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),

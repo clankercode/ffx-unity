@@ -21,6 +21,7 @@ pub(crate) use fx::{
 mod flash;
 mod formation; // lane B117 (formation)
 mod heading; // lane B39 (first-person-turn)
+mod items; // lane B151 (items-page)
 mod fx;
 mod import_recent; // lane B8 (loading screens)
 mod map; // lane B12 (map)
