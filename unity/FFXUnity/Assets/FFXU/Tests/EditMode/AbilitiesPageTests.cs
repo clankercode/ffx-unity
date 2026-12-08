@@ -209,6 +209,22 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AShortWindowDrawsFewerLinesAroundTheCursor()
+        {
+            // 4:3 with B150's strip on top: the game shows 9 lines, the page has room for 4
+            var s = Yuna();
+            for (int i = 0; i < 18; i++) s.Rows[i] = Row((ushort)(0x3000 + i), AbilitiesState.CategorySkill, 3, true, false);
+            s.RowCount = 18; s.VisibleLines = 9; s.TopLine = 0; s.CursorRow = 6; s.Column = 0;
+            var m = new AbilitiesModel { FitLines = 4 };
+            m.Build(s, Snap(), new FakeText());
+            Assert.That(m.VisibleLines, Is.EqualTo(4));
+            Assert.That(m.Cells.Count, Is.EqualTo(8));
+            Assert.That(m.FirstLine, Is.EqualTo(3), "the cursor's line is the last one drawn");
+            Assert.That(m.Cells.Exists(c => c.Selected && c.Index == 12), Is.True);
+            Assert.That(m.ShowScrollBar, Is.True);
+        }
+
+        [Test]
         public void TargetsShowTheGamesMaskOnHurtAndFullMembers()
         {
             var s = Yuna();

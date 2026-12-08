@@ -96,6 +96,11 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public int FirstLine { get; private set; }
         public int VisibleLines { get; private set; } = DefaultVisibleLines;
+        /// <summary>
+        /// The most lines the page's list has room for at the current size (the page measures it; the game's own count
+        /// is kept when it fits). A short window (4:3 with lane B150's strip on top) draws fewer lines around the cursor.
+        /// </summary>
+        public int FitLines = MaxVisibleLines;
         public int TotalLines { get; private set; }
         public bool ShowScrollBar => TotalLines > VisibleLines;
         public float ScrollFraction => TotalLines > VisibleLines ? (float)FirstLine / (TotalLines - VisibleLines) : 0f;
@@ -186,7 +191,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             ListFocused = !s.TargetOpen;
             TotalLines = (s.RowCount + Columns - 1) / Columns;
             int lines = s.VisibleLines > 0 ? s.VisibleLines : DefaultVisibleLines;
-            VisibleLines = Math.Clamp(lines, 1, MaxVisibleLines);
+            VisibleLines = Math.Clamp(lines, 1, Math.Clamp(FitLines, 1, MaxVisibleLines));
             int first = Math.Clamp(s.TopLine, 0, Math.Max(0, TotalLines - VisibleLines));
             // the game's top line lags a scroll by an update or two: keep the cursor's line in view
             if (cursor >= 0)
