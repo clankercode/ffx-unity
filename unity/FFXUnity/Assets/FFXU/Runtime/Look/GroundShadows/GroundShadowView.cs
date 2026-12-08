@@ -44,6 +44,12 @@ namespace FFXU.Runtime.Looks
             go.AddComponent<Driver>();
         }
 
+        /// <summary>Lane B166: the node a replacement's shadow foot follows: the socket (the game's foot point) when the
+        /// bone driver poses it, or, failing that, the bone of the same meaning (an unposed attach point would hold the
+        /// shadow's foot at rest).</summary>
+        internal static Transform? Named(Animation.IRigView rig, string socket, string bone) =>
+            rig is Animation.RigMappedView mapped ? mapped.PosedSocketNode(socket, bone) : rig.Bone(bone);
+
         private sealed class CasterCache
         {
             public ClassicLibrary.Instance? Model;
@@ -468,14 +474,6 @@ namespace FFXU.Runtime.Looks
                 entry.Selection = new GroundShadowBoneSelection(true, 0, 1, 2, -1, chest != null ? 3 : -1, -1,
                     head != null ? 4 : -1, -1, head != null ? 4 : -1, false, 0f, false, 0f);
                 return true;
-            }
-
-            /// <summary>The node of a socket (the game's foot point) or, failing that, of the bone of the same meaning.</summary>
-            private static Transform? Named(Animation.IRigView rig, string socket, string bone)
-            {
-                if (rig.ShownMap is { } map && map.TrySocket(socket, out var s) && rig is Animation.RigMappedView mapped
-                    && mapped.Node(s.Element) is { } node) return node;
-                return rig.Bone(bone);
             }
 
             private static GroundShadowShape BuildFromCachedBones(Vector3 rootPos, Vector3 rootRight, CasterCache entry)

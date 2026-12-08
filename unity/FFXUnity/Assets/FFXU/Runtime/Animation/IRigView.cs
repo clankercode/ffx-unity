@@ -125,6 +125,17 @@ namespace FFXU.Runtime.Animation
         /// <summary>The shown model's node for its own element <paramref name="element"/> (null: none).</summary>
         public Transform? Node(int element) => _nodes.TryGetValue(element, out var t) ? t : null;
 
+        /// <summary>
+        /// The node a reader that keeps a transform (the shadow's feet) follows for socket <paramref name="socket"/>: the
+        /// socket's element node when the bone driver poses it, else the posed bone <paramref name="bone"/> (null: none).
+        /// The same rule as <see cref="SocketFrame"/>: an attach point no skin follows sits at rest under its parent.
+        /// </summary>
+        public Transform? PosedSocketNode(string socket, string bone)
+        {
+            if (Shown.TrySocket(socket, out var s) && _nodes.TryGetValue(s.Element, out var node) && IsPosed(node)) return node;
+            return Bone(bone) is { } b && IsPosed(b) ? b : null;
+        }
+
         public int ChainNodes(string name, List<Transform> into)
         {
             int before = into.Count;
