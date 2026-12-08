@@ -422,6 +422,10 @@ namespace FFXU.Runtime.DebugTools
 
         public Quaternion Rotation => Quaternion.LookRotation((Target - Position).normalized, Vector3.up);
 
+        private Vector3 DesiredPosition => DesiredTarget + OffsetVector(DesiredYawDeg, DesiredPitchDeg, DesiredDistance);
+
+        private Quaternion DesiredRotation => Quaternion.LookRotation((DesiredTarget - DesiredPosition).normalized, Vector3.up);
+
         /// <summary>Returns the camera offset from <see cref="Target"/> for the given yaw/pitch/distance.</summary>
         public static Vector3 OffsetVector(float yawDeg, float pitchDeg, float distance)
         {
@@ -429,6 +433,11 @@ namespace FFXU.Runtime.DebugTools
             float pitchRad = pitchDeg * Mathf.Deg2Rad;
             float cosP = Mathf.Cos(pitchRad);
             // Yaw = 0 places camera on the south (-Z) side looking north (+Z), with east to the right (+X).
+            // Positive yaw moves the camera right (+right) around Target; positive pitch lifts the camera
+            // higher so it looks more downward (16°..82°).
+            // Map-viewer "grab the world" orbit convention (B147):
+            //   - drag / push right => negative deltaYaw (camera orbits left; world turns right under pointer)
+            //   - drag / push up    => positive deltaPitch (camera looks more downward; tilts far side away)
             return new Vector3(
                 Mathf.Sin(yawRad) * cosP * distance,
                 Mathf.Sin(pitchRad) * distance,
@@ -496,11 +505,37 @@ namespace FFXU.Runtime.DebugTools
             DesiredPitchDeg = Mathf.Clamp(DesiredPitchDeg + deltaPitchDeg, MinPitchDeg, MaxPitchDeg);
         }
 
-        public void PanGround(float screenDxFraction, float screenDyFraction)
+        /// <summary>
+        /// Pans <see cref="DesiredTarget"/> on the horizontal ground plane by screen-fraction deltas
+        /// (+X right, +Y down), scaled by viewport aspect and camera pitch so center-screen motion matches 1:1.
+        /// </summary>
+        public void PanGround(float screenDxFraction, float screenDyFraction, float aspect = 1f)
         {
-            GetGroundAxes(out Vector3 right, out Vector3 forward);
-            float span = Distance * Mathf.Tan(FovDeg * 0.5f * Mathf.Deg2Rad) * 2.0f;
-            DesiredTarget += (-right * screenDxFraction + forward * screenDyFraction) * span;
+            float yawRad = DesiredYawDeg * Mathf.Deg2Rad;
+            Vector3 right = new Vector3(Mathf.Cos(yawRad), 0f, Mathf.Sin(yawRad));
+            Vector3 forward = new Vector3(-Mathf.Sin(yawRad), 0f, Mathf.Cos(yawRad));
+            float safeAspect = Mathf.Clamp(aspect, 0.5f, 3.5f);
+            float spanV = DesiredDistance * Mathf.Tan(FovDeg * 0.5f * Mathf.Deg2Rad) * 2.0f;
+            float sinPitch = Mathf.Max(Mathf.Sin(DesiredPitchDeg * Mathf.Deg2Rad), 0.25f);
+            DesiredTarget += (-right * (screenDxFraction * safeAspect) + forward * (screenDyFraction / sinPitch)) * spanV;
+        }
+
+        /// <summary>
+        /// Pans <see cref="DesiredTarget"/> on the horizontal plane <c>y = DesiredTarget.y</c> so the ground point
+        /// under <paramref name="prevCanvasPos"/> stays under <paramref name="currCanvasPos"/> while dragging.
+        /// Falls back to <see cref="PanGround"/> if either ray grazes or points above the horizon.
+        /// </summary>
+        public void PanGroundDrag(Vector2 prevCanvasPos, Vector2 currCanvasPos, Vector2 canvasSize)
+        {
+            if (canvasSize.x <= 1f || canvasSize.y <= 1f) return;
+            if (TryIntersectDesiredGroundPlane(prevCanvasPos, canvasSize, out Vector3 prevHit)
+                && TryIntersectDesiredGroundPlane(currCanvasPos, canvasSize, out Vector3 currHit))
+            {
+                DesiredTarget += prevHit - currHit;
+                return;
+            }
+            Vector2 delta = currCanvasPos - prevCanvasPos;
+            PanGround(delta.x / canvasSize.x, delta.y / canvasSize.y, canvasSize.x / canvasSize.y);
         }
 
         public void PanByWorldDelta(Vector3 delta)
@@ -513,6 +548,64 @@ namespace FFXU.Runtime.DebugTools
             if (factor <= 0f) return;
             // factor > 1 zooms IN (smaller distance), matching 2D view's convention!
             DesiredDistance = Mathf.Clamp(DesiredDistance / factor, MinDistance, MaxDistance);
+        }
+
+        /// <summary>
+        /// Zooms by <paramref name="factor"/> (&gt; 1 zooms in) while keeping the ground point under
+        /// <paramref name="canvasPos"/> pinned under the pointer when the ray hits the target ground plane.
+        /// </summary>
+        public void ZoomTowardCanvasPos(Vector2 canvasPos, Vector2 canvasSize, float factor)
+        {
+            if (factor <= 0f) return;
+            float nextDist = Mathf.Clamp(DesiredDistance / factor, MinDistance, MaxDistance);
+            if (Mathf.Approximately(nextDist, DesiredDistance)) return;
+
+            bool hadHit = TryIntersectDesiredGroundPlane(canvasPos, canvasSize, out Vector3 worldBefore);
+            DesiredDistance = nextDist;
+            if (hadHit && TryIntersectDesiredGroundPlane(canvasPos, canvasSize, out Vector3 worldAfter))
+            {
+                DesiredTarget += worldBefore - worldAfter;
+            }
+        }
+
+        /// <summary>
+        /// Intersects the ray from <paramref name="canvasPos"/> (in the desired camera pose) with the horizontal
+        /// plane <c>y = DesiredTarget.y</c>. Returns false when the ray points near or above the horizon.
+        /// </summary>
+        public bool TryIntersectDesiredGroundPlane(Vector2 canvasPos, Vector2 canvasSize, out Vector3 worldPoint)
+        {
+            if (canvasSize.x <= 1f || canvasSize.y <= 1f)
+            {
+                worldPoint = Vector3.zero;
+                return false;
+            }
+            Ray ray = DesiredCanvasToRay(canvasPos, canvasSize);
+            if (ray.direction.y >= -0.08f)
+            {
+                worldPoint = Vector3.zero;
+                return false;
+            }
+            float t = (DesiredTarget.y - ray.origin.y) / ray.direction.y;
+            float maxT = Mathf.Max(DesiredDistance * 6f, 200f);
+            if (t <= 0f || t > maxT)
+            {
+                worldPoint = Vector3.zero;
+                return false;
+            }
+            worldPoint = ray.origin + ray.direction * t;
+            worldPoint.y = DesiredTarget.y;
+            return true;
+        }
+
+        private Ray DesiredCanvasToRay(Vector2 canvasPos, Vector2 canvasSize)
+        {
+            float aspect = canvasSize.x / Mathf.Max(canvasSize.y, 1f);
+            float tanHalfFov = Mathf.Tan(FovDeg * 0.5f * Mathf.Deg2Rad);
+            float ndcX = (canvasPos.x / Mathf.Max(canvasSize.x, 1f)) * 2f - 1f;
+            float ndcY = 1f - (canvasPos.y / Mathf.Max(canvasSize.y, 1f)) * 2f;
+            Vector3 localDir = new Vector3(ndcX * tanHalfFov * aspect, ndcY * tanHalfFov, 1f).normalized;
+            Vector3 worldDir = DesiredRotation * localDir;
+            return new Ray(DesiredPosition, worldDir);
         }
 
         public void SetDistance(float distance, bool immediate = false)

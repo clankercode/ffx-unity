@@ -705,9 +705,9 @@ namespace FFXU.Tests
             view.FocusSearch();
             Assert.That(view.HintLabel.text, Is.EqualTo(xboxSearch));
 
-            // 3D mode hints include orbit and Tab/LB switch to 2D.
+            // 3D mode hints include map-viewer pan/orbit bindings and Tab/LB switch to 2D.
             string kb3d = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Keyboard, hasEntrancePicker: false, is3D: true);
-            Assert.That(kb3d, Does.Contain("orbit").And.Contain("Tab: 2D"));
+            Assert.That(kb3d, Does.Contain("L-drag: pan").And.Contain("R-drag/Q/E: orbit").And.Contain("Wheel").And.Contain("Tab: 2D"));
             string xbox3d = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.Xbox, hasEntrancePicker: false, is3D: true);
             Assert.That(xbox3d, Does.Contain("R-stick: orbit").And.Contain("LB: 2D"));
             string ps3d = RoomGraphNavigation.HintText(RoomGraphInputState.Graph, PromptDevice.PlayStation, hasEntrancePicker: false, is3D: true);
@@ -1006,6 +1006,158 @@ namespace FFXU.Tests
             Assert.That(checkedTris, Is.GreaterThan(0));
             if (requireUpwardTopFaces)
                 Assert.That(upwardTops, Is.GreaterThan(0), $"{label} must have upward-facing plateau/bridge top triangles");
+        }
+
+        // ---- 9. Map-viewer mouse bindings, orbit directions, ground-pinned pan & zoom (lane B147) -----------------------
+
+        [Test]
+        public void Mouse3DLeftDragPansGroundRightDragOrbitsWheelZoomsTowardPointerAndClickSelects()
+        {
+            _host = new GameObject("room-graph mouse 3d test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var model = MakeSampleModel("mouse-3d-key");
+            view.OpenForTest(model, currentMap: 70, is3D: true);
+            view.FitAll(immediate: true);
+            Assert.That(view.Is3DMode, Is.True);
+            Assert.That(view.SelectedMap, Is.EqualTo(-1));
+
+            Vector2 canvasSize = new Vector2(1280f, 674f);
+            var cam = view.OrbitCamera;
+
+            // 1. Left-drag in 3D pans on the ground plane and pins the ground point under the pointer.
+            Vector2 panStart = new Vector2(520f, 360f);
+            Vector2 panMid = new Vector2(523f, 360f); // within DragThresholdPx (5 px)
+            Vector2 panEnd = new Vector2(680f, 430f); // drag right (+X) and down (+Y)
+            Assert.That(cam.TryIntersectDesiredGroundPlane(panStart, canvasSize, out Vector3 grabbedGround), Is.True);
+            Vector3 targetBeforePan = cam.DesiredTarget;
+            float yawBeforePan = cam.DesiredYawDeg;
+            float pitchBeforePan = cam.DesiredPitchDeg;
+
+            Assert.That(view.HandleCanvasPointerDown(button: 0, panStart, pointerId: 1), Is.True);
+            Assert.That(view.HandleCanvasPointerMove(panMid, pointerId: 1), Is.True);
+            Assert.That(cam.DesiredTarget, Is.EqualTo(targetBeforePan), "below drag threshold does not pan yet");
+            Assert.That(view.HandleCanvasPointerMove(panEnd, pointerId: 1), Is.True);
+            Assert.That(view.HandleCanvasPointerUp(button: 0, panEnd, pointerId: 1), Is.True);
+
+            // At yaw = 0 (camera south looking north): dragging right shifts target west (-X), dragging down shifts target north (+Z).
+            Assert.That(cam.DesiredTarget.x, Is.LessThan(targetBeforePan.x - 1f), "left-drag right moves target west so world moves right");
+            Assert.That(cam.DesiredTarget.z, Is.GreaterThan(targetBeforePan.z + 1f), "left-drag down moves target north so world moves down");
+            Assert.That(cam.DesiredYawDeg, Is.EqualTo(yawBeforePan).Within(1e-4f), "left-drag does not change yaw");
+            Assert.That(cam.DesiredPitchDeg, Is.EqualTo(pitchBeforePan).Within(1e-4f), "left-drag does not change pitch");
+            Assert.That(view.SelectedMap, Is.EqualTo(-1), "dragging does not select a room on pointer up");
+
+            cam.SnapImmediate();
+            Assert.That(cam.WorldToCanvas(grabbedGround, canvasSize, out Vector2 projectedAfterPan, out _), Is.True);
+            Assert.That(Vector2.Distance(projectedAfterPan, panEnd), Is.LessThan(0.5f),
+                "ground point grabbed at drag start stays pinned under the pointer");
+
+            // 2. Middle-drag (button 2) also pans on the ground plane in 3D.
+            Vector3 targetBeforeMid = cam.DesiredTarget;
+            Assert.That(view.HandleCanvasPointerDown(button: 2, new Vector2(640f, 340f), pointerId: 2), Is.True);
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(740f, 340f), pointerId: 2), Is.True);
+            Assert.That(view.HandleCanvasPointerUp(button: 2, new Vector2(740f, 340f), pointerId: 2), Is.True);
+            Assert.That(cam.DesiredTarget.x, Is.LessThan(targetBeforeMid.x - 1f), "middle-drag right pans target west");
+
+            // 3. Right-drag (button 1) orbits with map-viewer "grab the world" directions without moving target.
+            cam.SnapImmediate();
+            Vector3 targetBeforeOrbit = cam.DesiredTarget;
+            float yawBeforeOrbit = cam.DesiredYawDeg;
+            float pitchBeforeOrbit = cam.DesiredPitchDeg;
+
+            // Drag right (+X) => camera goes left around target (negative deltaYaw); world turns right under pointer.
+            // Drag up (-Y in canvas coords) => camera rises and looks more downward (positive deltaPitch).
+            Assert.That(view.HandleCanvasPointerDown(button: 1, new Vector2(640f, 340f), pointerId: 3), Is.True);
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(740f, 290f), pointerId: 3), Is.True);
+            Assert.That(view.HandleCanvasPointerUp(button: 1, new Vector2(740f, 290f), pointerId: 3), Is.True);
+
+            Assert.That(cam.DesiredTarget, Is.EqualTo(targetBeforeOrbit), "right-drag orbit does not pan target");
+            Assert.That(cam.DesiredYawDeg, Is.LessThan(yawBeforeOrbit - 10f), "right-drag right turns world right (camera orbits left => negative yaw)");
+            Assert.That(cam.DesiredPitchDeg, Is.GreaterThan(pitchBeforeOrbit + 5f), "right-drag up looks more downward (positive pitch)");
+            Assert.That(view.SelectedMap, Is.EqualTo(-1), "right-drag does not select a room");
+
+            // Drag down (+Y in canvas coords) => camera lowers toward horizon (negative deltaPitch).
+            float pitchBeforeDown = cam.DesiredPitchDeg;
+            Assert.That(view.HandleCanvasPointerDown(button: 1, new Vector2(640f, 340f), pointerId: 4), Is.True);
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(640f, 420f), pointerId: 4), Is.True);
+            Assert.That(view.HandleCanvasPointerUp(button: 1, new Vector2(640f, 420f), pointerId: 4), Is.True);
+            Assert.That(cam.DesiredPitchDeg, Is.LessThan(pitchBeforeDown - 5f), "right-drag down lowers pitch toward horizon");
+
+            // Right-click without drag does not select a room.
+            cam.FocusRoom(view.Layout3D.Positions[70], RoomGraphOrbitCamera.DefaultRoomDistance, immediate: true);
+            Assert.That(cam.WorldToCanvas(view.Layout3D.Positions[70], canvasSize, out Vector2 room70Pos, out _), Is.True);
+            Assert.That(view.HandleCanvasPointerDown(button: 1, room70Pos, pointerId: 5), Is.True);
+            Assert.That(view.HandleCanvasPointerUp(button: 1, room70Pos, pointerId: 5), Is.True);
+            Assert.That(view.SelectedMap, Is.EqualTo(-1), "right-click without drag does not select room");
+
+            // 4. Left-click without drag (including sub-threshold jitter) selects the room under the pointer.
+            Assert.That(view.HandleCanvasPointerDown(button: 0, room70Pos, pointerId: 6), Is.True);
+            Assert.That(view.HandleCanvasPointerMove(room70Pos + new Vector2(2f, -1f), pointerId: 6), Is.True);
+            Assert.That(view.HandleCanvasPointerUp(button: 0, room70Pos + new Vector2(2f, -1f), pointerId: 6), Is.True);
+            Assert.That(view.SelectedMap, Is.EqualTo(70), "left-click without drag selects room under pointer");
+            Assert.That(view.DetailsCardVisible, Is.True);
+
+            // 5. Mouse wheel zoom in 3D zooms toward the pointer, keeping the ground point under the pointer pinned.
+            view.FitAll(immediate: true);
+            Vector2 zoomPointer = new Vector2(920f, 260f);
+            Assert.That(cam.TryIntersectDesiredGroundPlane(zoomPointer, canvasSize, out Vector3 groundUnderPointer), Is.True);
+            float distBeforeZoom = cam.DesiredDistance;
+            view.ZoomAt(zoomPointer, 1.4f);
+            cam.SnapImmediate();
+            Assert.That(cam.Distance, Is.LessThan(distBeforeZoom), "wheel zoom in reduces orbit distance");
+            Assert.That(cam.WorldToCanvas(groundUnderPointer, canvasSize, out Vector2 projectedAfterZoom, out _), Is.True);
+            Assert.That(Vector2.Distance(projectedAfterZoom, zoomPointer), Is.LessThan(0.5f),
+                "3D wheel zoom keeps ground point under pointer pinned");
+        }
+
+        [Test]
+        public void KeyboardAndPadOrbitMatchMouseGrabWorldConventionAnd2DRightDragIsHarmless()
+        {
+            _host = new GameObject("room-graph orbit sense + 2d test");
+            var view = _host.AddComponent<RoomGraphView>();
+            var root = new VisualElement();
+            Assert.That(view.Build(root), Is.True);
+
+            var model = MakeSampleModel("orbit-sense-key");
+            view.OpenForTest(model, currentMap: 70, is3D: true);
+            view.FitAll(immediate: true);
+            var cam = view.OrbitCamera;
+
+            // Keyboard E (+1) turns world right (camera goes left => negative yaw), matching mouse right-drag right.
+            float yaw0 = cam.DesiredYawDeg;
+            view.ApplyKeyboardOrbit3D(rightMinusLeft: 1f, dt: 0.1f);
+            Assert.That(cam.DesiredYawDeg, Is.LessThan(yaw0 - 1f), "E key orbits camera left (negative yaw) matching mouse drag right");
+
+            // Keyboard Q (-1) turns world left (camera goes right => positive yaw).
+            float yaw1 = cam.DesiredYawDeg;
+            view.ApplyKeyboardOrbit3D(rightMinusLeft: -1f, dt: 0.2f);
+            Assert.That(cam.DesiredYawDeg, Is.GreaterThan(yaw1 + 1f), "Q key orbits camera right (positive yaw) matching mouse drag left");
+
+            // Pad right stick right (+X) => negative yaw; right stick up (+Y) => positive pitch (camera looks more downward).
+            float yaw2 = cam.DesiredYawDeg;
+            float pitch2 = cam.DesiredPitchDeg;
+            view.ApplyRightStickOrbit3D(new Vector2(1f, 0.8f), dt: 0.1f);
+            Assert.That(cam.DesiredYawDeg, Is.LessThan(yaw2 - 1f), "pad right-stick right gives negative yaw matching mouse drag right");
+            Assert.That(cam.DesiredPitchDeg, Is.GreaterThan(pitch2 + 1f), "pad right-stick up gives positive pitch matching mouse drag up");
+
+            // Switch to 2D: left-drag pans, click selects, right-drag is ignored harmlessly.
+            view.SetViewMode(is3D: false, immediate: true);
+            Assert.That(view.Is3DMode, Is.False);
+            Vector2 panBefore = view.Pan;
+            Assert.That(view.HandleCanvasPointerDown(button: 1, new Vector2(640f, 340f), pointerId: 10), Is.False,
+                "right-down in 2D is ignored");
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(760f, 420f), pointerId: 10), Is.False);
+            Assert.That(view.HandleCanvasPointerUp(button: 1, new Vector2(760f, 420f), pointerId: 10), Is.False);
+            Assert.That(view.Pan, Is.EqualTo(panBefore), "right-drag in 2D does not move pan");
+            Assert.That(view.SelectedMap, Is.EqualTo(-1), "right-drag in 2D does not select");
+
+            // Left-drag in 2D still pans (dragging right moves pan left so world moves right).
+            Assert.That(view.HandleCanvasPointerDown(button: 0, new Vector2(640f, 340f), pointerId: 11), Is.True);
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(740f, 340f), pointerId: 11), Is.True);
+            Assert.That(view.HandleCanvasPointerUp(button: 0, new Vector2(740f, 340f), pointerId: 11), Is.True);
+            Assert.That(view.Pan.x, Is.LessThan(panBefore.x - 10f), "left-drag right in 2D pans world right");
         }
 
         // ---- Helpers ----------------------------------------------------------------------------------------------------
