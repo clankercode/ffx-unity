@@ -908,17 +908,19 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
 `--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
 the monsters moving, how far what follows a battler on the screen is from where its head is drawn. Each frame, for
 every battler with a head point and a posed head bone, it compares the followers' point (`ffxu.state.battlers[i].x/y`
-with mods on, the same shared point otherwise) with the head drawn this frame (the head bone where StateView3D posed
-it, plus the game's offset from it blended between the last two updates, as the bone is), both through this frame's
-camera, and the game's own point beside it (the old, stepped followers). It reports mean and max pixel error, the
-frames the point held still while the head moved, and how far each frame's move of the point differs from the drawn
-head bone's own move on the screen (independent of the offset), per
+with mods on, the same shared point otherwise) against an independent reference taken directly from the drawn
+`SkinnedMeshRenderer`'s head bone transform (calibrated once on a matched frame, without sharing `BattlerPoints` or
+`StateView3D.DrawnBone`) and renderer bounds, both through this frame's camera, with the game's own unblended point
+beside it (the old, stepped followers). It reports mean, p99 and max pixel error, held frames while the drawn model or
+bounds moved, battle-view vs snapshot update alignment (`bv behind/match/ahead`), and per-frame motion deltas split
+into update-boundary vs mid-update frames (catching any 1-update lag or stepping), per
 `--follow-plan=FPS@SPEED,...` step (default `90@1,90@2,144@1,144@2`, `--follow-seconds=S` each, default 8) in the log
 and `<data>/follow-smooth.txt`. `--follow-legacy` makes every follower use the game's point again (the before run).
 `--follow-clip=DIR` records 6 s at 60 fps before the first step (JPEG frames and a frames.csv under `<data>/DIR`);
 `--follow-cost=S` then measures S seconds uncapped: main-thread work minus present waits, render thread, GPU and the
-mods' own time (mean, p95, p99). It passes with every step's p99 error within `--follow-max-px` (default 2; the max is reported beside it) and at most
-`--follow-max-held` (default 0) held frames.
+mods' own time (mean, p95, p99). It passes with every step's p99 error (including the independent `SkinnedMeshRenderer`
+reference) within `--follow-max-px` (default 2; the max is reported beside it) and at most `--follow-max-held`
+(default 0) held frames.
 
 ```
 tools/test-box.sh (not published) --host local-box run --headless --fresh --timeout 200 -- --devsave=51 --mute \
