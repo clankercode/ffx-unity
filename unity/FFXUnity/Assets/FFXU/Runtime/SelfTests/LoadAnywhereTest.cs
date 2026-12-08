@@ -171,7 +171,7 @@ namespace FFXU.Runtime
                     _fired = true;
                     Next(Phase.Loading, now); break;
                 case Phase.Loading:
-                    if (_shots && !_tookCoverShot && LoadingScreen.Instance is { Shown: true, Opacity: >= 0.99f })
+                    if (_shots && !_tookCoverShot && LoadingScreen.Instance is { Shown: true, Alpha: >= 0.99f })
                     {
                         _tookCoverShot = true;
                         Shot("load-anywhere-cover");
