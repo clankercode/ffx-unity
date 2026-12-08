@@ -1060,13 +1060,19 @@ During a blitzball match (Atel event `bltz0000` in room 62, `bltz0002` for later
 bytes, the 16 swimmers' and the ball's positions and four stat rows. It reads them through the event's own variable table,
 so both script layouts work. Outside a `bltz` event it returns 0 and costs one flag test. `BlitzRadar` draws the
 whole-pool radar from it beside the game's HUD. The game's choice windows (Breakthrough, Action Commands, Pass) keep
-the script's anchor corner, never act on hover, and take one pick per opening.
+the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate; in the
+Remastered look a feathered dark band (no edges) sits behind them for contrast, in Classic they stay bare.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
-  [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe]`: plays the match, answering each choice window with
+  [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
   Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
   and passes when the story returns to room 124. `--blitz-probe` passes as soon as room 62 is seen. It logs the match
   record once a second (`ffx selftest blitz: match ...`).
+- `--blitz-talk=MAP:WORKER,...` walks the player (click-to-move) to the talk point of each listed worker once, when
+  the player has control in that map, and presses Confirm there. Use it for story steps that wait for the player.
+- Story recipe from developer save 28 (Luca café, story 518): `--devsave=28 --assume-focus --mute --selftest-blitz
+  --blitz-talk=72:33 --blitz-speed=8 --blitz-seconds=1700`. It plays the locker-room scenes, the match, halftime,
+  the results and the return to room 124.
 - Recipe from developer save 24 (Luca, story 430): `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-speed=8
   --blitz-warp=62,0 --blitz-warp-story=440 --blitz-seconds=900`. It runs at ×8 until the match and at ×1 during it.
 

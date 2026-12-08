@@ -202,8 +202,8 @@
 }
 /* lane B154: the soft band behind a bare line (Remastered): a feathered dark shade, no edges, no plate */
 .message-band {
-    position: absolute; left: -28px; right: -28px; top: -8px; bottom: -8px;
-    -unity-background-image-tint-color: rgba(255, 255, 255, 0.62);
+    position: absolute; left: -40px; right: -40px; top: -32px; bottom: -32px;
+    -unity-background-image-tint-color: rgba(255, 255, 255, 0.72);
     -unity-background-scale-mode: stretch-to-fill;
 }
 .message-bare Label {
