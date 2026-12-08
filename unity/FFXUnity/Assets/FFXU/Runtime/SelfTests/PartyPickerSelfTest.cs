@@ -10,7 +10,10 @@ using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Formation;
 using FFXU.Runtime.UI.PartyPicker;
+using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -203,15 +206,28 @@ namespace FFXU.Runtime.SelfTests
                 main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
                 wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
             }
+            long own = 0, draw0 = PartyPickerStage.DrawTicks, stage0 = PartyPickerStage.StageTicks;
+            long show0 = PartyPickerView.ShowTicks, present0 = PartyPickerView.PresentTicks, tick0 = PartyPickerStage.TickTicks;
+            int staged0 = picker.Stage.LiveInstances;
+            if (measureFirst) { PartyPickerView.RenderCost = t => own += t; PartyPickerView.PumpCost = t => own += t; }
             host.TapUpdates(ConfirmScan);
             int serial = ++_waitSerial;
-            double worst = 0;
-            int framesAfter = -1;
+            double worst = 0, worstOwn = 0, ownMax = 0;
+            int framesAfter = -1, frames = 0;
             while (true)
             {
+                long ownBefore = own + PartyPickerStage.DrawTicks;
                 yield return null;
                 if (measureFirst && main.Valid && main.Count > 0)
-                    worst = Math.Max(worst, Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
+                {
+                    // the recorder's last value is the frame before this one; the picker's own time is this frame's
+                    // C# work (Render + Pump), so the worst frame and the picker's worst are logged side by side
+                    double frame = Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6;
+                    double mine = (own + PartyPickerStage.DrawTicks - ownBefore) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    ownMax = Math.Max(ownMax, mine);
+                    if (frame > worst) { worst = frame; worstOwn = mine; }
+                    frames++;
+                }
                 bool open = picker.CardsOpen && picker.State.Mode == PickerMode.Select && picker.State.InputReady;
                 // the first open counts until every member is posed and drawn, and a few frames past it
                 if (open && framesAfter < 0 && AllReady(picker)) framesAfter = 0;
@@ -224,12 +240,24 @@ namespace FFXU.Runtime.SelfTests
             if (measureFirst)
             {
                 main.Dispose(); wait.Dispose();
+                PartyPickerView.RenderCost = null; PartyPickerView.PumpCost = null;
                 _firstOpenWorst = worst;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx selftest picker: first open: worst main-thread work {0:F2} ms over the open (all {1} members posed and drawn)",
-                    worst, picker.Model.Rows.Count));
+                    "ffx selftest picker: first open: worst main-thread work {0:F2} ms over {1} frames (all {2} members posed and drawn); "
+                    + "the picker's own work {3:F2} ms at most in a frame (that frame's worst {4:F2} ms: picker {5:F2}); "
+                    + "staging {6:F2} ms in all for {7} models already staged before the open of {8}; draw recording {9:F2} ms in all; "
+                    + "stage draws {10} (fallback {11}){12}; in all: show {13:F2} present {14:F2} tick {15:F2} ms; members readied while shut {16}",
+                    worst, frames, picker.Model.Rows.Count, ownMax, worst, worstOwn,
+                    (PartyPickerStage.StageTicks - stage0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
+                    staged0, picker.Model.Rows.Count,
+                    (PartyPickerStage.DrawTicks - draw0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
+                    picker.Stage.Draws, picker.Stage.FallbackDraws,
+                    PartyPickerStage.Suppress ? " [--no-picker-3d]" : "",
+                    Ms(PartyPickerView.ShowTicks - show0), Ms(PartyPickerView.PresentTicks - present0), Ms(PartyPickerStage.TickTicks - tick0), picker.Stage.WarmPoses));
             }
         }
+
+        private static double Ms(long ticks) => ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 
         private static bool AllReady(PartyPickerView picker)
         {
@@ -288,8 +316,22 @@ namespace FFXU.Runtime.SelfTests
         private IEnumerator KeyboardMove(GameHost host, PartyPickerView picker)
         {
             int from = picker.State.Cursor;
-            host.TapUpdates(DownScan);
-            yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor != from, "keyboard moves the cursor");
+            // a tap can land while the look switch (pictures) settles: re-tap until the game's cursor moves
+            double retap = 0;
+            yield return WaitUntil(() =>
+            {
+                if (picker.State.InputReady && picker.State.Cursor != from) return true;
+                double t = Time.realtimeSinceStartupAsDouble;
+                if (picker.State.InputReady && t >= retap)
+                {
+                    if (retap > 0 && host.View.Current is { } rs)
+                        Debug.Log($"ffx selftest picker: re-tap Down: update {rs.Update} game time {rs.GameTime:F2} picker update "
+                            + $"{picker.State.Update} cursor {picker.State.Cursor} paused {rs.World.Paused} native paused {host.Game?.IsPaused}");
+                    host.TapUpdates(DownScan);
+                    retap = t + 0.6;
+                }
+                return false;
+            }, "keyboard moves the cursor");
             if (_done) yield break;
             int moved = picker.State.Cursor;
             yield return WaitUpdates(host, 2);
@@ -299,7 +341,40 @@ namespace FFXU.Runtime.SelfTests
             host.TapUpdates(UpScan);
             yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == from, "keyboard moves it back");
             if (_done) yield break;
-            _passed.Add("keyboard");
+            _passed.Add("keyboard (game scans)");
+
+            // the same through real devices: the picker's UI must leave arrows and the D-pad to the game
+            _input ??= new SelfTestInput("FFXU virtual picker keyboard", "FFXU virtual picker pad");
+            yield return DeviceMove(picker, "keyboard", () => _input.Tap(Key.DownArrow, SelfTestInput.GameHoldSeconds),
+                () => _input.Tap(Key.UpArrow, SelfTestInput.GameHoldSeconds));
+            if (_done) yield break;
+            _input.EnsurePad();
+            yield return WaitSeconds(0.2);
+            yield return DeviceMove(picker, "pad", () => _input.TapPad(GamepadButton.DpadDown, SelfTestInput.GameHoldSeconds),
+                () => _input.TapPad(GamepadButton.DpadUp, SelfTestInput.GameHoldSeconds));
+            if (_done) yield break;
+            _input.RemovePad();
+        }
+
+        private SelfTestInput? _input;
+
+        private IEnumerator DeviceMove(PartyPickerView picker, string what, Func<IEnumerator> down, Func<IEnumerator> up)
+        {
+            int from = picker.State.Cursor;
+            yield return WaitUntil(() => picker.State.InputReady, $"{what}: input ready");
+            if (_done) yield break;
+            yield return down();
+            yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor != from, $"{what} moves the cursor");
+            if (_done) yield break;
+            int moved = picker.State.Cursor;
+            yield return null;
+            int markRow = -1;
+            for (int i = 0; i < picker.Model.Rows.Count; i++) if (picker.Model.Rows[i].IsCursor) markRow = picker.Model.Rows[i].Row;
+            if (markRow != moved) { Finish(false, $"{what}: cursor card {markRow} after the game's cursor moved to {moved}"); yield break; }
+            yield return up();
+            yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == from, $"{what} moves it back");
+            if (_done) yield break;
+            _passed.Add(what);
         }
 
         private static int PickTarget(PartyPickerView picker)
@@ -353,10 +428,27 @@ namespace FFXU.Runtime.SelfTests
         {
             int serial = ++_waitSerial;
             double next = 0;
+            // the Sphere Grid leaves through its quit question (the grid's confirm panel 0xb: Yes is row 0; Cancel opens
+            // it, a second Cancel only moves its cursor to No): read the panel and answer Yes
+            bool grid = bit == 19;
+            var gridPanel = grid ? new SphereGridPanel() : null;
+            var gridRecord = grid ? new byte[SphereGridPanel.Bytes] : null;
             while (host.View.Current is { } cs && ((cs.Menus.MainMask & (1u << bit)) != 0 || (cs.Menus.MainMask & 2u) == 0))
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now >= next) { host.TapUpdates(CancelScan); next = now + 0.4; }
+                if (now >= next)
+                {
+                    int scan = CancelScan;
+                    if (grid && host.Game != null)
+                    {
+                        int n = host.Game.SphereGridPanel(gridRecord!);
+                        if (n >= SphereGridPanel.Bytes && gridPanel!.Parse(gridRecord!, n) && gridPanel.Open
+                            && gridPanel.Panel == SphereGridPanel.ConfirmPanel && gridPanel.Handler != 0)
+                            scan = gridPanel.Cursor == 0 ? ConfirmScan : UpScan;
+                    }
+                    host.TapUpdates(scan);
+                    next = now + (grid ? 0.6 : 0.4);
+                }
                 if (_stall.Check(now, $"leave page bit {bit}", serial, "back to the option list")) { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
@@ -590,8 +682,11 @@ namespace FFXU.Runtime.SelfTests
                 if (_stall.Check(Time.realtimeSinceStartupAsDouble, step, serial, () =>
                 {
                     var p = Ui.Instance?.Field?.Picker;
+                    var h = GameHost.Instance;
                     return p == null ? step : $"{step} (picker {p.Mode}, game {p.State.Mode} rows {p.State.Rows} cursor {p.State.Cursor} "
-                        + $"ready {p.State.InputReady} busy {p.Driver.Busy})";
+                        + $"ready {p.State.InputReady} busy {p.Driver.Busy}; down sent {GameInput.PressesSent[DownScan]} "
+                        + $"up sent {GameInput.PressesSent[UpScan]}; update {h?.View.Current?.Update}; "
+                        + $"mask 0x{h?.View.Current?.Menus.MainMask:x}; {h?.InputState()})";
                 }))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
@@ -626,6 +721,8 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_done) return;
             _done = true;
+            _input?.Dispose();
+            _input = null;
             PartyPickerView.RenderCost = null;
             PartyPickerView.PumpCost = null;
             if (_firstOpenWorst >= 0) why += string.Format(CultureInfo.InvariantCulture, "; first open worst {0:F2} ms", _firstOpenWorst);
