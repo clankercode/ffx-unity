@@ -105,6 +105,42 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void EverySwimmerGetsAHeadingFromItsMovesAndKeepsItWhileStill()
+        {
+            var h = new BlitzRadar.HeadingTracker();
+            h.Track(0, 0f, 0f);
+            Assert.That(h.Heading(0, out _, out _), Is.False, "no heading before it moves");
+            h.Track(0, 30f, 40f);
+            Assert.That(h.Heading(0, out float dx, out float dz), Is.True);
+            Assert.That(dx, Is.EqualTo(0.6f).Within(1e-4f));
+            Assert.That(dz, Is.EqualTo(0.8f).Within(1e-4f));
+            // a menu pauses the match: no move, the heading stays
+            h.Track(0, 30f, 40f);
+            h.Track(0, 30.5f, 40f);
+            Assert.That(h.Heading(0, out dx, out dz) && dx > 0.59f && dz > 0.79f, Is.True);
+            // turns back
+            h.Track(0, 30f, 10f);
+            Assert.That(h.Heading(0, out dx, out dz) && dz < -0.99f, Is.True);
+            h.Reset();
+            Assert.That(h.Heading(0, out _, out _), Is.False, "a new match starts without headings");
+            h.Track(99, 1f, 1f); // out of range: ignored
+            Assert.That(h.Heading(99, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void TheRadarShowsTheWholePoolFromTheStart()
+        {
+            var b = BlitzRadar.PoolBounds.WholePool();
+            Assert.That(b.Valid, Is.True);
+            // both keepers (z ±580) are inside the circle, not on its clamped edge
+            var top = b.Map(0f, -580f, 200f);
+            var bottom = b.Map(0f, 580f, 200f);
+            Assert.That(top.y, Is.GreaterThan(4f));
+            Assert.That(bottom.y, Is.LessThan(196f));
+            Assert.That((top + bottom) * 0.5f, Is.EqualTo(new UnityEngine.Vector2(100f, 100f)));
+        }
+
+        [Test]
         public void TheRadarTextIsTheScoreAndTheClock()
         {
             Assert.That(BlitzRadar.ScoreText(2, 1), Is.EqualTo("<color=#60B0FF>2</color> – <color=#FF9648>1</color>"));
