@@ -34,9 +34,9 @@ public sealed class ReserveIdleTests
     [Test]
     public void EveryPartyMemberHasABattleIdle()
     {
-        foreach (var m in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007" })
+        foreach (var m in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008" })
             Assert.That(ReserveIdle.BattleIdle(m), Is.GreaterThanOrEqualTo(0x1000), m);
-        Assert.That(ReserveIdle.BattleIdle("c008"), Is.EqualTo(-1));
+        Assert.That(ReserveIdle.BattleIdle("c009"), Is.EqualTo(-1));
         Assert.That(ReserveIdle.BattleIdle("m009"), Is.EqualTo(-1));
     }
 
@@ -64,7 +64,7 @@ public sealed class ReserveIdleTests
         ReserveIdle.Candidates("c003", 0x0003_1000, into);
         Assert.That(into, Is.EqualTo(new[] { 0x1000 }));
         // no battle idle known, no motion: nothing (the rest pose)
-        ReserveIdle.Candidates("c008", 0, into);
+        ReserveIdle.Candidates("c009", 0, into);
         Assert.That(into, Is.Empty);
     }
 
