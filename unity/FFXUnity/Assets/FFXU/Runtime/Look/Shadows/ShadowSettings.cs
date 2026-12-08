@@ -228,5 +228,58 @@ namespace FFXU.Runtime.Looks
             }
             return kept;
         }
+
+        private static WeakReference<IReadOnlyList<ClassicLibrary.Part>>? _floorCheckedParts;
+        private static int _floorCheckedCount;
+        private static bool _floorCheckedResult;
+
+        /// <summary>Clears the cached 3D-floor check (room exit / test reset).</summary>
+        internal static void ResetFloorCache()
+        {
+            _floorCheckedParts = null;
+            _floorCheckedCount = 0;
+            _floorCheckedResult = false;
+        }
+
+        /// <summary>
+        /// Lane B149: true when a 3D map carries at least one active, non-sky, non-prop horizontal shadow-receiving floor
+        /// surface (weak-cached per map parts list). Hybrid 3D+2D rooms whose 3D model holds only small props, sky domes,
+        /// or vertical beams/walls (<c>slik04</c>, <c>swin04</c>) return false so real-time shadows fall back cleanly to
+        /// B57 whenever the room's 3D rebuild is not drawing.
+        /// </summary>
+        internal static bool Has3DFloorReceiver(IReadOnlyList<ClassicLibrary.Part>? parts)
+        {
+            if (parts == null || parts.Count == 0) return false;
+            if (_floorCheckedParts != null && _floorCheckedParts.TryGetTarget(out var cached)
+                && ReferenceEquals(cached, parts) && _floorCheckedCount == parts.Count)
+                return _floorCheckedResult;
+            bool found = false;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                if (part.Meta.DobjKind == 1) continue; // sky dome, never a walkable floor
+                var r = part.Renderer;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || part.Mesh == null) continue;
+                var size = WorldBoundsSize(part.Mesh.bounds, r.transform.localToWorldMatrix);
+                if (!float.IsFinite(size.x) || !float.IsFinite(size.y) || !float.IsFinite(size.z)) continue;
+                float maxXZ = Mathf.Max(size.x, size.z);
+                float minXZ = Mathf.Min(size.x, size.z);
+                // Must span beyond a prop footprint in XZ and have real horizontal depth (rejects thin vertical walls/beams).
+                if (maxXZ <= PropSize || minXZ < 10f || size.y > maxXZ * 1.5f) continue;
+                foreach (var m in r.sharedMaterials)
+                {
+                    if (m != null && m.HasProperty(Receive) && m.GetFloat(Receive) > 0.5f)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) break;
+            }
+            _floorCheckedParts = new WeakReference<IReadOnlyList<ClassicLibrary.Part>>(parts);
+            _floorCheckedCount = parts.Count;
+            _floorCheckedResult = found;
+            return found;
+        }
     }
 }
