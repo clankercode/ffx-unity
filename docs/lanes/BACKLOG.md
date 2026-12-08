@@ -660,7 +660,7 @@ and room). Grouped by cause; started lanes first.
 - **Missing or too-eagerly culled geometry** (ptkl02 building and ship invisible in Remastered, see-through
   background; cdsp02 crane invisible in both looks; lchb01 flag pops at 21:9; ptkl16 NPC pops in at the pier).
   **Lane B159 `missing-geometry`** (agy).
-- **Battle** (queued, next agy slot): pyreflies on machina (lchb02) and on the Oblitzerator, which also faded after
+- **Battle** (brief `docs/lanes/briefs/B160-battle-fixes.md`, starts at the next free agy slot): pyreflies on machina (lchb02) and on the Oblitzerator, which also faded after
   its death though a cutscene shows it next (cdsp02: the game's death kind/flag); Lulu's CTB portrait (lchb02);
   Dinonix vertices spike for a frame (klyt00); a moomba with back faces on first load, also once in the encounter
   editor (klyt00); the results screen's equipment flips faces between looks (cdsp02); "ice moomba won" but it looks
