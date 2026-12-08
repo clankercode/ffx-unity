@@ -420,6 +420,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private UniversalAdditionalCameraData? _cameraData;
         private Camera? _cameraDataOf;
         private Pass? _pass;
+        private Prepass? _prepass;
         private readonly System.Action<ScriptableRenderContext, Camera>? _enqueue;
         /// <summary>Frames the pass drew (the checks).</summary>
         public int PassFrames { get; private set; }
@@ -430,6 +431,34 @@ namespace FFXU.Runtime.Looks.Foliage
             if (camera != _cameraDataOf) { _cameraDataOf = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
             _pass ??= new Pass(this);
             _cameraData?.scriptableRenderer?.EnqueuePass(_pass);
+            // lane B143: SSAO reads the prepass's normals, so the grass draws into it too (and into its depth)
+            if (Looks.AmbientOcclusion.DepthNormalsPrepassPass.Wanted)
+            {
+                _prepass ??= new Prepass(this);
+                _cameraData?.scriptableRenderer?.EnqueuePass(_prepass);
+            }
+        }
+
+        /// <summary>Frames the depth-normals prepass drew the grass (lane B143; the checks).</summary>
+        public int PrepassFrames { get; private set; }
+
+        private void RecordDepthNormals(RasterCommandBuffer cmd)
+        {
+            if (_buffer == null || _material == null) return;
+            int pass = _material.FindPass("DepthNormals");
+            if (pass < 0) return;
+            PrepassFrames++;
+            foreach (var group in _groups)
+                if (group.Source != null && group.Count > 0)
+                    cmd.DrawMeshInstancedProcedural(_blade, 0, _material, pass, group.Count, group.Block);
+        }
+
+        private sealed class Prepass : Looks.AmbientOcclusion.DepthNormalsPrepassPass
+        {
+            private readonly FoliageGrass _owner;
+            internal Prepass(FoliageGrass owner) { _owner = owner; }
+            protected override string PassName => "FFXU foliage grass depth normals";
+            protected override void Draw(RasterCommandBuffer cmd) => _owner.RecordDepthNormals(cmd);
         }
 
         private void Record(RasterCommandBuffer cmd)
