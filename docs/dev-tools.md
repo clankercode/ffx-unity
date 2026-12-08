@@ -1078,6 +1078,11 @@ Remastered look a feathered dark band (no edges) sits behind them for contrast, 
   The run plays the locker-room scenes, the match, halftime, the results and the return to room 124.
 - Recipe from developer save 24 (Luca, story 430): `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-speed=8
   --blitz-warp=62,0 --blitz-warp-story=440 --blitz-seconds=900`. It runs at ×8 until the match and at ×1 during it.
+- `--blitz-sizes=WxH,... [--blitz-sizes-bare] [--blitz-test-line=TEXT]`: pictures at each size in both looks, in the
+  match room (62) or, with `--blitz-sizes-bare`, at the first fully drawn bare line. `--blitz-test-line` draws one
+  bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
+  rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
+  Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
 
 ## Character rig maps (lane B156)
 
