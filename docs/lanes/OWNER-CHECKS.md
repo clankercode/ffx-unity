@@ -1024,6 +1024,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Known: the Status page itself is still the old text page (its own lane comes next).
      Result:
 
+141. **Monster HP labels, damage numbers and target hands move smoothly with the model** (lane B146 `follow-smooth`;
+     landed 5dcc0a8a; next build). Your report: Buer's and Kusariqqu's HP labels moved like 30 fps. Try: a Thunder
+     Plains battle (Buer and Kusariqqu), Remastered and Classic, 90 or 144 fps, ×1 and ×2, with the `encounters`
+     mod on and Sensor/Scan. Do the HP labels stay locked to each bobbing monster's head with no stepping or lag?
+     Do damage numbers rise and fade smoothly, and do the target hands follow moving targets, also in the First,
+     Third and Free cameras?
+     Known: mods that read `ffxu.state.battlers[i].x/y` now get the drawn, blended head point (see docs/modding.md).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

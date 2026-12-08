@@ -1466,6 +1466,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the battle readback (`BattleModel` `HeadX/Y/Z`), which changes once per game update, while the models are drawn
   blended between updates. Anchor every screen element that follows a 3D point (Lua follow windows, damage numbers,
   the menu hands, sensor/scan labels, drops) to the drawn, blended position. Lane B146 `follow-smooth`.
+  **Landed 5dcc0a8a** (owner check 141; agy Gemini 4 Neon review: land with follow-ups, 3 fix commits: the head
+  offset kept in the head bone's frame and blended between updates (the native battle view can run an update ahead),
+  damage-number rise/fade blended, hand/mod screen points guarded against NaN and off-screen, an independent
+  smoothness check from the skinned mesh; ×2 p99 7-15 → 0.05-0.18 px, held frames 400-730 → 0, 0 B/frame, full
+  EditMode 2083/2073/0/10, sweep 3/3; `.scratch/landed/follow-smooth/REVIEW.md`). Follow-ups: (1) the CTB portrait's
+  `HeadFrame` fallback for monsters with unreadable skins still reads the per-update head point
+  (`BattlePortraits.cs:1471`); (2) the `PickBodies` fallback hover box runs before the own cameras (order 100 vs 120):
+  move it to `UiFollowers` (125). Field followers were audited: none unblended.
 
 - **Room graph mouse: left-drag pans, scroll zooms, right-drag orbits; orbit directions feel backwards** (owner,
   2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
