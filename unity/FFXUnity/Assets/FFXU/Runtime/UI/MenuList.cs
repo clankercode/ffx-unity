@@ -66,6 +66,34 @@ namespace FFXU.Runtime.UI
         /// game's own entries. Set before <see cref="Present"/>.
         /// </summary>
         internal int Base { get; set; }
+
+        private float _rowHeight = float.NaN;
+        /// <summary>
+        /// Lane B167: every row this tall (UI points), NaN for the style's own height. A game window laid out at the
+        /// game's line pitch (MessageView's blitzball windows) keeps its rows on the game's rows.
+        /// </summary>
+        internal float RowHeight
+        {
+            get => _rowHeight;
+            set
+            {
+                bool same = float.IsNaN(value) ? float.IsNaN(_rowHeight) : UnityEngine.Mathf.Abs(value - _rowHeight) < 0.01f;
+                if (same) return;
+                _rowHeight = value;
+                foreach (var row in _rows) Height(row);
+            }
+        }
+
+        /// <summary>Tests: the fixed height set on row <paramref name="i"/> (NaN none).</summary>
+        internal float RowHeightForTest(int i) =>
+            (uint)i < (uint)_rows.Count && _rows[i].Element.style.height.keyword == StyleKeyword.Undefined
+                ? _rows[i].Element.style.height.value.value : float.NaN;
+
+        private void Height(Row row)
+        {
+            if (float.IsNaN(_rowHeight)) { row.Element.style.height = StyleKeyword.Null; row.Element.style.minHeight = StyleKeyword.Null; }
+            else { row.Element.style.height = _rowHeight; row.Element.style.minHeight = _rowHeight; }
+        }
         /// <summary>
         /// Whether the game's own menu this list drives is open (lane B29): set by a list that sends the game taps. While
         /// it says no, the list plans no walk and sends nothing, whether or not its view is still drawn: a tap meant for a
@@ -190,6 +218,7 @@ namespace FFXU.Runtime.UI
                     if (e.pointerType == PointerType.mouse && e.button == 0) { Select(i, true); e.StopPropagation(); }
                 });
                 Width(row);
+                if (!float.IsNaN(_rowHeight)) Height(row);
                 _rows.Add(row);
             }
             for (int i = 0; i < _rows.Count; i++)

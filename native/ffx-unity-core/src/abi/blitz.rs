@@ -30,3 +30,33 @@ pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) 
         })
     }
 }
+
+// Lane B167: the wire record is the 384 bytes `ffx_unity_blitz.h` and `BlitzState.WireBytes` (C#) read.
+const _: () = assert!(crate::blitz::BYTES == 384);
+
+#[cfg(test)]
+mod tests {
+    use super::ffxu_blitz_state;
+    use crate::blitz::{encode, BlitzState, BYTES};
+
+    #[test]
+    fn the_wire_record_is_384_bytes() {
+        assert_eq!(BYTES, 384);
+        assert_eq!(std::mem::size_of::<[u8; BYTES]>(), 384);
+        let b = encode(&BlitzState::default());
+        assert_eq!(std::mem::size_of_val(&b), 384);
+        // the record says its own size, as the C# decoder checks it
+        assert_eq!(usize::from(u16::from_le_bytes([b[6], b[7]])), std::mem::size_of_val(&b));
+        // the last field (the stat rows, i16[4][16] at 256) ends at the record's end
+        assert_eq!(256 + std::mem::size_of::<[[i16; 16]; 4]>(), BYTES);
+    }
+
+    #[test]
+    fn a_short_buffer_is_refused() {
+        let mut out = [0u8; BYTES];
+        let cap = u32::try_from(BYTES - 1).unwrap_or(0);
+        // SAFETY: a null game is accepted; `out` has `cap` writable bytes.
+        let n = unsafe { ffxu_blitz_state(std::ptr::null_mut(), out.as_mut_ptr(), cap) };
+        assert_eq!(n, 0);
+    }
+}
