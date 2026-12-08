@@ -323,7 +323,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - **B150 `party-picker`** (brief `docs/lanes/briefs/B150-party-picker.md`): split `FieldMenuView` into one class
     per page first; then the game's character select drawn as posed 3D party models, picked like battle targets
     (B85/B87 portraits, B145's battle idles), plus a member strip pages can embed.
-  - **Then one lane per page, in parallel, after B150 lands:**
+  - **Then one lane per page, in parallel, stacked on B150's page split (fb43b6ba):** B151 `items-page`, B152
+    `abilities-page`, B153 `equipment-page` (briefs `docs/lanes/briefs/B15[123]-*.md`); Status/Overdrive after
+    B150's member strip.
     - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
       B80 `gear-compare` pane, equip/remove through the game's inputs.
     - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
