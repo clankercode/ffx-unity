@@ -229,6 +229,8 @@ namespace FFXU.Runtime.SelfTests
             string? shot = GameSettings.Arg("f11-shot");
             if (!string.IsNullOrEmpty(shot))
             {
+                // A bare name goes in the run's data folder (ScreenCapture alone would use the player's folder).
+                if (!Path.IsPathRooted(shot)) shot = Path.Combine(Paths.Data, shot);
                 yield return new WaitForEndOfFrame();
                 ScreenCapture.CaptureScreenshot(shot);
                 yield return null;
