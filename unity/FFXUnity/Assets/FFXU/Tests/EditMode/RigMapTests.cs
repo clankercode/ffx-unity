@@ -276,6 +276,37 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(rootGo); }
         }
 
+        [Test]
+        public void ShadowFeetSkipAnUnposedSocketNode()
+        {
+            // Foot.L hangs on element 30, an attach point no skin follows (never posed); Foot.R on element 16, a skin joint
+            var names = new List<string>();
+            for (int i = 0; i < 22; i++) names.Add("SkeletonNode_" + i);
+            var (inst, rootGo) = Skinned(names.ToArray());
+            var attach = new GameObject("SkeletonNode_30").transform;
+            attach.SetParent(rootGo.transform.Find(string.Join("/", names.GetRange(0, 14))), false);
+            try
+            {
+                var bones = new List<(string, int)>();
+                for (int i = 0; i < PersonNames.Length; i++) bones.Add((PersonNames[i], i));
+                var json = PersonJson("c900", 40, bones, new List<(string, int, Vector3)>
+                    { (CanonicalRig.FootL, 30, Vector3.zero), (CanonicalRig.FootR, 16, Vector3.zero) }, Array.Empty<(string, int[])>());
+                var map = RigMap.Parse(json, out var error)!;
+                Assert.IsNotNull(map, error);
+                var classic = new ClassicRigView(rootGo) { Instance = inst, Bones = new StateView3D.BoneDriver(inst) };
+                var view = RigMappedView.Create(classic, map, map, rootGo.transform)!;
+                Assert.AreSame(attach, view.Node(30), "the attach node exists");
+                var footL = FFXU.Runtime.Looks.GroundShadowView.Named(view, CanonicalRig.FootL, CanonicalRig.LeftFoot);
+                Assert.AreSame(view.Bone(CanonicalRig.LeftFoot), footL, "an unposed socket node gives way to the posed bone");
+                Assert.AreNotSame(attach, footL);
+                var footR = FFXU.Runtime.Looks.GroundShadowView.Named(view, CanonicalRig.FootR, CanonicalRig.RightFoot);
+                Assert.AreEqual("SkeletonNode_16", footR!.name, "a posed socket node is the foot");
+                // classic names nothing: the height-band pick runs
+                Assert.IsNull(FFXU.Runtime.Looks.GroundShadowView.Named(classic, CanonicalRig.FootL, CanonicalRig.LeftFoot));
+            }
+            finally { Object.DestroyImmediate(rootGo); }
+        }
+
         // ---- the named side (a replacement, or --rig-seam=identity) ----
 
         [Test]
