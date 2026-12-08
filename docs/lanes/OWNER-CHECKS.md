@@ -982,6 +982,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      left/middle-drag pans, the wheel zooms, right-drag does nothing. Do the directions feel right now?
      Result:
 
+137. **The Remastered sea at Q-35** (lane B142 `water-3`; landed 386c1b92; next build). Your report: "the water
+     clouds / effects" look bad. Try: load your quick save Q-35 in Remastered, look out to sea, then F7 to Classic and
+     back. Does the sea keep a deep blue with ripples (not flat white cloud), with no hard wall at the horizon, and
+     do the falls show no white cloud blobs? Also Besaid beach (lagoon and shore foam) and Luca's dock. Then pick a
+     sea look (balanced, deep or bright) in the gallery http://xsm:10435/ffxu/water-3/ (balanced is the default
+     until you pick).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

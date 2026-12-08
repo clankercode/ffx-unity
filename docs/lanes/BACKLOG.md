@@ -1348,6 +1348,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Remastered there and on other sea views (Besaid beach `bsil00`, Kilika dock `ptkl01`, Luca `lchb05`): the sea's
   surface, the clouds and sky it reflects, and the game's water effects (foam, spray, surf strips) under the
   Remastered water. Lane B142 `water-3`.
+  **Done: B142 water-3 landed 386c1b92** (agy lane 642821b2; Opus-high review: land with follow-ups, 1 fix c437c96d:
+  Besaid's wrap-addressed fall strips shimmer again now their UVs hold still; Water|FallingWater 67/67, water and
+  falling-water self-tests PASS at Q-35 and bsil05, sweep 3/3 exact; planar High +0.38 ms main, +0.23 ms render).
+  Owner check 137; gallery `~/served-html/ffxu/water-3/` (balanced/deep/bright) waits for the owner's pick.
+  Follow-ups: (1) measure the sea's GPU cost unpaced (every option read 4.00 ms, paced); (2) once the owner picks a
+  look make it the default, and add `lchb01` (Luca bay reads paler than Classic under balanced) to the gallery;
+  (3) falls found in more rooms later get listed by id with their part.
 
 - **Remastered grass and plants pop in a frame or two after a room appears, and shrink away too close** (owner,
   2026-12-08 16:1x). (1) Leaving any of the three huts on the right of Besaid village, the room shows first and the
