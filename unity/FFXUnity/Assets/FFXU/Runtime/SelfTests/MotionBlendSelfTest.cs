@@ -1,5 +1,5 @@
-// FFXU (lane B157, anim-snapshot): diagnostic self-test (--selftest-motion-blend) for actor motion
-// blend (hokan), live clip frame range, and loop counts across a stand -> walk -> stand transition.
+// FFXU (lane B157, anim-snapshot): self-test (--selftest-motion-blend) that checks the actor motion
+// blend countdown, clip span and loop counts update by update across stand -> walk -> stand.
 #nullable enable
 using System;
 using System.Collections;
@@ -54,10 +54,47 @@ namespace FFXU.Runtime
         {
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "{0} u={1} phase={2} slot={3} model={4} mot=0x{5:x8} frame={6:F2} speed={7:F2} hokan={8} next={9} left={10} clip=[{11:F2}..{12:F3} len={13:F2}] loops_left={14} loop=0x{15:x4}",
+                "{0} u={1} phase={2} slot={3} model={4} mot=0x{5:x8} frame={6:F2} speed={7:F2} hokan={8} next={9} left={10} done={11} clip=[{12:F2}..{13:F3} len={14:F2}] loops_left={15} loop=0x{16:x4}",
                 tag, update, phase, a.Slot, a.Model, a.Motion, a.MotionFrame, a.MotionSpeed,
-                a.MotionHokan, a.MotionNextHokan, a.MotionHokanLeft,
+                a.MotionHokan, a.MotionNextHokan, a.MotionHokanLeft, BlendDone(a) ? 1 : 0,
                 a.MotionStart, a.MotionEnd, a.MotionLength, a.MotionLoopsLeft, a.MotionLoop);
+        }
+
+        /// <summary><c>flags</c> bit 16: <c>SG_BlendToTarget</c> made its last (1/1) step; cleared by <c>Ch_SetMotionSeq</c>.</summary>
+        internal const uint BlendDoneFlag = 0x10000;
+
+        internal static bool BlendDone(Actor a) => (a.Flags & BlendDoneFlag) != 0;
+
+        /// <summary>
+        /// Blend steps still to come, the landing step included: 0 once the done bit is set, else
+        /// <see cref="Actor.MotionHokanLeft"/>. The game takes exactly one per applied update.
+        /// </summary>
+        internal static int StepsLeft(Actor a) => BlendDone(a) ? 0 : a.MotionHokanLeft;
+
+        /// <summary>
+        /// The game's weight toward the new clip at this snapshot: <c>1 - left / hokan</c> while blending, 1 once done.
+        /// </summary>
+        internal static float BlendWeight(Actor a)
+        {
+            int steps = StepsLeft(a);
+            int hokan = Math.Max(1, (int)a.MotionHokan);
+            return steps <= 0 ? 1f : Mathf.Clamp01(1f - (float)steps / hokan);
+        }
+
+        /// <summary>The run's verdict: null on a pass, else what failed.</summary>
+        internal static string? Verdict(BlendTracker leader, BlendTracker npc)
+        {
+            if (leader.Failure != null) return leader.Failure;
+            if (npc.Failure != null) return npc.Failure;
+            if (leader.Samples == 0) return "no leader samples recorded";
+            if (npc.Samples == 0) return "no NPC samples recorded";
+            if (leader.DistinctMotions.Count < 2)
+                return $"leader did not change motion across stand -> walk -> stand ({leader.DistinctMotions.Count} motion id)";
+            if (leader.MaxHokanSeen < 2) return $"leader never blended over more than one frame (max hokan {leader.MaxHokanSeen})";
+            if (leader.BlendsChecked == 0) return "no leader motion change seen on consecutive updates";
+            if (leader.BlendsCompleted == 0) return "no leader blend ran to the done bit (flags 0x10000)";
+            if (leader.ActiveClipSamples == 0) return "no active clip (MotionLength > 0) observed on leader";
+            return null;
         }
 
         /// <summary>
@@ -75,7 +112,7 @@ namespace FFXU.Runtime
             }
             float expectedLength = (a.MotionEnd + FixedStep) - a.MotionStart;
             float lenDiff = Mathf.Abs(expectedLength - a.MotionLength);
-            if (lenDiff > 0.02f)
+            if (lenDiff > 1e-3f)
             {
                 detail = string.Format(
                     CultureInfo.InvariantCulture,
@@ -159,64 +196,32 @@ namespace FFXU.Runtime
             string npcModel = initialNpc.Model;
             Say($"started in {initial.World.Level} (map {initial.World.Map}) leader=#{leaderSlot} ({initialLeader.Model}) npc=#{npcSlot} ({npcModel})");
 
-            var stats = new BlendStats();
+            var leader = new BlendTracker("leader");
+            var npc = new BlendTracker("npc");
             uint lastUpdate = initial.Update;
 
-            yield return SamplePhase(host, deadline, "stand1", Stand1Updates, leaderSlot, npcSlot, npcModel, stats, () => lastUpdate, u => lastUpdate = u);
+            yield return SamplePhase(host, deadline, "stand1", Stand1Updates, leaderSlot, npcSlot, npcModel, leader, npc, () => lastUpdate, u => lastUpdate = u);
             if (_finished) yield break;
 
             Walk(true);
-            yield return SamplePhase(host, deadline, "walk", WalkUpdates, leaderSlot, npcSlot, npcModel, stats, () => lastUpdate, u => lastUpdate = u);
+            yield return SamplePhase(host, deadline, "walk", WalkUpdates, leaderSlot, npcSlot, npcModel, leader, npc, () => lastUpdate, u => lastUpdate = u);
             Walk(false);
             if (_finished) yield break;
 
-            yield return SamplePhase(host, deadline, "stand2", Stand2Updates, leaderSlot, npcSlot, npcModel, stats, () => lastUpdate, u => lastUpdate = u);
+            yield return SamplePhase(host, deadline, "stand2", Stand2Updates, leaderSlot, npcSlot, npcModel, leader, npc, () => lastUpdate, u => lastUpdate = u);
             if (_finished) yield break;
 
-            Say(stats.Summary());
+            Say(leader.Summary());
+            Say(npc.Summary());
 
-            if (stats.LeaderSamples == 0)
+            string? why = Verdict(leader, npc);
+            if (why != null)
             {
-                Finish(false, "no leader samples recorded");
-                yield break;
-            }
-            if (stats.NpcSamples == 0)
-            {
-                Finish(false, "no NPC samples recorded");
-                yield break;
-            }
-            if (stats.DistinctLeaderMotions.Count < 2)
-            {
-                Finish(false, $"leader did not change motion across stand -> walk -> stand (saw only {stats.DistinctLeaderMotions.Count} motion id)");
-                yield break;
-            }
-            if (stats.MaxHokanSeen == 0)
-            {
-                Finish(false, "leader MotionHokan stayed 0 across all samples");
-                yield break;
-            }
-            if (stats.HokanCountdownSteps == 0)
-            {
-                Finish(false, $"leader MotionHokanLeft never counted down across a motion change (max left seen: {stats.MaxHokanLeftSeen})");
-                yield break;
-            }
-            if (!stats.ReachedSteadyStateAfterBlend)
-            {
-                Finish(false, "leader MotionHokanLeft never reached steady state (<= 1) after counting down");
-                yield break;
-            }
-            if (stats.ActiveClipSamples == 0)
-            {
-                Finish(false, "no active clip (MotionLength > 0) observed on leader");
-                yield break;
-            }
-            if (stats.ClipRangeFailure != null)
-            {
-                Finish(false, $"clip range check failed: {stats.ClipRangeFailure}");
+                Finish(false, why + " | " + leader.Summary() + " | " + npc.Summary());
                 yield break;
             }
 
-            Finish(true, stats.Summary());
+            Finish(true, leader.Summary() + " | " + npc.Summary());
         }
 
         private IEnumerator SamplePhase(
@@ -227,7 +232,8 @@ namespace FFXU.Runtime
             ushort leaderSlot,
             ushort npcSlot,
             string npcModel,
-            BlendStats stats,
+            BlendTracker leaderTrack,
+            BlendTracker npcTrack,
             Func<uint> getLastUpdate,
             Action<uint> setLastUpdate)
         {
@@ -258,10 +264,11 @@ namespace FFXU.Runtime
                         collected++;
                         Actor? leader = FindBySlot(s, leaderSlot);
                         Actor? npc = FindBySlot(s, npcSlot);
-                        if (leader != null)
-                            stats.RecordLeader(s.Update, phase, collected, leader);
-                        if (npc != null && npc.Model == npcModel)
-                            stats.RecordNpc(s.Update, phase, collected, npc);
+                        if (leader != null && (leaderTrack.Record(s.Update, leader) || collected <= 2 || collected % 15 == 0))
+                            Say(FormatActor("leader", s.Update, phase, leader));
+                        if (npc != null && npc.Model == npcModel
+                            && (npcTrack.Record(s.Update, npc) || collected == 1 || collected % 20 == 0))
+                            Say(FormatActor("npc", s.Update, phase, npc));
                     }
                 }
                 yield return null;
@@ -346,86 +353,172 @@ namespace FFXU.Runtime
             Application.Quit(ok ? 0 : 1);
         }
 
-        private sealed class BlendStats
+        /// <summary>
+        /// Checks one actor's motion blend fields update by update against what <c>SG_UpdateMotion</c> does: after a
+        /// motion change with hokan H the blend steps left (<see cref="StepsLeft"/>) read H-1 and then drop by exactly 1
+        /// per update to 0 (the done bit, <c>flags</c> 0x10000, set on the update after <c>left</c> first reads 1); the
+        /// clip span of one motion only changes with a new blend; loops_left drops by one per wrap only. Pure, so EditMode tests
+        /// can feed it actor sequences.
+        /// </summary>
+        internal sealed class BlendTracker
         {
-            public int LeaderSamples;
-            public int NpcSamples;
+            public int Samples;
             public int MotionChanges;
-            public int HokanCountdownSteps;
+            public int BlendsChecked;
+            public int BlendsCompleted;
+            public int CountdownSteps;
             public int ActiveClipSamples;
+            public int LoopWraps;
             public ushort MaxHokanSeen;
-            public ushort MaxHokanLeftSeen;
-            public bool ReachedSteadyStateAfterBlend;
-            public string? ClipRangeFailure;
-            public readonly HashSet<uint> DistinctLeaderMotions = new();
-            private readonly List<string> _countdownTrace = new();
+            public string? Failure;
+            public readonly HashSet<uint> DistinctMotions = new();
+            public readonly List<string> Trace = new();
 
-            private uint _prevLeaderMotion;
-            private ushort _prevLeaderLeft;
-            private bool _hasPrevLeader;
-            private uint _prevNpcMotion;
-            private ushort _prevNpcLeft;
-            private bool _hasPrevNpc;
+            private readonly string _tag;
+            private bool _has;
+            private uint _prevUpdate;
+            private uint _prevMotion;
+            private int _prevSteps;
+            private float _prevFrame;
+            private short _prevLoops;
+            private float _clipStart, _clipLength;
+            private bool _blending;
 
-            public void RecordLeader(uint update, string phase, int phaseStep, Actor a)
+            public BlendTracker(string tag) { _tag = tag; }
+
+            private void Fail(uint update, Actor a, string what)
             {
-                LeaderSamples++;
-                DistinctLeaderMotions.Add(a.Motion);
+                if (Failure == null)
+                    Failure = string.Format(CultureInfo.InvariantCulture, "{0} u={1} mot=0x{2:x8}: {3}", _tag, update, a.Motion, what);
+            }
+
+            /// <summary>One snapshot of the actor. Returns true when this sample is worth logging.</summary>
+            public bool Record(uint update, Actor a)
+            {
+                Samples++;
+                DistinctMotions.Add(a.Motion);
                 if (a.MotionHokan > MaxHokanSeen) MaxHokanSeen = a.MotionHokan;
-                if (a.MotionHokanLeft > MaxHokanLeftSeen) MaxHokanLeftSeen = a.MotionHokanLeft;
                 if (a.MotionLength > 0f) ActiveClipSamples++;
+                if (!ClipRangeMatches(a, out string clip)) Fail(update, a, clip);
 
-                if (ClipRangeFailure == null && !ClipRangeMatches(a, out string clipErr))
-                    ClipRangeFailure = $"leader u={update} ({a.Model} mot=0x{a.Motion:x8}): {clipErr}";
+                int steps = StepsLeft(a);
+                bool consecutive = _has && update == _prevUpdate + 1;
+                bool motionChanged = _has && a.Motion != _prevMotion;
+                bool interesting = !_has || motionChanged || steps > 0 || (_has && steps != _prevSteps);
 
-                bool motionChanged = _hasPrevLeader && a.Motion != _prevLeaderMotion;
-                bool leftChanged = _hasPrevLeader && a.MotionHokanLeft != _prevLeaderLeft;
-                if (motionChanged) MotionChanges++;
-
-                if (_hasPrevLeader && _prevLeaderLeft > 1 && a.MotionHokanLeft < _prevLeaderLeft)
+                if (motionChanged)
                 {
-                    HokanCountdownSteps++;
-                    if (a.MotionHokanLeft <= 1) ReachedSteadyStateAfterBlend = true;
-                    if (_countdownTrace.Count < 16)
-                        _countdownTrace.Add($"{phase}@u{update}:{_prevLeaderLeft}->{a.MotionHokanLeft}");
+                    MotionChanges++;
+                    _clipStart = a.MotionStart;
+                    _clipLength = a.MotionLength;
+                    // Ch_SetMotionSeq loads hokan (0 as 1) and the same update's applied step takes one off.
+                    int hokan = Math.Max(1, (int)a.MotionHokan);
+                    if (consecutive)
+                    {
+                        BlendsChecked++;
+                        if (steps != hokan - 1)
+                            Fail(update, a, string.Format(CultureInfo.InvariantCulture,
+                                "first blend steps left after the change {0} (left={1} done={2}), expected hokan-1={3}",
+                                steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0, hokan - 1));
+                        _blending = steps > 0;
+                        if (Trace.Count < 24)
+                            Trace.Add(string.Format(CultureInfo.InvariantCulture, "u{0}:new h={1} s={2}", update, a.MotionHokan, steps));
+                    }
+                    else
+                        _blending = false;
+                }
+                else if (_has)
+                {
+                    int hokan1 = Math.Max(1, (int)a.MotionHokan) - 1;
+                    bool spanChanged = a.MotionLength > 0f
+                        && (Mathf.Abs(a.MotionStart - _clipStart) > 1e-3f || Mathf.Abs(a.MotionLength - _clipLength) > 1e-3f);
+                    // No motion step this update (SG_UpdateMotion not applied): every field holds.
+                    bool held = steps == _prevSteps && a.MotionFrame == _prevFrame && !spanChanged;
+                    // Ch_SetMotionSeq started another clip under the same id (a motion script): the blend reloads.
+                    bool restarted = consecutive && hokan1 > 0 && steps == hokan1 && (spanChanged || steps >= _prevSteps) && !held;
+                    if (spanChanged && consecutive && !restarted && steps != hokan1)
+                        Fail(update, a, string.Format(CultureInfo.InvariantCulture,
+                            "clip span changed [{0:F3}+{1:F3}] -> [{2:F3}+{3:F3}] without a new blend (steps {4}, hokan {5})",
+                            _clipStart, _clipLength, a.MotionStart, a.MotionLength, steps, a.MotionHokan));
+                    if (restarted)
+                    {
+                        BlendsChecked++;
+                        _blending = true;
+                        if (Trace.Count < 24)
+                            Trace.Add(string.Format(CultureInfo.InvariantCulture, "u{0}:restart h={1} s={2}", update, a.MotionHokan, steps));
+                    }
+                    else if (consecutive && _blending && !held)
+                    {
+                        if (steps != _prevSteps - 1)
+                            Fail(update, a, string.Format(CultureInfo.InvariantCulture,
+                                "blend steps left {0} -> {1} (left={2} done={3}), expected exactly one step per update",
+                                _prevSteps, steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0));
+                        else
+                        {
+                            CountdownSteps++;
+                            if (Trace.Count < 24)
+                                Trace.Add(string.Format(CultureInfo.InvariantCulture, "u{0}:{1}->{2}", update, _prevSteps, steps));
+                        }
+                        if (steps == 0)
+                        {
+                            BlendsCompleted++;
+                            _blending = false;
+                        }
+                    }
+                    else if (consecutive && !_blending && steps > 0 && !held)
+                    {
+                        // Joined part-way (the first sample was mid-blend): it must still step by one.
+                        if (steps == _prevSteps - 1) { _blending = true; CountdownSteps++; }
+                        else
+                            Fail(update, a, string.Format(CultureInfo.InvariantCulture,
+                                "blend steps left {0} -> {1} outside a blend (hokan {2})", _prevSteps, steps, a.MotionHokan));
+                    }
+
+                    // Ch_MotionLoopFrame: under one clip, loops_left only drops by one at a wrap (frame back by the
+                    // length); on the last loop (1) it parks the frame on the clip's last whole frame instead.
+                    // With hokan 1 a restart of the same clip doesn't show in the steps: a jump back may be one.
+                    bool wrappedBack = a.MotionFrame < _prevFrame - 1f;
+                    if (consecutive && !spanChanged && !restarted && !(hokan1 == 0 && wrappedBack))
+                    {
+                        if (a.MotionLoopsLeft != _prevLoops)
+                        {
+                            if (a.MotionLoopsLeft != _prevLoops - 1 || _prevLoops < 1 || (_prevLoops > 1 && !wrappedBack))
+                                Fail(update, a, string.Format(CultureInfo.InvariantCulture,
+                                    "loops_left {0} -> {1} with frame {2:F2} -> {3:F2}: expected one off per wrap",
+                                    _prevLoops, a.MotionLoopsLeft, _prevFrame, a.MotionFrame));
+                            else
+                                LoopWraps++;
+                        }
+                        else if (_prevLoops == 1 && wrappedBack)
+                            Fail(update, a, string.Format(CultureInfo.InvariantCulture,
+                                "frame wrapped {0:F2} -> {1:F2} on the last loop (loops_left 1 parks on the end)",
+                                _prevFrame, a.MotionFrame));
+                    }
+                    if (spanChanged || restarted)
+                    {
+                        _clipStart = a.MotionStart;
+                        _clipLength = a.MotionLength;
+                    }
+                }
+                else
+                {
+                    _clipStart = a.MotionStart;
+                    _clipLength = a.MotionLength;
                 }
 
-                bool log = phaseStep <= 2 || motionChanged || leftChanged || a.MotionHokanLeft > 1 || (phaseStep % 15 == 0);
-                if (log)
-                    Say(FormatActor("leader", update, phase, a));
-
-                _prevLeaderMotion = a.Motion;
-                _prevLeaderLeft = a.MotionHokanLeft;
-                _hasPrevLeader = true;
+                _has = true;
+                _prevUpdate = update;
+                _prevMotion = a.Motion;
+                _prevSteps = steps;
+                _prevFrame = a.MotionFrame;
+                _prevLoops = a.MotionLoopsLeft;
+                return interesting;
             }
 
-            public void RecordNpc(uint update, string phase, int phaseStep, Actor a)
-            {
-                NpcSamples++;
-                if (ClipRangeFailure == null && !ClipRangeMatches(a, out string clipErr))
-                    ClipRangeFailure = $"npc u={update} ({a.Model} mot=0x{a.Motion:x8}): {clipErr}";
-
-                bool motionChanged = _hasPrevNpc && a.Motion != _prevNpcMotion;
-                bool leftChanged = _hasPrevNpc && a.MotionHokanLeft != _prevNpcLeft;
-                bool log = phaseStep == 1 || motionChanged || leftChanged || (phaseStep % 20 == 0);
-                if (log)
-                    Say(FormatActor("npc", update, phase, a));
-
-                _prevNpcMotion = a.Motion;
-                _prevNpcLeft = a.MotionHokanLeft;
-                _hasPrevNpc = true;
-            }
-
-            public string Summary()
-            {
-                string trace = _countdownTrace.Count > 0 ? string.Join(",", _countdownTrace) : "none";
-                return string.Format(
-                    CultureInfo.InvariantCulture,
-                    "leader_samples={0} npc_samples={1} distinct_motions={2} changes={3} max_hokan={4} max_left={5} countdown_steps={6} reached_steady={7} active_clips={8} trace=[{9}]",
-                    LeaderSamples, NpcSamples, DistinctLeaderMotions.Count, MotionChanges,
-                    MaxHokanSeen, MaxHokanLeftSeen, HokanCountdownSteps, ReachedSteadyStateAfterBlend,
-                    ActiveClipSamples, trace);
-            }
+            public string Summary() => string.Format(CultureInfo.InvariantCulture,
+                "{0}: samples={1} motions={2} changes={3} max_hokan={4} blends_checked={5} completed={6} steps={7} active_clips={8} loop_wraps={9} trace=[{10}]",
+                _tag, Samples, DistinctMotions.Count, MotionChanges, MaxHokanSeen, BlendsChecked, BlendsCompleted,
+                CountdownSteps, ActiveClipSamples, LoopWraps, Trace.Count > 0 ? string.Join(",", Trace) : "none");
         }
     }
 }

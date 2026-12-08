@@ -220,5 +220,127 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(MotionBlendSelfTest.ClipRangeMatches(badLength, out string mismatch));
             Assert.That(mismatch, Does.Contain("length mismatch"));
         }
+        // ---- review (B157): the blend countdown's meaning, checked the way SG_UpdateMotion runs it ----
+
+        private const uint Done = MotionBlendSelfTest.BlendDoneFlag;
+
+        private static Actor Sample(uint motion, ushort hokan, ushort left, bool done, float frame,
+            float start = 0f, float length = 28f, short loops = 0)
+        {
+            return new Actor
+            {
+                Motion = motion,
+                MotionFrame = frame,
+                MotionSpeed = 1f,
+                MotionHokan = hokan,
+                MotionHokanLeft = left,
+                Flags = done ? Done : 0u,
+                MotionStart = start,
+                MotionLength = length,
+                MotionEnd = start + length - 1f / 256f,
+                MotionLoopsLeft = loops,
+                MotionLoop = 0xffff,
+            };
+        }
+
+        [Test]
+        public void BlendStepsAndWeightFollowTheGame()
+        {
+            // hokan 4: Ch_SetMotionSeq loads 4, the same update steps (1/4) and leaves 3; the done bit comes with the 1/1 step.
+            var a3 = Sample(1, 4, 3, false, 1f);
+            var a1 = Sample(1, 4, 1, false, 3f);
+            var a1Done = Sample(1, 4, 1, true, 4f);
+            Assert.AreEqual(3, MotionBlendSelfTest.StepsLeft(a3));
+            Assert.AreEqual(1, MotionBlendSelfTest.StepsLeft(a1), "left=1 without the done bit is one step short");
+            Assert.AreEqual(0, MotionBlendSelfTest.StepsLeft(a1Done));
+            Assert.That(MotionBlendSelfTest.BlendWeight(a3), Is.EqualTo(0.25f).Within(1e-6f));
+            Assert.That(MotionBlendSelfTest.BlendWeight(a1), Is.EqualTo(0.75f).Within(1e-6f));
+            Assert.That(MotionBlendSelfTest.BlendWeight(a1Done), Is.EqualTo(1f).Within(1e-6f));
+            // hokan 0 is loaded as 1: done on the first update.
+            Assert.That(MotionBlendSelfTest.BlendWeight(Sample(1, 0, 1, true, 1f)), Is.EqualTo(1f).Within(1e-6f));
+        }
+
+        [Test]
+        public void TrackerAcceptsTheGamesCountdownAndDoneBit()
+        {
+            var t = new MotionBlendSelfTest.BlendTracker("leader");
+            // stand (done), then walk with hokan 4: 3, 2, 1, then 1 + done bit.
+            t.Record(10, Sample(0x11040, 4, 1, true, 20f, 0f, 40f));
+            t.Record(11, Sample(0x11094, 4, 3, false, 1f));
+            t.Record(12, Sample(0x11094, 4, 2, false, 2f));
+            t.Record(13, Sample(0x11094, 4, 1, false, 3f));
+            t.Record(14, Sample(0x11094, 4, 1, true, 4f));
+            t.Record(15, Sample(0x11094, 4, 1, true, 5f));
+            Assert.IsNull(t.Failure, t.Failure);
+            Assert.AreEqual(1, t.BlendsChecked);
+            Assert.AreEqual(1, t.BlendsCompleted);
+            Assert.AreEqual(3, t.CountdownSteps);
+        }
+
+        [Test]
+        public void TrackerFailsWhenOneIsTakenAsDone()
+        {
+            // What a reader that treats left=1 as "finished" would produce: the done bit already set at the first 1.
+            var t = new MotionBlendSelfTest.BlendTracker("leader");
+            t.Record(10, Sample(0x11040, 4, 1, true, 20f, 0f, 40f));
+            t.Record(11, Sample(0x11094, 4, 3, false, 1f));
+            t.Record(12, Sample(0x11094, 4, 2, false, 2f));
+            t.Record(13, Sample(0x11094, 4, 1, true, 3f));
+            Assert.IsNotNull(t.Failure);
+            Assert.That(t.Failure, Does.Contain("one step per update"));
+        }
+
+        [Test]
+        public void TrackerFailsOnAWrongFirstCountAndASkippedStep()
+        {
+            var wrongStart = new MotionBlendSelfTest.BlendTracker("leader");
+            wrongStart.Record(10, Sample(0x11040, 4, 1, true, 20f, 0f, 40f));
+            wrongStart.Record(11, Sample(0x11094, 4, 4, false, 0f));
+            Assert.That(wrongStart.Failure, Does.Contain("expected hokan-1=3"));
+
+            var skipped = new MotionBlendSelfTest.BlendTracker("leader");
+            skipped.Record(10, Sample(0x11040, 4, 1, true, 20f, 0f, 40f));
+            skipped.Record(11, Sample(0x11094, 4, 3, false, 1f));
+            skipped.Record(12, Sample(0x11094, 4, 1, false, 2f));
+            Assert.That(skipped.Failure, Does.Contain("one step per update"));
+        }
+
+        [Test]
+        public void TrackerAllowsHeldUpdatesAndChecksLoops()
+        {
+            var t = new MotionBlendSelfTest.BlendTracker("npc");
+            // Mid-blend hold (no motion step this update), then on.
+            t.Record(1, Sample(7, 4, 1, true, 5f, 0f, 60f, 2));
+            t.Record(2, Sample(8, 4, 3, false, 1f, 0f, 60f, 2));
+            t.Record(3, Sample(8, 4, 3, false, 1f, 0f, 60f, 2));
+            t.Record(4, Sample(8, 4, 2, false, 2f, 0f, 60f, 2));
+            // A wrap takes one loop off; the last loop parks on the end.
+            t.Record(5, Sample(8, 4, 1, false, 59f, 0f, 60f, 2));
+            t.Record(6, Sample(8, 4, 1, true, 0.5f, 0f, 60f, 1));
+            t.Record(7, Sample(8, 4, 1, true, 59f, 0f, 60f, 1));
+            t.Record(8, Sample(8, 4, 1, true, 59f, 0f, 60f, 1));
+            Assert.IsNull(t.Failure, t.Failure);
+            Assert.AreEqual(1, t.LoopWraps);
+
+            var bad = new MotionBlendSelfTest.BlendTracker("npc");
+            bad.Record(1, Sample(8, 4, 1, true, 58f, 0f, 60f, 1));
+            bad.Record(2, Sample(8, 4, 1, true, 1f, 0f, 60f, 1));
+            Assert.That(bad.Failure, Does.Contain("last loop"));
+        }
+
+        [Test]
+        public void VerdictNeedsACompletedBlend()
+        {
+            var leader = new MotionBlendSelfTest.BlendTracker("leader");
+            var npc = new MotionBlendSelfTest.BlendTracker("npc");
+            leader.Record(10, Sample(0x11040, 4, 1, true, 20f, 0f, 40f));
+            leader.Record(11, Sample(0x11094, 4, 3, false, 1f));
+            npc.Record(10, Sample(7, 4, 1, true, 5f, 0f, 60f, 1));
+            Assert.That(MotionBlendSelfTest.Verdict(leader, npc), Does.Contain("done bit"));
+            leader.Record(12, Sample(0x11094, 4, 2, false, 2f));
+            leader.Record(13, Sample(0x11094, 4, 1, false, 3f));
+            leader.Record(14, Sample(0x11094, 4, 1, true, 4f));
+            Assert.IsNull(MotionBlendSelfTest.Verdict(leader, npc));
+        }
     }
 }
