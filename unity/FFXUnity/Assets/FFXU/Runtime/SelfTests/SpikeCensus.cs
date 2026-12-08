@@ -16,6 +16,8 @@ namespace FFXU.Runtime.SelfTests
     /// back, or its place jumps out and back by more than <see cref="JumpShare"/> of the model's size: the game's own
     /// data does it (the game shows it too, or the PS2's skinning hides it).</item>
     /// <item><b>drawn</b>: a drawn bone does the same between frames while the game's did not: FFXU's blend makes it.</item>
+    /// <item><b>turn</b> (either side): a probe half the model's size off the bone, along its own axes, jumps out
+    /// and back, so a bone that spins, shrinks or mirrors for a frame counts even when its own place holds.</item>
     /// </list>
     /// Pure rules are static (<see cref="IsSpike"/>, <see cref="Flips"/>) for the EditMode tests.
     /// </summary>
@@ -30,6 +32,12 @@ namespace FFXU.Runtime.SelfTests
             public Vector3[] GameA = System.Array.Empty<Vector3>(), GameB = System.Array.Empty<Vector3>();
             public float[] DetA = System.Array.Empty<float>(), DetB = System.Array.Empty<float>();
             public Vector3[] DrawnA = System.Array.Empty<Vector3>(), DrawnB = System.Array.Empty<Vector3>();
+            // probes: a point half the model's size off each bone, in the bone's own axes, so a bone that turns,
+            // shrinks or mirrors for a frame moves its probe even when the bone's own place holds still
+            public Vector3[] GameProbeA = System.Array.Empty<Vector3>(), GameProbeB = System.Array.Empty<Vector3>();
+            public Vector3[] DrawnProbeA = System.Array.Empty<Vector3>(), DrawnProbeB = System.Array.Empty<Vector3>();
+            public float[] DrawnDetA = System.Array.Empty<float>(), DrawnDetB = System.Array.Empty<float>();
+            public float[] GameUnit = System.Array.Empty<float>(), DrawnUnit = System.Array.Empty<float>();
             public int GameSeen, DrawnSeen;
             public float Size;
         }
@@ -81,30 +89,47 @@ namespace FFXU.Runtime.SelfTests
         private void SampleGame(Track t, Actor a, uint update)
         {
             int n = a.Bones.Count;
-            if (t.GameA.Length != n) { t.GameA = new Vector3[n]; t.GameB = new Vector3[n]; t.DetA = new float[n]; t.DetB = new float[n]; t.GameSeen = 0; }
+            if (t.GameA.Length != n)
+            {
+                t.GameA = new Vector3[n]; t.GameB = new Vector3[n]; t.DetA = new float[n]; t.DetB = new float[n];
+                t.GameProbeA = new Vector3[n]; t.GameProbeB = new Vector3[n]; t.GameUnit = new float[n]; t.GameSeen = 0;
+            }
             var now = new Vector3[n];
             var det = new float[n];
+            var axes = new Vector3[n];
             Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
             for (int i = 0; i < n; i++)
             {
                 var m = a.Bones[i].Matrix;
                 now[i] = new Vector3(m[12], m[13], m[14]) * 1000f;
                 det[i] = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+                // the bone's (1,1,1) direction in model units: rows 0-2 are its axes
+                axes[i] = new Vector3(m[0] + m[4] + m[8], m[1] + m[5] + m[9], m[2] + m[6] + m[10]) * 1000f;
                 lo = Vector3.Min(lo, now[i]); hi = Vector3.Max(hi, now[i]);
             }
             float size = (hi - lo).magnitude;
             if (size > t.Size) t.Size = size;
+            var probe = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                float len = axes[i].magnitude;
+                if (t.GameUnit[i] <= 0f && len > 1e-6f) t.GameUnit[i] = 0.5f * t.Size / len;
+                probe[i] = now[i] + axes[i] * t.GameUnit[i];
+            }
             if (t.GameSeen >= 2)
                 for (int i = 0; i < n; i++)
                 {
                     bool flip = Flips(t.DetA[i], t.DetB[i], det[i]);
                     bool jump = IsSpike(t.GameA[i], t.GameB[i], now[i], JumpShare * t.Size);
-                    if (!flip && !jump) continue;
+                    bool turn = !flip && !jump && t.GameUnit[i] > 0f
+                        && IsSpike(t.GameProbeA[i], t.GameProbeB[i], probe[i], JumpShare * t.Size);
+                    if (!flip && !jump && !turn) continue;
                     GameFaults++;
                     if (Lines.Count < 60)
-                        Lines.Add($"game {t.Model}#{a.Slot} update {update - 1} element {i}: {(flip ? $"det {t.DetA[i]:G3} -> {t.DetB[i]:G3} -> {det[i]:G3}" : "")}{(jump ? $" jump {(t.GameB[i] - (t.GameA[i] + now[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}");
+                        Lines.Add($"game {t.Model}#{a.Slot} update {update - 1} element {i}: {(flip ? $"det {t.DetA[i]:G3} -> {t.DetB[i]:G3} -> {det[i]:G3}" : "")}{(jump ? $" jump {(t.GameB[i] - (t.GameA[i] + now[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}{(turn ? $" turn {(t.GameProbeB[i] - (t.GameProbeA[i] + probe[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}");
                 }
             System.Array.Copy(t.GameB, t.GameA, n); System.Array.Copy(now, t.GameB, n);
+            System.Array.Copy(t.GameProbeB, t.GameProbeA, n); System.Array.Copy(probe, t.GameProbeB, n);
             System.Array.Copy(t.DetB, t.DetA, n); System.Array.Copy(det, t.DetB, n);
             t.GameSeen++;
         }
@@ -113,26 +138,52 @@ namespace FFXU.Runtime.SelfTests
         {
             int n = _bones.Count;
             if (n == 0) return;
-            if (t.DrawnA.Length != n) { t.DrawnA = new Vector3[n]; t.DrawnB = new Vector3[n]; t.DrawnSeen = 0; }
+            if (t.DrawnA.Length != n)
+            {
+                t.DrawnA = new Vector3[n]; t.DrawnB = new Vector3[n]; t.DrawnProbeA = new Vector3[n]; t.DrawnProbeB = new Vector3[n];
+                t.DrawnDetA = new float[n]; t.DrawnDetB = new float[n]; t.DrawnUnit = new float[n]; t.DrawnSeen = 0;
+            }
             var root = _bones[0] != null ? _bones[0].root : null;
+            var toRoot = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
             var now = new Vector3[n];
+            var probe = new Vector3[n];
+            var det = new float[n];
             Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
             for (int i = 0; i < n; i++)
             {
                 if (_bones[i] == null) return;
-                now[i] = root != null ? root.InverseTransformPoint(_bones[i].position) : _bones[i].position;
+                var m = toRoot * _bones[i].localToWorldMatrix;
+                now[i] = m.MultiplyPoint3x4(Vector3.zero);
+                probe[i] = m.MultiplyVector(Vector3.one);
+                det[i] = m.determinant;
                 lo = Vector3.Min(lo, now[i]); hi = Vector3.Max(hi, now[i]);
             }
             float size = (hi - lo).magnitude;
+            for (int i = 0; i < n; i++)
+            {
+                float len = probe[i].magnitude;
+                if (t.DrawnUnit[i] <= 0f && len > 1e-6f) t.DrawnUnit[i] = 0.5f * size / len;
+                probe[i] = now[i] + probe[i] * t.DrawnUnit[i];
+            }
             if (t.DrawnSeen >= 2)
                 for (int i = 0; i < n; i++)
                 {
-                    if (!IsSpike(t.DrawnA[i], t.DrawnB[i], now[i], JumpShare * size)) continue;
+                    bool jump = IsSpike(t.DrawnA[i], t.DrawnB[i], now[i], JumpShare * size);
+                    bool flip = !jump && Flips(t.DrawnDetA[i], t.DrawnDetB[i], det[i]);
+                    bool turn = !jump && !flip && t.DrawnUnit[i] > 0f
+                        && IsSpike(t.DrawnProbeA[i], t.DrawnProbeB[i], probe[i], JumpShare * size);
+                    if (!jump && !flip && !turn) continue;
                     DrawnFaults++;
                     if (Lines.Count < 60)
-                        Lines.Add($"drawn {t.Model}#{a.Slot} at update {update} bone {i} ({_bones[i].name}, element {_elements[i]}): out {(t.DrawnB[i] - (t.DrawnA[i] + now[i]) * 0.5f).magnitude:F3} of size {size:F3}");
+                        Lines.Add($"drawn {t.Model}#{a.Slot} at update {update} bone {i} ({_bones[i].name}, element {_elements[i]}): "
+                            + (jump ? $"out {(t.DrawnB[i] - (t.DrawnA[i] + now[i]) * 0.5f).magnitude:F3}"
+                                : flip ? $"det {t.DrawnDetA[i]:G3} -> {t.DrawnDetB[i]:G3} -> {det[i]:G3}"
+                                : $"turn {(t.DrawnProbeB[i] - (t.DrawnProbeA[i] + probe[i]) * 0.5f).magnitude:F3}")
+                            + $" of size {size:F3}");
                 }
             System.Array.Copy(t.DrawnB, t.DrawnA, n); System.Array.Copy(now, t.DrawnB, n);
+            System.Array.Copy(t.DrawnProbeB, t.DrawnProbeA, n); System.Array.Copy(probe, t.DrawnProbeB, n);
+            System.Array.Copy(t.DrawnDetB, t.DrawnDetA, n); System.Array.Copy(det, t.DrawnDetB, n);
             t.DrawnSeen++;
         }
 
