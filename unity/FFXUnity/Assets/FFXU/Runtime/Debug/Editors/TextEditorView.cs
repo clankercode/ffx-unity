@@ -473,10 +473,10 @@ namespace FFXU.Runtime.DebugTools
             key.style.flexShrink = 0;
             row.Add(key);
 
-            var mine = new VisualElement { style = { flexGrow = 1, flexBasis = 0, flexDirection = FlexDirection.Column, marginRight = 8 } };
+            var mine = new VisualElement { style = { flexGrow = 1, flexBasis = 0, minWidth = 0, flexDirection = FlexDirection.Column, marginRight = 8 } };
             var tf = new TextField { multiline = true, name = "l-text" };
             EditorUi.StyleTextField(tf);
-            tf.style.whiteSpace = WhiteSpace.Normal;
+            tf.style.maxHeight = 160;
             tf.RegisterValueChangedCallback(ev =>
             {
                 if (row.userData is TextLine line && _state.Current != null)
@@ -497,6 +497,7 @@ namespace FFXU.Runtime.DebugTools
             others.name = "l-others";
             others.style.flexGrow = 1;
             others.style.flexBasis = 0;
+            others.style.minWidth = 0;
             others.style.whiteSpace = WhiteSpace.Normal;
             row.Add(others);
 

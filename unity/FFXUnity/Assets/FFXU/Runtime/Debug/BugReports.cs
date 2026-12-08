@@ -850,7 +850,7 @@ namespace FFXU.Runtime
             _box.usageHints = UsageHints.DynamicTransform;
             Ui.Label(_box, "pc-report-title", "Bug report");
             Ui.Label(_box, "pc-report-note", "What is wrong? The report keeps a screenshot of the game as it was, the room's map, the game state and your saves.");
-            _input = new TextField { name = "pc-report-input", multiline = true, isDelayed = false };
+            _input = UI.UiTextFields.ConfigureMultiline(new TextField { name = "pc-report-input", multiline = true, isDelayed = false });
             _input.AddToClassList("pc-report-input");
             _input.style.height = 116;
             _input.RegisterCallback<KeyDownEvent>(BoxKeys, TrickleDown.TrickleDown);
@@ -1278,13 +1278,18 @@ namespace FFXU.Runtime
             double now = Time.realtimeSinceStartupAsDouble;
             if (_testStage == 1 && now >= _testAt)
             {
-                Stage("box shot");
-                _boxShot = Capture();
                 _input!.SetValueWithoutNotify(_testText);
                 _testStage = 2;
-                _testAt = now + 1.2;
+                _testAt = now + 0.4;
             }
-            else if (_testStage == 2 && now >= _testAt) Submit();
+            else if (_testStage == 2 && now >= _testAt)
+            {
+                Stage("box shot");
+                _boxShot = Capture();
+                _testStage = 3;
+                _testAt = now + 0.8;
+            }
+            else if (_testStage == 3 && now >= _testAt) Submit();
         }
 
         private bool TimedOut() => Time.realtimeSinceStartupAsDouble - _startedAt > TimeoutSeconds;
