@@ -18,7 +18,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         string Member(int chr);
     }
 
-    /// <summary>One category tab: FFXU's grouping of the game's single list by command record <c>+0x17</c>.</summary>
+    /// <summary>One category tab: FFXU's grouping of the game's single list by command record <c>+0x18</c>.</summary>
     public readonly struct AbilitiesTab
     {
         public readonly int Category;

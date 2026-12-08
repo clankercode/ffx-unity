@@ -49,7 +49,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary><c>TkMenuCtrlAbility</c> state: the list waits for input.</summary>
         public const uint CtrlList = 4;
 
-        /// <summary>Command categories (record <c>+0x17</c>) the page groups into tabs.</summary>
+        /// <summary>Command categories (record <c>+0x18</c>) the page groups into tabs.</summary>
         public const byte CategoryBlack = 1;
         public const byte CategoryWhite = 2;
         public const byte CategorySkill = 3;
