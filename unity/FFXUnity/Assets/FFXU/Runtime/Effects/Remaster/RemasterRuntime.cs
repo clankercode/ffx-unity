@@ -105,8 +105,9 @@ namespace FFXU.Runtime.Effects.Remaster
                 var actor = p.Event.Slot >= 0 ? world.ActorRoot((ushort)p.Event.Slot) : null;
                 p.Handler.OnEvent(p.Event, context.With(actor, Matrix4x4.Translate(p.Event.Position)));
                 // A boss death without a native op_et_eff part (D == 0) gets no actor alpha from the game;
-                // fade its body in Remastered only (Classic stays the game's own look).
-                if (p.Event.Kind == FxEvent.Death && p.Event.D == 0 && p.Event.Slot >= 0)
+                // fade its body in Remastered only (Classic stays the game's own look). Only one the pyreflies take
+                // (lane B160: a boss the game keeps for a cutscene is never reported by the native side).
+                if (p.Event.Kind == FxEvent.Death && p.Event.D == 0 && p.Event.Slot >= 0 && PyreSmoke.IsFiendDeath(p.Event))
                     world.FadeActor((ushort)p.Event.Slot, p.Event.Update + 1, 16);
                 _test?.Fired(p.Event);
             }
