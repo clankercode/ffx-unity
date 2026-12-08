@@ -686,6 +686,13 @@ at full resolution and 60 fps while orbiting the third-person camera (`orbit-cli
 `--path-detail=on|off` override those live Graphics rows for a run. `--flora-seabed-log` (dev builds) prints one `ffx flora seabed:` line per
 seabed candidate part: its bounds, the water level, the normals, and the share of triangles that mirror about the
 water onto land above it (`reflection=True` parts get no sea plants, lane B65).
+Lane B141: every room line also gives `pop-in Nf uncovered before the reveal (hold M ms)`: the frames the room was
+drawn, not covered, before its foliage appeared, and how long the reveal hold kept the game under the cover.
+`--foliage-popin-check` fails a planted room with N above 0; `--no-foliage-hold` turns the hold off (the before run).
+The cover is the game's room fade (screen filter slot 4); a room the game entered under it keeps the black until FFXU
+shows the room and its foliage is ready. `--foliage-distance-ab=S` compares the 1x and 2x fade distances in each room:
+`dist-1x`/`dist-2x` pictures (also per `--foliage-cam` view) and S s of each, two rounds, with main-thread work,
+render thread and GPU (mean, p95, p99). `--foliage-distance-scale=F` runs at another scale.
 
 ## Build speed and the build locks
 
