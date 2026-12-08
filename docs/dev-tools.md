@@ -1070,11 +1070,12 @@ Remastered look a feathered dark band (no edges) sits behind them for contrast, 
   Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
   and passes when the story returns to room 124. `--blitz-probe` passes as soon as room 62 is seen. It logs the match
   record once a second (`ffx selftest blitz: match ...`).
-- `--blitz-talk=MAP:WORKER,...` walks the player (click-to-move) to the talk point of each listed worker once, when
-  the player has control in that map, and presses Confirm there. Use it for story steps that wait for the player.
+- `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.
+  `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks into a point
+  given in game space, for the game's area triggers (type-3 workers), which fire on entry.
 - Story recipe from developer save 28 (Luca café, story 518): `--devsave=28 --assume-focus --mute --selftest-blitz
-  --blitz-talk=72:33 --blitz-speed=8 --blitz-seconds=1700`. It plays the locker-room scenes, the match, halftime,
-  the results and the return to room 124.
+  --blitz-talk=72@-102.39;-3.96;-6.46 --blitz-speed=8 --blitz-seconds=1700`. The point is lchb13 worker 33's trigger.
+  The run plays the locker-room scenes, the match, halftime, the results and the return to room 124.
 - Recipe from developer save 24 (Luca, story 430): `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-speed=8
   --blitz-warp=62,0 --blitz-warp-story=440 --blitz-seconds=900`. It runs at ×8 until the match and at ×1 during it.
 
