@@ -112,13 +112,14 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
 {
     // ---- 1. the game's water, exactly as the classic path draws it --------------------------------------------------
     float3 flatN = normalize(normal), n = flatN, v = normalize(world - GetCameraPositionWS());
+    float3 nt = float3(0, 0, 1);
     float4 reflectN = float4(.56, .70, .80, 1), reflectV = reflectN;
     if (_HasCube > .5)
     {
         float3 a = SAMPLE_TEXTURE2D(_Normal1, sampler_Normal1, lerp(uvs.xy, uvs.zw, _UVSets.z) + Scroll(_ScrollN1.xy)).rgb;
         float3 b = SAMPLE_TEXTURE2D(_Normal2, sampler_Normal2, lerp(uvs.xy, uvs.zw, _UVSets.w) + Scroll(_ScrollN2.xy)).rgb;
         float3 t = dot(tangent, tangent) < 1e-6 ? float3(-1, 0, 0) : normalize(tangent);
-        float3 nt = normalize(a + b - 1); n = normalize(nt.x * t - nt.y * cross(t, n) + nt.z * n);
+        nt = normalize(a + b - 1); n = normalize(nt.x * t - nt.y * cross(t, n) + nt.z * n);
         reflectN = SAMPLE_TEXTURECUBE(_Cube, sampler_Cube, n);
         reflectV = SAMPLE_TEXTURECUBE(_Cube, sampler_Cube, reflect(v, n));
     }
@@ -160,17 +161,40 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
     float edgeAlpha = mode < .5 ? smoothstep(0, .18, c.a) : mode < 1.5 ? saturate(c.a) : 1;
 
     // ---- 2. reflections -----------------------------------------------------------------------------------------------
-    float flatFacing = saturate(dot(-v, flatN));
+    // lane B164: outer open-sea cylinders/bowls (swin02, slik00, bsil00, lchb01/02, ptkl*, cdsp02, bsil05_a) sit
+    // around and below the level sea plane with vertical cylinder normals; evaluate Fresnel, wave ripple and distance
+    // fade on the virtual horizontal sea plane at y = _FfxuWaterPlane.x so reflections stay C∞ continuous to the horizon.
+    bool outerSea = _WaterOuterSea > .5;
+    float eyeAbove = GetCameraPositionWS().y - _FfxuWaterPlane.x;
+    float3 effFlatN = flatN;
+    float3 effN = n;
+    float effDepth = depth;
+    if (outerSea)
+    {
+        effFlatN = float3(0, 1, 0);
+        if (_HasCube > .5)
+        {
+            float3 ht = float3(tangent.x, 0, tangent.z);
+            float htSq = dot(ht, ht);
+            ht = htSq < 1e-6 ? float3(-1, 0, 0) : ht * rsqrt(htSq);
+            effN = normalize(nt.x * ht - nt.y * cross(ht, effFlatN) + nt.z * effFlatN);
+        }
+        else effN = effFlatN;
+        effDepth = (eyeAbove > 0 && v.y < -1e-5)
+            ? (eyeAbove / max(-v.y, 1e-4)) * max(dot(v, GetViewForwardDir()), .05)
+            : 1e6;
+    }
+    float flatFacing = saturate(dot(-v, effFlatN));
     float normalWeight = _FfxuWaterSeaExtra.x;
-    float3 fresN = normalize(lerp(flatN, n, normalWeight));
+    float3 fresN = normalize(lerp(effFlatN, effN, normalWeight));
     float facing = saturate(dot(-v, fresN));
     float maxReflect = _FfxuWaterSea.x > 0 ? _FfxuWaterSea.x : 1;
     float fres = FfxuRoughFresnel(facing, _FfxuWaterReflect.z, maxReflect);
     float clearFres = FfxuFresnel(flatFacing, _FfxuWaterReflect.z);
     // camera-aligned wave ripple (invariant to camera yaw), stretched vertically at grazing open-sea distances so
     // sky and clouds break up into shimmering wave reflections instead of blurry static smears
-    float2 rippleTilt = mul((float3x3)UNITY_MATRIX_V, n - flatN).xy;
-    float farWave = smoothstep(200.0, 900.0, depth);
+    float2 rippleTilt = mul((float3x3)UNITY_MATRIX_V, effN - effFlatN).xy;
+    float farWave = smoothstep(200.0, 900.0, effDepth);
     float verticalBoost = lerp(1.0, lerp(1.2, 2.6, 1 - flatFacing), farWave);
     float2 ripple = float2(rippleTilt.x, rippleTilt.y * verticalBoost) * _FfxuWaterReflect.y;
     float4 mirror = 0;
@@ -178,39 +202,43 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
     if (method > .5 && method < 1.5)
     {
         float dist = abs(world.y - _FfxuWaterPlane.x);
-        if (_FfxuWaterPlane.y > .5 && dist < _FfxuWaterPlane.z)
+        bool onMirror = outerSea ? (eyeAbove > 0 && v.y < 0) : (dist < _FfxuWaterPlane.z);
+        if (_FfxuWaterPlane.y > .5 && onMirror)
         {
-            float planeFade = saturate((_FfxuWaterPlane.z - dist) / max(_FfxuWaterPlane.z * .25, 1e-3));
+            float planeFade = outerSea
+                ? smoothstep(0.0, 0.004, -v.y)
+                : saturate((_FfxuWaterPlane.z - dist) / max(_FfxuWaterPlane.z * .25, 1e-3));
             float distFade = 1;
             if (_FfxuWaterSea.z > _FfxuWaterSea.y)
             {
-                float dt = saturate((depth - _FfxuWaterSea.y) / (_FfxuWaterSea.z - _FfxuWaterSea.y));
+                float dt = saturate((effDepth - _FfxuWaterSea.y) / (_FfxuWaterSea.z - _FfxuWaterSea.y));
                 dt = dt * dt * (3 - 2 * dt);
                 distFade = lerp(1, _FfxuWaterSea.w, dt);
             }
             float sheetEdge = 1;
-            if (_FfxuWaterSeaExtra.y > 0)
+            if (!outerSea && _FfxuWaterSeaExtra.y > 0)
             {
                 float edgeDist = min(min(world.x - _FfxuWaterBounds.x, _FfxuWaterBounds.z - world.x),
                                      min(world.z - _FfxuWaterBounds.y, _FfxuWaterBounds.w - world.z));
                 float ef = saturate(edgeDist / _FfxuWaterSeaExtra.y);
                 ef = ef * ef * (3 - 2 * ef);
                 // keep near-camera shore/dock reflections full strength; feather only distant outer sheet boundaries
-                sheetEdge = lerp(1, ef, smoothstep(350.0, 650.0, depth));
+                sheetEdge = lerp(1, ef, smoothstep(350.0, 650.0, effDepth));
             }
             mirror = float4(SAMPLE_TEXTURE2D(_FfxuWaterReflection, sampler_FfxuWaterReflection, saturate(screen + ripple)).rgb,
                 planeFade * distFade * sheetEdge);
         }
     }
     else if (method > 1.5)
-        mirror = FfxuScreenReflect(world, reflect(v, n));
-    // R: reflection share, attenuated by room fog so foggy horizons and mesh boundaries stay seamless
-    float R = saturate(fres * _FfxuWaterPlane.w * mirror.a * (1 - fogT)) * edgeAlpha;
+        mirror = FfxuScreenReflect(world, reflect(v, effN));
+    // Rbase: surface reflection share, attenuated by room fog so foggy horizons stay seamless
+    float Rbase = saturate(fres * _FfxuWaterPlane.w * mirror.a * (1 - fogT));
+    float R = Rbase * edgeAlpha;
 
     // ---- 3. the scene under the surface -------------------------------------------------------------------------------
     float s = 0;
     float3 below = 0;
-    if (_FfxuWaterClear.x > .5 && mode < 1.5 && _WaterClarity.y > 0 && edgeAlpha > 0)
+    if (!outerSea && _FfxuWaterClear.x > .5 && mode < 1.5 && _WaterClarity.y > 0 && edgeAlpha > 0)
     {
         bool sky;
         float2 refr = saturate(screen + ripple * .5);
@@ -249,11 +277,23 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
         P = (1 - sIn) * P + sIn * below;
         a = 1 - (1 - sIn) * (1 - a);
     }
-    if (R > 0)
+    if (Rbase > 0)
     {
-        P = R * mirror.rgb + (1 - R) * P;
-        if (mode < .5) a = R + (1 - R) * a;
-        else if (mode < 1.5) a = lerp(a, R + (1 - R) * a, edgeAlpha);
+        if (mode < .5)
+        {
+            P = R * mirror.rgb + (1 - R) * P;
+            a = R + (1 - R) * a;
+        }
+        else if (mode < 1.5)
+        {
+            // lane B164: SrcAlpha/OneMinusSrcAlpha layers blend Rbase inside the layer while keeping alpha = a, so
+            // overlapping inner/outer sea sheets conserve energy (sum = 1) with zero seam or halo at any alpha.
+            P = Rbase * a * mirror.rgb + (1 - Rbase) * P;
+        }
+        else
+        {
+            P = R * mirror.rgb + (1 - R) * P;
+        }
     }
     if (mode > 1.5) return float4(P, c.a);
     if (mode > .5) return float4(P / max(a, 1e-4), a);
