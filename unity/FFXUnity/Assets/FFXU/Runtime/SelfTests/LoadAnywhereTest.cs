@@ -32,7 +32,7 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(1100)]
     internal sealed class LoadAnywhereTest : MonoBehaviour
     {
-        private enum Phase { Boot, Saving, Arrange, Settle, ShotHome, ShotPage, ShotPrompt, Loading, Again, AgainLoading, Repeat, RepeatLoading, Done }
+        private enum Phase { Boot, Saving, Arrange, Settle, ShotHome, ShotPage, ShotPrompt, ShotConfirm, Loading, Again, AgainLoading, Repeat, RepeatLoading, Done }
         private enum Place { Cutscene, Dialogue, Movie, FieldMenu, Battle, MapChange, Title }
         private static readonly Place[] AllPlaces = { Place.Cutscene, Place.Dialogue, Place.Movie, Place.FieldMenu, Place.Battle, Place.MapChange };
         /// <summary>The places to load from: all, or <c>--load-anywhere-places=FieldMenu,Battle</c> (a retry of some).</summary>
@@ -166,6 +166,8 @@ namespace FFXU.Runtime
                     Next(Phase.ShotPrompt, now); break;
                 case Phase.ShotPrompt when elapsed > .4:
                     Shot("load-anywhere-prompt");
+                    Next(Phase.ShotConfirm, now); break;
+                case Phase.ShotConfirm when elapsed > .2:
                     _tookCoverShot = false;
                     if (!ui.OwnedSaves.ConfirmAccepts) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Right = true, AnyKey = true });
                     ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
@@ -277,7 +279,13 @@ namespace FFXU.Runtime
                     // the developer save's jump is queued (or its new map not started): code 5 is the place
                     return game.LoadAvailability == 5 || w.MapChange;
                 case Place.Title:
-                    return w.Map == TitleMap && game.LoadAvailability == 1;
+                    if (w.Map == TitleMap && game.LoadAvailability == 1) return true;
+                    if (w.Map == TitleMap && game.LoadAvailability == 6 && now - _lastTap > 1.5)
+                    {
+                        _host!.TapUpdates(LoadRoute.ConfirmScan);
+                        _lastTap = now;
+                    }
+                    return false;
             }
             return false;
         }
