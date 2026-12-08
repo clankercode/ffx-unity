@@ -896,6 +896,26 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
   --selftest-mods="${box#*:}/samples-mods" --battle=8,0,4 --mods-battle-stay=25
 ```
 
+### Followers on the drawn model (lane B146)
+
+`--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
+the monsters moving, how far what follows a battler on the screen is from where its head is drawn. Each frame, for
+every battler with a head point and a posed head bone, it compares the followers' point (`ffxu.state.battlers[i].x/y`
+with mods on, the same shared point otherwise) with the head drawn this frame (the head bone where StateView3D posed
+it, plus the game's offset from it), both through this frame's camera, and the game's own point beside it (the old,
+stepped followers). It reports mean and max pixel error and the frames the point held still while the head moved, per
+`--follow-plan=FPS@SPEED,...` step (default `90@1,90@2,144@1,144@2`, `--follow-seconds=S` each, default 8) in the log
+and `<data>/follow-smooth.txt`. `--follow-legacy` makes every follower use the game's point again (the before run).
+`--follow-clip=DIR` records 6 s at 60 fps before the first step (JPEG frames and a frames.csv under `<data>/DIR`);
+`--follow-cost=S` then measures S seconds uncapped: main-thread work minus present waits, render thread, GPU and the
+mods' own time (mean, p95, p99). It passes with every step's max within `--follow-max-px` (default 2) and at most
+`--follow-max-held` (default 0) held frames.
+
+```
+tools/test-box.sh (not published) --host local-box run --headless --fresh --timeout 200 -- --devsave=51 --mute \
+  --selftest-follow-smooth --battle=34,0,4
+```
+
 ## Atel scripts viewer & live debugger
 
 The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds only; lanes B68 & B73, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script, live VM workers, story-progress / storage-0 write watches, and opcode-`0x40` instruction breakpoints:
