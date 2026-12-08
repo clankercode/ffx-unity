@@ -574,6 +574,13 @@ Button.abilities-back:hover {
  * Classic PS2 navy look (.abilities-classic)
  * ============================================================================ */
 
+.abilities-classic .ui-panel {
+    background-color: rgba(10, 14, 40, 0.94);
+    border-color: #8a8fb8;
+    border-top-color: #c9cde8;
+    border-radius: 0;
+}
+
 .abilities-classic .abilities-header,
 .abilities-classic .abilities-list-head,
 .abilities-classic .abilities-footer {
