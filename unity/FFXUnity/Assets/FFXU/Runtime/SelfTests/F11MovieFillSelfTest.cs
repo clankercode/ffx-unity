@@ -225,6 +225,17 @@ namespace FFXU.Runtime.SelfTests
             double settle = Time.realtimeSinceStartupAsDouble + 1.0;
             while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
 
+            // Review (B155): --f11-shot=PATH writes one picture of the movie and its fill before the toggles.
+            string? shot = GameSettings.Arg("f11-shot");
+            if (!string.IsNullOrEmpty(shot))
+            {
+                yield return new WaitForEndOfFrame();
+                ScreenCapture.CaptureScreenshot(shot);
+                yield return null;
+                yield return null;
+                Debug.Log($"ffx f11-movie: shot {Path.GetFileName(shot)} at {Screen.width}x{Screen.height} look={(Looks.LiveLook.Classic ? "classic" : "remastered")}");
+            }
+
             long f0 = vp.frame;
             int w0 = Screen.width, h0 = Screen.height;
             bool startFs = FullscreenToggle.IsFullscreen(Screen.fullScreenMode);
