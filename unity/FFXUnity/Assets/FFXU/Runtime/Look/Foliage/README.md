@@ -101,10 +101,19 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
 - `--foliage=off|low|high|on` for a run (before and after pictures).
 - `--foliage-grass=off`, `--flora-cover=off`, `--flora-moss=off`, `--flora-bushes=off`, `--flora-underwater=off`, `--flora-detail=off`, `--flora-r6-only`: isolate individual layers for visual checks and per-kind cost benchmarks.
 - `--look=classic` forces Off.
+- Lane B141 (`foliage-distance`): every layer fades at twice its pre-B141 distance (`FoliageDistances`, `Scale` 2:
+  grass 800/440, ground cover 600/360, bushes 840/480, underwater 920/560, detail 350, vines 760/480, joint plants
+  480/300, High/Low), still shrinking over the last 25-30% in each shader. Underwater motes keep their 220 cap.
+- Lane B141: a room shown under a full cover (the game's black fade, or the loading screen) holds the game and its
+  sound at that update until its foliage is revealed (`FoliageRevealHold`, capped at 2 s, set-up budget 6 ms a frame
+  while held), so the picture the cover lifts to has its plants. Uncovered arrivals (warps), Classic, Foliage Off and
+  rooms with nothing to set up never hold. `--no-foliage-hold` (or `--no-hold`) turns it off.
 
 ## Checks
 
-- `tools/unity.sh test`: `FoliageRulesTests`, `FoliageGrassTests`, `FloraTests`, `LevelImportGuardTests`.
+- `tools/unity.sh test`: `FoliageRulesTests`, `FoliageGrassTests`, `FloraTests`, `FoliageRevealHoldTests`, `LevelImportGuardTests`.
+- Pop-in (lane B141): each room line in `report.txt` ends `pop-in Nf uncovered before the reveal (hold M ms)`;
+  `--foliage-popin-check` fails a planted room with N above 0. `--foliage-room-clip=S` reports the same for bsil00 to bsil02.
 - `--selftest-foliage=DIR --devsave=7 --foliage-walk=20,41` (and `--devsave=10 --foliage-walk=69,17/83` for Besaid village): captures `classic`, `r6`, and full `foliage` stills per view (`FoliageViews`), verifies each flora kind is present and drawn in Remastered only; `--foliage-audit` adds per-class material counts and isolated feature diff×8 pictures; `--foliage-view-clip=S` records S seconds at 60 fps per view; `--foliage-cost=S` measures step-by-step per-frame work (main work, render thread, GPU Frame Time, mean and p95) for `off`, `r6`, `+cover`, `+moss`, `+bushes`, `+underwater`, `+detail`.
 
 ## Applying it everywhere
