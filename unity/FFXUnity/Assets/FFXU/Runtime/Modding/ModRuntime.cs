@@ -463,8 +463,12 @@ namespace FFXU.Modding
                 if (cam != null && BattlerPoints.Head(s, mb.Index, out var at))
                 {
                     var vp = cam.WorldToViewportPoint(at);
-                    on = vp.z > 0 && vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f;
-                    x = vp.x; y = 1 - vp.y;
+                    if (vp.z > 0f && float.IsFinite(vp.x) && float.IsFinite(vp.y)
+                        && vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f)
+                    {
+                        on = true;
+                        x = vp.x; y = 1f - vp.y;
+                    }
                 }
                 if (mb.OnScreen != on || mb.X != x || mb.Y != y) { mb.OnScreen = on; mb.X = x; mb.Y = y; list[i] = mb; }
             }
