@@ -183,6 +183,130 @@ namespace FFXU.Runtime.Looks
             return max > 1e-4f && max <= PropSize;
         }
 
+        /// <summary>Lane B165: a part is a flat card when its thinnest side is at most this many game units...</summary>
+        public const float CardThickness = 2;
+
+        /// <summary>...and at most this share of its longest side.</summary>
+        public const float CardRatio = .1f;
+
+        /// <summary>
+        /// The size of <paramref name="local"/> along the mesh's own axes once placed (an oriented box: a door or a
+        /// banner turned 45° about the vertical stays thin, where its world AABB would not).
+        /// </summary>
+        public static Vector3 OrientedSize(Bounds local, Matrix4x4 localToWorld)
+        {
+            var s = local.size;
+            return new Vector3(
+                s.x * ((Vector3)localToWorld.GetColumn(0)).magnitude,
+                s.y * ((Vector3)localToWorld.GetColumn(1)).magnitude,
+                s.z * ((Vector3)localToWorld.GetColumn(2)).magnitude);
+        }
+
+        /// <summary>
+        /// Lane B165: a flat card (a door leaf, poster, banner, flag, sign, rug or floor decal: its thinnest side
+        /// <see cref="CardThickness"/> units or less and <see cref="CardRatio"/> of its longest or less) never casts.
+        /// The painting already shades it, and a sheet with no depth throws a long hard blade across the floor (owner,
+        /// lchb13's door) or sits on the floor it lies on. Solid props (crates, pots, barrels, statues) keep casting.
+        /// </summary>
+        public static bool IsFlatCard(Vector3 size)
+        {
+            if (!float.IsFinite(size.x) || !float.IsFinite(size.y) || !float.IsFinite(size.z)) return false;
+            float min = Mathf.Min(size.x, Mathf.Min(size.y, size.z));
+            float max = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+            return max > 1e-4f && min <= CardThickness && min <= CardRatio * max;
+        }
+
+        /// <summary>
+        /// ...and at least this share of its triangle area faces along that thin side (<see cref="SheetShare"/>): a
+        /// poster or a door leaf is nearly all front and back, a grille, a gate of bars or a ship's wheel is mostly the
+        /// sides of its bars (lane B165 census: those score 0 to 0.31, posters and doors 0.85 to 1).
+        /// </summary>
+        public const float CardSheetShare = .7f;
+
+        /// <summary>
+        /// ...and at most this many triangles per square unit of its face (longest × middle side): low detail. A relief
+        /// carved into a slab faces front like a sheet but is dense (lane B165 census).
+        /// </summary>
+        public const float CardDensity = 1f;
+
+        /// <summary>
+        /// The share of a mesh's triangle area whose normal lies within about 25° of axis <paramref name="thinAxis"/>
+        /// (0 x, 1 y, 2 z of the mesh), with the mesh's own axes stretched by <paramref name="scale"/> (the placed
+        /// size per axis, as <see cref="OrientedSize"/> takes it). 0 for an empty or degenerate mesh.
+        /// </summary>
+        public static float SheetShare(IReadOnlyList<Vector3> vertices, IReadOnlyList<int> triangles, Vector3 scale, int thinAxis)
+        {
+            double total = 0, facing = 0;
+            for (int t = 0; t + 2 < triangles.Count; t += 3)
+            {
+                int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
+                if ((uint)i0 >= (uint)vertices.Count || (uint)i1 >= (uint)vertices.Count || (uint)i2 >= (uint)vertices.Count) continue;
+                var a = Vector3.Scale(vertices[i0], scale);
+                var n = Vector3.Cross(Vector3.Scale(vertices[i1], scale) - a, Vector3.Scale(vertices[i2], scale) - a);
+                double area = n.magnitude;
+                if (!(area > 1e-12)) continue;
+                total += area;
+                if (Mathf.Abs(n[thinAxis]) > .9f * area) facing += area;
+            }
+            return total > 0 ? (float)(facing / total) : 0;
+        }
+
+        /// <summary>The smallest of <paramref name="size"/>'s three sides: 0 x, 1 y, 2 z.</summary>
+        public static int ThinAxis(Vector3 size) => size.x <= size.y ? (size.x <= size.z ? 0 : 2) : (size.y <= size.z ? 1 : 2);
+
+        /// <summary>
+        /// The full card test (lane B165): flat by its own axes (<see cref="IsFlatCard(Vector3)"/>), a sheet
+        /// (<see cref="CardSheetShare"/>) and low detail (<see cref="CardDensity"/>). Thin but detailed parts (a gate of
+        /// bars, a wheel, a carved relief) keep casting.
+        /// </summary>
+        public static bool IsFlatCard(Vector3 size, float sheetShare, int triangleCount)
+        {
+            if (!IsFlatCard(size)) return false;
+            if (!(sheetShare >= CardSheetShare)) return false;
+            // the face is the two longer sides (the thin side is the smallest)
+            float face = Mathf.Max(Mathf.Max(size.x * size.y, size.y * size.z), size.x * size.z);
+            return triangleCount / Mathf.Max(face, 1e-4f) <= CardDensity;
+        }
+
+        /// <summary>
+        /// The caster rule for one placed map part from its bounds alone: prop-sized (<see cref="IsPropSized"/>, world
+        /// bounds) and not flat by its own axes. <see cref="ApplyMapCasters"/> adds the sheet and detail tests from the
+        /// mesh's triangles.
+        /// </summary>
+        public static bool MapPartCasts(Bounds local, Matrix4x4 localToWorld) =>
+            IsPropSized(WorldBoundsSize(local, localToWorld)) && !IsFlatCard(OrientedSize(local, localToWorld));
+
+        /// <summary>
+        /// Lane B165: whether a placed, prop-sized map part is a card by its mesh: flat by its own axes, then sheet
+        /// share and density from its triangles (all submeshes). An unreadable mesh is never a card: its triangles can't
+        /// be told from a gate's or a relief's, so it keeps casting as before lane B165 (B165 review: by bounds alone,
+        /// every thin gate, wheel and relief would have gone dark if map meshes were ever uploaded non-readable).
+        /// </summary>
+        internal static bool IsCardMesh(Mesh mesh, Matrix4x4 localToWorld)
+        {
+            var bounds = mesh.bounds;
+            var size = OrientedSize(bounds, localToWorld);
+            if (!IsFlatCard(size)) return false;
+            if (!mesh.isReadable) return false;
+            var scale = OrientedSize(new Bounds(Vector3.zero, Vector3.one), localToWorld);
+            CardVertices.Clear();
+            mesh.GetVertices(CardVertices);
+            CardTriangles.Clear();
+            for (int sm = 0; sm < mesh.subMeshCount; sm++)
+            {
+                if (mesh.GetTopology(sm) != MeshTopology.Triangles) continue;
+                CardSubmesh.Clear();
+                mesh.GetTriangles(CardSubmesh, sm);
+                CardTriangles.AddRange(CardSubmesh);
+            }
+            float share = SheetShare(CardVertices, CardTriangles, scale, ThinAxis(size));
+            return IsFlatCard(size, share, CardTriangles.Count / 3);
+        }
+
+        private static readonly List<Vector3> CardVertices = new List<Vector3>();
+        private static readonly List<int> CardTriangles = new List<int>();
+        private static readonly List<int> CardSubmesh = new List<int>();
+
         /// <summary>
         /// Whether <paramref name="r"/> draws with a map shader that has a caster pass on: the classic map shader, or
         /// the Remastered copies Foliage and Flora swap in on a room's first frame (<c>FFXU/Foliage/Map</c>,
@@ -200,6 +324,12 @@ namespace FFXU.Runtime.Looks
             name == "FFXU/Classic/Map"
             || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap" || name == "FFXU/Flora/PathMap"));
 
+        /// <summary>Dev builds: <c>--shadows-keep-cards</c> lets flat cards cast as before lane B165 (before pictures).</summary>
+        private static readonly bool KeepCards = BuildFlavor.IsDev && GameSettings.Flag("shadows-keep-cards");
+
+        /// <summary>How many of the last classified room's prop-sized parts were turned off as flat cards.</summary>
+        internal static int LastCards { get; private set; }
+
         /// <summary>Dev builds: <c>--shadows-classic-map-only</c> keeps the rule before lane B65 (for its before count).</summary>
         private static readonly bool ClassicMapOnly = BuildFlavor.IsDev && GameSettings.Flag("shadows-classic-map-only");
 
@@ -210,6 +340,7 @@ namespace FFXU.Runtime.Looks
         internal static int ApplyMapCasters(IReadOnlyList<ClassicLibrary.Part> parts, out int dropped)
         {
             dropped = 0;
+            LastCards = 0;
             int kept = 0;
             bool allow = !LiveLook.ClassicOnly;
             for (int i = 0; i < parts.Count; i++)
@@ -222,9 +353,12 @@ namespace FFXU.Runtime.Looks
                     r.shadowCastingMode = ShadowCastingMode.Off;
                     continue;
                 }
-                if (IsPropSized(WorldBoundsSize(part.Mesh.bounds, r.transform.localToWorldMatrix)))
-                { r.shadowCastingMode = ShadowCastingMode.On; kept++; }
-                else { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; }
+                var l2w = r.transform.localToWorldMatrix;
+                if (!IsPropSized(WorldBoundsSize(part.Mesh.bounds, l2w)))
+                { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; }
+                else if (!KeepCards && IsCardMesh(part.Mesh, l2w))
+                { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; LastCards++; }
+                else { r.shadowCastingMode = ShadowCastingMode.On; kept++; }
             }
             return kept;
         }
