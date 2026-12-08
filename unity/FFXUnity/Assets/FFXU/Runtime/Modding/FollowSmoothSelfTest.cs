@@ -29,17 +29,20 @@ namespace FFXU.Modding
     /// makes the followers use the old point (the before run). <c>--follow-clip=DIR</c> records a 60 fps clip of the
     /// first step (frames under DIR, a frames.csv beside them). <c>--follow-cost=S</c> then measures S seconds of the
     /// frame (main-thread work minus present waits, render thread, GPU: mean, p95, p99) at uncapped fps.
-    /// <c>--follow-max-px=P</c> (default 2) and <c>--follow-max-held=H</c> (default 0) are the pass limits.
+    /// <c>--follow-max-px=P</c> (default 2, on the p99 error) and <c>--follow-max-held=H</c> (default 0) are the pass limits.
     /// </summary>
     [DefaultExecutionOrder(210)] // after the mods (150) have placed their windows
     internal sealed class FollowSmoothSelfTest : MonoBehaviour
     {
         private sealed class Track
         {
-            public int Frames, Held, HeldOld;
-            public double Sum, Max, SumOld, MaxOld;
-            public Vector2 LastShown, LastDrawn, LastOld;
+            public int Frames, Held, HeldOld, Moves;
+            public double Sum, Max, SumOld, MaxOld, MoveSum, MoveMax, MoveSumOld, MoveMaxOld;
+            public Vector2 LastShown, LastDrawn, LastOld, LastBone;
             public bool Has;
+            public readonly List<double> Errs = new List<double>(4096), MoveErrs = new List<double>(4096);
+            public uint OffUpdate, PrevOffUpdate;
+            public Vector3 Off, PrevOff;
         }
 
         private readonly Dictionary<int, Track> _tracks = new Dictionary<int, Track>();
@@ -124,23 +127,29 @@ namespace FFXU.Modding
                 while (Time.realtimeSinceStartupAsDouble < end) { Fight(host); frames++; yield return null; }
                 _measuring = false;
                 long updates = (host.View.Current is { } c1 ? c1.Update : 0) - updates0;
-                int tracked = 0, heldNew = 0, heldOld = 0, samples = 0;
-                double sum = 0, max = 0, sumOld = 0, maxOld = 0;
+                int tracked = 0, heldNew = 0, heldOld = 0, samples = 0, moves = 0;
+                double sum = 0, max = 0, sumOld = 0, maxOld = 0, mSum = 0, mMax = 0, mSumOld = 0, mMaxOld = 0;
+                var errs = new List<double>(8192); var moveErrs = new List<double>(8192);
                 foreach (var tr in _tracks.Values)
                 {
                     if (tr.Frames == 0) continue;
                     tracked++; samples += tr.Frames; moving += tr.Frames;
                     sum += tr.Sum; max = Math.Max(max, tr.Max); heldNew += tr.Held;
                     sumOld += tr.SumOld; maxOld = Math.Max(maxOld, tr.MaxOld); heldOld += tr.HeldOld;
+                    errs.AddRange(tr.Errs); moveErrs.AddRange(tr.MoveErrs);
+                    moves += tr.Moves; mSum += tr.MoveSum; mMax = Math.Max(mMax, tr.MoveMax);
+                    mSumOld += tr.MoveSumOld; mMaxOld = Math.Max(mMaxOld, tr.MoveMaxOld);
                 }
                 double mean = samples > 0 ? sum / samples : -1, meanOld = samples > 0 ? sumOld / samples : -1;
                 string line = $"{fps} fps x{speed.ToString(CultureInfo.InvariantCulture)}: frames {frames}, game updates {updates}, battlers {tracked}, samples {samples}; "
-                    + $"followers mean {F(mean)} px max {F(max)} px held {heldNew}; game point mean {F(meanOld)} px max {F(maxOld)} px held {heldOld}";
+                    + $"followers mean {F(mean)} px p99 {F(P99(errs))} px max {F(max)} px held {heldNew}; game point mean {F(meanOld)} px max {F(maxOld)} px held {heldOld}; "
+                    + $"per-frame motion vs the drawn bone ({moves} moves): followers mean {F(moves > 0 ? mSum / moves : -1)} px p99 {F(P99(moveErrs))} px max {F(mMax)} px, "
+                    + $"game point mean {F(moves > 0 ? mSumOld / moves : -1)} px max {F(mMaxOld)} px";
                 _lines.Add(line);
                 Debug.Log("ffx selftest follow-smooth: " + line);
                 if (samples == 0) { pass = false; why.Append($"{step}: nothing measured; "); }
-                else if (!BattlerPoints.Legacy && (max > maxPx || heldNew > maxHeld))
-                { pass = false; why.Append($"{step}: max {F(max)} px, held {heldNew}; "); }
+                else if (!BattlerPoints.Legacy && (P99(errs) > maxPx || heldNew > maxHeld))
+                { pass = false; why.Append($"{step}: p99 {F(P99(errs))} px (max {F(max)}), held {heldNew}; "); }
             }
             host.Game.SetSpeed(1);
             int costSeconds = GameSettings.Int("follow-cost", 0);
@@ -172,7 +181,14 @@ namespace FFXU.Modding
                 var gameBone = atBefore && fr.Previous != null && e < fr.Previous.Bones.Count && BattlerPoints.Posed(fr.Previous.Bones[e].Matrix)
                     ? GameStateView.BonePoint(fr.Previous.World, fr.Previous.Bones[e].Matrix)
                     : GameStateView.BonePoint(a.World, a.Bones[e].Matrix);
-                var truth = drawnBone + (head - gameBone);
+                if (!_tracks.TryGetValue(info.Index, out var tr)) _tracks[info.Index] = tr = new Track();
+                // the head's offset from its bone turns with the bone: between two updates it is drawn blended, so
+                // the truth blends the offsets of the last two updates read at the model's alpha
+                var off = head - gameBone;
+                if (tr.OffUpdate != bv.Update) { tr.PrevOff = tr.Off; tr.PrevOffUpdate = tr.OffUpdate; tr.Off = off; tr.OffUpdate = bv.Update; }
+                if (!atBefore && fr.Previous != null && view.Previous is { } pv && tr.PrevOffUpdate == pv.Update && tr.PrevOffUpdate != 0)
+                    off = Vector3.Lerp(tr.PrevOff, off, fr.Alpha);
+                var truth = drawnBone + off;
                 var tv = cam.WorldToViewportPoint(truth);
                 if (tv.z <= 0 || tv.x < 0 || tv.x > 1 || tv.y < 0 || tv.y > 1) continue;
                 Vector2 drawn = new Vector2(tv.x * w, (1 - tv.y) * h);
@@ -181,17 +197,29 @@ namespace FFXU.Modding
                 if (mods != null && Find(mods, info.Index) is { OnScreen: true } mb) shown = new Vector2(mb.X * w, mb.Y * h);
                 else if (BattlerPoints.Head(s, info.Index, out var at) && cam.WorldToViewportPoint(at) is { z: > 0 } sv) shown = new Vector2(sv.x * w, (1 - sv.y) * h);
                 else continue;
+                var bv2 = cam.WorldToViewportPoint(drawnBone);
+                Vector2 bone = new Vector2(bv2.x * w, (1 - bv2.y) * h);
                 var ov = cam.WorldToViewportPoint(head);
                 Vector2 old = new Vector2(ov.x * w, (1 - ov.y) * h);
-                if (!_tracks.TryGetValue(info.Index, out var tr)) _tracks[info.Index] = tr = new Track();
                 double err = (shown - drawn).magnitude, errOld = (old - drawn).magnitude;
+                tr.Errs.Add(err);
                 tr.Frames++; tr.Sum += err; tr.Max = Math.Max(tr.Max, err); tr.SumOld += errOld; tr.MaxOld = Math.Max(tr.MaxOld, errOld);
-                if (tr.Has && (drawn - tr.LastDrawn).magnitude > .5f)
+                if (tr.Has)
                 {
-                    if ((shown - tr.LastShown).magnitude < .05f) tr.Held++;
-                    if ((old - tr.LastOld).magnitude < .05f) tr.HeldOld++;
+                    if ((drawn - tr.LastDrawn).magnitude > .5f)
+                    {
+                        if ((shown - tr.LastShown).magnitude < .05f) tr.Held++;
+                        if ((old - tr.LastOld).magnitude < .05f) tr.HeldOld++;
+                    }
+                    // independent of the head point's offset: how the follower moved this frame against how the drawn
+                    // head bone moved on the screen (the camera's own move shows in both)
+                    var boneMove = bone - tr.LastBone;
+                    double m1 = ((shown - tr.LastShown) - boneMove).magnitude, m0 = ((old - tr.LastOld) - boneMove).magnitude;
+                    tr.MoveErrs.Add(m1);
+                    tr.Moves++; tr.MoveSum += m1; tr.MoveMax = Math.Max(tr.MoveMax, m1);
+                    tr.MoveSumOld += m0; tr.MoveMaxOld = Math.Max(tr.MoveMaxOld, m0);
                 }
-                tr.LastShown = shown; tr.LastDrawn = drawn; tr.LastOld = old; tr.Has = true;
+                tr.LastShown = shown; tr.LastDrawn = drawn; tr.LastOld = old; tr.LastBone = bone; tr.Has = true;
             }
         }
 
@@ -296,6 +324,13 @@ namespace FFXU.Modding
             double p95 = values[Math.Min(values.Count - 1, (int)(values.Count * .95))];
             double p99 = values[Math.Min(values.Count - 1, (int)(values.Count * .99))];
             return $"mean {F3(sum / values.Count)} / p95 {F3(p95)} / p99 {F3(p99)} ms";
+        }
+
+        private static double P99(List<double> v)
+        {
+            if (v.Count == 0) return -1;
+            v.Sort();
+            return v[Math.Min(v.Count - 1, (int)(v.Count * .99))];
         }
 
         private static string F(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);

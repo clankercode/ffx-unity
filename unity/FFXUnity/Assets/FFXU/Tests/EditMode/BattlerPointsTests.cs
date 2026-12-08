@@ -83,6 +83,21 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void HeadOffsetFromItsBoneBlendsBetweenUpdates()
+        {
+            var before = Make(0, 0);
+            var now = Make(30, 0);
+            var head = BoneOf(now) + new Vector3(0, 2, 0); // this update: 2 over the bone
+            var prior = new Vector3(4, 0, 0);               // the update before: 4 beside it (the head swung)
+            var at = BattlerPoints.Carry(now, before, .25f, Head, head, false, false, default, default, prior);
+            var expected = Vector3.Lerp(BoneOf(before), BoneOf(now), .25f) + Vector3.Lerp(prior, new Vector3(0, 2, 0), .25f);
+            Assert.That(Vector3.Distance(at, expected), Is.LessThan(1e-4f), "the offset turns with the drawn bone");
+            var atBefore = BattlerPoints.Carry(now, before, .25f, Head, BoneOf(before) + prior, true, false, default, default, new Vector3(9, 9, 9));
+            Assert.That(Vector3.Distance(atBefore, Vector3.Lerp(BoneOf(before), BoneOf(now), .25f) + prior), Is.LessThan(1e-4f),
+                "read at the update before: no older offset to blend from");
+        }
+
+        [Test]
         public void PosedRejectsIdentityAndZero()
         {
             Assert.IsFalse(BattlerPoints.Posed(new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }));

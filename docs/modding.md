@@ -265,7 +265,7 @@ included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists th
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
-| `x`, `y` | where its head is drawn on the screen this frame, 0..1 from the top left; nil when it isn't in view. The game's head point moves once per game update, but the models and the camera are drawn blended between updates; `x`, `y` follow the drawn model (the head point carried with its head bone as posed this frame, a ragdoll's own), so a window placed there moves smoothly at any frame rate and game speed. Damage numbers and the target hands use the same point |
+| `x`, `y` | where its head is drawn on the screen this frame, 0..1 from the top left; nil when it isn't in view. The game's head point moves once per game update, but the models and the camera are drawn blended between updates; `x`, `y` follow the drawn model (the head point carried with its head bone as posed this frame, a ragdoll's own, its offset from the bone blended between updates like the bone), so a window placed there moves smoothly at any frame rate and game speed. Damage numbers and the target hands use the same point |
 
 ### Events (API 2)
 

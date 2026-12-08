@@ -39,7 +39,7 @@ namespace FFXU.Runtime.UI.Battle
             if (info is { HasHead: true } h)
             {
                 var head = GameStateView.FieldPoint(new Vector3(h.HeadX, h.HeadY, h.HeadZ));
-                at = a == null || Legacy ? head : DrawnHead(a, head, view.Update);
+                at = a == null || Legacy ? head : DrawnHead(a, head, view.Update, index);
                 return true;
             }
             if (a != null)
@@ -56,7 +56,7 @@ namespace FFXU.Runtime.UI.Battle
         /// where <paramref name="a"/>'s model draws it this frame: the point keeps its offset from the bone it hangs on
         /// as the game had it at that update, and the bone is taken where it is drawn.
         /// </summary>
-        internal static Vector3 DrawnHead(Actor a, Vector3 head, uint update)
+        internal static Vector3 DrawnHead(Actor a, Vector3 head, uint update, int index = -1)
         {
             var view = GameHost.Instance?.View;
             Actor? before = null;
@@ -68,17 +68,37 @@ namespace FFXU.Runtime.UI.Battle
                 && update == ps.Update && update != cs.Update;
             int e = HeadElement(a.Model);
             bool drawn = StateView3D.DrawnBone(a.Slot, e, out var drawnBone);
-            return Carry(a, before, alpha, e, head, atBefore, drawn, drawnBone, StateView3D.BodyPoint(a));
+            Vector3? prior = null;
+            if (index >= 0 && BoneAt(atBefore ? before! : a, e) is { } from)
+            {
+                // the point's offset from its bone, kept for the last two updates the battle view was read at: the
+                // offset turns with the bone, so between two updates it is blended like the bone (not held)
+                var off = head - from;
+                if (!Offsets.TryGetValue(index, out var o) || o.Last.Update != update)
+                    Offsets[index] = o = (o.Last, (update, off));
+                if (!atBefore && view?.Previous is { } prevSnap && o.Prev.Update == prevSnap.Update && o.Prev.Update != 0) prior = o.Prev.Off;
+            }
+            return Carry(a, before, alpha, e, head, atBefore, drawn, drawnBone, StateView3D.BodyPoint(a), prior);
         }
+
+        /// <summary>Per battler index: the head point's offset from its bone at the last two updates read.</summary>
+        private static readonly Dictionary<int, ((uint Update, Vector3 Off) Prev, (uint Update, Vector3 Off) Last)> Offsets =
+            new Dictionary<int, ((uint, Vector3), (uint, Vector3))>();
+
+        private static Vector3? BoneAt(Actor a, int element) =>
+            element >= 0 && element < a.Bones.Count && Posed(a.Bones[element].Matrix)
+                ? GameStateView.BonePoint(a.World, a.Bones[element].Matrix) : (Vector3?)null;
 
         /// <summary>
         /// The game's point <paramref name="head"/> carried to where it is drawn: by its bone's move from where the game
         /// had it (in <paramref name="a"/>, or in <paramref name="before"/> when the point was read there) to where it is
         /// drawn (<paramref name="drawnBone"/> when <paramref name="drawn"/>, else blended at <paramref name="alpha"/>);
         /// without a posed bone, by the body's move from the game's place to <paramref name="body"/> (its drawn place).
+        /// <paramref name="priorOffset"/> (the point's offset from its bone at the update before, when known) blends the
+        /// offset at <paramref name="alpha"/> too, so a point that turns about its bone (a head in a swing) does not step.
         /// </summary>
         internal static Vector3 Carry(Actor a, Actor? before, float alpha, int element, Vector3 head, bool atBefore,
-            bool drawn, Vector3 drawnBone, Vector3 body)
+            bool drawn, Vector3 drawnBone, Vector3 body, Vector3? priorOffset = null)
         {
             if (element >= 0 && element < a.Bones.Count && Posed(a.Bones[element].Matrix))
             {
@@ -87,7 +107,9 @@ namespace FFXU.Runtime.UI.Battle
                 var old = hasBefore ? GameStateView.BonePoint(before!.World, before.Bones[element].Matrix) : bone;
                 var from = atBefore ? old : bone;
                 var to = drawn ? drawnBone : Vector3.Lerp(old, bone, alpha);
-                return head + (to - from);
+                var off = head - from;
+                if (!atBefore && hasBefore && priorOffset is { } p) off = Vector3.Lerp(p, off, alpha);
+                return to + off;
             }
             var at = GameStateView.FieldPoint(atBefore && before != null ? before.Position : a.Position);
             return head + (body - at);
