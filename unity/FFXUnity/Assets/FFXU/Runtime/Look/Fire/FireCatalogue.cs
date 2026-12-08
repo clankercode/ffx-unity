@@ -267,10 +267,11 @@ namespace FFXU.Runtime.Looks.Fire
         };
 
         /// <summary>
-        /// Lane B161: horizontal footprint threshold (world units) at which any catalogued fire automatically promotes
-        /// to a multi-plume wide fire spanning its measured X/Z footprint instead of capping to a single brazier cone.
+        /// Lane B161: the tallest a <see cref="FireType.FireWall"/> (multi-plume wide fire) grows. Only catalogued
+        /// FireWall rules build walls: a measured span alone never promotes a fire (review: the 48u span rule turned
+        /// Bikanel/Home wreckage infernos and klyt03's big braziers into solid walls 2-8x brighter than the game's
+        /// sparse flame tongues, which the single-plume rule had matched within ~10%).
         /// </summary>
-        internal const float WideFireSpanThreshold = 48.0f;
         internal const float MaxWideFireHeight = 140.0f;
         internal const float MaxWidePlumeRadius = 15.0f;
         internal const int MaxWallPlumes = 16;
@@ -577,10 +578,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (hasMeasured)
             {
                 float maxSpanXZ = Mathf.Max(measured.RawSpanX, measured.RawSpanZ);
-                bool wideFire = rule.Type == FireType.FireWall
-                    || maxSpanXZ >= WideFireSpanThreshold
-                    || measured.RawHoriz >= WideFireSpanThreshold * 1.2f;
-                if (wideFire)
+                if (rule.Type == FireType.FireWall)
                 {
                     float effSpanX = Mathf.Max(measured.RawSpanX, measured.RawHoriz * 0.55f);
                     float effSpanZ = Mathf.Max(measured.RawSpanZ, measured.RawHoriz * 0.55f);

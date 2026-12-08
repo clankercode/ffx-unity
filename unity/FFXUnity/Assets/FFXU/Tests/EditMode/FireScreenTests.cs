@@ -363,11 +363,17 @@ public sealed class FireScreenTests
         Assert.That(src.Height, Is.GreaterThan(64f), "wide fire wall is not clamped to single-brazier MaxHeight");
         Assert.That(src.Base.x, Is.EqualTo(2f).Within(0.01f), "wide fire centers on measured horizontal offset");
 
-        // Any other archetype (e.g. WreckageFire) also promotes to wide multi-plume when its measured span exceeds threshold.
+        // Review (B161): a measured span alone never builds a wall. Wreckage infernos (azit06 p0 257u) and wide braziers
+        // keep the single-plume rule that matched the game's sparse tongues within ~10%; as walls they read 2-8x
+        // brighter and filled 10-30x the game's lit pixels.
         var wreckRule = new FireRule("azit06", 0, FireType.WreckageFire, expectedCount: 1);
         var wreckSrc = FireCatalogue.BuildSource(in entry, in wreckRule, "azit06-fp0", in measured, hasMeasured: true);
-        Assert.That(wreckSrc.PlumeCount, Is.GreaterThanOrEqualTo(3));
-        Assert.That(wreckSrc.SpanX, Is.GreaterThan(100f));
+        Assert.That(wreckSrc.PlumeCount, Is.EqualTo(1), "wide wreckage fire stays one plume");
+        Assert.That(wreckSrc.SpanX, Is.EqualTo(0f));
+        Assert.That(wreckSrc.Height, Is.LessThanOrEqualTo(FireCatalogue.RecipeOf(FireType.WreckageFire).MaxHeight));
+        var brazierRule = new FireRule("klyt03", 1, FireType.TempleBrazier, expectedCount: 6);
+        var brazierSrc = FireCatalogue.BuildSource(in entry, in brazierRule, "klyt03-fp9", in measured, hasMeasured: true);
+        Assert.That(brazierSrc.PlumeCount, Is.EqualTo(1), "wide brazier stays one plume");
 
         // FireReplacement emits multi-plume geometry within vertex/index capacity.
         var camGo = new GameObject("WideFireCam");
