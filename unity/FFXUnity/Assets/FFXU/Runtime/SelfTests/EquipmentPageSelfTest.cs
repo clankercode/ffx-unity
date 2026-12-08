@@ -136,15 +136,16 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
 
             host.TapUpdates(ConfirmScan);
-            yield return WaitUpdates(host, 12);
-            // If Equipment didn't open directly, confirm character select to enter Equipment.
-            if (!ui!.Field.Equipment.Open)
+            double openDeadline = Time.realtimeSinceStartupAsDouble + 8.0;
+            while (!ui!.Field.Equipment.Open && Time.realtimeSinceStartupAsDouble < openDeadline)
             {
-                host.TapUpdates(ConfirmScan);
-                yield return WaitUntil(() => ui.Field.Equipment.Open && ui.Field.Equipment.State.InputReady,
-                    "Equipment page open");
-                if (_done) yield break;
+                yield return WaitUpdates(host, 10);
+                if (!ui.Field.Equipment.Open)
+                    host.TapUpdates(ConfirmScan);
             }
+            yield return WaitUntil(() => ui.Field.Equipment.Open && ui.Field.Equipment.State.InputReady,
+                "Equipment page open");
+            if (_done) yield break;
             yield return WaitSeconds(0.25);
 
             var page = ui.Field.Equipment;
@@ -249,18 +250,25 @@ namespace FFXU.Runtime.SelfTests
             int altWeaponIdx = FindAlternateEntry(page.State, excludeUnequip: true);
             if (altWeaponIdx >= 0)
             {
-                // Hover preview test: hovering altWeaponIdx fills compare pane WITHOUT moving game cursor!
+                // Hover preview test: hover a row DIFFERENT from game cursor so compare updates WITHOUT moving cursor!
                 short cursorBeforeHover = page.State.ListCursor;
-                page.SetHover(altWeaponIdx);
+                int hoverIdx = FindDifferentRow(page.State, cursorBeforeHover, preferAlternate: true);
+                if (hoverIdx < 0) hoverIdx = altWeaponIdx;
+                page.SetHover(hoverIdx);
                 yield return WaitSeconds(0.15);
                 if (page.State.ListCursor != cursorBeforeHover)
                 {
                     Finish(false, $"hover moved game cursor ({cursorBeforeHover} -> {page.State.ListCursor})");
                     yield break;
                 }
-                if (page.Model.InspectIndex != altWeaponIdx || !page.Model.CompareVisible)
+                if (page.Model.InspectIndex != hoverIdx || !page.Model.CompareVisible)
                 {
-                    Finish(false, $"hover did not update compare pane (inspect={page.Model.InspectIndex}, want={altWeaponIdx})");
+                    Finish(false, $"hover did not update compare pane (inspect={page.Model.InspectIndex}, want={hoverIdx})");
+                    yield break;
+                }
+                if (hoverIdx != cursorBeforeHover && !page.Model.InspectIsHover)
+                {
+                    Finish(false, $"hover on non-cursor row {hoverIdx} did not set InspectIsHover");
                     yield break;
                 }
                 yield return Capture("03-weapon-hover-compare-remastered.png");
@@ -451,10 +459,16 @@ namespace FFXU.Runtime.SelfTests
         private IEnumerator WaitForEquipCommit(GameHost host, EquipmentPage page, string step)
         {
             double deadline = Time.realtimeSinceStartupAsDouble + 8.0;
+            bool capturedDialog = false;
             while (Time.realtimeSinceStartupAsDouble < deadline)
             {
                 if (page.State.DialogOpen && page.State.InputReady && !page.Driver.Busy)
                 {
+                    if (!capturedDialog)
+                    {
+                        capturedDialog = true;
+                        yield return Capture("07-dialog-confirm-remastered.png");
+                    }
                     // Game asked "Max HP/MP will drop — equip anyway?" -> answer Yes!
                     Debug.Log($"ffx selftest equipment: answering HP/MP drop confirmation dialog (Yes)");
                     page.OnDialogClick(true);
@@ -468,39 +482,53 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator WalkListKeyboard(GameHost host, EquipmentPage page, int targetIdx)
         {
-            int guard = 0;
-            while (page.State.ListCursor != targetIdx && guard++ < 60)
+            double since = Time.realtimeSinceStartupAsDouble;
+            int lastCur = page.State.ListCursor;
+            while (page.State.ListCursor != targetIdx)
             {
+                if (page.State.ListCursor != lastCur)
+                {
+                    lastCur = page.State.ListCursor;
+                    since = Time.realtimeSinceStartupAsDouble;
+                }
+                if (Time.realtimeSinceStartupAsDouble - since > StallSeconds)
+                {
+                    Finish(false, $"stalled walking list cursor {page.State.ListCursor}->{targetIdx}");
+                    yield break;
+                }
                 if (!page.State.InputReady || page.State.ListScrolling) { yield return null; continue; }
                 int scan = EquipmentDriver.ListStep(page.State.ListCursor, targetIdx, page.State.Entries.Count,
                     page.State.ListFirst, page.State.ListVisible);
                 if (scan == 0) break;
-                int before = page.State.ListCursor;
                 host.TapUpdates(scan);
-                yield return WaitUntil(() => page.State.ListCursor != before && !page.State.ListScrolling && page.State.InputReady,
-                    $"keyboard list step {before}->{targetIdx}");
-                if (_done) yield break;
+                yield return WaitUpdates(host, 6);
             }
         }
 
         private IEnumerator WalkMainCursor(GameHost host, int targetIdx)
         {
-            int guard = 0;
-            while (guard++ < 24)
+            double since = Time.realtimeSinceStartupAsDouble;
+            while (true)
             {
                 var s = host.View.Current;
-                if (s == null) { yield return null; continue; }
+                if (s == null || (s.Menus.MainMask & 2u) == 0)
+                {
+                    Finish(false, "main menu closed during cursor walk");
+                    yield break;
+                }
                 int cur = s.Menus.MainCursor;
                 if (cur == targetIdx) yield break;
+                if (Time.realtimeSinceStartupAsDouble - since > StallSeconds)
+                {
+                    Finish(false, $"stalled walking main cursor from {cur} to {targetIdx}");
+                    yield break;
+                }
                 int count = s.Menus.MainOptionList.Count;
                 if (count <= 0) { yield return null; continue; }
                 int down = (targetIdx - cur + count) % count;
                 int up = (cur - targetIdx + count) % count;
                 host.TapUpdates(down <= up ? DownScan : UpScan);
-                yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainCursor != cur,
-                    $"main cursor {cur}->{targetIdx}");
-                if (_done) yield break;
-                yield return WaitUpdates(host, 4);
+                yield return WaitUpdates(host, 6);
             }
         }
 
@@ -540,6 +568,18 @@ namespace FFXU.Runtime.SelfTests
                 if (excludeUnequip && e.IsUnequip) continue;
                 if (!e.EquippedByCurrent) return i;
             }
+            return -1;
+        }
+
+        private static int FindDifferentRow(EquipmentState s, int cursor, bool preferAlternate)
+        {
+            if (preferAlternate)
+            {
+                for (int i = 0; i < s.Entries.Count; i++)
+                    if (i != cursor && !s.Entries[i].IsUnequip && !s.Entries[i].EquippedByCurrent) return i;
+            }
+            for (int i = 0; i < s.Entries.Count; i++)
+                if (i != cursor) return i;
             return -1;
         }
 

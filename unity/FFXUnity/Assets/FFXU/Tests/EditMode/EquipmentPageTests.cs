@@ -71,7 +71,7 @@ namespace FFXU.Tests
             {
                 SlotId = slotId,
                 EntryFlags = flags,
-                EquipFlags = celestial ? (byte)0x08 : (byte)0x00,
+                EquipFlags = celestial ? (byte)0x01 : (byte)0x00,
                 GearNameRec = nameRec,
                 OwnerChr = owner,
                 EquippedBy = equippedBy,
@@ -267,6 +267,16 @@ namespace FFXU.Tests
             Assert.That(m.StatRows[0].Current, Is.EqualTo(1200));
             Assert.That(m.StatRows[0].Preview, Is.EqualTo(1000));
             Assert.That(m.StatRows[0].Sign, Is.EqualTo(-1));
+
+            // Conversely, equipping armour onto an empty worn slot marks all new abilities Added (+).
+            s.WornArmour = default;
+            s.ListCursor = 1; // altA (Auto-Haste, Auto-Protect)
+            m.Build(s, new FakeText());
+            Assert.That(m.CompareVisible, Is.True);
+            Assert.That(m.Compare.OnWorn, Is.False);
+            Assert.That(m.CompareWornName, Is.EqualTo("(None)"));
+            Assert.That(m.Compare.Selected[0].Mark, Is.EqualTo(GearCompareModel.Mark.Added));
+            Assert.That(m.Compare.Selected[1].Mark, Is.EqualTo(GearCompareModel.Mark.Added));
         }
 
         [Test]

@@ -418,8 +418,28 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             _rawCompare.Open = true;
             _rawCompare.Kind = AltMode == 0 ? GearPiece.Weapon : GearPiece.Armor;
-            _rawCompare.HasWorn = worn.Valid;
-            if (worn.Valid) worn.CopyToBattlePiece(_rawCompare.Worn);
+            if (worn.Valid)
+            {
+                _rawCompare.HasWorn = true;
+                worn.CopyToBattlePiece(_rawCompare.Worn);
+            }
+            else if (!inspected.IsUnequip)
+            {
+                // Empty worn slot vs a real piece: feed an empty worn piece so B80 marks every new ability Added (+).
+                _rawCompare.HasWorn = true;
+                _rawCompare.Worn.Id = 0xffff;
+                _rawCompare.Worn.Kind = _rawCompare.Kind;
+                _rawCompare.Worn.Formula = 0;
+                _rawCompare.Worn.Power = 0;
+                _rawCompare.Worn.Crit = 0;
+                _rawCompare.Worn.Slots = 0;
+                _rawCompare.Worn.Name = -1;
+                for (int i = 0; i < 4; i++) _rawCompare.Worn.Abilities[i] = GearPiece.EmptyAbility;
+            }
+            else
+            {
+                _rawCompare.HasWorn = false;
+            }
 
             bool onWorn = worn.Valid && !inspected.IsUnequip
                 && (inspected.EquippedByCurrent || inspected.SlotId == worn.SlotId);
