@@ -15,7 +15,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
     /// <para>
     /// Installed only on swapped <c>c00x -&gt; c10x</c> field instances (never on native cutscene <c>c10x</c> actors).
     /// On Auron (<c>c103</c>) and Lulu (<c>c106</c>), only the single visible eye's upper eyelid bone is driven
-    /// (Auron's left eye is behind sunglasses/hair; Lulu's sweeping bangs cover her right eye).
+    /// (Auron's other eye is behind sunglasses/hair; Lulu's sweeping bangs cover her other eye). Lane B166: the lids are
+    /// the rig map's <c>Eyelid.L</c>/<c>Eyelid.R</c> chains, named by the character's own side (Auron's is his
+    /// <c>Eyelid.L</c>, Lulu's her <c>Eyelid.R</c>: the same elements the old number table held).
     /// </para>
     /// </summary>
     internal sealed class ProceduralBlink
@@ -29,21 +31,27 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         private readonly struct BlinkSpec
         {
-            public readonly int[] UpperEyelidElements;
+            /// <summary>The rig map's upper-eyelid chains to drive (lane B166: names, not element numbers).</summary>
+            public readonly string[] Eyelids;
             public readonly float CloseAngleDeg;
-            public BlinkSpec(int[] elements, float deg) { UpperEyelidElements = elements; CloseAngleDeg = deg; }
+            public BlinkSpec(string[] eyelids, float deg) { Eyelids = eyelids; CloseAngleDeg = deg; }
         }
 
-        // Verified upper eyelid SkeletonNode element indices and local +X blink pitch from FFX_Data.vbf c10x rigs.
+        private static readonly string[] BothEyes = { Animation.CanonicalRig.EyelidL, Animation.CanonicalRig.EyelidR };
+
+        private static readonly HashSet<string> Logged = new(StringComparer.OrdinalIgnoreCase); // models whose blink was logged
+
+        // Which upper eyelids blink on each high-detail model, and their local +X pitch (verified from FFX_Data.vbf c10x
+        // rigs; the elements are the rig map's Eyelid.* chains, written at first run).
         private static readonly Dictionary<string, BlinkSpec> Specs = new(StringComparer.OrdinalIgnoreCase)
         {
-            ["c101"] = new BlinkSpec(new[] { 131, 132 }, 34f), // Tidus
-            ["c102"] = new BlinkSpec(new[] { 128, 130 }, 34f), // Yuna (verified: resident2/0 rotates +34.2 deg around +X)
-            ["c103"] = new BlinkSpec(new[] { 69 }, 34f),       // Auron (single visible right eye)
-            ["c104"] = new BlinkSpec(new[] { 31, 32 }, 30f),   // Kimahri
-            ["c105"] = new BlinkSpec(new[] { 67, 68 }, 34f),   // Wakka
-            ["c106"] = new BlinkSpec(new[] { 232 }, 34f),      // Lulu (visible left eye; right eye covered by bangs)
-            ["c108"] = new BlinkSpec(new[] { 116, 117 }, 34f), // Seymour
+            ["c101"] = new BlinkSpec(BothEyes, 34f), // Tidus
+            ["c102"] = new BlinkSpec(BothEyes, 34f), // Yuna (verified: resident2/0 rotates +34.2 deg around +X)
+            ["c103"] = new BlinkSpec(new[] { Animation.CanonicalRig.EyelidL }, 34f), // Auron (his visible eye's lid)
+            ["c104"] = new BlinkSpec(BothEyes, 30f), // Kimahri
+            ["c105"] = new BlinkSpec(BothEyes, 34f), // Wakka
+            ["c106"] = new BlinkSpec(new[] { Animation.CanonicalRig.EyelidR }, 34f), // Lulu (visible eye; bangs cover the other)
+            ["c108"] = new BlinkSpec(BothEyes, 34f), // Seymour
         };
 
         private readonly Transform[] _lids;
@@ -67,31 +75,45 @@ namespace FFXU.Runtime.Looks.ModelDetail
             _phase = ((h >> 11) % 3000) / 1000.0;
         }
 
-        /// <summary>Creates a procedural blink controller for a swapped <c>c10x</c> instance, or null if none applies.</summary>
-        internal static ProceduralBlink? TryCreate(string visualModel, Transform root, int seed)
+        /// <summary>
+        /// Creates a procedural blink controller for a swapped <c>c10x</c> instance, or null if none applies. The lids are
+        /// the shown model's <c>Eyelid.*</c> chains in its rig map (<paramref name="map"/>); a model without a usable map
+        /// does not blink (it is logged once by <see cref="Animation.RigMaps"/>).
+        /// </summary>
+        internal static ProceduralBlink? TryCreate(string visualModel, Transform root, int seed, Animation.RigMap? map)
         {
-            if (!Specs.TryGetValue(visualModel, out var spec)) return null;
-
-            var found = new List<Transform>(spec.UpperEyelidElements.Length);
-            var rest = new List<Quaternion>(spec.UpperEyelidElements.Length);
+            if (!Specs.TryGetValue(visualModel, out var spec) || map == null) return null;
+            var wanted = new List<int>(spec.Eyelids.Length);
+            foreach (var chain in spec.Eyelids)
+            {
+                var elements = map.ChainElements(chain);
+                // the upper lid is the chain's first joint (the importer writes one per eye)
+                if (elements.Length > 0) wanted.Add(elements[0]);
+            }
+            if (wanted.Count == 0) return null;
+            var found = new List<Transform>(wanted.Count);
+            var rest = new List<Quaternion>(wanted.Count);
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
             {
                 const string prefix = "SkeletonNode_";
                 if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem)) continue;
-                for (int i = 0; i < spec.UpperEyelidElements.Length; i++)
-                {
-                    if (elem == spec.UpperEyelidElements[i])
-                    {
-                        found.Add(t);
-                        rest.Add(t.localRotation);
-                        break;
-                    }
-                }
+                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || !wanted.Contains(elem)) continue;
+                found.Add(t);
+                rest.Add(t.localRotation);
             }
             if (found.Count == 0) return null;
+            if (Logged.Add(visualModel))
+                Debug.Log($"ffx rig: {visualModel} blinks with {found.Count} lid(s) from its "
+                    + $"{string.Join("/", spec.Eyelids)} chain(s), elements {string.Join(",", wanted)}");
             return new ProceduralBlink(found.ToArray(), rest.ToArray(), spec.CloseAngleDeg, seed);
         }
+
+        /// <summary>The eyelid chains <paramref name="visualModel"/> blinks with (empty: none).</summary>
+        internal static string[] Eyelids(string visualModel) =>
+            Specs.TryGetValue(visualModel, out var spec) ? spec.Eyelids : Array.Empty<string>();
+
+        /// <summary>For the tests: the lids this controller drives.</summary>
+        internal int LidCount => _lids.Length;
 
         /// <summary>True if <paramref name="visualModel"/> has a verified procedural eyelid-bone blink profile.</summary>
         internal static bool Supported(string visualModel) => Specs.ContainsKey(visualModel);

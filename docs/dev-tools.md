@@ -1102,3 +1102,36 @@ Every character, monster, aeon, skeleton family, weapon and object with a PS2 `.
   -z forward, +x the character's left; rotations are `[x, y, z, w]`. To reach Unity a position is `K · S · p` and a
   rotation `K · S · R · S`, with `S = diag(-1, 1, 1)` (`StateView3D.RowMajor`) and `K` the `alignment.rotation`
   (`StateView3D.GameBone`); `alignment.mirror_x` and `alignment.space` say so in each file.
+- **Stale maps** (lane B166): `ffxu doctor --cache CACHE` prints how many maps are current, stale (another format)
+  or missing, with examples, and the first-run check (`ffxu_game_check`'s `rigMaps`) logs a warning
+  `FFXU setup: ...` when any is not current. Both give the rebuild command above; FFX Unity also rewrites a map
+  when its model next loads. Models without a map that the catalog can never map (no `.chr` skeleton in the
+  archive, such as `c801`-`c817`, `k201`, `k303`, `k403`) count as unmappable, not missing, and give no warning.
+
+## The rig seam (lane B166)
+
+Every reader of a drawn character's bones goes through one seam, `Runtime/Animation/IRigView.cs` (animation layer
+spec §4.5, §4.7), so a replacement model can be shown later without the readers knowing its skeleton.
+`StateView3D.RigView(slot)` gives it.
+
+- **Classic, and Remastered without a replacement:** the view is the actor node itself (`ClassicRigView`), a pure read
+  over `BoneDriver` with today's numbers: the game's element pose (`GameElementPose` = `StateView3D.GameBonePose`),
+  the elements the skin follows (`SkinnedElements`, lane B41's rule) and the driven bones (`Skeleton`). The named
+  lookups (`Bone`, `SocketFrame`, `ChainNodes`) find nothing, so each reader keeps its classic path. Nothing is built
+  or read for it; `RigMapTests.ClassicSeamReturnsTodaysNumbersBitEqual` pins it.
+- **A replacement** (`RigMappedView`): bones, chains and sockets by canonical name from the rig maps of the game model
+  (what the snapshot's elements mean) and of the shown model. A prop held on a game element hangs from the shown
+  model's socket of the same name (gd-ffx's AttachMap); an element nothing names rides the nearest named one at the
+  game's relation to it. The held prop keeps the game's grip relative to that frame (`StateView3D.PlaceOnSockets`,
+  logged once per prop model as `ffx rig: ... placed on socket ...`). Ragdolls stay in the game skeleton's space.
+- **`--rig-seam=identity`** (Remastered only; Classic ignores it): until content packs replace models, every character
+  is shown through its own rig map as a replacement would be, so the named paths run live: the first-person eye on
+  the `Head` socket, ground shadows from `Foot.L`/`Foot.R`/`Hips`/`Chest`/`Head`, held props on sockets.
+- **Readers moved:** ragdoll grips and nearest bone (`RagdollDirector.GamePose`), the camera's eye and body size
+  (`CameraModes`), ground-shadow sampling (`GroundShadowView.SampleCasterModel`), and the blink (`ProceduralBlink`
+  reads the first joint of the shown model's `Eyelid.L`/`Eyelid.R` chains; a model without a map does not blink).
+  Ragdoll bodies, cloth, portraits and `BodySampler` are lane 8.
+- **Census:** `FFXU_RIG_CENSUS_DIR=<cache>/chr tools/unity.sh test EditMode RigMap` loads every map and counts it
+  against spec §2.4 (856 maps, 259 party and NPC people); without the variable the test is ignored.
+- A model without a usable map keeps its classic path and logs once:
+  `ffx rig: <model> keeps its classic path: <why>. Rebuild the rig maps with ...`.
