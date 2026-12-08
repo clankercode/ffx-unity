@@ -448,7 +448,8 @@ namespace FFXU.Modding
             mb.Revealed = !enemy || sensor.PartySensor || (uint)index < (uint)_scanned.Length && _scanned[index];
         }
 
-        /// <summary>Each frame in battle: where each battler's head is on the screen (for windows that follow one).</summary>
+        /// <summary>Each frame in battle: where each battler's head is drawn on the screen (for windows that follow one;
+        /// lane B146: the drawn point, <see cref="BattlerPoints.Head"/>, not the game's newest update's).</summary>
         private void Screen2(Snapshot s)
         {
             var list = _state.Battlers;
@@ -459,26 +460,14 @@ namespace FFXU.Modding
                 var mb = list[i];
                 bool on = false;
                 float x = 0, y = 0;
-                if (cam != null)
+                if (cam != null && BattlerPoints.Head(s, mb.Index, out var at))
                 {
-                    var info = BattleData.Shared.View.Find(mb.Index);
-                    bool hasPoint = false;
-                    Vector3 at = default;
-                    if (info is { HasHead: true } h)
+                    var vp = cam.WorldToViewportPoint(at);
+                    if (vp.z > 0f && float.IsFinite(vp.x) && float.IsFinite(vp.y)
+                        && vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f)
                     {
-                        at = GameStateView.FieldPoint(new Vector3(h.HeadX, h.HeadY, h.HeadZ));
-                        hasPoint = true;
-                    }
-                    else if (BattleHudView.ActorOf(s, mb.Index) is { } a)
-                    {
-                        at = StateView3D.BodyPoint(a) + 14f * Vector3.up;
-                        hasPoint = true;
-                    }
-                    if (hasPoint)
-                    {
-                        var vp = cam.WorldToViewportPoint(at);
-                        on = vp.z > 0 && vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f;
-                        x = vp.x; y = 1 - vp.y;
+                        on = true;
+                        x = vp.x; y = 1f - vp.y;
                     }
                 }
                 if (mb.OnScreen != on || mb.X != x || mb.Y != y) { mb.OnScreen = on; mb.X = x; mb.Y = y; list[i] = mb; }

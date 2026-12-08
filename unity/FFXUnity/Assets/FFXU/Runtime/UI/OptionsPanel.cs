@@ -125,11 +125,11 @@ namespace FFXU.Runtime.UI
                 else Sizes.Expect(size.x, size.y);
                 ApplyWindow(_prefs);
             }, commandLine: runDisplay.SizeFromCommandLine);
-            Choice(0, "Window mode", () => runDisplay.ModeFromCommandLine
-                ? (runDisplay.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[runDisplay.WindowMode])
+            Choice(0, "Window mode", () => RunDisplay.ModeFromCommandLine
+                ? (RunDisplay.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[RunDisplay.WindowMode])
                 : _prefs.WindowMode < 0 ? ModeName(Screen.fullScreenMode) : ModeNames[_prefs.WindowMode], d =>
             {
-                if (runDisplay.ModeFromCommandLine) return;
+                if (RunDisplay.ModeFromCommandLine) return;
                 _prefs.WindowMode = Cycle(_prefs.WindowMode, d, Modes.Length); ApplyWindow(_prefs);
             }, commandLine: runDisplay.ModeFromCommandLine);
             Choice(0, "Monitor", () => runDisplay.MonitorFromCommandLine
@@ -922,8 +922,25 @@ namespace FFXU.Runtime.UI
         /// <summary>This run's window: command line over the saved choice. Set before any Settings page is built.</summary>
         internal static DisplayChoice RunDisplay { get; private set; }
         internal static readonly WindowSizeWatch Sizes = new();
+        internal static FullscreenToggle Fullscreen;
+        private static DisplayInfo _lastWindowedDisplay;
+        private static bool _hasLastWindowedDisplay;
         /// <summary>The command line still owns the size: no hand resize has settled away from it.</summary>
         internal static bool CommandLineOwnsSize => Sizes.CommandLineOwns;
+
+#if UNITY_EDITOR
+        internal static void ResetDisplayForTest()
+        {
+            RunDisplay = default;
+            Fullscreen = default;
+            _apply = default;
+            _lastWindowedDisplay = default;
+            _hasLastWindowedDisplay = false;
+            ReleasePrefsOnQuit = false;
+        }
+
+        internal static void SetRunDisplayForTest(DisplayChoice choice) => RunDisplay = choice;
+#endif
 
         private string ResolutionText()
         {
@@ -940,6 +957,10 @@ namespace FFXU.Runtime.UI
         /// <summary>A settled windowed resize, from the keeper. Does not apply a size: the window is already there.</summary>
         internal static void ObserveWindow(int width, int height, bool windowed, double now)
         {
+            // Every frame: the size only. The place and display are read when the window leaves windowed mode (F11,
+            // Settings), not here: Screen.mainWindowDisplayInfo marshals the display's name, a new string each call.
+            if (windowed && !_apply.Pending)
+                Fullscreen.ObserveWindowed(width, height, true, false, 0, 0);
             if (!Sizes.Observe(width, height, windowed, now)) return;
             var prefs = UserSettings.Current;
             prefs.Width = Sizes.SavedWidth;
@@ -973,7 +994,11 @@ namespace FFXU.Runtime.UI
             if (RunDisplay.SizeFromCommandLine && RunDisplay.ForcesSize) Sizes.CommandLine(RunDisplay.Width, RunDisplay.Height);
             else if (saved.Width > 0 && saved.Height > 0) Sizes.Expect(saved.Width, saved.Height);
             if (UnityEngine.Object.FindAnyObjectByType<WindowSizeKeeper>() == null)
-                new GameObject("FFXU window size") { hideFlags = HideFlags.HideAndDontSave }.AddComponent<WindowSizeKeeper>();
+            {
+                var keeper = new GameObject("FFXU window size") { hideFlags = HideFlags.HideAndDontSave };
+                UnityEngine.Object.DontDestroyOnLoad(keeper);
+                keeper.AddComponent<WindowSizeKeeper>();
+            }
             var s = UserSettings.Effective();
             ApplyFrameLimit(s); ApplyWindow(RunDisplay); ApplyGraphics(s); ApplyAudio(s);
             Looks.LiveLook.Changed -= OnLookChanged;
@@ -1052,6 +1077,15 @@ namespace FFXU.Runtime.UI
                 false, false, false));
         }
 
+        private static void MonitorSize(out int width, out int height)
+        {
+            var disp = Screen.mainWindowDisplayInfo;
+            if (disp.width >= 320 && disp.height >= 240) { width = disp.width; height = disp.height; return; }
+            var cur = Screen.currentResolution;
+            width = cur.width >= 320 ? cur.width : Screen.width;
+            height = cur.height >= 240 ? cur.height : Screen.height;
+        }
+
         private static void ApplyWindow(DisplayChoice choice)
         {
             if (choice.ForcesSize || choice.ForcesMode)
@@ -1060,6 +1094,27 @@ namespace FFXU.Runtime.UI
                 if (mode == FullScreenMode.ExclusiveFullScreen && Application.platform != RuntimePlatform.WindowsPlayer) mode = FullScreenMode.FullScreenWindow;
                 int width = choice.Width > 0 ? choice.Width : Screen.width;
                 int height = choice.Height > 0 ? choice.Height : Screen.height;
+                if (mode == FullScreenMode.FullScreenWindow && !choice.SizeFromCommandLine)
+                {
+                    if (!FullscreenToggle.IsFullscreen(Screen.fullScreenMode) && Screen.width >= 320 && Screen.height >= 240)
+                    {
+                        bool hasPos = !Application.isBatchMode;
+                        Vector2Int pos = hasPos ? Screen.mainWindowPosition : default;
+                        Fullscreen.ObserveWindowed(Screen.width, Screen.height, true, hasPos, pos.x, pos.y);
+                        if (hasPos)
+                        {
+                            var disp = Screen.mainWindowDisplayInfo;
+                            if (disp.width > 0 && disp.height > 0) { _lastWindowedDisplay = disp; _hasLastWindowedDisplay = true; }
+                        }
+                    }
+                    MonitorSize(out int mw, out int mh);
+                    if (mw >= 320 && mh >= 240) { width = mw; height = mh; }
+                }
+                else if (mode == FullScreenMode.Windowed && choice.Width <= 0 && Fullscreen.HasLastWindowed)
+                {
+                    width = Fullscreen.LastWindowedWidth;
+                    height = Fullscreen.LastWindowedHeight;
+                }
                 // Already there: a second SetResolution flashes. Current (no size, no mode) is left as the window opened.
                 // A Wayland configure can put the opening size back; FinishRequestedWindow re-applies that configure.
                 if (_apply.Request(width, height, (int)mode, Screen.width, Screen.height, (int)Screen.fullScreenMode,
@@ -1067,6 +1122,87 @@ namespace FFXU.Runtime.UI
                     Screen.SetResolution(width, height, mode);
             }
             if (choice.ForcesMonitor && choice.Monitor != CurrentMonitor()) MoveWindow(choice.Monitor);
+        }
+
+        /// <summary>
+        /// Lane B155 (f11-movie-fill): F11 switches between windowed and borderless fullscreen (monitor size),
+        /// returning to the last windowed size and place, and saves the mode the way Settings › Display does.
+        /// </summary>
+        internal static FullscreenToggle.Target ToggleFullscreen()
+        {
+            ToggleSource(_apply, Screen.fullScreenMode, Screen.width, Screen.height,
+                out var currentMode, out int screenW, out int screenH, out bool live);
+            MonitorSize(out int monW, out int monH);
+            bool hasPos = live && !Application.isBatchMode && !FullscreenToggle.IsFullscreen(currentMode);
+            Vector2Int pos = hasPos ? Screen.mainWindowPosition : default;
+            if (hasPos)
+            {
+                var disp = Screen.mainWindowDisplayInfo;
+                if (disp.width > 0 && disp.height > 0) { _lastWindowedDisplay = disp; _hasLastWindowedDisplay = true; }
+            }
+            return ToggleFullscreenCore(currentMode, screenW, screenH, monW, monH,
+                hasPos, pos.x, pos.y, Time.realtimeSinceStartupAsDouble, applyScreen: !Application.isBatchMode);
+        }
+
+        /// <summary>
+        /// The window F11 starts from. A request still on its way counts as done: its mode and its size. A quick
+        /// press during a switch back to windowed must not take the live (still fullscreen) size, or its (0, 0)
+        /// place, as the windowed size to come back to. <paramref name="live"/> is false while a request is pending.
+        /// </summary>
+        internal static void ToggleSource(in WindowApply apply, FullScreenMode liveMode, int liveW, int liveH,
+            out FullScreenMode mode, out int width, out int height, out bool live)
+        {
+            live = !apply.Pending;
+            mode = live ? liveMode : (FullScreenMode)apply.Mode;
+            width = live ? liveW : apply.Width;
+            height = live ? liveH : apply.Height;
+        }
+
+        /// <summary>Testable core of <see cref="ToggleFullscreen"/> (saves settings and optionally applies Screen.SetResolution).</summary>
+        internal static FullscreenToggle.Target ToggleFullscreenCore(FullScreenMode currentMode, int screenW, int screenH,
+            int monitorW, int monitorH, bool hasPos, int posX, int posY, double now, bool applyScreen)
+        {
+            var prefs = UserSettings.Current;
+            var target = Fullscreen.Toggle(currentMode, screenW, screenH, monitorW, monitorH,
+                prefs.Width, prefs.Height, hasPos, posX, posY, now);
+
+            if (!RunDisplay.ModeFromCommandLine)
+            {
+                prefs.WindowMode = target.WindowMode;
+                try
+                {
+                    prefs.Save(Paths.Data);
+                    if (applyScreen) WriteSavedScreenPrefs(prefs);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                { Debug.LogWarning($"ffx: could not save settings ({e.GetType().Name})"); }
+            }
+            else
+            {
+                RunDisplay = RunDisplay.WithWindowMode(target.WindowMode);
+            }
+
+            if (target.ScreenMode == FullScreenMode.Windowed)
+            {
+                if (prefs.Width > 0 && prefs.Height > 0) Sizes.Expect(target.Width, target.Height);
+                else Sizes.HoldCurrent(target.Width, target.Height, now);
+            }
+
+            if (applyScreen && _apply.Request(target.Width, target.Height, (int)target.ScreenMode,
+                    screenW, screenH, (int)currentMode, now))
+            {
+                Screen.SetResolution(target.Width, target.Height, target.ScreenMode);
+            }
+
+            Ui.Instance?.Pause?.Options?.DisplayModeChanged();
+            Debug.Log($"ffx: display: F11 -> {ModeNames[target.WindowMode]} ({target.Width}x{target.Height})");
+            return target;
+        }
+
+        internal void DisplayModeChanged()
+        {
+            if (!_open) return;
+            Refresh(DisplayPage, false);
         }
 
         // Unity's player reads these before any script and they beat -screen-width. They must stay on the saved choice.
@@ -1120,16 +1256,39 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static void FinishRequestedWindow(double now)
         {
-            if (!_apply.Pending) return;
-            int width = _apply.Width, height = _apply.Height, mode = _apply.Mode;
-            if (_apply.OnConfigure(Screen.width, Screen.height, (int)Screen.fullScreenMode, now))
+            if (_apply.Pending)
             {
-                Debug.Log($"ffx: display: configure {Screen.width}x{Screen.height} undid {width}x{height}; applying again");
-                Screen.SetResolution(width, height, (FullScreenMode)mode);
-                return;
+                int width = _apply.Width, height = _apply.Height, mode = _apply.Mode;
+                if (_apply.OnConfigure(Screen.width, Screen.height, (int)Screen.fullScreenMode, now))
+                {
+                    Debug.Log($"ffx: display: configure {Screen.width}x{Screen.height} undid {width}x{height}; applying again");
+                    Screen.SetResolution(width, height, (FullScreenMode)mode);
+                    return;
+                }
+                if (!_apply.Pending && Sizes.CommandLineOwns)
+                    WriteSavedScreenPrefs(UserSettings.Current);
             }
-            if (!_apply.Pending && Sizes.CommandLineOwns)
-                WriteSavedScreenPrefs(UserSettings.Current);
+            if (!Application.isBatchMode && Fullscreen.ShouldRestorePosition(_apply.Pending, Screen.fullScreenMode, now, out int rx, out int ry))
+                RestoreWindowedPosition(rx, ry);
+        }
+
+        private static void RestoreWindowedPosition(int x, int y)
+        {
+            var disp = _hasLastWindowedDisplay ? _lastWindowedDisplay : Screen.mainWindowDisplayInfo;
+            var displays = new List<DisplayInfo>();
+            Screen.GetDisplayLayout(displays);
+            bool found = false;
+            for (int i = 0; i < displays.Count; i++)
+                if (displays[i].Equals(disp)) { disp = displays[i]; found = true; break; }
+            if (!found) disp = Screen.mainWindowDisplayInfo;
+            if (disp.width <= 0 || disp.height <= 0) return;
+            var work = disp.workArea;
+            if (work.width > 0 && work.height > 0)
+            {
+                x = Mathf.Clamp(x, work.x, Math.Max(work.x, work.x + work.width - 120));
+                y = Mathf.Clamp(y, work.y, Math.Max(work.y, work.y + work.height - 80));
+            }
+            Screen.MoveMainWindowTo(disp, new Vector2Int(x, y));
         }
 
         private static void MoveWindow(int index)
@@ -1335,16 +1494,19 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        /// <summary>Per frame: a settled save, the Resolution row when the window size changes, and glow off when it is off (the cursor is <see cref="Ui"/>'s).</summary>
+        /// <summary>Per frame: a settled save, the Resolution and Window mode rows when the window changes, and glow off when it is off (the cursor is <see cref="Ui"/>'s).</summary>
         private int _shownW = int.MinValue, _shownH;
+        private FullScreenMode _shownMode = (FullScreenMode)(-1);
         internal void Tick(bool open, double now)
         {
-            // Only when the window size or the command-line hold changed: an idle open frame must not allocate.
+            // Only when the window size, mode or the command-line hold changed: an idle open frame must not allocate.
             bool holdEnded = _rows[DisplayPage].Count > 0 && !CommandLineOwnsSize && _rows[DisplayPage][0].Override != null;
             bool moved = Sizes.Live && (Sizes.LiveWidth != _shownW || Sizes.LiveHeight != _shownH);
+            bool modeChanged = Screen.fullScreenMode != _shownMode;
             if (holdEnded) _rows[DisplayPage][0].Override = null;
             if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
-            if (open && (holdEnded || moved)) Refresh(DisplayPage, false);
+            if (modeChanged) _shownMode = Screen.fullScreenMode;
+            if (open && (holdEnded || moved || modeChanged)) Refresh(DisplayPage, false);
             if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             if (open) RefreshModKeys(); // lane B91
             if (_dirtySave && now >= _saveAt) FlushSave();
@@ -1360,14 +1522,17 @@ namespace FFXU.Runtime.UI
         }
     }
 
-    /// <summary>Watches the window every frame, including a run with no game, and saves a settled hand resize.</summary>
+    /// <summary>Watches the window every frame, including a run with no game, handles F11 fullscreen toggle, and saves a settled hand resize.</summary>
     internal sealed class WindowSizeKeeper : MonoBehaviour
     {
         private void Update()
         {
-            OptionsPanel.FinishRequestedWindow(Time.realtimeSinceStartupAsDouble);
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (FfxuKeys.FullscreenKeyReady(GameHost.Instance, UnityEngine.InputSystem.Keyboard.current))
+                OptionsPanel.ToggleFullscreen();
+            OptionsPanel.FinishRequestedWindow(now);
             OptionsPanel.ObserveWindow(Screen.width, Screen.height,
-                Screen.fullScreenMode == FullScreenMode.Windowed, Time.realtimeSinceStartupAsDouble);
+                Screen.fullScreenMode == FullScreenMode.Windowed, now);
         }
     }
 }

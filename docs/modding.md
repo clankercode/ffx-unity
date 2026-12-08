@@ -190,7 +190,7 @@ ffxu.ui.window("counter", {
   x = 0, y = 60,             -- an offset from the anchor, in UI pixels (1280×720 reference)
   width = 230,               -- 0 or none: as wide as its contents; height likewise
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
-  follow = nil,              -- a battler's index: the window floats over its head instead (area "full" suits it)
+  follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
@@ -265,7 +265,7 @@ included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists th
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
-| `x`, `y` | its head on the screen, 0..1 from the top left; nil when it isn't in view |
+| `x`, `y` | where its head is drawn on the screen this frame, 0..1 from the top left; nil when it isn't in view. The game's head point moves once per game update, but the models and the camera are drawn blended between updates; `x`, `y` follow the drawn model (the head point's bone-local offset applied to its head bone as posed this frame, or a ragdoll's own), so a window placed there moves smoothly at any frame rate and game speed. Because `x`, `y` reflect the current render frame's blend, display aspect, and ragdoll pose, mods that log or compare them across runs will see frame-timed values rather than fixed per-update coordinates. Damage numbers and target hands likewise follow the drawn model each frame |
 
 ### Events (API 2)
 
