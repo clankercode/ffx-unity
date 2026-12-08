@@ -35,7 +35,10 @@ they follow the 3D picture; damage numbers on large/far targets (lane B84) place
 on the visible portion of the target's renderer screen box and clamp off-screen
 or behind-camera targets into the safe area's margins rather than hiding them.
 
-Use Esc or pad View for the PC menu, F10 to go directly to Settings, V for
+Use Esc or pad View for the PC menu, F10 to go directly to Settings, F11 to
+toggle between windowed mode (restoring the last windowed size and place) and
+borderless fullscreen at the monitor's size (fixed on Settings › Controls,
+saved like Settings › Display), V for
 the field menu, and B / Start for the separate cutscene pause. Arrow keys
 and Enter or D-pad and pad confirm navigate the PC menu. Mouse and touch
 can select actions, adjust sliders, and scroll. Settings are saved in
