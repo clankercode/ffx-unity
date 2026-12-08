@@ -660,18 +660,19 @@ and room). Grouped by cause; started lanes first.
 - **Missing or too-eagerly culled geometry** (ptkl02 building and ship invisible in Remastered, see-through
   background; cdsp02 crane invisible in both looks; lchb01 flag pops at 21:9; ptkl16 NPC pops in at the pier).
   **Lane B159 `missing-geometry`** (agy).
-- **Battle** (brief `docs/lanes/briefs/B160-battle-fixes.md`, starts at the next free agy slot): pyreflies on machina (lchb02) and on the Oblitzerator, which also faded after
-  its death though a cutscene shows it next (cdsp02: the game's death kind/flag); Lulu's CTB portrait (lchb02);
-  Dinonix vertices spike for a frame (klyt00); a moomba with back faces on first load, also once in the encounter
-  editor (klyt00); the results screen's equipment flips faces between looks (cdsp02); "ice moomba won" but it looks
-  like a fire moomba (lchb04: check the game's own text first).
+- **Battle** (**lane B160 `battle-fixes`**, Opus; brief `docs/lanes/briefs/B160-battle-fixes.md`): pyreflies on
+  machina (lchb02) and on the Oblitzerator, which also faded after its death though a cutscene shows it next (cdsp02:
+  the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
+  back faces on first load, also once in the encounter editor (klyt00); the results screen's equipment flips faces
+  between looks (cdsp02); "ice moomba won" but it looks like a fire moomba (lchb04: check the game's own text first).
 - **Shadows and outlines** (queued): Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
   objects shouldn't cast (lchb13: "a way to identify classes of objects that shouldn't cast"); line-art halos around
   characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). Check B149 room-shadows first.
 - **Polygonal NPCs** (kami04, ptkl18, lchb08 in both looks): normal smoothing on NPCs and crowd models. B143
   (faceted-models, in 091) fixed SSAO's normals; the 090 reports predate it. Recheck on 092+ before a lane.
-- **Fire** (queued): Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
-  flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle).
+- **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
+  flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
+  `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`).
 - **Small items** (queued): reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
   shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
   (luca08); the swin02 travel scene shows a boat and place names where a world map is expected (check the game);
