@@ -373,6 +373,116 @@ namespace FFXU.Runtime.UI
             return at;
         }
 
+        /// <summary>
+        /// Lane B154: a field window the script placed by one of its corners (<c>Native_MsgSetPos</c>'s anchor, the
+        /// window's <c>+0x1c</c>, 0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right; 4 and others the centre
+        /// rule of <see cref="Anchor"/>) is put with that corner on the script's point, as
+        /// <c>TOSetMessageWindowPosition</c> does on the 512x416 screen. The blitzball match places its player names
+        /// with their bottom-right corner just left of each stat row and its choice window by the top-left corner; the
+        /// centre rule put the names over the rows. Anchor 4 (all ordinary dialogue) is left as it was.
+        /// </summary>
+        public static Vector2 AnchorCorner(Vector2 view, Vector2 size, int x, int y, int anchor)
+        {
+            float sx = view.x / 512f, sy = view.y / 416f;
+            float px = x * sx, py = y * sy;
+            float left = anchor == 2 || anchor == 3 ? px - size.x : px;
+            float top = anchor == 1 || anchor == 3 ? py - size.y : py;
+            return new Vector2(
+                Mathf.Clamp(left, EdgeMargin, Mathf.Max(EdgeMargin, view.x - size.x - EdgeMargin)),
+                Mathf.Clamp(top, EdgeMargin, Mathf.Max(EdgeMargin, view.y - size.y - EdgeMargin)));
+        }
+
+        /// <summary>
+        /// Lane B154: places a blitzball field window by its script anchor (<c>TOSetMessageWindowPosition</c> on the
+        /// 512x416 screen): 0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right (<see cref="AnchorCorner"/>), 4
+        /// centre. Unknown anchors fall back to <see cref="Anchor"/>.
+        /// </summary>
+        public static Vector2 AnchorPoint(Vector2 view, Vector2 size, int x, int y, int anchor)
+        {
+            if (IsCornerAnchor(anchor)) return AnchorCorner(view, size, x, y, anchor);
+            if (anchor == 4)
+            {
+                float sx = view.x / 512f, sy = view.y / 416f;
+                return new Vector2(
+                    Mathf.Clamp(x * sx - size.x * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, view.x - size.x - EdgeMargin)),
+                    Mathf.Clamp(y * sy - size.y * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, view.y - size.y - EdgeMargin)));
+            }
+            return Anchor(view, size, x, y);
+        }
+
+        /// <summary>Whether a field window's anchor is a corner (<see cref="AnchorCorner"/>), not the centre rule.</summary>
+        internal static bool IsCornerAnchor(int anchor) => anchor >= 0 && anchor <= 3;
+
+        /// <summary>Whether a blitzball field window's anchor is placed by <see cref="AnchorPoint"/> (0..4).</summary>
+        internal static bool IsBlitzAnchor(int anchor) => anchor >= 0 && anchor <= 4;
+
+        /// <summary>
+        /// Lane B154: text with nothing to read (only spaces, full-width spaces and line breaks). The blitzball match's
+        /// encounter log (window 6) opens with five full-width-space lines before any event is written into it; drawn,
+        /// it was an empty dark box over the pool.
+        /// </summary>
+        internal static bool IsBlank(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return true;
+            foreach (char c in text)
+                if (!char.IsWhiteSpace(c) && c != '　') return false;
+            return true;
+        }
+
+        /// <summary>Lane B154: a blitzball event (<c>bl/bltz*</c>: the matches, the tutorial, the results).</summary>
+        internal static bool IsBlitzEvent(string ev) =>
+            ev != null && ev.IndexOf("bltz", StringComparison.Ordinal) >= 0;
+
+        /// <summary>
+        /// Lane B154: whether a field window is drawn as frameless free text (no box or border), matching the game's
+        /// pop window (<c>yiWindowDrawPop</c>, kinds 1 and 2) on blitzball's right-anchored player name tags (<c>a3</c>).
+        /// </summary>
+        internal static bool IsFreeText(string ev, int anchor, short kind, int options) =>
+            IsBlitzEvent(ev) && anchor == 3 && (kind == 1 || kind == 2) && options == 0;
+
+        /// <summary>
+        /// Lane B154: one pick per opening of a game choice window. A confirm sent for it latches the list until the
+        /// game opens the window again (it left the open state, or opened with other text), so a second click can't land
+        /// in the next window the game opens in the same place before this one is seen to close. A confirm the game
+        /// didn't take (sent while the window was still opening) re-arms the list after <see cref="LatchUpdates"/>.
+        /// </summary>
+        internal struct OnePick
+        {
+            /// <summary>Updates a confirmed window may stay open before its rows drive the game again (1.5 s).</summary>
+            internal const uint LatchUpdates = 45;
+            private int _confirmsAtOpen;
+            private string _openText;
+            private uint _latchedAt;
+            private bool _latching;
+            /// <summary>Advances on each distinct opening of the window so <see cref="MenuList"/> drops any stale row intent.</summary>
+            internal int Opening { get; private set; }
+
+            internal bool Armed(int confirms) => confirms == _confirmsAtOpen;
+
+            internal void Reset(int confirms)
+            {
+                if (_openText != null || _latching || _confirmsAtOpen != confirms) Opening++;
+                _confirmsAtOpen = confirms;
+                _openText = null;
+                _latching = false;
+            }
+
+            internal void Track(int state, string text, uint update, int confirms)
+            {
+                if (state != 2 || !string.Equals(text, _openText, StringComparison.Ordinal))
+                {
+                    if (_openText != null || state == 2) Opening++;
+                    _confirmsAtOpen = confirms;
+                    _openText = state == 2 ? text : null;
+                    _latching = false;
+                    return;
+                }
+                if (confirms == _confirmsAtOpen) return;
+                if (!_latching) { _latching = true; _latchedAt = update; }
+                else if (unchecked(update - _latchedAt) > LatchUpdates) { _confirmsAtOpen = confirms; _latching = false; }
+            }
+        }
+
         internal enum FramePlace { Point, Rect, Keep }
 
         /// <summary>
@@ -429,6 +539,9 @@ namespace FFXU.Runtime.UI
                 }
                 var decoded = text.Message(snap, m);
                 if (decoded.Length == 0) continue;
+                // Lane B154: nothing to read (a log window opened before its first line): not an empty box. Choices
+                // always draw (their rows are what the player picks from).
+                if ((m.Flags >> 8) == 0 && IsBlank(Clean(decoded))) continue;
                 if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window, _partyRect);
                 w.Seen = true;
                 var layout = Layout(decoded, m.Flags >> 8, m.Choice);
@@ -436,14 +549,25 @@ namespace FFXU.Runtime.UI
                 Ui.Show(w.Body, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
-                w.Rows.Present(layout.Options, layout.Cursor, m.Window);
+                // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
+                // timer and a pointer resting over it would pick); a click still walks the cursor and confirms.
+                w.State = m.State;
+                w.TrackOpening(m.State, decoded, snap.Update);
+                w.Rows.HoverSelects = !IsBlitzEvent(snap.World.Event);
+                w.Rows.Present(layout.Options, layout.Cursor, w.Scope);
                 Ui.Show(w.Panel, true);
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 w.Openness = frame.Known ? frame.Openness : -1;
-                w.State = m.State;
                 w.Fade.Update(m.State, w.Openness, update);
                 w.Draw();
                 w.X = m.X; w.Y = m.Y;
+                // Lane B154: in blitzball events, honour the script's anchor (0..4) on the 512x416 screen;
+                // outside blitzball keep the existing Anchor placement so shared windows never move.
+                bool blitz = IsBlitzEvent(snap.World.Event);
+                w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
+                    ? frame.Anchor : -1;
+                w.SetFreeText(!snap.World.Battle && frame.Known
+                    && IsFreeText(snap.World.Event, w.PointAnchor, frame.Kind, layout.Options.Length));
                 switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
                 {
                     case FramePlace.Rect:
@@ -456,6 +580,7 @@ namespace FFXU.Runtime.UI
                         w.UseFrameRect = false;
                         break;
                 }
+                w.SyncTight();
                 w.Place();
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
@@ -470,7 +595,8 @@ namespace FFXU.Runtime.UI
                 if (w.Openness != -2)
                 {
                     w.Openness = -2;
-                    w.Rows.Present(w.Options, -1, w.Id);
+                    w.ResetOpening();
+                    w.Rows.Present(w.Options, -1, w.Scope);
                 }
                 w.State = 0;
                 w.Fade.Update(0, -1, update);
@@ -543,12 +669,36 @@ namespace FFXU.Runtime.UI
             internal bool UseFrameRect;
             internal float FrameX0, FrameY0, FrameX1, FrameY1;
             internal ushort FrameAnchor;
+            /// <summary>The script's anchor for a field window (<see cref="AnchorCorner"/>), -1 unknown or battle.</summary>
+            internal int PointAnchor = -1;
             internal bool Seen, Shown;
+            internal OnePick Pick;
+            internal int Scope => (Id << 20) ^ (Pick.Opening & 0xFFFFF);
+            internal void TrackOpening(int state, string text, uint update) => Pick.Track(state, text, update, Rows.Confirms);
+            internal void ResetOpening() => Pick.Reset(Rows.Confirms);
             /// <summary>The game's openness at the last update (0..1); -1 unknown; -2 gone from the game.</summary>
             internal float Openness = -1;
             internal int State;
             private float _drawn = -1;
             private float _maxWidth = -1;
+            private bool _tight, _freeText;
+
+            internal void SetFreeText(bool freeText)
+            {
+                if (freeText == _freeText) return;
+                _freeText = freeText;
+                Panel.EnableInClassList("ui-free-text", freeText);
+            }
+
+            internal void SyncTight()
+            {
+                // Lane B154: a corner-placed window (a name tag, a small menu) is as wide as its text, as the game's
+                // is; the dialogue minimum made a four-letter name box a fifth of the screen wide.
+                bool tight = !UseFrameRect && IsCornerAnchor(PointAnchor);
+                if (tight == _tight) return;
+                _tight = tight;
+                if (_maxWidth < 0) Panel.style.minWidth = tight ? 0f : DefaultMinWidth;
+            }
             internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
                 Root = root;
@@ -564,7 +714,9 @@ namespace FFXU.Runtime.UI
                 Rows = ui.Menu(Panel, "choices");
                 Rows.RichText = true;
                 // lane B29: the rows drive the game only while it holds this window open on its choice
-                Rows.GameMenuOpen = () => Seen && State == 2 && Openness != -2;
+                // lane B154: and only until a click has confirmed it once (no second pick landing in the next window
+                // the game opens in the same place before this one is seen to close)
+                Rows.GameMenuOpen = () => Seen && State == 2 && Openness != -2 && Pick.Armed(Rows.Confirms);
                 Panel.RegisterCallback<GeometryChangedEvent>(_ => Place());
                 Root.RegisterCallback<GeometryChangedEvent>(_ => Place());
             }
@@ -585,9 +737,14 @@ namespace FFXU.Runtime.UI
                 Fade.Reset();
                 Shown = false;
                 UseFrameRect = false;
+                PointAnchor = -1;
+                _tight = false;
+                SetFreeText(false);
+                ResetOpening();
                 Openness = -1;
                 _drawn = -1;
                 ResetWidthLimit();
+                Panel.style.minWidth = DefaultMinWidth;
             }
 
             private void ResetWidthLimit()
@@ -595,7 +752,7 @@ namespace FFXU.Runtime.UI
                 if (_maxWidth < 0) return;
                 _maxWidth = -1;
                 Panel.style.maxWidth = Length.Percent(68);
-                Panel.style.minWidth = DefaultMinWidth;
+                Panel.style.minWidth = _tight ? 0f : DefaultMinWidth;
             }
 
             private void ApplyWidthLimit(Vector2 view, float maxWidth)
@@ -620,11 +777,13 @@ namespace FFXU.Runtime.UI
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
                 var at = UseFrameRect
                     ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
+                    : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
                     : Anchor(view, size, X, Y);
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);
                 ApplyWidthLimit(view, maxWidth);
+                SyncTight();
                 if (Panel.style.left.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.left.value.value - at.x) > 0.05f)
                     Panel.style.left = at.x;
                 if (Panel.style.top.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.top.value.value - at.y) > 0.05f)
