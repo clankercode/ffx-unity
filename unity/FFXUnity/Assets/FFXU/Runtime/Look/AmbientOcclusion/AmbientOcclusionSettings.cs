@@ -11,11 +11,14 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
     /// </summary>
     public static class AmbientOcclusionSettings
     {
-        /// <summary>Default in Remastered (full-res Source: Depth after opaques adds ~0.11 ms GPU at 1080p).</summary>
+        /// <summary>
+        /// Default in Remastered: full-res, after opaques, reading the meshes' own normals (Source: DepthNormals, lane B143;
+        /// Source: Depth drew every triangle's facet). On x-left at 1861x1024 it adds ~0.2 ms GPU and ~0.1 ms render thread.
+        /// </summary>
         public const bool DefaultEnabled = true;
 
         /// <summary>Short Graphics Settings note describing effect and measured GPU cost.</summary>
-        public const string CostNote = "Soft contact shadows in corners and under characters (~0.11 ms GPU at 1080p); off in Classic.";
+        public const string CostNote = "Soft contact shadows in corners and under characters (~0.2 ms GPU at 1080p); off in Classic.";
 
         /// <summary>Effective SSAO state under the active look: Classic is always Off.</summary>
         public static bool Effective(bool setting, bool classic) => !classic && setting;

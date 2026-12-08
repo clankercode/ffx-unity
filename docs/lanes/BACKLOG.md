@@ -659,6 +659,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `SplitNormalPositions`, its backface cutoff on cards, UV-seam splits), whether the swapped models bring their own
   flat-shaded normals, and whether skinning or the cloth drape replaces the smoothed normals. Fix the shared cause
   for every model (RULES), with before/after close-ups of each party member in both looks.
+  **Done: B143 `faceted-models` landed 17c284ec** (lane 64864651; agy Neon review: land, no fixes). The meshes were
+  smooth; Remastered SSAO (`Source: Depth`, default since B124) rebuilt one flat normal per triangle. SSAO now reads
+  mesh normals (`Source: DepthNormals`) and GPU flora/grass draw into the depth-normals prepass. Faceted corners
+  27-62% → 1-12% on 21 models; SSAO GPU +0.12 → +0.22-0.26 ms, render +0.07-0.16 ms, main flat; 130/130, sweep 3/3.
+  Follow-ups: cache `FindPass("DepthNormals")` per material in `FloraBatch`/`FoliageGrass`; skip tiny `FloraDetail`
+  in the prepass if it ever costs on slow GPUs; `ClassicProjectedLayer` DepthNormals ignores `_ZWrite < 0.5`.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
@@ -1349,6 +1355,18 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the battle readback (`BattleModel` `HeadX/Y/Z`), which changes once per game update, while the models are drawn
   blended between updates. Anchor every screen element that follows a 3D point (Lua follow windows, damage numbers,
   the menu hands, sensor/scan labels, drops) to the drawn, blended position. Lane B146 `follow-smooth`.
+
+- **Room graph mouse: left-drag pans, scroll zooms, right-drag orbits; orbit directions feel backwards** (owner,
+  2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
+  `_dragPan3D`). Swap them, make the orbit "grab the world" (map-viewer convention), keep click-to-select and keep
+  keyboard/pad orbit in the same sense. Lane B147 `graph-mouse`.
+
+- **Load a save from a cutscene (or anywhere)** (owner, 2026-12-08 17:5x: "if need be, soft reset then load ...
+  restarting the game is annoying just to load a new save cause you get stuck in a cutscene"). Loading needs free
+  control or the title today (`abi/saves.rs` `load_eligibility`, `SaveRules.LoadReason`). Known routes back to the
+  title: `AtelJumpGameOver` (used by the saves self-test) and the soft reset `g_AtelResetRequest = 1` (found by B66
+  room-warp, room 399). Load through the cleanest route from each state behind the loading cover. Lane B148
+  `load-anywhere`.
 
 - **Thunder Plains shadow bugs** (owner, 2026-12-08 17:2x, devsave 52 in `kami01`: "there are some shadow bugs, but
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,

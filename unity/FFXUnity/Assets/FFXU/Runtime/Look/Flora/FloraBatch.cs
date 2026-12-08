@@ -156,6 +156,7 @@ namespace FFXU.Runtime.Looks.Flora
         private bool _hooked;
         private int _drawFrame = -1;
         private Pass? _pass;
+        private Prepass? _prepass;
         private readonly Action<ScriptableRenderContext, Camera> _enqueue;
 
         public int PassFrames { get; private set; }
@@ -194,6 +195,39 @@ namespace FFXU.Runtime.Looks.Flora
             if (camera != _cameraDataOf) { _cameraDataOf = camera; _cameraData = camera.GetUniversalAdditionalCameraData(); }
             _pass ??= new Pass(this);
             _cameraData?.scriptableRenderer?.EnqueuePass(_pass);
+            // lane B143: SSAO reads the prepass's normals, so the flora draws into it too (and into its depth)
+            if (Looks.AmbientOcclusion.DepthNormalsPrepassPass.Wanted)
+            {
+                _prepass ??= new Prepass(this);
+                _cameraData?.scriptableRenderer?.EnqueuePass(_prepass);
+            }
+        }
+
+        /// <summary>Frames the depth-normals prepass drew the flora (lane B143; the checks).</summary>
+        public int PrepassFrames { get; private set; }
+
+        private void RecordDepthNormals(RasterCommandBuffer cmd)
+        {
+            PrepassFrames++;
+            for (int i = 0; i < _calls.Count; i++)
+            {
+                var c = _calls[i];
+                if (c.Mesh == null || c.Material == null || c.Count <= 0) continue;
+                int pass = c.Material.FindPass("DepthNormals");
+                if (pass < 0) continue;
+                if (c.NonInstanced)
+                    cmd.DrawMesh(c.Mesh, Matrix4x4.identity, c.Material, 0, pass, c.Block);
+                else
+                    cmd.DrawMeshInstancedProcedural(c.Mesh, 0, c.Material, pass, c.Count, c.Block);
+            }
+        }
+
+        private sealed class Prepass : Looks.AmbientOcclusion.DepthNormalsPrepassPass
+        {
+            private readonly FloraDrawPass _owner;
+            internal Prepass(FloraDrawPass owner) { _owner = owner; }
+            protected override string PassName => "FFXU flora depth normals";
+            protected override void Draw(RasterCommandBuffer cmd) => _owner.RecordDepthNormals(cmd);
         }
 
         private void Record(RasterCommandBuffer cmd)
