@@ -957,12 +957,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      layers separate; a free-camera lane is next); the first 2D room of a run costs a few ms once.
      Result:
 
-134. **Smooth faces in Remastered** (lane B143 `faceted-models`; landed 17c284ec; next build). Your kami04 report:
+134. **Smooth faces in Remastered** (lane B143 `faceted-models`; landed 17c284ec; in build 091). Your kami04 report:
      faces showed their triangles in Remastered. The models were smooth; the ambient occlusion (soft shadow in
      creases) worked out surface directions from depth, one flat direction per triangle. It now reads the models'
      own normals. Try: developer save 52, walk to kami04, free camera close on Tidus's face (Remastered, High
      detail on and off), and any other close-up. Do faces and bodies look smooth, with no triangle pattern?
      Known: about 0.1 ms more GPU per frame with ambient occlusion on.
+     Result:
+
+135. **The bug report box wraps** (lane B144 `text-wrap`; landed 053950e5; next build). Your change: "bug report
+     should word wrap". Try: open the bug report (Insert), paste or type a long paragraph with a very long word in
+     it. Does the text wrap at word boundaries with the long word broken inside the box, a thin teal scrollbar
+     once it's taller than the box, and the box following the caret as you type past the bottom? Plain Enter makes
+     a new line and Ctrl+Enter saves. Same in the F12 Text editor and the Kernel editor's descriptions: a long line
+     wraps inside its box.
      Result:
 
 ## Done

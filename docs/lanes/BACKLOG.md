@@ -1341,6 +1341,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   is a multiline `TextField` (`Debug/BugReports.cs:853`, USS `.pc-report-input` in `UI/Resources/pc-menu.uss`) with
   no wrap, so a long line runs off to the right. Same class: every multiline text field FFXU makes (the text editor's
   `l-text`, `Debug/Editors/TextEditorView.cs:477`). Lane B144 `text-wrap`.
+  **Done: B144 `text-wrap` landed 053950e5** (agy lane b58e59d3; Opus-medium review: land with follow-ups, fix
+  379db79d). Cause: Unity's runtime theme sets `white-space: nowrap` on `.unity-base-text-field__input`. One helper,
+  `UiTextFields.ConfigureMultiline`, wraps the input's own text element and gives a vertical-only scroller. It is
+  used by the bug report, the text editor's `l-text` and `EditorUi` `textarea` rows (the kernel and enemy
+  editors). Shared rules are in `ffxu.uss`, and a census test keeps new multiline fields on the helper. 58/58; the
+  bug report PASS at 1280x720 and 1920x1080, main thread p99 8.4 ms. The review fixed a labelled field wrapping
+  its label instead of its text. Follow-up: the census misses a positional `new TextField(label, max, true, ...)`;
+  a runtime census over panels would catch that.
 
 - **Reserve party avatars on the battle swap screen stand in a T-pose** (owner, 2026-12-08 17:2x: "They should have a
   proper pose at least, if not their idle battle animations or something appropriate"). B85 `battle-menu-ux` stages
