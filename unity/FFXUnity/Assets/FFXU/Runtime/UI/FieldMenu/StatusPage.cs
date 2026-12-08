@@ -665,12 +665,14 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private sealed class GearBlock
         {
+            private readonly bool _isArmor;
             private readonly VisualElement _root, _abRow;
             private readonly Label _kind, _name, _meta, _empty;
             private readonly Label[] _abilities = new Label[4];
 
             internal GearBlock(VisualElement parent, string id)
             {
+                _isArmor = id == "armor";
                 _root = new VisualElement { name = "status-gear-" + id };
                 _root.AddToClassList("so-gear-row");
                 parent.Add(_root);
@@ -702,7 +704,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (g.Present)
                 {
                     string pips = BuildSlotPips(g.Slots, g.AbilityCount);
-                    Ui.Text(_meta, g.Power > 0 ? $"ATK {g.Power}  {pips}" : pips);
+                    Ui.Text(_meta, !_isArmor && g.Power > 0 ? $"ATK {g.Power}  {pips}" : pips);
                     Ui.Show(_abRow, true);
                     Ui.Show(_empty, g.AbilityCount == 0);
                     for (int i = 0; i < 4; i++)

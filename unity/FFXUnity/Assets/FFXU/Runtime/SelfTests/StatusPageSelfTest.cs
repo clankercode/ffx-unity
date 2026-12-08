@@ -236,14 +236,24 @@ namespace FFXU.Runtime.SelfTests
             LiveLook.Set(savedClassic, "overdrive selftest restore");
             yield return WaitSeconds(0.2);
 
-            // Try to select a different learned Overdrive mode via ClickModeForTest (drives game's own inputs!).
-            // If current member has only 1 learned mode, cycle party members to find one with >= 2 learned modes.
+            // Cycle party members to verify Kimahri / Yuna (Aeons) / multi-mode selection, and select a learned mode via ClickModeForTest.
             int memberChecks = Math.Max(1, (int)overdrivePage.State.MemberCount);
             bool testedModeSwitch = false;
+            bool sawKimahri = false, sawYuna = false;
             for (int m = 0; m < memberChecks; m++)
             {
                 var ost = overdrivePage.State;
-                if (ost.LearnedModeCount >= 2)
+                if (ost.ChrId == 3)
+                {
+                    sawKimahri = true;
+                    Debug.Log($"ffx selftest status-page: Overdrive Kimahri cat='{overdrivePage.Model.CategoryName}' modes={ost.LearnedModeCount}/{ost.ModeCount} techs={ost.TechCount}");
+                }
+                else if (ost.ChrId == 1)
+                {
+                    sawYuna = true;
+                    Debug.Log($"ffx selftest status-page: Overdrive Yuna cat='{overdrivePage.Model.CategoryName}' isYunaAeons={ost.IsYunaAeons} aeons={ost.TechCount} modes={ost.LearnedModeCount}/{ost.ModeCount}");
+                }
+                if (!testedModeSwitch && ost.LearnedModeCount >= 2)
                 {
                     byte origMode = ost.SelectedMode;
                     int origListIdx = -1;
@@ -281,7 +291,6 @@ namespace FFXU.Runtime.SelfTests
                             yield return WaitUntil("mode restore", () => overdrivePage.State.SelectedMode == origMode, StallSeconds);
                             if (_done) yield break;
                         }
-                        break;
                     }
                 }
                 if (m + 1 < memberChecks)
@@ -292,6 +301,7 @@ namespace FFXU.Runtime.SelfTests
                     yield return WaitSeconds(0.15);
                 }
             }
+            Debug.Log($"ffx selftest status-page: overdrive cycle summary members={memberChecks} modeSwitch={testedModeSwitch} kimahri={sawKimahri} yuna={sawYuna}");
             if (!testedModeSwitch)
                 Debug.Log("ffx selftest status-page: note: no member had >=2 learned Overdrive modes in this devsave");
 
