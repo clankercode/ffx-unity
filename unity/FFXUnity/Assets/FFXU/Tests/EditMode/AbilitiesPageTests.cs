@@ -444,6 +444,18 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ChangeKeyReflectsLanguageAndButtonGlyphChanges()
+        {
+            var s = Yuna();
+            var snap = Snap();
+            ulong us = AbilitiesModel.ChangeKey(s, snap, false, "us", 1);
+            ulong jp = AbilitiesModel.ChangeKey(s, snap, false, "jp", 1);
+            ulong g2 = AbilitiesModel.ChangeKey(s, snap, false, "us", 2);
+            Assert.That(jp, Is.Not.EqualTo(us));
+            Assert.That(g2, Is.Not.EqualTo(us));
+        }
+
+        [Test]
         public void WithoutThePickerThePageDrawsItsOwnTargetList()
         {
             // no picker (EditMode, or aeon targets the picker draws no cards for): the page's own list shows
