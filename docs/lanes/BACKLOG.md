@@ -315,6 +315,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Blitzball you can play** (owner, 2026-12-08 20:1x: "please prioritize the blizball interface if you haven't
+  already started it. It's blocking my main playthrough."). The match (room 62, `bltz0000`) runs on the game's script
+  VM; its HUD, minimap and play menus are the game's 2D layer and windows, which FFXU doesn't fully draw. **Lane
+  B154 `blitz-ui`** (Opus high, brief `docs/lanes/briefs/B154-blitz-ui.md`, started 20:2x, top priority): diagnose
+  what's missing, read the match state, draw the HUD and play menu, play a whole match.
+- **F11 toggles fullscreen; a soft movie side fill** (owner, 2026-12-08 20:1x: "f11 should toggle full screen";
+  "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
+  / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane
+  B155 `f11-movie-fill`** (agy Gemini 4 Neon, brief `docs/lanes/briefs/B155-f11-movie-fill.md`).
 - **Triangle menu pages** (owner, 2026-12-08 18:4x): "we need to build menu pages (for triangle menu)". Today
   `Runtime/UI/FieldMenuView.cs` draws Items, Abilities, Equipment, Status and Overdrive as plain text rows, and the
   game's character select before Abilities/Equipment/Status is never drawn (the player moves the game's cursor
@@ -1357,6 +1366,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Follow-ups: (1) measure the sea's GPU cost unpaced (every option read 4.00 ms, paced); (2) once the owner picks a
   look make it the default, and add `lchb01` (Luca bay reads paler than Classic under balanced) to the gallery;
   (3) falls found in more rooms later get listed by id with their part.
+  **Owner pick 2026-12-08 19:58: Balanced** (gallery `water-3`), already the default; follow-up (2) is now only
+  `lchb01` (Luca bay reads paler than Classic under balanced).
 
 - **Remastered grass and plants pop in a frame or two after a room appears, and shrink away too close** (owner,
   2026-12-08 16:1x). (1) Leaving any of the three huts on the right of Besaid village, the room shows first and the
@@ -1387,6 +1398,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   bug report PASS at 1280x720 and 1920x1080, main thread p99 8.4 ms. The review fixed a labelled field wrapping
   its label instead of its text. Follow-up: the census misses a positional `new TextField(label, max, true, ...)`;
   a runtime census over panels would catch that.
+
+- **The real-data isolation test fails whenever someone plays a build during a full EditMode run** (lead,
+  2026-12-08 19:3x). `RealDataIsolationTests.TheRealDataFolderIsUnchangedByTheRun` hashes the whole real data
+  folder before and after; load-anywhere's full run failed because the owner's live 091 game wrote `ffx_000.bak`
+  and two new files meanwhile. EditMode can't write there, so it's noise. Make the check see only what the test
+  process could have written (e.g. watch with inotify for writes from this process, or compare only files the
+  run's sandbox redirects), so live play is never a test failure. Small lane; `Tests/EditMode/RealDataIsolation.cs`.
 
 - **Reserve party avatars on the battle swap screen stand in a T-pose** (owner, 2026-12-08 17:2x: "They should have a
   proper pose at least, if not their idle battle animations or something appropriate"). B85 `battle-menu-ux` stages
