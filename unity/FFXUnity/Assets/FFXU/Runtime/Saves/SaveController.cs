@@ -56,7 +56,6 @@ namespace FFXU.Runtime.Saves
         internal event Action? WaitingOnGame;
         private bool _toldWaiting;
         /// <summary>Lane B148: Cancel (X / Esc to the game) closes the game's main menu before a load, a level a tap.</summary>
-        private const int CancelScan = 0x2d;
         private const double MenuTapSeconds = 0.5;
         private double _lastMenuTap = -1;
         /// <summary>A quick save finished: its entry, or null when it was refused or its write failed.</summary>
@@ -185,14 +184,20 @@ namespace FFXU.Runtime.Saves
             var host = GameHost.Instance;
             bool menuOpen = host?.View.Current is { } snap && snap.Menus.MainMask != 0;
             double now = Time.realtimeSinceStartupAsDouble;
-            switch (wait.Tick(code, now, movie != null && movie.Playing, menuOpen))
+            var act = wait.Tick(code, now, movie != null && movie.Playing, menuOpen);
+            if (wait.CodeChanged)
+            {
+                wait.CodeChanged = false;
+                Debug.Log($"ffx: saves: load: code {code}, {act} at {wait.Elapsed(now):0.0} s{(menuOpen ? $", menu 0x{(host?.View.Current?.Menus.MainMask ?? 0):x}" : "")}{(movie != null && movie.Playing ? ", movie open" : "")}");
+            }
+            switch (act)
             {
                 case LoadWait.Act.CloseMenu:
                     LoadCover.Leaving();
                     TellWaiting(); // the Esc menu goes first: it holds the game's input
                     if (host != null && now - _lastMenuTap > MenuTapSeconds)
                     {
-                        host.TapUpdates(CancelScan); // the game's own Cancel, a level at a time
+                        host.TapUpdates(LoadRoute.CloseKey(host.View.Current?.Menus.MainMask ?? 0)); // a level at a time
                         _lastMenuTap = now;
                     }
                     return;

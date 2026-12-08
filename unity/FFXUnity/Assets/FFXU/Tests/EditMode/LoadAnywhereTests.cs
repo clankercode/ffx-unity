@@ -95,6 +95,14 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheResultsGoOnWithConfirmOtherMenusBackOutWithCancel()
+        {
+            Assert.That(LoadRoute.CloseKey(LoadRoute.ResultsMask), Is.EqualTo(LoadRoute.ConfirmScan), "a battle left as an escape can still show its results");
+            Assert.That(LoadRoute.CloseKey(1u), Is.EqualTo(LoadRoute.CancelScan), "the Triangle menu");
+            Assert.That(LoadRoute.CloseKey(1u << 0xd), Is.EqualTo(LoadRoute.CancelScan), "a shop");
+        }
+
+        [Test]
         public void UnsafePlacesAndLongWaitsGiveUpWithTheReason()
         {
             var w = new LoadWait();

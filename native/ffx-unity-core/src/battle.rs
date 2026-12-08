@@ -1455,20 +1455,59 @@ pub fn win_battle(mem: &mut impl Mem) -> Result<String, String> {
 /// queued or damage numbers up is also left for now ("busy"): the game's end
 /// step 2 waits for both to clear, but only step 1 runs the command queue
 /// (`MsBattleProcess_Order`), so ending then would hold the battle at 2.
+/// A battle script's camera (`CAMERA_STATE`, set by a scripted battle such as
+/// a tutorial and cleared by its own native `0x703d`) keeps every end step
+/// from running (`MsBattleCanProgress`); the battle being thrown away for a
+/// load, the leave releases it as `0x703d` does, when it ends the battle and
+/// while the battle is ending.
 pub fn leave_battle(mem: &mut impl Mem) -> Result<String, String> {
+    use ffx_battle::atel::bridge::CAMERA_STATE;
     match STATUS.get(mem) {
         0 => Err("battle leave refused: not in a battle".into()),
         1 if COMMAND_CUE_COUNT.get(mem) != 0 || ffx_battle::minor::bridge::NUMBERS_SHOWN.get(mem) != 0 => {
             Ok("battle leave: the battle is busy (a command or its numbers); ask again".into())
         }
         1 => {
+            let camera = CAMERA_STATE.get(mem);
+            CAMERA_STATE.set(mem, 0);
             ffx_battle::menu::bridge::END_FORCED.set(mem, 3);
             STATUS.set(mem, 2);
-            Ok("battle leave: ended as an escape through the game's end-of-battle path (END_FORCED=3)".into())
+            Ok(format!(
+                "battle leave: ended as an escape through the game's end-of-battle path (END_FORCED=3; script camera {camera} released)"
+            ))
         }
-        s @ (2 | 0x17..=0x21) => Ok(format!("battle leave: the battle is already ending (status {s})")),
+        s @ (2 | 0x17..=0x21) => {
+            let holds = end_holds(mem);
+            if CAMERA_STATE.get(mem) != 0 {
+                CAMERA_STATE.set(mem, 0);
+                return Ok(format!("battle leave: the battle is ending (status {s}); its script camera released ({holds})"));
+            }
+            Ok(format!("battle leave: the battle is already ending (status {s}; {holds})"))
+        }
         s => Ok(format!("battle leave: the battle has not started yet (status {s}); ask again")),
     }
+}
+
+/// What holds the game's end steps (for the leave's log line): the command
+/// queue and damage numbers step 2 waits on, and the gates of
+/// `MsBattleCanProgress` (ffx-battle `process`), which keep the end steps from
+/// running at all.
+fn end_holds(mem: &impl Mem) -> String {
+    use ffx_battle::process::bridge::{HIT_MOTION, PAUSE};
+    format!(
+        "cue {} numbers {} pause {} hit {} turn-end {} messages {} camera {} limit {} stone {} hold {} end-fade {}",
+        COMMAND_CUE_COUNT.get(mem),
+        ffx_battle::minor::bridge::NUMBERS_SHOWN.get(mem),
+        PAUSE.get(mem),
+        HIT_MOTION.get(mem),
+        ffx_battle::action::bridge::TURN_END_ACTOR.get(mem).cast_signed(),
+        ffx_battle::state::bridge::MESSAGE_CUE_COUNT.get(mem),
+        ffx_battle::atel::bridge::CAMERA_STATE.get(mem),
+        ffx_battle::flow::bridge::LIMIT_LEARNT.get(mem),
+        ffx_battle::state::bridge::STONE_EFFECT.get(mem)[0],
+        ffx_battle::parse::bridge::COMMAND_HOLD.get(mem),
+        ffx_battle::battle_end::bridge::END_FADE.get(mem),
+    )
 }
 
 /// The self-check's full Overdrive gauge (lane B21, the Overdrive proof): sets
@@ -2319,10 +2358,17 @@ mod tests {
         assert!(leave_battle(&mut mem).unwrap().contains("already ending"));
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "an ending battle keeps its own end");
         m.put(0x0112_a8e0, &[1]);
+        m.put(0x0112_a8e4, &[1]); // a tutorial's script camera
         let mut mem = Overlay::new(&m);
         assert!(leave_battle(&mut mem).unwrap().contains("END_FORCED=3"));
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 3);
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
+        assert_eq!(mem.read::<u8>(0x0112_a8e4), 0, "the script camera would hold every end step");
+        m.put(0x0112_a8e0, &[2]);
+        let mut mem = Overlay::new(&m);
+        assert!(leave_battle(&mut mem).unwrap().contains("script camera released"), "set again while ending");
+        assert_eq!(mem.read::<u8>(0x0112_a8e4), 0);
+        m.put(0x0112_a8e4, &[0]);
         m.put(0x0112_a8e0, &[1]);
         m.put(0x0112_c9f1, &[0]);
         for (addr, what) in [(0x0112_bde1u32, "a queued command"), (0x0112_c9d5, "damage numbers")] {

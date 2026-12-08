@@ -38,6 +38,14 @@ namespace FFXU.Runtime.Saves
         /// title). <paramref name="movie"/>: a movie is on screen; <paramref name="menu"/>: one of the game's menus is
         /// open (the field menu, a shop).
         /// </summary>
+        /// <summary>The game's menu slot for the battle results (<c>MainMask</c> bit 0x20000, slot 0x11).</summary>
+        internal const uint ResultsMask = 1u << 0x11;
+        internal const int ConfirmScan = 0x1c, CancelScan = 0x2d;
+
+        /// <summary>The key that closes the game's open menus a step at a time: the battle results (left after a
+        /// battle ends) go on with Confirm, as a player closes them; every other menu backs out with Cancel.</summary>
+        internal static int CloseKey(uint mainMask) => (mainMask & ResultsMask) != 0 ? ConfirmScan : CancelScan;
+
         internal static string Leaves(int loadAvailability, bool movie, bool menu) => loadAvailability switch
         {
             3 => "this battle",
@@ -73,16 +81,34 @@ namespace FFXU.Runtime.Saves
         /// <summary>The game's main menu was open when the load was allowed: it is closed before the load.</summary>
         internal bool ClosedMenu { get; private set; }
         internal string Reason { get; private set; } = "";
+        /// <summary>The place's code changed on the last tick (the caller logs the waits a load goes through).</summary>
+        internal bool CodeChanged { get; set; }
 
         /// <param name="moviePlaying">A game movie is open (until the game closes its player).</param>
         /// <param name="menuOpen">The game's own main menu (Triangle) is open.</param>
         internal Act Tick(int code, double now, bool moviePlaying = false, bool menuOpen = false)
         {
             if (_since < 0) _since = now;
-            if (code != _lastCode) _lastCode = code;
+            if (code != _lastCode) { _lastCode = code; CodeChanged = true; }
+            var act = Step(code, now, moviePlaying, menuOpen);
+            if (act != LastAct) { LastAct = act; CodeChanged = true; }
+            return act;
+        }
+
+        /// <summary>The act of the last tick (the caller logs each change).</summary>
+        internal Act LastAct { get; private set; } = (Act)(-1);
+        /// <summary>Seconds since the load was asked for.</summary>
+        internal double Elapsed(double now) => _since < 0 ? 0 : now - _since;
+
+        private Act Step(int code, double now, bool moviePlaying, bool menuOpen)
+        {
             if (now - _since > LimitSeconds)
             {
-                Reason = Left ? "The battle did not end, so nothing was loaded."
+                // what holds the load now, else what it went through
+                Reason = code == 3 ? "The battle did not end, so nothing was loaded."
+                    : moviePlaying ? "The movie did not end, so nothing was loaded."
+                    : menuOpen ? "The game's menu did not close, so nothing was loaded."
+                    : Left ? "The battle did not end, so nothing was loaded."
                     : SkippedMovie ? "The movie did not end, so nothing was loaded."
                     : ClosedMenu ? "The game's menu did not close, so nothing was loaded."
                     : "The game did not allow the load in time.";
