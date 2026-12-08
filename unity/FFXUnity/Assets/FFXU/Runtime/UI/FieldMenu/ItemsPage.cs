@@ -73,6 +73,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string Title => "Items";
         public bool Open => _visible;
         public MenuList? Rows => null;
+        /// <summary>Lane B150: Items embeds no member strip ("on whom" uses the party picker's cards instead).</summary>
+        public VisualElement? StripHost => null;
 
         internal ItemsState State => _state;
         internal ItemsModel Model => _model;
