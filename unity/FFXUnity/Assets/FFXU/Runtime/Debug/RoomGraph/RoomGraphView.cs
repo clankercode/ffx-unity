@@ -1698,6 +1698,7 @@ namespace FFXU.Runtime.DebugTools
             _canvas.RegisterCallback<WheelEvent>(OnCanvasWheel);
             _canvas.RegisterCallback<PointerDownEvent>(OnCanvasPointerDown);
             _canvas.RegisterCallback<PointerMoveEvent>(OnCanvasPointerMove);
+            _canvas.RegisterCallback<PointerCaptureOutEvent>(OnCanvasPointerCaptureOut);
             _canvas.RegisterCallback<PointerUpEvent>(OnCanvasPointerUp);
             _canvas.RegisterCallback<PointerLeaveEvent>(_ =>
             {
@@ -2188,8 +2189,13 @@ namespace FFXU.Runtime.DebugTools
 
         private void OnCanvasPointerMove(PointerMoveEvent e)
         {
-            if (HandleCanvasPointerMove(e.localPosition, e.pointerId, e.deltaPosition))
+            if (HandleCanvasPointerMove(e.localPosition, e.pointerId, e.deltaPosition, e.pressedButtons))
                 e.StopPropagation();
+        }
+
+        private void OnCanvasPointerCaptureOut(PointerCaptureOutEvent e)
+        {
+            if (_dragging && e.pointerId == _dragPointerId) CancelCanvasDrag();
         }
 
         private void OnCanvasPointerUp(PointerUpEvent e)
@@ -2233,9 +2239,13 @@ namespace FFXU.Runtime.DebugTools
         /// - orbit (right drag): drag right (+X) turns the world right (camera goes left, negative yaw);
         ///   drag up (-Y in canvas coords) tilts the far side away (camera looks more downward, positive pitch).
         /// </summary>
-        internal bool HandleCanvasPointerMove(Vector2 localPos, int pointerId = 0, Vector2 deltaPosition = default)
+        internal bool HandleCanvasPointerMove(
+            Vector2 localPos, int pointerId = 0, Vector2 deltaPosition = default, int pressedButtons = -1)
         {
             if (_layout == null) return false;
+            // A move with no button held means the release never reached us (focus lost mid-drag, or the
+            // capture was taken away): end the drag instead of panning or orbiting on a plain hover.
+            if (_dragging && pointerId == _dragPointerId && pressedButtons == 0) CancelCanvasDrag();
             if (_dragging && pointerId == _dragPointerId)
             {
                 bool wasMoved = _dragMoved;
@@ -2308,6 +2318,17 @@ namespace FFXU.Runtime.DebugTools
                 PositionHoverCard();
             }
             return false;
+        }
+
+        /// <summary>Ends a canvas drag without a click (lost release or capture), releasing the pointer capture.</summary>
+        internal void CancelCanvasDrag()
+        {
+            if (!_dragging) return;
+            int id = _dragPointerId;
+            _dragging = false;
+            _dragOrbit3D = false;
+            _dragPointerId = -1;
+            if (id >= 0 && _canvas != null && _canvas.HasPointerCapture(id)) _canvas.ReleasePointer(id);
         }
 
         /// <summary>Finishes a canvas pointer interaction; a left click without movement selects the room under the pointer.</summary>
