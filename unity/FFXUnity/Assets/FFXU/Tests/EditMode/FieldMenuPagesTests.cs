@@ -159,16 +159,31 @@ namespace FFXU.Tests
         [Test]
         public void ShowingAndHidingAPageUpdatesItsOpenFlagAndRowsDriveGate()
         {
-            var items = new ItemsPage(Root, null);
-            Assert.That(items.Open, Is.False);
-            Assert.That(items.Rows!.Drives, Is.False);
-            items.Show(true);
-            Assert.That(items.Open, Is.True);
-            Assert.That(items.Rows!.Drives, Is.True);
+            // a plain row page: its MenuList drives the game only while shown
+            var status = new StatusPage(Root, null);
+            Assert.That(status.Open, Is.False);
+            Assert.That(status.Rows!.Drives, Is.False);
+            status.Show(true);
+            Assert.That(status.Open, Is.True);
+            Assert.That(status.Rows!.Drives, Is.True);
             // hiding the page when Target cards cover it must disable its MenuList drive gate (B29)
+            status.Show(false);
+            Assert.That(status.Open, Is.False);
+            Assert.That(status.Rows!.Drives, Is.False);
+
+            // lane B151: Items is a custom page with no MenuList; its clicks are refused while hidden (B29)
+            var items = new ItemsPage(Root, null);
+            Assert.That(items.Rows, Is.Null);
+            Assert.That(items.Open, Is.False);
+            Assert.That(items.ClickBackForTest(), Is.False);
+            // Show(true) only arms the section: Items is drawn (Open) once a real items state renders
+            // (ItemsPageTests covers the staged render), so it still refuses clicks here
+            items.Show(true);
+            Assert.That(items.Open, Is.False);
+            Assert.That(items.ClickBackForTest(), Is.False);
             items.Show(false);
             Assert.That(items.Open, Is.False);
-            Assert.That(items.Rows!.Drives, Is.False);
+            Assert.That(items.ClickBackForTest(), Is.False);
         }
     }
 }
