@@ -45,6 +45,10 @@ namespace FFXU.Runtime.SelfTests
         /// <summary>Whether the self-test has gone past <see cref="StallSeconds"/> without any observed change.</summary>
         internal static bool HasStalled(double now, double lastChange) => now - lastChange > StallSeconds;
 
+        /// <summary>Whether the game is actually inside the blitzball match room (room 62, not the map 355 tutorial).</summary>
+        internal static bool IsInMatchRoom(int map, string? ev) =>
+            map == MatchRoom && ev != null && ev.IndexOf("bltz", StringComparison.Ordinal) >= 0;
+
         private string? _shots;
         private bool _done, _probe;
         private int _warpMap = -1, _warpEntrance, _warpStory;
@@ -116,14 +120,14 @@ namespace FFXU.Runtime.SelfTests
                     if (host.Game!.RequestMapJump(_warpMap, _warpEntrance)) { warped = true; Log($"warp accepted to {_warpMap},{_warpEntrance}"); }
                     else Log($"warp refused: {host.Game.LastError}");
                 }
-                bool inBltz = s.World.Event.IndexOf("bltz", StringComparison.Ordinal) >= 0;
-                if ((s.World.Map == MatchRoom || inBltz) && !sawMatch)
+                bool inMatch = IsInMatchRoom(s.World.Map, s.World.Event);
+                if (s.World.Map == MatchRoom && !sawMatch)
                 {
                     sawMatch = true;
                     if (_speed != 1) host.Game!.SetSpeed(1);
                 }
                 else if (!sawMatch && _speed != 1 && Math.Abs(host.Game!.Speed - _speed) > 0.01) host.Game.SetSpeed(_speed);
-                if (inBltz) sawBltz = true;
+                if (inMatch) sawBltz = true;
                 if (sawBltz && s.World.Map == StoryReturnRoom && !_probe)
                 {
                     yield return Capture("zz-returned");
@@ -168,7 +172,7 @@ namespace FFXU.Runtime.SelfTests
                     }
                 }
             }
-            if (_probe && sawMatch) { Finish(true, $"probe: room {MatchRoom} seen (bltz event {sawBltz})"); yield break; }
+            if (_probe && sawMatch && sawBltz) { Finish(true, $"probe: room {MatchRoom} seen (bltz event {sawBltz})"); yield break; }
             Finish(false, $"time out: match room seen {sawMatch}, bltz event {sawBltz}, last {lastKey}");
         }
 

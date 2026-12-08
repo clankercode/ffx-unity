@@ -507,6 +507,10 @@ namespace FFXU.Tests
             Assert.That((m, e), Is.EqualTo((62, 0)));
             Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.HasStalled(100.0, 80.0), Is.False);
             Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.HasStalled(100.1, 80.0), Is.True);
+            // Tutorial on map 355 (bl/bltz0005) must not count as entering the match room (62)
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.IsInMatchRoom(355, "bl/bltz0005"), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.IsInMatchRoom(62, "bl/bltz0000"), Is.True);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.IsInMatchRoom(62, "lc/lchb1300"), Is.False);
         }
 
         [Test]
