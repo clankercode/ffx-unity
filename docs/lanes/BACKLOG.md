@@ -1331,6 +1331,41 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `FloraJointPlants` 240, `FloraDetail` 175, `FloraBushes` 420, `FloraVines` 380, `FloraUnderwater` 460, each
   shrinking over its last 25-30%). Measure the cost. Lane B141 `foliage-distance`.
 
+- **The bug report box should word-wrap** (owner, 2026-12-08 17:2x: "change: bug report should word wrap"). The box
+  is a multiline `TextField` (`Debug/BugReports.cs:853`, USS `.pc-report-input` in `UI/Resources/pc-menu.uss`) with
+  no wrap, so a long line runs off to the right. Same class: every multiline text field FFXU makes (the text editor's
+  `l-text`, `Debug/Editors/TextEditorView.cs:477`). Lane B144 `text-wrap`.
+
+- **Reserve party avatars on the battle swap screen stand in a T-pose** (owner, 2026-12-08 17:2x: "They should have a
+  proper pose at least, if not their idle battle animations or something appropriate"). B85 `battle-menu-ux` stages
+  reserve portraits on the hidden layer in bind pose (`StateView3D.cs` reserve branch: `Bones.Invalidate()` +
+  `Bones.Rest()`; `BattlePortraits.AimReserve` frames the wide T-pose box). Give them the character's own battle
+  idle (animated, blended between updates like every 3D animation), or at least a still idle frame, and refit the
+  framing. Lane B145 `reserve-pose`.
+
+- **Monster HP labels follow their monster in steps, not smoothly** (owner bug report 2026-12-08 17:20, `kami00_a`,
+  Buer and Kusariqqu, 90 fps, 2×: "Are their positions only updated at 30fps?"). The labels are the `encounters` Lua
+  mod's follow windows (`ModWindows.Follow`); `ModRuntime.Screen2` places them every frame, but from the head point in
+  the battle readback (`BattleModel` `HeadX/Y/Z`), which changes once per game update, while the models are drawn
+  blended between updates. Anchor every screen element that follows a 3D point (Lua follow windows, damage numbers,
+  the menu hands, sensor/scan labels, drops) to the drawn, blended position. Lane B146 `follow-smooth`.
+
+- **Room graph mouse: left-drag pans, scroll zooms, right-drag orbits; orbit directions feel backwards** (owner,
+  2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
+  `_dragPan3D`). Swap them, make the orbit "grab the world" (map-viewer convention), keep click-to-select and keep
+  keyboard/pad orbit in the same sense. Lane B147 `graph-mouse`.
+
+- **Load a save from a cutscene (or anywhere)** (owner, 2026-12-08 17:5x: "if need be, soft reset then load ...
+  restarting the game is annoying just to load a new save cause you get stuck in a cutscene"). Loading needs free
+  control or the title today (`abi/saves.rs` `load_eligibility`, `SaveRules.LoadReason`). Known routes back to the
+  title: `AtelJumpGameOver` (used by the saves self-test) and the soft reset `g_AtelResetRequest = 1` (found by B66
+  room-warp, room 399). Load through the cleanest route from each state behind the loading cover. Lane B148
+  `load-anywhere`.
+
+- **Thunder Plains shadow bugs** (owner, 2026-12-08 17:2x, devsave 52 in `kami01`: "there are some shadow bugs, but
+  otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,
+  where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms.
+
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
   `Source: 1` (DepthNormals), so URP draws a DepthNormals prepass into `_CameraDepthTexture` and skips its
