@@ -126,6 +126,41 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>
+        /// Smooth, speed-aware, pause-aware clock for reserve battle idles: blends <c>Snapshot.GameTime</c> between
+        /// updates (so ×2/×4 folded updates advance at true game speed with no 30 Hz stepping) and freezes while the
+        /// game's own pause or Esc menu is open.
+        /// </summary>
+        internal struct Clock
+        {
+            private double _elapsed;
+            private double _lastGameTime;
+            private bool _anchored;
+
+            internal double Seconds => _elapsed;
+
+            internal void Detach() => _anchored = false;
+
+            internal double Advance(double prevGameTime, double curGameTime, bool blend, float alpha, bool paused)
+            {
+                if (!double.IsFinite(curGameTime)) return _elapsed;
+                double gt = blend && double.IsFinite(prevGameTime) && curGameTime >= prevGameTime && curGameTime - prevGameTime < 1.0
+                    ? prevGameTime + (curGameTime - prevGameTime) * Math.Clamp((double)alpha, 0.0, 1.0)
+                    : curGameTime;
+                if (!_anchored)
+                {
+                    _lastGameTime = gt;
+                    _anchored = true;
+                    return _elapsed;
+                }
+                double delta = gt - _lastGameTime;
+                _lastGameTime = gt;
+                if (!paused && delta > 0.0)
+                    _elapsed += Math.Min(delta, 0.5);
+                return _elapsed;
+            }
+        }
+
         private static readonly Dictionary<(string Model, int Motion), Clip?> Cache = new();
         private static readonly List<int> Tried = new(4);
         /// <summary>For the checks and the report: the clip each model got last ("c001 0x109e battle", or "rest").</summary>

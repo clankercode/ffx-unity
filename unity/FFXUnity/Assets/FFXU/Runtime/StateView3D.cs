@@ -141,8 +141,7 @@ namespace FFXU.Runtime
         // lane B145: each staged reserve member's idle clip (null: none, rest pose), chosen when it is staged
         private readonly Dictionary<ushort, ReserveIdle.Clip?> _reserveClips = new();
         private readonly List<ushort> _reserveClipDrop = new();
-        /// <summary>Lane B145: game updates a second at ×1 (the clock reserve idles play by; their clips are 30 fps too).</summary>
-        internal const float ReserveIdleRate = 30f;
+        private ReserveIdle.Clock _reserveClock;
         /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
         internal static bool ReserveIdleBenchOff;
         /// <summary>Lane B145, for the checks: how many reserve poses were played (it stops when the swap screen shuts).</summary>
@@ -155,6 +154,7 @@ namespace FFXU.Runtime
             if (slots == null || slots.Count == 0)
             {
                 if (_portraitReserveSlots.Count > 0) { _portraitReserveSlots.Clear(); _reserveRestApplied.Clear(); _reserveClips.Clear(); }
+                _reserveClock.Detach();
                 return;
             }
             _portraitReserveSlots.Clear();
@@ -1331,6 +1331,10 @@ namespace FFXU.Runtime
             if (view.Current is { World: { Battle: false } } && _portraitSlots.Count > 0) _portraitSlots.Clear();
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
+            double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
+                ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
+                    !view.Cut && view.Previous != null, actorAlpha, reserveCur.World.Paused || reserveCur.Menus.EscMenu)
+                : _reserveClock.Seconds;
             foreach (var f in actors)
             {
                 var a = f.Actor;
@@ -1421,7 +1425,7 @@ namespace FFXU.Runtime
                             long tIdle = BenchProbe.Begin();
                             // members start at different points of their loops, so the rows do not breathe in step
                             // (in double and wrapped to the loop, so hours of play keep the blend smooth)
-                            double at = ((double)gameUpdate - 1.0 + actorAlpha) / ReserveIdleRate + a.Slot * 0.37;
+                            double at = reserveTime + a.Slot * 0.37;
                             float seconds = (float)(at % idle.Length);
                             posed += reserveBones.Play(idle, seconds);
                             ReserveIdlePlays++;

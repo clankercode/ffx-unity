@@ -139,4 +139,32 @@ public sealed class ReserveIdleTests
         Assert.That(ReserveIdle.For("c004", 0x0004_1028), Is.Null);
         Assert.That(ReserveIdle.Chosen["c004"], Is.EqualTo("c004 rest pose (no idle clip)"));
     }
+
+    [Test]
+    public void ClockBlendsBetweenUpdatesAtAnySpeedAndHoldsWhilePaused()
+    {
+        var clock = new ReserveIdle.Clock();
+        // Anchor on first frame at 1x
+        Assert.That(clock.Advance(10.0, 10.0 + 1.0 / 30.0, blend: true, alpha: 0.0f, paused: false), Is.EqualTo(0.0).Within(1e-6));
+        // Mid-update blend at 1x (smooth, no 30 Hz step)
+        Assert.That(clock.Advance(10.0, 10.0 + 1.0 / 30.0, blend: true, alpha: 0.5f, paused: false), Is.EqualTo(0.5 / 30.0).Within(1e-6));
+        Assert.That(clock.Advance(10.0, 10.0 + 1.0 / 30.0, blend: true, alpha: 1.0f, paused: false), Is.EqualTo(1.0 / 30.0).Within(1e-6));
+        // Folded 4x update (4 ticks = 4/30 s in one update) advances 4x as fast, blended smoothly
+        double t1 = 10.0 + 1.0 / 30.0;
+        double t2 = t1 + 4.0 / 30.0;
+        Assert.That(clock.Advance(t1, t2, blend: true, alpha: 0.25f, paused: false), Is.EqualTo(2.0 / 30.0).Within(1e-6));
+        Assert.That(clock.Advance(t1, t2, blend: true, alpha: 1.0f, paused: false), Is.EqualTo(5.0 / 30.0).Within(1e-6));
+        // Game pause / Esc menu: GameTime keeps running, clock holds steady
+        double beforePause = clock.Seconds;
+        Assert.That(clock.Advance(t2, t2 + 1.0 / 30.0, blend: true, alpha: 0.5f, paused: true), Is.EqualTo(beforePause).Within(1e-6));
+        Assert.That(clock.Advance(t2 + 1.0 / 30.0, t2 + 2.0 / 30.0, blend: true, alpha: 1.0f, paused: true), Is.EqualTo(beforePause).Within(1e-6));
+        // Unpause: resumes smoothly from the held point with no jump across the paused time
+        double tUnpause = t2 + 2.0 / 30.0;
+        Assert.That(clock.Advance(tUnpause, tUnpause + 1.0 / 30.0, blend: true, alpha: 0.5f, paused: false),
+            Is.EqualTo(beforePause + 0.5 / 30.0).Within(1e-6));
+        // Detach + reopen later: no jump across the closed gap
+        double beforeClose = clock.Seconds;
+        clock.Detach();
+        Assert.That(clock.Advance(50.0, 50.0 + 1.0 / 30.0, blend: true, alpha: 0.0f, paused: false), Is.EqualTo(beforeClose).Within(1e-6));
+    }
 }
