@@ -59,11 +59,15 @@ namespace FFXU.Runtime.Saves
     /// </summary>
     internal sealed class LoadWait
     {
-        internal const double SettleSeconds = 0.3, LimitSeconds = 30;
+        /// <summary>A battle still opening (its start message, its reads) takes no leave yet: asked again this often
+        /// while it stays a battle; one already ending just reports so.</summary>
+        internal const double SettleSeconds = 0.3, LimitSeconds = 30, LeaveAgainSeconds = 0.5;
         internal enum Act { None, Leave, SkipMovie, CloseMenu, Fire, Fail }
-        private double _since = -1, _allowedSince = -1;
+        private double _since = -1, _allowedSince = -1, _leftAt = -1;
         private int _lastCode = -1;
         internal bool Left { get; private set; }
+        /// <summary>The caller logged its first leave (later asks are quiet).</summary>
+        internal bool LeaveLogged { get; set; }
         /// <summary>A movie was playing when the load was allowed: it is skipped before the load.</summary>
         internal bool SkippedMovie { get; private set; }
         /// <summary>The game's main menu was open when the load was allowed: it is closed before the load.</summary>
@@ -108,8 +112,9 @@ namespace FFXU.Runtime.Saves
                     return now - _allowedSince >= SettleSeconds ? Act.Fire : Act.None;
                 case LoadStep.LeaveBattle:
                     _allowedSince = -1;
-                    if (Left) return Act.None;
+                    if (Left && now - _leftAt < LeaveAgainSeconds) return Act.None;
                     Left = true;
+                    _leftAt = now;
                     return Act.Leave;
                 case LoadStep.Wait:
                     _allowedSince = -1;
