@@ -30,5 +30,9 @@ int ffxu_c_smoke(void) {
     uint8_t formation[192];
     if (ffxu_formation_state(NULL, formation, sizeof formation) != 0) return 11;
     if (ffxu_formation_state(NULL, NULL, sizeof formation) != 0) return 12;
+    /* lane B153: no equipment state without a game */
+    ffxu_buf equip = { (const uint8_t *)buf, 1 };
+    if (ffxu_equipment_state(NULL, &equip) != 0 || equip.ptr != NULL || equip.len != 0) return 13;
+    if (ffxu_equipment_state(NULL, NULL) != 0) return 14;
     return 0;
 }
