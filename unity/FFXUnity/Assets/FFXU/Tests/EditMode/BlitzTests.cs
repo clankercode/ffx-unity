@@ -195,6 +195,23 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheWireRecordIs384BytesEndingWithTheStatRows()
+        {
+            // lane B167: the native side asserts 384 (abi/blitz.rs); the C# reader must read the same record
+            Assert.That(BlitzState.WireBytes, Is.EqualTo(384));
+            Assert.That(256 + sizeof(short) * BlitzState.Stats * BlitzState.Slots, Is.EqualTo(BlitzState.WireBytes),
+                "the stat rows (i16[4][16] at 256) end at the record's end");
+            Assert.That(System.Runtime.InteropServices.Marshal.SizeOf<short>() * BlitzState.Stats * BlitzState.Slots, Is.EqualTo(128));
+            var s = new BlitzState();
+            var shortRecord = new byte[BlitzState.WireBytes - 1];
+            Array.Copy(Record(), shortRecord, shortRecord.Length);
+            Assert.That(s.Decode(shortRecord, shortRecord.Length), Is.False, "a record one byte short is refused");
+            var b = Record();
+            Assert.That(s.Decode(b, BlitzState.WireBytes), Is.True);
+            Assert.That(BitConverter.ToUInt16(b, 6), Is.EqualTo((ushort)BlitzState.WireBytes), "the record says its own size");
+        }
+
+        [Test]
         public void TheRadarTextIsTheScoreAndTheClock()
         {
             Assert.That(BlitzRadar.ScoreText(2, 1), Is.EqualTo("<color=#60B0FF>2</color> – <color=#FF9648>1</color>"));
@@ -341,6 +358,135 @@ namespace FFXU.Tests
             Assert.That(UnityEngine.Mathf.Abs(topA - topB), Is.GreaterThanOrEqualTo(size.y), "and still apart");
             Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.SeparationShift(100, float.NaN)), "NaN: back to the anchor");
             Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.SeparationShift(100, 100.01f)), "no move: no shift");
+        }
+
+        private static readonly UnityEngine.Vector2[] Views =
+        {
+            new UnityEngine.Vector2(1280, 720),  // 16:9
+            new UnityEngine.Vector2(1280, 960),  // 4:3 (the panel at 1440x1080)
+            new UnityEngine.Vector2(1707, 720),  // 21:9 (2560x1080)
+            new UnityEngine.Vector2(1280, 720),  // 1440p is 16:9: the same panel
+        };
+
+        [Test]
+        public void ResultsScoresSitInTheGamesColumnPastTheTeamNames()
+        {
+            // lane B167, bltz0201 msg 9 (EN): "{07:45}{12:31}{07:68}{12:37} - {12:38}  {07:82}{12:32}": the pen goes to
+            // x = arg * 4 - 0x100 PS2 units. In UI points those columns were 2.5x too close (20, 160, 264 px), so the
+            // scores (at 160) drew inside "ルカ・ゴワーズ" (7 glyphs of ~22 px from 20). In the game's units through the
+            // 16:9 frame: 50, 400 and 660 points at 1280 wide.
+            string text = "{07:45}ルカ・ゴワーズ{07:68}2 - 0  {07:82}ルカ・ゴワーズ";
+            foreach (var view in Views)
+            {
+                float scale = FFXU.Runtime.UI.MessageView.PenScale(view);
+                var frame = FFXU.Runtime.UI.MessageView.DesignFrame(view);
+                Assert.That(scale, Is.EqualTo(frame.width / 512f).Within(1e-4f), $"{view}: the 2D frame's width");
+                var body = FFXU.Runtime.UI.MessageView.Layout(text, 0, -1, scale).Body;
+                float first = Pos(body, 0), score = Pos(body, 1), second = Pos(body, 2);
+                Assert.That(first, Is.EqualTo(20 * scale).Within(0.06f));
+                Assert.That(score, Is.EqualTo(160 * scale).Within(0.06f));
+                Assert.That(second, Is.EqualTo(264 * scale).Within(0.06f));
+                // the name (7 full-width glyphs, at most 22 points each in FFXU's text) ends before the score's column
+                Assert.That(first + 7 * 22f, Is.LessThan(score), $"{view}: score clear of the first team name");
+            }
+            Assert.That(FFXU.Runtime.UI.MessageView.PenScale(new UnityEngine.Vector2(1280, 720)), Is.EqualTo(2.5f).Within(1e-4f));
+            // the space code ({07:e1..ef}) is in the same units
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout("a{07:e4}b", 0, -1, 2.5f).Body, Does.Contain("<space=10px>"));
+            // the old one-argument call keeps the 16:9 reference scale
+            Assert.That(FFXU.Runtime.UI.MessageView.Layout(text, 0, -1).Body, Does.Contain("<pos=400px>"));
+        }
+
+        [Test]
+        public void AColumnWindowMayBeAsWideAsTheGamesFrame()
+        {
+            // review of lane B167: the scout list (36 ordinary rooms and bltz0200 #13) puts its last name at {07:88},
+            // 288 units, and its window ends at {07:a4}, 400 units: 1000 points at 1280x720 in the game's units. The
+            // 68% every window kept (870 points) wrapped a long last name ("Ronso Fangs") onto a line of its own.
+            string scout = "{09:30}{12:31}{07:64}{12:3b}{07:88}{12:45}\n{12:3a}{07:64}{12:44}{07:88}{12:4e}{07:a4}";
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach(scout), Is.EqualTo(400));
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach("Save current game?{07:49}{10:30}Yes"), Is.EqualTo(36));
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach("a{07:e4}b {07:31}{07:32}"), Is.EqualTo(-1), "steps, not columns");
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach(""), Is.EqualTo(-1));
+            foreach (var view in Views)
+            {
+                float max = FFXU.Runtime.UI.MessageView.ColumnMaxWidth(400, view);
+                float need = 400 * FFXU.Runtime.UI.MessageView.PenScale(view);
+                Assert.That(max, Is.GreaterThanOrEqualTo(need), $"{view}: the window's 400 units fit");
+                Assert.That(max, Is.GreaterThanOrEqualTo(view.x * FFXU.Runtime.UI.MessageView.DefaultMaxShare - 0.01f));
+                Assert.That(max, Is.LessThanOrEqualTo(view.x - 2 * FFXU.Runtime.UI.MessageView.EdgeMargin + 0.01f),
+                    $"{view}: inside the view");
+            }
+            Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.ColumnMaxWidth(-1, new UnityEngine.Vector2(1280, 720))),
+                "a window without columns keeps the 68%");
+        }
+
+        private static float Pos(string body, int n)
+        {
+            int at = -1;
+            for (int i = 0; i <= n; i++) at = body.IndexOf("<pos=", at + 1, StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThanOrEqualTo(0), $"pos tag {n} in {body}");
+            int end = body.IndexOf("px>", at, StringComparison.Ordinal);
+            return float.Parse(body.Substring(at + 5, end - at - 5), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        [Test]
+        public void HalftimeRowsAndBodyLinesFollowTheGamesLinePitch()
+        {
+            // lane B167: the game draws its window text 16 PS2 rows a line; its 2D columns beside the half-time menu
+            // (LF..KP, the Lv / stat rows) use the same pitch. FFXU's rows were ~49 points and its lines ~32.
+            foreach (var view in Views)
+            {
+                var frame = FFXU.Runtime.UI.MessageView.DesignFrame(view);
+                float pitch = FFXU.Runtime.UI.MessageView.GameLinePitch(view);
+                Assert.That(pitch, Is.EqualTo(16f * frame.height / 416f).Within(1e-3f), $"{view}");
+                // the n-th row of a window sits n pitches below its first, as the game's n-th 2D row
+                for (int n = 0; n < 7; n++)
+                    Assert.That(n * pitch, Is.EqualTo(n * 16f * frame.height / 416f).Within(1e-3f));
+            }
+            Assert.That(FFXU.Runtime.UI.MessageView.GameLinePitch(new UnityEngine.Vector2(1280, 720)), Is.EqualTo(27.69f).Within(0.01f));
+            // which windows: blitzball windows of more than one line (the menus, the position list, the log); a name tag
+            // (one line) keeps FFXU's line box; nothing outside blitzball changes
+            Assert.That(FFXU.Runtime.UI.MessageView.UsesGamePitch(true, "Positions\nLF\nRF", 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.UsesGamePitch(true, "Set Techs", 7), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.UsesGamePitch(true, "", 2), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.UsesGamePitch(true, "グラーブ", 0), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.UsesGamePitch(false, "a\nb\nc", 3), Is.False);
+            // the line tag is invariant-culture digits
+            Assert.That(FFXU.Runtime.UI.MessageView.PitchLineTag(27.6923f), Is.EqualTo("<line-height=27.7px>"));
+            // the frame padding by window kind (0x00c59ed8): style 1 (the half-time windows) 12 rows above and below
+            Assert.That(FFXU.Runtime.UI.MessageView.GamePaddingRows(1), Is.EqualTo(new UnityEngine.Vector2Int(12, 12)));
+            Assert.That(FFXU.Runtime.UI.MessageView.GamePaddingRows(3), Is.EqualTo(UnityEngine.Vector2Int.zero));
+            var pad = FFXU.Runtime.UI.MessageView.GameVerticalPadding(1, new UnityEngine.Vector2(1280, 720), bare: true);
+            Assert.That(pad.x, Is.EqualTo(12f * 720f / 416f).Within(1e-3f));
+        }
+
+        [Test]
+        public void HalftimeWindowRowsTakeTheGamesPitchInTheView()
+        {
+            // the rows of a pitched window (MessageView sets RowHeight to GameLinePitch): every row, also ones added later
+            var list = new FFXU.Runtime.UI.MenuList(new UnityEngine.UIElements.VisualElement(), "t", false);
+            list.Present(new[] { "a", "b", "c" }, 0);
+            list.RowHeight = 27.69f;
+            Assert.That(list.RowHeight, Is.EqualTo(27.69f).Within(1e-4f));
+            list.Present(new[] { "a", "b", "c", "d" }, 0);
+            Assert.That(list.RowHeightForTest(3), Is.EqualTo(27.69f).Within(1e-3f), "a row added later takes it too");
+            list.RowHeight = float.NaN;
+            Assert.That(float.IsNaN(list.RowHeightForTest(0)), Is.True, "back to the style's own height");
+        }
+
+        [Test]
+        public void BareRightAnchoredNameKeepsAGapInRemasteredOnly()
+        {
+            // lane B167: "グラーブ" (anchor 3, bottom-right on the point just left of its stat row) touched the first HP digit
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 3, true), Is.GreaterThan(0f), "Remastered: a gap");
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 2, true), Is.GreaterThan(0f));
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 3, false), Is.EqualTo(0f), "Classic: the game's place");
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(false, 3, true), Is.EqualTo(0f), "a plated window: no change");
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 0, true), Is.EqualTo(0f), "left-anchored: no change");
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 4, true), Is.EqualTo(0f));
+            // sideways only: small against the tag's height, so it stays on its row
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGapPoints, Is.LessThan(FFXU.Runtime.UI.MessageView.GameLinePitch(
+                new UnityEngine.Vector2(1280, 720)) / 2f));
         }
 
         [Test]

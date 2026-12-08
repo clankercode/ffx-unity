@@ -101,7 +101,13 @@ namespace FFXU.Runtime.UI
             root.RegisterCallback<GeometryChangedEvent>(_ => root.schedule.Execute(SeparateBare));
         }
 
-        private void OnLook(bool classic) => SyncBands();
+        private void OnLook(bool classic)
+        {
+            SyncBands();
+            // lane B167: a bare name tag's Remastered gap (BareNameGap) comes and goes with the look, without an update
+            foreach (var w in _windows.Values)
+                if (w.Shown && w.Bare) w.Place();
+        }
 
         /// <summary>Lane B154: stops following the look (the Ui going away).</summary>
         internal void Dispose() => FFXU.Runtime.Looks.LiveLook.Changed -= OnLook;
@@ -140,9 +146,129 @@ namespace FFXU.Runtime.UI
         { 0 => "jp", 2 => "fr", 3 => "sp", 4 => "de", 5 => "it", 9 => "kr", 10 => "ch", _ => "us" };
         public static string Clean(string text) => new Markup(false).Format(text);
 
-        public static (string Body, string[] Options, int Cursor) Layout(string text, int options, int choice)
+        /// <summary>
+        /// Lane B167: UI points per PS2 x unit at the panel's reference size (1280 wide, a 16:9 frame: 1280 / 512).
+        /// </summary>
+        internal const float ReferencePenScale = 1280f / 512f;
+
+        /// <summary>
+        /// Lane B167: UI points per PS2 x unit in <paramref name="view"/>. The game puts its text columns
+        /// (<c>{07:40..bf}</c>, <c>{07:e1..ef}</c>) in the 512-unit width of its 2D frame, the centred 16:9
+        /// <see cref="DesignFrame"/> its glyphs are sized by; FFXU's text has that size too, so the columns follow it.
+        /// </summary>
+        internal static float PenScale(Vector2 view)
         {
-            var format = new Markup(true);
+            var frame = DesignFrame(view);
+            return frame.width > 0 && float.IsFinite(frame.width) ? frame.width / 512f : ReferencePenScale;
+        }
+
+        /// <summary>
+        /// Lane B167: the game's message line pitch (16 PS2 rows, <c>0x10</c> a line) in UI points in
+        /// <paramref name="view"/>, through the 416 rows of <see cref="DesignFrame"/>: 27.7 at 1280x720.
+        /// </summary>
+        internal static float GameLinePitch(Vector2 view)
+        {
+            var frame = DesignFrame(view);
+            return frame.height > 0 && float.IsFinite(frame.height) ? 16f * frame.height / 416f : 16f * 720f / 416f;
+        }
+
+        /// <summary>
+        /// Lane B167: a blitzball window with more than one line (its body lines plus its rows) is laid out at the
+        /// game's line pitch, so its lines sit beside the game's own 2D rows (the half-time menu's LF..KP and Lv
+        /// columns, the encounter log). A one-line window (a name tag) keeps FFXU's line box.
+        /// </summary>
+        internal static bool UsesGamePitch(bool blitzWindow, string body, int rows) =>
+            blitzWindow && LineCount(body) + rows > 1;
+
+        /// <summary>The lines a laid-out body has (0 for none).</summary>
+        internal static int LineCount(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return 0;
+            int n = 1;
+            foreach (char c in body) if (c == '\n') n++;
+            return n;
+        }
+
+        /// <summary>
+        /// Lane B167 (Remastered only): the room a bare name tag the script puts by its right edge (anchors 2 and 3, the
+        /// blitzball names left of their stat rows) keeps from the point, so a name ("グラーブ") doesn't touch the row's
+        /// first digit. Sideways only: the tag stays on its row. Classic draws it where the game does.
+        /// </summary>
+        internal static float BareNameGap(bool bare, int anchor, bool remastered) =>
+            bare && remastered && (anchor == 2 || anchor == 3) ? BareNameGapPoints : 0f;
+
+        internal const float BareNameGapPoints = 6f;
+
+        /// <summary>
+        /// Lane B167: the game's message-window frame padding above and below the text, in PS2 rows, by the window's
+        /// kind (the TO window's <c>u16 +4</c>, which <c>MsgSetStyle</c> sets and which picks the padding table at
+        /// <c>0x00c59ed8</c>, i16 left/top/right/bottom: 0 20/10, 1 32/12, 2 16/8, 3 none, 4..11 16/8).
+        /// </summary>
+        internal static Vector2Int GamePaddingRows(int kind) => kind switch
+        {
+            0 => new Vector2Int(10, 10),
+            1 => new Vector2Int(12, 12),
+            3 => Vector2Int.zero,
+            _ => new Vector2Int(8, 8),
+        };
+
+        /// <summary>
+        /// Lane B167: the panel's top and bottom padding (UI points) that puts a pitched window's first line where the
+        /// game's is: the game's frame padding through the 416 rows of <see cref="DesignFrame"/>, less the plate's top
+        /// border (3) and bottom border (1) when it has one.
+        /// </summary>
+        internal static Vector2 GameVerticalPadding(int kind, Vector2 view, bool bare)
+        {
+            var frame = DesignFrame(view);
+            float sy = frame.height > 0 && float.IsFinite(frame.height) ? frame.height / 416f : 720f / 416f;
+            var rows = GamePaddingRows(kind);
+            float top = rows.x * sy - (bare ? 0f : 3f), bottom = rows.y * sy - (bare ? 0f : 1f);
+            return new Vector2(Mathf.Max(0f, top), Mathf.Max(0f, bottom));
+        }
+
+        /// <summary>
+        /// Review of lane B167: the farthest pen column (<c>{07:40..bf}</c>, x = <c>4 × arg - 0x100</c>) in a game
+        /// text, in PS2 units; -1 when it has none.
+        /// </summary>
+        internal static int PenReach(string text)
+        {
+            int reach = -1;
+            if (string.IsNullOrEmpty(text)) return reach;
+            for (int i = text.IndexOf("{07:", StringComparison.Ordinal); i >= 0 && i + 6 < text.Length;
+                 i = text.IndexOf("{07:", i + 4, StringComparison.Ordinal))
+            {
+                if (text[i + 6] != '}' || !HexByte(text.AsSpan(i + 4, 2), out byte arg)) continue;
+                if (arg >= 0x40 && arg < 0xc0) reach = Math.Max(reach, (arg - 0x40) * 4);
+            }
+            return reach;
+        }
+
+        /// <summary>
+        /// Review of lane B167: the widest a message panel may be, in UI points. A text with pen columns lays them out
+        /// in the game's 512-unit frame (<see cref="PenScale"/>), so it may be as wide as that frame (the scout list's
+        /// last column is at 288 units, its window 400 wide, 1000 pt at 1280x720): the 68% of the view every other
+        /// window keeps wrapped its last name onto a line of its own. NaN: no columns, the 68%.
+        /// </summary>
+        internal static float ColumnMaxWidth(int penReach, Vector2 view)
+        {
+            if (penReach < 0 || !(view.x > 0) || !(view.y > 0) || !float.IsFinite(view.x + view.y)) return float.NaN;
+            var frame = DesignFrame(view);
+            return Mathf.Max(view.x * DefaultMaxShare, Mathf.Min(view.x, frame.width) - 2f * EdgeMargin);
+        }
+
+        internal const float DefaultMaxShare = 0.68f;
+
+        /// <summary>Lane B167: the rich-text tag that puts a label's lines <paramref name="pitch"/> points apart.</summary>
+        internal static string PitchLineTag(float pitch) =>
+            "<line-height=" + (Mathf.Round(pitch * 10f) / 10f).ToString("0.#", CultureInfo.InvariantCulture) + "px>";
+
+        public static (string Body, string[] Options, int Cursor) Layout(string text, int options, int choice) =>
+            Layout(text, options, choice, ReferencePenScale);
+
+        /// <param name="penScale">UI points per PS2 x unit for the game's text columns (<see cref="PenScale"/>).</param>
+        public static (string Body, string[] Options, int Cursor) Layout(string text, int options, int choice, float penScale)
+        {
+            var format = new Markup(true, penScale);
             if (choice < 0 || options <= 0) return (format.Format(text), Array.Empty<string>(), -1);
             var starts = new int[options];
             var ends = new int[options];
@@ -232,8 +358,17 @@ namespace FFXU.Runtime.UI
         private sealed class Markup
         {
             private readonly bool _rich;
+            private readonly float _pen;
             private int _color;
-            internal Markup(bool rich) => _rich = rich;
+            internal Markup(bool rich, float penScale = ReferencePenScale)
+            {
+                _rich = rich;
+                _pen = penScale > 0 && float.IsFinite(penScale) ? penScale : ReferencePenScale;
+            }
+
+            // a PS2 x distance as UI points (invariant digits: a rich-text tag, not a number shown)
+            private string Points(int units) =>
+                (Mathf.Round(units * _pen * 10f) / 10f).ToString("0.#", CultureInfo.InvariantCulture);
 
             internal string Format(string text)
             {
@@ -318,12 +453,15 @@ namespace FFXU.Runtime.UI
                             }
                             else if (arg >= 0x40 && arg < 0xc0)
                             {
-                                if (_rich) output.Append("<pos=").Append((arg - 0x40) * 4).Append("px>");
+                                // the pen to x = arg * 4 - 0x100 PS2 units from the line's start (lane B167: in PS2
+                                // units scaled to the text's frame; UI points before put the results' scores inside the
+                                // team names, 2.5x too close)
+                                if (_rich) output.Append("<pos=").Append(Points((arg - 0x40) * 4)).Append("px>");
                                 else output.Append('\t');
                             }
                             else if (arg > 0xe0 && arg < 0xf0)
                             {
-                                if (_rich) output.Append("<space=").Append(arg - 0xe0).Append("px>");
+                                if (_rich) output.Append("<space=").Append(Points(arg - 0xe0)).Append("px>");
                                 else output.Append(' ');
                             }
                             else UnknownPenArgument(arg);
@@ -719,8 +857,19 @@ namespace FFXU.Runtime.UI
                 if ((m.Flags >> 8) == 0 && IsBlank(Clean(decoded))) continue;
                 if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window, _partyRect);
                 w.Seen = true;
-                var layout = Layout(decoded, m.Flags >> 8, m.Choice);
-                Ui.Text(w.Body, layout.Body);
+                var view = _root.layout.size;
+                bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
+                var layout = Layout(decoded, m.Flags >> 8, m.Choice, viewKnown ? PenScale(view) : ReferencePenScale);
+                w.PenReach = PenReach(decoded);
+                var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
+                bool blitz = IsBlitzEvent(snap.World.Event);
+                // Lane B167: a blitzball window of several lines at the game's line pitch, beside the game's own rows
+                bool pitched = !OldPlace && !snap.World.Battle && frame.Known
+                    && UsesGamePitch(blitz, layout.Body, layout.Options.Length);
+                var pitchView = viewKnown ? view : new Vector2(1280, 720);
+                w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
+                    GameVerticalPadding(frame.Kind, pitchView, IsBare(snap.World.Battle, frame, layout.Options.Length)));
+                Ui.Text(w.Body, w.Pitched ? w.PitchTag + layout.Body : layout.Body);
                 Ui.Show(w.Body, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
@@ -731,14 +880,12 @@ namespace FFXU.Runtime.UI
                 w.Rows.HoverSelects = !IsBlitzEvent(snap.World.Event);
                 w.Rows.Present(layout.Options, layout.Cursor, w.Scope);
                 Ui.Show(w.Panel, true);
-                var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 w.Openness = frame.Known ? frame.Openness : -1;
                 w.Fade.Update(m.State, w.Openness, update);
                 w.Draw();
                 w.X = m.X; w.Y = m.Y;
                 // Lane B154: in blitzball events, honour the script's anchor (0..4) on the 512x416 screen;
                 // outside blitzball keep the existing Anchor placement so shared windows never move.
-                bool blitz = IsBlitzEvent(snap.World.Event);
                 w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
                     ? frame.Anchor : -1;
                 // Lane B154: no plate where the game draws none (its window kind), in every room
@@ -811,7 +958,9 @@ namespace FFXU.Runtime.UI
         internal string DrawnForTest(int id)
         {
             if (!_windows.TryGetValue(id, out var w) || !w.Shown) return "no";
-            string body = (w.Body.text ?? "").Replace('\n', ' ');
+            string body = w.Body.text ?? "";
+            if (w.PitchTag.Length > 0 && body.StartsWith(w.PitchTag, StringComparison.Ordinal)) body = body.Substring(w.PitchTag.Length);
+            body = body.Replace('\n', ' ');
             return $"{w.Fade.Opacity:F2} \"{(body.Length > 40 ? body.Substring(0, 40) : body)}\"";
         }
 
@@ -832,7 +981,11 @@ namespace FFXU.Runtime.UI
             if (_testLine == null && !_windows.ContainsKey(15)) return;
             if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15, _partyRect);
             if (_testLine == null) { w.HideNow(); w.Seen = false; return; }
-            var layout = Layout(_testLine, 0, -1);
+            // the live window's pen scale and width rule, so a test line's columns are drawn as a game window's are
+            var view = _root.layout.size;
+            bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
+            var layout = Layout(_testLine, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
+            w.PenReach = PenReach(_testLine);
             Ui.Text(w.Body, layout.Body);
             Ui.Show(w.Body, true);
             Ui.Show(w.Rows.Root, false);
@@ -886,6 +1039,8 @@ namespace FFXU.Runtime.UI
             private float _drawn = -1;
             private float _maxWidth = -1;
             private bool _tight;
+            /// <summary>Review of lane B167: the farthest pen column of the text (<see cref="PenReach"/>), -1 none.</summary>
+            internal int PenReach = -1;
             /// <summary>Lane B154: drawn as bare outlined text, no plate (<see cref="IsBare"/>).</summary>
             internal bool Bare { get; private set; }
             /// <summary>Where <see cref="Place"/> put the panel before <see cref="SetTop"/> moved it.</summary>
@@ -915,6 +1070,47 @@ namespace FFXU.Runtime.UI
 
             internal void SyncBand() => Ui.Show(Band, Bare && BandWanted());
 
+            /// <summary>Lane B167: the game's line pitch this window is laid out at (UI points), NaN FFXU's own.</summary>
+            internal float Pitch { get; private set; } = float.NaN;
+            internal bool Pitched => !float.IsNaN(Pitch);
+            /// <summary>The rich-text tag that sets the body's line pitch (<see cref="PitchLineTag"/>).</summary>
+            internal string PitchTag { get; private set; } = "";
+
+            /// <summary>
+            /// Lane B167: lays the body's lines and the rows at <paramref name="pitch"/> (the game's 16-row line,
+            /// <see cref="GameLinePitch"/>), or back at FFXU's own (NaN): the rows a fixed height, the body's lines
+            /// through a line-height tag and no gap between the body and the rows, so line n of the window is
+            /// n pitches below its first, as the game draws it.
+            /// </summary>
+            internal void SetGamePitch(float pitch, int bodyLines, Vector2 padding)
+            {
+                bool off = float.IsNaN(pitch);
+                bool same = off ? float.IsNaN(Pitch) : Mathf.Abs(pitch - Pitch) < 0.01f && bodyLines == _pitchLines
+                    && Mathf.Abs(padding.x - _pitchPad.x) < 0.01f && Mathf.Abs(padding.y - _pitchPad.y) < 0.01f;
+                if (same) return;
+                Pitch = pitch;
+                _pitchLines = bodyLines;
+                _pitchPad = padding;
+                PitchTag = off ? "" : PitchLineTag(pitch);
+                Rows.RowHeight = pitch;
+                Panel.EnableInClassList("message-pitched", !off);
+                if (off)
+                {
+                    Body.style.marginTop = StyleKeyword.Null; Body.style.marginBottom = StyleKeyword.Null;
+                    Body.style.height = StyleKeyword.Null;
+                    Panel.style.paddingTop = StyleKeyword.Null; Panel.style.paddingBottom = StyleKeyword.Null;
+                    return;
+                }
+                // the body takes exactly its lines' pitches, so the first row is the next line down
+                Body.style.marginTop = 0f; Body.style.marginBottom = 0f;
+                Body.style.height = bodyLines * pitch;
+                // the game's frame padding above and below the text (its style's, through the 416 rows)
+                Panel.style.paddingTop = padding.x; Panel.style.paddingBottom = padding.y;
+            }
+
+            private int _pitchLines;
+            private Vector2 _pitchPad;
+
             /// <summary>
             /// Lane B154: a top set by <see cref="SeparateBare"/> (for the box <see cref="Place"/> last gave,
             /// <see cref="PlacedBox"/>), kept as a shift from the anchor; NaN gives the place back to the anchor.
@@ -935,7 +1131,7 @@ namespace FFXU.Runtime.UI
                 bool tight = !UseFrameRect && (IsCornerAnchor(PointAnchor) || Bare);
                 if (tight == _tight) return;
                 _tight = tight;
-                if (_maxWidth < 0) Panel.style.minWidth = tight ? 0f : DefaultMinWidth;
+                Panel.style.minWidth = tight ? 0f : _maxWidth < 0 ? DefaultMinWidth : Mathf.Min(DefaultMinWidth, _maxWidth);
             }
             internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
@@ -991,8 +1187,10 @@ namespace FFXU.Runtime.UI
                 Openness = -1;
                 _drawn = -1;
                 _shift = float.NaN;
+                PenReach = -1;
                 ResetWidthLimit();
                 Panel.style.minWidth = DefaultMinWidth;
+                SetGamePitch(float.NaN, 0, default);
             }
 
             private void ResetWidthLimit()
@@ -1005,17 +1203,18 @@ namespace FFXU.Runtime.UI
 
             private void ApplyWidthLimit(Vector2 view, float maxWidth)
             {
-                float defaultMax = view.x * 0.68f;
-                if (float.IsFinite(maxWidth) && maxWidth < defaultMax)
+                // review of lane B167: a text with pen columns may be as wide as the game's frame (its columns' room)
+                float columns = ColumnMaxWidth(PenReach, view);
+                bool wide = float.IsFinite(columns);
+                float defaultMax = wide ? columns : view.x * DefaultMaxShare;
+                float want = float.IsFinite(maxWidth) && maxWidth < defaultMax ? maxWidth : wide ? columns : -1f;
+                if (want < 0) { ResetWidthLimit(); return; }
+                if (_maxWidth < 0 || Mathf.Abs(want - _maxWidth) > 0.5f)
                 {
-                    if (_maxWidth < 0 || Mathf.Abs(maxWidth - _maxWidth) > 0.5f)
-                    {
-                        _maxWidth = maxWidth;
-                        Panel.style.maxWidth = maxWidth;
-                        Panel.style.minWidth = Mathf.Min(DefaultMinWidth, maxWidth);
-                    }
+                    _maxWidth = want;
+                    Panel.style.maxWidth = want;
+                    Panel.style.minWidth = _tight ? 0f : Mathf.Min(DefaultMinWidth, want);
                 }
-                else ResetWidthLimit();
             }
 
             internal void Place()
@@ -1027,6 +1226,9 @@ namespace FFXU.Runtime.UI
                     ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
                     : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
                     : Anchor(view, size, X, Y);
+                // lane B167: a right-anchored bare name tag kept a little off its row's first digit (Remastered)
+                if (!UseFrameRect && IsBlitzAnchor(PointAnchor))
+                    at.x = Mathf.Max(EdgeMargin, at.x - BareNameGap(Bare, PointAnchor, BandWanted()));
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);

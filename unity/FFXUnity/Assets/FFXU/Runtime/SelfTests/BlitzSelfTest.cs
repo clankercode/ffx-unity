@@ -62,6 +62,12 @@ namespace FFXU.Runtime.SelfTests
         private double _costSeconds;
         private readonly List<Vector2Int> _sizes = new();
         private bool _sizesDone, _costInDone, _costing;
+        // lane B167: the sizes once more on the half-time set-up menu (room 347) and each results screen (room 212), the
+        // windows held still (keyed by room and visit), so one run of the recipe pictures every blitzball window
+        private readonly HashSet<int> _sizedVisits = new HashSet<int>();
+        private string _stillKey = "";
+        private uint _stillSince;
+        private int _halftimeVisits;
         // the tutorial's topic to play once before its last row ends it (--blitz-drill, 0 none; 3 = passing)
         private int _drill = 3;
         private bool _drillPicked;
@@ -230,6 +236,7 @@ namespace FFXU.Runtime.SelfTests
                 if (inMatch) sawBltz = true;
                 // room 212 shows the half-time score and the final results; 347 is the half-time set-up menu
                 if (s.World.Map == ResultRoom && sawMatch && lastMap != ResultRoom) { resultVisits++; Log($"results: room {ResultRoom} shown ({resultVisits})"); }
+                if (s.World.Map == HalftimeRoom && sawMatch && lastMap != HalftimeRoom) _halftimeVisits++;
                 if (s.World.Map == ResultRoom && sawMatch) sawResults = true;
                 lastMap = s.World.Map;
                 // a warped match (--blitz-warp skips the story set-up): after the results the game hands field control
@@ -254,6 +261,16 @@ namespace FFXU.Runtime.SelfTests
                     Log($"u{s.Update} {key}");
                     lastKey = key;
                     lastChange = now;
+                }
+                if (key != _stillKey) { _stillKey = key; _stillSince = s.Update; }
+                int visit = s.World.Map == HalftimeRoom ? _halftimeVisits : s.World.Map == ResultRoom ? resultVisits : 0;
+                if (_sizes.Count > 0 && !_sizesOnBare && sawMatch && visit > 0 && s.Messages.Count > 0
+                    && unchecked(s.Update - _stillSince) >= ChoiceHoldUpdates / 2 && _sizedVisits.Add(s.World.Map * 16 + visit))
+                {
+                    string where = s.World.Map == HalftimeRoom ? $"-halftime{visit}" : $"-results{visit}";
+                    Log($"sizes{where}: room {s.World.Map} held, {s.Messages.Count} window(s): {key}");
+                    yield return Sizes(host, where);
+                    lastChange = Time.realtimeSinceStartupAsDouble;
                 }
                 // a choice window open (state 2) for ChoiceHoldUpdates: its picture, fully drawn, then the answer
                 int openFor = ChoiceOpenFor(s, ref _choiceSince, ref _choiceText, ui);
@@ -347,6 +364,19 @@ namespace FFXU.Runtime.SelfTests
             return "not found";
         }
 
+        /// <summary>The leader's flat distance to <paramref name="goal"/> (infinity when not found).</summary>
+        private static float LeaderDistanceTo(GameHost host, Vector3 goal)
+        {
+            if (host.View == null) return float.PositiveInfinity;
+            foreach (var f in host.View.Actors())
+            {
+                if (!f.Actor.Player) continue;
+                Vector3 p = f.Root.Origin;
+                return new Vector2(p.x - goal.x, p.z - goal.z).magnitude;
+            }
+            return float.PositiveInfinity;
+        }
+
         /// <summary>Shown non-player actors within 12 units of the leader (the walk swerves around them).</summary>
         private static string NearActors(GameHost host)
         {
@@ -390,7 +420,9 @@ namespace FFXU.Runtime.SelfTests
                 while (!ctrl.HasNav && Time.realtimeSinceStartupAsDouble < until) { yield return null; ctrl.WarmUpNow(); }
                 if (point.IsPoint)
                 {
-                    // Walk into the point (an area trigger fires on entry; no Confirm). Click-to-move steers once per
+                    // Walk to the point, then press Confirm there (lane B167): a type-3 worker such as lchb13's worker 33
+                    // runs its entry 2 on a talk (the type's default table: talk 2, touch 5), not on entry, so the
+                    // scene starts only when the player confirms in its range. Click-to-move steers once per
                     // drawn frame and its stuck timer is wall-clock, so on a loaded box (x-left at 0.7 fps, x-boss at
                     // 2.5) a sped-up game overshoots between corrections: walk at x1, restart a walk that stops short,
                     // and bound the step by game updates (about 60 s of game time), not seconds.
@@ -399,13 +431,24 @@ namespace FFXU.Runtime.SelfTests
                     double speed0 = host.Game!.Speed;
                     if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(1);
                     uint u0 = s0.Update, lastTrace = s0.Update;
-                    int lastCorner = -1, heldTraces = 0;
+                    int lastCorner = -1, heldTraces = 0, confirms = 0;
                     try
                     {
                         while (walks < 60 && host.View.Current is { World: { PlayerControl: true } } cur
                                && cur.World.Map == point.Map && cur.World.Story == story0
                                && unchecked(cur.Update - u0) < 1800)
                         {
+                            if (!ctrl.IsWalking && walks > 0 && ctrl.LastStopReason == WalkCancelReason.Arrived
+                                && confirms < 6 && LeaderDistanceTo(host, goal) < 8f)
+                            {
+                                // arrived in range: Confirm, as a player talks to the trigger, then give the game a moment
+                                confirms++;
+                                host.TapUpdates(ConfirmScan, 2);
+                                Log($"talk {point}: Confirm {confirms} leader {LeaderDistance(host, goal)}");
+                                uint tapped = cur.Update;
+                                while (host.View.Current is { } w && unchecked(w.Update - tapped) < 30) yield return null;
+                                continue;
+                            }
                             if (!ctrl.IsWalking)
                             {
                                 bool walking = ctrl.StartWalkToWorldPoint(goal);
@@ -444,7 +487,7 @@ namespace FFXU.Runtime.SelfTests
                         if (Math.Abs(speed0 - 1) > 0.01) host.Game.SetSpeed(speed0);
                     }
                     if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
-                    Log($"talk {point}: {walks} walk(s), last {ctrl.LastStopReason}, story {host.View.Current?.World.Story}"
+                    Log($"talk {point}: {walks} walk(s), {confirms} Confirm(s), last {ctrl.LastStopReason}, story {host.View.Current?.World.Story}"
                         + $" ctl {host.View.Current?.World.PlayerControl} leader {LeaderDistance(host, goal)}");
                     yield break;
                 }
@@ -652,7 +695,7 @@ namespace FFXU.Runtime.SelfTests
         /// With the game held on a choice window: a picture at each <c>--blitz-sizes</c> size in both looks, then the window
         /// and the look as they were.
         /// </summary>
-        private IEnumerator Sizes(GameHost host)
+        private IEnumerator Sizes(GameHost host, string where = "")
         {
             int w0 = Screen.width, h0 = Screen.height;
             bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
@@ -683,9 +726,9 @@ namespace FFXU.Runtime.SelfTests
                         for (int i = 0; i < 20; i++) yield return null;
                         yield return new WaitForSeconds(0.5f);
                         string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
-                        Log($"size {Screen.width}x{Screen.height} (asked {size.x}x{size.y}) look {look}{(switched ? "" : " (refused)")}"
+                        Log($"size{where} {Screen.width}x{Screen.height} (asked {size.x}x{size.y}) look {look}{(switched ? "" : " (refused)")}"
                             + $" radar {(Ui.Instance?.Blitz?.Box.worldBound.ToString() ?? "-")}");
-                        yield return Capture($"size-{Screen.width}x{Screen.height}-{look}");
+                        yield return Capture($"size{where}-{Screen.width}x{Screen.height}-{look}");
                     }
                 }
             }
@@ -719,7 +762,7 @@ namespace FFXU.Runtime.SelfTests
                 while ((host.View.Current?.Update ?? 0) < u0 + 4 && Time.realtimeSinceStartupAsDouble - wait < 3) yield return null;
                 string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
                 Log($"size {Screen.width}x{Screen.height} (asked {size.x}x{size.y}) running look {look}");
-                yield return Capture($"size-{Screen.width}x{Screen.height}-{look}-running");
+                yield return Capture($"size{where}-{Screen.width}x{Screen.height}-{look}-running");
             }
             Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
         }

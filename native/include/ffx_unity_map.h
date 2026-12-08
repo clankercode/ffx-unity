@@ -13,4 +13,10 @@ int32_t ffxu_save_place(ffxu_game *g);
  * the value is not finite, not above 0 or not below 1e4. */
 float ffxu_camera_near(ffxu_game *g);
 
+/* Lane B167: the kinds the walk-mesh switch kinds 0x30..0x3f stand for now
+ * (g_ChrIdMapTable's 16 entries, u32 each; scripts set them with
+ * Native_4017_IdSetMapTable, map changes clear them). Copies 16 u32 into out
+ * (cap at least 16) and returns 16, or 0 before the game runs or without room. */
+int32_t ffxu_walk_kind_map(ffxu_game *g, uint32_t *out, uint32_t cap);
+
 #endif
