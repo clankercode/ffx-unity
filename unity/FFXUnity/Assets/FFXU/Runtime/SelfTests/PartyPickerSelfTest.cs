@@ -1,0 +1,642 @@
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Formation;
+using FFXU.Runtime.UI.PartyPicker;
+using UnityEngine;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// The party picker's self-check (lane B150):
+    /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N]</c>.
+    /// <para>
+    /// From field control it opens the Triangle menu and, for every option that asks for a member (Abilities,
+    /// Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's
+    /// cursor marked, refused rows greyed, a posed 3D model each), moves the game's cursor with the keyboard, then clicks
+    /// a member (the driver walks the cursor and confirms) and checks the page shows that member. On Status it checks the
+    /// member strip and switches member with a strip click (the game's L1/R1). It checks the picker's Back, Items › Use's
+    /// "use on whom" window (a click on a member), 20 opens and closes that grow nothing, the first open's main-thread
+    /// work, and nothing posed or drawn while shut; with <c>--picker-cost</c>, the frame cost shut and open. Pictures in
+    /// both looks, two frames apart, with <c>--picker-shots</c>. Every step fails after 5 s without progress.
+    /// </para>
+    /// </summary>
+    [DefaultExecutionOrder(200)]
+    internal sealed class PartyPickerSelfTest : MonoBehaviour
+    {
+        private const int TriangleScan = 0x2f, ConfirmScan = 0x1c, CancelScan = 0x2d, UpScan = 0xc8, DownScan = 0xd0;
+        private const double StallSeconds = 5.0;
+        // the main menu's option ids (TkMenuMainOpenOption)
+        private const int ItemsId = 0, AbilitiesId = 1, EquipmentId = 2, SphereGridId = 3, StatusId = 4, OverdriveId = 15;
+
+        private string? _shotsDir, _partyHex;
+        private double _costSeconds;
+        private int _cycles;
+        private bool _done;
+        private int _waitSerial, _shot;
+        private readonly SelfTestProgress _stall = new("Party picker");
+        private readonly List<string> _passed = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-party-picker") || GameSettings.Arg("selftest-party-picker") != null)
+                new GameObject("Party picker self-check").AddComponent<PartyPickerSelfTest>();
+        }
+
+        private void Awake()
+        {
+            var raw = GameSettings.Arg("picker-shots");
+            _shotsDir = string.IsNullOrEmpty(raw) ? null : Path.IsPathRooted(raw) ? raw : Path.Combine(Paths.Data, raw);
+            _partyHex = GameSettings.Arg("party");
+            _costSeconds = Math.Min(30, Math.Max(0, GameSettings.Int("picker-cost", 0)));
+            _cycles = Math.Clamp(GameSettings.Int("picker-cycles", 20), 0, 100);
+        }
+
+        private IEnumerator Start()
+        {
+            GameHost? host = null;
+            Ui? ui = null;
+            while (true)
+            {
+                host = GameHost.Instance;
+                ui = Ui.Instance;
+                if (host != null && host.Started && host.Game != null && ui != null && host.View.Current is { } s
+                    && s.Save.Valid && s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Fading
+                    && s.Menus.MainMask == 0 && !s.Menus.EscMenu)
+                    break;
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, "boot", 0, SelfTestProgress.BootStallSeconds, "field control"))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+            yield return WaitSeconds(0.5);
+            if (!string.IsNullOrEmpty(_partyHex))
+            {
+                if (!TryHex8(_partyHex!, out var bytes) || !host!.Game!.SetBattleParty(bytes))
+                { Finish(false, $"--party={_partyHex} refused"); yield break; }
+                yield return WaitUpdates(host, 6);
+            }
+            var picker = ui!.Field.Picker;
+            var stage = picker.Stage;
+            Debug.Log($"ffx selftest picker: field ready map={host!.View.Current!.World.Map} screen={Screen.width}x{Screen.height}");
+
+            // shut: nothing posed, drawn or held
+            long poses0 = stage.Poses, draws0 = stage.Draws;
+            yield return WaitSeconds(1.0);
+            if (stage.Poses != poses0 || stage.Draws != draws0 || stage.Atlas != null || stage.Open)
+            { Finish(false, $"work while shut: poses +{stage.Poses - poses0} draws +{stage.Draws - draws0} atlas={stage.Atlas != null}"); yield break; }
+            if (_costSeconds > 0) { yield return MeasureCost("shut", _costSeconds); if (_done) yield break; }
+
+            // the Triangle menu; its option list prefetches the members' models
+            host.TapUpdates(TriangleScan);
+            yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0 && cs.Menus.MainOptionList.Count > 0,
+                "Triangle menu open");
+            if (_done) yield break;
+            yield return WaitSeconds(0.4);
+
+            // 1. Status: the first open (main-thread work), cards, keyboard, mouse, pictures, the strip, Back
+            yield return OpenSelect(host, StatusId, measureFirst: true);
+            if (_done) yield break;
+            yield return CheckCards(picker, "Status");
+            if (_done) yield break;
+            yield return Pictures(picker, "status-select");
+            if (_done) yield break;
+            yield return KeyboardMove(host, picker);
+            if (_done) yield break;
+            // the picker's Back is the game's cancel: the option list again
+            if (!picker.BackForTest()) { Finish(false, "Back refused in the member select"); yield break; }
+            yield return WaitUntil(() => picker.Mode == PickerMode.None && host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0
+                && (cs.Menus.MainMask & (1u << 6)) == 0 && picker.State.Mode == PickerMode.None, "Back closes the member select");
+            if (_done) yield break;
+            _passed.Add("Back");
+            yield return WaitSeconds(0.3);
+
+            yield return OpenSelect(host, StatusId, measureFirst: false);
+            if (_done) yield break;
+            int target = PickTarget(picker);
+            yield return ClickAndOpenPage(host, picker, target, 6, "Status");
+            if (_done) yield break;
+            yield return StripSwitch(host, picker);
+            if (_done) yield break;
+            yield return LeavePage(host, picker, 6);
+            if (_done) yield break;
+
+            // 2. the other member sections: a click opens each with the clicked member
+            foreach (var (id, bit, name) in new[] { (AbilitiesId, 2, "Abilities"), (EquipmentId, 4, "Equipment"), (OverdriveId, 21, "Overdrive"), (SphereGridId, 19, "Sphere Grid") })
+            {
+                if (!HasOption(host, id)) { Debug.Log($"ffx selftest picker: {name} not offered, skipped"); continue; }
+                yield return OpenSelect(host, id, measureFirst: false);
+                if (_done) yield break;
+                yield return CheckCards(picker, name);
+                if (_done) yield break;
+                if (id == AbilitiesId) { yield return Pictures(picker, "abilities-select"); if (_done) yield break; }
+                yield return ClickAndOpenPage(host, picker, PickTarget(picker), bit, name);
+                if (_done) yield break;
+                yield return LeavePage(host, picker, bit);
+                if (_done) yield break;
+            }
+
+            // 3. Items › Use: the "use on whom" window
+            yield return ItemsUse(host, picker);
+            if (_done) yield break;
+
+            // 4. opens and closes grow nothing
+            if (_cycles > 0)
+            {
+                yield return Cycles(host, picker);
+                if (_done) yield break;
+            }
+
+            // 5. the open cost
+            if (_costSeconds > 0)
+            {
+                yield return OpenSelect(host, StatusId, measureFirst: false);
+                if (_done) yield break;
+                yield return MeasureCost("open", _costSeconds);
+                if (_done) yield break;
+                picker.BackForTest();
+                yield return WaitUntil(() => picker.State.Mode == PickerMode.None, "close after cost");
+                if (_done) yield break;
+            }
+
+            host.TapUpdates(CancelScan);
+            yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainMask == 0, "Triangle menu closes");
+            if (_done) yield break;
+            yield return WaitSeconds(0.5);
+            long poses1 = stage.Poses, draws1 = stage.Draws;
+            yield return WaitSeconds(1.0);
+            if (stage.Poses != poses1 || stage.Draws != draws1 || stage.Atlas != null)
+            { Finish(false, $"work after closing: poses +{stage.Poses - poses1} draws +{stage.Draws - draws1}"); yield break; }
+            Finish(true, $"rows={_rows} screen={Screen.width}x{Screen.height} checked: {string.Join(", ", _passed)}");
+        }
+
+        private int _rows;
+        private double _firstOpenWorst = -1;
+
+        private static bool HasOption(GameHost host, int id)
+        {
+            if (host.View.Current is not { } s) return false;
+            foreach (var o in s.Menus.MainOptionList) if (o.Id == id && o.Enabled) return true;
+            return false;
+        }
+
+        private IEnumerator OpenSelect(GameHost host, int optionId, bool measureFirst)
+        {
+            var s = host.View.Current!;
+            int index = -1;
+            for (int i = 0; i < s.Menus.MainOptionList.Count; i++)
+                if (s.Menus.MainOptionList[i].Id == optionId && s.Menus.MainOptionList[i].Enabled) { index = i; break; }
+            if (index < 0) { Finish(false, $"option {optionId} not offered"); yield break; }
+            yield return WalkMainCursor(host, index);
+            if (_done) yield break;
+            var picker = Ui.Instance!.Field.Picker;
+            Unity.Profiling.ProfilerRecorder main = default, wait = default;
+            if (measureFirst)
+            {
+                main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+                wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            }
+            host.TapUpdates(ConfirmScan);
+            int serial = ++_waitSerial;
+            double worst = 0;
+            int framesAfter = -1;
+            while (true)
+            {
+                yield return null;
+                if (measureFirst && main.Valid && main.Count > 0)
+                    worst = Math.Max(worst, Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
+                bool open = picker.CardsOpen && picker.State.Mode == PickerMode.Select && picker.State.InputReady;
+                // the first open counts until every member is posed and drawn, and a few frames past it
+                if (open && framesAfter < 0 && AllReady(picker)) framesAfter = 0;
+                if (framesAfter >= 0 && ++framesAfter > 10) break;
+                if (open && !measureFirst) break;
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, $"open option {optionId}", serial,
+                    () => $"option {optionId}: picker {picker.Mode} game {picker.State.Mode} rows {picker.State.Rows} ready {CountReady(picker)}"))
+                { Finish(false, _stall.Message); yield break; }
+            }
+            if (measureFirst)
+            {
+                main.Dispose(); wait.Dispose();
+                _firstOpenWorst = worst;
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx selftest picker: first open: worst main-thread work {0:F2} ms over the open (all {1} members posed and drawn)",
+                    worst, picker.Model.Rows.Count));
+            }
+        }
+
+        private static bool AllReady(PartyPickerView picker)
+        {
+            for (int i = 0; i < picker.Model.Rows.Count; i++)
+                if (picker.Model.Rows[i].Model.Length > 0 && !picker.Stage.Ready(i)) return false;
+            return picker.Model.Rows.Count > 0;
+        }
+
+        private static int CountReady(PartyPickerView picker)
+        {
+            int n = 0;
+            for (int i = 0; i < picker.Model.Rows.Count; i++) if (picker.Stage.Ready(i)) n++;
+            return n;
+        }
+
+        private IEnumerator CheckCards(PartyPickerView picker, string name)
+        {
+            yield return WaitUntil(() => AllReady(picker), $"{name}: every member posed");
+            if (_done) yield break;
+            var st = picker.State;
+            var m = picker.Model;
+            _rows = st.Rows;
+            if (m.Rows.Count != st.Rows) { Finish(false, $"{name}: {m.Rows.Count} cards for {st.Rows} rows"); yield break; }
+            int cursors = 0;
+            for (int i = 0; i < m.Rows.Count; i++)
+            {
+                var r = m.Rows[i];
+                if (r.IsCursor) cursors++;
+                if (r.Greyed != (i >= st.Selectable)) { Finish(false, $"{name}: row {i} greyed={r.Greyed}, selectable {st.Selectable}"); yield break; }
+                if (r.Model.Length == 0) { Finish(false, $"{name}: row {i} (chr {r.Character}) has no model"); yield break; }
+                if (r.IsCursor != (picker.Stage.MarkOf(i) == PartyPickerStage.Mark.Cursor)) { Finish(false, $"{name}: row {i} outline does not follow the cursor"); yield break; }
+                var card = picker.CardElement(i);
+                if (card == null || card.resolvedStyle.display == UnityEngine.UIElements.DisplayStyle.None || card.worldBound.width < 40)
+                { Finish(false, $"{name}: card {i} not laid out ({card?.worldBound})"); yield break; }
+                if (r.Greyed && picker.ClickForTest(i)) { Finish(false, $"{name}: greyed row {i} took a click"); yield break; }
+            }
+            if (cursors != 1) { Finish(false, $"{name}: {cursors} cursor cards"); yield break; }
+            var bounds = picker.PanelBounds;
+            var tree = picker.BackButton.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
+            if (bounds.xMin < tree.xMin - 1 || bounds.yMin < tree.yMin - 1 || bounds.xMax > tree.xMax + 1 || bounds.yMax > tree.yMax + 1)
+            { Finish(false, $"{name}: panel {bounds} outside {tree}"); yield break; }
+            // the idle moves (poses each frame) unless the game is paused
+            long p0 = picker.Stage.Poses;
+            yield return WaitSeconds(0.3);
+            if (picker.Stage.Poses == p0) { Finish(false, $"{name}: members not posed while open"); yield break; }
+            Debug.Log($"ffx selftest picker: {name}: {m.Rows.Count} cards, selectable {st.Selectable}, cursor {st.Cursor}, "
+                + $"models [{string.Join(" ", ModelsOf(m))}]");
+            _passed.Add($"{name} cards");
+        }
+
+        private static IEnumerable<string> ModelsOf(PartyPickerModel m)
+        {
+            foreach (var r in m.Rows) yield return $"{r.Name}:{r.Model}";
+        }
+
+        private IEnumerator KeyboardMove(GameHost host, PartyPickerView picker)
+        {
+            int from = picker.State.Cursor;
+            host.TapUpdates(DownScan);
+            yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor != from, "keyboard moves the cursor");
+            if (_done) yield break;
+            int moved = picker.State.Cursor;
+            yield return WaitUpdates(host, 2);
+            int markRow = -1;
+            for (int i = 0; i < picker.Model.Rows.Count; i++) if (picker.Model.Rows[i].IsCursor) markRow = picker.Model.Rows[i].Row;
+            if (markRow != moved) { Finish(false, $"cursor card {markRow} after the game's cursor moved to {moved}"); yield break; }
+            host.TapUpdates(UpScan);
+            yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor == from, "keyboard moves it back");
+            if (_done) yield break;
+            _passed.Add("keyboard");
+        }
+
+        private static int PickTarget(PartyPickerView picker)
+        {
+            var st = picker.State;
+            // the farthest selectable row from the cursor: the walk takes taps, maybe across the wrap
+            int best = -1, far = -1;
+            for (int r = 0; r < st.Selectable; r++)
+            {
+                int d = PartyPickerDriver.Distance(st.Cursor, r, st.Rows);
+                if (r != st.Cursor && d > far) { far = d; best = r; }
+            }
+            return best >= 0 ? best : Math.Max(0, st.Cursor);
+        }
+
+        private IEnumerator ClickAndOpenPage(GameHost host, PartyPickerView picker, int row, int bit, string name)
+        {
+            int idx = picker.Model.IndexOfRow(row);
+            byte chr = idx >= 0 ? picker.Model.Rows[idx].Character : (byte)0xff;
+            if (!picker.ClickForTest(idx)) { Finish(false, $"{name}: click on row {row} refused"); yield break; }
+            yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << bit)) != 0, $"{name}: click opens the page");
+            if (_done) yield break;
+            yield return WaitUpdates(host, 4);
+            var s = host.View.Current!;
+            if (s.Menus.CurrentPlayer != chr) { Finish(false, $"{name}: page shows chr {s.Menus.CurrentPlayer}, clicked {chr} (row {row})"); yield break; }
+            Debug.Log($"ffx selftest picker: {name}: click on row {row} opened the page for chr {chr}");
+            _passed.Add($"{name} click");
+        }
+
+        private IEnumerator StripSwitch(GameHost host, PartyPickerView picker)
+        {
+            yield return WaitUntil(() => picker.StripOpen && picker.State.Mode == PickerMode.Page, "Status: the member strip shows");
+            if (_done) yield break;
+            yield return WaitUntil(() => AllReady(picker), "strip members posed");
+            if (_done) yield break;
+            yield return Pictures(picker, "status-strip");
+            if (_done) yield break;
+            var st = picker.State;
+            if (st.Selectable < 2) { _passed.Add("strip (1 member)"); yield break; }
+            int to = (st.Cursor + st.Selectable - 1) % st.Selectable; // one back: an L1
+            byte chr = st.Players[to];
+            if (!picker.StripClickForTest(to)) { Finish(false, $"strip click on row {to} refused"); yield break; }
+            yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.CurrentPlayer == chr && picker.State.Cursor == to,
+                $"strip switches to row {to} (L1/R1)");
+            if (_done) yield break;
+            Debug.Log($"ffx selftest picker: strip switched to row {to} (chr {chr}) with the game's L1/R1");
+            _passed.Add("strip L1/R1");
+        }
+
+        private IEnumerator LeavePage(GameHost host, PartyPickerView picker, int bit)
+        {
+            int serial = ++_waitSerial;
+            double next = 0;
+            while (host.View.Current is { } cs && ((cs.Menus.MainMask & (1u << bit)) != 0 || (cs.Menus.MainMask & 2u) == 0))
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now >= next) { host.TapUpdates(CancelScan); next = now + 0.4; }
+                if (_stall.Check(now, $"leave page bit {bit}", serial, "back to the option list")) { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+            yield return WaitUntil(() => picker.State.Mode == PickerMode.None && host.View.Current!.Menus.MainMask == 2u, "option list again");
+            yield return WaitSeconds(0.3);
+        }
+
+        private IEnumerator ItemsUse(GameHost host, PartyPickerView picker)
+        {
+            if (!HasOption(host, ItemsId)) { Debug.Log("ffx selftest picker: Items not offered, skipped"); yield break; }
+            var s = host.View.Current!;
+            int index = -1;
+            for (int i = 0; i < s.Menus.MainOptionList.Count; i++) if (s.Menus.MainOptionList[i].Id == ItemsId) index = i;
+            yield return WalkMainCursor(host, index);
+            if (_done) yield break;
+            host.TapUpdates(ConfirmScan);
+            yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) != 0, "Items opens");
+            if (_done) yield break;
+            // Use, then the first item: a curative (Potion) opens the "use on whom" window
+            double until = Time.realtimeSinceStartupAsDouble + 4;
+            while (Time.realtimeSinceStartupAsDouble < until && picker.State.Mode != PickerMode.Target)
+            {
+                yield return WaitSeconds(0.45);
+                if (picker.State.Mode != PickerMode.Target) host.TapUpdates(ConfirmScan);
+            }
+            if (picker.State.Mode != PickerMode.Target)
+            {
+                Debug.Log("ffx selftest picker: Items › Use: the first item opens no target window; skipped");
+                yield return LeaveItems(host);
+                yield break;
+            }
+            yield return WaitUntil(() => picker.CardsOpen && picker.State.InputReady && AllReady(picker), "use on whom: cards");
+            if (_done) yield break;
+            yield return Pictures(picker, "use-on-whom");
+            if (_done) yield break;
+            var st = picker.State;
+            bool all = !st.Single;
+            int row = -1;
+            for (int r = 0; r < st.Selectable; r++) if (st.CanChoose(r) && r != st.Cursor) { row = r; break; }
+            if (all || row < 0)
+            {
+                Debug.Log($"ffx selftest picker: use on whom: all={all} mask=0x{st.TargetMask:x} cursor={st.Cursor}");
+                _passed.Add("use on whom (shown)");
+            }
+            else
+            {
+                int idx = picker.Model.IndexOfRow(row);
+                if (!picker.ClickForTest(idx)) { Finish(false, $"use on whom: click on row {row} refused"); yield break; }
+                // the walk reaches the row (the confirm uses the item; the window stays or closes, as the game decides)
+                uint startUpdate = host.View.Current!.Update;
+                yield return WaitUntil(() => picker.State.Cursor == row || picker.State.Mode != PickerMode.Target
+                    || (!picker.Driver.Busy && unchecked(host.View.Current!.Update - startUpdate) > 30), $"use on whom: cursor walks to row {row}");
+                if (_done) yield break;
+                Debug.Log($"ffx selftest picker: use on whom: click walked to row {row} and confirmed (mode now {picker.State.Mode})");
+                _passed.Add("use on whom click");
+            }
+            if (picker.State.Mode == PickerMode.Target)
+            {
+                yield return WaitUntil(() => !picker.Driver.Busy, "use on whom: driver idle");
+                if (_done) yield break;
+                yield return WaitSeconds(1.1);
+                if (!picker.BackForTest()) { Finish(false, "use on whom: Back refused"); yield break; }
+                yield return WaitUntil(() => picker.State.Mode != PickerMode.Target, "use on whom: Back closes the window");
+                if (_done) yield break;
+            }
+            yield return LeaveItems(host);
+        }
+
+        private IEnumerator LeaveItems(GameHost host)
+        {
+            int serial = ++_waitSerial;
+            double next = 0;
+            while (host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) != 0)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now >= next) { host.TapUpdates(CancelScan); next = now + 0.4; }
+                if (_stall.Check(now, "leave Items", serial, "Items closes")) { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+            yield return WaitSeconds(0.3);
+        }
+
+        private IEnumerator Cycles(GameHost host, PartyPickerView picker)
+        {
+            var stage = picker.Stage;
+            int kept0 = stage.KeptCount, live0 = stage.LiveInstances;
+            int rts0 = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            int gos0 = Resources.FindObjectsOfTypeAll<GameObject>().Length;
+            long mem0 = GC.GetTotalMemory(true);
+            for (int i = 0; i < _cycles; i++)
+            {
+                yield return OpenSelect(host, StatusId, measureFirst: false);
+                if (_done) yield break;
+                yield return WaitUntil(() => AllReady(picker), $"cycle {i}: posed");
+                if (_done) yield break;
+                yield return WaitUpdates(host, 3);
+                if (!picker.BackForTest()) { Finish(false, $"cycle {i}: Back refused"); yield break; }
+                yield return WaitUntil(() => picker.State.Mode == PickerMode.None && host.View.Current!.Menus.MainMask == 2u
+                    && !stage.Open, $"cycle {i}: closed");
+                if (_done) yield break;
+                yield return WaitUpdates(host, 6);
+            }
+            yield return WaitSeconds(0.3);
+            int rts1 = Resources.FindObjectsOfTypeAll<RenderTexture>().Length;
+            int gos1 = Resources.FindObjectsOfTypeAll<GameObject>().Length;
+            long mem1 = GC.GetTotalMemory(true);
+            string line = $"{_cycles} opens/closes: kept models {kept0}->{stage.KeptCount}, live {live0}->{stage.LiveInstances}, "
+                + $"render textures {rts0}->{rts1}, game objects {gos0}->{gos1}, managed {mem0 / 1024} KB->{mem1 / 1024} KB";
+            Debug.Log("ffx selftest picker: " + line);
+            if (stage.KeptCount > kept0 || stage.LiveInstances > live0 || rts1 > rts0 || gos1 > gos0)
+            { Finish(false, "grew over the cycles: " + line); yield break; }
+            _passed.Add($"{_cycles} cycles");
+        }
+
+        private IEnumerator Pictures(PartyPickerView picker, string name)
+        {
+            if (string.IsNullOrEmpty(_shotsDir)) yield break;
+            bool saved = LiveLook.Classic;
+            foreach (bool classic in new[] { false, true })
+            {
+                LiveLook.Set(classic, "party picker selftest");
+                yield return WaitSeconds(0.35);
+                string look = classic ? "classic" : "remastered";
+                yield return Capture($"{++_shot:00}-{name}-{look}-a.png");
+                yield return null;
+                yield return null;
+                yield return Capture($"{_shot:00}-{name}-{look}-b.png");
+            }
+            LiveLook.Set(saved, "party picker selftest");
+            yield return WaitSeconds(0.2);
+        }
+
+        private IEnumerator WalkMainCursor(GameHost host, int target)
+        {
+            int serial = ++_waitSerial;
+            while (true)
+            {
+                var s = host.View.Current;
+                if (s == null || (s.Menus.MainMask & 2u) == 0) { Finish(false, "main menu closed during cursor walk"); yield break; }
+                if (s.Menus.MainCursor == target) yield break;
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, $"main cursor to {target}", serial, $"at {s.Menus.MainCursor}"))
+                { Finish(false, _stall.Message); yield break; }
+                int scan = FormationDriver.Step(s.Menus.MainCursor, target, s.Menus.MainOptionList.Count);
+                host.TapUpdates(scan == 0 ? DownScan : scan);
+                yield return WaitUpdates(host, 6);
+            }
+        }
+
+        private IEnumerator MeasureCost(string label, double seconds)
+        {
+            int cap = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            Application.targetFrameRate = -1;
+            QualitySettings.vSyncCount = 0;
+            yield return WaitSeconds(0.6);
+            var work = new List<double>(4096);
+            var render = new List<double>(4096);
+            var gpu = new List<double>(4096);
+            var own = new List<double>(4096);
+            long ticks = 0;
+            PartyPickerView.RenderCost = t => ticks += t;
+            PartyPickerView.PumpCost = t => ticks += t;
+            var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+            var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
+            var gp = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "GPU Frame Time", 4);
+            bool gcKnown = AllocCounter.Available;
+            long gcLast = AllocCounter.TotalBytes(), gcBytes = 0;
+            int frames = 0;
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            yield return null;
+            while (Time.realtimeSinceStartupAsDouble < until && !_done)
+            {
+                yield return null;
+                frames++;
+                if (main.Valid && main.Count > 0) work.Add(Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
+                if (rt.Valid && rt.Count > 0 && rt.LastValue > 0) render.Add(rt.LastValue * 1e-6);
+                if (gp.Valid && gp.Count > 0 && gp.LastValue > 0) gpu.Add(gp.LastValue * 1e-6);
+                if (gcKnown)
+                {
+                    long now = AllocCounter.TotalBytes();
+                    if (now >= gcLast) { gcBytes += now - gcLast; gcLast = now; } else gcKnown = false;
+                }
+                own.Add(ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                ticks = 0;
+            }
+            PartyPickerView.RenderCost = null;
+            PartyPickerView.PumpCost = null;
+            main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose();
+            Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
+            Debug.Log($"ffx selftest picker: cost {label} frames={frames} main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} "
+                + $"picker {Dist(own)} " + (gcKnown ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame" : AllocCounter.NotMeasurable));
+        }
+
+        private static string Dist(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            v.Sort();
+            double sum = 0;
+            foreach (var x in v) sum += x;
+            double At(double r) => v[Math.Max(0, (int)Math.Ceiling(r * v.Count) - 1)];
+            return string.Format(CultureInfo.InvariantCulture, "mean {0:F4} p95 {1:F4} p99 {2:F4} ms (n={3})", sum / v.Count, At(.95), At(.99), v.Count);
+        }
+
+        private IEnumerator Capture(string name)
+        {
+            string path = Path.Combine(_shotsDir!, name);
+            yield return new WaitForEndOfFrame();
+            Texture2D? tex = null, rgb = null;
+            try
+            {
+                Directory.CreateDirectory(_shotsDir!);
+                tex = ScreenCapture.CaptureScreenshotAsTexture();
+                rgb = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+                rgb.SetPixels32(tex.GetPixels32());
+                rgb.Apply();
+                File.WriteAllBytes(path, rgb.EncodeToPNG());
+                Debug.Log($"ffx selftest picker: picture {path}");
+            }
+            finally
+            {
+                if (tex != null) Destroy(tex);
+                if (rgb != null) Destroy(rgb);
+            }
+        }
+
+        private IEnumerator WaitUntil(Func<bool> predicate, string step)
+        {
+            int serial = ++_waitSerial;
+            while (!predicate())
+            {
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, step, serial, () =>
+                {
+                    var p = Ui.Instance?.Field?.Picker;
+                    return p == null ? step : $"{step} (picker {p.Mode}, game {p.State.Mode} rows {p.State.Rows} cursor {p.State.Cursor} "
+                        + $"ready {p.State.InputReady} busy {p.Driver.Busy})";
+                }))
+                { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
+
+        private static IEnumerator WaitUpdates(GameHost host, uint delta)
+        {
+            uint start = host.View.Current?.Update ?? 0;
+            double deadline = Time.realtimeSinceStartupAsDouble + StallSeconds;
+            while (unchecked((host.View.Current?.Update ?? start) - start) < delta && Time.realtimeSinceStartupAsDouble < deadline)
+                yield return null;
+        }
+
+        private static IEnumerator WaitSeconds(double seconds)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            while (Time.realtimeSinceStartupAsDouble < until) yield return null;
+        }
+
+        private static bool TryHex8(string hex, out byte[] bytes)
+        {
+            bytes = new byte[8];
+            string clean = hex.Trim();
+            if (clean.Length != 16) return false;
+            for (int i = 0; i < 8; i++)
+                if (!byte.TryParse(clean.AsSpan(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i])) return false;
+            return true;
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_done) return;
+            _done = true;
+            PartyPickerView.RenderCost = null;
+            PartyPickerView.PumpCost = null;
+            if (_firstOpenWorst >= 0) why += string.Format(CultureInfo.InvariantCulture, "; first open worst {0:F2} ms", _firstOpenWorst);
+            Debug.Log($"ffx selftest picker: {(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}

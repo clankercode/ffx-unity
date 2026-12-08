@@ -1,0 +1,267 @@
+#nullable enable
+using System;
+using System.Buffers.Binary;
+using FFXU.Api;
+using FFXU.Runtime.UI.PartyPicker;
+using NUnit.Framework;
+
+namespace FFXU.Tests
+{
+    /// <summary>Lane B150: the character-select record, the picker's rows and greying, and the taps it sends.</summary>
+    public sealed class PartyPickerTests
+    {
+        private sealed class Names : IPickerText
+        {
+            private static readonly string[] All = { "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku", "Seymour" };
+            public string Member(Snapshot s, int character) => character < All.Length ? All[character] : $"#{character}";
+        }
+
+        private static byte[] Record(PickerMode mode, byte flags, byte[] players, int selectable, int cursor,
+            int partyMask = 3, ushort option = 0, uint ctrl = 7, ushort mask = 0, uint update = 100)
+        {
+            var b = new byte[PartyPickerState.WireBytes];
+            b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'P'; b[3] = (byte)'P';
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(4), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(6), 64);
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(8), update);
+            b[12] = (byte)mode; b[13] = flags; b[14] = (byte)players.Length; b[15] = (byte)selectable;
+            b[16] = (byte)partyMask; b[17] = (byte)(sbyte)cursor;
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(18), option);
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(20), ctrl);
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(24), mask);
+            for (int i = 0; i < players.Length; i++)
+            {
+                b[28 + i] = players[i];
+                b[36 + i] = 0x11;
+                BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(44 + 2 * i), (ushort)(players[i] + 1));
+            }
+            return b;
+        }
+
+        private static PartyPickerState State(byte[] record)
+        {
+            var s = new PartyPickerState();
+            Assert.That(s.Decode(record, record.Length), Is.True);
+            return s;
+        }
+
+        private static Snapshot Save()
+        {
+            var s = new Snapshot();
+            s.Save.Valid = true;
+            for (int i = 0; i < 18; i++)
+                s.Save.Members.Add(new PartyMember { Index = (byte)i, Hp = 100u + (uint)i, MaxHp = 300, Mp = 9, MaxMp = 20, SphereLevels = 4 });
+            return s;
+        }
+
+        [Test]
+        public void TheRecordDecodesAndARecordOfAnotherKindIsRefused()
+        {
+            var s = State(Record(PickerMode.Select, PartyPickerState.FlagInputReady, new byte[] { 0, 4, 1 }, 2, 1, option: 2));
+            Assert.That((s.Mode, s.Rows, s.Selectable, s.Cursor, s.Option), Is.EqualTo((PickerMode.Select, (byte)3, (byte)2, 1, (ushort)2)));
+            Assert.That(s.Players[1], Is.EqualTo(4));
+            Assert.That(s.Players[3], Is.EqualTo(0xff));
+            Assert.That(PartyPickerState.ModelName(s.Models[1]), Is.EqualTo("c005"));
+            Assert.That(PartyPickerState.ModelName(0x1009), Is.EqualTo("m009"));
+
+            var bad = Record(PickerMode.Select, 1, new byte[] { 0 }, 1, 0);
+            bad[3] = (byte)'M';
+            var t = new PartyPickerState();
+            Assert.That(t.Decode(bad, bad.Length), Is.False);
+            Assert.That(t.Open, Is.False);
+        }
+
+        [Test]
+        public void RowsFollowTheGamesOrderAndGreyWhatItRefuses()
+        {
+            // the member select: 7 rows drawn, the first 5 can be chosen (two joined members away from the party)
+            var state = State(Record(PickerMode.Select, 1, new byte[] { 0, 4, 2, 1, 3, 5, 6 }, 5, 3, option: 1));
+            var model = new PartyPickerModel();
+            model.Build(state, Save(), new Names());
+            Assert.That(model.Rows.Count, Is.EqualTo(7));
+            Assert.That(model.Title, Is.EqualTo("Abilities"));
+            Assert.That(model.Rows[1].Name, Is.EqualTo("Wakka"));
+            Assert.That(model.Rows[1].Model, Is.EqualTo("c005"));
+            Assert.That(model.Rows[1].Hp, Is.EqualTo(104));
+            Assert.That(model.Rows[3].IsCursor, Is.True);
+            for (int i = 0; i < 7; i++)
+            {
+                Assert.That(model.Rows[i].Greyed, Is.EqualTo(i >= 5), $"row {i}");
+                Assert.That(model.Rows[i].Active, Is.EqualTo(i < 3), $"row {i}");
+            }
+
+            // the target window greys the rows the game draws grey (its mask)
+            state = State(Record(PickerMode.Target, 3, new byte[] { 0, 1, 2 }, 3, 0, mask: 0b101, ctrl: 5));
+            model.Build(state, Save(), new Names());
+            Assert.That(model.Title, Is.EqualTo("Use on whom?"));
+            Assert.That(new[] { model.Rows[0].Greyed, model.Rows[1].Greyed, model.Rows[2].Greyed }, Is.EqualTo(new[] { false, true, false }));
+
+            // aeons in the window: no party rows to draw
+            state = State(Record(PickerMode.Target, 7, new byte[0], 0, -1, ctrl: 5));
+            model.Build(state, Save(), new Names());
+            Assert.That(model.Rows, Is.Empty);
+        }
+
+        [TestCase(2, 900f, 2)]
+        [TestCase(3, 1600f, 3)]
+        [TestCase(7, 2400f, 7)]
+        [TestCase(7, 700f, 4)]
+        public void CardsFitTheWidthFromTwoToSevenMembers(int count, float width, int perRow)
+        {
+            var (row, card) = PickerLayout.Fit(count, width);
+            Assert.That(row, Is.EqualTo(perRow));
+            Assert.That(card, Is.LessThanOrEqualTo(PickerLayout.MaxCardWidth));
+            Assert.That(card * row + PickerLayout.Gap * (row - 1), Is.LessThanOrEqualTo(width + 0.01f));
+        }
+
+        [Test]
+        public void TapsWalkTheShorterWayWithWrap()
+        {
+            Assert.That(PartyPickerDriver.Step(0, 2, 7), Is.EqualTo(PartyPickerDriver.ScanDown));
+            Assert.That(PartyPickerDriver.Step(0, 6, 7), Is.EqualTo(PartyPickerDriver.ScanUp));
+            Assert.That(PartyPickerDriver.Distance(0, 6, 7), Is.EqualTo(1));
+            Assert.That(PartyPickerDriver.Step(1, 1, 7), Is.EqualTo(0));
+            Assert.That(PartyPickerDriver.SwitchStep(0, 1, 3), Is.EqualTo(PartyPickerDriver.ScanR1));
+            Assert.That(PartyPickerDriver.SwitchStep(0, 2, 3), Is.EqualTo(PartyPickerDriver.ScanL1));
+        }
+
+        [Test]
+        public void AClickWalksTheGamesCursorThenConfirms()
+        {
+            var d = new PartyPickerDriver();
+            var s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3, 4 }, 5, 0, update: 100));
+            Assert.That(d.Click(2, s, 0), Is.True);
+            Assert.That(d.NextScan(s, true, false, false, 0), Is.EqualTo(PartyPickerDriver.ScanDown));
+            // waits for the press to settle
+            Assert.That(d.NextScan(State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3, 4 }, 5, 1, update: 102)), true, false, false, 0.1), Is.EqualTo(0));
+            s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3, 4 }, 5, 1, update: 106));
+            Assert.That(d.NextScan(s, true, false, false, 0.2), Is.EqualTo(PartyPickerDriver.ScanDown));
+            s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3, 4 }, 5, 2, update: 112));
+            Assert.That(d.NextScan(s, true, false, false, 0.3), Is.EqualTo(PartyPickerDriver.ScanConfirm));
+            Assert.That(d.Busy, Is.False);
+        }
+
+        [Test]
+        public void ClicksOnRefusedMembersAndHoverSendNothing()
+        {
+            var d = new PartyPickerDriver();
+            var s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3, 4 }, 3, 0));
+            Assert.That(d.Click(4, s, 0), Is.False, "a greyed row");
+            Assert.That(d.Click(9, s, 0), Is.False, "no such row");
+            Assert.That(d.NextScan(s, true, false, false, 0), Is.EqualTo(0));
+
+            // an all-target window has no cursor to walk; its one action is the confirm
+            var all = State(Record(PickerMode.Target, 1, new byte[] { 0, 1, 2 }, 3, -1, mask: 0b111, ctrl: 5));
+            Assert.That(d.Click(1, all, 0), Is.False);
+            Assert.That(d.ConfirmAll(all, 0), Is.True);
+            Assert.That(d.NextScan(all, true, false, false, 0), Is.EqualTo(PartyPickerDriver.ScanConfirm));
+        }
+
+        [Test]
+        public void ThePlayerOrAClosedMenuStopsTheWalk()
+        {
+            var d = new PartyPickerDriver();
+            var s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 0));
+            d.Click(3, s, 0);
+            Assert.That(d.NextScan(s, true, false, true, 0), Is.EqualTo(0), "the player pressed a key");
+            Assert.That(d.Busy, Is.False);
+            d.Click(3, s, 0);
+            Assert.That(d.NextScan(s, false, false, false, 0), Is.EqualTo(0), "the game's menu is shut");
+            Assert.That(d.Busy, Is.False);
+            // the select's first update (state 6) takes no input yet
+            d.Click(2, s, 0);
+            var entering = State(Record(PickerMode.Select, 0, new byte[] { 0, 1, 2, 3 }, 4, 0, ctrl: 6));
+            Assert.That(d.NextScan(entering, true, false, false, 0), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.True);
+        }
+
+        [Test]
+        public void BackIsTheGamesCancelAndTheStripSwitchesWithShoulderTaps()
+        {
+            var d = new PartyPickerDriver();
+            var s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 1));
+            Assert.That(d.Cancel(s, 0), Is.True);
+            Assert.That(d.NextScan(s, true, false, false, 0), Is.EqualTo(PartyPickerDriver.ScanCancel));
+
+            // a member page (Status): clicking another member taps R1/L1 until the game shows them, no confirm
+            var page = new PartyPickerDriver();
+            var p = State(Record(PickerMode.Page, 1, new byte[] { 0, 1, 2, 3 }, 4, 0, ctrl: 0, update: 200));
+            Assert.That(page.Cancel(p, 0), Is.False, "Back in a page is the game's own Back key");
+            Assert.That(page.Click(3, p, 0), Is.True);
+            Assert.That(page.NextScan(p, true, false, false, 0), Is.EqualTo(PartyPickerDriver.ScanL1));
+            p = State(Record(PickerMode.Page, 1, new byte[] { 0, 1, 2, 3 }, 4, 3, ctrl: 0, update: 210));
+            Assert.That(page.NextScan(p, true, false, false, 0.2), Is.EqualTo(0));
+            Assert.That(page.Busy, Is.False);
+        }
+
+        [Test]
+        public void ATapThatMovesTheWrongWayAborts()
+        {
+            var d = new PartyPickerDriver();
+            var s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3, 4, 5, 6 }, 7, 0, update: 100));
+            d.Click(2, s, 0);
+            d.NextScan(s, true, false, false, 0);
+            s = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3, 4, 5, 6 }, 7, 6, update: 110));
+            Assert.That(d.NextScan(s, true, false, false, 0.2), Is.EqualTo(0));
+            Assert.That(d.WrongWays, Is.EqualTo(1));
+        }
+            [Test]
+        public void TheStripListsTheMembersAPageStepsThroughAndClicksOthers()
+        {
+            var state = State(Record(PickerMode.Page, 1, new byte[] { 0, 4, 1, 2, 3 }, 3, 1, ctrl: 0));
+            var model = new PartyPickerModel();
+            model.Build(state, Save(), new Names());
+            var stage = new PartyPickerStage();
+            try
+            {
+                int clicked = -1;
+                var strip = new MemberStrip(stage, r => clicked = r);
+                strip.Present(model);
+                // only the rows L1/R1 step through; the shown member is the current one
+                Assert.That(new[] { strip.RowOf(0), strip.RowOf(1), strip.RowOf(2), strip.RowOf(3) }, Is.EqualTo(new[] { 0, 1, 2, -1 }));
+                Assert.That(strip.ItemElement(1)!.ClassListContains("picker-strip-current"), Is.True);
+                Assert.That(strip.ItemElement(0)!.ClassListContains("picker-strip-current"), Is.False);
+                var host = new UnityEngine.UIElements.VisualElement();
+                strip.Attach(host);
+                Assert.That(strip.Attached && host.Contains(strip.Root), Is.True);
+                strip.Detach();
+                Assert.That(strip.Attached || host.Contains(strip.Root), Is.False);
+                Assert.That(clicked, Is.EqualTo(-1));
+            }
+            finally { stage.Dispose(); }
+        }
+
+        [Test]
+        public void TheStageHoldsNothingWhileShutAndKeepsModelsBounded()
+        {
+            var stage = new PartyPickerStage();
+            try
+            {
+                Assert.That(stage.Open, Is.False);
+                stage.Tick(null, null);
+                Assert.That(stage.Poses + stage.Draws, Is.Zero);
+                var rows = new System.Collections.Generic.List<PickerRow>();
+                for (int i = 0; i < 7; i++) rows.Add(new PickerRow { Row = i, Character = (byte)i, Model = $"c00{i + 1}", Name = "x" });
+                stage.Show(rows, null, UnityEngine.Color.black);
+                Assert.That(stage.Open && stage.CellCount == 7, Is.True);
+                Assert.That(stage.KeptCount, Is.EqualTo(7));
+                stage.SetMark(2, PartyPickerStage.Mark.Cursor);
+                Assert.That(stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.Cursor));
+                stage.Hide();
+                Assert.That(stage.Open || stage.Atlas != null, Is.False);
+                Assert.That(stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.None));
+                // twenty opens of the same party add nothing; a long run of guests stays capped
+                for (int n = 0; n < 20; n++) { stage.Show(rows, null, UnityEngine.Color.black); stage.Hide(); }
+                Assert.That(stage.KeptCount, Is.EqualTo(7));
+                for (int n = 0; n < 20; n++)
+                {
+                    rows[6] = new PickerRow { Row = 6, Character = 7, Model = $"c{100 + n:000}", Name = "guest" };
+                    stage.Show(rows, null, UnityEngine.Color.black);
+                    stage.Hide();
+                }
+                Assert.That(stage.KeptCount, Is.LessThanOrEqualTo(PartyPickerStage.MaxKept));
+            }
+            finally { stage.Dispose(); }
+        }
+    }
+}

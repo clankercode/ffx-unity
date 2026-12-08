@@ -259,6 +259,18 @@ pub unsafe extern "C" fn ffxu_weapon_model(_: *mut Game, record: i64) -> i32 {
     })
 }
 
+/// Lane B145: one motion clip of a character (`name` such as `c001`, `motion` its number such as
+/// `0x109e`), the bytes [`ffx_import::chars::MotionClip::to_bytes`] gives; 0 and an empty buffer
+/// when the archive is closed, the name unknown or the motion missing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_motion_clip(name: *const c_char, motion: u32, out: *mut Buf) -> i32 {
+    boundary(0, || unsafe {
+        let Ok(name) = string(name) else { return archive_bytes(out, Vec::new()) };
+        let bytes = u16::try_from(motion).ok().and_then(|m| classic().motion_clip(name, m)).unwrap_or_default();
+        archive_bytes(out, bytes)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_item_icon(_: *mut Game, id: i64) -> i32 {
     boundary(-1, || {
@@ -870,6 +882,34 @@ mod tests {
             .expect("menu_us/d3d11/icon.dds.phyre decodes");
         assert!(sheet.width >= 256 && sheet.height >= 128, "icon sheet {}x{}", sheet.width, sheet.height);
         assert_eq!(sheet.rgba.len(), (sheet.width * sheet.height * 4) as usize);
+
+        // Lane B145: reserve battle idle clips through the C ABI for c001..c008 (plus missing/invalid inputs).
+        for (name, motion) in [
+            (c"c001", 0x109eu32),
+            (c"c002", 0x1047),
+            (c"c003", 0x1000),
+            (c"c004", 0x1006),
+            (c"c005", 0x1011),
+            (c"c006", 0x1003),
+            (c"c007", 0x1000),
+            (c"c008", 0x1000),
+        ] {
+            let mut buf = Buf::default();
+            let ok = unsafe { ffxu_classic_motion_clip(name.as_ptr(), motion, &raw mut buf) };
+            assert_eq!(ok, 1, "{name:?} {motion:#x}");
+            assert!(buf.len > 12 && !buf.ptr.is_null());
+            let raw = unsafe { std::slice::from_raw_parts(buf.ptr, buf.len as usize) };
+            let frames = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
+            let bones = u32::from_le_bytes(raw[4..8].try_into().unwrap()) as usize;
+            let fps = f32::from_le_bytes(raw[8..12].try_into().unwrap());
+            assert!(frames > 4 && bones > 30 && (fps - 30.0).abs() < 1.0);
+            assert_eq!(raw.len(), 12 + frames * bones * 10 * 4);
+        }
+        let mut empty = Buf::default();
+        assert_eq!(unsafe { ffxu_classic_motion_clip(c"c001".as_ptr(), 0x0fff, &raw mut empty) }, 0);
+        assert_eq!(empty.len, 0);
+        assert_eq!(unsafe { ffxu_classic_motion_clip(c"c001".as_ptr(), 0x1_0000, &raw mut empty) }, 0);
+        assert_eq!(unsafe { ffxu_classic_motion_clip(c"x001".as_ptr(), 0x1000, &raw mut empty) }, 0);
         std::fs::remove_dir_all(cache).unwrap();
     }
 
@@ -893,6 +933,19 @@ mod tests {
         if n > 0 {
             let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
             assert!(text.starts_with('{'), "unexpected payload prefix: {text}");
+        }
+    }
+
+    #[test]
+    fn motion_clip_handles_bad_arguments_without_panicking() {
+        let mut buf = Buf::default();
+        unsafe {
+            assert_eq!(ffxu_classic_motion_clip(std::ptr::null(), 0x1000, &raw mut buf), 0);
+            assert_eq!(buf.len, 0);
+            assert_eq!(ffxu_classic_motion_clip(c"c001".as_ptr(), 0x1000, null_mut()), 0);
+            assert_eq!(ffxu_classic_motion_clip(c"c001".as_ptr(), u32::MAX, &raw mut buf), 0);
+            assert_eq!(ffxu_classic_motion_clip(c"".as_ptr(), 0x1000, &raw mut buf), 0);
+            assert_eq!(ffxu_classic_motion_clip(c"no-such-model".as_ptr(), 0x1000, &raw mut buf), 0);
         }
     }
 }
