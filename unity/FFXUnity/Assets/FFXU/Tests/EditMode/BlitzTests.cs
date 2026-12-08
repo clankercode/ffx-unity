@@ -112,4 +112,46 @@ namespace FFXU.Tests
             Assert.That(BlitzRadar.ClockText(0), Is.EqualTo("0:00"));
         }
     }
+
+    /// <summary>Lane B154: windows the game draws without a plate (its TO window kinds 1 and 2), for every room.</summary>
+    public sealed class MessageViewBareTests
+    {
+        private static FFXU.Interop.MessageWindowFrame Frame(short kind, bool known = true) =>
+            new FFXU.Interop.MessageWindowFrame { Known = known, Kind = kind, State = 2, Openness = 1 };
+
+        [Test]
+        public void TheGamesPlatelessKindsAreDrawnBareOutsideBattle()
+        {
+            // MsgSetStyle(w, 1): the blitzball names and log, the examine prompt, the movie subtitles
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1), 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(2), 0), Is.True);
+            // kind 0 (a menu plate) and the sliding kinds 3-9 keep their panel
+            foreach (short k in new short[] { 0, 3, 4, 5, 9, 10 })
+                Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(k), 0), Is.False, "kind " + k);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, Frame(1), 0), Is.False, "battle windows keep the B47 place and panel");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1), 3), Is.False, "rows to pick keep their panel");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1, known: false), 0), Is.False, "no frame read: as before");
+        }
+
+        [Test]
+        public void BareWindowsShownTogetherDoNotOverlap()
+        {
+            // two names placed on rows 20 px apart, each 30 px tall (the text is taller than the game's rows)
+            var boxes = new[]
+            {
+                new UnityEngine.Rect(1000, 60, 120, 30),
+                new UnityEngine.Rect(1010, 40, 120, 30),
+                new UnityEngine.Rect(100, 45, 120, 30), // elsewhere on the screen: not moved
+            };
+            var tops = FFXU.Runtime.UI.MessageView.Separate(boxes, 720f);
+            Assert.That(tops[1], Is.EqualTo(40f), "the upper one stays");
+            Assert.That(tops[0], Is.EqualTo(72f).Within(0.01f), "the lower one moves below it");
+            Assert.That(tops[2], Is.EqualTo(45f));
+            // at the bottom edge, a clash moves above instead of off the view
+            var low = new[] { new UnityEngine.Rect(0, 680, 100, 30), new UnityEngine.Rect(0, 690, 100, 30) };
+            var lowTops = FFXU.Runtime.UI.MessageView.Separate(low, 720f);
+            Assert.That(lowTops[0], Is.EqualTo(680f));
+            Assert.That(lowTops[1] + 30f, Is.LessThanOrEqualTo(680f));
+        }
+    }
 }

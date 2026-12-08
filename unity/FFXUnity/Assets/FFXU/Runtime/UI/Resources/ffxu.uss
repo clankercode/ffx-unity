@@ -153,7 +153,7 @@
 .unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: #84c8ba; }
 .unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
 
-/* lane B154 (blitz-ui): the whole-pool radar, left middle (the game's own windows take the corners) */
+/* lane B154 (blitz-ui): the whole-pool radar, right middle (the game's own windows take the corners) */
 .blitz-radar {
     position: absolute;
     right: 1.5%;
@@ -190,4 +190,17 @@
     border-radius: 0;
     background-color: rgba(0, 0, 0, 0.55);
     border-color: rgba(255, 255, 255, 0.6);
+}
+/* lane B154: a window the game draws without a plate (its kinds 1 and 2: names, logs, prompts, subtitles):
+   bare text, outlined and shadowed so it reads over any scene */
+.ui-panel.message-bare {
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0;
+    border-top-width: 0;
+    padding: 2px 6px 2px 6px;
+}
+.message-bare Label {
+    -unity-text-outline-width: 1.2px;
+    -unity-text-outline-color: rgba(4, 12, 18, 0.95);
+    text-shadow: 1.5px 1.5px 2px rgba(0, 0, 0, 0.85);
 }
