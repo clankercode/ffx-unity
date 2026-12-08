@@ -1137,17 +1137,32 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static FullscreenToggle.Target ToggleFullscreen()
         {
-            var currentMode = _apply.Pending ? (FullScreenMode)_apply.Mode : Screen.fullScreenMode;
+            ToggleSource(_apply, Screen.fullScreenMode, Screen.width, Screen.height,
+                out var currentMode, out int screenW, out int screenH, out bool live);
             MonitorSize(out int monW, out int monH);
-            bool hasPos = !Application.isBatchMode && !FullscreenToggle.IsFullscreen(currentMode);
+            bool hasPos = live && !Application.isBatchMode && !FullscreenToggle.IsFullscreen(currentMode);
             Vector2Int pos = hasPos ? Screen.mainWindowPosition : default;
             if (hasPos)
             {
                 var disp = Screen.mainWindowDisplayInfo;
                 if (disp.width > 0 && disp.height > 0) { _lastWindowedDisplay = disp; _hasLastWindowedDisplay = true; }
             }
-            return ToggleFullscreenCore(currentMode, Screen.width, Screen.height, monW, monH,
+            return ToggleFullscreenCore(currentMode, screenW, screenH, monW, monH,
                 hasPos, pos.x, pos.y, Time.realtimeSinceStartupAsDouble, applyScreen: !Application.isBatchMode);
+        }
+
+        /// <summary>
+        /// The window F11 starts from. A request still on its way counts as done: its mode and its size. A quick
+        /// press during a switch back to windowed must not take the live (still fullscreen) size, or its (0, 0)
+        /// place, as the windowed size to come back to. <paramref name="live"/> is false while a request is pending.
+        /// </summary>
+        internal static void ToggleSource(in WindowApply apply, FullScreenMode liveMode, int liveW, int liveH,
+            out FullScreenMode mode, out int width, out int height, out bool live)
+        {
+            live = !apply.Pending;
+            mode = live ? liveMode : (FullScreenMode)apply.Mode;
+            width = live ? liveW : apply.Width;
+            height = live ? liveH : apply.Height;
         }
 
         /// <summary>Testable core of <see cref="ToggleFullscreen"/> (saves settings and optionally applies Screen.SetResolution).</summary>
