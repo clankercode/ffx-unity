@@ -175,8 +175,8 @@ headers are the reference for each function and its JSON fields.
   Triangle-menu Equipment page (`MainMask` bit 4 / `0x10`, slot 4,
   `TkMenuCtrlEquip` states `0..=30`): active member list and cursor, slot cursor
   (`Weapon`/`Armour`), worn weapon & armour records, open gear list window
-  cursor/scroll/entries (including Armour's unequip row, `equipped_by`, celestial
-  flags, and read-only `MsSetSaveParam`-exact stat previews), HP/MP drop
+  cursor/scroll/entries (including Armour's unequip row, `equipped_by`, the
+  celestial flag `+3 & 4` as `TkFindLegendWeapon` tests it, and read-only `MsSetSaveParam`-exact stat previews), HP/MP drop
   confirmation dialog, and help line. Lock-free and zero-allocation while
   Equipment is closed.
 

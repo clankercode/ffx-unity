@@ -48,6 +48,8 @@ const SAVE_MENU: u32 = 0x0113_079c;
 const PLY_SAVE: u32 = 0x0113_205c;
 const PLY_SAVE_SIZE: u32 = 0x94;
 const MAX_TEXT_BYTES: u32 = 256;
+/// `g_Equipment` record `+3` bit marking a celestial weapon (`TkFindLegendWeapon`, `0x008c30e0`).
+const CELESTIAL_FLAG: u8 = 0x04;
 
 /// `TkMenuCtrlEquip` states (`0x008cf020`).
 const CTRL_SLOT_SELECT: u32 = 10;
@@ -340,7 +342,10 @@ fn read_gear_record<S: Source>(
             entry_flags |= ENTRY_EQUIPPED_BY_OTHER;
         }
     }
-    if !is_armor && ((r[3] & 0x01) != 0 || matches!(r[8], 0x11..=0x13)) {
+    // The game's own test for a celestial weapon (`TkFindLegendWeapon`, `0x008c30e0`): flag `+3` bit `0x4`. Bits
+    // `0x1` and `0x8` mark other key weapons (Brotherhood carries one of them), which `TkBtlEndCheckLegendWeapon`'s
+    // `& 0xd` lumps together. The HP/MP formulas `0x11..=0x13` are what celestials do, not what makes one.
+    if !is_armor && (r[3] & CELESTIAL_FLAG) != 0 {
         entry_flags |= ENTRY_CELESTIAL;
     }
     Some(EquipmentGear {
@@ -967,8 +972,8 @@ mod tests {
         f.put(p + 0x2f, &[20, 15, 10, 10, 18, 17, 12, 11]);
 
         // Gear slots:
-        // slot 0: Tidus celestial weapon (worn), flag 0x01, formula 0x11, power 16, crit 3, 2 slots, no stat boost
-        f.put_gear(0, 10, 0x01, 0, 0, 0, 0x11, 16, 3, 2, [0xff, 0xff, 0xff, 0xff]);
+        // slot 0: Tidus celestial weapon (worn), flag 0x04 (TkFindLegendWeapon), power 16, crit 3, 2 slots, no boost
+        f.put_gear(0, 10, 0x04, 0, 0, 0, 0x01, 16, 3, 2, [0xff, 0xff, 0xff, 0xff]);
         // slot 1: Tidus armour (worn), HP +20%
         f.put_gear(1, 20, 0x00, 0, 1, 0, 0, 0, 0, 2, [0x8001, 0xff, 0xff, 0xff]);
         // slot 2: Tidus armour (worn by Yuna in synthetic test!), Str +10% + Break HP Limit
@@ -1013,5 +1018,26 @@ mod tests {
         assert_eq!(s.entries[2].preview_stats[0], sim2.read::<u8>(p + 0x2f));
         assert_eq!(s.entries[2].preview_max_hp, 1000);
         assert_eq!(s.entries[2].preview_stats[0], 20);
+    }
+
+    #[test]
+    fn celestial_is_flag_bit_4_only() {
+        // TkFindLegendWeapon (0x008c30e0) tests `+3 & 4`. Key weapons (Brotherhood) carry 0x1 or 0x8 and are not
+        // celestial, and a formula of 0x11..=0x13 alone is not a mark either.
+        let f = Fake::default();
+        f.put_gear(3, 30, 0x04, 0, 0, 0xff, 0x11, 16, 3, 4, [0xff; 4]); // celestial (Caladbolg-like)
+        f.put_gear(4, 31, 0x01, 0, 0, 0xff, 0x01, 16, 3, 4, [0xff; 4]); // Brotherhood-like key weapon
+        f.put_gear(7, 34, 0x08, 0, 0, 0xff, 0x01, 16, 3, 4, [0xff; 4]); // the other key-weapon bit
+        f.put_gear(5, 32, 0x00, 0, 0, 0xff, 0x11, 16, 3, 4, [0xff; 4]); // plain weapon with an HP formula
+        f.put_gear(6, 33, 0x04, 0, 1, 0xff, 0x00, 0, 0, 4, [0xff; 4]); // armour never counts
+        let mut mem = Overlay::new(&f);
+        let celestial = |mem: &mut Overlay<'_, Fake>, slot: u16| {
+            read_gear_record(mem, 0x5000 | slot, 0, 0).map(|g| g.entry_flags & ENTRY_CELESTIAL != 0)
+        };
+        assert_eq!(celestial(&mut mem, 3), Some(true));
+        assert_eq!(celestial(&mut mem, 4), Some(false));
+        assert_eq!(celestial(&mut mem, 5), Some(false));
+        assert_eq!(celestial(&mut mem, 6), Some(false));
+        assert_eq!(celestial(&mut mem, 7), Some(false));
     }
 }

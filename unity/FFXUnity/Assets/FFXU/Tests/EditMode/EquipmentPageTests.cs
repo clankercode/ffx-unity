@@ -71,7 +71,7 @@ namespace FFXU.Tests
             {
                 SlotId = slotId,
                 EntryFlags = flags,
-                EquipFlags = celestial ? (byte)0x01 : (byte)0x00,
+                EquipFlags = celestial ? (byte)0x04 : (byte)0x00, // TkFindLegendWeapon: +3 & 4
                 GearNameRec = nameRec,
                 OwnerChr = owner,
                 EquippedBy = equippedBy,
