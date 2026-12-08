@@ -142,7 +142,7 @@ namespace FFXU.Runtime
                     if (!ui.LoadDevSave(game, 22)) break; // a cutscene each time: the heaviest place to leave
                     Next(Phase.RepeatLoading, now); _armed = true; break;
                 case Phase.RepeatLoading when _armed:
-                    if (w.Map == _map || !w.MapChange && w.EventFrame < 5 || ui.LoadWaiting || LoadCover.Rule.Active) break;
+                    if (!Away(w) || !w.MapChange && w.EventFrame < 5 || ui.LoadWaiting || LoadCover.Rule.Active) break;
                     _armed = false;
                     Load(game, ui, s, now, Phase.RepeatLoading); break;
                 case Phase.RepeatLoading when !_armed && Loaded(s, settled):
@@ -199,11 +199,11 @@ namespace FFXU.Runtime
             switch (Places[_place])
             {
                 case Place.Cutscene:
-                    return w.Map != _map && !w.PlayerControl && !w.MapChange && w.EventFrame > 10 && game.LoadAvailability == 7;
+                    return Away(w) && !w.PlayerControl && !w.MapChange && w.EventFrame > 10 && game.LoadAvailability == 7;
                 case Place.Dialogue:
-                    return w.Map != _map && s.Messages.Count > 0 && game.LoadAvailability is 7 or 1;
+                    return Away(w) && s.Messages.Count > 0 && game.LoadAvailability is 7 or 1;
                 case Place.Movie:
-                    return w.Map != _map && Media.MovieView.Instance is { PictureVisible: true } && game.LoadAvailability is 7 or 5;
+                    return Away(w) && Media.MovieView.Instance is { PictureVisible: true } && game.LoadAvailability is 7 or 5;
                 case Place.FieldMenu:
                     if (s.Menus.MainMask != 0) return game.LoadAvailability is 7 or 1;
                     if (now - _at > 1 && Math.Floor((now - _at) * 2) % 3 == 0) _host!.Tap(Triangle, .15);
@@ -228,7 +228,11 @@ namespace FFXU.Runtime
             Next(next, now);
         }
 
-        private bool Loaded(Snapshot s, bool settled) => _fired && settled && s.World.Map == _map;
+        private bool Loaded(Snapshot s, bool settled) => _fired && settled && !Away(s.World);
+
+        /// <summary>The game is not at save A's place: another map, or the same map at another story value (developer
+        /// save 6 starts on save A's map).</summary>
+        private bool Away(World w) => w.Map != _map || w.Story != _story;
 
         /// <summary>The loaded game is save A's: its map, story value and party.</summary>
         private bool Check(Snapshot s, FfxGame game, string what)
