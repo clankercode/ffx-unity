@@ -32,17 +32,18 @@ namespace FFXU.Runtime.UI
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
+        internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
+        /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
+        internal PartyPickerView Picker => _picker;
+        internal bool PickerOpen => _picker.CardsOpen;
         internal bool AnyPageOpen
         {
             get
             {
-                foreach (var p in _pages) if (p.Open) return true;
+                for (int i = 0; i < _pages.Length; i++) if (_pages[i].Open) return true;
                 return false;
             }
         }
-        internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
-        /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
-        internal PartyPickerView Picker => _picker;
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -109,7 +110,7 @@ namespace FFXU.Runtime.UI
         internal void Render(Snapshot s, FfxGame game, UiText text)
         {
             uint mask = s.Menus.MainMask;
-            bool field = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+            bool field = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange && !s.World.SceneLoading
                 && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu;
             bool main = field && (mask & 2) != 0;
             IFieldMenuPage open = null;
@@ -118,16 +119,15 @@ namespace FFXU.Runtime.UI
             bool formationOpen = _formation.Render(s, game, text, main && bit == 0);
             // lane B150: the member select and the "use on whom" window draw as the party picker's cards, over the
             // main menu or the page; a member page that embeds the strip gets it
-            var picked = formationOpen ? PickerMode.None
-                : _picker.Render(s, game, text, field, open?.StripHost);
+            var picked = _picker.Render(s, game, text, field && !formationOpen, open?.StripHost);
             bool cards = picked is PickerMode.Select or PickerMode.Target;
             Ui.Show(_party, main && bit == 0 && !formationOpen && !cards);
             Ui.Show(_menu, main && bit == 0 && !formationOpen && !cards);
-            foreach (var p in _pages) p.Show(p == open);
+            foreach (var p in _pages) p.Show(p == open && !cards);
             // the option list drives the game only while the game takes its input (not while it asks for a member)
             _main = main && bit == 0 && !formationOpen && !cards;
             if (formationOpen) return;
-            if (open != null) { open.Render(s, game, text); return; }
+            if (open != null) { if (!cards) open.Render(s, game, text); return; }
             if (!_main) return;
             _members.Clear();
             Span<bool> seen = stackalloc bool[256]; seen.Clear();

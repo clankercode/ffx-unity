@@ -140,7 +140,7 @@ namespace FFXU.Runtime.SelfTests
             }
 
             // 4. Back closes the page (then the main menu)
-            yield return WaitUntil(() => page.State.ListReady || page.State.TargetReady, "input before Back");
+            yield return WaitUntil(() => page.State.ListReady || page.State.TargetReady || ui!.Field.Picker.CardsOpen, "input before Back");
             if (_done) yield break;
             if (!Back(ui!, page)) { Finish(false, "Back refused"); yield break; }
             yield return WaitUntil(() => !page.Open && host.View.Current is { } cs && (cs.Menus.MainMask & 4u) == 0, "page closed by Back");
@@ -253,18 +253,20 @@ namespace FFXU.Runtime.SelfTests
                 yield break;
             }
 
-            ushort mpBefore = st.Mp;
+            byte caster = st.Chr;
+            uint mpBefore = MemberMp(host, caster);
+            var picker = ui.Field.Picker;
             page.ClickCellForTest(row);
-            yield return WaitUntil(() => page.State.TargetReady, $"target window for 0x{spell.Id:x4}");
+            // the "use on whom" window: B150's cards for the party (the page is hidden then), the page's list for aeons
+            yield return WaitUntil(() => picker.CardsOpen && picker.State.InputReady || page.State.TargetReady,
+                $"target window for 0x{spell.Id:x4}");
             if (_done) yield break;
             yield return WaitSeconds(0.3);
-            // lane B150: party targets are the picker's cards, drawn over the page; the page's own list stays hidden
-            if (!page.State.TargetAeons)
+            bool cards = picker.CardsOpen;
+            if (cards)
             {
-                yield return WaitUntil(() => ui.Field.Picker.CardsOpen && page.PickerCards, "B150 target cards");
-                if (_done) yield break;
                 if (page.OwnTargetsShown) { Finish(false, "page target list shown under the picker's cards"); yield break; }
-                _summary.Add($"targets via B150 cards ({ui.Field.Picker.Model.Rows.Count})");
+                _summary.Add($"targets via B150 cards ({picker.Model.Rows.Count})");
             }
             yield return Capture("06-target-remastered.png");
             LiveLook.Set(true, "abilities selftest");
@@ -273,43 +275,48 @@ namespace FFXU.Runtime.SelfTests
             LiveLook.Set(false, "abilities selftest");
             yield return WaitSeconds(0.2);
 
-            var ts = page.State;
+            int count = cards ? picker.State.Selectable : page.State.TargetCount;
+            bool single = cards ? picker.State.Single : page.State.TargetSingle;
+            ushort mask = cards ? picker.State.TargetMask : page.State.TargetMask;
             int invalid = -1, valid = -1;
-            for (int i = 0; i < ts.TargetCount; i++)
+            for (int i = 0; i < count; i++)
             {
-                if (ts.IsTargetValid(i)) { if (valid < 0) valid = i; }
+                if ((mask & (1 << i)) != 0) { if (valid < 0) valid = i; }
                 else if (invalid < 0) invalid = i;
             }
-            if (ts.TargetSingle && invalid >= 0)
+            bool TargetOpen() => picker.CardsOpen || page.State.TargetOpen;
+            int TargetCursor() => picker.CardsOpen ? picker.State.Cursor : page.State.TargetCursor;
+            bool WalkIdle() => picker.CardsOpen ? !picker.Driver.Busy : !page.Driver.Busy;
+            if (single && invalid >= 0)
             {
                 ClickTarget(ui, page, invalid);
-                yield return WaitUntil(() => page.State.TargetCursor == invalid && !page.Driver.Busy, "walk to a full-HP target");
+                yield return WaitUntil(() => TargetCursor() == invalid && WalkIdle(), "walk to a full-HP target");
                 if (_done) yield break;
                 yield return WaitSeconds(0.6);
-                if (!page.State.TargetOpen || page.State.Mp != mpBefore) { Finish(false, "a full-HP target was cast on"); yield break; }
+                if (!TargetOpen() || MemberMp(host, caster) != mpBefore) { Finish(false, "a full-HP target was cast on"); yield break; }
                 _summary.Add("full-HP target refused");
             }
             if (valid < 0)
             {
                 _summary.Add("no hurt target (cast not tried; run with --abilities-hurt-battle)");
                 Back(ui, page);
-                yield return WaitUntil(() => !page.State.TargetOpen && page.State.ListReady, "target window closed by Back");
+                yield return WaitUntil(() => !TargetOpen() && page.State.ListReady, "target window closed by Back");
                 yield break;
             }
-            byte chr = ts.TargetAeons ? ts.Summons[valid] : ts.Players[valid];
+            byte chr = cards ? picker.State.Players[valid] : page.State.TargetAeons ? page.State.Summons[valid] : page.State.Players[valid];
             uint hpBefore = MemberHp(host, chr);
             ClickTarget(ui, page, valid);
-            yield return WaitUntil(() => page.State.Mp < mpBefore || MemberHp(host, chr) > hpBefore, "the cast");
+            yield return WaitUntil(() => MemberMp(host, caster) < mpBefore || MemberHp(host, chr) > hpBefore, "the cast");
             if (_done) yield break;
             yield return WaitSeconds(0.8);
             uint hpAfter = MemberHp(host, chr);
-            _summary.Add($"cast 0x{spell.Id:x4} on chr {chr}: HP {hpBefore}->{hpAfter}, MP {mpBefore}->{page.State.Mp}");
+            _summary.Add($"cast 0x{spell.Id:x4} on chr {chr}: HP {hpBefore}->{hpAfter}, MP {mpBefore}->{MemberMp(host, caster)}");
             yield return Capture("08-after-cast.png");
-            if (page.State.TargetOpen)
+            if (TargetOpen())
             {
-                yield return WaitUntil(() => page.State.TargetReady, "target input after cast");
+                yield return WaitUntil(() => picker.CardsOpen ? picker.State.InputReady : page.State.TargetReady, "target input after cast");
                 Back(ui, page);
-                yield return WaitUntil(() => !page.State.TargetOpen && page.State.ListReady, "back to the list");
+                yield return WaitUntil(() => !TargetOpen() && page.State.ListReady, "back to the list");
             }
             _ = spellName;
         }
@@ -325,6 +332,12 @@ namespace FFXU.Runtime.SelfTests
         {
             var s = host.View.Current;
             return s != null && chr < s.Save.Members.Count ? s.Save.Members[chr].Hp : 0;
+        }
+
+        private static uint MemberMp(GameHost host, byte chr)
+        {
+            var s = host.View.Current;
+            return s != null && chr < s.Save.Members.Count ? s.Save.Members[chr].Mp : 0;
         }
 
         private static AbilitiesPage? AbilitiesPageOf(Ui ui)
