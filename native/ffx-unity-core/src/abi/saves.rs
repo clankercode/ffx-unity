@@ -533,11 +533,11 @@ pub unsafe extern "C" fn ffxu_request_load_pack(
                 return i32::from(g.fail("A load is already pending."));
             }
             let elsewhere = book == 1;
-            let bytes = std::slice::from_raw_parts(bytes, SIZE as usize).to_vec();
-            let directory = match load::validate_load(&bytes, elsewhere) {
+            let directory = match load::prepare_target(elsewhere) {
                 Ok(dir) => dir,
                 Err(e) => return i32::from(g.fail(&e)),
             };
+            let bytes = std::slice::from_raw_parts(bytes, SIZE as usize).to_vec();
             if !g.enqueue_boundary_job(move |exec| {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     load::load(exec, &bytes, elsewhere, directory)
