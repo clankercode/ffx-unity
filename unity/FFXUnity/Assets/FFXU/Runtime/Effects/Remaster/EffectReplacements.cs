@@ -95,13 +95,21 @@ namespace FFXU.Runtime.Effects.Remaster
         private static readonly HashSet<uint> Taken = new(RememberedEvents + 1);
         private static readonly Queue<uint> TakenOrder = new(RememberedEvents + 1);
 
+        /// <summary>Lane B161: native owner-word top byte for battle Firestrike weapon fire (<c>fxevents::KIND_WEAPON_FIRE</c>).</summary>
+        public const uint KindWeaponFire = 5;
+        /// <summary>Lane B161: when true (Remastered weapon fire on), Classic <see cref="KindWeaponFire"/> draws are skipped.</summary>
+        public static bool SkipWeaponFire { get; set; }
+        /// <summary>Lane B161: true while in battle with weapon fire active so captures always wait for <c>FxOwners</c>.</summary>
+        public static bool NeedsWeaponFireOwners { get; set; }
+
         private static uint _lastTaken;
         /// <summary>
         /// The host's question: whether a capture of update <paramref name="update"/> may hold the classic draws of
-        /// an event a replacement took (one was taken in the last 20 seconds of updates). Its draws can then only be
-        /// shown with their owners.
+        /// an event a replacement took (one was taken in the last 20 seconds of updates), or battle weapon fire.
+        /// Its draws can then only be shown with their owners.
         /// </summary>
-        public static bool NeedsOwners(uint update) => Master && Taken.Count != 0 && update - _lastTaken < 600u;
+        public static bool NeedsOwners(uint update) =>
+            Master && ((Taken.Count != 0 && update - _lastTaken < 600u) || (SkipWeaponFire && NeedsWeaponFireOwners));
 
         /// <summary>"Effects: Classic / Remastered": false draws every effect the classic way.</summary>
         public static bool Master { get; set; } = true;
@@ -188,6 +196,8 @@ namespace FFXU.Runtime.Effects.Remaster
             foreach (var entry in Ordered) { entry.Handler.Kill(); entry.Handler.Dispose(); }
             Entries.Clear(); Ordered.Clear(); Settings.Clear(); Taken.Clear(); TakenOrder.Clear(); FootstepKeys.Clear();
             _lastTaken = 0;
+            SkipWeaponFire = false;
+            NeedsWeaponFireOwners = false;
             Array.Clear(NewestSerial, 0, 2); Array.Clear(AnyOffered, 0, 2);
             Master = true; SkippedDraws = 0;
         }
@@ -226,8 +236,18 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         public static bool Skips(string id, uint owner)
         {
-            bool skip = owner != 0 ? Taken.Contains(FxEvent.OwnerKeyOfWord(owner))
-                : id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
+            bool skip;
+            if (owner != 0)
+            {
+                uint kind = owner >> 24;
+                skip = kind == KindWeaponFire
+                    ? (Master && SkipWeaponFire)
+                    : Taken.Contains(FxEvent.OwnerKeyOfWord(owner));
+            }
+            else
+            {
+                skip = id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
+            }
             if (skip) SkippedDraws++;
             return skip;
         }
@@ -242,7 +262,9 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         public static bool Offered(uint ownerWord)
         {
-            int kind = (int)(ownerWord >> 24) - 3;
+            uint topKind = ownerWord >> 24;
+            if (topKind == KindWeaponFire) return true;
+            int kind = (int)topKind - 3;
             if (kind < 0 || kind > 1 || !AnyOffered[kind]) return false;
             return (ushort)((ownerWord >> 8) - NewestSerial[kind]) is 0 or >= 0x8000;
         }

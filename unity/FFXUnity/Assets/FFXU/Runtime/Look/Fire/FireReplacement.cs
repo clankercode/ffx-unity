@@ -16,8 +16,8 @@ namespace FFXU.Runtime.Looks.Fire
     internal sealed class FireReplacement : EffectReplacement
     {
         internal const string CampfireKey = "znkd06-fp0";
-        // the campfire and every detected fire (lane B65: a detected fire's card is hidden, so it must always be drawn)
-        private const int MaxFires = 1 + FireDetector.MaxDetected;
+        // the campfire, every detected fire, and battle weapon fires
+        private const int MaxFires = 1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources;
         private const int FlameLayers = 5;
         private const int WallPlumeLayers = 3;
         private const int SmokyFlameLayers = 3;
@@ -78,6 +78,11 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly Matrix4x4[] _lightMatrices = new Matrix4x4[MaxFires];
         private readonly MaterialPropertyBlock[] _lightBlocks = new MaterialPropertyBlock[MaxFires];
         private readonly List<FireSource> _extraFires = new List<FireSource>(FireDetector.MaxDetected);
+        // Lane B161: battle weapon/gear fires refreshed every rendered frame from interpolated weapon Transforms.
+        private readonly FireSource[] _weaponFires = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        private int _weaponFireCount;
+        internal Action? RefreshWeaponFires;
+        internal int ActiveWeaponFires => _weaponFireCount;
 
         /// <summary>Lane B97: consecutive captures without an effect's draws before its anchored flame is dropped.</summary>
         internal const int MissCapturesToDrop = 3;
@@ -204,6 +209,7 @@ namespace FFXU.Runtime.Looks.Fire
         internal void SuspendExtraFires()
         {
             _extraFires.Clear();
+            _weaponFireCount = 0;
             for (int i = 0; i < _tracked.Length; i++)
                 if (_tracked[i].Active) _tracked[i].MissedCaptures = MissCapturesToDrop - 1;
             _sourceCount = 0;
@@ -211,7 +217,7 @@ namespace FFXU.Runtime.Looks.Fire
             _smokeVertexCount = _smokeIndexCount = 0;
         }
 
-        /// <summary>Wipes every settled room anchor (campfire and extra fires) on room change or teardown.</summary>
+        /// <summary>Wipes every settled room anchor (campfire, extra fires, and weapon fires) on room change or teardown.</summary>
         internal void ResetAnchors()
         {
             _campfireActive = false;
@@ -220,10 +226,19 @@ namespace FFXU.Runtime.Looks.Fire
             _hasCampfireLook = false;
             _campfireLook = default;
             _campfireLookSlot.Reset();
+            _weaponFireCount = 0;
             ClearExtraFires();
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
             _smokeVertexCount = _smokeIndexCount = 0;
+        }
+
+        /// <summary>Lane B161: replaces the active battle weapon fire sources for the current rendered frame.</summary>
+        internal void UpdateWeaponFires(FireSource[] sources, int count)
+        {
+            int n = Math.Min(Math.Max(count, 0), _weaponFires.Length);
+            for (int i = 0; i < n; i++) _weaponFires[i] = sources[i];
+            _weaponFireCount = n;
         }
 
         /// <summary>Whether <paramref name="id"/> currently has a tracked anchor slot in this room.</summary>
@@ -432,11 +447,15 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             if (_trackedCount > 0) SyncTrackedToExtraFires(c.Dt);
+            if (FireLook.WeaponFireOn) RefreshWeaponFires?.Invoke();
+            else _weaponFireCount = 0;
 
             _sourceCount = 0;
             if (_campfireActive) _sources[_sourceCount++] = _campfire;
             for (int i = 0; i < _extraFires.Count && _sourceCount < MaxFires; i++)
                 _sources[_sourceCount++] = _extraFires[i];
+            for (int i = 0; i < _weaponFireCount && _sourceCount < MaxFires; i++)
+                _sources[_sourceCount++] = _weaponFires[i];
 
             _vertexCount = _indexCount = 0;
             _smokeVertexCount = _smokeIndexCount = 0;
@@ -588,13 +607,16 @@ namespace FFXU.Runtime.Looks.Fire
             Vector3 flatForward = Vector3.Cross(flatRight, Vector3.up).normalized;
 
             float t = (float)(_clock % 10000.0);
+            float brightnessScale = FireLook.BrightnessScale;
+            float warmthScale = FireLook.WarmthScale;
 
             for (int f = 0; f < _sourceCount; f++)
             {
                 ref var s = ref _sources[f];
                 float seedF = (s.Seed & 0xFFFFu) / 65535f;
                 float alpha = s.HasLookStyle ? Mathf.Clamp01(s.Alpha) : 1.0f;
-                float tempScale = s.HasLookStyle ? Mathf.Clamp(s.TempScale, 0.35f, 1.0f) : 1.0f;
+                float effIntensity = s.Intensity * brightnessScale;
+                float tempScale = Mathf.Clamp((s.HasLookStyle ? Mathf.Clamp(s.TempScale, 0.35f, 1.0f) : 1.0f) * warmthScale, 0.35f, 1.0f);
                 float smokeShare = s.HasLookStyle ? Mathf.Clamp(s.SmokeShare, 0f, 0.65f) : 0f;
                 float flickerAmp = s.HasLookStyle ? Mathf.Clamp(s.FlickerAmp, 0.04f, 0.28f) : 0.10f;
                 float flameTaper = s.HasLookStyle ? Mathf.Clamp(s.FlameTaper, 0.2f, 0.95f) : 0.58f;
@@ -609,7 +631,7 @@ namespace FFXU.Runtime.Looks.Fire
                 int plumes = s.PlumeCount > 1 ? Mathf.Clamp(s.PlumeCount, 2, FireCatalogue.MaxWallPlumes) : 1;
                 if (plumes > 1)
                 {
-                    BuildWideFire(in s, seedF, alpha, tempScale, smokeShare, emberCount, emberScale, cStyle,
+                    BuildWideFire(in s, seedF, effIntensity, alpha, tempScale, smokeShare, emberCount, emberScale, cStyle,
                         right, up, flatRight, flatForward, t, plumes);
                 }
                 else
@@ -618,7 +640,7 @@ namespace FFXU.Runtime.Looks.Fire
                     if (smokeShare >= 0.05f)
                     {
                         float smokeAlpha = Mathf.Clamp(smokeShare * 0.65f, 0.06f, 0.42f);
-                        float warmTint = Mathf.Clamp01(s.Intensity * alpha * 0.85f);
+                        float warmTint = Mathf.Clamp01(effIntensity * alpha * 0.85f);
                         for (int sm = 0; sm < SmokeLayers; sm++)
                         {
                             float sAng = seedF * 6.2832f + sm * 3.1416f + 0.7f;
@@ -640,12 +662,12 @@ namespace FFXU.Runtime.Looks.Fire
                     Vector3 coalCenter = s.Base + Vector3.up * (s.Height * 0.10f);
                     AddCenteredQuad(coalCenter, right, up, s.Radius * 1.25f, s.Radius * 0.88f,
                         new Vector4(0, 0, seedF, 2f),
-                        new Vector4(0.28f * s.Intensity * alpha, 1f, 0f, tempScale),
+                        new Vector4(0.28f * effIntensity * alpha, 1f, 0f, tempScale),
                         cStyle);
 
                     // 2. Overlapping volumetric flame sheets staggered around the pit (3 when smoky, 5 when clean).
                     int layers = smokeShare >= 0.10f ? SmokyFlameLayers : FlameLayers;
-                    float layerGainBase = s.Intensity * alpha * 1.45f;
+                    float layerGainBase = effIntensity * alpha * 1.45f;
                     float outerWeight = layers > 1 ? 0.66f / (layers - 1) : 0f;
                     for (int l = 0; l < layers; l++)
                     {
@@ -696,7 +718,7 @@ namespace FFXU.Runtime.Looks.Fire
 
                         AddCenteredQuad(pos, right, up, size, size,
                             new Vector4(0, 0, r1 + r2, 1f),
-                            new Vector4(0.90f * s.Intensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
+                            new Vector4(0.90f * effIntensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
                             cStyle);
                     }
                 }
@@ -733,7 +755,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// around <c>s.Base</c> so large scripted fires (Kilika Cloister pit &amp; doorways, giant wreckage infernos)
         /// keep their full physical width, height, and fiery presence instead of collapsing into a single brazier cone.
         /// </summary>
-        private void BuildWideFire(in FireSource s, float seedF, float alpha, float tempScale, float smokeShare,
+        private void BuildWideFire(in FireSource s, float seedF, float effIntensity, float alpha, float tempScale, float smokeShare,
             int emberCount, float emberScale, Vector4 cStyle,
             Vector3 right, Vector3 up, Vector3 flatRight, Vector3 flatForward, float t, int plumes)
         {
@@ -757,7 +779,7 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             int layers = smokeShare >= 0.10f ? 2 : WallPlumeLayers;
-            float layerGainBase = s.Intensity * alpha * 1.45f;
+            float layerGainBase = effIntensity * alpha * 1.45f;
             float outerWeight = layers > 1 ? 0.66f / (layers - 1) : 0f;
             int emitted = 0;
             for (int r = 0; r < rows && emitted < plumes; r++)
@@ -779,7 +801,7 @@ namespace FFXU.Runtime.Looks.Fire
                     if (smokeShare >= 0.05f && (emitted & 1) == 0)
                     {
                         float smokeAlpha = Mathf.Clamp(smokeShare * 0.60f, 0.06f, 0.38f);
-                        float warmTint = Mathf.Clamp01(s.Intensity * alpha * 0.85f);
+                        float warmTint = Mathf.Clamp01(effIntensity * alpha * 0.85f);
                         AddSmokeBaseQuad(pBase + Vector3.up * (pHeight * 0.14f), flatRight, Vector3.up,
                             pRad * 1.35f, pHeight * 1.20f,
                             new Vector4(0, 0, pSeedF + 0.413f, 3f),
@@ -790,7 +812,7 @@ namespace FFXU.Runtime.Looks.Fire
                     Vector3 coalCenter = pBase + Vector3.up * (pHeight * 0.10f);
                     AddCenteredQuad(coalCenter, right, up, pRad * 1.30f, pRad * 0.85f,
                         new Vector4(0, 0, pSeedF, 2f),
-                        new Vector4(0.32f * s.Intensity * alpha, 1f, 0f, tempScale),
+                        new Vector4(0.32f * effIntensity * alpha, 1f, 0f, tempScale),
                         cStyle);
 
                     for (int l = 0; l < layers; l++)
@@ -844,7 +866,7 @@ namespace FFXU.Runtime.Looks.Fire
 
                 AddCenteredQuad(pos, right, up, size, size,
                     new Vector4(0, 0, r1 + r2, 1f),
-                    new Vector4(0.95f * s.Intensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
+                    new Vector4(0.95f * effIntensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
                     cStyle);
             }
         }
