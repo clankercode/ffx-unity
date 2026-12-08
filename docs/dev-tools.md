@@ -88,7 +88,7 @@ On `tools/test-box.sh (not published) run`, `--size WxH` passes `-screen-width W
 
 ## Window shape and live resize (lane B11)
 
-`Runtime/Viewport.cs` holds the one aspect policy. At 16:9 the picture is the game's own frame, unchanged. Wider windows show more at the sides (Hor+); windows narrower than 4:3 keep the 4:3 box's width and show more above and below (Vert-). The PS2's 4:3 box is always on screen. 2D rooms follow the same rule through `MapLayers` (layer scale, side fill). In a cutscene on a window wider than Settings › Display › Cutscene width (16:9, 21:9 or Full; `--cutscene-width=16:9|21:9|full` for one run), the strips past that width are dimmed and blurred (`CutsceneCap`, a post pass on the world camera). The projection does not change, so nothing pops when a cutscene starts or ends. Movies narrower than the window get a dim, soft wash of the movie behind their bars (the frame shrunk to 48×27 and stretched) (`--movie-fill=off` gives plain black). The UI lays out in a safe area, clamped to 4:3..21:9 (portrait 9:16..3:4); see `Runtime/UI/README.md`.
+`Runtime/Viewport.cs` holds the one aspect policy. At 16:9 the picture is the game's own frame, unchanged. Wider windows show more at the sides (Hor+); windows narrower than 4:3 keep the 4:3 box's width and show more above and below (Vert-). The PS2's 4:3 box is always on screen. 2D rooms follow the same rule through `MapLayers` (layer scale, side fill). In a cutscene on a window wider than Settings › Display › Cutscene width (16:9, 21:9 or Full; `--cutscene-width=16:9|21:9|full` for one run), the strips past that width are dimmed and blurred (`CutsceneCap`, a post pass on the world camera). The projection does not change, so nothing pops when a cutscene starts or ends. Movies narrower than the window get a dim, smooth blurred wash of the movie behind their bars (`MovieSideFill` / `FfxuMovieFill.shader`: progressive ½ → ¼ → ⅛ Dual-Kawase downsample, 13-tap separable Gaussian blur, and 4-tap cubic B-spline upsample with 0.30 darkening and subtle fixed spatial dither; `--movie-fill=off` gives plain black, `--movie-fill=legacy` gives the old 48×27 single blit). F11 (`FfxuAction.Fullscreen`, fixed on Settings › Controls) toggles between windowed mode (restoring the last windowed size and place) and borderless fullscreen at the monitor's size, saving the mode as Settings › Display does (`--selftest-f11-fill` with `--f11-field`, `--f11-movie`, `--movie-fill-bench`). The UI lays out in a safe area, clamped to 4:3..21:9 (portrait 9:16..3:4); see `Runtime/UI/README.md`.
 
 A live resize used to show black frames on Linux. Unity's X11 window keeps ForgetGravity, so the X server clears the window on each configure until Unity draws at the new size. `ResizeGuard` sets NorthWest bit gravity and background None on our window, through its own xcb connection, at start and after a window-mode change. The log says `ffx: display: resize guard: window 0x… bit gravity 0 -> 1 and background None`. `--resize-guard=off` leaves it as Unity sets it.
 
@@ -338,6 +338,42 @@ The sweep runs once per save, serially in CPU-rendered Xvfb. The local Markdown 
 
 It takes about four minutes; `--selftest-timeout=S` changes its 420 s limit. The native test `headless_real_clock_and_besaid_devsave` covers the same path without a player: three titles, both books, through the title's Load screen and from the idle menu, and it checks that nothing is loadable while the title is on its way in.
 
+## Load from anywhere
+
+Lane B148: a save loads from every place the Esc menu opens: free control, the title, a cutscene, dialogue, a movie, the
+game's menus, a battle and a map change. The Saves page's Load and Load the latest quick save, the title's Load and
+F12's developer save all take the same route (`Saves/LoadRoute.cs`, from the native `ffxu_load_availability`):
+
+| Place | Code | Route |
+|---|---|---|
+| Free control, the title, the game's Load screen | 1 | the stock load |
+| A cutscene, dialogue, a movie, a menu | 7 | the load's map jump takes control, as the developers' loader does |
+| A battle | 3 | `ffxu_request_battle_leave` ends it as an escape (the game's own end of battle), asked again while it is still opening or a command is queued; a scripted battle's camera is released and its results closed with Confirm, then the load |
+| A map change, the title fading in | 5, 6 | waited out, then the load |
+| The game's own save screen or active save write | 8 | refused: "Not while the game's save screen is open" |
+| Name entry | 9 | refused: "Not during name entry" |
+| Blitzball match | 10 | refused: "Not during a blitzball match" |
+| Battle game over | 11 | refused: "Not during game over" |
+
+A movie playing is skipped first, through the game's own skip, and the load fires once the game has closed its player:
+a load under a movie leaves the player running behind the loaded room, with its picture over the field and the main menu
+held shut. The game's own main menu (Triangle) is closed first the same way, with its Cancel a level at a time: the
+load's map jump would wait behind the open menu.
+
+Where the load leaves something, its prompt says so and promises no quick save ("Load Save 3? Leaves this cutscene;
+progress since your last save is lost."). The loading screen covers the whole route, from the press to the loaded
+room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the game's mix is faded out
+under it. The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
+Lua API is unchanged.
+
+`--selftest-load-anywhere --devsave=7` (a fresh `--data-dir`, `--language=en --assume-focus`; `--battle=F,G,N` picks
+the battle, 8,0,4 by default) makes a quick save and loads it from a cutscene (developer save 22), dialogue (6), a
+movie (22), the field menu, a battle and a map change (71), each twice, then ten times in a row from a cutscene. It
+checks the map, story value and party, that no title frame shows, that the screen is never black past B95's cap, and
+that memory, effects, screen filters and music are where they were after the ten loads.
+`--load-anywhere-places=FieldMenu,Battle` runs only those places (names: Cutscene, Dialogue, Movie, FieldMenu, Battle,
+MapChange), then the ten loads.
+
 ## A save is never left empty
 
 The game writes a save by opening it, which empties the file, and then writing it. The owner's Classic autosave was 0 bytes after a session of build 011 (2026-12-04). Three things now protect a slot:
@@ -360,7 +396,7 @@ Two checks, each on a fresh data folder (`tools/test-box.sh (not published) run 
 1. `--selftest-saves-menu --devsave=7 --battle=3,0,0`:
    - In the field: the quick save key (its notice must carry the save's picture), then Esc → Saves → Quick save → Keep as a save → Load. The kept save must be Anywhere save 1, byte-identical to the quick save, with its sidecar and picture. That load asks "Nothing has changed since your last save" and makes no extra save.
    - After a few seconds of play, the same load again: the confirmation must say the progress is kept, and a quick save "Before loading Save 1" must be there afterwards.
-   - In the battle: the key and the page refuse with "Not in battle" (Load, Quick save, Load the latest quick save), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
+   - In the battle: the key and the page refuse to save with "Not in battle" (Quick save), Load and Load the latest quick save stay usable (lane B148: the battle is left first), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
    - Without `--battle` the run ends after the field part.
 2. `--selftest-saves-menu=quit --devsave=7`: the Quit page's third row, "Quick save and quit", must write one quick save and end the run.
 
@@ -903,6 +939,30 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
   --selftest-mods="${box#*:}/samples-mods" --battle=8,0,4 --mods-battle-stay=25
 ```
 
+### Followers on the drawn model (lane B146)
+
+`--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
+the monsters moving, how far what follows a battler on the screen is from where its head is drawn. Each frame, for
+every battler with a head point and a posed head bone, it compares the followers' point (`ffxu.state.battlers[i].x/y`
+with mods on, the same shared point otherwise) against an independent reference taken directly from the drawn
+`SkinnedMeshRenderer`'s head bone transform (calibrated once on a matched frame, without sharing `BattlerPoints` or
+`StateView3D.DrawnBone`) and renderer bounds, both through this frame's camera, with the game's own unblended point
+beside it (the old, stepped followers). It reports mean, p99 and max pixel error, held frames while the drawn model or
+bounds moved, battle-view vs snapshot update alignment (`bv behind/match/ahead`), and per-frame motion deltas split
+into update-boundary vs mid-update frames (catching any 1-update lag or stepping), per
+`--follow-plan=FPS@SPEED,...` step (default `90@1,90@2,144@1,144@2`, `--follow-seconds=S` each, default 8) in the log
+and `<data>/follow-smooth.txt`. `--follow-legacy` makes every follower use the game's point again (the before run).
+`--follow-clip=DIR` records 6 s at 60 fps before the first step (JPEG frames and a frames.csv under `<data>/DIR`);
+`--follow-cost=S` then measures S seconds uncapped: main-thread work minus present waits, render thread, GPU and the
+mods' own time (mean, p95, p99). It passes with every step's p99 error (including the independent `SkinnedMeshRenderer`
+reference) within `--follow-max-px` (default 2; the max is reported beside it) and at most `--follow-max-held`
+(default 0) held frames.
+
+```
+tools/test-box.sh (not published) --host local-box run --headless --fresh --timeout 200 -- --devsave=51 --mute \
+  --selftest-follow-smooth --battle=34,0,4
+```
+
 ## Atel scripts viewer & live debugger
 
 The Atel script viewer and live debugger (`~` › **Atel scripts**, dev builds only; lanes B68 & B73, `unity/FFXUnity/Assets/FFXU/Runtime/Debug/AtelView/README.md`) shows the running room's (or battle's) Atel script, live VM workers, story-progress / storage-0 write watches, and opcode-`0x40` instruction breakpoints:
@@ -938,6 +998,13 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` states `0x0a..=0x18`) reads live menu state via `ffxu_formation_state` (`"FXFM"` v1, `native/include/ffx_unity_formation.h`), separates state/model/driver (`Runtime/UI/Formation/FormationState.cs`, `FormationModel.cs`, `FormationDriver.cs`) from UI Toolkit drawing (`FormationView.cs`, `Resources/ffxu-formation.uss`), and reorders the party strictly through the game's scan-code inputs.
 
 - `--selftest-formation --devsave=N [--party=HEX] [--formation-shots=DIR] [--formation-cost=S]`: opens Triangle › Formation, checks panel bounds and both looks (Remastered & Classic), swaps front↔reserve (when reserve exists) with keyboard and mouse click-pairs, swaps two front members by mouse, cancels a pending pick with Back then closes the page, verifies `Snapshot.Save.Frontline` matches the drawn active order after closing, checks Items opens unaffected, and optionally measures shut vs open main-thread work. Every wait enforces a 5 s stall fail guard.
+- `--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N]` (lane B150): from field control opens the Triangle menu and, for each option that asks for a member (Abilities, Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's cursor outlined, refused rows greyed and refusing clicks, a posed 3D model each, the panel on screen), moves the game's cursor with the keyboard, clicks a member and checks the page shows that member. On Status it checks the member strip and a strip click (the game's L1/R1). Also the picker's Back, Items › Use's "use on whom" window, N opens and closes (default 20) that grow nothing (kept models, live instances, render textures, GameObjects), the first open's main-thread work, and nothing posed or drawn while shut. `--picker-shots` saves both looks, two frames apart; `--picker-cost` measures the frame shut and open. `--no-picker-3d` turns the staged models off. Every step fails after 5 s without progress.
+
+## Equipment page (lane B153)
+
+Triangle-menu Equipment (`MainMask` bit 4 / `0x10`, slot 4, `TkMenuCtrlEquip`) reads live state via `ffxu_equipment_state` (`"FXEQ"` v1, `native/include/ffx_unity_equipment.h`), separates state/model/driver (`Runtime/UI/FieldMenu/EquipmentState.cs`, `EquipmentModel.cs`, `EquipmentDriver.cs`) from UI Toolkit drawing (`EquipmentPage.cs`, `Resources/ffxu-equipment.uss`), reuses lane B80's `GearCompareModel`, and equips strictly through the game's scan-code inputs.
+
+- `--selftest-equipment-page --devsave=N [--party=HEX] [--equipment-shots=DIR] [--equipment-cost=S]`: opens Triangle › Equipment, checks panel bounds and both looks (Remastered & Classic), cycles every member via R1 and member-strip click, verifies hover-only compare preview, equips weapons and armour via mouse click and keyboard confirm (handling HP/MP drop confirmation dialogs), checks Armour's unequip row, closes via Back, verifies `Snapshot.Save.Members[chr]` matches what was drawn, and optionally measures shut vs open work. Every wait enforces a 5 s stall fail guard.
 
 ## In-game bug report (lane B111)
 

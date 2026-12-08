@@ -446,24 +446,37 @@ impl Importer {
             .map_err(|_| Error::Model(format!("{path}: not a character table")))
     }
 
-    /// The name of the battle command, item, monster ability or auto-ability
-    /// `id` (the menus' ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
-    /// monster's, 8 an auto-ability (equipment's `0x8000 + a_ability` ID,
-    /// lanes B80/B102); the low 12 bits the record) in `language`, encoded
-    /// (the kernel tables' first string; docs/formats/kernel.md in ffx-rust);
-    /// `None` for an id of another kind or without a record.
+    /// The name of the battle command, item, monster ability, auto-ability or
+    /// key item `id` (the menus' ids: `id >> 12` 2 an item, 3 a command, 4 and
+    /// 6 a monster's, 8 an auto-ability, 0xa a key item (`important.bin`, lane
+    /// B151); the low 12 bits the record) in `language`, encoded (the kernel
+    /// tables' first string; docs/formats/kernel.md in ffx-rust); `None` for
+    /// an id of another kind or without a record.
     #[must_use]
     pub fn kernel_name(&self, language: &str, id: u16) -> Option<Vec<u8>> {
+        self.kernel_string(language, id, 0)
+    }
+
+    /// The help description of a kernel record `id` (string index 2,
+    /// `NAME_HELP`'s `"description"`, lane B151) in `language`, encoded;
+    /// `None` for an id of another kind or without a record.
+    #[must_use]
+    pub fn kernel_help(&self, language: &str, id: u16) -> Option<Vec<u8>> {
+        self.kernel_string(language, id, 2)
+    }
+
+    fn kernel_string(&self, language: &str, id: u16, string_index: usize) -> Option<Vec<u8>> {
         let table = match id >> 12 {
             2 => "item",
             3 => "command",
             4 => "monmagic1",
             6 => "monmagic2",
             8 => "a_ability",
+            0xa => "important",
             _ => return None,
         };
         let t = self.kernel_table(language, table)?;
-        t.string(id & 0x0fff, 0).map(<[u8]>::to_vec)
+        t.string(id & 0x0fff, string_index).map(<[u8]>::to_vec)
     }
 
     /// The kernel table `table` (`item`, `w_name`...) of `language`, read
