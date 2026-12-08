@@ -201,9 +201,9 @@ namespace FFXU.Runtime.Saves
                     if (movie != null && movie.Skip()) Debug.Log("ffx: saves: load: skipping the movie first");
                     TellWaiting();
                     return;
-                case LoadWait.Act.Leave:
+                case LoadWait.Act.Leave: // asked again while the battle is still opening (the game takes it once active)
                     if (!game.RequestBattleLeave()) Drop(game.LastError.Length != 0 ? game.LastError : "The battle could not be left.");
-                    else { Debug.Log("ffx: saves: load: leaving the battle first"); TellWaiting(); }
+                    else { if (!wait.LeaveLogged) Debug.Log("ffx: saves: load: leaving the battle first"); wait.LeaveLogged = true; TellWaiting(); }
                     return;
                 case LoadWait.Act.None:
                     TellWaiting();

@@ -1447,7 +1447,11 @@ pub fn win_battle(mem: &mut impl Mem) -> Result<String, String> {
 /// no game over) and `STATUS` 1 to 2, as [`win_battle`] does for a victory.
 /// The battle's closing then runs as after a flee and the field comes back,
 /// where the load takes over. Never edits HP or actor records. Refused outside
-/// an active battle; a battle already ending is left to end.
+/// a battle; a battle already ending (status 2, then 0x17..=0x21, ffx-battle's
+/// `battle_end`) is left to end; a battle still opening (its read and start
+/// steps 3..=0x16 and 0x22, ffx-battle's `read`, which reach 1 once the opening
+/// message, transition and reads are done) is left alone and reported "not
+/// started yet", so the caller asks again.
 pub fn leave_battle(mem: &mut impl Mem) -> Result<String, String> {
     match STATUS.get(mem) {
         0 => Err("battle leave refused: not in a battle".into()),
@@ -1456,7 +1460,8 @@ pub fn leave_battle(mem: &mut impl Mem) -> Result<String, String> {
             STATUS.set(mem, 2);
             Ok("battle leave: ended as an escape through the game's end-of-battle path (END_FORCED=3)".into())
         }
-        s => Ok(format!("battle leave: the battle is already ending (status {s})")),
+        s @ (2 | 0x17..=0x21) => Ok(format!("battle leave: the battle is already ending (status {s})")),
+        s => Ok(format!("battle leave: the battle has not started yet (status {s}); ask again")),
     }
 }
 
@@ -2312,6 +2317,17 @@ mod tests {
         assert!(leave_battle(&mut mem).unwrap().contains("END_FORCED=3"));
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 3);
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
+        for ending in [0x17u8, 0x21] {
+            m.put(0x0112_a8e0, &[ending]);
+            assert!(leave_battle(&mut Overlay::new(&m)).unwrap().contains("already ending"));
+        }
+        for opening in [3u8, 0x16, 0x22] {
+            m.put(0x0112_a8e0, &[opening]);
+            let mut mem = Overlay::new(&m);
+            assert!(leave_battle(&mut mem).unwrap().contains("not started yet"), "status {opening}");
+            assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "an opening battle is not touched");
+            assert_eq!(mem.read::<u8>(0x0112_a8e0), opening);
+        }
     }
 
     #[test]

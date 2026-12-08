@@ -46,7 +46,9 @@ namespace FFXU.Tests.EditMode
             var w = new LoadWait();
             Assert.That(w.Tick(3, 0), Is.EqualTo(LoadWait.Act.Leave));
             Assert.That(w.Left, Is.True);
-            Assert.That(w.Tick(3, 0.1), Is.EqualTo(LoadWait.Act.None), "asked once");
+            Assert.That(w.Tick(3, 0.1), Is.EqualTo(LoadWait.Act.None), "asked once a while");
+            Assert.That(w.Tick(3, LoadWait.LeaveAgainSeconds), Is.EqualTo(LoadWait.Act.Leave), "a battle still opening is asked again");
+            Assert.That(w.Tick(3, LoadWait.LeaveAgainSeconds + 0.1), Is.EqualTo(LoadWait.Act.None));
             Assert.That(w.Tick(2, 0.5), Is.EqualTo(LoadWait.Act.None), "between the battle and the field: no event yet");
             Assert.That(w.Tick(5, 0.8), Is.EqualTo(LoadWait.Act.None), "the field's map jump");
             Assert.That(w.Tick(7, 1.0), Is.EqualTo(LoadWait.Act.None), "allowed, settling");
