@@ -1828,6 +1828,19 @@ namespace FFXU.Runtime
         private readonly HashSet<string> _socketLogged = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// Lane B166: a prop's root at <paramref name="rootAt"/>/<paramref name="rootTurn"/>, gripped in the frame of the
+        /// game element at <paramref name="handAt"/>/<paramref name="handTurn"/>, carried onto the shown model's frame of
+        /// that element (<see cref="Animation.RigMappedView.ElementFrame"/>): the same grip, rotations and world units only.
+        /// </summary>
+        internal static void CarryGrip(Vector3 handAt, Quaternion handTurn, Matrix4x4 shownElement, Vector3 rootAt,
+            Quaternion rootTurn, out Vector3 at, out Quaternion turn)
+        {
+            var inverse = Quaternion.Inverse(handTurn);
+            at = shownElement.MultiplyPoint3x4(inverse * (rootAt - handAt));
+            turn = shownElement.rotation * (inverse * rootTurn);
+        }
+
+        /// <summary>
         /// Lane B166: a held prop on a replacement keeps the game's grip (its root in the frame of the element it is bound
         /// to, from the game's matrices) and hangs from the shown model's socket. Runs after the poses, so the socket is
         /// this frame's. Classic never gets here: held weapons stay on the game's <c>Actor.World</c>.
@@ -1842,12 +1855,9 @@ namespace FFXU.Runtime
                 if (!GameBonePose(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var handAt, out var handTurn)
                     || !mapped.ElementFrame(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var socket)) continue;
                 var root = prop.Root.transform;
-                var inverse = Quaternion.Inverse(handTurn);
-                var gripAt = inverse * (root.position - handAt);
-                var gripTurn = inverse * root.rotation;
-                var at = socket.MultiplyPoint3x4(gripAt);
+                CarryGrip(handAt, handTurn, socket, root.position, root.rotation, out var at, out var turn);
                 float moved = (at - root.position).magnitude;
-                root.SetPositionAndRotation(at, socket.rotation * gripTurn);
+                root.SetPositionAndRotation(at, turn);
                 SocketPlaced++;
                 if (moved > SocketFarthest) SocketFarthest = moved;
                 if (_socketLogged.Add(prop.Model))

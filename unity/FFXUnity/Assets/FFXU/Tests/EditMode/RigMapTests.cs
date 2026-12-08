@@ -276,6 +276,122 @@ namespace FFXU.Tests.EditMode
             finally { Object.DestroyImmediate(rootGo); }
         }
 
+        /// <summary>
+        /// Review of B166: the camera's skinned-element rule exactly as it was before the seam (CameraModes.SkinnedElements
+        /// over StateView3D.TryResolveSnapshotElement, d06facf2), copied here so the seam is compared with the old code and
+        /// not with itself.
+        /// </summary>
+        private static bool[]? PreSeamSkinnedElements(GameObject root, StateView3D.BoneDriver? bones, int count)
+        {
+            var skins = new List<SkinnedMeshRenderer>();
+            root.GetComponentsInChildren(true, skins);
+            var used = new bool[count];
+            int found = 0;
+            foreach (var skin in skins)
+                foreach (var t in skin.bones)
+                {
+                    int e = -1;
+                    bool ok;
+                    if (t != null && bones != null && bones.TryMappedElement(t, out e)) ok = e >= 0;
+                    else
+                    {
+                        const string prefix = "SkeletonNode_";
+                        ok = t != null && t.name.StartsWith(prefix, StringComparison.Ordinal)
+                            && int.TryParse(t.name.AsSpan(prefix.Length), out e);
+                    }
+                    if (ok && e >= 0 && e < used.Length && !used[e]) { used[e] = true; found++; }
+                }
+            return found == 0 ? null : used;
+        }
+
+        [Test]
+        public void ClassicSeamMatchesThePreSeamReadersOnASwappedDriver()
+        {
+            // a high-detail model's skeleton retargeted onto the game's: its nodes 0..4 pose the game's 7, 3, (none), 9, 2
+            var (inst, rootGo) = Skinned("SkeletonNode_0", "SkeletonNode_1", "SkeletonNode_2", "SkeletonNode_3", "SkeletonNode_4");
+            try
+            {
+                var retarget = new FFXU.Runtime.Looks.ModelDetail.SkeletonRetargetMap("c900", "c901");
+                retarget.HighToLowElement[0] = 7;
+                retarget.HighToLowElement[1] = 3;
+                retarget.HighToLowElement[3] = 9;
+                retarget.HighToLowElement[4] = 2;
+                var driver = new StateView3D.BoneDriver(inst, retarget);
+                var view = new ClassicRigView(rootGo) { Instance = inst, Bones = driver };
+                IRigView seam = view;
+
+                // camera size and eye: the elements the drawn skin follows are the retargeted ones, as before the seam
+                var used = seam.SkinnedElements(12);
+                CollectionAssert.AreEqual(PreSeamSkinnedElements(rootGo, driver, 12), used);
+                CollectionAssert.AreEqual(
+                    new[] { false, false, true, true, false, false, false, true, false, true, false, false }, used,
+                    "the game's 2, 3, 7, 9 (not the node names 0..4; node 2 poses nothing)");
+
+                // ground shadows: the same driven bones and elements as BoneDriver.List gives StateView3D.Skeleton
+                var b0 = new List<Transform>(); var p0 = new List<int>(); var e0 = new List<int>(); var r0 = new List<Matrix4x4>();
+                driver.List(b0, p0, e0, r0);
+                var b1 = new List<Transform>(); var p1 = new List<int>(); var e1 = new List<int>(); var r1 = new List<Matrix4x4>();
+                Assert.IsTrue(seam.Skeleton(b1, p1, e1, r1));
+                CollectionAssert.AreEqual(b0, b1);
+                CollectionAssert.AreEqual(e0, e1);
+                CollectionAssert.AreEqual(new[] { 7, 3, -1, 9, 2 }, e1, "the retargeted elements, in skin order");
+
+                // ragdoll grips: the game's own element, never the retargeted one, at GameRoot · half turn · its matrix
+                var a = new Actor { Slot = 3, Id = 7, Model = "c900", Drawn = true, Alpha = 1f };
+                a.World = Game(new Vector3(4, 0, -2), Quaternion.Euler(0, 30, 0));
+                for (int i = 0; i < 10; i++) a.Bones.Add(new Bone { Matrix = Game(new Vector3(0.3f * i, -2f * i, 0.1f * i), Quaternion.Euler(5 * i, 11 * i, -3 * i)) });
+                Assert.IsTrue(seam.GameElementPose(a, null, 1f, 3, out var at, out _));
+                var m = a.Bones[3].Matrix;
+                var expected = StateView3D.GameRoot(a).MultiplyPoint3x4(Quaternion.Euler(0, 0, 180) * new Vector3(-m[12], m[13], m[14]));
+                Assert.That(Vector3.Distance(at, expected), Is.LessThan(1e-4f), "element 3 where the game has it");
+                Assert.IsTrue(seam.GameElementPose(a, null, 1f, 9, out var at9, out _));
+                Assert.That(Vector3.Distance(at9, at), Is.GreaterThan(1e-2f), "element 9 is not element 3");
+                Assert.IsFalse(seam.GameElementPose(a, null, 1f, 10, out _, out _), "outside the skeleton");
+            }
+            finally { Object.DestroyImmediate(rootGo); }
+        }
+
+        [Test]
+        public void AGripOnAnOffsetSocketKeepsTheGamesPlaceUnderIdentity()
+        {
+            // the identity seam: the shown model is the game's, its hand node posed where the game has element 10; the game
+            // binds the prop to element 10, whose map names Hand.R with a socket offset
+            var names = new List<string>();
+            for (int i = 0; i < 22; i++) names.Add("SkeletonNode_" + i);
+            var (inst, rootGo) = Skinned(names.ToArray());
+            try
+            {
+                var bones = new List<(string, int)>();
+                for (int i = 0; i < PersonNames.Length; i++) bones.Add((PersonNames[i], i));
+                var offset = new Vector3(0.25f, -0.4f, 0.15f);
+                var json = PersonJson("c900", 40, bones,
+                    new List<(string, int, Vector3)> { (CanonicalRig.HandR, 10, offset) }, Array.Empty<(string, int[])>());
+                var map = RigMap.Parse(json, out var error);
+                Assert.IsNotNull(map, error);
+                var classic = new ClassicRigView(rootGo) { Instance = inst, Bones = new StateView3D.BoneDriver(inst) };
+                var view = RigMappedView.Create(classic, map!, map!, rootGo.transform)!;
+
+                var holder = ActorWith(40, 0.6f);
+                Assert.IsTrue(StateView3D.GameBonePose(holder, null, 1f, 10, out var handAt, out var handTurn));
+                var hand = rootGo.transform.Find(string.Join("/", names.GetRange(0, 11)))!;
+                hand.SetPositionAndRotation(handAt, handTurn);
+
+                var rootAt = handAt + handTurn * new Vector3(0.1f, 0.7f, -0.2f);
+                var rootTurn = handTurn * Quaternion.Euler(15, -40, 5);
+                Assert.IsTrue(view.ElementFrame(holder, null, 1f, 10, out var shown));
+                StateView3D.CarryGrip(handAt, handTurn, shown, rootAt, rootTurn, out var at, out var turn);
+                Assert.That(Vector3.Distance(at, rootAt), Is.LessThan(1e-4f), "identity puts the prop where the game has it");
+                Assert.That(Quaternion.Angle(turn, rootTurn), Is.LessThan(0.05f));
+
+                // the socket's own frame is the element moved by the offset: a grip carried on it would move the prop
+                Assert.IsTrue(((IRigView)view).SocketFrame(CanonicalRig.HandR, out var sAt, out var sTurn));
+                StateView3D.CarryGrip(handAt, handTurn, Matrix4x4.TRS(sAt, sTurn, Vector3.one), rootAt, rootTurn, out var wrong, out _);
+                Assert.That(Vector3.Distance(wrong, rootAt), Is.EqualTo(offset.magnitude).Within(1e-3f),
+                    "the socket frame differs by the offset (the bug the element frame fixes)");
+            }
+            finally { Object.DestroyImmediate(rootGo); }
+        }
+
         [Test]
         public void ShadowFeetSkipAnUnposedSocketNode()
         {
