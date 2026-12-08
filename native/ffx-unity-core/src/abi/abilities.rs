@@ -29,3 +29,21 @@ pub unsafe extern "C" fn ffxu_abilities_state(g: *mut Game, out: *mut u8, cap: u
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr;
+
+    #[test]
+    fn abi_rejects_null_game_null_buffer_and_short_cap() {
+        let mut buf = [0u8; crate::abilities::BYTES];
+        let mut short = [0u8; 64];
+        let cap = u32::try_from(buf.len()).unwrap();
+        unsafe {
+            assert_eq!(ffxu_abilities_state(ptr::null_mut(), buf.as_mut_ptr(), cap), 0);
+            assert_eq!(ffxu_abilities_state(ptr::null_mut(), ptr::null_mut(), cap), 0);
+            assert_eq!(ffxu_abilities_state(ptr::null_mut(), short.as_mut_ptr(), 64), 0);
+        }
+    }
+}
