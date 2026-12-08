@@ -86,10 +86,11 @@ const CTRL_TARGET_WAIT: u32 = 0xb;
 /// Wire format constants (`native/include/ffx_unity_abilities.h`).
 pub const MAGIC: [u8; 4] = *b"FXAB";
 pub const VERSION: u16 = 1;
-pub const HEADER_BYTES: usize = 64;
+pub const HEADER_BYTES: usize = 80;
 pub const HELP_BYTES: usize = crate::formation::HELP_BYTES;
 pub const ROW_BYTES: usize = 8;
 pub const MAX_ROWS: usize = 128;
+pub const MAX_SUMMONS: usize = 16;
 pub const BYTES: usize = HEADER_BYTES + HELP_BYTES + ROW_BYTES * MAX_ROWS;
 
 /// Header flags (`ffx_unity_abilities.h`).
@@ -138,7 +139,7 @@ pub struct AbilitiesState {
     pub targets: u8,
     pub player_pos: u8,
     pub players: [u8; 8],
-    pub summons: [u8; 8],
+    pub summons: [u8; MAX_SUMMONS],
     pub help: [u8; HELP_BYTES],
     pub row: [Row; MAX_ROWS],
 }
@@ -167,7 +168,7 @@ impl Default for AbilitiesState {
             targets: 0,
             player_pos: 0,
             players: [0xff; 8],
-            summons: [0xff; 8],
+            summons: [0xff; MAX_SUMMONS],
             help: [0; HELP_BYTES],
             row: [Row::default(); MAX_ROWS],
         }
@@ -309,7 +310,7 @@ pub fn encode(s: &AbilitiesState) -> [u8; BYTES] {
     let mut b = [0u8; BYTES];
     b[0..4].copy_from_slice(&MAGIC);
     b[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    #[allow(clippy::cast_possible_truncation)] // 1216
+    #[allow(clippy::cast_possible_truncation)] // 1232
     b[6..8].copy_from_slice(&(BYTES as u16).to_le_bytes());
     b[8..12].copy_from_slice(&s.update.to_le_bytes());
     b[12..14].copy_from_slice(&s.flags.to_le_bytes());
@@ -338,7 +339,7 @@ pub fn encode(s: &AbilitiesState) -> [u8; BYTES] {
     b[41] = s.targets;
     b[42] = s.player_pos;
     b[48..56].copy_from_slice(&s.players);
-    b[56..64].copy_from_slice(&s.summons);
+    b[56..72].copy_from_slice(&s.summons);
     b[HEADER_BYTES..HEADER_BYTES + help_len].copy_from_slice(&s.help[..help_len]);
     for (i, r) in s.row.iter().take(rows).enumerate() {
         let at = HEADER_BYTES + HELP_BYTES + i * ROW_BYTES;
@@ -623,7 +624,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[38], b[39]]), 0x302b);
         assert_eq!((b[40], b[41], b[42]), (1, 3, 2));
         assert_eq!(&b[48..51], &[0, 4, 1]);
-        assert_eq!(b[64], 0x50);
+        assert_eq!(b[HEADER_BYTES], 0x50);
         let r = HEADER_BYTES + HELP_BYTES + ROW_BYTES;
         assert_eq!(&b[r..r + 7], &[0x33, 0x30, 0, 5, 2, 5, 3]);
     }

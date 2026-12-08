@@ -15,11 +15,11 @@ extern "C" {
 typedef struct ffxu_game ffxu_game;
 
 /* ffxu_abilities_state (lane B152): copies the newest update's record ("FXAB",
- * version 1, 1216 bytes, little-endian) into out (cap >= 1216) while the page
- * is open, returning 1216; 0 without a game, without enough room, or shut.
+ * version 1, 1232 bytes, little-endian) into out (cap >= 1232) while the page
+ * is open, returning 1232; 0 without a game, without enough room, or shut.
  *
- * Header (64 bytes):
- *    0 u32 magic "FXAB"        4 u16 version (1)        6 u16 bytes (1216)
+ * Header (80 bytes):
+ *    0 u32 magic "FXAB"        4 u16 version (1)        6 u16 bytes (1232)
  *    8 u32 update             12 u16 flags:
  *                                0x01 open      0x02 list takes input (ctrl 4, window +0x28 2)
  *                                0x04 target window up (ctrl 7..=0xf)
@@ -36,9 +36,9 @@ typedef struct ffxu_game ffxu_game;
  *   40 u8  help_len (0..=128)               41 u8 targets (rows of the target window)
  *   42 u8  player_pos (the shown member's index in players)
  *   48 u8[8] players (g_TkMenuPlayers)
- *   56 u8[8] summons (the menu's aeons, read only while the target window lists them; 0xff else)
- *   64 u8[128] help (g_TkMenuHelpMessage, game-encoded)
- * Rows from 192, 8 bytes each (128 of them):
+ *   56 u8[16] summons (the menu's aeons, read only while the target window lists them; 0xff else)
+ *   80 u8[128] help (g_TkMenuHelpMessage, game-encoded)
+ * Rows from 208, 8 bytes each (128 of them):
  *   +0 u16 command id   +2 u8 flags (0x01 usable: the game's own byte)
  *   +3 u8 MP cost (+0x25)   +4 u8 category (+0x17: 1 black, 2 white, 3 skill,
  *   14 special, 4 overdrive-style)   +5 u8 command flags (+0x22: 0x40 party
