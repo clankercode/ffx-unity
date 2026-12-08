@@ -279,7 +279,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             _dialogCard.pickingMode = PickingMode.Position;
             _dialogCard.AddToClassList("equip-dialog-card");
             _dialogPrompt = Ui.Label(_dialogCard, "equip-dialog-prompt", "");
-            var dlgBtns = new VisualElement();
+            // Yes over No, as the game's yes/no window draws them (B163, GameYesNo).
+            var dlgBtns = new VisualElement { name = "equip-dialog-choices" };
             dlgBtns.AddToClassList("equip-dialog-buttons");
             _dialogCard.Add(dlgBtns);
             _dialogNo = new Button(() => OnDialogClick(false)) { name = "equip-dialog-no", text = "No", focusable = false };
@@ -288,6 +289,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _dialogYes.AddToClassList("equip-dialog-btn");
             dlgBtns.Add(_dialogYes);
             dlgBtns.Add(_dialogNo);
+            GameYesNo.Stack(dlgBtns);
             Ui.Show(_modalScrim, false);
 
             SyncLook();
@@ -759,8 +761,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (_dialogYes.text != _model.DialogYesLabel) _dialogYes.text = _model.DialogYesLabel;
                 if (_dialogNo.text != _model.DialogNoLabel) _dialogNo.text = _model.DialogNoLabel;
                 Ui.Show(_dialogNo, _model.DialogIsYesNo);
-                _dialogYes.EnableInClassList("equip-dialog-btn-selected", _model.DialogCursor == 0);
-                _dialogNo.EnableInClassList("equip-dialog-btn-selected", _model.DialogCursor != 0);
+                _dialogYes.EnableInClassList("equip-dialog-btn-selected", GameYesNo.Selected(true, _model.DialogCursor));
+                _dialogNo.EnableInClassList("equip-dialog-btn-selected", GameYesNo.Selected(false, _model.DialogCursor));
             }
 
             if (log && !_wasOpenLogged)
