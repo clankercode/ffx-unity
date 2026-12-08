@@ -95,26 +95,12 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ItemsShowTheInventoryWindowFromItsFirstSlot()
+        public void ItemsPageImplementsSectionBitThree()
         {
-            var s = Snap();
-            for (int i = 0; i < 20; i++) s.Save.Items.Add(new ItemStack { Slot = (byte)i, Id = (ushort)(0x2000 + i), Count = (byte)(i + 1) });
-            s.Menus.Windows.Add(new MenuWindow { State = 1, Kind = 0, Rows = 4, First = 0, Cursor = 0 });
-            s.Menus.Windows.Add(new MenuWindow { State = 1, Kind = 0, Rows = 12, First = 4, Cursor = 6 });
             var page = new ItemsPage(Root, null);
-            var rows = new FieldMenuRows();
-            rows.Clear(page.Title);
-            page.Build(s, new FakeText(), rows);
-            Assert.That(rows.Values.Count, Is.EqualTo(ItemsPage.MaxRows));
-            Assert.That(rows.Values[0], Is.EqualTo("k2004    ×5"));
-            Assert.That(rows.Active, Is.EqualTo(2));
-            Assert.That(rows.First, Is.EqualTo(4));
-            Assert.That(rows.Icons.Count, Is.EqualTo(rows.Values.Count));
-
-            s.Save.Items.Clear();
-            rows.Clear(page.Title);
-            page.Build(s, new FakeText(), rows);
-            Assert.That(rows.Text, Is.EqualTo("No items"));
+            Assert.That(page.Bit, Is.EqualTo(3));
+            Assert.That(page.Title, Is.EqualTo("Items"));
+            Assert.That(page.Open, Is.False);
         }
 
         [Test]
@@ -173,16 +159,31 @@ namespace FFXU.Tests
         [Test]
         public void ShowingAndHidingAPageUpdatesItsOpenFlagAndRowsDriveGate()
         {
-            var items = new ItemsPage(Root, null);
-            Assert.That(items.Open, Is.False);
-            Assert.That(items.Rows!.Drives, Is.False);
-            items.Show(true);
-            Assert.That(items.Open, Is.True);
-            Assert.That(items.Rows!.Drives, Is.True);
+            // a plain row page: its MenuList drives the game only while shown
+            var status = new StatusPage(Root, null);
+            Assert.That(status.Open, Is.False);
+            Assert.That(status.Rows!.Drives, Is.False);
+            status.Show(true);
+            Assert.That(status.Open, Is.True);
+            Assert.That(status.Rows!.Drives, Is.True);
             // hiding the page when Target cards cover it must disable its MenuList drive gate (B29)
+            status.Show(false);
+            Assert.That(status.Open, Is.False);
+            Assert.That(status.Rows!.Drives, Is.False);
+
+            // lane B151: Items is a custom page with no MenuList; its clicks are refused while hidden (B29)
+            var items = new ItemsPage(Root, null);
+            Assert.That(items.Rows, Is.Null);
+            Assert.That(items.Open, Is.False);
+            Assert.That(items.ClickBackForTest(), Is.False);
+            // Show(true) only arms the section: Items is drawn (Open) once a real items state renders
+            // (ItemsPageTests covers the staged render), so it still refuses clicks here
+            items.Show(true);
+            Assert.That(items.Open, Is.False);
+            Assert.That(items.ClickBackForTest(), Is.False);
             items.Show(false);
             Assert.That(items.Open, Is.False);
-            Assert.That(items.Rows!.Drives, Is.False);
+            Assert.That(items.ClickBackForTest(), Is.False);
         }
     }
 }

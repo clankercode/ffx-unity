@@ -23,6 +23,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         void Show(bool show);
         /// <summary>Draws it from the snapshot (called once per game update while open).</summary>
         void Render(Snapshot s, UiText text);
+        /// <summary>Draws it from the snapshot and native game handle (called once per game update while open).</summary>
+        void Render(Snapshot s, FfxGame? game, UiText text);
+        /// <summary>Updates look classes on live F7 toggle.</summary>
+        void SyncLook();
+        /// <summary>Pumps planned mouse/touch inputs while open (lane B29).</summary>
+        void Pump(GameHost host, Snapshot s, bool blocked, double now);
         /// <summary>
         /// The rows' input: the list that walks the game's cursor (lane B29: it drives only while this page's section is
         /// the one open), null for a page without rows.
@@ -104,6 +110,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             _open = show;
             Ui.Show(_panel, show);
         }
+
+        public void Render(Snapshot s, FfxGame? game, UiText text) => Render(s, text);
+        public virtual void SyncLook() { }
+        public virtual void Pump(GameHost host, Snapshot s, bool blocked, double now) { }
 
         public void Render(Snapshot s, UiText text)
         {

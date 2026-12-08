@@ -43,6 +43,7 @@ namespace FFXU.Runtime.UI
                 return false;
             }
         }
+        internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -68,12 +69,20 @@ namespace FFXU.Runtime.UI
             _choices.GameMenuOpen = () => _main;
         }
 
-        internal void SyncLook() { _formation.SyncLook(); _picker.SyncLook(); }
+        internal void SyncLook()
+        {
+            _formation.SyncLook();
+            _picker.SyncLook();
+            foreach (var p in _pages) p.SyncLook();
+        }
 
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
             _formation.Pump(host, s, blocked, now);
             _picker.Pump(host, s, blocked, now);
+            // lane B29: a page never drives the game while the picker's cards own the input (B150 merge note)
+            bool cards = blocked || _picker.CardsOpen;
+            foreach (var p in _pages) p.Pump(host, s, cards, now);
         }
 
         /// <summary>Destroys the picker's models and render targets (the UI going away).</summary>
@@ -120,7 +129,7 @@ namespace FFXU.Runtime.UI
             // the option list drives the game only while the game takes its input (not while it asks for a member)
             _main = main && bit == 0 && !formationOpen && !cards;
             if (formationOpen) return;
-            if (open != null) { if (!cards) open.Render(s, text); return; }
+            if (open != null) { if (!cards) open.Render(s, game, text); return; }
             if (!_main) return;
             _members.Clear();
             Span<bool> seen = stackalloc bool[256]; seen.Clear();
