@@ -46,7 +46,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly List<string> _prefetch = new(PartyPickerState.MaxRows);
 
         private PickerMode _shown = PickerMode.None;
-        private uint _builtUpdate = uint.MaxValue;
+        private ulong _lastChangeKey;
+        private bool _hasChangeKey;
+        private VisualElement? _lastStripHost;
         private int _builtLook = -1, _hover = -1, _stageVersion = -1;
         private bool _layoutDirty = true, _logged;
         private float _laidOutWidth = -1, _laidOutHeight = -1;
@@ -133,6 +135,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("picker-classic", classic);
             _strip.Root.EnableInClassList("picker-classic", classic);
+            _stage.SetBackdrop(classic ? ClassicBack : RemasteredBack);
         }
 
         /// <summary>
@@ -166,18 +169,25 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (mode == PickerMode.Page && stripHost == null) mode = PickerMode.None;
             int look = Looks.LiveLook.Classic ? 1 : 0;
             // a look switch (F7, Settings) restyles the panel, cards and strip on the frame it happens
-            if (look != _builtLook) SyncLook();
-            if (_state.Update != _builtUpdate || look != _builtLook || mode != _shown)
-            {
-                _builtUpdate = _state.Update;
-                _builtLook = look;
-                _names.Bind(text);
-                _model.Build(_state, s, _names);
-            }
-            if (mode == PickerMode.None || _model.Rows.Count == 0)
+            if (look != _builtLook) { _builtLook = look; SyncLook(); }
+            if (mode == PickerMode.None || _state.Aeons || _state.Rows == 0)
             {
                 // the main menu's option list: load the members' models and idles now, before a select opens
                 if (_state.Mode == PickerMode.None && _state.Rows > 0) Prefetch();
+                Close();
+                return PickerMode.None;
+            }
+            ulong key = PartyPickerModel.ChangeKey(_state, s, mode, look, text.Language);
+            if (_hasChangeKey && key == _lastChangeKey && mode == _shown
+                && (mode != PickerMode.Page || ReferenceEquals(_lastStripHost, stripHost)))
+                return mode;
+            _hasChangeKey = true;
+            _lastChangeKey = key;
+            _lastStripHost = mode == PickerMode.Page ? stripHost : null;
+            _names.Bind(text);
+            _model.Build(_state, s, _names);
+            if (_model.Rows.Count == 0)
+            {
                 Close();
                 return PickerMode.None;
             }
@@ -234,7 +244,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (_shown != PickerMode.None) Debug.Log("ffx: party picker: closed");
             _shown = PickerMode.None;
             _hover = -1;
-            _builtUpdate = uint.MaxValue;
+            _hasChangeKey = false;
+            _lastStripHost = null;
             _driver.Reset();
             ClearOwned(null, TapAll);
             _strip.Detach();
@@ -360,7 +371,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (_shown != PickerMode.None)
             {
-                _stage.Tick(host.View, StateView3D.Instance?.Library);
+                _stage.Tick(host.View, StateView3D.Instance?.Library, blocked);
                 if (CardsOpen) Layout();
                 if (_stage.Version != _stageVersion)
                 {

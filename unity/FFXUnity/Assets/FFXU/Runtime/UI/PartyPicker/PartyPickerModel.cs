@@ -74,6 +74,49 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
+        /// <summary>
+        /// Zero-allocation hash of everything that affects the rendered cards/strip for <paramref name="state"/> and
+        /// <paramref name="s"/>, so steady frames while open skip rebuilding rows, string decoding and UI binding.
+        /// </summary>
+        public static ulong ChangeKey(PartyPickerState state, Snapshot? s, PickerMode mode, int look, string? language)
+        {
+            ulong h = 14695981039346656037UL;
+            static ulong Mix(ulong cur, ulong v) => (cur ^ v) * 1099511628211UL;
+            h = Mix(h, (ulong)mode);
+            h = Mix(h, state.Flags);
+            h = Mix(h, state.Rows);
+            h = Mix(h, state.Selectable);
+            h = Mix(h, state.PartyMask);
+            h = Mix(h, unchecked((ulong)(long)state.Cursor));
+            h = Mix(h, state.Option);
+            h = Mix(h, state.TargetMask);
+            h = Mix(h, unchecked((ulong)(long)look));
+            if (language != null)
+                for (int i = 0; i < language.Length; i++) h = Mix(h, language[i]);
+            for (int i = 0; i < state.Rows; i++)
+            {
+                byte chr = state.Players[i];
+                h = Mix(h, chr);
+                h = Mix(h, state.Models[i]);
+                if (s != null && chr < s.Save.Members.Count)
+                {
+                    var m = s.Save.Members[chr];
+                    h = Mix(h, m.Hp);
+                    h = Mix(h, m.MaxHp);
+                    h = Mix(h, m.Mp);
+                    h = Mix(h, m.MaxMp);
+                    h = Mix(h, m.SphereLevels);
+                    var name = m.Name;
+                    if (name != null)
+                    {
+                        h = Mix(h, (ulong)name.Length);
+                        for (int k = 0; k < name.Length; k++) h = Mix(h, name[k]);
+                    }
+                }
+            }
+            return h;
+        }
+
         /// <summary>The model's index of the game's row <paramref name="row"/>, -1 none.</summary>
         public int IndexOfRow(int row)
         {
