@@ -779,8 +779,10 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             int layers = smokeShare >= 0.10f ? 2 : WallPlumeLayers;
-            float layerGainBase = effIntensity * alpha * 1.85f;
+            float layerGainBase = effIntensity * alpha * 2.05f;
             float outerWeight = layers > 1 ? 0.68f / (layers - 1) : 0f;
+            float wallTemp = Mathf.Clamp(Mathf.Max(tempScale, 0.84f), 0.35f, 1.0f);
+            Vector4 wallStyle = new Vector4(cStyle.x, Mathf.Clamp(cStyle.y + 0.08f, 0.2f, 0.95f), Mathf.Clamp(cStyle.z * 1.15f, 0.25f, 1.35f), cStyle.w);
             int emitted = 0;
             for (int r = 0; r < rows && emitted < plumes; r++)
             {
@@ -789,12 +791,12 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     float fx = cols > 1 ? (c / (float)(cols - 1)) * 2f - 1f : 0f;
                     uint pSeed = s.Seed ^ ((uint)(emitted + 1) * 2654435761u);
-                    float jx = (Hash01(pSeed, 1, 1) - 0.5f) * (cols > 1 ? 0.28f / cols : 0.25f) * 2f;
-                    float jz = (Hash01(pSeed, 2, 1) - 0.5f) * (rows > 1 ? 0.28f / rows : 0.25f) * 2f;
+                    float jx = (Hash01(pSeed, 1, 1) - 0.5f) * (cols > 1 ? 0.34f / cols : 0.25f) * 2f;
+                    float jz = (Hash01(pSeed, 2, 1) - 0.5f) * (rows > 1 ? 0.34f / rows : 0.25f) * 2f;
                     Vector3 pBase = s.Base + new Vector3((fx + jx) * halfX, 0f, (fz + jz) * halfZ);
                     float pSeedF = (pSeed & 0xFFFFu) / 65535f;
-                    float hVar = 0.80f + 0.36f * Hash01(pSeed, 3, 2);
-                    float wVar = 0.88f + 0.28f * Hash01(pSeed, 4, 2);
+                    float hVar = 0.72f + 0.48f * Hash01(pSeed, 3, 2);
+                    float wVar = 0.82f + 0.32f * Hash01(pSeed, 4, 2);
                     float pRad = s.Radius * wVar;
                     float pHeight = s.Height * hVar;
 
@@ -806,34 +808,34 @@ namespace FFXU.Runtime.Looks.Fire
                             pRad * 1.35f, pHeight * 1.20f,
                             new Vector4(0, 0, pSeedF + 0.413f, 3f),
                             new Vector4(smokeAlpha, 0.80f + 0.25f * Hash01(pSeed, 5, 21), warmTint, 1f),
-                            cStyle);
+                            wallStyle);
                     }
 
-                    Vector3 coalCenter = pBase + Vector3.up * (pHeight * 0.10f);
-                    AddCenteredQuad(coalCenter, right, up, pRad * 1.35f, pRad * 0.90f,
+                    Vector3 coalCenter = pBase + Vector3.up * (pHeight * 0.08f);
+                    AddCenteredQuad(coalCenter, right, up, pRad * 1.25f, pRad * 0.80f,
                         new Vector4(0, 0, pSeedF, 2f),
-                        new Vector4(0.42f * effIntensity * alpha, 1f, 0f, tempScale),
-                        cStyle);
+                        new Vector4(0.36f * effIntensity * alpha, 1f, 0f, wallTemp),
+                        wallStyle);
 
                     for (int l = 0; l < layers; l++)
                     {
                         float layerNorm = layers > 1 ? l / (float)(layers - 1) : 0f;
                         float ang = pSeedF * 6.2832f + l * (6.2832f / layers);
-                        float radial = l == 0 ? 0f : pRad * (0.18f + 0.16f * (l & 1));
+                        float radial = l == 0 ? 0f : pRad * (0.20f + 0.18f * (l & 1));
                         Vector3 offset = flatRight * (Mathf.Cos(ang) * radial)
                                        + flatForward * (Mathf.Sin(ang) * radial)
                                        + Vector3.up * (-pHeight * 0.05f + l * pHeight * 0.02f);
 
-                        float width = pRad * (l == 0 ? 1.18f : (0.82f + 0.30f * Hash01(pSeed, (uint)l, 1)));
-                        float height = pHeight * (l == 0 ? 1.14f : (0.84f + 0.36f * Hash01(pSeed, (uint)l, 2)));
-                        float speed = 0.82f + 0.44f * Hash01(pSeed, (uint)l, 3);
+                        float width = pRad * (l == 0 ? 1.12f : (0.78f + 0.30f * Hash01(pSeed, (uint)l, 1)));
+                        float height = pHeight * (l == 0 ? 1.14f : (0.82f + 0.38f * Hash01(pSeed, (uint)l, 2)));
+                        float speed = 0.85f + 0.48f * Hash01(pSeed, (uint)l, 3);
                         float layerSeed = pSeedF + l * 0.317f;
-                        float layerIntensity = layerGainBase * (l == 0 ? 0.36f : outerWeight);
+                        float layerIntensity = layerGainBase * (l == 0 ? 0.38f : outerWeight);
 
                         AddBaseQuad(pBase + offset, flatRight, Vector3.up, width, height,
                             new Vector4(0, 0, layerSeed, 0f),
-                            new Vector4(layerIntensity, speed, layerNorm, tempScale),
-                            cStyle);
+                            new Vector4(layerIntensity, speed, layerNorm, wallTemp),
+                            wallStyle);
                     }
                 }
             }

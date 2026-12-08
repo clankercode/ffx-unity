@@ -272,8 +272,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// </summary>
         internal const float WideFireSpanThreshold = 48.0f;
         internal const float MaxWideFireHeight = 140.0f;
-        internal const float MaxWidePlumeRadius = 24.0f;
-        internal const int MaxWallPlumes = 12;
+        internal const float MaxWidePlumeRadius = 15.0f;
+        internal const int MaxWallPlumes = 16;
 
         /// <summary>
         /// All catalogued orange-fire field programs across Final Fantasy X (41 maps: 40 field maps + 1 battle stage).
@@ -595,11 +595,12 @@ namespace FFXU.Runtime.Looks.Fire
                     offsetX = Mathf.Clamp(measured.OffsetX, -maxOffXZ, maxOffXZ);
                     offsetZ = Mathf.Clamp(measured.OffsetZ, -maxOffXZ, maxOffXZ);
 
-                    // Distribute overlapping plumes across the Classic footprint so a 140u pit or 200u inferno stays massive.
-                    float plumeRad = Mathf.Clamp(Mathf.Min(Mathf.Max(effSpanX, effSpanZ) * 0.24f, height * 0.40f), 7.5f, MaxWidePlumeRadius);
-                    int cols = Mathf.Clamp(Mathf.RoundToInt(effSpanX / Mathf.Max(plumeRad * 1.25f, 6f)), 2, 6);
+                    // Distribute overlapping plumes across the Classic footprint so a 140u pit or 200u inferno stays massive
+                    // with crisp, individual leaping flame tongues rather than a single blurred column.
+                    float plumeRad = Mathf.Clamp(Mathf.Min(Mathf.Max(effSpanX, effSpanZ) * 0.14f, height * 0.28f), 7.0f, MaxWidePlumeRadius);
+                    int cols = Mathf.Clamp(Mathf.RoundToInt(effSpanX / Mathf.Max(plumeRad * 1.35f, 6f)), 3, 6);
                     int rows = Mathf.Clamp(Mathf.RoundToInt(effSpanZ / Mathf.Max(plumeRad * 1.45f, 6f)), 1, 3);
-                    plumeCount = Mathf.Clamp(cols * rows, 3, MaxWallPlumes);
+                    plumeCount = Mathf.Clamp(cols * rows, 4, MaxWallPlumes);
                     radius = plumeRad;
                     spanX = Mathf.Clamp(effSpanX, plumeRad * 2f, 280f);
                     spanZ = Mathf.Clamp(effSpanZ, plumeRad * 1.2f, 280f);

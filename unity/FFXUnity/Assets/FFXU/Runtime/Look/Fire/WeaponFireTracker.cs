@@ -152,9 +152,9 @@ namespace FFXU.Runtime.Looks.Fire
                 float spanY = o.Max.y - o.Min.y;
                 float spanZ = o.Max.z - o.Min.z;
                 float horiz = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
-                Vector3 worldBase = new Vector3(centroid.x, o.Min.y + spanY * 0.12f, centroid.z);
-                float radius = Mathf.Clamp(horiz * 0.44f, 0.80f, 3.20f);
-                float height = Mathf.Clamp(Mathf.Max(spanY * 0.92f, horiz * 0.75f), 1.80f, 7.50f);
+                Vector3 worldBase = new Vector3(centroid.x, Mathf.Lerp(o.Min.y, centroid.y, 0.30f), centroid.z);
+                float radius = Mathf.Clamp(horiz * 0.42f, 0.90f, 2.20f);
+                float height = Mathf.Clamp(Mathf.Max(spanY * 0.52f, horiz * 0.65f), 1.80f, 3.80f);
                 float meanLum = o.ColorVerts > 0 ? o.LumSum / o.ColorVerts : 0.65f;
                 float brightness = Mathf.Clamp01(0.55f * meanLum + 0.45f * o.PeakLum);
 
@@ -264,13 +264,16 @@ namespace FFXU.Runtime.Looks.Fire
 
                 if (wep != null && s.LocalAxisHalfLen >= 1.5f)
                 {
-                    int plumes = s.LocalAxisHalfLen >= 3.2f ? 3 : 2;
                     Vector3 worldAxis = wep.TransformDirection(s.LocalAxis);
                     float axisMag = worldAxis.magnitude;
                     if (axisMag > 1e-4f) worldAxis /= axisMag;
+                    // Never split a rising vertical flame column into stacked plumes below the weapon (e.g. Lulu's moogle).
+                    if (Mathf.Abs(Vector3.Dot(worldAxis, Vector3.up)) >= 0.82f)
+                        goto SinglePlume;
+                    int plumes = s.LocalAxisHalfLen >= 3.2f ? 3 : 2;
                     float worldHalfLen = s.LocalAxisHalfLen * axisMag;
-                    float subRad = Mathf.Clamp(s.Radius * 0.72f, 0.70f, 2.20f);
-                    float subHeight = Mathf.Clamp(s.Height * 0.85f, 1.60f, 5.80f);
+                    float subRad = Mathf.Clamp(s.Radius * 0.72f, 0.70f, 1.80f);
+                    float subHeight = Mathf.Clamp(s.Height * 0.85f, 1.60f, 3.40f);
                     for (int p = 0; p < plumes && count < limit; p++)
                     {
                         float f = plumes > 1 ? (p / (float)(plumes - 1)) * 2f - 1f : 0f;
@@ -288,7 +291,7 @@ namespace FFXU.Runtime.Looks.Fire
                             TempScale = 0.92f,
                             SmokeShare = 0f,
                             FlickerAmp = 0.14f,
-                            FlameTaper = 0.54f,
+                            FlameTaper = 0.48f,
                             Turbulence = 1.15f,
                             EmberCount = p == 0 ? 6 : 3,
                             EmberScale = 0.45f,
@@ -296,31 +299,30 @@ namespace FFXU.Runtime.Looks.Fire
                             IsWeaponFire = true,
                         };
                     }
+                    continue;
                 }
-                else
+                SinglePlume:
+                dest[count++] = new FireSource
                 {
-                    dest[count++] = new FireSource
-                    {
-                        Base = basePos,
-                        Radius = s.Radius,
-                        Height = s.Height,
-                        LightRadius = lightRad,
-                        LightReach = lightReach,
-                        LightPower = 0.28f,
-                        Seed = seed,
-                        Intensity = intensity,
-                        Alpha = 0.95f,
-                        TempScale = 0.92f,
-                        SmokeShare = 0f,
-                        FlickerAmp = 0.14f,
-                        FlameTaper = 0.56f,
-                        Turbulence = 1.12f,
-                        EmberCount = 6,
-                        EmberScale = 0.45f,
-                        HasLookStyle = true,
-                        IsWeaponFire = true,
-                    };
-                }
+                    Base = basePos,
+                    Radius = s.Radius,
+                    Height = s.Height,
+                    LightRadius = lightRad,
+                    LightReach = lightReach,
+                    LightPower = 0.28f,
+                    Seed = seed,
+                    Intensity = intensity,
+                    Alpha = 0.95f,
+                    TempScale = 0.92f,
+                    SmokeShare = 0f,
+                    FlickerAmp = 0.14f,
+                    FlameTaper = 0.48f,
+                    Turbulence = 1.12f,
+                    EmberCount = 6,
+                    EmberScale = 0.45f,
+                    HasLookStyle = true,
+                    IsWeaponFire = true,
+                };
             }
             LastEmittedSources = count;
             return count;
@@ -414,6 +416,9 @@ namespace FFXU.Runtime.Looks.Fire
             if (sx >= sy && sx >= sz) { major = sx; second = Mathf.Max(sy, sz); localAxis = Vector3.right; }
             else if (sy >= sx && sy >= sz) { major = sy; second = Mathf.Max(sx, sz); localAxis = Vector3.up; }
             else { major = sz; second = Mathf.Max(sx, sy); localAxis = Vector3.forward; }
+            Vector3 worldMajor = wepRoot.TransformDirection(localAxis);
+            if (worldMajor.sqrMagnitude > 1e-6f && Mathf.Abs(Vector3.Dot(worldMajor.normalized, Vector3.up)) >= 0.82f)
+                return; // vertical rising flame particles, not a horizontal/angled blade
             if (major >= 4.5f && major >= second * 1.85f)
                 halfLen = major * 0.34f;
         }
