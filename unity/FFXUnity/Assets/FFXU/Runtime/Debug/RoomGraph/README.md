@@ -58,9 +58,10 @@ bottom hint strip for the active mode (3D/2D), state, and last input device (`Bu
 
 - **Select room**: Arrow keys / **WASD** / D-pad / Left stick (picks nearest room within ±45° in screen space across
   regions; view follows near the edge; starts on current room) · or **hover** with mouse
-- **Orbit (3D)**: Left mouse **drag** · **Q** / **E** · Right stick
-- **Pan**: Right or middle mouse **drag** (or Shift + left drag) in 3D · Left/middle drag or Right stick in 2D
-- **Zoom**: **Mouse wheel** · **PageUp** / **PageDown** (numpad `+` / `-`; `-` stays withheld for FPS HUD) · **LT**
+- **Pan**: Left or middle mouse **drag** (ground point stays pinned under the pointer in 3D) · Right stick in 2D
+- **Orbit (3D)**: Right mouse **drag** · **Q** / **E** · Right stick (map-viewer "grab the world" convention: drag/push
+  right turns the world right / camera orbits left; drag/push up tilts the camera more downward)
+- **Zoom**: **Mouse wheel** (toward pointer) · **PageUp** / **PageDown** (numpad `+` / `-`; `-` stays withheld for FPS HUD) · **LT**
   (`L2`) & **RT** (`R2`) — smoothly moves through **Spira** → **Region** → **Room** levels (room labels appear as you
   zoom in)
 - **Switch 3D ↔ 2D**: **Tab** · **LB** (`L1`) · top-bar **2D / 3D (Tab)** button (preserves selection and open card)
