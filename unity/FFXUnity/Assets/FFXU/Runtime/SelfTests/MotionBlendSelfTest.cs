@@ -108,6 +108,14 @@ namespace FFXU.Runtime
             return WholeSteps(d / a.MotionSpeed);
         }
 
+        /// <summary>
+        /// The count k applied updates after <c>Ch_SetMotionSeq</c>: <c>hokan - k</c>, or one less when a script set
+        /// the motion after that update's frame step but before its blend step (frame still at the start, one step
+        /// taken; seen on x-boss for a hokan-1 change at frame 0 with the done bit).
+        /// </summary>
+        internal static bool FirstCountMatches(int hokan, int k, int steps)
+            => steps == Math.Max(0, hokan - k) || steps == Math.Max(0, hokan - k - 1);
+
         private static int WholeSteps(float k)
         {
             int n = Mathf.RoundToInt(k);
@@ -453,10 +461,10 @@ namespace FFXU.Runtime
                     if (k >= 0)
                     {
                         BlendsChecked++;
-                        if (steps != Math.Max(0, hokan - k))
+                        if (!FirstCountMatches(hokan, k, steps))
                             Fail(update, a, string.Format(CultureInfo.InvariantCulture,
-                                "first blend steps left after the change {0} (left={1} done={2}) after {3} applied updates, expected hokan-{3}={4}",
-                                steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0, k, Math.Max(0, hokan - k)));
+                                "first blend steps left after the change {0} (left={1} done={2}) after {3} applied updates, expected hokan-{3}={4} (or {5} when set after the frame step)",
+                                steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0, k, Math.Max(0, hokan - k), Math.Max(0, hokan - k - 1)));
                         _blending = steps > 0;
                         if (Trace.Count < 24)
                             Trace.Add(string.Format(CultureInfo.InvariantCulture, "u{0}:new h={1} s={2}", update, a.MotionHokan, steps));
@@ -475,7 +483,7 @@ namespace FFXU.Runtime
                     // Ch_SetMotionSeq started another clip under the same id (a motion script): the blend reloads.
                     int fromStart = StepsFromStart(a);
                     bool restarted = hokan1 > 0 && !held && (spanChanged || steps >= _prevSteps)
-                        && (fromStart >= 0 ? steps == Math.Max(0, hokan - fromStart) && fromStart < hokan : consecutive && steps == hokan1);
+                        && (fromStart >= 0 ? FirstCountMatches(hokan, fromStart, steps) && fromStart < hokan : consecutive && steps == hokan1);
                     if (spanChanged && consecutive && !restarted && steps != hokan1)
                         Fail(update, a, string.Format(CultureInfo.InvariantCulture,
                             "clip span changed [{0:F3}+{1:F3}] -> [{2:F3}+{3:F3}] without a new blend (steps {4}, hokan {5})",
