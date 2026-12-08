@@ -24,6 +24,9 @@ namespace FFXU.Runtime.Media
         /// <summary>True while a movie is open (playing or waiting for a skip to finish).</summary>
         public bool IsActive => _active != null;
         public bool PictureVisible => _visible;
+        /// <summary>A game movie is open (playing, skipped or ending, until the game closes its player): lane B148's load
+        /// skips it and waits for it to close first.</summary>
+        internal bool Playing => _active != null;
         public string MovieName => _active?.name ?? "";
         /// <summary>The volume (0..1) of a replacement movie's own soundtrack (its VideoPlayer's AudioSource), on top
         /// of the game's master volume. The stock movie's sound is the game's mix and follows the native levels.</summary>
