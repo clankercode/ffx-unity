@@ -58,6 +58,10 @@ namespace FFXU.Runtime.Looks.Fire
             public readonly float[] RawHoriz = new float[MeasuredSettleSamples];
             public readonly float[] RawSpanY = new float[MeasuredSettleSamples];
             public readonly float[] RawMinY = new float[MeasuredSettleSamples];
+            public readonly float[] RawSpanX = new float[MeasuredSettleSamples];
+            public readonly float[] RawSpanZ = new float[MeasuredSettleSamples];
+            public readonly float[] OffsetX = new float[MeasuredSettleSamples];
+            public readonly float[] OffsetZ = new float[MeasuredSettleSamples];
             public readonly float[] MeanLum = new float[MeasuredSettleSamples];
             public readonly float[] PeakLum = new float[MeasuredSettleSamples];
             public readonly float[] Opacity = new float[MeasuredSettleSamples];
@@ -199,6 +203,10 @@ namespace FFXU.Runtime.Looks.Fire
                 RawHoriz[n] = s.RawHoriz;
                 RawSpanY[n] = s.RawSpanY;
                 RawMinY[n] = s.RawMinY;
+                RawSpanX[n] = s.RawSpanX;
+                RawSpanZ[n] = s.RawSpanZ;
+                OffsetX[n] = s.OffsetX;
+                OffsetZ[n] = s.OffsetZ;
                 if (s.HasLook) AnyLook = true;
                 MeanLum[n] = s.Look.MeanLum;
                 PeakLum[n] = s.Look.PeakLum;
@@ -225,6 +233,10 @@ namespace FFXU.Runtime.Looks.Fire
                     RawHoriz = rawHorizMed,
                     RawSpanY = rawSpanYMed,
                     RawMinY = MedianOf(RawMinY, start, count, scratch),
+                    RawSpanX = MedianOf(RawSpanX, start, count, scratch),
+                    RawSpanZ = MedianOf(RawSpanZ, start, count, scratch),
+                    OffsetX = MedianOf(OffsetX, start, count, scratch),
+                    OffsetZ = MedianOf(OffsetZ, start, count, scratch),
                     HasLook = AnyLook,
                     Look = AnyLook ? new FireLookMetrics
                     {
@@ -276,6 +288,10 @@ namespace FFXU.Runtime.Looks.Fire
             public float OffsetYPerSy;
             public float RawHorizPerSxz;
             public float RawSpanYPerSy;
+            public float RawSpanXPerSxz;
+            public float RawSpanZPerSxz;
+            public float OffsetXPerSxz;
+            public float OffsetZPerSxz;
             public FireLookMetrics Look;
             public bool HasLook;
             public bool Locked;
@@ -619,6 +635,7 @@ namespace FFXU.Runtime.Looks.Fire
             string levelKey = LevelKeyOf(level);
             if (FireCatalogue.HasRoom(levelKey))
             {
+                const float PartnerRadiusSq = 6.0f * 6.0f;
                 for (int i = 0; i < fpEntries.Count; i++)
                 {
                     var e = fpEntries[i];
@@ -626,13 +643,11 @@ namespace FFXU.Runtime.Looks.Fire
                     if (rule.Type == FireType.HeroCampfire) continue; // handled by FireReplacement's CampfireKey
                     if (!e.IsActive) continue;
 
-                    string id = CachedFpId(levelKey, e.EntryIndex);
+                    // Lane B161: never hide a HideOnly helper unconditionally; hide it only when paired with a
+                    // drawn primary fire below, so no Classic fire layer can ever vanish without a replacement.
+                    if (rule.HideOnly) continue;
 
-                    if (rule.HideOnly)
-                    {
-                        if (_hideSet.Add(id)) _hideIds.Add(id);
-                        continue;
-                    }
+                    string id = CachedFpId(levelKey, e.EntryIndex);
 
                     // General mirrored-half / stacked-cluster rule (e.g. guad03 fireplace fp3/fp4, guad06 sconces):
                     // active entries of the exact same program sitting within 3.0u of each other belong to one single
@@ -659,19 +674,30 @@ namespace FFXU.Runtime.Looks.Fire
                     if (_hideSet.Add(id)) _hideIds.Add(id);
 
                     string? mirroredId = null;
-                    for (int q = i + 1; q < fpEntries.Count; q++)
+                    string? extraId1 = null;
+                    string? extraId2 = null;
+                    for (int q = 0; q < fpEntries.Count; q++)
                     {
-                        var next = fpEntries[q];
-                        if (next.ProgIndex == e.ProgIndex && next.IsActive
-                            && (next.Pos - e.Pos).sqrMagnitude < 3.0f * 3.0f)
+                        if (q == i) continue;
+                        var other = fpEntries[q];
+                        if (!other.IsActive) continue;
+                        float d2 = (other.Pos - e.Pos).sqrMagnitude;
+                        if (q > i && other.ProgIndex == e.ProgIndex && d2 < 3.0f * 3.0f)
                         {
-                            mirroredId = CachedFpId(levelKey, next.EntryIndex);
-                            break;
+                            mirroredId ??= CachedFpId(levelKey, other.EntryIndex);
+                            continue;
+                        }
+                        if (d2 <= PartnerRadiusSq && FireCatalogue.TryMatch(levelKey, other.ProgIndex, out var otherRule) && otherRule.HideOnly)
+                        {
+                            string oid = CachedFpId(levelKey, other.EntryIndex);
+                            if (_hideSet.Add(oid)) _hideIds.Add(oid);
+                            if (extraId1 == null) extraId1 = oid;
+                            else if (extraId2 == null && !string.Equals(extraId1, oid, StringComparison.Ordinal)) extraId2 = oid;
                         }
                     }
 
-                    bool hasMeasured = ResolveMeasuredSize(in e, id, mirroredId, capture, idOf, out var measured, out int slotIdx);
-                    if (slotIdx >= 0) QueueScreenProbe(slotIdx, e.Pos, id, mirroredId, revision);
+                    bool hasMeasured = ResolveMeasuredSize(in e, id, mirroredId, extraId1, extraId2, capture, idOf, out var measured, out int slotIdx);
+                    if (slotIdx >= 0) QueueScreenProbe(slotIdx, e.Pos, id, mirroredId, extraId1, extraId2, revision);
                     _detectedIds.Add(id);
                     _detected.Add(FireCatalogue.BuildSource(in e, in rule, id, in measured, hasMeasured));
                 }
@@ -688,7 +714,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// a frame and one batch in flight, until <see cref="ScreenProbes"/> came back. Never in Classic (the
         /// catalogue only steps under the Remastered fire look).
         /// </summary>
-        private void QueueScreenProbe(int slotIdx, Vector3 pos, string id, string? mirroredId, int revision)
+        private void QueueScreenProbe(int slotIdx, Vector3 pos, string id, string? mirroredId,
+            string? extraId1, string? extraId2, int revision)
         {
             var slot = _measuredPool[slotIdx];
             if (slot == null || slot.ScreenDone) return;
@@ -701,7 +728,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (view == null || camera == null) return;
             // cheap behind-camera reject before scanning all capture draws and copying vertices
             var camT = camera.transform;
-            float margin = Mathf.Max(slot.Current.Radius, slot.Current.Height) + 8f;
+            float margin = Mathf.Max(Mathf.Max(slot.Current.Radius, slot.Current.Height), Mathf.Max(slot.Current.RawSpanX, slot.Current.RawSpanZ) * 0.5f) + 8f;
             if (Vector3.Dot(pos - camT.position, camT.forward) < -margin)
             {
                 BackoffProbe(slot, revision);
@@ -717,7 +744,7 @@ namespace FFXU.Runtime.Looks.Fire
             }
             if (!_probe.ResourcesReady) { _probe.WarmUp(); return; }
             if (_probe.Busy || _probe.Queued >= FireScreenProbe.MaxTiles) return;
-            if (!_probe.Queue(view, GetIdOf(view), id, mirroredId, camera, slotIdx, _probeGeneration))
+            if (!_probe.Queue(view, GetIdOf(view), id, mirroredId, camera, slotIdx, _probeGeneration, extraId1, extraId2))
             {
                 BackoffProbe(slot, revision);
                 return;
@@ -781,7 +808,7 @@ namespace FFXU.Runtime.Looks.Fire
             return id;
         }
 
-        private bool ResolveMeasuredSize(in FpEntry e, string id, string? mirroredId,
+        private bool ResolveMeasuredSize(in FpEntry e, string id, string? mirroredId, string? extraId1, string? extraId2,
             EffectDrawView.Frame capture, Func<int, string?> idOf, out FireMeasuredSize size, out int slotIdx)
         {
             MeasuredSlot? slot = null;
@@ -800,7 +827,7 @@ namespace FFXU.Runtime.Looks.Fire
             else slotIdx = -1;
 
             if (slot != null && slot.SampleCount < MeasuredSettleSamples && slot.SampleRevision != _stepRevision
-                && FireDetector.MeasureCataloguedFire(capture, idOf, id, e.Pos, out var sample, mirroredId))
+                && FireDetector.MeasureCataloguedFire(capture, idOf, id, e.Pos, out var sample, mirroredId, extraId1, extraId2))
             {
                 slot.SampleRevision = _stepRevision;
                 slot.Add(in sample, _medianScratch);
@@ -817,6 +844,10 @@ namespace FFXU.Runtime.Looks.Fire
                         OffsetYPerSy = slot.Current.OffsetY / sY,
                         RawHorizPerSxz = slot.Current.RawHoriz / sXZ,
                         RawSpanYPerSy = slot.Current.RawSpanY / sY,
+                        RawSpanXPerSxz = slot.Current.RawSpanX / sXZ,
+                        RawSpanZPerSxz = slot.Current.RawSpanZ / sXZ,
+                        OffsetXPerSxz = slot.Current.OffsetX / sXZ,
+                        OffsetZPerSxz = slot.Current.OffsetZ / sXZ,
                         Look = slot.Current.Look,
                         HasLook = slot.Current.HasLook,
                         Locked = lockedNow,
@@ -847,6 +878,10 @@ namespace FFXU.Runtime.Looks.Fire
                     RawHoriz = prog.RawHorizPerSxz * sXZ,
                     RawSpanY = prog.RawSpanYPerSy * sY,
                     RawMinY = e.Pos.y + prog.OffsetYPerSy * sY,
+                    RawSpanX = prog.RawSpanXPerSxz * sXZ,
+                    RawSpanZ = prog.RawSpanZPerSxz * sXZ,
+                    OffsetX = prog.OffsetXPerSxz * sXZ,
+                    OffsetZ = prog.OffsetZPerSxz * sXZ,
                     Look = prog.Look,
                     HasLook = prog.HasLook,
                 };

@@ -175,24 +175,24 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>
-        /// Queues fire <paramref name="id"/> (plus <paramref name="mirroredId"/>'s draws) from <paramref name="view"/>'s
+        /// Queues fire <paramref name="id"/> (plus optional co-located partner draws) from <paramref name="view"/>'s
         /// capture, framed by <paramref name="camera"/>. False when the batch is full or busy, the fire draws nothing,
         /// a texture of it is still loading, or its box is behind the camera; the caller tries again later.
         /// </summary>
         internal bool Queue(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId, Camera camera,
-            int key, int generation)
+            int key, int generation, string? extraId1 = null, string? extraId2 = null)
         {
             if (_disposed || _state != FlightState.Idle || _jobCount >= MaxTiles || view == null || camera == null) return false;
             long t0 = Stopwatch.GetTimestamp();
             try
             {
-                return QueueInner(view, idOf, id, mirroredId, camera, key, generation);
+                return QueueInner(view, idOf, id, mirroredId, extraId1, extraId2, camera, key, generation);
             }
             finally { RecordWork(t0); }
         }
 
-        private bool QueueInner(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId, Camera camera,
-            int key, int generation)
+        private bool QueueInner(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId,
+            string? extraId1, string? extraId2, Camera camera, int key, int generation)
         {
             var frame = view.Capture;
             int vertLimit = Math.Min(frame.VertexCount, Math.Min(frame.Positions.Length, frame.Colours.Length));
@@ -204,8 +204,7 @@ namespace FFXU.Runtime.Looks.Fire
                 var d = frame.Draws[i];
                 if (d.Pass > EffectDrawView.PassDtt || d.LineList || d.Vertices == 0 || d.IndexCount < 3 || d.First < 0 || d.IndexFirst < 0) continue;
                 string? did = idOf(i);
-                if (!string.Equals(did, id, StringComparison.Ordinal)
-                    && (mirroredId == null || !string.Equals(did, mirroredId, StringComparison.Ordinal)))
+                if (!FireDetector.MatchesAnyId(did, id, mirroredId, extraId1, extraId2))
                     continue;
                 var look = EffectDrawView.LookOf(d, frame.Blends);
                 if (look.Mask == 0 || d.Texture == EffectDrawView.FrameBufferName) continue;

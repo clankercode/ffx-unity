@@ -624,8 +624,28 @@ namespace FFXU.Runtime.Looks.Fire
             var camera = StateView3D.ClassicCamera;
             if (camera == null) { if (paused) host.Game.SetPaused(false); yield break; }
 
-            // the boxes come from the game's own draws of each fire in the frozen capture
-            var boxes = MeasureClassicDrawBounds(draw, expectedIds);
+            // the boxes come from the game's own draws of each fire (including co-located HideOnly layers) in the frozen capture
+            var partnerToPrimary = new Dictionary<string, string>(StringComparer.Ordinal);
+            var targetWithPartners = new HashSet<string>(expectedIds, StringComparer.Ordinal);
+            const float PartnerRadiusSq = 6.0f * 6.0f;
+            for (int i = 0; i < fpEntries.Count; i++)
+            {
+                var fe = fpEntries[i];
+                if (!fe.IsActive) continue;
+                string fid = $"{levelKey}-fp{fe.EntryIndex}";
+                if (!expectedIds.Contains(fid)) continue;
+                for (int q = 0; q < fpEntries.Count; q++)
+                {
+                    if (q == i) continue;
+                    var other = fpEntries[q];
+                    if (!other.IsActive || (other.Pos - fe.Pos).sqrMagnitude > PartnerRadiusSq) continue;
+                    if (!FireCatalogue.TryMatch(levelKey, other.ProgIndex, out var oRule) || !oRule.HideOnly) continue;
+                    string oid = $"{levelKey}-fp{other.EntryIndex}";
+                    partnerToPrimary[oid] = fid;
+                    targetWithPartners.Add(oid);
+                }
+            }
+            var boxes = MeasureClassicDrawBounds(draw, targetWithPartners, partnerToPrimary);
             int width = Screen.width, height = Screen.height;
 
             // the Remastered fires; the room with their light but no flames (Remastered is compared with this, so
@@ -753,7 +773,8 @@ namespace FFXU.Runtime.Looks.Fire
             return true;
         }
 
-        private static Dictionary<string, (Vector3 Min, Vector3 Max)> MeasureClassicDrawBounds(EffectDrawView draw, IEnumerable<string> targetIds)
+        private static Dictionary<string, (Vector3 Min, Vector3 Max)> MeasureClassicDrawBounds(EffectDrawView draw,
+            IEnumerable<string> targetIds, Dictionary<string, string>? aliasToPrimary = null)
         {
             var wanted = new HashSet<string>(targetIds, StringComparer.Ordinal);
             var bounds = new Dictionary<string, (Vector3 Min, Vector3 Max)>(StringComparer.Ordinal);
@@ -765,13 +786,14 @@ namespace FFXU.Runtime.Looks.Fire
                 if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0) continue;
                 string? id = draw.IdOf(i);
                 if (id == null || !wanted.Contains(id)) continue;
+                string key = aliasToPrimary != null && aliasToPrimary.TryGetValue(id, out var primary) ? primary : id;
                 int end = Math.Min(d.First + d.Vertices, vertLimit);
                 for (int v = d.First; v < end; v++)
                 {
                     var p = frame.Positions[v];
                     if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(frame.Colours[v])) continue;
                     if (Mathf.Abs(p.x) > 1e4f || Mathf.Abs(p.y) > 1e4f || Mathf.Abs(p.z) > 1e4f) continue;
-                    bounds[id] = bounds.TryGetValue(id, out var b) ? (Vector3.Min(b.Min, p), Vector3.Max(b.Max, p)) : (p, p);
+                    bounds[key] = bounds.TryGetValue(key, out var b) ? (Vector3.Min(b.Min, p), Vector3.Max(b.Max, p)) : (p, p);
                 }
             }
             return bounds;
