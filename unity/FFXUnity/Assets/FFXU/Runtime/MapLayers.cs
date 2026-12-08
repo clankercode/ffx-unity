@@ -30,8 +30,11 @@ namespace FFXU.Runtime
         private readonly List<(Renderer Renderer, int Scene, int Id, float Depth)> _layers = new();
         private readonly List<Renderer> _visible = new();
         private readonly Dictionary<Renderer, Mesh> _meshes = new();
+        private readonly FFXU.Interop.LayerStates _layerStates = new();
+        private readonly MaterialPropertyBlock _layerBlock = new();
         private RoomSideFill? _sideFill;
         private int _map = -1;
+        private bool _lastUiOverlay;
         // lane R13: the room rebuilt in 3D (Remastered; never made in a Classic-only run, so the sweep's frames are untouched)
         private RebuiltRoom? _rebuilt;
         private bool _rebuiltOrdered, _hasRoomPainting, _hasSceneryBounds;
@@ -39,6 +42,11 @@ namespace FFXU.Runtime
         private readonly List<Renderer> _farFirst = new();
         private static readonly int RoomPaintingId = Shader.PropertyToID("_FfxuRoomPainting");
         private static readonly int SceneryBoundsId = Shader.PropertyToID("_FfxuSceneryBounds");
+        private static readonly int LayerTransformId = Shader.PropertyToID("_LayerTransform");
+        private static readonly int LayerAlphaId = Shader.PropertyToID("_LayerAlpha");
+        private static readonly Vector4 IdentityTransform = new Vector4(1f, 1f, 0f, 0f);
+        /// <summary>Lane B164: true while a UI prerender overlay (e.g. S.S. Winno / S.S. Liki travel map) is drawing.</summary>
+        internal static bool UiOverlayActive { get; private set; }
         /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
         internal bool RebuiltDrawing => _rebuilt?.Drawing == true;
         /// <summary>Lane R13: the rebuild of the shown room (null: none, Classic-only, or not a 2D room).</summary>
@@ -85,6 +93,22 @@ namespace FFXU.Runtime
             float sy = Viewport.LayerScaleY(Viewport.For(windowAspect));
             return new Vector4(w.x * sy, w.y * sy, w.z, w.w);
         }
+        /// <summary>
+        /// Lane B164: <c>_ffx_layer_window</c> for UI prerender overlays (<c>PhyreScene_DrawUIPrerenderScene</c>):
+        /// unsqueezed orthographic camera (no squeeze, pan or shift), respecting Vert- scaling below 4:3.
+        /// </summary>
+        internal static Vector4 LayerWindowUiOverlay(float windowAspect)
+        {
+            float sy = Viewport.LayerScaleY(Viewport.For(windowAspect));
+            return new Vector4(0f, sy, 0f, 0f);
+        }
+        /// <summary>
+        /// Lane B164: whether 2D layers draw this frame. Normal 2D rooms use <paramref name="drawn"/>; UI prerender
+        /// overlays (<paramref name="uiOverlay"/> = <c>PhyreScene +0x93d</c>) draw when loaded and
+        /// <c>DrawUIPrerenderScene</c> is enabled (<paramref name="uiPrerenderDrawn"/>).
+        /// </summary>
+        internal static bool ShouldDrawLayers(bool loaded, bool uiOverlay, bool drawn, bool uiPrerenderDrawn) =>
+            uiOverlay ? loaded && uiPrerenderDrawn : drawn;
         /// <summary>The painting's horizontal clip-space edges (-scaleX + shiftX, +scaleX + shiftX).</summary>
         internal static (float LeftX, float RightX) PaintingBoundsNdcFromScale(float scaleX, float shiftX) =>
             (-scaleX + shiftX, scaleX + shiftX);
@@ -144,6 +168,7 @@ namespace FFXU.Runtime
         {
             _sideFill?.SetInactive();
             SetSceneryBounds(Vector4.zero);
+            UiOverlayActive = false;
         }
         /// <summary>
         /// Maps a 2D layer PS2 pixel (<paramref name="px"/> in 0..512, <paramref name="py"/> in 0..448) to logical
@@ -243,7 +268,11 @@ namespace FFXU.Runtime
                 _layers.Add((part.Renderer, int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), part.Mesh.bounds.center.z));
                 _meshes[part.Renderer] = part.Mesh;
             }
-            _layers.Sort((a,b) => b.Depth.CompareTo(a.Depth));
+            _layers.Sort((a, b) =>
+            {
+                int cmp = b.Depth.CompareTo(a.Depth);
+                return cmp != 0 ? cmp : a.Id.CompareTo(b.Id);
+            });
             _farFirst.Clear();
             foreach (var l in _layers) _farFirst.Add(l.Renderer);
             if (_lib != null) _animations = TextureAnimations.Load(_lib, "map2d", level);
@@ -252,35 +281,56 @@ namespace FFXU.Runtime
         {
             if (_ready == _shown && _readyModel != null && _readyModel != _model) Show(_shown);
             if (_layers.Count == 0) { ClearSideFill(); return; }
-            if (_map != s.World.Map)
+            var live = s.Layers.Valid ? s.Layers : null;
+            bool uiOverlay = live != null && live.Off;
+            if (_map != s.World.Map || _lastUiOverlay != uiOverlay)
             {
                 _map = s.World.Map;
-                bool atc = Array.IndexOf(BlendedMaps, _map) < 0;
+                _lastUiOverlay = uiOverlay;
+                bool atc = !uiOverlay && Array.IndexOf(BlendedMaps, _map) < 0;
+                int baseQueue = uiOverlay ? 3900 : 2501;
                 for (int i = 0; i < _layers.Count; i++)
-                    foreach (var mat in _layers[i].Renderer.sharedMaterials) ClassicMaterials.LayerPass(mat, atc, 2501 + i);
+                    foreach (var mat in _layers[i].Renderer.sharedMaterials)
+                        if (mat != null) ClassicMaterials.LayerPass(mat, atc, baseQueue + i, uiOverlay);
                 _rebuilt?.SyncCuts();
             }
             float aspect = CurrentAspect();
             float scaleX = HorizontalScale(aspect);
-            var window = LayerWindow(c, aspect);
+            var window = uiOverlay ? LayerWindowUiOverlay(aspect) : LayerWindow(c, aspect);
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
             Shader.SetGlobalFloat("_ffx_layer_scale_x", scaleX);
             Shader.SetGlobalVector("_ffx_layer_window", window);
-            var live = s.Layers.Valid ? s.Layers : null;
-            TickRebuilt(s, c, far);
+            bool hasStates = GameHost.Instance?.Game is { } game && game.ReadLayerStates(s.Update, _layerStates);
+            bool uiPrerenderDrawn = !hasStates || _layerStates.UiDrawn(s.World.Battle);
+            bool layersDrawn = live == null || ShouldDrawLayers(live.Loaded, uiOverlay, live.Drawn, uiPrerenderDrawn);
+            if (!uiOverlay) TickRebuilt(s, c, far);
             _visible.Clear();
             foreach (var (r, scene, id, _) in _layers)
             {
                 bool shown = true;
                 if (live != null)
                     foreach (var e in live.Entries) if (e.Scene == scene && e.Id == id) shown = e.Shown;
-                bool on = shown && scene == (live?.Scene ?? 0) && (live?.Drawn ?? true);
+                bool on = shown && scene == (live?.Scene ?? 0) && layersDrawn;
                 r.enabled = on;
+                if (on)
+                {
+                    if (hasStates && _layerStates.TryGet(scene, id, out var st))
+                    {
+                        _layerBlock.SetVector(LayerTransformId, new Vector4(st.Sx, st.Sy, st.Tx, st.Ty));
+                        _layerBlock.SetFloat(LayerAlphaId, st.Alpha);
+                    }
+                    else
+                    {
+                        _layerBlock.SetVector(LayerTransformId, IdentityTransform);
+                        _layerBlock.SetFloat(LayerAlphaId, 1f);
+                    }
+                    r.SetPropertyBlock(_layerBlock);
+                }
                 // lane R13: the rebuilt plane of this layer follows it (shown, picture); the flat one is then out of sight
-                _rebuilt?.Follow(r, on);
+                if (!uiOverlay) _rebuilt?.Follow(r, on);
                 if (on) _visible.Add(r);
             }
-            if (_rebuilt != null)
+            if (_rebuilt != null && !uiOverlay)
             {
                 // lane R13: the rebuilt floor draws inside the painting only (B51's side fill draws outside it)
                 var (leftX, rightX) = PaintingBoundsNdcFromScale(scaleX, window.z);
@@ -293,15 +343,20 @@ namespace FFXU.Runtime
                     Shader.SetGlobalVector(RoomPaintingId, painting);
                 }
             }
-            bool uiOverlay = live != null && live.Off;
             if (ShouldShowSideFill(_visible.Count, uiOverlay, aspect, window))
             {
                 var (bottomY, topY) = PaintingVerticalBoundsNdc(window);
                 _sideFill ??= RoomSideFill.Create();
                 _sideFill?.SetActive(_visible, scaleX, window, bottomY, topY);
                 SetSceneryBounds(SceneryClipBounds(true, uiOverlay, aspect, window));
+                UiOverlayActive = false;
             }
-            else ClearSideFill();
+            else
+            {
+                _sideFill?.SetInactive();
+                SetSceneryBounds(Vector4.zero);
+                UiOverlayActive = uiOverlay && _visible.Count > 0;
+            }
         }
     }
 }

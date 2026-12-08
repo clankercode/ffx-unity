@@ -322,6 +322,45 @@ namespace FFXU.Runtime.UI
             Mathf.Clamp(y / 448f * view.y - size.y - 16, 8, Mathf.Max(8, view.y - size.y - 8)));
 
         /// <summary>
+        /// Lane B164 (water-edges): true for borderless floating text windows (FFX's <c>yiWindowDrawPop</c>, Kind 1 or
+        /// 2, drawn with no plate/box — e.g. place names on S.S. Winno / S.S. Liki travel route maps). Excludes Window 0
+        /// bottom cutscene subtitles, battle windows, and interactive choice menus.
+        /// </summary>
+        internal static bool IsBorderlessLabel(bool battle, int window, FFXU.Interop.MessageWindowFrame frame, int optionCount) =>
+            !battle && optionCount == 0 && frame.Known && (frame.Kind == 1 || frame.Kind == 2)
+            && (window > 0 || frame.Anchor != 4);
+
+        /// <summary>
+        /// Lane B164 (water-edges): places a borderless PS2 field label at <c>(x, y)</c> in 512x448 coordinates mapped
+        /// into the 16:9 painting rectangle inside <paramref name="view"/> (so route-map place names stay aligned to
+        /// the 16:9 2D map overlay at 21:9 and narrower aspects) using the game's <paramref name="anchor"/> (0 TL,
+        /// 1 BL, 2 TR, 3 BR, 4 centre).
+        /// </summary>
+        internal static Vector2 AnchorBorderless(Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect)
+        {
+            float scaleX = Mathf.Min(1f, MapLayers.HorizontalScale(windowAspect));
+            float paintW = view.x * scaleX;
+            float paintLeft = (view.x - paintW) * 0.5f;
+            float scaleY = Viewport.LayerScaleY(Viewport.For(windowAspect));
+            float paintH = view.y * scaleY;
+            float paintTop = (view.y - paintH) * 0.5f;
+            float px = paintLeft + x / 512f * paintW;
+            float py = paintTop + y / 448f * paintH;
+            float left, top;
+            switch (anchor)
+            {
+                case 1: left = px; top = py - size.y; break;
+                case 2: left = px - size.x; top = py; break;
+                case 3: left = px - size.x; top = py - size.y; break;
+                case 4: left = px - size.x * 0.5f; top = py - size.y * 0.5f; break;
+                default: left = px; top = py; break;
+            }
+            return new Vector2(
+                Mathf.Clamp(left, 8, Mathf.Max(8, view.x - size.x - 8)),
+                Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
+        }
+
+        /// <summary>
         /// Lane B47: maps a TO message window's placed rectangle (<c>g_Windows[i] +0x28..+0x34</c>, in the game's
         /// 512x416 PS2 UI coordinates) into <paramref name="view"/>, aligning the corner or centre chosen by
         /// <paramref name="anchor"/> (0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right, 4 centre). Used for
@@ -442,19 +481,29 @@ namespace FFXU.Runtime.UI
                 w.Openness = frame.Known ? frame.Openness : -1;
                 w.State = m.State;
                 w.Fade.Update(m.State, w.Openness, update);
+                bool borderless = IsBorderlessLabel(snap.World.Battle, m.Window, frame, layout.Options.Length);
+                w.SetBorderless(borderless);
                 w.Draw();
                 w.X = m.X; w.Y = m.Y;
-                switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
+                if (borderless)
                 {
-                    case FramePlace.Rect:
-                        w.UseFrameRect = true;
-                        w.FrameX0 = frame.RectX0; w.FrameY0 = frame.RectY0;
-                        w.FrameX1 = frame.RectX1; w.FrameY1 = frame.RectY1;
-                        w.FrameAnchor = frame.Anchor;
-                        break;
-                    case FramePlace.Point:
-                        w.UseFrameRect = false;
-                        break;
+                    w.UseFrameRect = false;
+                    w.FrameAnchor = frame.Anchor;
+                }
+                else
+                {
+                    switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
+                    {
+                        case FramePlace.Rect:
+                            w.UseFrameRect = true;
+                            w.FrameX0 = frame.RectX0; w.FrameY0 = frame.RectY0;
+                            w.FrameX1 = frame.RectX1; w.FrameY1 = frame.RectY1;
+                            w.FrameAnchor = frame.Anchor;
+                            break;
+                        case FramePlace.Point:
+                            w.UseFrameRect = false;
+                            break;
+                    }
                 }
                 w.Place();
                 Body = layout.Body;
@@ -540,7 +589,7 @@ namespace FFXU.Runtime.UI
             private readonly Func<Rect> _partyRect;
             internal string[] Options = Array.Empty<string>();
             internal int X, Y;
-            internal bool UseFrameRect;
+            internal bool UseFrameRect, Borderless;
             internal float FrameX0, FrameY0, FrameX1, FrameY1;
             internal ushort FrameAnchor;
             internal bool Seen, Shown;
@@ -549,6 +598,12 @@ namespace FFXU.Runtime.UI
             internal int State;
             private float _drawn = -1;
             private float _maxWidth = -1;
+            private static readonly TextShadow LabelShadow = new()
+            {
+                offset = new Vector2(1.5f, 1.5f),
+                blurRadius = 3f,
+                color = new Color(0f, 0f, 0f, 0.95f),
+            };
             internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
                 Root = root;
@@ -579,12 +634,44 @@ namespace FFXU.Runtime.UI
                 Panel.style.opacity = opacity;
             }
 
+            internal void SetBorderless(bool borderless)
+            {
+                if (Borderless == borderless) return;
+                Borderless = borderless;
+                Panel.EnableInClassList("ui-panel", !borderless);
+                if (borderless)
+                {
+                    Panel.style.position = Position.Absolute;
+                    Panel.style.backgroundColor = Color.clear;
+                    Panel.style.minWidth = StyleKeyword.Auto;
+                    Panel.style.paddingLeft = 4f;
+                    Panel.style.paddingRight = 4f;
+                    Panel.style.paddingTop = 2f;
+                    Panel.style.paddingBottom = 2f;
+                    Body.style.textShadow = LabelShadow;
+                    Body.style.color = Color.white;
+                }
+                else
+                {
+                    Panel.style.position = StyleKeyword.Null;
+                    Panel.style.backgroundColor = StyleKeyword.Null;
+                    Panel.style.minWidth = _maxWidth >= 0 ? Mathf.Min(DefaultMinWidth, _maxWidth) : DefaultMinWidth;
+                    Panel.style.paddingLeft = StyleKeyword.Null;
+                    Panel.style.paddingRight = StyleKeyword.Null;
+                    Panel.style.paddingTop = StyleKeyword.Null;
+                    Panel.style.paddingBottom = StyleKeyword.Null;
+                    Body.style.textShadow = StyleKeyword.Null;
+                    Body.style.color = StyleKeyword.Null;
+                }
+            }
+
             internal void HideNow()
             {
                 Ui.Show(Panel, false);
                 Fade.Reset();
                 Shown = false;
                 UseFrameRect = false;
+                SetBorderless(false);
                 Openness = -1;
                 _drawn = -1;
                 ResetWidthLimit();
@@ -618,13 +705,17 @@ namespace FFXU.Runtime.UI
                 var size = Panel.layout.size;
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
-                var at = UseFrameRect
-                    ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
-                    : Anchor(view, size, X, Y);
+                float windowAspect = Screen.height > 0 ? Screen.width / (float)Screen.height : MapLayers.PaintingAspect;
+                if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) windowAspect = cam.aspect;
+                var at = Borderless
+                    ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect)
+                    : UseFrameRect
+                        ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
+                        : Anchor(view, size, X, Y);
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);
-                ApplyWidthLimit(view, maxWidth);
+                if (!Borderless) ApplyWidthLimit(view, maxWidth);
                 if (Panel.style.left.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.left.value.value - at.x) > 0.05f)
                     Panel.style.left = at.x;
                 if (Panel.style.top.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.top.value.value - at.y) > 0.05f)

@@ -40,6 +40,7 @@ pub(crate) mod saves;
 mod setup;
 mod sphere_grid; // lane B32 (sphere-grid)
 mod talk; // lane B70 (click-to-move)
+mod layer_state; // lane B164 (water-edges)
 mod texanim; // lane B19 (room-animations)
 
 use std::ffi::{CStr, c_char};
