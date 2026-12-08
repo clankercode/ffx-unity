@@ -2,32 +2,48 @@ using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
+using FFXU.Runtime.UI.PartyPicker;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
+    /// <summary>
+    /// The Triangle (field) menu: the main menu (options, party, gil and time), Formation (lane B117), the Sphere Grid
+    /// and one <see cref="IFieldMenuPage"/> per section under <c>UI/FieldMenu/</c> (lane B150), shown by the game's
+    /// <c>Menus.MainMask</c> bit.
+    /// </summary>
     internal sealed class FieldMenuView
     {
-        private static readonly (int Bit, string Title)[] Sections =
-        {
-            (3,"Items"), (2,"Abilities"), (4,"Equipment"), (6,"Status"),
-            (10,"Configuration"), (11,"Help"), (19,"Sphere Grid"), (21,"Overdrive")
-        };
-        private readonly VisualElement _party, _detail, _menu;
-        private readonly Label _partyText, _footer, _detailTitle, _detailText;
-        private readonly MenuList _choices, _rows;
-        private readonly List<string> _names = new(), _values = new(), _members = new();
+        /// <summary>The sphere grid's <c>MainMask</c> bit (drawn by <see cref="SphereGridView"/>).</summary>
+        internal const int SphereGridBit = 19;
+        private readonly VisualElement _party, _menu;
+        private readonly Label _partyText, _footer;
+        private readonly MenuList _choices;
+        private readonly List<string> _names = new(), _members = new();
         private readonly List<bool> _enabled = new();
-        private readonly List<int> _rowIcons = new();
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
-        private uint _mask;
+        private readonly PartyPickerView _picker;
+        /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
+        private readonly IFieldMenuPage[] _pages;
         private bool _main;
-        private int _section;
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
+        /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
+        internal PartyPickerView Picker => _picker;
+        internal bool PickerOpen => _picker.CardsOpen;
+        internal bool AnyPageOpen
+        {
+            get
+            {
+                for (int i = 0; i < _pages.Length; i++) if (_pages[i].Open) return true;
+                return false;
+            }
+        }
+        internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
         {
@@ -39,117 +55,83 @@ namespace FFXU.Runtime.UI
             _menu = Ui.Panel(safe, "field-menu", 280);
             _menu.style.left = Length.Percent(6); _menu.style.bottom = Length.Percent(6);
             Ui.Label(_menu, "ui-title", "Menu"); _choices = ui.Menu(_menu, "field-choices");
-            _detail = Ui.Panel(safe, "field-detail", 720);
-            Ui.Center(_detail); _detailTitle = Ui.Label(_detail, "ui-title");
-            _detailText = Ui.Label(_detail); _rows = ui.Menu(_detail, "field-detail-rows");
+            _pages = new IFieldMenuPage[]
+            {
+                new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), new EquipmentPage(safe, ui), new StatusPage(safe, ui),
+                new ConfigPage(safe, ui), new HelpPage(safe, ui), new OverdrivePage(safe, ui),
+            };
             _grid = new SphereGridView(root);
             _formation = new FormationView(root);
-            Ui.Show(_detail, false); Ui.Show(_menu, false); Ui.Show(_party, false);
+            _picker = new PartyPickerView(root);
+            Ui.Show(_menu, false); Ui.Show(_party, false);
             // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
             _choices.GameMenuOpen = () => _main;
-            _rows.GameMenuOpen = () => _section != 0;
         }
 
-        internal void SyncLook() => _formation.SyncLook();
+        internal void SyncLook() { _formation.SyncLook(); _picker.SyncLook(); }
 
-        internal void Pump(GameHost host, Snapshot s, bool blocked, double now) =>
+        internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        {
             _formation.Pump(host, s, blocked, now);
+            _picker.Pump(host, s, blocked, now);
+        }
+
+        /// <summary>Destroys the picker's models and render targets (the UI going away).</summary>
+        internal void Dispose() => _picker.Dispose();
+
+        /// <summary>
+        /// The open section's bit (0: the main menu or none): the first of the pages' bits and the sphere grid's
+        /// that the mask holds.
+        /// </summary>
+        internal static int Section(uint mask, IReadOnlyList<IFieldMenuPage> pages, out IFieldMenuPage page)
+        {
+            page = null;
+            int bit = 0;
+            foreach (var p in pages)
+                if ((mask & (1u << p.Bit)) != 0 && (bit == 0 || Order(p.Bit) < Order(bit))) { bit = p.Bit; page = p; }
+            if ((mask & (1u << SphereGridBit)) != 0 && (bit == 0 || Order(SphereGridBit) < Order(bit)))
+            { bit = SphereGridBit; page = null; }
+            return bit;
+        }
+
+        /// <summary>The order sections were always tested in, before lane B150 split the pages.</summary>
+        private static int Order(int bit) => bit switch
+        {
+            3 => 0, 2 => 1, 4 => 2, 6 => 3, 10 => 4, 11 => 5, SphereGridBit => 6, 21 => 7, _ => 8,
+        };
 
         internal void Render(Snapshot s, FfxGame game, UiText text)
         {
-            _mask = s.Menus.MainMask;
-            bool field = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+            uint mask = s.Menus.MainMask;
+            bool field = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange && !s.World.SceneLoading
                 && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu;
-            bool main = field && (_mask & 2) != 0;
-            int bit = 0;
-            string title = "";
-            if (field)
-                foreach (var section in Sections)
-                    if ((_mask & (1u << section.Bit)) != 0) { bit = section.Bit; title = section.Title; break; }
-            _grid.Render(s, text, bit == 19);
+            bool main = field && (mask & 2) != 0;
+            IFieldMenuPage open = null;
+            int bit = field ? Section(mask, _pages, out open) : 0;
+            _grid.Render(s, text, bit == SphereGridBit);
             bool formationOpen = _formation.Render(s, game, text, main && bit == 0);
-            Ui.Show(_party, main && bit == 0 && !formationOpen);
-            Ui.Show(_menu, main && bit == 0 && !formationOpen);
-            Ui.Show(_detail, bit != 0 && bit != 19);
-            _main = main && bit == 0 && !formationOpen;
-            _section = bit != 19 ? bit : 0;
-            if (!main && bit == 0 || bit == 19 || formationOpen) return;
+            // lane B150: the member select and the "use on whom" window draw as the party picker's cards, over the
+            // main menu or the page; a member page that embeds the strip gets it
+            var picked = _picker.Render(s, game, text, field && !formationOpen, open?.StripHost);
+            bool cards = picked is PickerMode.Select or PickerMode.Target;
+            Ui.Show(_party, main && bit == 0 && !formationOpen && !cards);
+            Ui.Show(_menu, main && bit == 0 && !formationOpen && !cards);
+            foreach (var p in _pages) p.Show(p == open && !cards);
+            // the option list drives the game only while the game takes its input (not while it asks for a member)
+            _main = main && bit == 0 && !formationOpen && !cards;
+            if (formationOpen) return;
+            if (open != null) { if (!cards) open.Render(s, text); return; }
+            if (!_main) return;
             _members.Clear();
             Span<bool> seen = stackalloc bool[256]; seen.Clear();
             foreach (byte id in s.Save.Frontline) AddMember(s, text, seen, id);
             foreach (byte id in s.Save.Backline) AddMember(s, text, seen, id);
-            if (bit == 0)
-            {
-                _names.Clear(); _enabled.Clear();
-                foreach (var o in s.Menus.MainOptionList)
-                { _names.Add(o.Name.Length > 0 ? text.Raw(o.Name) : text.Kernel(o.Id)); _enabled.Add(o.Enabled); }
-                int cursor = s.Menus.MainCursor;
-                _choices.Present(_names, cursor, 2, _enabled);
-                Ui.Text(_partyText, string.Join("\n", _members));
-                Ui.Text(_footer, $"Gil {s.Save.Gil:N0}    Time {s.Save.PlayTime / 3600}:{s.Save.PlayTime / 60 % 60:00}");
-                return;
-            }
-            _values.Clear(); _enabled.Clear(); _rowIcons.Clear();
-            int active = -1, first = 0;
-            Ui.Text(_detailTitle, title); Ui.Text(_detailText, "");
-            if (bit == 3)
-            {
-                MenuWindow window = null;
-                foreach (var w in s.Menus.Windows)
-                    if (w.State != 0 && w.Kind == 0 && w.Rows >= 8 && (window == null || w.Rows > window.Rows)) window = w;
-                foreach (var item in s.Save.Items)
-                {
-                    if (item.Slot < (window?.First ?? 0)) continue;
-                    if (item.Slot == window?.Cursor) active = _values.Count;
-                    _values.Add($"{text.Kernel(item.Id)}    ×{item.Count}");
-                    _rowIcons.Add(ItemIcons.IconOf(item.Id));
-                    if (_values.Count >= 11) break;
-                }
-                if (_values.Count == 0) Ui.Text(_detailText, "No items");
-                first = window?.First ?? 0;
-            }
-            else if (bit == 10)
-            {
-                var cfg = s.Menus.Config;
-                active = cfg.Cursor;
-                foreach (var row in cfg.Rows)
-                {
-                    var raw = text.Raw(row.Title);
-                    var name = raw.Length > 0 ? raw : text.TkLoc(row.TitleId, row.TitleId == 0x1cd ? "Music" : "");
-                    var value = row.Value < row.Options.Count ? row.Options[(int)row.Value] : null;
-                    var desc = value == null ? "" : text.Raw(value.Text);
-                    if (value != null && desc.Length == 0) desc = text.TkLoc(value.Id, "");
-                    _values.Add($"{name}    {desc}"); _enabled.Add(row.Enabled);
-                }
-            }
-            else if (bit == 11)
-                Ui.Text(_detailText, "Select a menu item to see its help.");
-            else
-            {
-                byte id = s.Menus.CurrentPlayer;
-                if (id < s.Save.Members.Count)
-                {
-                    var m = s.Save.Members[id];
-                    Ui.Text(_detailTitle, $"{title} / {text.Member(s, id)}");
-                    if (bit == 2)
-                    {
-                        AddCommands(text, m.Commands, 0x3000, 96);
-                        AddCommands(text, s.Save.SharedCommands, 0x3060, s.Save.SharedCommands.Length * 8);
-                    }
-                    else if (bit == 21) _values.Add($"Charge {m.LimitCharge}/{m.LimitChargeMax}    Mode {m.OverdriveMode}");
-                    else if (bit == 4)
-                    { _values.Add($"Weapon  {text.Gear(m.WeaponGear)}"); _values.Add($"Armour  #{m.Armour}"); }
-                    else if (bit == 6)
-                    {
-                        _values.Add($"HP {m.Hp}/{m.MaxHp}    MP {m.Mp}/{m.MaxMp}");
-                        string[] names = { "Strength", "Defence", "Magic", "Magic def.", "Agility", "Luck", "Evasion", "Accuracy" };
-                        for (int i = 0; i < names.Length && i < m.Stats.Length; i++) _values.Add($"{names[i]}    {m.Stats[i]}");
-                        _values.Add($"AP {m.Ap}    S.Lv {m.SphereLevels}    Overdrive {m.LimitCharge}/{m.LimitChargeMax}");
-                    }
-                }
-            }
-            _rows.Present(_values, active, bit * 512 + first, _enabled.Count == _values.Count ? _enabled : null, null, null, null,
-                bit == 3 && _rowIcons.Count == _values.Count ? _rowIcons : null);
+            _names.Clear(); _enabled.Clear();
+            foreach (var o in s.Menus.MainOptionList)
+            { _names.Add(o.Name.Length > 0 ? text.Raw(o.Name) : text.Kernel(o.Id)); _enabled.Add(o.Enabled); }
+            _choices.Present(_names, s.Menus.MainCursor, 2, _enabled);
+            Ui.Text(_partyText, string.Join("\n", _members));
+            Ui.Text(_footer, $"Gil {s.Save.Gil:N0}    Time {s.Save.PlayTime / 3600}:{s.Save.PlayTime / 60 % 60:00}");
         }
 
         private void AddMember(Snapshot s, UiText t, Span<bool> seen, byte id)
@@ -158,12 +140,6 @@ namespace FFXU.Runtime.UI
             seen[id] = true;
             var m = s.Save.Members[id];
             _members.Add($"{t.Member(s, id)}    HP {m.Hp}/{m.MaxHp}    MP {m.Mp}/{m.MaxMp}    S.Lv {m.SphereLevels}");
-        }
-
-        private void AddCommands(UiText text, byte[] bits, int start, int limit)
-        {
-            for (int i = 0; i < limit && i < bits.Length * 8 && _values.Count < 12; i++)
-                if ((bits[i / 8] & (1 << (i % 8))) != 0) _values.Add(text.Kernel(start + i));
         }
     }
 }

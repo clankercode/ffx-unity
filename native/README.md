@@ -170,6 +170,13 @@ headers are the reference for each function and its JSON fields.
   (`g_TkMenuPlayers`), cursor and pending first pick (`g_TkMenuMainSwapFrom`/
   `g_TkMenuMainSwapTo`), per-row `ply_save + 0x2c` join/fix flags, and help
   bytes. Lock-free and zero-allocation while Formation is closed.
+- `ffxu_party_picker_state` ([`include/ffx_unity_party_picker.h`](include/ffx_unity_party_picker.h),
+  `src/party_picker.rs`, lane B150) copies the 64-byte `"FXPP"` v1 record of the
+  game's character selects: the main menu's member select (`TkMenuCtrlMain`
+  states 6/7), the Items/Abilities target window (`0x0186a39c`) and the member
+  pages: mode, cursor row, rows drawn and selectable, the target window's
+  coloured rows, each row's character, join flags and model id
+  (`PLAYER_MODELS`). One mask read and no lock while no Triangle-menu page is up.
 
 Except for audio pull, call from Unity's main thread. Keep every held result
 read-only and copy it **before the next ABI call**. Strings are UTF-8; output
