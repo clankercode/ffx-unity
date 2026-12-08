@@ -355,6 +355,17 @@ namespace FFXU.Runtime.SelfTests
                 yield return WaitUpdates(host, 6);
             }
             host.TapUpdates(ConfirmScan);
+            // the game asks whose abilities: lane B150 draws that as its cards; click the member it points at
+            var picker = ui.Field.Picker;
+            yield return WaitUntil(() => picker.CardsOpen && picker.State.InputReady || AbilitiesPageOf(ui) is { Open: true },
+                "member select (B150 cards)");
+            if (_done) yield break;
+            if (picker.CardsOpen)
+            {
+                int slot = Math.Max(0, picker.Model.IndexOfRow(picker.State.Cursor));
+                if (!picker.ClickForTest(slot)) { Finish(false, $"member card {slot} refused"); yield break; }
+                _summary.Add($"opened via B150 member card {slot}");
+            }
             yield return WaitUntil(() => AbilitiesPageOf(ui) is { } p && p.Open && (p.State.ListReady || p.State.RowCount == 0 && p.State.Open),
                 "Abilities page open");
             yield return WaitSeconds(0.3);
