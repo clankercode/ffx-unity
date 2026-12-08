@@ -988,6 +988,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      do the falls show no white cloud blobs? Also Besaid beach (lagoon and shore foam) and Luca's dock. Then pick a
      sea look (balanced, deep or bright) in the gallery http://xsm:10435/ffxu/water-3/ (balanced is the default
      until you pick).
+     Gallery answered 19:58: Balanced (the default; nothing changes).
      Result:
 
 138. **Plants are there when a room appears, and reach twice as far** (lane B141 `foliage-distance`; landed
