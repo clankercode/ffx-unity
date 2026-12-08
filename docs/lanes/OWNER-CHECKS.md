@@ -1065,6 +1065,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      maximum (the game's own state, not a bug).
      Result:
 
+145. **F11 toggles fullscreen; movie side bars are a smooth blur** (lane B155 `f11-movie-fill`; landed ddb87a51;
+     next build). Your ask: "f11 should toggle full screen" and less pixelated movie sidebars. Try: press F11 in
+     the field, in the Esc menu (Settings › Display open) and during an FMV. It switches between borderless
+     fullscreen and your last window size and place with no black flash, Settings › Display shows the new mode, and
+     the movie keeps playing; three quick F11s bring back the same window. Play an FMV in a 21:9 window (60 fps FSR
+     3 movies on): the side bars are a smooth darkened blur in Remastered and Classic, no blocks or banding.
+     Known: the fill's GPU cost (0.095 ms reported) wasn't re-measured; on Windows, F11 from Exclusive returns as
+     borderless.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

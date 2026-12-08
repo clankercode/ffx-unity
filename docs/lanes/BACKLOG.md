@@ -324,6 +324,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
   / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane
   B155 `f11-movie-fill`** (agy Gemini 4 Neon, brief `docs/lanes/briefs/B155-f11-movie-fill.md`).
+  **Landed ddb87a51** (owner check 145; Opus-high review: land with follow-ups, 2 fixes: a fast third F11 during the
+  pending switch saved the fullscreen size as the window size; the window keeper allocated a string every windowed
+  frame; full EditMode 2109/2099/0/10, F11 live PASS on Vulkan and OpenGL with 0 black frames, sweep 3/3).
+  Follow-ups: re-run the fill cost bench on a free x-left GPU; update the fill on real frames only, not FSR 3
+  midpoints; free the fill textures while minimised; Windows Exclusive → borderless on F11; ResetDisplayForTest
+  Sizes.
 - **Triangle menu pages** (owner, 2026-12-08 18:4x): "we need to build menu pages (for triangle menu)". Today
   `Runtime/UI/FieldMenuView.cs` draws Items, Abilities, Equipment, Status and Overdrive as plain text rows, and the
   game's character select before Abilities/Equipment/Status is never drawn (the player moves the game's cursor
