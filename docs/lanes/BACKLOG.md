@@ -1357,6 +1357,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Follow-ups: (1) measure the sea's GPU cost unpaced (every option read 4.00 ms, paced); (2) once the owner picks a
   look make it the default, and add `lchb01` (Luca bay reads paler than Classic under balanced) to the gallery;
   (3) falls found in more rooms later get listed by id with their part.
+  **Owner pick 2026-12-08 19:58: Balanced** (gallery `water-3`), already the default; follow-up (2) is now only
+  `lchb01` (Luca bay reads paler than Classic under balanced).
 
 - **Remastered grass and plants pop in a frame or two after a room appears, and shrink away too close** (owner,
   2026-12-08 16:1x). (1) Leaving any of the three huts on the right of Besaid village, the room shows first and the
