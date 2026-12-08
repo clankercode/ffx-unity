@@ -184,8 +184,9 @@ tmc_launch_retry() {
     err=\$(mktemp)
     while :; do
         status=0
-        "\$tmc" "\$@" 2> >(tee "\$err" >&2) || status=\$?
-        wait \$! 2>/dev/null || true
+        # tmc's stderr reaches the caller and \$err through a pipeline, so \$err is complete once tee exits (a
+        # process substitution on an external command runs in the child, which leaves \$! unset here)
+        { "\$tmc" "\$@" 2>&1 1>&3 3>&- | tee "\$err" >&2; status=\${PIPESTATUS[0]}; } 3>&1 || true
         if [[ \$status == 75 ]] && (( tries < 24 )); then
             tries=\$((tries + 1))
             echo "tmc is launching another FFX Unity run; retry \$tries/24 in 5 s..." >&2
