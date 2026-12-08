@@ -1,0 +1,142 @@
+// FFXU (lane B141, foliage-distance): EditMode tests for the foliage reveal hold and the doubled fade distances.
+#nullable enable
+using FFXU.Runtime.Looks.Foliage;
+using NUnit.Framework;
+using Decision = FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision;
+
+namespace FFXU.Tests
+{
+    public sealed class FoliageRevealHoldTests
+    {
+        private const string Bsil00 = "/map/bsil/bsil00/";
+        private const string Bsil02 = "/map/bsil/bsil02/";
+
+        [Test]
+        public void HoldsACoveredRoomUntilItsFoliageIsReady()
+        {
+            var hold = new FoliageRevealHold();
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: true, now: 10.0), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Holding, Is.True);
+            // the cover may lift meanwhile (it cannot while the game is held, but the rule doesn't care)
+            Assert.That(hold.Step(Bsil02, true, covered: false, allowed: true, now: 10.1), Is.EqualTo(Decision.None));
+            Assert.That(hold.Step(Bsil02, settingUp: false, covered: true, allowed: true, now: 10.25), Is.EqualTo(Decision.Release));
+            Assert.That(hold.Holding, Is.False);
+            Assert.That(hold.LastHoldMs, Is.EqualTo(250).Within(0.01));
+            // once released, the same room never holds again
+            Assert.That(hold.Step(Bsil02, true, true, true, 10.3), Is.EqualTo(Decision.None));
+            Assert.That(hold.Holding, Is.False);
+        }
+
+        [Test]
+        public void ARoomSeenUncoveredNeverHoldsLater()
+        {
+            var hold = new FoliageRevealHold();
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: false, allowed: true, now: 1.0), Is.EqualTo(Decision.None));
+            // the screen goes black later (a fade-out to the next room): no hold half-way through the room
+            Assert.That(hold.Step(Bsil02, true, covered: true, allowed: true, now: 1.1), Is.EqualTo(Decision.None));
+            Assert.That(hold.Holding, Is.False);
+        }
+
+        [Test]
+        public void ARoomWithNothingToSetUpNeverHolds()
+        {
+            var hold = new FoliageRevealHold();
+            // Classic, Foliage Off and rooms without plants are Ready on their first frame
+            Assert.That(hold.Step(Bsil02, settingUp: false, covered: true, allowed: true, now: 1.0), Is.EqualTo(Decision.None));
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: true, now: 1.1), Is.EqualTo(Decision.None));
+            Assert.That(hold.Holding, Is.False);
+        }
+
+        [Test]
+        public void NotAllowedNeverHoldsAndReleasesAHold()
+        {
+            var hold = new FoliageRevealHold();
+            Assert.That(hold.Step(Bsil02, true, true, allowed: false, now: 1.0), Is.EqualTo(Decision.None));
+            Assert.That(hold.Holding, Is.False);
+
+            hold = new FoliageRevealHold();
+            Assert.That(hold.Step(Bsil02, true, true, true, 1.0), Is.EqualTo(Decision.Hold));
+            // a movie starts, the setup screen opens, or the game stops: let go at once
+            Assert.That(hold.Step(Bsil02, true, true, allowed: false, now: 1.05), Is.EqualTo(Decision.Release));
+            Assert.That(hold.Holding, Is.False);
+        }
+
+        [Test]
+        public void AnEmptyRoomNeverHolds()
+        {
+            var hold = new FoliageRevealHold();
+            Assert.That(hold.Step("", true, true, true, 1.0), Is.EqualTo(Decision.None));
+            Assert.That(hold.Holding, Is.False);
+        }
+
+        [Test]
+        public void ASlowSetUpIsLetGoAtTheLimit()
+        {
+            var hold = new FoliageRevealHold(limitSeconds: 2.0);
+            Assert.That(hold.Step(Bsil02, true, true, true, 5.0), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Step(Bsil02, true, true, true, 6.99), Is.EqualTo(Decision.None));
+            Assert.That(hold.Step(Bsil02, true, true, true, 7.0), Is.EqualTo(Decision.TimedOutRelease));
+            Assert.That(hold.Holding, Is.False);
+            Assert.That(hold.LastHoldMs, Is.EqualTo(2000).Within(0.01));
+            Assert.That(hold.Step(Bsil02, true, true, true, 7.1), Is.EqualTo(Decision.None));
+        }
+
+        [Test]
+        public void ARoomChangeEndsTheOldHold()
+        {
+            var hold = new FoliageRevealHold();
+            Assert.That(hold.Step(Bsil00, true, true, true, 1.0), Is.EqualTo(Decision.Hold));
+            // the next room arrives uncovered: the old room's hold ends, the new one does not start
+            Assert.That(hold.Step(Bsil02, true, covered: false, allowed: true, now: 1.2), Is.EqualTo(Decision.Release));
+            Assert.That(hold.Holding, Is.False);
+            Assert.That(hold.Room, Is.EqualTo(Bsil02));
+
+            // a new covered room setting up keeps the game held (one hold, no gap)
+            hold = new FoliageRevealHold();
+            Assert.That(hold.Step(Bsil00, true, true, true, 1.0), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Step(Bsil02, true, true, true, 1.2), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Holding, Is.True);
+            Assert.That(hold.Step(Bsil02, false, false, true, 1.3), Is.EqualTo(Decision.Release));
+        }
+
+        [Test]
+        public void ForceReleaseLetsGoOnlyWhenHolding()
+        {
+            var hold = new FoliageRevealHold();
+            Assert.That(hold.ForceRelease(1.0), Is.EqualTo(Decision.None));
+            hold.Step(Bsil02, true, true, true, 1.0);
+            Assert.That(hold.ForceRelease(1.5), Is.EqualTo(Decision.Release));
+            Assert.That(hold.Holding, Is.False);
+            Assert.That(hold.LastHoldMs, Is.EqualTo(500).Within(0.01));
+        }
+
+        [Test]
+        public void CoveredMeansOpaqueBlackOrTheFullLoadingScreen()
+        {
+            Assert.That(FoliageRevealHold.Covered(1f, false), Is.True);
+            Assert.That(FoliageRevealHold.Covered(FoliageRevealHold.CoveredAlpha, false), Is.True);
+            Assert.That(FoliageRevealHold.Covered(.9f, false), Is.False);
+            Assert.That(FoliageRevealHold.Covered(0f, false), Is.False);
+            Assert.That(FoliageRevealHold.Covered(0f, true), Is.True);
+        }
+
+        [Test]
+        public void EveryLayerFadesAtTwiceItsOldDistance()
+        {
+            Assert.That(FoliageDistances.Scale, Is.EqualTo(2f));
+            Assert.That(FoliageDistances.Grass(true), Is.EqualTo(800f));
+            Assert.That(FoliageDistances.Grass(false), Is.EqualTo(440f));
+            Assert.That(FoliageDistances.GroundCover(true), Is.EqualTo(600f));
+            Assert.That(FoliageDistances.GroundCover(false), Is.EqualTo(360f));
+            Assert.That(FoliageDistances.Bushes(true), Is.EqualTo(840f));
+            Assert.That(FoliageDistances.Bushes(false), Is.EqualTo(480f));
+            Assert.That(FoliageDistances.Underwater(true), Is.EqualTo(920f));
+            Assert.That(FoliageDistances.Underwater(false), Is.EqualTo(560f));
+            Assert.That(FoliageDistances.Detail(), Is.EqualTo(350f));
+            Assert.That(FoliageDistances.Vines(true), Is.EqualTo(760f));
+            Assert.That(FoliageDistances.Vines(false), Is.EqualTo(480f));
+            Assert.That(FoliageDistances.JointPlants(true), Is.EqualTo(480f));
+            Assert.That(FoliageDistances.JointPlants(false), Is.EqualTo(300f));
+        }
+    }
+}
