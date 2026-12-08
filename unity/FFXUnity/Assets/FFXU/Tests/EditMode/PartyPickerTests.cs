@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using FFXU.Api;
 using FFXU.Runtime.UI.PartyPicker;
 using NUnit.Framework;
+using Rect = UnityEngine.Rect;
 
 namespace FFXU.Tests
 {
@@ -112,6 +113,55 @@ namespace FFXU.Tests
             Assert.That(row, Is.EqualTo(perRow));
             Assert.That(card, Is.LessThanOrEqualTo(PickerLayout.MaxCardWidth));
             Assert.That(card * row + PickerLayout.Gap * (row - 1), Is.LessThanOrEqualTo(width + 0.01f));
+        }
+
+        // 1280x720 (16:9), 1024x768 (4:3), 1920x820 (21:9) panels' card areas, and a short window
+        [TestCase(7, 1167f, 520f, 1)]
+        [TestCase(3, 1167f, 520f, 1)]
+        [TestCase(7, 900f, 600f, 2)]
+        [TestCase(7, 1768f, 650f, 1)]
+        [TestCase(2, 1768f, 650f, 1)]
+        [TestCase(7, 1167f, 300f, 1)]
+        public void CardsStayInsideThePanelAtAnyShape(int count, float width, float height, int rows)
+        {
+            const float inset = 18f, chrome = 118f;
+            var (perRow, card, model) = PickerLayout.Fit(count, width, height, inset, chrome, 0.68f);
+            int got = (count + perRow - 1) / perRow;
+            Assert.That(got, Is.EqualTo(rows));
+            Assert.That(card * perRow + PickerLayout.Gap * (perRow - 1), Is.LessThanOrEqualTo(width));
+            Assert.That(got * (model + chrome), Is.LessThanOrEqualTo(height + 0.01f), "cards taller than the panel");
+            Assert.That(card, Is.LessThanOrEqualTo(PickerLayout.MaxCardWidth));
+            // the model keeps its cell's shape: as wide as the card's inside, or narrower when height-limited
+            Assert.That(model * 0.68f, Is.LessThanOrEqualTo(card - inset + 1f));
+        }
+
+        [Test]
+        public void ThePictureFitsItsElementWithoutCropping()
+        {
+            var wide = PickerFit.Inside(new Rect(0, 0, 200, 100), 0.5f);
+            Assert.That(wide.width, Is.EqualTo(50f).Within(1e-3f));
+            Assert.That(wide.height, Is.EqualTo(100f).Within(1e-3f));
+            Assert.That(wide.x, Is.EqualTo(75f).Within(1e-3f));
+            var tall = PickerFit.Inside(new Rect(10, 20, 50, 300), 0.5f);
+            Assert.That(tall.width, Is.EqualTo(50f).Within(1e-3f));
+            Assert.That(tall.height, Is.EqualTo(100f).Within(1e-3f));
+            Assert.That(tall.yMax, Is.EqualTo(320f).Within(1e-3f), "stands on the element's floor");
+        }
+
+        [Test]
+        public void AFigureIsFramedWithHeadRoomAndArmsInside()
+        {
+            // a standing figure: tall and narrow; the view is the height with margins, feet near the floor
+            var (cy, cx, half) = PickerFraming.Fit(0f, 1.7f, -0.2f, 0.2f, 0.68f);
+            float top = cy + half, bottom = cy - half;
+            Assert.That(top, Is.GreaterThanOrEqualTo(1.7f + 0.2f * 1.7f), "head room");
+            Assert.That(bottom, Is.LessThan(0f).And.GreaterThan(-0.2f));
+            Assert.That(cx, Is.EqualTo(0f).Within(1e-4f));
+            // arms out wider than the cell: the view grows so both hands stay inside, the feet stay on the floor
+            var (cy2, cx2, half2) = PickerFraming.Fit(0f, 1.7f, -1.0f, 0.6f, 0.68f);
+            Assert.That(half2 * 0.68f, Is.GreaterThanOrEqualTo(0.8f), "both hands inside");
+            Assert.That(cx2, Is.EqualTo(-0.2f).Within(1e-4f));
+            Assert.That(cy2 - half2, Is.EqualTo(bottom).Within(1e-4f));
         }
 
         [Test]

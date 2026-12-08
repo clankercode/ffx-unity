@@ -57,7 +57,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             public ClassicLibrary.Instance? Instance;
             public StateView3D.BoneDriver? Bones;
             public ReserveIdle.Clip? Clip;
-            public bool ClipKnown, Failed, Framed;
+            public bool ClipKnown, Failed, Framed, Warm;
             public readonly List<DrawCall> Draws = new();
             public Vector3 Centre;
             public float HalfHeight;
@@ -157,7 +157,32 @@ namespace FFXU.Runtime.UI.PartyPicker
             for (int i = 0; i < models.Count; i++)
                 if (models[i].Length > 0) Keep(models[i]);
             Advance(library);
+            if (!_open) WarmOne();
         }
+
+        /// <summary>
+        /// While the option list is up (shut, prefetching), readies one staged member a frame: its first activation,
+        /// first pose and framing happen here, spread over frames, so the select's first frame only shows them. The
+        /// member is parked again at once; nothing is drawn. Counted in <see cref="WarmPoses"/>, not <see cref="Poses"/>.
+        /// </summary>
+        private void WarmOne()
+        {
+            foreach (var m in _kept.Values)
+            {
+                if (m.Warm || m.Instance == null || m.Bones == null || !m.ClipKnown) continue;
+                m.Warm = true;
+                var root = m.Instance.Root;
+                root.SetActive(true);
+                if (m.Clip != null) m.Bones.Play(m.Clip, 0f);
+                if (!m.Framed) Frame(m);
+                root.SetActive(false);
+                WarmPoses++;
+                return;
+            }
+        }
+
+        /// <summary>Members readied while shut by <see cref="WarmOne"/> (each once), for the checks.</summary>
+        internal long WarmPoses;
 
         /// <summary>Shows the members of <paramref name="rows"/> in the game's order (a cell each).</summary>
         internal void Show(IReadOnlyList<PickerRow> rows, ClassicLibrary? library, Color backdrop)
@@ -206,6 +231,16 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal void Tick(GameStateView? view, ClassicLibrary? library)
         {
             if (!_open || _disposed || Suppress) { _renderRequested = false; return; }
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { TickCore(view, library); }
+            finally { TickTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
+        }
+
+        /// <summary>Main-thread time in Tick (posing, framing, fallback draws; Stopwatch ticks), for the checks.</summary>
+        internal static long TickTicks;
+
+        private void TickCore(GameStateView? view, ClassicLibrary? library)
+        {
             if (library != null) Advance(library);
             double t = _clock.Seconds;
             if (view?.Current is { } cur)
@@ -331,6 +366,13 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private void Stage(Member m, ClassicLibrary.Instance model)
         {
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { StageCore(m, model); }
+            finally { StageTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
+        }
+
+        private void StageCore(Member m, ClassicLibrary.Instance model)
+        {
             EnsureStage();
             m.Instance = model;
             var root = model.Root.transform;
@@ -377,7 +419,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void Frame(Member m)
         {
             if (m.Bones == null || m.Bones.BoneCount == 0) { m.Framed = true; m.HalfHeight = 1; m.Centre = StageAt; return; }
-            float lo = float.MaxValue, hi = float.MinValue;
+            // the bones' extent up and across the view (the skin, hair and props reach past the bones: margins)
+            var across = Vector3.Cross(Vector3.up, ViewDir).normalized;
+            float lo = float.MaxValue, hi = float.MinValue, left = float.MaxValue, right = float.MinValue;
             Vector3 sum = Vector3.zero;
             int n = 0;
             for (int i = 0; i < m.Bones.BoneCount; i++)
@@ -387,14 +431,16 @@ namespace FFXU.Runtime.UI.PartyPicker
                 var p = t.position;
                 if (!float.IsFinite(p.x + p.y + p.z)) continue;
                 lo = Mathf.Min(lo, p.y); hi = Mathf.Max(hi, p.y);
+                float x = Vector3.Dot(p, across);
+                left = Mathf.Min(left, x); right = Mathf.Max(right, x);
                 sum += p; n++;
             }
             if (n == 0 || !(hi - lo > 1e-3f)) { m.Framed = true; m.HalfHeight = 1; m.Centre = StageAt; return; }
-            float h = hi - lo;
-            float top = hi + 0.16f * h, bottom = lo - 0.04f * h;
+            var (centreY, centreX, half) = PickerFraming.Fit(lo, hi, left, right, CellAspect);
             var mid = sum / n;
-            m.Centre = new Vector3(mid.x, 0.5f * (top + bottom), mid.z);
-            m.HalfHeight = 0.5f * (top - bottom);
+            mid += across * (centreX - Vector3.Dot(mid, across));
+            m.Centre = new Vector3(mid.x, centreY, mid.z);
+            m.HalfHeight = half;
             m.Framed = true;
             Version++;
         }
@@ -433,12 +479,21 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
             if (_disposed || !_renderRequested || _drawnFrame == Time.frameCount || cameras.Count == 0) return;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             _rpFrame = Time.frameCount;
             EnsureTargets();
-            if (!BuildCommands()) return;
-            context.ExecuteCommandBuffer(_commands!);
-            MarkDrawn();
+            if (BuildCommands())
+            {
+                context.ExecuteCommandBuffer(_commands!);
+                MarkDrawn();
+            }
+            DrawTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
         }
+
+        /// <summary>Main-thread time spent recording the stage's draws (Stopwatch ticks), for the checks.</summary>
+        internal static long DrawTicks;
+        /// <summary>Main-thread time spent staging loaded models (Stopwatch ticks), for the checks.</summary>
+        internal static long StageTicks;
 
         private bool BuildCommands()
         {
@@ -599,6 +654,34 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (obj == null) return;
             if (Application.isPlaying) Object.Destroy(obj);
             else Object.DestroyImmediate(obj);
+        }
+    }
+
+    /// <summary>Lane B150: frames a posed member from its bones' extent (pure, for the tests).</summary>
+    public static class PickerFraming
+    {
+        /// <summary>Head room above the top bone (hair, raised hands), as a share of the bones' height.</summary>
+        public const float Top = 0.22f;
+        /// <summary>Room below the lowest bone (the soles).</summary>
+        public const float Bottom = 0.06f;
+        /// <summary>Room each side of the widest bones (hands, props), as a share of the bones' height.</summary>
+        public const float Side = 0.16f;
+
+        /// <summary>
+        /// The view's centre (height, across) and half-height for bones spanning <paramref name="lo"/>..<paramref name="hi"/>
+        /// up and <paramref name="left"/>..<paramref name="right"/> across, in a cell <paramref name="aspect"/> wide to tall:
+        /// tall enough for the figure with head room, and wide enough that an outstretched pose is not cut at the sides.
+        /// </summary>
+        public static (float CentreY, float CentreX, float HalfHeight) Fit(float lo, float hi, float left, float right, float aspect)
+        {
+            float h = Math.Max(1e-3f, hi - lo);
+            float top = hi + Top * h, bottom = lo - Bottom * h;
+            float half = 0.5f * (top - bottom);
+            float halfWidth = 0.5f * (right - left) + Side * h;
+            if (aspect > 0 && halfWidth / aspect > half) half = halfWidth / aspect;
+            // a taller view than the figure keeps the feet on the floor of the cell
+            float centreY = bottom + half;
+            return (centreY, 0.5f * (left + right), half);
         }
     }
 }
