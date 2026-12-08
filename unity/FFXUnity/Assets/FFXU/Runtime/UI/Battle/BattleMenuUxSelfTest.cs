@@ -43,6 +43,11 @@ namespace FFXU.Runtime.UI.Battle
         private int _p1Actor = -1, _p1InitialCursor = -1, _p1Chooser = -1, _p1Aims, _p1Confirms, _trackHoverActor = -1;
         private int _p2SwapIn = -1, _p2OldChooser = -1, _p2Rows, _p2PortraitsReady;
         private Rect _p2BasePanel;
+        // lane B145: the reserve members' poses at the first picture of each look, to show their idles play
+        private readonly System.Collections.Generic.List<(ushort Slot, string Model, int Motion, float Pose)> _p2Idles = new(), _p2IdlesLater = new();
+        private string _p2IdleNote = "";
+        private long _p2Plays;
+        private int _p2Frames;
         private Vector2 _p1Point;
         private int _lockCureParty, _lockCureEnemy, _lockAttackEnemy, _lockAttackParty, _lockDriftPassed;
         private int _lockSub, _lockChooser = -1, _lockWantActor = -1, _lockSweepStep;
@@ -150,6 +155,27 @@ namespace FFXU.Runtime.UI.Battle
                 TickBefore(host, ui, s, now);
             else
                 Finish(false, "unknown --selftest-battle-ux mode: " + _mode);
+        }
+
+        /// <summary>
+        /// Lane B145: every staged reserve member that has an idle clip moved between the two pictures, and at least
+        /// one plays a clip. The note names each member's motion ("c004 0x1006 moved").
+        /// </summary>
+        private bool ReserveIdlesMoved(out string note)
+        {
+            var line = new System.Text.StringBuilder();
+            int playing = 0, still = 0;
+            foreach (var a in _p2Idles)
+            {
+                float later = float.NaN;
+                foreach (var b in _p2IdlesLater) if (b.Slot == a.Slot) { later = b.Pose; break; }
+                bool moved = !float.IsNaN(later) && Mathf.Abs(later - a.Pose) > 1e-4f;
+                if (a.Motion >= 0) { playing++; if (!moved) still++; }
+                line.Append(line.Length > 0 ? ", " : "").Append(a.Model).Append(' ')
+                    .Append(a.Motion >= 0 ? $"0x{a.Motion:x4}" : "rest").Append(moved ? " moved" : " still");
+            }
+            note = _p2Idles.Count == 0 ? "no staged reserve members" : line.ToString();
+            return playing > 0 && still == 0;
         }
 
         private void TickBefore(GameHost host, Ui ui, Snapshot s, double now)
@@ -907,17 +933,43 @@ namespace FFXU.Runtime.UI.Battle
                     _pendingShot = $"part2-list-{tag}-remastered";
                     _captureWait = 10; _shotSub = 1; return;
                 }
+                // lane B145: a second picture of each look a moment later (the reserve idles have moved on)
                 if (_shotSub == 1)
                 {
-                    LiveLook.Set(true, "selftest-battle-ux");
-                    _pendingShot = $"part2-list-{tag}-classic";
-                    _captureWait = 10; _shotSub = 2; return;
+                    StateView3D.Instance?.DescribeReserveIdles(_p2Idles);
+                    _pendingShot = $"part2-list-{tag}-remastered-b";
+                    _captureWait = 24; _shotSub = 2; return;
                 }
                 if (_shotSub == 2)
                 {
-                    LiveLook.Set(false, "selftest-battle-ux");
-                    _captureWait = 6; _shotSub = 3; return;
+                    StateView3D.Instance?.DescribeReserveIdles(_p2IdlesLater);
+                    if (!ReserveIdlesMoved(out _p2IdleNote))
+                    {
+                        Finish(false, $"part2-swap: reserve idles did not play ({_p2IdleNote})");
+                        return;
+                    }
+                    Debug.Log($"ffx battle-ux: part2-swap ({tag}) reserve idles: {_p2IdleNote}; framing {BattleHudView.Current?.Portraits.Describe()}");
+                    // lane B145: --battle-ux-reserve-cost-seconds=S measures the idles with the swap screen open, then stops
+                    if (GameSettings.Arg("battle-ux-reserve-cost-seconds") != null)
+                    {
+                        if (!_costStarted) { _costStarted = true; StartCoroutine(RunReserveCost()); }
+                        _shotSub = 99; return;
+                    }
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = $"part2-list-{tag}-classic";
+                    _captureWait = 10; _shotSub = 3; return;
                 }
+                if (_shotSub == 3)
+                {
+                    _pendingShot = $"part2-list-{tag}-classic-b";
+                    _captureWait = 24; _shotSub = 4; return;
+                }
+                if (_shotSub == 4)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _captureWait = 6; _shotSub = 5; return;
+                }
+                if (_shotSub == 99) return; // the cost check finishes the run
                 // Click the second row if available (tests walking cursor + Confirm), else row 0
                 int pickRow = view.ReserveRowCount > 1 ? 1 : 0;
                 _p2SwapIn = view.ReserveRowActor(pickRow);
@@ -940,12 +992,101 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 if (swapInActive && !oldChooserActive)
                 {
-                    Finish(true, $"part2-swap ({tag}): Party button opened 0xa ({_p2Rows} rows, {_p2PortraitsReady}/{_p2Rows} portraits ready), clicking row swapped {_p2OldChooser} -> {_p2SwapIn} cleanly");
+                    // lane B145: with the swap screen shut no reserve idle plays (counted over the next 30 frames)
+                    if (view.ReserveOpen) return;
+                    _p2Plays = StateView3D.ReserveIdlePlays; _p2Frames = 0;
+                    Go(43, now);
                     return;
                 }
                 if (now - _phaseAt > 12)
                     Finish(false, $"part2-swap: clicking reserve actor {_p2SwapIn} did not change party (swapInActive={swapInActive}, oldChooserActive={oldChooserActive}, reserveOpen={view.ReserveOpen})");
             }
+
+            // Phase 43 (lane B145): the swap screen is shut; no reserve idle may play from now on
+            if (_phase == 43)
+            {
+                if (++_p2Frames < 30) return;
+                long played = StateView3D.ReserveIdlePlays - _p2Plays;
+                if (played != 0)
+                {
+                    Finish(false, $"part2-swap: {played} reserve idle pose(s) played in 30 frames after the swap screen shut");
+                    return;
+                }
+                Finish(true, $"part2-swap ({tag}): Party button opened 0xa ({_p2Rows} rows, {_p2PortraitsReady}/{_p2Rows} portraits ready, idles {_p2IdleNote}), clicking row swapped {_p2OldChooser} -> {_p2SwapIn} cleanly, 0 idle poses after it shut");
+            }
+        }
+
+        /// <summary>Lane B145: the idles with the swap screen open, playing and held (main-thread work, render, GPU).</summary>
+        private IEnumerator RunReserveCost()
+        {
+            double phaseSeconds = 8.0;
+            if (GameSettings.Arg("battle-ux-reserve-cost-seconds") is { } sArg && double.TryParse(sArg, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+                phaseSeconds = Math.Clamp(parsed, 2.0, 30.0);
+            int prevVsync = QualitySettings.vSyncCount, prevFps = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            var rMain = Rec("CPU Main Thread Frame Time");
+            var rWait = Rec("Gfx.WaitForPresentOnGfxThread");
+            var rGfxWait = Rec("Gfx.WaitForGfxCommandsFromMainThread");
+            var rFps = Rec("WaitForTargetFPS");
+            var rRender = Rec("CPU Render Thread Frame Time");
+            var rGpu = Rec("GPU Frame Time");
+            var phases = new (string Name, bool On)[] { ("held-1", false), ("idle", true), ("held-2", false) };
+            var sb = new StringBuilder();
+            double offWork = 0, onWork = 0, offRender = 0, onRender = 0, offGpu = 0, onGpu = 0;
+            int offCount = 0;
+            try
+            {
+                foreach (var (name, on) in phases)
+                {
+                    StateView3D.ReserveIdleBenchOff = !on;
+                    double warmEnd = Time.realtimeSinceStartupAsDouble + 1.0;
+                    while (Time.realtimeSinceStartupAsDouble < warmEnd) yield return null;
+                    long plays0 = StateView3D.ReserveIdlePlays;
+                    var work = new List<double>(4096);
+                    var render = new List<double>(4096);
+                    var gpu = new List<double>(4096);
+                    var gap = new List<double>(4096);
+                    int frames = 0;
+                    double endAt = Time.realtimeSinceStartupAsDouble + phaseSeconds;
+                    while (Time.realtimeSinceStartupAsDouble < endAt)
+                    {
+                        yield return null;
+                        frames++;
+                        gap.Add(Time.unscaledDeltaTime * 1000.0);
+                        double m = LastMs(rMain);
+                        if (m > 0) work.Add(Math.Max(0.0, m - (Math.Max(LastMsOr0(rWait), LastMsOr0(rGfxWait)) + LastMsOr0(rFps))));
+                        double rt = LastMs(rRender);
+                        if (rt > 0) render.Add(rt);
+                        double g = LastMs(rGpu);
+                        if (g > 0) gpu.Add(g);
+                    }
+                    long plays = StateView3D.ReserveIdlePlays - plays0;
+                    string line = FormattableString.Invariant(
+                        $"{name} ({phaseSeconds:F0}s uncapped, {frames} frames, {plays} poses played, {Screen.width}x{Screen.height}): mainWork {Stats(work)}, render {Stats(render)}, gpu {Stats(gpu)}, gap {Stats(gap)}");
+                    Debug.Log("ffx battle-ux reserve cost: " + line);
+                    sb.Append(sb.Length > 0 ? " | " : "").Append(line);
+                    if (on) { onWork = Mean(work); onRender = Mean(render); onGpu = Mean(gpu); }
+                    else { offWork += Mean(work); offRender += Mean(render); offGpu += Mean(gpu); offCount++; }
+                }
+            }
+            finally
+            {
+                StateView3D.ReserveIdleBenchOff = false;
+                QualitySettings.vSyncCount = prevVsync;
+                Application.targetFrameRate = prevFps;
+                if (rMain.Valid) rMain.Dispose();
+                if (rWait.Valid) rWait.Dispose();
+                if (rGfxWait.Valid) rGfxWait.Dispose();
+                if (rFps.Valid) rFps.Dispose();
+                if (rRender.Valid) rRender.Dispose();
+                if (rGpu.Valid) rGpu.Dispose();
+            }
+            if (offCount > 0) { offWork /= offCount; offRender /= offCount; offGpu /= offCount; }
+            string delta = FormattableString.Invariant(
+                $"delta (idle - held): mainWork {onWork - offWork:+0.000;-0.000;0.000} ms, render {onRender - offRender:+0.000;-0.000;0.000} ms, gpu {onGpu - offGpu:+0.000;-0.000;0.000} ms");
+            Debug.Log("ffx battle-ux reserve cost: " + delta);
+            Finish(true, $"part2-swap reserve cost ({LiveLook.Label}, idles {_p2IdleNote}): {delta}");
         }
 
         private void TickPart2Disabled(GameHost host, Ui ui, Snapshot s, BattleData data, double now)
