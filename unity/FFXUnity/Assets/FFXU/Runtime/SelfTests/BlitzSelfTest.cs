@@ -579,7 +579,46 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_shots == null) yield break;
             string path = Path.Combine(_shots, $"{_shot++:D3}-{tag}.png");
-            yield return new WaitForEndOfFrame();
+            // lane B154: a bare line's picture and its glyph-free twin are one frozen frame: the game held still across
+            // both (a twin taken while the game ran showed the line closing, its band gone, and measured 3.13:1)
+            var mv = Ui.Instance?.Messages;
+            bool bareNow = mv != null && mv.BareBoxesForTest().Length > 0;
+            var host = bareNow ? GameHost.Instance : null;
+            bool held = host != null && host.HoldPause(this, true);
+            try
+            {
+                if (held) { yield return null; yield return null; }
+                yield return new WaitForEndOfFrame();
+                // only a fully open line counts as a sample (one fading in or out is not what the player reads)
+                string bare = mv != null && mv.BareShownForTest() ? mv.BareBoxesForTest() : "";
+                if (!Shoot(path)) yield break;
+                Log($"picture {path}" + (bare.Length > 0 ? $" bare {bare}" : ""));
+                if (bare.Length == 0 || mv == null) yield break;
+                // the same frame without the glyphs (band kept): the contrast measure's true background
+                string under = Path.ChangeExtension(path, null) + "-under.png";
+                mv.HideBareTextForTest(true);
+                try
+                {
+                    yield return null;
+                    yield return new WaitForEndOfFrame();
+                    if (!Shoot(under)) yield break;
+                }
+                finally { mv.HideBareTextForTest(false); }
+                if (mv.BareBoxesForTest() != bare || !mv.BareShownForTest())
+                {
+                    File.Delete(under);
+                    Log($"backdrop {under} dropped: the line moved or closed between the two frames");
+                }
+                else Log($"backdrop {under}");
+            }
+            finally
+            {
+                if (held) host!.HoldPause(this, false);
+            }
+        }
+
+        private static bool Shoot(string path)
+        {
             Texture2D? tex = null, rgb = null;
             try
             {
@@ -588,45 +627,14 @@ namespace FFXU.Runtime.SelfTests
                 rgb.SetPixels32(tex.GetPixels32());
                 rgb.Apply();
                 File.WriteAllBytes(path, rgb.EncodeToPNG());
-                string bare = Ui.Instance?.Messages?.BareBoxesForTest() ?? "";
-                Log($"picture {path}" + (bare.Length > 0 ? $" bare {bare}" : ""));
-                if (bare.Length > 0) _backdropFor = path;
+                return true;
             }
             finally
             {
                 if (tex != null) Destroy(tex);
                 if (rgb != null) Destroy(rgb);
             }
-            // lane B154: the same frame without the glyphs (band kept): the contrast measure's true background
-            if (_backdropFor is { } shown && Ui.Instance?.Messages is { } mv)
-            {
-                _backdropFor = null;
-                mv.HideBareTextForTest(true);
-                try
-                {
-                    yield return null;
-                    yield return new WaitForEndOfFrame();
-                    string under = Path.ChangeExtension(shown, null) + "-under.png";
-                    Texture2D? t2 = null, c2 = null;
-                    try
-                    {
-                        t2 = ScreenCapture.CaptureScreenshotAsTexture();
-                        c2 = new Texture2D(t2.width, t2.height, TextureFormat.RGB24, false);
-                        c2.SetPixels32(t2.GetPixels32());
-                        c2.Apply();
-                        File.WriteAllBytes(under, c2.EncodeToPNG());
-                        Log($"backdrop {under}");
-                    }
-                    finally
-                    {
-                        if (t2 != null) Destroy(t2);
-                        if (c2 != null) Destroy(c2);
-                    }
-                }
-                finally { mv.HideBareTextForTest(false); }
-            }
         }
-        private string? _backdropFor;
 
         // lane B154: the size pictures wait for open play: the swimmers placed (a radar of only the ball and goals at the
         // match's first frame proved nothing) and held a few seconds, so the name tags beside the stat rows are drawn
