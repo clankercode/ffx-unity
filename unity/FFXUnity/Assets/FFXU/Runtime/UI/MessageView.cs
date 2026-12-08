@@ -392,8 +392,29 @@ namespace FFXU.Runtime.UI
                 Mathf.Clamp(top, EdgeMargin, Mathf.Max(EdgeMargin, view.y - size.y - EdgeMargin)));
         }
 
+        /// <summary>
+        /// Lane B154: places a blitzball field window by its script anchor (<c>TOSetMessageWindowPosition</c> on the
+        /// 512x416 screen): 0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right (<see cref="AnchorCorner"/>), 4
+        /// centre. Unknown anchors fall back to <see cref="Anchor"/>.
+        /// </summary>
+        public static Vector2 AnchorPoint(Vector2 view, Vector2 size, int x, int y, int anchor)
+        {
+            if (IsCornerAnchor(anchor)) return AnchorCorner(view, size, x, y, anchor);
+            if (anchor == 4)
+            {
+                float sx = view.x / 512f, sy = view.y / 416f;
+                return new Vector2(
+                    Mathf.Clamp(x * sx - size.x * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, view.x - size.x - EdgeMargin)),
+                    Mathf.Clamp(y * sy - size.y * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, view.y - size.y - EdgeMargin)));
+            }
+            return Anchor(view, size, x, y);
+        }
+
         /// <summary>Whether a field window's anchor is a corner (<see cref="AnchorCorner"/>), not the centre rule.</summary>
         internal static bool IsCornerAnchor(int anchor) => anchor >= 0 && anchor <= 3;
+
+        /// <summary>Whether a blitzball field window's anchor is placed by <see cref="AnchorPoint"/> (0..4).</summary>
+        internal static bool IsBlitzAnchor(int anchor) => anchor >= 0 && anchor <= 4;
 
         /// <summary>
         /// Lane B154: text with nothing to read (only spaces, full-width spaces and line breaks). The blitzball match's
@@ -402,6 +423,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static bool IsBlank(string text)
         {
+            if (string.IsNullOrEmpty(text)) return true;
             foreach (char c in text)
                 if (!char.IsWhiteSpace(c) && c != '　') return false;
             return true;
@@ -521,8 +543,11 @@ namespace FFXU.Runtime.UI
                 w.Fade.Update(m.State, w.Openness, update);
                 w.Draw();
                 w.X = m.X; w.Y = m.Y;
-                // Lane B154: the anchor the script gave the window (outside battle, with --old-message-place off)
-                w.PointAnchor = !OldPlace && !snap.World.Battle && frame.Known ? frame.Anchor : -1;
+                // Lane B154: in blitzball events, honour the script's anchor (0..4) on the 512x416 screen;
+                // outside blitzball keep the existing Anchor placement so shared windows never move.
+                bool blitz = IsBlitzEvent(snap.World.Event);
+                w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
+                    ? frame.Anchor : -1;
                 switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
                 {
                     case FramePlace.Rect:
@@ -671,9 +696,12 @@ namespace FFXU.Runtime.UI
                 Fade.Reset();
                 Shown = false;
                 UseFrameRect = false;
+                PointAnchor = -1;
+                _tight = false;
                 Openness = -1;
                 _drawn = -1;
                 ResetWidthLimit();
+                Panel.style.minWidth = DefaultMinWidth;
             }
 
             private void ResetWidthLimit()
@@ -706,7 +734,7 @@ namespace FFXU.Runtime.UI
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
                 var at = UseFrameRect
                     ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
-                    : IsCornerAnchor(PointAnchor) ? AnchorCorner(view, size, X, Y, PointAnchor)
+                    : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
                     : Anchor(view, size, X, Y);
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)

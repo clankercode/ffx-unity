@@ -374,11 +374,39 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(4), Is.False);
             Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(-1), Is.False);
             Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(3), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzAnchor(4), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzAnchor(5), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzAnchor(-1), Is.False);
+        }
+
+        [TestCase(1280, 960)]  // 4:3 panel (1024x768 / 960x720 Expand)
+        [TestCase(1280, 720)]  // 16:9 panel (720p / 1080p / 1440p)
+        [TestCase(1707, 720)]  // 21:9 panel (2560x1080 / 3440x1440)
+        public void BlitzEncounterLogAtAnchor4ClearsFiveOptionBreakthroughMenuAtEveryAspect(int width, int height)
+        {
+            var view = new UnityEngine.Vector2(width, height);
+            // w0 Breakthrough with 5 options (~280 px tall) at (35, 30) anchor 0
+            var choiceSize = new UnityEngine.Vector2(280, 280);
+            var choiceAt = FFXU.Runtime.UI.MessageView.AnchorPoint(view, choiceSize, 35, 30, 0);
+            // w6 Encounter log (5 lines, ~180 px tall) at (38, 343) anchor 4
+            var logSize = new UnityEngine.Vector2(320, 180);
+            var logAt = FFXU.Runtime.UI.MessageView.AnchorPoint(view, logSize, 38, 343, 4);
+            Assert.That(choiceAt.y + choiceSize.y, Is.LessThan(logAt.y - 40f),
+                $"choice bottom ({choiceAt.y + choiceSize.y:F1}) must sit cleanly above encounter log top ({logAt.y:F1})");
+            Assert.That(logAt.y + logSize.y, Is.LessThanOrEqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin + 0.01f),
+                "encounter log stays inside bottom edge");
+            // Blitz dialogue at (256, 448) anchor 4 stays clamped at the bottom centre; unknown anchor falls back to Anchor
+            var dlg = FFXU.Runtime.UI.MessageView.AnchorPoint(view, new UnityEngine.Vector2(420, 110), 256, 448, 4);
+            Assert.That(dlg.x + 210f, Is.EqualTo(view.x * 0.5f).Within(0.5f));
+            Assert.That(dlg.y + 110f, Is.EqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.5f));
+            Assert.That(FFXU.Runtime.UI.MessageView.AnchorPoint(view, choiceSize, 256, 448, 99),
+                Is.EqualTo(FFXU.Runtime.UI.MessageView.Anchor(view, choiceSize, 256, 448)));
         }
 
         [Test]
         public void ABlankWindowIsOnlySpacesAndBlitzEventsAreNamed()
         {
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlank(null), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlank("\u3000\u3000\n\u3000 \n"), Is.True, "the encounter log opens with full-width spaces");
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlank(""), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlank("\u3000Tidus"), Is.False);
