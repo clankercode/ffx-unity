@@ -1105,7 +1105,8 @@ Every character, monster, aeon, skeleton family, weapon and object with a PS2 `.
 - **Stale maps** (lane B166): `ffxu doctor --cache CACHE` prints how many maps are current, stale (another format)
   or missing, with examples, and the first-run check (`ffxu_game_check`'s `rigMaps`) logs a warning
   `FFXU setup: ...` when any is not current. Both give the rebuild command above; FFX Unity also rewrites a map
-  when its model next loads.
+  when its model next loads. Models without a map that the catalog can never map (no `.chr` skeleton in the
+  archive, such as `c801`-`c817`, `k201`, `k303`, `k403`) count as unmappable, not missing, and give no warning.
 
 ## The rig seam (lane B166)
 
