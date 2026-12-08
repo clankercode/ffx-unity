@@ -528,14 +528,20 @@ namespace FFXU.Runtime.DebugTools
         public void PanGroundDrag(Vector2 prevCanvasPos, Vector2 currCanvasPos, Vector2 canvasSize)
         {
             if (canvasSize.x <= 1f || canvasSize.y <= 1f) return;
+            Vector3 before = DesiredTarget;
             if (TryIntersectDesiredGroundPlane(prevCanvasPos, canvasSize, out Vector3 prevHit)
                 && TryIntersectDesiredGroundPlane(currCanvasPos, canvasSize, out Vector3 currHit))
             {
                 DesiredTarget += prevHit - currHit;
-                return;
             }
-            Vector2 delta = currCanvasPos - prevCanvasPos;
-            PanGround(delta.x / canvasSize.x, delta.y / canvasSize.y, canvasSize.x / canvasSize.y);
+            else
+            {
+                Vector2 delta = currCanvasPos - prevCanvasPos;
+                PanGround(delta.x / canvasSize.x, delta.y / canvasSize.y, canvasSize.x / canvasSize.y);
+            }
+            // A grab follows the pointer at once: move the drawn target by the same step, so the smoothing in
+            // Tick does not leave the grabbed point trailing behind a moving pointer (about 90 px at 1000 px/s).
+            Target += DesiredTarget - before;
         }
 
         public void PanByWorldDelta(Vector3 delta)
@@ -616,11 +622,18 @@ namespace FFXU.Runtime.DebugTools
 
         public void ClampTarget(Bounds worldBounds)
         {
-            float pad = 18f;
-            DesiredTarget = new Vector3(
-                Mathf.Clamp(DesiredTarget.x, worldBounds.min.x - pad, worldBounds.max.x + pad),
-                Mathf.Clamp(DesiredTarget.y, 0f, worldBounds.max.y + 10f),
-                Mathf.Clamp(DesiredTarget.z, worldBounds.min.z - pad, worldBounds.max.z + pad));
+            DesiredTarget = ClampToBounds(DesiredTarget, worldBounds);
+            // Target only leaves the bounds when a pan drag moved it directly (PanGroundDrag).
+            Target = ClampToBounds(Target, worldBounds);
+        }
+
+        private static Vector3 ClampToBounds(Vector3 p, Bounds worldBounds)
+        {
+            const float pad = 18f;
+            return new Vector3(
+                Mathf.Clamp(p.x, worldBounds.min.x - pad, worldBounds.max.x + pad),
+                Mathf.Clamp(p.y, 0f, worldBounds.max.y + 10f),
+                Mathf.Clamp(p.z, worldBounds.min.z - pad, worldBounds.max.z + pad));
         }
 
         public void SnapImmediate()
