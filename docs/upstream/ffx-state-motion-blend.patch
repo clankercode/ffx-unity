@@ -1,5 +1,5 @@
 diff --git a/crates/ffx-state/src/lib.rs b/crates/ffx-state/src/lib.rs
-index b1514d1..2f993e5 100644
+index b1514d1..ce12eba 100644
 --- a/crates/ffx-state/src/lib.rs
 +++ b/crates/ffx-state/src/lib.rs
 @@ -23,7 +23,7 @@ pub use read::{LANGUAGE_UNKNOWN, Reader, read};
@@ -42,11 +42,11 @@ index b1514d1..2f993e5 100644
 +        /// Active clip's live loop length (`+0x720`, 8.8 fixed, `end - start`;
 +        /// `Ch_SetMotionSeq` and `Ch_MotionLoopFrame`).
 +        motion_length: f32,
-+        /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`;
-+        /// `Ch_MotionLoopFrame` takes one off at each wrap). 0 loops forever,
-+        /// but the game also writes 0 when the last loop of a finite count
-+        /// ends, with the frame parked on the clip's last whole frame and the
-+        /// step (`+0x754`) zeroed: a 0 whose frame no longer moves has ended.
++        /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`; 0
++        /// loops forever). `Ch_MotionLoopFrame` takes one off at each wrap;
++        /// on the last loop (1) it parks the frame on the clip's last whole
++        /// frame instead of wrapping, so a 1 whose frame stops at the end has
++        /// finished (the count reaches 0 only on a wrap past the end).
 +        motion_loops_left: i16,
 +        /// Pending loop count for the next motion (`+0x726`, `Ch_MotionSetLoop`;
 +        /// `0xffff` none, written by `Ch_MotionSet` and once `Ch_SetMotionSeq`

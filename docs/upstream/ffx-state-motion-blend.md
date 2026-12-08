@@ -32,7 +32,7 @@ schema block in `docs/state-api.md`, and appends eight fields to `Actor` (22 byt
 | `motion_start` | `MotionStart` | `f32` | `+0x718` | Active clip's live start frame (8.8 fixed `i32 / 256.0`, frames of 1/30 s; `Ch_SetMotionSeq`). |
 | `motion_end` | `MotionEnd` | `f32` | `+0x71c` | Active clip's live end frame (8.8 fixed `i32 / 256.0`; `Ch_SetMotionSeq` stores `end - 1`, i.e. 1/256 below the exclusive end, and `Ch_MotionLoopFrame` wraps past it). |
 | `motion_length` | `MotionLength` | `f32` | `+0x720` | Active clip's live loop length (8.8 fixed `i32 / 256.0`, `end - start`; `Ch_SetMotionSeq` / `Ch_MotionLoopFrame`). |
-| `motion_loops_left` | `MotionLoopsLeft` | `i16` | `+0x724` (`l::MOTION_LOOPS_LEFT`) | Loops left of the active motion (`Ch_MotionGetLoop`; `Ch_MotionLoopFrame` takes one off at each wrap). 0 loops forever, but the game also writes 0 when the last loop of a finite count ends (frame parked on the last whole frame, step `+0x754` zeroed). |
+| `motion_loops_left` | `MotionLoopsLeft` | `i16` | `+0x724` (`l::MOTION_LOOPS_LEFT`) | Loops left of the active motion (`Ch_MotionGetLoop`; 0 loops forever). `Ch_MotionLoopFrame` takes one off at each wrap; on the last loop (1) it parks the frame on the clip's last whole frame instead of wrapping. |
 | `motion_loop` | `MotionLoop` | `u16` | `+0x726` (`l::MOTION_LOOP`) | Pending loop count for the next motion (`Ch_MotionSetLoop`; `0xffff` none, written by `Ch_MotionSet` and once `Ch_SetMotionSeq` has taken it). |
 
 All eight reads are pure read-only `Mem` reads using `ffx_chara::layout` constants where present (`HOKAN`,
@@ -48,8 +48,8 @@ positive frame count and avoids wrapping `end - 1 == -1` (a zero-length clip) to
   ends the blend one update early.
 - **Clip span.** `motion_length` is the clip's playing span in frames (`end_exclusive - start`); use it directly.
   `motion_end` is the game's stored `end_exclusive - 1/256`; `motion_start + motion_length` is the exclusive end.
-- **Loops.** `motion_loops_left` is the game's `i16` (0 endless). A 0 that appears after a count of 1, with the frame
-  no longer advancing, is a finished clip, not an endless one.
+- **Loops.** `motion_loops_left` is the game's `i16` (0 endless). A clip on its last loop (1) stops on its last whole
+  frame rather than wrapping: a 1 whose frame has stopped at `motion_start + motion_length - 1` has finished.
 - **When the countdown holds.** `+0x752` only moves on an update that applies the character's motion
   (`SG_UpdateMotion(chr, apply)` with `apply` non-zero); otherwise it keeps its value.
 

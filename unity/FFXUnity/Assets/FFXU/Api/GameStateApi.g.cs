@@ -626,11 +626,11 @@ public sealed partial class Actor
     /// </summary>
     public float MotionLength;
     /// <summary>
-    /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`;
-    /// `Ch_MotionLoopFrame` takes one off at each wrap). 0 loops forever,
-    /// but the game also writes 0 when the last loop of a finite count
-    /// ends, with the frame parked on the clip's last whole frame and the
-    /// step (`+0x754`) zeroed: a 0 whose frame no longer moves has ended.
+    /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`; 0
+    /// loops forever). `Ch_MotionLoopFrame` takes one off at each wrap;
+    /// on the last loop (1) it parks the frame on the clip's last whole
+    /// frame instead of wrapping, so a 1 whose frame stops at the end has
+    /// finished (the count reaches 0 only on a wrap past the end).
     /// </summary>
     public short MotionLoopsLeft;
     /// <summary>
