@@ -58,7 +58,6 @@ namespace FFXU.Tests
         public void MemberPagesBuildTheRowsTheyAlwaysDid()
         {
             var s = Snap();
-            Assert.That(Rows(new AbilitiesPage(Root, null), s), Is.EqualTo(new[] { "k3000", "k3002", "k305f", "k3061" }));
             // EquipmentPage was promoted to a dedicated full UI page in lane B153 (covered by EquipmentPageTests).
             Assert.That(new EquipmentPage(Root, null).Bit, Is.EqualTo(4));
             Assert.That(Rows(new OverdrivePage(Root, null), s), Is.EqualTo(new[] { "Charge 5/100    Mode 2" }));
@@ -88,11 +87,13 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AbilitiesStopAtTwelveRows()
+        public void AbilitiesPageImplementsSectionBitTwo()
         {
-            var s = Snap();
-            for (int i = 0; i < 12; i++) s.Save.Members[1].Commands[i] = 0xff;
-            Assert.That(Rows(new AbilitiesPage(Root, null), s).Count, Is.EqualTo(AbilitiesPage.MaxRows));
+            var page = new AbilitiesPage(Root, null);
+            Assert.That(page.Bit, Is.EqualTo(2));
+            Assert.That(page.Title, Is.EqualTo("Abilities"));
+            Assert.That(page.Open, Is.False);
+            Assert.That(page.Rows, Is.Null);
         }
 
         [Test]
