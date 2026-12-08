@@ -1112,6 +1112,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      brighter than Classic.
      Result:
 
+150. **Battle: deaths by the game's own kind, party CTB portraits, results equipment** (lane B160 `battle-fixes`;
+     landed cf38c94e; next build). Your reports: pyreflies on machina (lchb02) and on the Oblitzerator, which also
+     faded though a cutscene shows it next (cdsp02); Lulu's CTB portrait side-on (lchb02); Dinonix spiking for a
+     frame (klyt00); results-screen equipment inside out (cdsp02). Try: a machina battle (Luca, lchb02): sparks as
+     the game draws them, no pyreflies. A fiend battle: pyreflies and the fade as before. A boss killed last
+     (Geneaux): pyreflies and a fade from a whole body. The Oblitzerator (cdsp02): it stays for the cutscene. Party
+     CTB portraits face the camera (try Lulu). Win near water: the results equipment isn't inside out. Both looks
+     (F7). Known: the Dinonix spike is the game's own pose (0 drawn faults in ~27,500 frames); the moomba's
+     "ice/fire" name is the game's own text.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
