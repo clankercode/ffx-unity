@@ -42,6 +42,8 @@ namespace FFXU.Runtime.Looks.Water
         };
         /// <summary><c>--water-clarity=default|clearer</c> for this run (the gallery's two clarity levels).</summary>
         public static readonly bool ForcedClearer = GameSettings.Arg("water-clarity")?.ToLowerInvariant() == "clearer";
+        /// <summary>Lane B142: <c>--water-sea=balanced|deep|bright</c> for the water-3 gallery, else balanced.</summary>
+        public static readonly WaterSeaStyle? ForcedSea = WaterRules.ParseSea(GameSettings.Arg("water-sea"));
 
         /// <summary>The setting as it takes effect: Classic under the Classic look, else the run's, else the user's.</summary>
         public static WaterLook Effective(UserSettings settings) =>
@@ -61,6 +63,8 @@ namespace FFXU.Runtime.Looks.Water
         public WaterRules.Clarity? ClarityOverride;
         /// <summary>A check may force the reflectance looking straight down (null: <see cref="F0"/>).</summary>
         public float? F0Override;
+        /// <summary>Lane B142: a check may force the open-sea reflection balance (null: the run's, else balanced).</summary>
+        public WaterSeaStyle? SeaOverride;
         /// <summary>
         /// Lane B127: skip the mirror while the visibility test finds the water hidden (a deck, a floor, a wall in front of
         /// it). <c>--water-vis=off</c> turns it off for the run (the census's "before"); a check may set it.
@@ -88,6 +92,7 @@ namespace FFXU.Runtime.Looks.Water
         // lane B127: High (half size) unless a check or the run asks for Low; there is no Settings row for it
         public int Quality => QualityOverride ?? ForcedQuality ?? 1;
         public WaterRules.Clarity Clarity => ClarityOverride ?? (ForcedClearer ? WaterRules.Clarity.Clearer : WaterRules.Clarity.Default);
+        public WaterSeaStyle Sea => SeaOverride ?? ForcedSea ?? WaterSeaStyle.Balanced;
 
         /// <summary>For the checks: the room's water materials, its plane, the game's mirrored parts hidden.</summary>
         internal int Materials => _materials.Count;
@@ -142,6 +147,8 @@ namespace FFXU.Runtime.Looks.Water
         private static readonly int ClarityId = Shader.PropertyToID("_WaterClarity"),
             ReflectionId = Shader.PropertyToID("_FfxuWaterReflection"), PlaneId = Shader.PropertyToID("_FfxuWaterPlane"),
             ReflectId = Shader.PropertyToID("_FfxuWaterReflect"), ClearId = Shader.PropertyToID("_FfxuWaterClear"),
+            SeaId = Shader.PropertyToID("_FfxuWaterSea"), BoundsId = Shader.PropertyToID("_FfxuWaterBounds"),
+            SeaExtraId = Shader.PropertyToID("_FfxuWaterSeaExtra"),
             MirrorId = Shader.PropertyToID("_FfxuWaterMirror"), ShadowId = Shader.PropertyToID("_FfxuShadow");
         internal const string Keyword = "FFXU_WATER_CLEAR";
 
@@ -153,6 +160,7 @@ namespace FFXU.Runtime.Looks.Water
         private readonly List<WaterRules.Surface> _surfaces = new();
         private readonly List<Rect> _planeAreas = new();
         private WaterRules.Plane? _plane;
+        private Vector4 _featheredBounds = new Vector4(-WaterRules.OpenBound, -WaterRules.OpenBound, WaterRules.OpenBound, WaterRules.OpenBound);
         private string _level = "";
         private int _parts = -1;
         private IReadOnlyList<ClassicLibrary.Part>? _partsRef;
@@ -276,6 +284,7 @@ namespace FFXU.Runtime.Looks.Water
             _surfaces.Clear();
             _planeAreas.Clear();
             _plane = null;
+            _featheredBounds = new Vector4(-WaterRules.OpenBound, -WaterRules.OpenBound, WaterRules.OpenBound, WaterRules.OpenBound);
             _level = "";
             _parts = -1;
             _partsRef = null;
@@ -333,6 +342,7 @@ namespace FFXU.Runtime.Looks.Water
             _plane = WaterRules.FindPlane(_surfaces);
             if (_plane is { } plane)
             {
+                _featheredBounds = WaterRules.FeatheredBounds(plane.Area, _surfaces);
                 for (int i = 0; i < _surfaces.Count; i++)
                 {
                     var s = _surfaces[i];
@@ -470,10 +480,14 @@ namespace FFXU.Runtime.Looks.Water
         private void SetGlobals(bool clear, bool reflections)
         {
             float method = !reflections ? 0 : Method == WaterReflectionMethod.ScreenSpace ? 2 : 1;
+            var sea = WaterRules.SeaTuning.For(Sea);
             // y (drawn) is set by BeforeRender when the mirror is drawn this frame: never an old picture
             Shader.SetGlobalVector(PlaneId, new Vector4(_plane?.Height ?? 0, 0, PlaneReach, 1));
             Shader.SetGlobalVector(ReflectId, new Vector4(method, Ripple, F0Override ?? F0, DebugView));
             Shader.SetGlobalVector(ClearId, new Vector4(clear ? 1 : 0, Tint, 0, 0));
+            Shader.SetGlobalVector(SeaId, sea.ToSeaVector());
+            Shader.SetGlobalVector(BoundsId, _featheredBounds);
+            Shader.SetGlobalVector(SeaExtraId, sea.ToExtraVector());
         }
 
         // ---- the mirror ---------------------------------------------------------------------------------------------------
