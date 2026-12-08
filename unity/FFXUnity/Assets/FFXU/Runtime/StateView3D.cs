@@ -93,6 +93,14 @@ namespace FFXU.Runtime
         public bool LayersOnly => _map == null && _layers.HasLayers && !_layers.RebuiltDrawing;
         /// <summary>Lane R13: the painted room is drawn rebuilt in 3D (planes at the layers' depths, the walk-mesh floor).</summary>
         public bool RoomRebuilt => _layers.RebuiltDrawing;
+        /// <summary>
+        /// Lane B149: true when the shown room has a 3D shadow-receiving floor (an active rebuilt walk-mesh floor, a
+        /// pure 3D map, or a hybrid 3D+2D map with a non-prop 3D floor receiver). Hybrid rooms whose 3D model holds only
+        /// small props (<c>slik04</c>, <c>swin04</c>) return false whenever the rebuild is not drawing.
+        /// </summary>
+        public bool HasShadowFloor =>
+            (_layers.RebuiltDrawing && (_layers.Rebuilt?.HasActiveFloor ?? false))
+            || (_map != null && (!_layers.HasLayers || Looks.ShadowSettings.Has3DFloorReceiver(_map.Parts)));
         /// <summary>Lane R13: the shown painted room's rebuild (for checks), or null.</summary>
         internal Rooms3D.RebuiltRoom? RebuiltRoom => _layers.Rebuilt;
         /// <summary>Lane B26: the drawn room's parts (none while no room is drawn), for the third-person camera's

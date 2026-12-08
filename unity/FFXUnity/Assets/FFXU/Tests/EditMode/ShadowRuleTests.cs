@@ -353,5 +353,64 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(glass);
             }
         }
+
+        [Test]
+        public void RebuiltRoomRuleRaisesHorizontalFillLightsAndCapsIndoorStrength()
+        {
+            // Horizontal character fill light (0 deg, kami01) raises to RebuiltMinElevation (58 deg) and caps strength at 0.42
+            var horiz = -ShadowRule.FromAngles(0f, 0f);
+            var rebuilt = ShadowRule.For("/map/kami/kami01/", horiz, new Vector3(.8f, .8f, .8f), new Vector3(.3f, .3f, .3f), rebuiltRoom: true);
+            Assert.That(ShadowRule.Elevation(rebuilt.Travel), Is.EqualTo(ShadowRule.RebuiltMinElevation).Within(.05f));
+            Assert.That(rebuilt.Strength, Is.EqualTo(ShadowRule.RebuiltMaxStrength).Within(1e-4f));
+
+            // Overhead light (90 deg, ptkl14) clamps to RebuiltMaxElevation (72 deg)
+            var overhead = ShadowRule.For("/map/ptkl/ptkl14/", Vector3.up, Vector3.one, Vector3.zero, rebuiltRoom: true);
+            Assert.That(ShadowRule.Elevation(overhead.Travel), Is.EqualTo(ShadowRule.RebuiltMaxElevation).Within(.05f));
+            Assert.That(overhead.Strength, Is.EqualTo(ShadowRule.RebuiltMaxStrength).Within(1e-4f));
+
+            // Explicit Table override (bsvr04 = 0.30) still wins
+            var hut = ShadowRule.For("/map/bsvr/bsvr04/", horiz, Vector3.one, Vector3.zero, rebuiltRoom: true);
+            Assert.That(hut.Strength, Is.EqualTo(.3f).Within(1e-4f));
+
+            // 3D outdoor rooms (rebuiltRoom: false) keep MinElevation=38 and MaxStrength=0.58 unchanged
+            var outdoor = ShadowRule.For("/map/bsil/bsil00/", horiz, Vector3.one, Vector3.zero, rebuiltRoom: false);
+            Assert.That(ShadowRule.Elevation(outdoor.Travel), Is.EqualTo(ShadowRule.MinElevation).Within(.05f));
+            Assert.That(outdoor.Strength, Is.EqualTo(ShadowRule.MaxStrength).Within(1e-4f));
+        }
+
+        [Test]
+        public void Has3DFloorReceiverDistinguishesPropOnlyHybridMapsFromRealFloors()
+        {
+            var mapShader = Resources.Load<Shader>("ClassicMap");
+            Assert.IsNotNull(mapShader);
+            var goProp = new GameObject("prop");
+            var goFloor = new GameObject("floor");
+            var mProp = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(1, 1, 1)) };
+            var mFloor = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(10, 0.2f, 10)) };
+            var mat = new Material(mapShader);
+            try
+            {
+                mat.SetFloat("_ShadowReceive", 1f);
+                goProp.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 10x10x10 prop (<= PropSize 45)
+                var rProp = goProp.AddComponent<MeshRenderer>();
+                rProp.sharedMaterial = mat;
+                var propOnly = new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0) };
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(propOnly), "save-sphere-only hybrid map has no 3D floor");
+
+                goFloor.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 100x2x100 floor (> PropSize)
+                var rFloor = goFloor.AddComponent<MeshRenderer>();
+                rFloor.sharedMaterial = mat;
+                var withFloor = new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0), new ClassicLibrary.Part(rFloor, mFloor, default, 1, 0) };
+                Assert.IsTrue(ShadowSettings.Has3DFloorReceiver(withFloor), "large receiving map mesh counts as 3D floor");
+            }
+            finally
+            {
+                Object.DestroyImmediate(goProp);
+                Object.DestroyImmediate(goFloor);
+                Object.DestroyImmediate(mProp);
+                Object.DestroyImmediate(mFloor);
+                Object.DestroyImmediate(mat);
+            }
+        }
     }
 }

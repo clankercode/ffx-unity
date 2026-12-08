@@ -1,14 +1,16 @@
-// FFXU (lane R13, rooms-3d): the walk-mesh floor of a painted 2D room rebuilt in 3D (Remastered only). It draws no
-// picture of its own (the painted layers stay what the player sees). Drawn after the layer planes, inside the painting's
-// screen bounds (B51's side fill draws outside them): first it multiplies the main light's real-time shadow into the
-// painting where the floor is the surface in view (Look/Shadows, FFXU_SHADOWS; nothing without it), then it writes its
-// depth (the scene depth SSAO, water and the ground shadows read), and its depth and normal in the prepasses.
+// FFXU (lane R13, rooms-3d; lane B149, room-shadows): the walk-mesh floor of a painted 2D room rebuilt in 3D (Remastered
+// only). It draws no picture of its own (the painted layers stay what the player sees). Drawn after the layer planes,
+// inside the painting's screen bounds (B51's side fill draws outside them): first it multiplies the main light's real-time
+// shadow into the painting where the floor is in view (with stencil deduplication across soft-faded boundary skirts and a
+// slight back-offset so boots, foreground planes and coplanar 3D floors win depth), then writes depth for the core floor
+// and inner collar so water and ground shadows read real floor depth without extending over open drop-offs.
 Shader "FFXU/Rooms3D/Floor"
 {
     Properties
     {
-        _FloorPull("Pull towards the camera for the depth test (share of the distance)", Float) = .003
+        _FloorPull("Pull towards the camera for the depth test (share of the distance)", Float) = 0
         _FloorLit("Shadow strength on the painted floor", Float) = .85
+        _DepthCut("Minimum skirt alpha that writes floor depth", Float) = .85
     }
     SubShader
     {
@@ -20,8 +22,17 @@ Shader "FFXU/Rooms3D/Floor"
             Blend DstColor Zero
             ZWrite Off
             ZTest LEqual
+            Offset 1, 1
             Cull Off
             ColorMask RGB
+            Stencil
+            {
+                Ref 64
+                ReadMask 64
+                WriteMask 64
+                Comp NotEqual
+                Pass Replace
+            }
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
@@ -30,7 +41,7 @@ Shader "FFXU/Rooms3D/Floor"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Assets/FFXU/Runtime/Look/Shadows/Shadows.hlsl"
             CBUFFER_START(UnityPerMaterial)
-            float _FloorPull, _FloorLit;
+            float _FloorPull, _FloorLit, _DepthCut;
             CBUFFER_END
             float _ffx_linear_out;
             #include "RoomFloorCommon.hlsl"
@@ -39,9 +50,11 @@ Shader "FFXU/Rooms3D/Floor"
                 InPainting(i);
             #if FFXU_SHADOWS
                 if (_FfxuShadow.y < .5 || _FfxuShadow.x <= 0) clip(-1);
+                float edge = smoothstep(0.0, 1.0, i.edgeAlpha);
+                if (edge <= .001) clip(-1);
                 float3 n = normalize(i.normal);
                 float facing = saturate(dot(n, _FfxuShadowToLight.xyz) * 4 + .5);
-                float k = _FfxuShadow.x * _FloorLit * facing * (1 - FfxuShadow(i.world));
+                float k = _FfxuShadow.x * _FloorLit * facing * edge * (1 - FfxuShadow(i.world));
                 if (k <= .001) clip(-1);
                 float f = 1 - k;
                 // the target holds the classic shaders' output: gamma values, or linear ones when _ffx_linear_out is set
@@ -60,6 +73,7 @@ Shader "FFXU/Rooms3D/Floor"
             Tags { "LightMode"="UniversalForward" }
             ZWrite On
             ZTest LEqual
+            Offset 1, 1
             Cull Off
             ColorMask 0
             HLSLPROGRAM
@@ -68,10 +82,10 @@ Shader "FFXU/Rooms3D/Floor"
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             CBUFFER_START(UnityPerMaterial)
-            float _FloorPull, _FloorLit;
+            float _FloorPull, _FloorLit, _DepthCut;
             CBUFFER_END
             #include "RoomFloorCommon.hlsl"
-            half4 Frag(V i) : SV_Target { InPainting(i); return 0; }
+            half4 Frag(V i) : SV_Target { InPainting(i); clip(i.edgeAlpha - _DepthCut); return 0; }
             ENDHLSL
         }
         Pass
@@ -80,6 +94,7 @@ Shader "FFXU/Rooms3D/Floor"
             Tags { "LightMode"="DepthOnly" }
             ZWrite On
             ZTest LEqual
+            Offset 1, 1
             Cull Off
             ColorMask 0
             HLSLPROGRAM
@@ -88,10 +103,10 @@ Shader "FFXU/Rooms3D/Floor"
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             CBUFFER_START(UnityPerMaterial)
-            float _FloorPull, _FloorLit;
+            float _FloorPull, _FloorLit, _DepthCut;
             CBUFFER_END
             #include "RoomFloorCommon.hlsl"
-            half4 Frag(V i) : SV_Target { InPainting(i); return 0; }
+            half4 Frag(V i) : SV_Target { InPainting(i); clip(i.edgeAlpha - _DepthCut); return 0; }
             ENDHLSL
         }
         Pass
@@ -100,6 +115,7 @@ Shader "FFXU/Rooms3D/Floor"
             Tags { "LightMode"="DepthNormals" }
             ZWrite On
             ZTest LEqual
+            Offset 1, 1
             Cull Off
             HLSLPROGRAM
             #pragma vertex Vert
@@ -109,12 +125,13 @@ Shader "FFXU/Rooms3D/Floor"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
             CBUFFER_START(UnityPerMaterial)
-            float _FloorPull, _FloorLit;
+            float _FloorPull, _FloorLit, _DepthCut;
             CBUFFER_END
             #include "RoomFloorCommon.hlsl"
             float4 Frag(V i) : SV_Target
             {
                 InPainting(i);
+                clip(i.edgeAlpha - _DepthCut);
                 float3 n = normalize(i.normal);
                 if (dot(n, GetWorldSpaceNormalizeViewDir(i.world)) < 0) n = -n;
             #if defined(_GBUFFER_NORMALS_OCT)
