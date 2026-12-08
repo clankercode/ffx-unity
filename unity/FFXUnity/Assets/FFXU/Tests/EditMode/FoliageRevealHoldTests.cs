@@ -107,10 +107,12 @@ namespace FFXU.Tests
         {
             var hold = new FoliageRevealHold();
             Assert.That(hold.Step(Bsil00, true, true, true, 1.0), Is.EqualTo(Decision.Hold));
-            // the next room arrives uncovered: the old room's hold ends, the new one does not start
+            // the next room arrives uncovered: the old room's hold ends, the new one does not start (nor later if covered)
             Assert.That(hold.Step(Bsil02, true, covered: false, allowed: true, now: 1.2), Is.EqualTo(Decision.Release));
             Assert.That(hold.Holding, Is.False);
             Assert.That(hold.Room, Is.EqualTo(Bsil02));
+            Assert.That(hold.Step(Bsil02, true, covered: true, allowed: true, now: 1.3), Is.EqualTo(Decision.None));
+            Assert.That(hold.Holding, Is.False);
 
             // a new covered room setting up keeps the game held (one hold, no gap)
             hold = new FoliageRevealHold();

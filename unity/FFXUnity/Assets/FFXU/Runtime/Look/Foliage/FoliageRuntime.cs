@@ -241,10 +241,20 @@ namespace FFXU.Runtime.Looks.Foliage
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
 
-        private void OnDestroy()
+        private void OnDisable() => ClearRevealHold();
+
+        private void ClearRevealHold()
         {
             ReleaseRevealHold(_revealHold.ForceRelease(Time.realtimeSinceStartupAsDouble));
+            _holdBlack = false;
+            _pendingRoom = "";
+            _pendingCovered = false;
             Effects.ScreenFilterView.HoldBlack = false;
+        }
+
+        private void OnDestroy()
+        {
+            ClearRevealHold();
             CancelSetup();
             Restore();
             _grass?.Dispose();
@@ -476,12 +486,14 @@ namespace FFXU.Runtime.Looks.Foliage
                     _revealHold.ForceRelease(now);
                     _holdBlack = false;
                     Debug.LogWarning($"ffx foliage: reveal hold for {room} refused: {host.Game?.LastError}");
-                    return;
                 }
-                AudioPause.Hold(_revealAudioOwner, true);
-                _revealHost = host;
-                _holdBlack = blackCover;
-                Debug.Log($"ffx foliage: holding {room} under its cover until the foliage is revealed");
+                else
+                {
+                    AudioPause.Hold(_revealAudioOwner, true);
+                    _revealHost = host;
+                    _holdBlack = blackCover;
+                    Debug.Log($"ffx foliage: holding {room} under its cover until the foliage is revealed");
+                }
             }
             else
             {
