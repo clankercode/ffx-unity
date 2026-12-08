@@ -30,6 +30,7 @@ namespace FFXU.Runtime.SelfTests
         private const ushort MatchRoom = 62;
         private const ushort StoryReturnRoom = 124;
         private const ushort ResultRoom = 212;
+        private const ushort HalftimeRoom = 347;
         internal const double StallSeconds = 20.0;
 
         /// <summary>Parses <c>--blitz-warp=MAP[,ENT]</c>; true only when an explicit non-negative map id is given.</summary>
@@ -171,7 +172,9 @@ namespace FFXU.Runtime.SelfTests
             bool warped = _warpMap < 0;
             double nextWarp = 0;
 
-            bool sawMatch = false, sawBltz = false;
+            bool sawMatch = false, sawBltz = false, sawResults = false;
+            int resultVisits = 0;
+            ushort lastMap = 0;
             double end = Time.realtimeSinceStartupAsDouble + _seconds;
             double nextLine = 0, nextShot = 0, lastChange = Time.realtimeSinceStartupAsDouble;
             string lastKey = "";
@@ -220,6 +223,19 @@ namespace FFXU.Runtime.SelfTests
                 }
                 else if (!sawMatch && _speed != 1 && Math.Abs(host.Game!.Speed - _speed) > 0.01) host.Game.SetSpeed(_speed);
                 if (inMatch) sawBltz = true;
+                // room 212 shows the half-time score and the final results; 347 is the half-time set-up menu
+                if (s.World.Map == ResultRoom && sawMatch && lastMap != ResultRoom) { resultVisits++; Log($"results: room {ResultRoom} shown ({resultVisits})"); }
+                if (s.World.Map == ResultRoom && sawMatch) sawResults = true;
+                lastMap = s.World.Map;
+                // a warped match (--blitz-warp skips the story set-up): after the results the game hands field control
+                // back in whatever room its script leaves the party (grid00 with no story return); that is the match's end
+                if (_warpMap >= 0 && sawResults && !_probe && s.World.Map != ResultRoom && s.World.Map != MatchRoom
+                    && s.World.Map != HalftimeRoom && s.World.PlayerControl && s.Messages.Count == 0)
+                {
+                    yield return Capture("zz-after-results");
+                    Finish(true, $"warped match: room {MatchRoom} played, room {ResultRoom} shown {resultVisits}x (half-time + results), field control back in room {s.World.Map}");
+                    yield break;
+                }
                 if (sawBltz && s.World.Map == StoryReturnRoom && !_probe)
                 {
                     yield return Capture("zz-returned");
