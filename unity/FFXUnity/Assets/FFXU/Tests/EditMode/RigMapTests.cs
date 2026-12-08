@@ -315,16 +315,20 @@ namespace FFXU.Tests.EditMode
                 Assert.IsTrue(view!.ElementFrame(holder, null, 1f, 10, out var frame));
                 Assert.That(Vector3.Distance(frame.GetColumn(3), hand.position), Is.LessThan(1e-5f));
                 // Weapon.R's node is an attach point no skin follows, so the driver never poses it (it would sit at rest
-                // under the hand while the game swings the element): it is carried by the nearest posed named element
-                // (Foot.R on 16 here: the synthetic pose is a line), at the game's relation to it in this pose
+                // under the hand while the game swings the element): it rides its nearest named posed ancestor (Hand.R on
+                // 10), at the game's relation to it in this pose
                 Assert.IsTrue(view.ElementFrame(holder, null, 1f, 30, out var carried));
-                var foot = seam.Bone(CanonicalRig.RightFoot)!;
-                Assert.IsTrue(StateView3D.GameBonePose(holder, null, 1f, 16, out var g16, out var r16));
+                Assert.IsTrue(StateView3D.GameBonePose(holder, null, 1f, 10, out var g10, out var r10));
                 Assert.IsTrue(StateView3D.GameBonePose(holder, null, 1f, 30, out var g30, out var r30));
-                var expected = Matrix4x4.TRS(foot.position, foot.rotation, Vector3.one)
-                    * Matrix4x4.TRS(g16, r16, Vector3.one).inverse * Matrix4x4.TRS(g30, r30, Vector3.one);
+                var expected = Matrix4x4.TRS(hand.position, hand.rotation, Vector3.one)
+                    * Matrix4x4.TRS(g10, r10, Vector3.one).inverse * Matrix4x4.TRS(g30, r30, Vector3.one);
                 Assert.That(Vector3.Distance(carried.GetColumn(3), expected.GetColumn(3)), Is.LessThan(1e-4f));
                 Assert.That(Vector3.Distance(carried.GetColumn(3), weapon.position), Is.GreaterThan(1e-3f), "not the rest node");
+                Assert.IsFalse(seam.SocketFrame(CanonicalRig.WeaponR, out _, out _), "an unposed attach node is no socket frame");
+                // a socket with an offset: the element's frame is the node's, not the node moved by the offset (a grip
+                // measured against the game's element would count the offset twice)
+                Assert.IsTrue(view.ElementFrame(holder, null, 1f, 4, out var headElement));
+                Assert.That(Vector3.Distance(headElement.GetColumn(3), headNode.position), Is.LessThan(1e-5f));
                 // an element nothing names is carried the same way
                 Assert.IsTrue(view.ElementFrame(holder, null, 1f, 35, out var via));
                 Assert.IsTrue(float.IsFinite(via.m03) && float.IsFinite(via.m13) && float.IsFinite(via.m23));
