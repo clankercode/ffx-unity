@@ -48,6 +48,7 @@ namespace FFXU.Runtime.UI.Blitz
             head.AddToClassList("blitz-radar-head");
             _box.Add(head);
             _score = Ui.Label(head, "blitz-radar-score");
+            _score.enableRichText = true; // each number in its team's colour
             _clock = Ui.Label(head, "blitz-radar-clock");
             _plot = new VisualElement { name = "blitz-radar-plot", pickingMode = PickingMode.Ignore };
             _plot.AddToClassList("blitz-radar-plot");
@@ -62,11 +63,25 @@ namespace FFXU.Runtime.UI.Blitz
             Ui.Show(_box, false);
         }
 
+        /// <summary>The self-test's cost hook: Stopwatch ticks spent in <see cref="Render"/> and the plot's drawing.</summary>
+        internal static Action<long>? RenderCost;
+
         internal bool Shown => _shown;
         internal VisualElement Box => _box;
 
         /// <summary>Once per new game update (<see cref="Ui"/>'s render pass).</summary>
         internal void Render(Snapshot s, FfxGame game, bool blocked)
+        {
+            if (RenderCost is { } cost)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                RenderNow(s, game, blocked);
+                cost(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            }
+            else RenderNow(s, game, blocked);
+        }
+
+        private void RenderNow(Snapshot s, FfxGame game, bool blocked)
         {
             bool match = !s.World.Battle && MessageView.IsBlitzEvent(s.World.Event);
             if (!match)
@@ -107,12 +122,14 @@ namespace FFXU.Runtime.UI.Blitz
             if (left != _clockKey)
             {
                 _clockKey = left;
-                _clock.text = left < 0 ? "" : ClockText(left);
+                _clock.text = left < 0 ? "" : ClockText(left) + " left";
             }
         }
 
+        /// <summary>The score with each number in its team's radar colour, so its order can't mislead.</summary>
         internal static string ScoreText(int ours, int theirs) =>
-            ours.ToString(CultureInfo.InvariantCulture) + " – " + theirs.ToString(CultureInfo.InvariantCulture);
+            "<color=#60B0FF>" + ours.ToString(CultureInfo.InvariantCulture) + "</color> – <color=#FF9648>"
+            + theirs.ToString(CultureInfo.InvariantCulture) + "</color>";
 
         internal static string ClockText(int secondsLeft) =>
             (secondsLeft / 60).ToString(CultureInfo.InvariantCulture) + ":" + (secondsLeft % 60).ToString("00", CultureInfo.InvariantCulture);
@@ -148,6 +165,17 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         private void Draw(MeshGenerationContext context)
+        {
+            if (RenderCost is { } cost)
+            {
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                DrawNow(context);
+                cost(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            }
+            else DrawNow(context);
+        }
+
+        private void DrawNow(MeshGenerationContext context)
         {
             var rect = _plot.contentRect;
             float size = Math.Min(rect.width, rect.height);

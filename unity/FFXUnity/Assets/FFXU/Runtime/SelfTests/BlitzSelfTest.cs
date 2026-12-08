@@ -4,6 +4,7 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -27,6 +28,7 @@ namespace FFXU.Runtime.SelfTests
         private const int ConfirmScan = 0x1c;
         private const ushort MatchRoom = 62;
         private const ushort StoryReturnRoom = 124;
+        private const ushort ResultRoom = 212;
         private const double StallSeconds = 20.0;
 
         private string? _shots;
@@ -35,6 +37,9 @@ namespace FFXU.Runtime.SelfTests
         private double _seconds = 600, _shotEvery = 5;
         private int _shot;
         private double _speed = 1;
+        private double _costSeconds;
+        private readonly List<Vector2Int> _sizes = new();
+        private bool _sizesDone, _costInDone, _costing;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -62,6 +67,15 @@ namespace FFXU.Runtime.SelfTests
             _seconds = Math.Max(10, GameSettings.Int("blitz-seconds", 600));
             _shotEvery = Math.Max(1, GameSettings.Int("blitz-shot-every", 5));
             _speed = Math.Clamp(GameSettings.Int("blitz-speed", 1), 1, 8);
+            _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
+            if (GameSettings.Arg("blitz-sizes") is { Length: > 0 } sizes)
+                foreach (var one in sizes.Split(','))
+                {
+                    var wh = one.Split('x');
+                    if (wh.Length == 2 && int.TryParse(wh[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int w)
+                        && int.TryParse(wh[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int h) && w > 0 && h > 0)
+                        _sizes.Add(new Vector2Int(w, h));
+                }
             StartCoroutine(Run());
         }
 
@@ -77,6 +91,8 @@ namespace FFXU.Runtime.SelfTests
             }
             if (host?.View.Current is not { } first) { Finish(false, "no field room within 150 s"); yield break; }
             Log($"start: map {first.World.Map} event {first.World.Event} story {first.World.Story} ctl {first.World.PlayerControl}");
+            // the radar's cost outside a match: it must be one string test a frame
+            if (_costSeconds > 0) yield return MeasureCost("outside", host, Math.Min(_costSeconds, 10));
             bool warped = _warpMap < 0;
             double nextWarp = 0;
 
@@ -125,6 +141,17 @@ namespace FFXU.Runtime.SelfTests
                 {
                     _choiceShot = true;
                     yield return Capture("choice");
+                    if (!_sizesDone && _sizes.Count > 0 && inBltz)
+                    {
+                        _sizesDone = true;
+                        yield return Sizes(host);
+                    }
+                }
+                // the match's cost, measured once beside the play (the radar up, choices still answered)
+                if (_costSeconds > 0 && !_costInDone && inBltz && ui?.Blitz is { Shown: true } && openFor < 0)
+                {
+                    _costInDone = true;
+                    StartCoroutine(MeasureCost("match", host, _costSeconds));
                 }
                 if (openFor < 0) _choiceShot = false;
                 if (now >= nextLine)
@@ -201,8 +228,15 @@ namespace FFXU.Runtime.SelfTests
                 if (tutorial && m.Choice >= 0 && rows > 4 && m.Choice < rows - 1) return DownScan;
                 string text = ui?.GameText is { } t ? MessageView.Clean(t.Message(s, m)) : "";
                 if (text.IndexOf("[V]", StringComparison.Ordinal) >= 0) return TriangleScan;
+                // the half-time / set-up menu (room 347, bltz0200: "ability setting, the six players, OK"): Down to OK,
+                // else Confirm opens a player's ability list again and again
+                string trimmed = text.TrimEnd();
+                if (m.Choice >= 0 && rows > 2 && m.Choice < rows - 1
+                    && (trimmed.EndsWith("ＯＫ", StringComparison.Ordinal) || trimmed.EndsWith("OK", StringComparison.Ordinal)))
+                    return DownScan;
             }
-            return WantsConfirm(s) ? ConfirmScan : 0;
+            // the result screens (room 212, bltz0201) wait for a button with no waiting window: Confirm moves them on
+            return WantsConfirm(s) || s.World.Map == ResultRoom ? ConfirmScan : 0;
         }
 
         private static bool WantsConfirm(Snapshot s)
@@ -257,6 +291,111 @@ namespace FFXU.Runtime.SelfTests
                 if (tex != null) Destroy(tex);
                 if (rgb != null) Destroy(rgb);
             }
+        }
+
+        /// <summary>
+        /// With the game held on a choice window: a picture at each <c>--blitz-sizes</c> size in both looks, then the window
+        /// and the look as they were.
+        /// </summary>
+        private IEnumerator Sizes(GameHost host)
+        {
+            int w0 = Screen.width, h0 = Screen.height;
+            bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
+            host.HoldPause(this, true);
+            try
+            {
+                foreach (var size in _sizes)
+                {
+                    Screen.SetResolution(size.x, size.y, FullScreenMode.Windowed);
+                    double since = Time.realtimeSinceStartupAsDouble;
+                    bool asked = false;
+                    while (Screen.width != size.x || Screen.height != size.y)
+                    {
+                        double t = Time.realtimeSinceStartupAsDouble - since;
+                        if (!asked && t > 1)
+                        {
+                            asked = true;
+                            using var x = WindowX11.Open();
+                            x?.ManagerResize(size.x, size.y);
+                        }
+                        if (t > 3) break;
+                        yield return null;
+                    }
+                    foreach (bool classic in new[] { false, true })
+                    {
+                        bool switched = FFXU.Runtime.Looks.LiveLook.Classic == classic
+                            || FFXU.Runtime.Looks.LiveLook.Set(classic, "blitz self-test");
+                        for (int i = 0; i < 20; i++) yield return null;
+                        yield return new WaitForSeconds(0.5f);
+                        string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
+                        Log($"size {Screen.width}x{Screen.height} (asked {size.x}x{size.y}) look {look}{(switched ? "" : " (refused)")}"
+                            + $" radar {(Ui.Instance?.Blitz?.Box.worldBound.ToString() ?? "-")}");
+                        yield return Capture($"size-{Screen.width}x{Screen.height}-{look}");
+                    }
+                }
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz self-test");
+                Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
+                host.HoldPause(this, false);
+            }
+        }
+
+        /// <summary>
+        /// Frame cost over <paramref name="seconds"/>, uncapped: the main thread's work (less the wait for present), the
+        /// render thread, the GPU, and the radar's own time (its render and its plot), as mean / p95 / p99.
+        /// </summary>
+        private IEnumerator MeasureCost(string label, GameHost host, double seconds)
+        {
+            if (_costing) yield break;
+            _costing = true;
+            int cap = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            Application.targetFrameRate = -1;
+            QualitySettings.vSyncCount = 0;
+            for (int i = 0; i < 30; i++) yield return null;
+            var work = new List<double>(8192);
+            var render = new List<double>(8192);
+            var gpu = new List<double>(8192);
+            var radar = new List<double>(8192);
+            long radarTicks = 0;
+            FFXU.Runtime.UI.Blitz.BlitzRadar.RenderCost = t => radarTicks += t;
+            var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+            var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
+            var gp = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "GPU Frame Time", 4);
+            int frames = 0, shown = 0;
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            yield return null;
+            radarTicks = 0;
+            while (Time.realtimeSinceStartupAsDouble < until && !_done)
+            {
+                yield return null;
+                frames++;
+                if (Ui.Instance?.Blitz is { Shown: true }) shown++;
+                if (main.Valid && main.Count > 0) work.Add(Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
+                if (rt.Valid && rt.Count > 0 && rt.LastValue > 0) render.Add(rt.LastValue * 1e-6);
+                if (gp.Valid && gp.Count > 0 && gp.LastValue > 0) gpu.Add(gp.LastValue * 1e-6);
+                radar.Add(radarTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                radarTicks = 0;
+            }
+            FFXU.Runtime.UI.Blitz.BlitzRadar.RenderCost = null;
+            main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose();
+            Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
+            Log($"cost {label} frames={frames} radar-shown={shown} map {host.View.Current?.World.Map} "
+                + $"main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} radar {Dist(radar)}");
+            _costing = false;
+        }
+
+        private static string Dist(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            v.Sort();
+            double sum = 0;
+            foreach (var x in v) sum += x;
+            double At(double r) => v[Math.Max(0, (int)Math.Ceiling(r * v.Count) - 1)];
+            return string.Format(CultureInfo.InvariantCulture, "mean {0:F4} p95 {1:F4} p99 {2:F4} ms (n={3})",
+                sum / v.Count, At(.95), At(.99), v.Count);
         }
 
         /// <summary>The native match record in one line: score, clock, holder, decisions, four swimmers, stats.</summary>

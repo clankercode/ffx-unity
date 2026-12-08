@@ -985,3 +985,20 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   work … span … main-thread CPU … the box's hold …`, with the player loop's systems over 0.5 ms for a heavy frame.
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
+
+## Blitzball (lane B154)
+
+During a blitzball match (Atel event `bltz0000` in room 62, `bltz0002` for later matches), the native reader
+`ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v1, 384 bytes) gives the score, clock, holder, decision
+bytes, the 16 swimmers' and the ball's positions and four stat rows. It reads them through the event's own variable table,
+so both script layouts work. Outside a `bltz` event it returns 0 and costs one flag test. `BlitzRadar` draws the
+whole-pool radar from it beside the game's HUD. The game's choice windows (Breakthrough, Action Commands, Pass) keep
+the script's anchor corner, never act on hover, and take one pick per opening.
+
+- `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
+  [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe]`: plays the match, answering each choice window with
+  Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
+  and passes when the story returns to room 124. `--blitz-probe` passes as soon as room 62 is seen. It logs the match
+  record once a second (`ffx selftest blitz: match ...`).
+- Recipe from developer save 24 (Luca, story 430): `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-speed=8
+  --blitz-warp=62,0 --blitz-warp-story=440 --blitz-seconds=900`. It runs at ×8 until the match and at ×1 during it.
