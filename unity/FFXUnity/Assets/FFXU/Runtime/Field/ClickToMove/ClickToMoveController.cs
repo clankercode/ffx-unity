@@ -415,6 +415,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (host == null || !host.Started || host.Game is not { } game || host.View.Current is not { } s) return false;
             if (_nav == null) EnsureNav(game, s);
             if (_nav == null || !TryFindPlayer(host.View, out var playerPos, out _)) return false;
+            RefreshKindMap();
             Vector3 approach = ClickToMoveMath.ApproachPointForTalk(target, playerPos, _nav);
             if (ClickToMoveMath.EvaluateTalkReach(target, playerPos, out Vector3 aimPoint, out _))
             {
@@ -496,6 +497,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (PickTalkTarget(ray, out int talkIdx))
             {
                 var target = _talkBuf[talkIdx];
+                RefreshKindMap();
                 Vector3 approach = ClickToMoveMath.ApproachPointForTalk(target, playerPos, _nav);
                 Debug.Log(FormattableString.Invariant(
                     $"ffx click-move: click at ({screenPos.x:F0},{screenPos.y:F0}) picked worker {target.WorkerId} type {target.WorkerType} ({DescribeSlot(host.View, target.ActorSlot)}), worker at {MapData.World(target.PosX, target.PosY, target.PosZ):F1}, reach {target.Reach:F1}; approach {approach:F1}, player {playerPos:F1}"));
@@ -527,6 +529,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             }
 
             // 2. Otherwise cast against the walk mesh floor (with nearby open-floor snap).
+            RefreshKindMap();
             if (_nav.Raycast(ray, out WalkRayHit hit, WalkMeshNav.DefaultSnapRadius, playerPos.y))
             {
                 bool walked = BeginFloorWalk(playerPos, hit.Point, hit.Triangle, false, default);
@@ -556,6 +559,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             if (_nav == null) return;
             Ray ray = cam.ScreenPointToRay(screenPos);
             RaycastsDone++;
+            RefreshKindMap();
             if (_nav.Raycast(ray, out WalkRayHit hit, WalkMeshNav.DefaultSnapRadius, playerPos.y))
             {
                 BeginFloorWalk(playerPos, hit.Point, hit.Triangle, false, default);
@@ -570,6 +574,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             TalkTargetInfo talkTarget)
         {
             if (_nav == null) return false;
+            RefreshKindMap();
             if (!_nav.FindPath(playerPos, goal, _waypoints, -1, goalTriHint)) return false;
 
             _waypointIndex = 0;
@@ -1185,6 +1190,27 @@ namespace FFXU.Runtime.Field.ClickToMove
                 NavSource = "parsed off the main thread";
                 NavMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _navAskedAt) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             }
+        }
+
+        private readonly uint[] _kindMapBuf = new uint[WalkMesh.SwitchKinds];
+
+        /// <summary>Times the live kind map closed or opened a switch triangle (self-tests and the log).</summary>
+        internal int KindMapChanges { get; private set; }
+
+        /// <summary>
+        /// Lane B167: resolves the room's switch-kind triangles (0x30..0x3f) through the game's live kind map before a
+        /// click is placed or a path is searched, so parts of a room a script has closed or opened (lchb13's dock)
+        /// count as the game counts them. One native read of 16 words; nothing in rooms without switch triangles.
+        /// </summary>
+        private void RefreshKindMap()
+        {
+            if (_nav == null || _nav.SwitchTriangleCount == 0) return;
+            if (GameHost.Instance is not { Game: { } game }) return;
+            if (!game.ReadWalkKindMap(_kindMapBuf)) return;
+            if (!_nav.SetKindMap(_kindMapBuf)) return;
+            KindMapChanges++;
+            Debug.Log(FormattableString.Invariant(
+                $"[FFXU] Click-to-move: the room's kind map changed ({_nav.SwitchTriangleCount} switch triangles; 0x30..0x3f = {string.Join(",", _kindMapBuf)})"));
         }
 
         private void InvalidateNav()
