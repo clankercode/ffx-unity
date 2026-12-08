@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 4; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 5; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (4) |
+| `ffxu.api` | 1 | the API version this FFXU runs (5) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -334,6 +334,24 @@ ffxu.log(potion.name .. " power " .. potion.power)        -- Potion power 4
 ffxu.log(ffxu.data.message("scene:bsil0000", 0) or "?")
 ```
 
+## API version 5
+
+`api = 5` in `mod.toml` (lane B161). Everything in API 1 to 4 stays; `ffxu.fire` lets a mod inspect live Remastered
+fire state and safely tune its appearance for the lifetime of the mod. Tuning applies only under the Remastered look
+(Classic is never altered) and is cleared automatically when the mod stops, errors, reloads or is disabled.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.fire.state()` | read-only table `{ enabled, weapon_fire, active, weapon_active, brightness, warmth }` |
+| `ffxu.fire.tune(options)` | applies bounded Remastered fire tuning (`brightness` in `0.5..1.5`, `warmth` in `0.75..1.25`, `weapon_fire` boolean); returns `true`, or `false, reason` on invalid keys/values |
+| `ffxu.fire.reset()` | clears this mod's fire tuning immediately; returns `true` |
+
+```lua
+local st = ffxu.fire.state()
+ffxu.log("fires=" .. st.active .. " weapon_fires=" .. st.weapon_active)
+ffxu.fire.tune({ brightness = 1.15, warmth = 1.05, weapon_fire = true })
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -373,7 +391,7 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests`: API 4's reads (read-only, charged, absent from API 3 mods); API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
+- EditMode `ModdingTests`: API 5's `ffxu.fire` reads, bounded tuning, unload reset, and absence from API 4 mods; API 4's reads (read-only, charged, absent from API 3 mods); API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
   images inside the folder, the store across reloads, its cap and its file, key binds and their refusals, the battlers
   (read-only, unscanned enemies hidden), API 2's events, bundled mods, an API 1 mod without API 2; and API 1's: the TOML
   subset, `mod.toml` (good, each missing field, a wrong api), the sandbox (each

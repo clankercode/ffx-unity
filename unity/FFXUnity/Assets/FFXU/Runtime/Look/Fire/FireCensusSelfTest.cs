@@ -42,7 +42,9 @@ namespace FFXU.Runtime.Looks.Fire
         private bool _done;
         /// <summary>Lane B136: compare each fire's Classic and Remastered pixels on screen (off with --fire-census-no-screen).</summary>
         private bool _screen = true;
-        private readonly FireSource[] _srcBuf = new FireSource[1 + FireDetector.MaxDetected];
+        private (Vector3 From, Vector3 At)? _fireCam;
+        private float _fireCamFov = 45f;
+        private readonly FireSource[] _srcBuf = new FireSource[1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources];
 
         internal static void Install(FireRuntime runtime)
         {
@@ -103,6 +105,31 @@ namespace FFXU.Runtime.Looks.Fire
             }
             test._dumpDraws = GameSettings.Flag("fire-census-dump-draws");
             test._screen = !GameSettings.Flag("fire-census-no-screen");
+            if (ParseFireCam(GameSettings.Arg("fire-cam"), out var cam, out float fov))
+            {
+                test._fireCam = cam;
+                test._fireCamFov = fov;
+            }
+        }
+
+        private static bool ParseFireCam(string? arg, out (Vector3 From, Vector3 At) cam, out float fov)
+        {
+            cam = default;
+            fov = 45f;
+            if (string.IsNullOrEmpty(arg)) return false;
+            var p = arg!.Split(',');
+            if (p.Length < 6) return false;
+            if (!float.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx)
+                || !float.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float fy)
+                || !float.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz)
+                || !float.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx)
+                || !float.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float ty)
+                || !float.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
+                return false;
+            if (p.Length >= 7 && float.TryParse(p[6], NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && f >= 10f && f <= 120f)
+                fov = f;
+            cam = (new Vector3(fx, fy, fz), new Vector3(tx, ty, tz));
+            return true;
         }
 
         private static bool ParseInt(string s, out int v)
@@ -254,7 +281,12 @@ namespace FFXU.Runtime.Looks.Fire
                     ulong vfxBypassed = 0;
                     bool hadCtrl = snap.World.PlayerControl;
 
-                    // Phase 1: Stand still in Game camera.
+                    // Phase 1: Stand still in Game camera (or dev --fire-cam override for targeted shots).
+                    if (_fireCam is { } fc && world != null)
+                    {
+                        world.CloseUpFov = _fireCamFov;
+                        world.CloseUp = fc;
+                    }
                     double tGameEnd = tStart + _dwellSeconds;
                     while (!Late() && Time.realtimeSinceStartupAsDouble < tGameEnd)
                     {
@@ -594,6 +626,7 @@ namespace FFXU.Runtime.Looks.Fire
             }
             finally
             {
+                if (StateView3D.Instance is { } w) { w.CloseUp = null; w.CloseUpFov = 30f; }
                 FireLook.Override = null;
                 FireReplacement.CensusHide = FireReplacement.CensusHideMode.None;
                 FireDetector.LegacyDetection = false;

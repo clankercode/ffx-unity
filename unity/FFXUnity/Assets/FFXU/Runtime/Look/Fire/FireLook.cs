@@ -46,6 +46,11 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>Whether the Remastered fire look is active this frame (always false under Classic).</summary>
         public static bool On => Effective(Override ?? Forced, LiveLook.Classic, UserSettings.Current.RemasteredEffects);
 
+        /// <summary>Lane B161: live count of active Remastered fires (including campfire, environmental, and weapon fires).</summary>
+        public static int ActiveFires => FireRuntime.Instance?.Fire?.ActiveFires ?? 0;
+        /// <summary>Lane B161: live count of active battle weapons/gear burning with Remastered fire.</summary>
+        public static int ActiveWeaponFires => FireRuntime.Instance?.ActiveWeaponFires ?? 0;
+
         /// <summary>Lane B161: whether Remastered battle weapon/gear fire is enabled (always off under Classic).</summary>
         public static bool WeaponFireEnabled { get; set; } = true;
         public static bool WeaponFireOn => On && WeaponFireEnabled;
