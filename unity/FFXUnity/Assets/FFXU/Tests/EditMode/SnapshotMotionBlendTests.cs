@@ -287,7 +287,7 @@ namespace FFXU.Tests.EditMode
             t.Record(12, Sample(0x11094, 4, 2, false, 2f));
             t.Record(13, Sample(0x11094, 4, 1, true, 3f));
             Assert.IsNotNull(t.Failure);
-            Assert.That(t.Failure, Does.Contain("one step per update"));
+            Assert.That(t.Failure, Does.Contain("one step per applied update"));
         }
 
         [Test]
@@ -295,18 +295,18 @@ namespace FFXU.Tests.EditMode
         {
             var wrongStart = new MotionBlendSelfTest.BlendTracker("leader");
             wrongStart.Record(10, Sample(0x11040, 4, 1, true, 20f, 0f, 40f));
-            wrongStart.Record(11, Sample(0x11094, 4, 4, false, 0f));
+            wrongStart.Record(11, Sample(0x11094, 4, 4, false, 1f));
             Assert.That(wrongStart.Failure, Does.Contain("expected hokan-1=3"));
 
             var skipped = new MotionBlendSelfTest.BlendTracker("leader");
             skipped.Record(10, Sample(0x11040, 4, 1, true, 20f, 0f, 40f));
             skipped.Record(11, Sample(0x11094, 4, 3, false, 1f));
             skipped.Record(12, Sample(0x11094, 4, 1, false, 2f));
-            Assert.That(skipped.Failure, Does.Contain("one step per update"));
+            Assert.That(skipped.Failure, Does.Contain("one step per applied update"));
         }
 
         [Test]
-        public void TrackerResyncsAcrossUnsampledUpdates()
+        public void TrackerCountsAppliedUpdatesFromTheFrame()
         {
             // x-left (2026-12-08): updates 113 and 115-116 were not sampled mid-blend and after it.
             var t = new MotionBlendSelfTest.BlendTracker("leader");
@@ -317,12 +317,33 @@ namespace FFXU.Tests.EditMode
             t.Record(117, Sample(0x11040, 4, 1, true, 7f, 0f, 40f));
             t.Record(118, Sample(0x11040, 4, 1, true, 8f, 0f, 40f));
             Assert.IsNull(t.Failure, t.Failure);
+            Assert.AreEqual(1, t.BlendsCompleted);
+
+            // x-left at 15 fps: one snapshot update held two motion steps (frame 1 -> 3, left 3 -> 1).
+            var two = new MotionBlendSelfTest.BlendTracker("leader");
+            two.Record(133, Sample(0x11094, 4, 3, false, 1f, 0f, 28f));
+            two.Record(134, Sample(0x11040, 4, 3, false, 1f, 0f, 40f));
+            two.Record(135, Sample(0x11040, 4, 1, false, 3f, 0f, 40f));
+            two.Record(137, Sample(0x11040, 4, 1, true, 6f, 0f, 40f));
+            Assert.IsNull(two.Failure, two.Failure);
+            Assert.AreEqual(1, two.BlendsCompleted);
+
+            // A change first seen two applied updates in reads hokan-2.
+            var late = new MotionBlendSelfTest.BlendTracker("leader");
+            late.Record(1, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
+            late.Record(2, Sample(0x11040, 4, 2, false, 2f, 0f, 40f));
+            Assert.IsNull(late.Failure, late.Failure);
+            Assert.AreEqual(1, late.BlendsChecked);
+            var lateBad = new MotionBlendSelfTest.BlendTracker("leader");
+            lateBad.Record(1, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
+            lateBad.Record(2, Sample(0x11040, 4, 1, true, 2f, 0f, 40f));
+            Assert.That(lateBad.Failure, Does.Contain("expected hokan-2=2"));
 
             var bad = new MotionBlendSelfTest.BlendTracker("leader");
             bad.Record(110, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
             bad.Record(111, Sample(0x11040, 4, 3, false, 1f, 0f, 40f));
             bad.Record(113, Sample(0x11040, 4, 1, true, 3f, 0f, 40f));
-            Assert.That(bad.Failure, Does.Contain("gap of 2"));
+            Assert.That(bad.Failure, Does.Contain("over 2 applied updates"));
         }
 
         [Test]
@@ -334,11 +355,13 @@ namespace FFXU.Tests.EditMode
             t.Record(2, Sample(8, 4, 3, false, 1f, 0f, 60f, 2));
             t.Record(3, Sample(8, 4, 3, false, 1f, 0f, 60f, 2));
             t.Record(4, Sample(8, 4, 2, false, 2f, 0f, 60f, 2));
+            t.Record(5, Sample(8, 4, 1, false, 3f, 0f, 60f, 2));
+            t.Record(6, Sample(8, 4, 1, true, 4f, 0f, 60f, 2));
             // A wrap takes one loop off; the last loop parks on the end.
-            t.Record(5, Sample(8, 4, 1, false, 59f, 0f, 60f, 2));
-            t.Record(6, Sample(8, 4, 1, true, 0.5f, 0f, 60f, 1));
-            t.Record(7, Sample(8, 4, 1, true, 59f, 0f, 60f, 1));
-            t.Record(8, Sample(8, 4, 1, true, 59f, 0f, 60f, 1));
+            t.Record(7, Sample(8, 4, 1, true, 59f, 0f, 60f, 2));
+            t.Record(8, Sample(8, 4, 1, true, 0f, 0f, 60f, 1));
+            t.Record(9, Sample(8, 4, 1, true, 59f, 0f, 60f, 1));
+            t.Record(10, Sample(8, 4, 1, true, 59f, 0f, 60f, 1));
             Assert.IsNull(t.Failure, t.Failure);
             Assert.AreEqual(1, t.LoopWraps);
 

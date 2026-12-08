@@ -81,6 +81,39 @@ namespace FFXU.Runtime
             return steps <= 0 ? 1f : Mathf.Clamp01(1f - (float)steps / hokan);
         }
 
+        /// <summary>
+        /// Applied motion updates since the clip started (<c>(frame - start) / speed</c>), or -1 when the frame can't
+        /// tell (no speed, past the first loop, or not a whole number of steps).
+        /// </summary>
+        internal static int StepsFromStart(Actor a)
+        {
+            if (!(a.MotionSpeed > 0.05f) || a.MotionLength <= 0f) return -1;
+            float d = a.MotionFrame - a.MotionStart;
+            if (d < -1e-3f || d >= a.MotionLength) return -1;
+            return WholeSteps(d / a.MotionSpeed);
+        }
+
+        /// <summary>
+        /// Applied motion updates between two samples of one clip (<c>SG_UpdateMotion</c> moves the frame by the speed,
+        /// wrapping by the length, and the blend by one step per applied update), or -1 when the frame can't tell (no
+        /// speed, parked on the last loop, or not a whole number of steps).
+        /// </summary>
+        internal static int StepsBetween(float prevFrame, short prevLoops, Actor a)
+        {
+            if (!(a.MotionSpeed > 0.05f) || a.MotionLength <= 0f) return -1;
+            if (prevLoops == 1 && a.MotionLoopsLeft == 1 && a.MotionFrame == prevFrame) return -1;
+            float d = a.MotionFrame - prevFrame;
+            if (d < -1e-3f) d += a.MotionLength;
+            if (d < -1e-3f) return -1;
+            return WholeSteps(d / a.MotionSpeed);
+        }
+
+        private static int WholeSteps(float k)
+        {
+            int n = Mathf.RoundToInt(k);
+            return Mathf.Abs(k - n) < 0.05f ? n : -1;
+        }
+
         /// <summary>The run's verdict: null on a pass, else what failed.</summary>
         internal static string? Verdict(BlendTracker leader, BlendTracker npc)
         {
@@ -91,7 +124,7 @@ namespace FFXU.Runtime
             if (leader.DistinctMotions.Count < 2)
                 return $"leader did not change motion across stand -> walk -> stand ({leader.DistinctMotions.Count} motion id)";
             if (leader.MaxHokanSeen < 2) return $"leader never blended over more than one frame (max hokan {leader.MaxHokanSeen})";
-            if (leader.BlendsChecked == 0) return "no leader motion change seen on consecutive updates";
+            if (leader.BlendsChecked == 0) return "no leader motion change seen within its clip's first loop";
             if (leader.BlendsCompleted == 0) return "no leader blend ran to the done bit (flags 0x10000)";
             if (leader.ActiveClipSamples == 0) return "no active clip (MotionLength > 0) observed on leader";
             return null;
@@ -355,8 +388,10 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Checks one actor's motion blend fields update by update against what <c>SG_UpdateMotion</c> does: after a
-        /// motion change with hokan H the blend steps left (<see cref="StepsLeft"/>) read H-1 and then drop by exactly 1
-        /// per update to 0 (the done bit, <c>flags</c> 0x10000, set on the update after <c>left</c> first reads 1); the
+        /// motion change with hokan H the blend steps left (<see cref="StepsLeft"/>) read H-k after k applied updates and
+        /// drop by exactly 1 per applied update to 0 (the done bit, <c>flags</c> 0x10000, set on the update after
+        /// <c>left</c> first reads 1). Applied updates are counted from the frame's advance over the speed, so a slow
+        /// box that samples two steps in one snapshot update, or skips updates, is still checked exactly; the
         /// clip span of one motion only changes with a new blend; loops_left drops by one per wrap only. Pure, so EditMode tests
         /// can feed it actor sequences.
         /// </summary>
@@ -411,15 +446,17 @@ namespace FFXU.Runtime
                     MotionChanges++;
                     _clipStart = a.MotionStart;
                     _clipLength = a.MotionLength;
-                    // Ch_SetMotionSeq loads hokan (0 as 1) and the same update's applied step takes one off.
+                    // Ch_SetMotionSeq loads hokan (0 as 1) at the clip's start frame; each applied update since took
+                    // one step and moved the frame by the speed.
                     int hokan = Math.Max(1, (int)a.MotionHokan);
-                    if (consecutive)
+                    int k = StepsFromStart(a);
+                    if (k >= 0)
                     {
                         BlendsChecked++;
-                        if (steps != hokan - 1)
+                        if (steps != Math.Max(0, hokan - k))
                             Fail(update, a, string.Format(CultureInfo.InvariantCulture,
-                                "first blend steps left after the change {0} (left={1} done={2}), expected hokan-1={3}",
-                                steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0, hokan - 1));
+                                "first blend steps left after the change {0} (left={1} done={2}) after {3} applied updates, expected hokan-{3}={4}",
+                                steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0, k, Math.Max(0, hokan - k)));
                         _blending = steps > 0;
                         if (Trace.Count < 24)
                             Trace.Add(string.Format(CultureInfo.InvariantCulture, "u{0}:new h={1} s={2}", update, a.MotionHokan, steps));
@@ -429,59 +466,48 @@ namespace FFXU.Runtime
                 }
                 else if (_has)
                 {
-                    int hokan1 = Math.Max(1, (int)a.MotionHokan) - 1;
+                    int hokan = Math.Max(1, (int)a.MotionHokan);
+                    int hokan1 = hokan - 1;
                     bool spanChanged = a.MotionLength > 0f
                         && (Mathf.Abs(a.MotionStart - _clipStart) > 1e-3f || Mathf.Abs(a.MotionLength - _clipLength) > 1e-3f);
                     // No motion step this update (SG_UpdateMotion not applied): every field holds.
                     bool held = steps == _prevSteps && a.MotionFrame == _prevFrame && !spanChanged;
                     // Ch_SetMotionSeq started another clip under the same id (a motion script): the blend reloads.
-                    bool restarted = consecutive && hokan1 > 0 && steps == hokan1 && (spanChanged || steps >= _prevSteps) && !held;
+                    int fromStart = StepsFromStart(a);
+                    bool restarted = hokan1 > 0 && !held && (spanChanged || steps >= _prevSteps)
+                        && (fromStart >= 0 ? steps == Math.Max(0, hokan - fromStart) && fromStart < hokan : consecutive && steps == hokan1);
                     if (spanChanged && consecutive && !restarted && steps != hokan1)
                         Fail(update, a, string.Format(CultureInfo.InvariantCulture,
                             "clip span changed [{0:F3}+{1:F3}] -> [{2:F3}+{3:F3}] without a new blend (steps {4}, hokan {5})",
                             _clipStart, _clipLength, a.MotionStart, a.MotionLength, steps, a.MotionHokan));
-                    if (!consecutive && _blending)
-                    {
-                        // Updates were not sampled (a slow box runs several game updates per frame): over a gap of
-                        // g updates at most g steps go, none come back. Resync; the next whole step is checked again.
-                        long gap = (long)update - _prevUpdate;
-                        if (steps > _prevSteps || steps < _prevSteps - gap)
-                            Fail(update, a, string.Format(CultureInfo.InvariantCulture,
-                                "blend steps left {0} -> {1} over a gap of {2} updates", _prevSteps, steps, gap));
-                        _blending = steps > 0;
-                    }
-                    else if (restarted)
+                    // Applied updates since the last sample, read from the frame's advance: one sampled update may hold
+                    // two (a slow box) and samples may skip updates; -1 when the frame can't tell.
+                    int applied = spanChanged ? -1 : StepsBetween(_prevFrame, _prevLoops, a);
+                    if (restarted)
                     {
                         BlendsChecked++;
                         _blending = true;
                         if (Trace.Count < 24)
                             Trace.Add(string.Format(CultureInfo.InvariantCulture, "u{0}:restart h={1} s={2}", update, a.MotionHokan, steps));
                     }
-                    else if (consecutive && _blending && !held)
+                    else if (!held && (_prevSteps > 0 || steps > 0))
                     {
-                        if (steps != _prevSteps - 1)
+                        if (applied >= 0 ? steps != Math.Max(0, _prevSteps - applied) : steps > _prevSteps)
                             Fail(update, a, string.Format(CultureInfo.InvariantCulture,
-                                "blend steps left {0} -> {1} (left={2} done={3}), expected exactly one step per update",
-                                _prevSteps, steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0));
-                        else
+                                "blend steps left {0} -> {1} (left={2} done={3}) over {4} applied updates (frame {5:F2} -> {6:F2}), expected one step per applied update",
+                                _prevSteps, steps, a.MotionHokanLeft, BlendDone(a) ? 1 : 0, applied, _prevFrame, a.MotionFrame));
+                        else if (steps < _prevSteps)
                         {
-                            CountdownSteps++;
+                            CountdownSteps += _prevSteps - steps;
+                            if (!_blending) _blending = true; // joined part-way: the first sample was mid-blend
                             if (Trace.Count < 24)
                                 Trace.Add(string.Format(CultureInfo.InvariantCulture, "u{0}:{1}->{2}", update, _prevSteps, steps));
+                            if (steps == 0)
+                            {
+                                BlendsCompleted++;
+                                _blending = false;
+                            }
                         }
-                        if (steps == 0)
-                        {
-                            BlendsCompleted++;
-                            _blending = false;
-                        }
-                    }
-                    else if (consecutive && !_blending && steps > 0 && !held)
-                    {
-                        // Joined part-way (the first sample was mid-blend): it must still step by one.
-                        if (steps == _prevSteps - 1) { _blending = true; CountdownSteps++; }
-                        else
-                            Fail(update, a, string.Format(CultureInfo.InvariantCulture,
-                                "blend steps left {0} -> {1} outside a blend (hokan {2})", _prevSteps, steps, a.MotionHokan));
                     }
 
                     // Ch_MotionLoopFrame: under one clip, loops_left only drops by one at a wrap (frame back by the
