@@ -28,6 +28,28 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: the opacity window <paramref name="id"/> is drawn at (-1 when not shown).</summary>
         internal float OpacityForTest(int id) =>
             _windows.TryGetValue(id, out var w) && w.Shown ? w.Panel.resolvedStyle.opacity : -1;
+        /// <summary>For the checks (lane B154): each shown bare window's text box in screen pixels (top-left origin).</summary>
+        internal string BareBoxesForTest()
+        {
+            var b = new System.Text.StringBuilder();
+            foreach (var w in _windows.Values)
+            {
+                if (!w.Shown || !w.Bare) continue;
+                var r = w.Body.worldBound;
+                var panelScale = w.Root.panel?.visualTree?.worldBound.width is float pw && pw > 0 ? Screen.width / pw : 1f;
+                b.Append(b.Length > 0 ? ";" : "").Append(w.Id).Append(':')
+                    .Append(Mathf.RoundToInt(r.x * panelScale)).Append(',').Append(Mathf.RoundToInt(r.y * panelScale)).Append(',')
+                    .Append(Mathf.RoundToInt(r.width * panelScale)).Append(',').Append(Mathf.RoundToInt(r.height * panelScale));
+            }
+            return b.ToString();
+        }
+        /// <summary>For the checks (lane B154): whether a fully opened bare window (no plate) with text is shown.</summary>
+        internal bool BareShownForTest()
+        {
+            foreach (var w in _windows.Values)
+                if (w.Shown && w.Bare && w.State == 2 && w.Panel.resolvedStyle.opacity > 0.99f) return true;
+            return false;
+        }
         /// <summary>For the checks: how far the game has opened window <paramref name="id"/> (0..1; -1 unknown).</summary>
         internal float OpennessForTest(int id) => _windows.TryGetValue(id, out var w) && w.Shown ? w.Openness : -1;
         /// <summary>For the checks: the drawn panel box and viewport size for window <paramref name="id"/>.</summary>
@@ -473,13 +495,6 @@ namespace FFXU.Runtime.UI
             ev != null && ev.IndexOf("bltz", StringComparison.Ordinal) >= 0;
 
         /// <summary>
-        /// Lane B154: whether a field window is drawn as frameless free text (no box or border), matching the game's
-        /// pop window (<c>yiWindowDrawPop</c>, kinds 1 and 2) on blitzball's right-anchored player name tags (<c>a3</c>).
-        /// </summary>
-        internal static bool IsFreeText(string ev, int anchor, short kind, int options) =>
-            IsBlitzEvent(ev) && anchor == 3 && (kind == 1 || kind == 2) && options == 0;
-
-        /// <summary>
         /// Lane B154: one pick per opening of a game choice window. A confirm sent for it latches the list until the
         /// game opens the window again (it left the open state, or opened with other text), so a second click can't land
         /// in the next window the game opens in the same place before this one is seen to close. A confirm the game
@@ -605,8 +620,6 @@ namespace FFXU.Runtime.UI
                 bool blitz = IsBlitzEvent(snap.World.Event);
                 w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
                     ? frame.Anchor : -1;
-                w.SetFreeText(!snap.World.Battle && frame.Known
-                    && IsFreeText(snap.World.Event, w.PointAnchor, frame.Kind, layout.Options.Length));
                 // Lane B154: no plate where the game draws none (its window kind), in every room
                 w.SetBare(!OldPlace && IsBare(snap.World.Battle, frame, layout.Options.Length));
                 switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
@@ -745,19 +758,12 @@ namespace FFXU.Runtime.UI
             internal int State;
             private float _drawn = -1;
             private float _maxWidth = -1;
-            private bool _tight, _freeText;
+            private bool _tight;
             /// <summary>Lane B154: drawn as bare outlined text, no plate (<see cref="IsBare"/>).</summary>
             internal bool Bare { get; private set; }
             /// <summary>Where <see cref="Place"/> put the panel before <see cref="SetTop"/> moved it.</summary>
             internal Rect PlacedBox;
             private float _topOverride = float.NaN;
-
-            internal void SetFreeText(bool freeText)
-            {
-                if (freeText == _freeText) return;
-                _freeText = freeText;
-                Panel.EnableInClassList("ui-free-text", freeText);
-            }
 
             internal void SetBare(bool bare)
             {
@@ -825,7 +831,7 @@ namespace FFXU.Runtime.UI
                 UseFrameRect = false;
                 PointAnchor = -1;
                 _tight = false;
-                SetFreeText(false);
+                SetBare(false);
                 ResetOpening();
                 Openness = -1;
                 _drawn = -1;

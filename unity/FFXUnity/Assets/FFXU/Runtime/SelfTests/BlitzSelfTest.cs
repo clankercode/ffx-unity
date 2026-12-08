@@ -56,13 +56,17 @@ namespace FFXU.Runtime.SelfTests
         private int _warpMap = -1, _warpEntrance, _warpStory;
         private double _seconds = 600, _shotEvery = 5;
         private int _shot;
-        private double _speed = 1;
+        private double _speed = 1, _matchSpeed = 1;
         private double _costSeconds;
         private readonly List<Vector2Int> _sizes = new();
         private bool _sizesDone, _costInDone, _costing;
         // the tutorial's topic to play once before its last row ends it (--blitz-drill, 0 none; 3 = passing)
         private int _drill = 3;
         private bool _drillPicked;
+        private long _matchKey = -1;
+        private bool _sizesOnBare;
+        private string _bareKey = "";
+        private int _bareShots;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -89,8 +93,11 @@ namespace FFXU.Runtime.SelfTests
             _seconds = Math.Max(10, GameSettings.Int("blitz-seconds", 600));
             _shotEvery = Math.Max(1, GameSettings.Int("blitz-shot-every", 5));
             _speed = Math.Clamp(GameSettings.Int("blitz-speed", 1), 1, 8);
+            // the match itself at ×1 unless asked (--blitz-match-speed: a whole-match proof run in less time)
+            _matchSpeed = Math.Clamp(GameSettings.Int("blitz-match-speed", 1), 1, 8);
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
             _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
+            _sizesOnBare = GameSettings.Flag("blitz-sizes-bare");
             if (GameSettings.Arg("blitz-sizes") is { Length: > 0 } sizes)
                 foreach (var one in sizes.Split(','))
                 {
@@ -132,7 +139,11 @@ namespace FFXU.Runtime.SelfTests
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (host.Error.Length != 0) { Finish(false, $"host error: {host.Error}"); yield break; }
                 if (HasStalled(now, lastChange))
-                { Finish(false, $"no state change for {StallSeconds:F0} s: {lastKey}"); yield break; }
+                {
+                    // a bare-picture run is done once its sizes and some lines are in
+                    if (_sizesOnBare && _sizesDone) { Finish(true, $"bare pictures: sizes and {_bareShots} lines"); yield break; }
+                    Finish(false, $"no state change for {StallSeconds:F0} s: {lastKey}"); yield break;
+                }
                 if (host.View.Current is not { } s) continue;
                 if (!warped && now >= nextWarp && s.World.PlayerControl && s.World.Story >= _warpStory)
                 {
@@ -141,10 +152,18 @@ namespace FFXU.Runtime.SelfTests
                     else Log($"warp refused: {host.Game.LastError}");
                 }
                 bool inMatch = IsInMatchRoom(s.World.Map, s.World.Event);
+                // any bltz event (the matches and the tutorial): the radar's steps (sizes, cost, pictures) run there
+                bool inBltz = s.World.Event.IndexOf("bltz", StringComparison.Ordinal) >= 0;
+                // open play can pass 20 s without a window: the match clock or the holder moving is progress too
+                if (ui?.Blitz is { } live && live.State.Active)
+                {
+                    long matchKey = (long)live.State.Clock << 8 | live.State.Holder;
+                    if (matchKey != _matchKey) { _matchKey = matchKey; lastChange = now; }
+                }
                 if (s.World.Map == MatchRoom && !sawMatch)
                 {
                     sawMatch = true;
-                    if (_speed != 1) host.Game!.SetSpeed(1);
+                    if (_speed != _matchSpeed) host.Game!.SetSpeed(_matchSpeed);
                 }
                 else if (!sawMatch && _speed != 1 && Math.Abs(host.Game!.Speed - _speed) > 0.01) host.Game.SetSpeed(_speed);
                 if (inMatch) sawBltz = true;
@@ -169,12 +188,22 @@ namespace FFXU.Runtime.SelfTests
                     _choiceShot = true;
                     yield return Capture("choice");
                 }
-                // the sizes and looks once the radar is up in open play (after the cost window, which they would disturb)
-                if (!_sizesDone && _sizes.Count > 0 && inBltz && ui?.Blitz is { Shown: true } && openFor < 0
-                    && !_costing && (_costSeconds <= 0 || _costInDone))
+                // the sizes and looks once the radar is up in open play (after the cost window, which they would disturb);
+                // with --blitz-sizes-bare, at the first fully drawn bare window instead (subtitles, prompts: any room)
+                bool sizesNow = _sizesOnBare
+                    ? ui?.Messages is { } mv && mv.BareShownForTest()
+                    : inBltz && ui?.Blitz is { Shown: true } && openFor < 0 && !_costing && (_costSeconds <= 0 || _costInDone);
+                if (!_sizesDone && _sizes.Count > 0 && sizesNow)
                 {
                     _sizesDone = true;
                     yield return Sizes(host);
+                }
+                // with --blitz-sizes-bare: one picture per new fully drawn bare line too (the contrast measure's samples)
+                if (_sizesOnBare && _bareShots < 24 && key != _bareKey && ui?.Messages is { } bm && bm.BareShownForTest())
+                {
+                    _bareKey = key;
+                    _bareShots++;
+                    yield return Capture("bare");
                 }
                 // the match's cost, measured once beside the play (the radar up, choices still answered)
                 if (_costSeconds > 0 && !_costInDone && inBltz && ui?.Blitz is { Shown: true } && openFor < 0)
@@ -190,7 +219,7 @@ namespace FFXU.Runtime.SelfTests
                         + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}");
                     if (ui?.Blitz is { } radar && radar.State.Active) Log(DescribeMatch(radar));
                 }
-                if (now >= nextShot && sawMatch)
+                if (now >= nextShot && (sawMatch || inBltz))
                 {
                     nextShot = now + _shotEvery;
                     yield return Capture("t");
@@ -208,6 +237,7 @@ namespace FFXU.Runtime.SelfTests
                 }
             }
             if (_probe && sawMatch && sawBltz) { Finish(true, $"probe: room {MatchRoom} seen (bltz event {sawBltz})"); yield break; }
+            if (_sizesOnBare && _sizesDone) { Finish(true, $"bare pictures: sizes and {_bareShots} lines"); yield break; }
             Finish(false, $"time out: match room seen {sawMatch}, bltz event {sawBltz}, last {lastKey}");
         }
 
@@ -321,7 +351,8 @@ namespace FFXU.Runtime.SelfTests
                 rgb.SetPixels32(tex.GetPixels32());
                 rgb.Apply();
                 File.WriteAllBytes(path, rgb.EncodeToPNG());
-                Log($"picture {path}");
+                string bare = Ui.Instance?.Messages?.BareBoxesForTest() ?? "";
+                Log($"picture {path}" + (bare.Length > 0 ? $" bare {bare}" : ""));
             }
             finally
             {
