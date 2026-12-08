@@ -37,7 +37,8 @@
  *   Entries (entry_count * 40 bytes, same EquipmentGear layout):
  *     [0..2]   slot_id (uint16, 0x5000+slot or 0xffff for unequip/none)
  *     [2]      entry_flags (bit 0 valid, 1 is_armor, 2 equipped_by_current,
- *                           3 equipped_by_other, 4 unequip, 5 celestial)
+ *                           3 equipped_by_other, 4 unequip, 5 celestial:
+ *                           weapon with equip_flags bit 0x01 or formula 0x11..0x13)
  *     [3]      equip_flags (uint8, raw g_Equipment +0x03)
  *     [4..8]   gear_name_rec (uint32, UiText.GearName key, 0 none)
  *     [8]      owner_chr (uint8, 0xff none)

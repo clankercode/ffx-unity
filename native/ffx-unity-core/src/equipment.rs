@@ -340,7 +340,7 @@ fn read_gear_record<S: Source>(
             entry_flags |= ENTRY_EQUIPPED_BY_OTHER;
         }
     }
-    if (r[3] & 0x08) != 0 {
+    if !is_armor && ((r[3] & 0x01) != 0 || matches!(r[8], 0x11..=0x13)) {
         entry_flags |= ENTRY_CELESTIAL;
     }
     Some(EquipmentGear {
@@ -526,7 +526,7 @@ pub fn read<S: Source>(source: &S, update: u32, language: u8) -> EquipmentState 
                 s.dialog_yes = read_plain_text(&mem, yes_ptr);
                 s.dialog_no = read_plain_text(&mem, no_ptr);
             }
-            yn_input_ready = yn_state == 2;
+            yn_input_ready = matches!(yn_state, 1..=2);
         }
     }
 
@@ -967,8 +967,8 @@ mod tests {
         f.put(p + 0x2f, &[20, 15, 10, 10, 18, 17, 12, 11]);
 
         // Gear slots:
-        // slot 0: Tidus weapon (worn), celestial flag 0x08, formula 0x11, power 16, crit 3, 2 slots, no stat boost
-        f.put_gear(0, 10, 0x08, 0, 0, 0, 0x11, 16, 3, 2, [0xff, 0xff, 0xff, 0xff]);
+        // slot 0: Tidus celestial weapon (worn), flag 0x01, formula 0x11, power 16, crit 3, 2 slots, no stat boost
+        f.put_gear(0, 10, 0x01, 0, 0, 0, 0x11, 16, 3, 2, [0xff, 0xff, 0xff, 0xff]);
         // slot 1: Tidus armour (worn), HP +20%
         f.put_gear(1, 20, 0x00, 0, 1, 0, 0, 0, 0, 2, [0x8001, 0xff, 0xff, 0xff]);
         // slot 2: Tidus armour (worn by Yuna in synthetic test!), Str +10% + Break HP Limit

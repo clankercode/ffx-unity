@@ -865,10 +865,6 @@ namespace FFXU.Runtime.UI.FieldMenu
                     meta = $"Power {s.Power}  ·  Crit +{s.Crit}%";
                     if (s.FormulaText.Length > 0) meta += "  ·  " + s.FormulaText;
                 }
-                else if (s.SlotIndex == 1 && s.HasGear && s.Crit > 0)
-                {
-                    meta = $"Crit +{s.Crit}%";
-                }
                 Ui.Show(_meta, meta.Length > 0);
                 if (meta.Length > 0) Ui.Text(_meta, meta);
             }
