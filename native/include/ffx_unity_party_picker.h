@@ -23,7 +23,8 @@ typedef struct ffxu_game ffxu_game;
  * Layout (64 bytes, little-endian):
  *    0 u32 magic "FXPP"        4 u16 version (1)        6 u16 bytes (64)
  *    8 u32 update
- *   12 u8  mode: 1 member select (main menu states 6/7), 2 target window,
+ *   12 u8  mode: 0 none (prefetch rows while plain main menu is up),
+ *               1 member select (main menu states 6/7), 2 target window,
  *               3 member page (L1/R1 switch the member)
  *   13 u8  flags: 0x01 input ready (state 7 / window state 5 / a page),
  *                 0x02 single target (the window has a cursor), 0x04 aeons
