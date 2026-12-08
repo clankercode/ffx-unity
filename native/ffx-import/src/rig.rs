@@ -1480,19 +1480,20 @@ pub fn label_person(
             &globals,
         ));
     }
-    if let Some(p) = pt_map.get(&0x0c) {
-        mapped_bones.push(bone_entry(
-            "LeftEye",
-            usize::from(p.element.cast_unsigned()),
-            &globals,
-        ));
-    }
-    if let Some(p) = pt_map.get(&0x0b) {
-        mapped_bones.push(bone_entry(
-            "RightEye",
-            usize::from(p.element.cast_unsigned()),
-            &globals,
-        ));
+    // Points 0x0c/0x0b are eyes only where they hang under the head: Lulu's (c005) 0x0b is
+    // element 0, the root at her feet, and Rikku's (c007, c041) 0x0c is a bone at her hand.
+    let neck_elem = mapped_bones.iter().find(|b| b.name == "Neck").map(|b| usize::from(b.element));
+    let under_head = |el: usize| {
+        let anc = ancestors(bones, el);
+        anc.contains(&head) || neck_elem.is_some_and(|nk| anc.contains(&nk))
+    };
+    for (id, name) in [(0x0c_u16, "LeftEye"), (0x0b, "RightEye")] {
+        if let Some(p) = pt_map.get(&id) {
+            let el = usize::from(p.element.cast_unsigned());
+            if under_head(el) {
+                mapped_bones.push(bone_entry(name, el, &globals));
+            }
+        }
     }
 
     // Limbs (Unity HumanBodyBones names).
@@ -2957,6 +2958,25 @@ mod tests {
             let toes = rig.bone(&format!("{side}Toes")).unwrap().rest_position;
             assert!(toes[2] < foot[2], "{side}Toes must be in front of the foot");
         }
+    }
+
+    /// Review (B156): eye points that do not hang under the head are not eyes
+    /// (`c005`'s 0x0b is the root at her feet, `c007`'s 0x0c a bone at her hand).
+    #[test]
+    fn eye_points_outside_the_head_are_not_mapped() {
+        let (mut bones, mut points) = synthetic_person(false, false);
+        let eye = bones.len();
+        bones.push(bone(Some(5), [0.3, -0.3, -0.6])); // a real left eye under Head (5)
+        points.push(pt(0x0c, i16::try_from(eye).unwrap()));
+        points.push(pt(0x0b, 0)); // "right eye" on the root
+        let rig = label_person("c_eyes", &bones, &points).expect("should label");
+        assert_eq!(rig.bone("LeftEye").unwrap().element, eye as u16);
+        assert!(rig.bone("RightEye").is_none(), "root is not an eye");
+        // A hand bone is not an eye either.
+        points.retain(|p| p.id != 0x0c);
+        points.push(pt(0x0c, 11));
+        let rig = label_person("c_eyes2", &bones, &points).expect("should label");
+        assert!(rig.bone("LeftEye").is_none(), "hand is not an eye");
     }
 
     #[test]
