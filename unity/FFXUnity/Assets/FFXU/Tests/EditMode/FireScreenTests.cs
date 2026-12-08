@@ -509,8 +509,8 @@ public sealed class FireScreenTests
                 });
             }
 
-            // Draw 0: compact Fire Moogle flame centered 1u above wepGo (slot 9, parent chr slot 4).
-            AddQuad(wepGo.transform.position + new Vector3(0f, 1.0f, 0f), new Vector3(1.2f, 1.4f, 1.0f));
+            // Draw 0: compact Fire Moogle flame with a 6u tall vertical rising particle tail (must stay 1 plume, never split vertically).
+            AddQuad(wepGo.transform.position + new Vector3(0f, 1.5f, 0f), new Vector3(1.1f, 3.0f, 1.0f));
             // Draw 1: elongated Flametongue blade flame spanning 6u along bladeGo local X (slot 11, parent chr slot 1).
             AddQuad(bladeGo.transform.position + new Vector3(0f, 0.5f, 0f), new Vector3(3.2f, 0.6f, 0.5f));
 
