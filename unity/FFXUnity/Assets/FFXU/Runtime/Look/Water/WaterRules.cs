@@ -310,6 +310,33 @@ namespace FFXU.Runtime.Looks.Water
         /// <summary>Minimum unoccluded screen share below which the planar mirror is skipped (0.2% of the viewport).</summary>
         public const float MinScreenCoverage = .002f;
 
+        // ---- lane B159: baked upside-down reflection detection (never hide above-water scenery) -----------------------
+
+        /// <summary>
+        /// Maximum height above the water plane (world units) a baked upside-down reflection renderer may reach.
+        /// Genuine baked reflections (klyt00, znkd07, znkd10) sit wholly at or below the water plane; real buildings,
+        /// ships, docks and bridges extend well above it and must never be hidden.
+        /// </summary>
+        public const float MaxReflectionAboveWater = 2f;
+
+        /// <summary>Minimum underwater seabed triangles required before hiding a renderer as a baked reflection.</summary>
+        public const int MinReflectionTriangles = 8;
+
+        /// <summary>
+        /// Lane B159: whether a non-water map renderer is the game's baked upside-down reflection under
+        /// <paramref name="planeHeight"/> (to hide while the planar mirror replaces it). Requires the renderer's whole
+        /// bounds to stay at or below the water plane, a minimum count of underwater triangles, and a triangle-weighted
+        /// mirrored share across all submeshes at or above <paramref name="minShare"/>.
+        /// </summary>
+        public static bool IsBakedReflection(Bounds bounds, float planeHeight, int seabedTriangles, int mirroredTriangles,
+            float minShare = .6f)
+        {
+            if (bounds.min.y > planeHeight - 2.5f) return false;
+            if (bounds.max.y > planeHeight + MaxReflectionAboveWater) return false;
+            if (seabedTriangles < MinReflectionTriangles || mirroredTriangles <= 0) return false;
+            return mirroredTriangles >= seabedTriangles * minShare;
+        }
+
         // ---- lane B127: is the water seen at all (a deck, a floor or a wall in front of it)? --------------------------
 
         /// <summary>
