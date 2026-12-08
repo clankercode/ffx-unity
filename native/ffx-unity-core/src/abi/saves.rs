@@ -142,24 +142,53 @@ fn eligibility(exec: &mut Exec) -> Result<i32, String> {
     }
 }
 
-/// Whether a save can be loaded now: 1 yes, 2 blocked (an event, a menu, a
-/// movie), 3 battle, 5 a map jump is queued, 6 the title is not ready yet.
-/// Loading is allowed with free control in the field, on the title while its
-/// menu is idle, and while the game holds its own Load screen open for FFXU
-/// (the title's Load choice: the title script waits in it, as it would in
-/// the stock list).
+/// Whether a save can be loaded now (lane B148, load anywhere):
+/// - 1: yes, as the stock load does it (free control in the field, the
+///   title's idle menu, or the game's own Load screen held for FFXU);
+/// - 7: yes, but the load leaves what runs (a cutscene, dialogue, a movie, a
+///   menu): the map jump takes the control as the developers' loader does;
+/// - 3: a battle runs: the frontend leaves it first (`ffxu_request_battle_leave`);
+/// - 5: a map jump is queued (wait for its scene step);
+/// - 6: the title is not ready yet (wait);
+/// - 8: the game's own save screen is open (close it first);
+/// - 2: no event runs yet (boot).
 fn load_eligibility(exec: &mut Exec, field: i32) -> i32 {
     let mem = exec.mem();
-    if mem.read::<u32>(JUMP_REQUEST) != 0 {
+    let map = mem.read::<u32>(CURRENT_MAP);
+    let event = mem.read::<u32>(load::SCRIPT_CONTEXT);
+    load_rule(LoadPlace {
+        jump_queued: mem.read::<u32>(JUMP_REQUEST) != 0,
+        screen: screen::current(),
+        field,
+        title: map == TITLE,
+        booted: map != 0 && event != 0,
+    })
+}
+
+/// What [`load_eligibility`] reads, apart from the game (testable).
+#[derive(Clone, Copy)]
+struct LoadPlace {
+    jump_queued: bool,
+    screen: i32,
+    field: i32,
+    title: bool,
+    booted: bool,
+}
+
+fn load_rule(p: LoadPlace) -> i32 {
+    if p.jump_queued {
         return 5;
     }
-    if screen::current() == screen::LOAD {
-        return 1;
+    match p.screen {
+        screen::LOAD => return 1,
+        screen::SAVE => return 8,
+        _ => (),
     }
-    match field {
+    match p.field {
         1 | 4 => 1,
         3 => 3,
-        _ if mem.read::<u32>(CURRENT_MAP) == TITLE => 6,
+        _ if p.title => 6,
+        _ if p.booted => 7,
         _ => 2,
     }
 }
@@ -492,6 +521,22 @@ pub unsafe extern "C" fn ffxu_take_save_load(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_rule_allows_everywhere_but_the_save_screen_battle_and_changes() {
+        let p = |field, screen, title, booted, jump_queued| {
+            load_rule(LoadPlace { jump_queued, screen, field, title, booted })
+        };
+        assert_eq!(p(1, 0, false, true, false), 1, "free control in the field");
+        assert_eq!(p(4, 0, true, true, false), 1, "the title's idle menu");
+        assert_eq!(p(2, screen::LOAD, true, true, false), 1, "the game's own Load screen");
+        assert_eq!(p(2, 0, false, true, false), 7, "a cutscene, a menu or a movie: leave it");
+        assert_eq!(p(3, 0, false, true, false), 3, "a battle: leave it first");
+        assert_eq!(p(2, screen::SAVE, false, true, false), 8, "the save screen is open");
+        assert_eq!(p(1, 0, false, true, true), 5, "a map change is queued");
+        assert_eq!(p(2, 0, true, true, false), 6, "the title is not ready");
+        assert_eq!(p(2, 0, false, false, false), 2, "no event yet");
+    }
 
     #[test]
     fn embedded_release_host_exposes_pack_and_eligibility_calls() {

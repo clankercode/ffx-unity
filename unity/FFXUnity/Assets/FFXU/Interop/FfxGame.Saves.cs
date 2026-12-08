@@ -15,6 +15,8 @@ namespace FFXU.Interop
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_saves_test_hook(IntPtr game, int action);
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int ffxu_request_battle_leave(IntPtr game);
+        [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_take_save_guard(IntPtr game, [Out] byte[] text, uint cap);
         [DllImport(SaveLibraryName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int ffxu_save_book(IntPtr game);
@@ -46,10 +48,19 @@ namespace FFXU.Interop
         /// <summary>Whether a save can be made here, as of the game's last update: 0 unknown, 1 free control in the
         /// field, 2 blocked (an event, a menu, a movie), 3 battle, 4 the title with its menu idle.</summary>
         public int SaveAvailability => ffxu_save_availability(_game);
-        /// <summary>Whether a save can be loaded here, as of the game's last update (the check the load itself makes):
-        /// 0 unknown, 1 allowed (free control in the field, or the title's menu or Load page), 2 blocked, 3 battle,
-        /// 5 the map is changing, 6 the title is not ready yet.</summary>
+        /// <summary>Whether a save can be loaded here, as of the game's last update (the check the load itself makes;
+        /// lane B148): 0 unknown, 1 allowed (free control in the field, or the title's menu or Load page), 7 allowed,
+        /// leaving what runs (a cutscene, dialogue, a movie, a menu), 3 battle (leave it first:
+        /// <see cref="RequestBattleLeave"/>), 5 the map is changing, 6 the title is not ready yet, 8 the game's save
+        /// screen is open, 2 no event runs yet.</summary>
         public int LoadAvailability => ffxu_load_availability(_game);
+        /// <summary>Lane B148: ends the active battle as an escape through the game's own end-of-battle path, so that a
+        /// load can follow in the field. The outcome arrives in <see cref="RequestResults"/> ("battle leave: ...").</summary>
+        public bool RequestBattleLeave()
+        {
+            try { return ffxu_request_battle_leave(_game) == 1; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         /// <summary>The game's own save writes since the last call, as a JSON array of
         /// <c>{"book","slot","kind","playSeconds"}</c> (book 0 Classic, 1 Anywhere; kind <c>saved</c>, <c>kept</c>: the
         /// write left the slot empty and its last good copy was put back, or <c>failed</c>: the same with no copy).

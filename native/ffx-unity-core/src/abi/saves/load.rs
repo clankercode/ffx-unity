@@ -18,7 +18,9 @@ const FOLDER: u32 = 0x00ce_6ee0;
 const FOLDER_SET: u32 = 0x00ce_72e0;
 const MANAGER: u32 = 0x00ce_81f4;
 const CHECK_CRC: u32 = 0x0064_7d70;
-const CONTEXT: u32 = 0x0132_6b28;
+/// `g_AtelCurrentCtrl`: the running event's ctrl work (0 before the first event).
+pub(super) const SCRIPT_CONTEXT: u32 = 0x0132_6b28;
+const CONTEXT: u32 = SCRIPT_CONTEXT;
 const CTRL_WORKS: u32 = 0x0132_5ba0;
 const ANYWHERE_FOLDER: &str = "C:\\FFXDocuments\\";
 
@@ -153,12 +155,14 @@ pub(super) fn load(
     // again after play keeps that game's maps there (the owner's "Load
     // requires the title screen", shown on the title, 2026-12-04).
     let field = eligibility(exec)?;
-    match load_eligibility(exec, field) {
-        1 => (),
-        3 => return Err("Not in battle.".into()),
+    let place = load_eligibility(exec, field);
+    match place {
+        1 | 7 => (),
+        3 => return Err("Not in battle: leave the battle first.".into()),
         5 => return Err("Not while the map is changing.".into()),
         6 => return Err("The title screen is not ready yet.".into()),
-        _ => return Err("Load requires the title screen or free control in the field.".into()),
+        8 => return Err("Close the save screen first.".into()),
+        _ => return Err("The game has not started yet.".into()),
     }
     if [0, TITLE as u16, OPENING as u16].contains(&u16::from_le_bytes([bytes[0xfa], bytes[0xfb]])) {
         return Err("This save does not return to a playable map.".into());
