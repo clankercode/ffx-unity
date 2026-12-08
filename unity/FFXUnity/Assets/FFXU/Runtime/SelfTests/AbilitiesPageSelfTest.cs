@@ -9,6 +9,7 @@ using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.PartyPicker;
 using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
 
@@ -120,16 +121,16 @@ namespace FFXU.Runtime.SelfTests
                 if (members <= 1) break;
                 byte before = st.Chr;
                 int next = (st.PlayerPos + 1) % members;
-                if (!page.ClickMemberForTest(next)) { Finish(false, $"member click {next} refused"); yield break; }
+                if (!ClickMember(ui!, page, next)) { Finish(false, $"member click {next} refused"); yield break; }
                 yield return WaitUntil(() => page.State.Chr != before && page.State.ListReady, $"member {next} shown");
                 yield return WaitSeconds(0.3);
             }
             if (_done) yield break;
             if (members > 1 && seen.Count < Math.Min(members, 2)) { Finish(false, $"visited {seen.Count} of {members} members"); yield break; }
-            _summary.Add($"members {seen.Count}/{members}");
+            _summary.Add($"members {seen.Count}/{members} via {(ui!.Field.Picker.StripOpen ? "B150 strip" : "page buttons")}");
 
             // 3. a field spell: refused on a full target, cast on a hurt one; refused at the list when nobody needs it
-            yield return FieldSpell(host, page);
+            yield return FieldSpell(host, ui!, page);
             if (_done) yield break;
 
             if (_costSeconds > 0)
@@ -141,7 +142,7 @@ namespace FFXU.Runtime.SelfTests
             // 4. Back closes the page (then the main menu)
             yield return WaitUntil(() => page.State.ListReady || page.State.TargetReady, "input before Back");
             if (_done) yield break;
-            if (!page.ClickBackForTest()) { Finish(false, "Back refused"); yield break; }
+            if (!Back(ui!, page)) { Finish(false, "Back refused"); yield break; }
             yield return WaitUntil(() => !page.Open && host.View.Current is { } cs && (cs.Menus.MainMask & 4u) == 0, "page closed by Back");
             if (_done) yield break;
             yield return WaitSeconds(0.4);
@@ -193,7 +194,29 @@ namespace FFXU.Runtime.SelfTests
             yield return Capture($"03-member-{st.Chr}.png");
         }
 
-        private IEnumerator FieldSpell(GameHost host, AbilitiesPage page)
+        /// <summary>A member switch: lane B150's strip when attached (its click taps the game's L1/R1), else the page's ◀/▶.</summary>
+        private static bool ClickMember(Ui ui, AbilitiesPage page, int pos)
+        {
+            var picker = ui.Field.Picker;
+            return picker.StripOpen ? picker.StripClickForTest(pos) : page.ClickMemberForTest(pos);
+        }
+
+        /// <summary>A target click: lane B150's cards when they are shown, else the page's own list (aeons).</summary>
+        private static bool ClickTarget(Ui ui, AbilitiesPage page, int row)
+        {
+            var picker = ui.Field.Picker;
+            if (!picker.CardsOpen) return page.ClickTargetForTest(row);
+            int slot = picker.Model.IndexOfRow(row);
+            return slot >= 0 && picker.ClickForTest(slot);
+        }
+
+        private static bool Back(Ui ui, AbilitiesPage page)
+        {
+            var picker = ui.Field.Picker;
+            return picker.CardsOpen ? picker.BackForTest() : page.ClickBackForTest();
+        }
+
+        private IEnumerator FieldSpell(GameHost host, Ui ui, AbilitiesPage page)
         {
             // find a member with a field spell (Cure etc.), switching with the member taps
             int members = Math.Max(1, (int)page.State.Members);
@@ -204,7 +227,7 @@ namespace FFXU.Runtime.SelfTests
                 if (row < 0) row = FirstFieldRow(page.State, usable: false);
                 if (row >= 0 || members <= 1) break;
                 byte before = page.State.Chr;
-                page.ClickMemberForTest((page.State.PlayerPos + 1) % members);
+                ClickMember(ui, page, (page.State.PlayerPos + 1) % members);
                 yield return WaitUntil(() => page.State.Chr != before && page.State.ListReady, "member with a field spell");
             }
             if (_done) yield break;
@@ -231,6 +254,14 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitUntil(() => page.State.TargetReady, $"target window for 0x{spell.Id:x4}");
             if (_done) yield break;
             yield return WaitSeconds(0.3);
+            // lane B150: party targets are the picker's cards, drawn over the page; the page's own list stays hidden
+            if (!page.State.TargetAeons)
+            {
+                yield return WaitUntil(() => ui.Field.Picker.CardsOpen && page.PickerCards, "B150 target cards");
+                if (_done) yield break;
+                if (page.OwnTargetsShown) { Finish(false, "page target list shown under the picker's cards"); yield break; }
+                _summary.Add($"targets via B150 cards ({ui.Field.Picker.Model.Rows.Count})");
+            }
             yield return Capture("06-target-remastered.png");
             LiveLook.Set(true, "abilities selftest");
             yield return WaitSeconds(0.3);
@@ -247,7 +278,7 @@ namespace FFXU.Runtime.SelfTests
             }
             if (ts.TargetSingle && invalid >= 0)
             {
-                page.ClickTargetForTest(invalid);
+                ClickTarget(ui, page, invalid);
                 yield return WaitUntil(() => page.State.TargetCursor == invalid && !page.Driver.Busy, "walk to a full-HP target");
                 if (_done) yield break;
                 yield return WaitSeconds(0.6);
@@ -257,13 +288,13 @@ namespace FFXU.Runtime.SelfTests
             if (valid < 0)
             {
                 _summary.Add("no hurt target (cast not tried; run with --abilities-hurt-battle)");
-                page.ClickBackForTest();
+                Back(ui, page);
                 yield return WaitUntil(() => !page.State.TargetOpen && page.State.ListReady, "target window closed by Back");
                 yield break;
             }
             byte chr = ts.TargetAeons ? ts.Summons[valid] : ts.Players[valid];
             uint hpBefore = MemberHp(host, chr);
-            page.ClickTargetForTest(valid);
+            ClickTarget(ui, page, valid);
             yield return WaitUntil(() => page.State.Mp < mpBefore || MemberHp(host, chr) > hpBefore, "the cast");
             if (_done) yield break;
             yield return WaitSeconds(0.8);
@@ -273,7 +304,7 @@ namespace FFXU.Runtime.SelfTests
             if (page.State.TargetOpen)
             {
                 yield return WaitUntil(() => page.State.TargetReady, "target input after cast");
-                page.ClickBackForTest();
+                Back(ui, page);
                 yield return WaitUntil(() => !page.State.TargetOpen && page.State.ListReady, "back to the list");
             }
             _ = spellName;
@@ -399,9 +430,12 @@ namespace FFXU.Runtime.SelfTests
             var render = new List<double>(4096);
             var gpu = new List<double>(4096);
             var pageMs = new List<double>(4096);
-            long ticks = 0;
+            var pickerMs = new List<double>(4096);
+            long ticks = 0, pickerTicks = 0;
             AbilitiesPage.RenderCost = t => ticks += t;
             AbilitiesPage.PumpCost = t => ticks += t;
+            PartyPickerView.RenderCost = t => pickerTicks += t;
+            PartyPickerView.PumpCost = t => pickerTicks += t;
             var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
             var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
             var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
@@ -426,14 +460,17 @@ namespace FFXU.Runtime.SelfTests
                     else gcKnown = false;
                 }
                 pageMs.Add(ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
-                ticks = 0;
+                pickerMs.Add(pickerTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                ticks = 0; pickerTicks = 0;
             }
             AbilitiesPage.RenderCost = null;
             AbilitiesPage.PumpCost = null;
+            PartyPickerView.RenderCost = null;
+            PartyPickerView.PumpCost = null;
             main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose();
             Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
             Debug.Log($"ffx selftest abilities: cost {label} frames={frames} main-work {Dist(work)} render {Dist(render)} "
-                + $"gpu {Dist(gpu)} abilities-page {Dist(pageMs)} "
+                + $"gpu {Dist(gpu)} abilities-page {Dist(pageMs)} b150-picker {Dist(pickerMs)} "
                 + (gcKnown ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcFrames} frames allocating)" : AllocCounter.NotMeasurable));
         }
 
