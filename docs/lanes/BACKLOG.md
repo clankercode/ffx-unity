@@ -709,7 +709,13 @@ and room). Grouped by cause; started lanes first.
   Both bullets: **lane B165 `shadows-outlines`** (Opus, brief `docs/lanes/briefs/B165-shadows-outlines.md`).
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
-  `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`).
+  `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`). **Landed 2ad6728e** (owner check 149;
+  Opus-high review: land with follow-ups, 1 fix b3f0a55d: only catalogued FireWall rules build multi-plume walls, so
+  9 wreckage fires and 2 klyt03 braziers are no longer 10-30× too bright; peak median 1.03, worst mean 4.86 → 1.58,
+  no night overshoot; weapon fire `+0xe90` matches upstream, Lulu Fire Moogle 360/360 frames tracked at 84 and
+  136 fps; native 362/0/2, Fire|IntroFire|TorchBob|Modding 136/136, sweep 3/3, census 28 rooms 0 missing 0 doubled).
+  Follow-ups: narrow fires in mid/bright rooms still mean 1.27× Classic (silhouette area, not gain); the 20-battle
+  leak check not run live; no developer save has Firestrike gear; klyt10 wall needs multi-frame census sampling.
 - **Small items**: reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
   shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
   (luca08); a teal underwater-like tint in a dry room at lchb13 (owner save 133). **Lane B163 `small-fixes`** (Opus,
