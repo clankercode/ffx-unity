@@ -342,8 +342,61 @@ namespace FFXU.Tests
             double now = 1;
             d.ClickCell(0, s, now);
             Assert.That(Drive(d, s, ref now), Is.EqualTo(AbilitiesDriver.ScanConfirm));
-            d.ClickCell(0, s, now);
+            Assert.That(d.ClickCell(0, s, now), Is.False, "post-commit hold refuses a second click");
             Assert.That(Drive(d, s, ref now), Is.EqualTo(0), "the game hasn't moved: no second Confirm yet");
+        }
+
+        [Test]
+        public void DoubleClickOrInFlightClickOnTargetNeverCastsTwice()
+        {
+            var s = Yuna();
+            s.Flags = AbilitiesState.FlagOpen | AbilitiesState.FlagTargetOpen | AbilitiesState.FlagTargetReady
+                | AbilitiesState.FlagSingleTarget;
+            s.CtrlState = 0xb; s.Command = Cure; s.TargetCount = 3; s.TargetCursor = 0; s.TargetMask = 0b001;
+            var d = new AbilitiesDriver();
+            double now = 1;
+            Assert.That(d.ClickTarget(0, s, now), Is.True);
+            Assert.That(Drive(d, s, ref now), Is.EqualTo(AbilitiesDriver.ScanConfirm));
+            // rapid second click before the game leaves 0xb must be refused
+            Assert.That(d.ClickTarget(0, s, now + 0.05), Is.False);
+            // cast runs (0xb -> 0xc -> 0xb) while TargetOpen stays true
+            s.CtrlState = 0xc; s.Flags &= unchecked((ushort)~AbilitiesState.FlagTargetReady);
+            Assert.That(d.ClickTarget(0, s, now + 0.1), Is.False, "cast in flight refuses clicks");
+            Assert.That(Drive(d, s, ref now), Is.EqualTo(0));
+            s.CtrlState = 0xb; s.Flags |= AbilitiesState.FlagTargetReady;
+            Assert.That(Drive(d, s, ref now), Is.EqualTo(0), "returning to 0xb must not fire a second cast");
+        }
+
+        [Test]
+        public void ScrollingOrStaleRowsAndTargetsNeverConfirm()
+        {
+            // clicking while the list is scrolling (!ListReady) is refused
+            var s = Yuna();
+            s.Flags = AbilitiesState.FlagOpen;
+            var d = new AbilitiesDriver();
+            Assert.That(d.ClickCell(0, s, 1), Is.False);
+            Assert.That(d.Tap(AbilitiesDriver.ScanDown, s, 1), Is.False);
+
+            // walking to row 0, then the list changes row 0 to a different command: aborts instead of confirming
+            s = Yuna();
+            s.CursorRow = 1; s.Column = 0;
+            double now = 1;
+            Assert.That(d.ClickCell(0, s, now), Is.True);
+            Assert.That(Drive(d, s, ref now), Is.EqualTo(AbilitiesDriver.ScanUp));
+            s.CursorRow = 0;
+            s.Rows[0] = Row(Esuna, AbilitiesState.CategoryWhite, 5, true, true);
+            Assert.That(Drive(d, s, ref now), Is.EqualTo(0), "command id changed at target row: abort");
+            Assert.That(d.Busy, Is.False);
+
+            // Cancel requested in the target window must not spill into the list once the target window closes
+            s = Yuna();
+            s.Flags = AbilitiesState.FlagOpen | AbilitiesState.FlagTargetOpen | AbilitiesState.FlagTargetReady;
+            s.CtrlState = 0xb;
+            Assert.That(d.RequestCancel(s, now), Is.True);
+            s.Flags = AbilitiesState.FlagOpen | AbilitiesState.FlagListReady;
+            s.CtrlState = AbilitiesState.CtrlList;
+            Assert.That(Drive(d, s, ref now), Is.EqualTo(0), "target window already closed: do not cancel the list");
+            Assert.That(d.Busy, Is.False);
         }
 
         [Test]

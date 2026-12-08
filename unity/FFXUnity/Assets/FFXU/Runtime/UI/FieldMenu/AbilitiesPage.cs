@@ -257,8 +257,13 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (_visible) Hide();
                 return;
             }
-            bool parsed = game != null && game.AbilitiesState(_buffer) > 0 && _state.Parse(_buffer, _buffer.Length) && _state.Open;
-            if (!parsed) Fallback(s, _state);
+            int n = game != null ? game.AbilitiesState(_buffer) : 0;
+            bool parsed = n > 0 && _state.Parse(_buffer, n) && _state.Open;
+            if (!parsed)
+            {
+                Fallback(s, _state);
+                if (_driver.Busy) _driver.Clear();
+            }
             _driver.Observe(_state);
 
             bool classic = Looks.LiveLook.Classic;
@@ -468,20 +473,20 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             if (PcMenuRouting.MouseBack) return true;
             var kb = Keyboard.current;
-            if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame
-                || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
-                || kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame
-                || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame
-                || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
-                || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame
-                || kb.escapeKey.wasPressedThisFrame))
+            if (kb != null && (kb.upArrowKey.isPressed || kb.downArrowKey.isPressed
+                || kb.leftArrowKey.isPressed || kb.rightArrowKey.isPressed
+                || kb.wKey.isPressed || kb.aKey.isPressed
+                || kb.sKey.isPressed || kb.dKey.isPressed
+                || kb.enterKey.isPressed || kb.numpadEnterKey.isPressed
+                || kb.cKey.isPressed || kb.xKey.isPressed
+                || kb.escapeKey.isPressed))
                 return true;
             var pad = Gamepad.current;
-            return pad != null && (pad.dpad.up.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame
-                || pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame
-                || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
-                || pad.buttonWest.wasPressedThisFrame || pad.buttonNorth.wasPressedThisFrame
-                || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame
+            return pad != null && (pad.dpad.up.isPressed || pad.dpad.down.isPressed
+                || pad.dpad.left.isPressed || pad.dpad.right.isPressed
+                || pad.buttonSouth.isPressed || pad.buttonEast.isPressed
+                || pad.buttonWest.isPressed || pad.buttonNorth.isPressed
+                || pad.leftShoulder.isPressed || pad.rightShoulder.isPressed
                 || pad.leftStick.ReadValue().sqrMagnitude > StickDeadzone * StickDeadzone);
         }
 
