@@ -261,6 +261,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void SeparatedNameTagFollowsItsAnchorThroughAResize()
+        {
+            // two name tags 4 px apart at 4:3 are pushed apart; the window is then resized to 16:9 while the game is
+            // held (no window update): each tag must move with its anchor, not stay at the 4:3 height
+            var view43 = new UnityEngine.Vector2(1280, 960);
+            var view169 = new UnityEngine.Vector2(1280, 720);
+            var size = new UnityEngine.Vector2(90, 40);
+            var a43 = FFXU.Runtime.UI.MessageView.AnchorPoint(view43, size, 362, 19, 0);
+            var b43 = FFXU.Runtime.UI.MessageView.AnchorPoint(view43, size, 362, 23, 0);
+            var tops = FFXU.Runtime.UI.MessageView.Separate(new[]
+            {
+                new UnityEngine.Rect(a43, size), new UnityEngine.Rect(b43, size),
+            }, view43.y);
+            float shiftA = FFXU.Runtime.UI.MessageView.SeparationShift(a43.y, tops[0]);
+            float shiftB = FFXU.Runtime.UI.MessageView.SeparationShift(b43.y, tops[1]);
+            Assert.That(float.IsNaN(shiftA) && float.IsNaN(shiftB), Is.False, "the tags overlapped and were moved");
+            var a169 = FFXU.Runtime.UI.MessageView.AnchorPoint(view169, size, 362, 19, 0);
+            var b169 = FFXU.Runtime.UI.MessageView.AnchorPoint(view169, size, 362, 23, 0);
+            float topA = a169.y + (float.IsNaN(shiftA) ? 0 : shiftA);
+            float topB = b169.y + (float.IsNaN(shiftB) ? 0 : shiftB);
+            Assert.That(a169.y, Is.LessThan(a43.y - 100), "16:9 anchors the tag higher than 4:3 (its stat row moved up)");
+            Assert.That(UnityEngine.Mathf.Abs(topA - a169.y), Is.LessThan(size.y + 4), "tag A stays by its 16:9 anchor");
+            Assert.That(UnityEngine.Mathf.Abs(topB - b169.y), Is.LessThan(size.y + 4), "tag B stays by its 16:9 anchor");
+            Assert.That(UnityEngine.Mathf.Abs(topA - topB), Is.GreaterThanOrEqualTo(size.y), "and still apart");
+            Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.SeparationShift(100, float.NaN)), "NaN: back to the anchor");
+            Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.SeparationShift(100, 100.01f)), "no move: no shift");
+        }
+
+        [Test]
         public void TalkListParsesWorkersAndPointsAndSkipsBadOnes()
         {
             var t = FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks("72:33, 124:5,bad,-1:3,9:,72@-102.4;-3.96;-6.46,7@1;2,8@a;b;c");

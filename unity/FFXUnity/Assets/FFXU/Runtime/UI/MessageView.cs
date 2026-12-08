@@ -96,6 +96,9 @@ namespace FFXU.Runtime.UI
                 _party.RegisterCallback<GeometryChangedEvent>(_ => PlaceShown());
             // lane B154: the band follows F7 at once, also while the game is paused (no window update to sync it then)
             FFXU.Runtime.Looks.LiveLook.Changed += OnLook;
+            // lane B154: a resize re-anchors every window (Window.Place on the root's geometry change); the bare lines'
+            // separation is redone after those, from the new places, also while the game is held (no window update)
+            root.RegisterCallback<GeometryChangedEvent>(_ => root.schedule.Execute(SeparateBare));
         }
 
         private void OnLook(bool classic) => SyncBands();
@@ -476,6 +479,13 @@ namespace FFXU.Runtime.UI
             float h = view.x / design;
             return new Rect(0, (view.y - h) * 0.5f, view.x, h);
         }
+
+        /// <summary>
+        /// Lane B154: the move <see cref="Separate"/> asks of a bare window placed at <paramref name="placedTop"/>, as a
+        /// shift kept across re-anchoring (NaN: none). The window's top is then its anchored top plus this.
+        /// </summary>
+        internal static float SeparationShift(float placedTop, float top) =>
+            float.IsNaN(top) || !float.IsFinite(placedTop) || Mathf.Abs(top - placedTop) < 0.05f ? float.NaN : top - placedTop;
 
         /// <summary>Whether a field window's anchor is a corner (<see cref="AnchorCorner"/>), not the centre rule.</summary>
         internal static bool IsCornerAnchor(int anchor) => anchor >= 0 && anchor <= 3;
@@ -880,14 +890,19 @@ namespace FFXU.Runtime.UI
             internal bool Bare { get; private set; }
             /// <summary>Where <see cref="Place"/> put the panel before <see cref="SetTop"/> moved it.</summary>
             internal Rect PlacedBox;
-            private float _topOverride = float.NaN;
+            /// <summary>
+            /// Lane B154: how far <see cref="SeparateBare"/> moved the panel from its anchored top (NaN none). A shift,
+            /// not a top: a resize while the game is held (no window update) re-anchors the line and keeps the shift,
+            /// where a kept top left a name tag at the old size's height, off its stat row.
+            /// </summary>
+            private float _shift = float.NaN;
 
             internal void SetBare(bool bare)
             {
                 if (bare == Bare) return;
                 Bare = bare;
                 Panel.EnableInClassList("message-bare", bare);
-                if (!bare) _topOverride = float.NaN;
+                if (!bare) _shift = float.NaN;
                 SyncBand();
             }
 
@@ -900,12 +915,16 @@ namespace FFXU.Runtime.UI
 
             internal void SyncBand() => Ui.Show(Band, Bare && BandWanted());
 
-            /// <summary>Lane B154: a top set by <see cref="SeparateBare"/>; NaN gives the place back to the anchor.</summary>
+            /// <summary>
+            /// Lane B154: a top set by <see cref="SeparateBare"/> (for the box <see cref="Place"/> last gave,
+            /// <see cref="PlacedBox"/>), kept as a shift from the anchor; NaN gives the place back to the anchor.
+            /// </summary>
             internal void SetTop(float top)
             {
-                bool same = float.IsNaN(top) ? float.IsNaN(_topOverride) : Mathf.Abs(top - _topOverride) < 0.05f;
+                float shift = SeparationShift(PlacedBox.y, top);
+                bool same = float.IsNaN(shift) ? float.IsNaN(_shift) : Mathf.Abs(shift - _shift) < 0.05f;
                 if (same) return;
-                _topOverride = top;
+                _shift = shift;
                 Place();
             }
 
@@ -971,7 +990,7 @@ namespace FFXU.Runtime.UI
                 ResetOpening();
                 Openness = -1;
                 _drawn = -1;
-                _topOverride = float.NaN;
+                _shift = float.NaN;
                 ResetWidthLimit();
                 Panel.style.minWidth = DefaultMinWidth;
             }
@@ -1014,7 +1033,7 @@ namespace FFXU.Runtime.UI
                 ApplyWidthLimit(view, maxWidth);
                 SyncTight();
                 PlacedBox = new Rect(at, size);
-                if (Bare && !float.IsNaN(_topOverride)) at.y = _topOverride;
+                if (Bare && !float.IsNaN(_shift)) at.y += _shift;
                 if (Panel.style.left.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.left.value.value - at.x) > 0.05f)
                     Panel.style.left = at.x;
                 if (Panel.style.top.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.top.value.value - at.y) > 0.05f)
