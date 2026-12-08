@@ -344,6 +344,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     B150's member strip.
     - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
       B80 `gear-compare` pane, equip/remove through the game's inputs.
+      **Landed 29fd2fe9** (owner check 144; Opus-high review: land with follow-ups, 1 fix: CELESTIAL is the game's
+      own `+3 & 4` test (`TkFindLegendWeapon`), Brotherhood no longer tagged; lead merge with B150+B151 kept both,
+      Equipment on the generic page interface; native 363/0/3, FieldMenu|PartyPicker|Items|Equipment|Formation|
+      Portrait 137/137, sweep 3/3). Follow-ups: self-test `celestials=` counts sightings; pass `--language=en` in
+      self-tests; dim the current HP while the game's max-HP prompt is up; worn-by-another badges live-checked once.
     - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
       yet?)"): likely cause, not checked yet: FFXU draws only the item list, and the game's own top bar
       (Use / Sort / Key Items) is hidden, so the first Back moves the game's focus to that bar and the second closes.

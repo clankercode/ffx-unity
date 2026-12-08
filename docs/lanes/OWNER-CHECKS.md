@@ -1054,6 +1054,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      language.
      Result:
 
+144. **Triangle › Equipment is a proper page** (lane B153 `equipment-page`; landed 29fd2fe9; next build). Your ask:
+     "we need a better, proper UI". Try: open Equip on the Airship or at Mt. Gagazet; switch members with L1/R1 or
+     the top strip and open each Weapon and Armour list. Names, auto-abilities and empty slots show; CELESTIAL marks
+     only the seven celestial weapons (never Brotherhood). Hover a few: only the compare pane and coloured stat
+     deltas change, not the game's cursor. Click one to equip it, then close the menu: the game's equipment matches.
+     A double click or a click while the list scrolls equips once, the right piece. F7 for both looks; a 4:3 and a
+     21:9 window.
+     Known: when armour lowers max HP/MP, the game asks first and the page shows its current HP above the new
+     maximum (the game's own state, not a bug).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
