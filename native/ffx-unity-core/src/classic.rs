@@ -327,13 +327,24 @@ impl Classic {
         }
     }
 
-    /// The battle command, item or monster ability `id`'s name in
-    /// `language` as text; `None` without the archive or such a record.
+    /// The battle command, item, monster ability, auto-ability or key item
+    /// `id`'s name in `language` as text; `None` without the archive or such a
+    /// record.
     #[must_use]
     pub fn kernel_name(&self, language: &str, id: u16) -> Option<String> {
         let open = lock(&self.open).clone()?;
         let name = open.importer.kernel_name(language, id)?;
         self.decode(language, &name)
+    }
+
+    /// The help description of kernel record `id` (item, command, auto-ability,
+    /// key item; lane B151) in `language` as text; `None` without the archive
+    /// or such a record.
+    #[must_use]
+    pub fn kernel_help(&self, language: &str, id: u16) -> Option<String> {
+        let open = lock(&self.open).clone()?;
+        let help = open.importer.kernel_help(language, id)?;
+        self.decode(language, &help)
     }
 
     /// Sphere grid node kind `kind`'s name in `language`, decoded

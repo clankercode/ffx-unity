@@ -26,6 +26,19 @@
 .ui-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
 .ui-dimmer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6,21,28,0.68); }
 .ui-pop { position: absolute; color: #f8e2ac; font-size: 30px; -unity-font-style: bold; -unity-text-outline-width: 1.5px; -unity-text-outline-color: #14272a; }
+/* Lane B154: blitzball player name tags (a3, kind 1/2) draw as free text over the pool, no box or border. */
+.ui-panel.ui-free-text {
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0; border-top-width: 0; border-radius: 0;
+    padding: 0 18px 4px 2px;
+}
+.ui-free-text > .ui-copy {
+    margin: 0;
+    color: #f4f5ec;
+    -unity-font-style: bold;
+    -unity-text-outline-width: 1.5px; -unity-text-outline-color: #081822;
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+}
 .ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }
 .ui-gauge-fill { height: 4px; background-color: #84c8ba; }
 

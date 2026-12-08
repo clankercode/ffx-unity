@@ -54,6 +54,15 @@ namespace FFXU.Tests
             Assert.That(FfxuKeys.Info(FfxuAction.DeveloperPanel).Rebindable, Is.False, "F12 is a developer key");
             Assert.That(FfxuKeys.Info(FfxuAction.OperationsMenu).Rebindable, Is.False, "the \\ double tap stays");
             Assert.That(FfxuKeys.Info(FfxuAction.Menu).Rebindable, Is.False, "Esc stays");
+            Assert.That(FfxuKeys.Info(FfxuAction.Fullscreen).Rebindable, Is.False, "F11 is fixed like F7");
+            Assert.That(FfxuKeys.Info(FfxuAction.Fullscreen).Default, Is.EqualTo(Key.F11));
+            Assert.That(FfxuKeys.Info(FfxuAction.Fullscreen).Label, Is.EqualTo("Fullscreen"));
+            Assert.That(FfxuKeys.Info(FfxuAction.Fullscreen).Withheld, Is.True);
+            Assert.That(FfxuKeys.Info(FfxuAction.Fullscreen).Pad, Is.Null);
+            Assert.That(FfxuKeys.Shown(prefs, FfxuAction.Fullscreen), Is.EqualTo("F11"));
+            Assert.That(FfxuKeys.FullscreenKeyAllowed(focused: true, bindingKey: false), Is.True);
+            Assert.That(FfxuKeys.FullscreenKeyAllowed(focused: false, bindingKey: false), Is.False, "unfocused");
+            Assert.That(FfxuKeys.FullscreenKeyAllowed(focused: true, bindingKey: true), Is.False, "while binding a key");
             Assert.That(FfxuKeys.Info(FfxuAction.SkipMovie).Withheld, Is.False, "End in a movie still reaches the game");
             Assert.That(FfxuKeys.Shown(prefs, FfxuAction.RoomMap), Does.Contain("R3"), "the pad's room map button is shown");
         }
@@ -206,6 +215,11 @@ namespace FFXU.Tests
             Assert.That(options.ControlRowsForTest(0), Is.EqualTo(GameInput.KeyActions.Length + GameInput.PadActions.Length + 1),
                 "Gameplay: the game's keys and pad buttons, and its reset");
             Assert.That(options.ControlRowsForTest(1), Is.EqualTo(FfxuKeys.Table.Length + 1), "FFXU: the table, and its reset");
+            Assert.That(options.TryRowTextForTest(OptionsPanel.ControlsPage, "Fullscreen", out string fsText), Is.True);
+            Assert.That(fsText, Does.Contain("F11"));
+            Assert.That(options.TryRowEnabledForTest(OptionsPanel.ControlsPage, "Fullscreen", out bool fsEn, out bool fsGrey), Is.True);
+            Assert.That(fsEn, Is.False, "Fullscreen row is fixed");
+            Assert.That(fsGrey, Is.True, "Fullscreen row is greyed like F7");
             // the FPS display's row takes C: the game's Confirm holds it, so it is refused and the row says who holds it
             options.BeginFfxuBindingForTest(FfxuAction.FpsHud);
             Assert.That(options.Editing, Is.True);

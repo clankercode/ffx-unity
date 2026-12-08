@@ -27,6 +27,8 @@ enum Job {
     /// Developer shortcut (lane B92): ends the active battle as a win through
     /// the game's own end-of-battle path (`crate::battle::win_battle`).
     WinBattle,
+    /// Lane B148: end the battle as an escape before a load.
+    LeaveBattle,
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -201,6 +203,9 @@ pub(crate) struct Game {
     pub(crate) atel_workers: Vec<u8>,
     /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
     pub(crate) shop: Vec<u8>,
+    pub(crate) equipment: Vec<u8>,
+    /// Lane B151: `ffxu_items_state`'s held binary buffer (only filled while Items is open).
+    pub(crate) items: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -361,6 +366,8 @@ impl Game {
             parts: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
+            equipment: Vec::new(),
+            items: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -427,6 +434,9 @@ impl Game {
         crate::shop::reset();
         crate::formation::reset();
         crate::blitz::reset();
+        crate::equipment::reset();
+        crate::party_picker::reset();
+        crate::items::reset();
         true
     }
 
@@ -725,6 +735,10 @@ impl Game {
     pub(crate) fn request_battle_win(&mut self) -> bool {
         self.enqueue(Job::WinBattle)
     }
+
+    pub(crate) fn request_battle_leave(&mut self) -> bool {
+        self.enqueue(Job::LeaveBattle)
+    }
 }
 
 /// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
@@ -831,6 +845,19 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                         v.push(line);
                     }
                 }
+                Job::LeaveBattle => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = match crate::battle::leave_battle(&mut mem) {
+                        Ok(ok) => ok,
+                        Err(e) => format!("err {e}"),
+                    };
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
                 Job::Request(request) => {
                     if matches!(request, Request::DevSave(_)) {
                         crate::atel_breaks::note_devsave_request();
@@ -919,6 +946,12 @@ fn run_game(
     crate::formation::observe(s);
     // lane B154: the blitzball match's state, likewise
     crate::blitz::observe(s);
+    // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
+    crate::equipment::observe(s);
+    // lane B150: the Triangle menu's character selects (member select, target window, member pages)
+    crate::party_picker::observe(s);
+    // lane B151: Triangle › Items page state, stored before the snapshot it goes with is published
+    crate::items::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
@@ -988,6 +1021,8 @@ mod tests {
             parts: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
+            equipment: Vec::new(),
+            items: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
