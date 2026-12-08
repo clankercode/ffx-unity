@@ -246,7 +246,15 @@ pub fn read<S: Source>(source: &S, update: u32) -> PickerState {
         return s;
     }
 
-    if mask & PAGE_BITS != 0 {
+    if mask & PAGE_BITS == 0 {
+        // the plain main menu: no select yet, but its rows and models (a front end loads them before the select)
+        if mask & MAIN_MENU_BIT != 0 {
+            s.selectable = selectable;
+            fill_rows(&mem, &mut s, count(&mem, MENU_PLAYER_LIST_MAX2));
+        }
+        return s;
+    }
+    {
         s.mode = MODE_PAGE;
         s.flags |= FLAG_INPUT_READY;
         s.selectable = selectable;
@@ -282,7 +290,7 @@ pub fn encode(s: &PickerState) -> [u8; BYTES] {
     b
 }
 
-/// False while no character select is up, so the observer and the ABI stay lock-free.
+/// False while no character select (nor the main menu's rows) is up, so the observer and the ABI stay lock-free.
 static OPEN: AtomicBool = AtomicBool::new(false);
 
 fn newest() -> &'static Mutex<PickerState> {
@@ -331,7 +339,8 @@ pub fn observe(shared: &Arc<Shared>) {
         }
         let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&arena, snap.update)))
             .unwrap_or_else(|_| PickerState { update: snap.update, ..PickerState::default() });
-        let open = s.mode != MODE_NONE;
+        // a record is kept while a select is up, and while the main menu shows its rows (prefetch)
+        let open = s.mode != MODE_NONE || s.rows > 0;
         *newest().lock().unwrap_or_else(PoisonError::into_inner) = s;
         OPEN.store(open, Ordering::Release);
     }));
@@ -390,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_while_no_menu_or_the_option_list() {
+    fn nothing_while_no_menu_and_only_rows_in_the_option_list() {
         let mem = Fake::default();
         assert_eq!(read(&mem, 1).mode, MODE_NONE);
         mem.u32(MENU_MAIN_MASK, MAIN_MENU_BIT);
@@ -398,7 +407,10 @@ mod tests {
         mem.party(&[0, 1, 2], 3, 3);
         let s = read(&mem, 2);
         assert_eq!(s.mode, MODE_NONE);
-        assert_eq!(s.rows, 0);
+        // the option list shows its rows (the front end loads their models before a select opens)
+        assert_eq!(s.rows, 3);
+        assert_eq!(s.players[..3], [0, 1, 2]);
+        assert_eq!(s.cursor, -1);
     }
 
     #[test]
