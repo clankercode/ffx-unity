@@ -352,6 +352,11 @@ F12's developer save all take the same route (`Saves/LoadRoute.cs`, from the nat
 | A map change, the title fading in | 5, 6 | waited out, then the load |
 | The game's own save screen | 8 | refused: "Not while the game's save screen is open" |
 
+A movie playing is skipped first, through the game's own skip, and the load fires once the game has closed its player:
+a load under a movie leaves the player running behind the loaded room, with its picture over the field and the main menu
+held shut. The game's own main menu (Triangle) is closed first the same way, with its Cancel a level at a time: the
+load's map jump would wait behind the open menu.
+
 Where the load leaves something, its prompt says so and promises no quick save ("Load Save 3? Leaves this cutscene;
 progress since your last save is lost."). The loading screen covers the whole route, from the press to the loaded
 room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the game's mix is faded out

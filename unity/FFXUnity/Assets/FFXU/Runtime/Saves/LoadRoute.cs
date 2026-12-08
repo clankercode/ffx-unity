@@ -54,21 +54,25 @@ namespace FFXU.Runtime.Saves
     /// once the game allows the load, or gives up with the reason. After a battle was left, the load waits until the
     /// game has allowed it for <see cref="SettleSeconds"/> (the field it returns to restarts its event first). A movie
     /// playing is skipped first (the game's own skip), as a load under it leaves the game's movie player running behind
-    /// the loaded room (its picture over the field, the main menu held shut); the load fires once it has ended.
+    /// the loaded room (its picture over the field, the main menu held shut); the load fires once it has ended. The
+    /// game's own main menu (Triangle) is closed the same way first: its load's map jump would wait behind the open menu.
     /// </summary>
     internal sealed class LoadWait
     {
         internal const double SettleSeconds = 0.3, LimitSeconds = 30;
-        internal enum Act { None, Leave, SkipMovie, Fire, Fail }
+        internal enum Act { None, Leave, SkipMovie, CloseMenu, Fire, Fail }
         private double _since = -1, _allowedSince = -1;
         private int _lastCode = -1;
         internal bool Left { get; private set; }
         /// <summary>A movie was playing when the load was allowed: it is skipped before the load.</summary>
         internal bool SkippedMovie { get; private set; }
+        /// <summary>The game's main menu was open when the load was allowed: it is closed before the load.</summary>
+        internal bool ClosedMenu { get; private set; }
         internal string Reason { get; private set; } = "";
 
-        /// <param name="moviePlaying">The game's movie player plays a movie (one not over or skipped yet).</param>
-        internal Act Tick(int code, double now, bool moviePlaying = false)
+        /// <param name="moviePlaying">A game movie is open (until the game closes its player).</param>
+        /// <param name="menuOpen">The game's own main menu (Triangle) is open.</param>
+        internal Act Tick(int code, double now, bool moviePlaying = false, bool menuOpen = false)
         {
             if (_since < 0) _since = now;
             if (code != _lastCode) _lastCode = code;
@@ -76,6 +80,7 @@ namespace FFXU.Runtime.Saves
             {
                 Reason = Left ? "The battle did not end, so nothing was loaded."
                     : SkippedMovie ? "The movie did not end, so nothing was loaded."
+                    : ClosedMenu ? "The game's menu did not close, so nothing was loaded."
                     : "The game did not allow the load in time.";
                 return Act.Fail;
             }
@@ -92,7 +97,13 @@ namespace FFXU.Runtime.Saves
                         _allowedSince = -1;
                         return Act.SkipMovie;
                     }
-                    if (!Left && !SkippedMovie) return Act.Fire;
+                    if (menuOpen)
+                    {
+                        ClosedMenu = true;
+                        _allowedSince = -1;
+                        return Act.CloseMenu;
+                    }
+                    if (!Left && !SkippedMovie && !ClosedMenu) return Act.Fire;
                     if (_allowedSince < 0) _allowedSince = now;
                     return now - _allowedSince >= SettleSeconds ? Act.Fire : Act.None;
                 case LoadStep.LeaveBattle:

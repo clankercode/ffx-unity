@@ -79,6 +79,20 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheGamesMenuIsClosedThenTheLoadSettles()
+        {
+            var w = new LoadWait();
+            Assert.That(w.Tick(7, 0, menuOpen: true), Is.EqualTo(LoadWait.Act.CloseMenu), "its map jump would wait behind the menu");
+            Assert.That(w.Tick(7, 0.6, menuOpen: true), Is.EqualTo(LoadWait.Act.CloseMenu), "a level at a time");
+            Assert.That(w.Tick(1, 1.0), Is.EqualTo(LoadWait.Act.None), "closed: settling");
+            Assert.That(w.Tick(1, 1.0 + LoadWait.SettleSeconds), Is.EqualTo(LoadWait.Act.Fire));
+            var stuck = new LoadWait();
+            stuck.Tick(7, 0, menuOpen: true);
+            Assert.That(stuck.Tick(7, LoadWait.LimitSeconds + 1, menuOpen: true), Is.EqualTo(LoadWait.Act.Fail));
+            Assert.That(stuck.Reason, Is.EqualTo("The game's menu did not close, so nothing was loaded."));
+        }
+
+        [Test]
         public void UnsafePlacesAndLongWaitsGiveUpWithTheReason()
         {
             var w = new LoadWait();

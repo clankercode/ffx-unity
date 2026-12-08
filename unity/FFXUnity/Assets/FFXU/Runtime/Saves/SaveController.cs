@@ -55,6 +55,10 @@ namespace FFXU.Runtime.Saves
         /// Esc menu closes.</summary>
         internal event Action? WaitingOnGame;
         private bool _toldWaiting;
+        /// <summary>Lane B148: Cancel (X / Esc to the game) closes the game's main menu before a load, a level a tap.</summary>
+        private const int CancelScan = 0x2d;
+        private const double MenuTapSeconds = 0.5;
+        private double _lastMenuTap = -1;
         /// <summary>A quick save finished: its entry, or null when it was refused or its write failed.</summary>
         internal event Action<SaveEntry?>? QuickSaveDone;
         /// <summary>The picture of the quick save that just finished (PNG), if it has one.</summary>
@@ -178,8 +182,20 @@ namespace FFXU.Runtime.Saves
             int code = game.LoadAvailability;
             if (code != 1) LoadCover.Leaving(); // a battle, a scene or a map change: covered from now on
             var movie = Media.MovieView.Instance;
-            switch (wait.Tick(code, Time.realtimeSinceStartupAsDouble, movie != null && movie.Playing))
+            var host = GameHost.Instance;
+            bool menuOpen = host?.View.Current is { } snap && snap.Menus.MainMask != 0;
+            double now = Time.realtimeSinceStartupAsDouble;
+            switch (wait.Tick(code, now, movie != null && movie.Playing, menuOpen))
             {
+                case LoadWait.Act.CloseMenu:
+                    LoadCover.Leaving();
+                    TellWaiting(); // the Esc menu goes first: it holds the game's input
+                    if (host != null && now - _lastMenuTap > MenuTapSeconds)
+                    {
+                        host.TapUpdates(CancelScan); // the game's own Cancel, a level at a time
+                        _lastMenuTap = now;
+                    }
+                    return;
                 case LoadWait.Act.SkipMovie:
                     LoadCover.Leaving();
                     if (movie != null && movie.Skip()) Debug.Log("ffx: saves: load: skipping the movie first");
