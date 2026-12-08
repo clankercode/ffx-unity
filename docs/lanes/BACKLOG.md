@@ -374,6 +374,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
       line for every command and ability (kernel `command` and `a_ability` tables: name plus description;
       `ffx_import::kernel_name` reads only the name today). Show descriptions, MP cost, the categories (Skill,
       Special, White/Black Magic), greyed rows, and using an ability outside battle (Cure on whom).
+      **Landed c05227bf** (owner check 148; agy Neon review: land with follow-ups, 5 fixes: command category is
+      `+0x18` not `+0x17`, held-key and post-commit gates, native pointer wrapping + list readiness, Classic outer
+      panel, ChangeKey language/glyphs; native 373/0, touched EditMode 117/0/1, sweep 3/3, live JP + 4:3 + both
+      looks PASS). Follow-ups: B150 strip costs 2.43 ms mean / 3.45 ms p99 on member pages; a Western devsave with
+      `--language=jp` decodes names through the JP charset (shared `UiText.Member`, all menus); the aeon target
+      list has no windowing past 5.
     - **Status** and **Overdrive**: the game's full pages (stats, elements and statuses, overdrive modes and their
       counts), with the B150 strip.
       Lane B162 `status-page` (agy Gemini 4 Neon, brief `docs/lanes/briefs/B162-status-page.md`, 2026-12-08 21:5x).
@@ -1183,6 +1189,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   carried ffx-state patch is approved. Q8 yes, but lane 6 (B90 `c10x` onto the layer) starts only once lip sync,
   animations and fingers on the high-detail models are fixed ("once we've figured out lip sync, animations, fingers,
   etc."). The 10 lanes are approved; lanes 1 (B156 anim-rig-maps) and 2 (B157 anim-snapshot) start now.
+  **B157 `anim-snapshot` landed 92143224** (Opus lane; Opus-high review: land with follow-ups, 8 fix commits: the
+  blend countdown's last 1 is still a step short, "done" is `flags & 0x10000`; the last loop parks at 1; offsets and
+  widths all match the game; x-boss + x-left self-test PASS, sweep 3/3, full EditMode 2076/0/10). Follow-ups for
+  lanes 3-7: weight `1 − left / max(1, hokan)` and 1 once the done bit is set (`MotionBlendSelfTest.BlendWeight`);
+  lane 4 uses `MotionLength`; lanes 4-5 treat a parked last loop as finished and count steps from frames; lane 7's
+  Lua `ffxu.anim` exposes the done bit; a native snapshot timing counter.
   **B156 `anim-rig-maps` landed e5275b28** (agy lane; Opus-high review: land with follow-ups, 4 fixes: inherited
   maps follow the child's own sides (5 mirrored models), toes keep a bone that moves (337/506 frozen → 0), eyes only
   under the head, chain JSON readable by JsonUtility + mirror-X stated, FORMAT 2; 16 models pass the bind-pose check,
