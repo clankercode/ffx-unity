@@ -468,6 +468,42 @@ namespace FFXU.Runtime.UI
         internal static bool IsBare(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
             !battle && frame.Known && (frame.Kind == 1 || frame.Kind == 2) && options == 0;
 
+        /// <summary>Lane B154: whether bare lines get their soft band (the Remastered look; Classic draws as the game).</summary>
+        internal static Func<bool> BandWanted = () => !FFXU.Runtime.Looks.LiveLook.Classic;
+
+        private static Texture2D? _bandTexture;
+
+        /// <summary>
+        /// The band's shade: black whose alpha falls off smoothly from the middle to nothing at every edge (a
+        /// smoothstep in x and y), so it has no visible edge at any size. Built once, 64x32, no mips.
+        /// </summary>
+        internal static Texture2D BandTexture()
+        {
+            if (_bandTexture != null) return _bandTexture;
+            const int W = 64, H = 32;
+            var t = new Texture2D(W, H, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "ffxu-bare-band" };
+            var px = new Color32[W * H];
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                    px[y * W + x] = new Color32(0, 0, 0, (byte)Mathf.RoundToInt(255f * BandAlpha((x + 0.5f) / W, (y + 0.5f) / H)));
+            t.SetPixels32(px);
+            t.Apply(false, true);
+            _bandTexture = t;
+            return t;
+        }
+
+        /// <summary>The band's opacity at (u, v) in 0..1: 1 across the middle, easing to 0 at the edges.</summary>
+        internal static float BandAlpha(float u, float v)
+        {
+            static float Edge(float t, float feather)
+            {
+                float d = Mathf.Min(t, 1 - t) / feather;
+                d = Mathf.Clamp01(d);
+                return d * d * (3 - 2 * d);
+            }
+            return Edge(u, 0.22f) * Edge(v, 0.45f);
+        }
+
         /// <summary>
         /// Lane B154: bare windows (<see cref="IsBare"/>) shown together are kept from overlapping: the blitzball names
         /// sit one per stat row and the text is taller than the game's. Sorted by top, each that overlaps the one above
@@ -641,6 +677,7 @@ namespace FFXU.Runtime.UI
                     ? frame.Anchor : -1;
                 // Lane B154: no plate where the game draws none (its window kind), in every room
                 w.SetBare(!OldPlace && IsBare(snap.World.Battle, frame, layout.Options.Length));
+                w.SyncBand();
                 switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
                 {
                     case FramePlace.Rect:
@@ -790,7 +827,17 @@ namespace FFXU.Runtime.UI
                 Bare = bare;
                 Panel.EnableInClassList("message-bare", bare);
                 if (!bare) _topOverride = float.NaN;
+                SyncBand();
             }
+
+            /// <summary>
+            /// Lane B154: the soft band behind a bare line in the Remastered look: a feathered, low-alpha dark shade
+            /// under the text only (no edges, no plate), so the line reads over a bright beach or the stadium's lights
+            /// (the outline alone measured 1.0:1 there against a 4.5:1 target). Classic keeps the game's own bare text.
+            /// </summary>
+            internal readonly VisualElement Band;
+
+            internal void SyncBand() => Ui.Show(Band, Bare && BandWanted());
 
             /// <summary>Lane B154: a top set by <see cref="SeparateBare"/>; NaN gives the place back to the anchor.</summary>
             internal void SetTop(float top)
@@ -816,6 +863,11 @@ namespace FFXU.Runtime.UI
                 Id = id;
                 _partyRect = partyRect;
                 Panel = Ui.Panel(root, "message-" + id);
+                Band = new VisualElement { name = "bare-band", pickingMode = PickingMode.Ignore };
+                Band.AddToClassList("message-band");
+                Band.style.backgroundImage = new StyleBackground(BandTexture());
+                Ui.Show(Band, false);
+                Panel.Add(Band);
                 Panel.style.minWidth = DefaultMinWidth;
                 Panel.style.maxWidth = Length.Percent(68);
                 // lane B29: its opacity changes every frame of a fade: a colour update, not a re-tessellation
