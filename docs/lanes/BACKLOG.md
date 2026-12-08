@@ -1389,6 +1389,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
   `_dragPan3D`). Swap them, make the orbit "grab the world" (map-viewer convention), keep click-to-select and keep
   keyboard/pad orbit in the same sense. Lane B147 `graph-mouse`.
+  **Done: B147 graph-mouse landed 11f43424** (agy lane fe721adc; Opus-high review: land, 2 fixes: the drawn camera
+  pans with the pointer instead of easing behind it (e4ba41f8), a drag whose release was lost outside the window
+  ends instead of panning on plain moves (977374ea); RoomGraph 24/24, room-graph self-tests default/keys/pad PASS).
+  Owner check 136.
 
 - **Load a save from a cutscene (or anywhere)** (owner, 2026-12-08 17:5x: "if need be, soft reset then load ...
   restarting the game is annoying just to load a new save cause you get stuck in a cutscene"). Loading needs free

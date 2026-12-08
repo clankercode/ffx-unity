@@ -973,6 +973,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      wraps inside its box.
      Result:
 
+136. **Room graph mouse** (lane B147 `graph-mouse`; landed 11f43424; next build). Your change: "make left mouse
+     pan, scroll zoom, right mouse move orbital camera, and often the camera rotation movements for the mouse
+     (currently) feel backwards". Try: `~` › Room graph (3D). Left-drag pans and the ground point stays under the
+     pointer; middle-drag pans too; right-drag orbits (drag right turns the world right, drag up tilts it more
+     top-down); the wheel zooms toward the pointer; a left click without moving selects a room. `Q`/`E` and the right
+     stick orbit the same way. Release a drag outside the window and move back: nothing keeps panning. `Tab` to 2D:
+     left/middle-drag pans, the wheel zooms, right-drag does nothing. Do the directions feel right now?
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
