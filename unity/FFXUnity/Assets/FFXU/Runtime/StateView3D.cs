@@ -677,7 +677,8 @@ namespace FFXU.Runtime
         {
             n.Bones = CreateBoneDriver(n.Instance!, n.GameModel, n.Model);
             n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed);
-            n.MappedView = WantsMappedView() ? CreateMappedView(n) : null;
+            n.MappedTried = WantsMappedView();
+            n.MappedView = n.MappedTried ? CreateMappedView(n) : null;
         }
 
         private static bool WantsMappedView() => Animation.RigSeam.Identity && !Looks.LiveLook.Classic;
@@ -1355,6 +1356,9 @@ namespace FFXU.Runtime
             public Looks.ModelDetail.ProceduralBlink? Blink;
             /// <summary>Lane B166: the rig-map view of a replacement (null: classic, the node itself answers).</summary>
             public Animation.RigMappedView? MappedView;
+            /// <summary>Whether <see cref="MappedView"/> was asked for (a node attached in Classic is asked on its first
+            /// Remastered frame with the seam on).</summary>
+            public bool MappedTried;
             /// <summary>Lane B166: the snapshot record this node was last placed from, and how it was blended.</summary>
             public Actor? Frame, FramePrevious;
             public float FrameAlpha = 1;
@@ -1570,6 +1574,7 @@ namespace FFXU.Runtime
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
                 else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
                 n.Frame = a; n.FramePrevious = f.Previous; n.FrameAlpha = actorAlpha;
+                if (mappedSeam && !n.MappedTried) { n.MappedTried = true; n.MappedView = CreateMappedView(n); }
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
                 if (mappedSeam && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
@@ -2022,6 +2027,7 @@ namespace FFXU.Runtime
             if (n.Instance == null) { Destroy(n.Root); return; }
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
+            n.Frame = null; n.FramePrevious = null; // lane B166: a pooled node answers no socket from its last room
             _actorPool.Add((n.PoolKey, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim
         }

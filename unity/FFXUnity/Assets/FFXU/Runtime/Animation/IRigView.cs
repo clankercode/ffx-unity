@@ -87,6 +87,8 @@ namespace FFXU.Runtime.Animation
         private readonly ClassicRigView _classic;
         private readonly Dictionary<int, Transform> _nodes;
         private readonly Dictionary<string, Transform> _bones = new Dictionary<string, Transform>(StringComparer.Ordinal);
+        // the named element each unnamed (or unposed) game element rides, picked once (no flipping between frames)
+        private readonly Dictionary<int, (string Name, int Element)> _via = new Dictionary<int, (string, int)>();
 
         public bool Mapped => true;
         public RigMap? GameMap { get; }
@@ -131,48 +133,94 @@ namespace FFXU.Runtime.Animation
             return into.Count - before;
         }
 
+        /// <summary>
+        /// Socket <paramref name="name"/>'s frame: its element's node moved by its offset, when the bone driver poses that
+        /// node; else the bone of the same name. An attach point no skin follows (Weapon.R, often Head on props) is never
+        /// posed by the driver and would sit at rest under its parent.
+        /// </summary>
         public bool SocketFrame(string name, out Vector3 position, out Quaternion rotation)
         {
             position = default; rotation = Quaternion.identity;
-            if (Shown.TrySocket(name, out var s) && _nodes.TryGetValue(s.Element, out var node))
+            if (Shown.TrySocket(name, out var s) && _nodes.TryGetValue(s.Element, out var node) && IsPosed(node))
             {
                 position = node.TransformPoint(RigMap.NodeOffset(s.Offset));
                 rotation = node.rotation;
                 return true;
             }
-            // a socket the shown model has no point for: the bone of the same name, if mapped
-            if (Bone(name) is { } bone) { position = bone.position; rotation = bone.rotation; return true; }
+            if (Bone(name) is { } bone && IsPosed(bone)) { position = bone.position; rotation = bone.rotation; return true; }
             return false;
         }
 
         /// <summary>
-        /// The shown model's frame for the game's element <paramref name="gameElement"/> (gd-ffx's AttachMap rule): the
-        /// socket or bone the game map names on it, found on the shown model by that name, when that node is posed; else
-        /// the nearest named element whose shown node is posed, in the game's pose this update ("via"), carried by its
-        /// relation to the element in that pose. Attach points such as Weapon.R are not skin joints, so the bone driver
-        /// never poses them: their nodes sit at rest under their parent while the game swings the element itself.
+        /// The shown model's frame for the game's element <paramref name="gameElement"/> (gd-ffx's AttachMap rule), in the
+        /// element's own frame (not its socket's), so a grip measured against the game's element carries over: the socket
+        /// or bone the game map names on it, on the shown model, moved back by the game socket's offset; else the named
+        /// element it rides ("via": its nearest named ancestor when the shown skeleton is the game's, else the
+        /// nearest named element in the game's pose, picked once), carried by its relation to the element in the game's
+        /// pose this update. Only posed shown nodes count (attach points are not skin joints).
         /// </summary>
         public bool ElementFrame(Actor holder, Actor? previous, float alpha, int gameElement, out Matrix4x4 frame)
         {
             frame = Matrix4x4.identity;
             string name = RigSeam.NameOn(Game, gameElement);
-            if (name.Length > 0 && Posed(name) && ShownFrame(name, out frame)) return true;
-            // via: the nearest element the game map names, where the game has them now
-            if (!GameElementPose(holder, previous, alpha, gameElement, out var at, out var turn)) return false;
-            string via = ""; int viaElement = -1; float least = float.MaxValue;
-            foreach (var s in Game.Sockets) Consider(s.Name, s.Element);
-            foreach (var b in Game.Bones) Consider(b.Name, b.Element);
-            if (via.Length == 0 || !ShownFrame(via, out var viaShown)
-                || !GameElementPose(holder, previous, alpha, viaElement, out var viaAt, out var viaTurn)) return false;
+            if (name.Length > 0 && NamedElementFrame(name, out frame)) return true;
+            if (!_via.TryGetValue(gameElement, out var via))
+            {
+                via = PickVia(holder, previous, alpha, gameElement);
+                if (via.Element < 0) return false;
+                _via[gameElement] = via;
+            }
+            if (!NamedElementFrame(via.Name, out var viaShown)
+                || !GameElementPose(holder, previous, alpha, gameElement, out var at, out var turn)
+                || !GameElementPose(holder, previous, alpha, via.Element, out var viaAt, out var viaTurn)) return false;
             var rel = Matrix4x4.TRS(viaAt, viaTurn, Vector3.one).inverse * Matrix4x4.TRS(at, turn, Vector3.one);
             frame = viaShown * rel;
             return true;
+        }
+
+        /// <summary>The shown frame of the element the game map's <paramref name="name"/> sits on: the shown socket (or
+        /// bone) of that name, less the game socket's offset (both in the node's own space; equal under identity).</summary>
+        private bool NamedElementFrame(string name, out Matrix4x4 frame)
+        {
+            frame = Matrix4x4.identity;
+            Vector3 gameOffset = Game.TrySocket(name, out var gs) ? RigMap.NodeOffset(gs.Offset) : Vector3.zero;
+            if (Shown.TrySocket(name, out var s) && _nodes.TryGetValue(s.Element, out var node) && IsPosed(node))
+            {
+                frame = Matrix4x4.TRS(node.TransformPoint(RigMap.NodeOffset(s.Offset) - gameOffset), node.rotation, Vector3.one);
+                return true;
+            }
+            if (Bone(name) is { } bone && IsPosed(bone))
+            {
+                frame = Matrix4x4.TRS(bone.TransformPoint(-gameOffset), bone.rotation, Vector3.one);
+                return true;
+            }
+            return false;
+        }
+
+        private (string Name, int Element) PickVia(Actor holder, Actor? previous, float alpha, int gameElement)
+        {
+            // the skeleton's own answer (the shown skeleton is the game's): the first ancestor the game map names
+            if (ReferenceEquals(Game, Shown) && _nodes.TryGetValue(gameElement, out var t))
+                for (t = t.parent; t != null; t = t.parent)
+                {
+                    const string prefix = "SkeletonNode_";
+                    if (!t.name.StartsWith(prefix, StringComparison.Ordinal)
+                        || !int.TryParse(t.name.AsSpan(prefix.Length), out int e)) continue;
+                    string n = RigSeam.NameOn(Game, e);
+                    if (n.Length > 0 && Posed(n)) return (n, e);
+                }
+            // a replacement without the game's skeleton: the nearest named element in the game's pose
+            if (!GameElementPose(holder, previous, alpha, gameElement, out var at, out _)) return ("", -1);
+            (string, int) best = ("", -1); float least = float.MaxValue;
+            foreach (var s in Game.Sockets) Consider(s.Name, s.Element);
+            foreach (var b in Game.Bones) Consider(b.Name, b.Element);
+            return best;
 
             void Consider(string n, int e)
             {
                 if (e == gameElement || !Posed(n) || !GameElementPose(holder, previous, alpha, e, out var p, out _)) return;
                 float d = (p - at).sqrMagnitude;
-                if (d < least) { least = d; via = n; viaElement = e; }
+                if (d < least) { least = d; best = (n, e); }
             }
         }
 
@@ -181,8 +229,11 @@ namespace FFXU.Runtime.Animation
         private bool Posed(string name)
         {
             Transform? node = Shown.TrySocket(name, out var s) ? Node(s.Element) : Bone(name);
-            return node != null && _classic.Bones != null && _classic.Bones.TryMappedElement(node, out int e) && e >= 0;
+            return node != null && IsPosed(node);
         }
+
+        private bool IsPosed(Transform node) =>
+            _classic.Bones != null && _classic.Bones.TryMappedElement(node, out int e) && e >= 0;
 
         private bool ShownFrame(string name, out Matrix4x4 frame)
         {
