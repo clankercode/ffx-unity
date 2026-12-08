@@ -434,6 +434,13 @@ namespace FFXU.Runtime.UI
             ev != null && ev.IndexOf("bltz", StringComparison.Ordinal) >= 0;
 
         /// <summary>
+        /// Lane B154: whether a field window is drawn as frameless free text (no box or border), matching the game's
+        /// pop window (<c>yiWindowDrawPop</c>, kinds 1 and 2) on blitzball's right-anchored player name tags (<c>a3</c>).
+        /// </summary>
+        internal static bool IsFreeText(string ev, int anchor, short kind, int options) =>
+            IsBlitzEvent(ev) && anchor == 3 && (kind == 1 || kind == 2) && options == 0;
+
+        /// <summary>
         /// Lane B154: one pick per opening of a game choice window. A confirm sent for it latches the list until the
         /// game opens the window again (it left the open state, or opened with other text), so a second click can't land
         /// in the next window the game opens in the same place before this one is seen to close. A confirm the game
@@ -548,6 +555,8 @@ namespace FFXU.Runtime.UI
                 bool blitz = IsBlitzEvent(snap.World.Event);
                 w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
                     ? frame.Anchor : -1;
+                w.SetFreeText(!snap.World.Battle && frame.Known
+                    && IsFreeText(snap.World.Event, w.PointAnchor, frame.Kind, layout.Options.Length));
                 switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
                 {
                     case FramePlace.Rect:
@@ -560,6 +569,7 @@ namespace FFXU.Runtime.UI
                         w.UseFrameRect = false;
                         break;
                 }
+                w.SyncTight();
                 w.Place();
                 Body = layout.Body;
                 if (layout.Options.Length > 0) Choices = w.Rows;
@@ -657,7 +667,24 @@ namespace FFXU.Runtime.UI
             internal int State;
             private float _drawn = -1;
             private float _maxWidth = -1;
-            private bool _tight;
+            private bool _tight, _freeText;
+
+            internal void SetFreeText(bool freeText)
+            {
+                if (freeText == _freeText) return;
+                _freeText = freeText;
+                Panel.EnableInClassList("ui-free-text", freeText);
+            }
+
+            internal void SyncTight()
+            {
+                // Lane B154: a corner-placed window (a name tag, a small menu) is as wide as its text, as the game's
+                // is; the dialogue minimum made a four-letter name box a fifth of the screen wide.
+                bool tight = !UseFrameRect && IsCornerAnchor(PointAnchor);
+                if (tight == _tight) return;
+                _tight = tight;
+                if (_maxWidth < 0) Panel.style.minWidth = tight ? 0f : DefaultMinWidth;
+            }
             internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
                 Root = root;
@@ -698,6 +725,7 @@ namespace FFXU.Runtime.UI
                 UseFrameRect = false;
                 PointAnchor = -1;
                 _tight = false;
+                SetFreeText(false);
                 Openness = -1;
                 _drawn = -1;
                 ResetWidthLimit();
@@ -740,14 +768,7 @@ namespace FFXU.Runtime.UI
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);
                 ApplyWidthLimit(view, maxWidth);
-                // Lane B154: a corner-placed window (a name tag, a small menu) is as wide as its text, as the game's
-                // is; the dialogue minimum made a four-letter name box a fifth of the screen wide.
-                bool tight = !UseFrameRect && IsCornerAnchor(PointAnchor);
-                if (tight != _tight)
-                {
-                    _tight = tight;
-                    if (_maxWidth < 0) Panel.style.minWidth = tight ? 0f : DefaultMinWidth;
-                }
+                SyncTight();
                 if (Panel.style.left.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.left.value.value - at.x) > 0.05f)
                     Panel.style.left = at.x;
                 if (Panel.style.top.keyword != StyleKeyword.Undefined || Mathf.Abs(Panel.style.top.value.value - at.y) > 0.05f)
