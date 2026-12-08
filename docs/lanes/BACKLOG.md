@@ -1388,6 +1388,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   its label instead of its text. Follow-up: the census misses a positional `new TextField(label, max, true, ...)`;
   a runtime census over panels would catch that.
 
+- **The real-data isolation test fails whenever someone plays a build during a full EditMode run** (lead,
+  2026-12-08 19:3x). `RealDataIsolationTests.TheRealDataFolderIsUnchangedByTheRun` hashes the whole real data
+  folder before and after; load-anywhere's full run failed because the owner's live 091 game wrote `ffx_000.bak`
+  and two new files meanwhile. EditMode can't write there, so it's noise. Make the check see only what the test
+  process could have written (e.g. watch with inotify for writes from this process, or compare only files the
+  run's sandbox redirects), so live play is never a test failure. Small lane; `Tests/EditMode/RealDataIsolation.cs`.
+
 - **Reserve party avatars on the battle swap screen stand in a T-pose** (owner, 2026-12-08 17:2x: "They should have a
   proper pose at least, if not their idle battle animations or something appropriate"). B85 `battle-menu-ux` stages
   reserve portraits on the hidden layer in bind pose (`StateView3D.cs` reserve branch: `Bones.Invalidate()` +
