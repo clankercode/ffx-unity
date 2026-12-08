@@ -27,6 +27,8 @@ enum Job {
     /// Developer shortcut (lane B92): ends the active battle as a win through
     /// the game's own end-of-battle path (`crate::battle::win_battle`).
     WinBattle,
+    /// Lane B148: end the battle as an escape before a load.
+    LeaveBattle,
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -725,6 +727,10 @@ impl Game {
     pub(crate) fn request_battle_win(&mut self) -> bool {
         self.enqueue(Job::WinBattle)
     }
+
+    pub(crate) fn request_battle_leave(&mut self) -> bool {
+        self.enqueue(Job::LeaveBattle)
+    }
 }
 
 /// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
@@ -823,6 +829,19 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                         arena: Arc::clone(shared.arena()),
                     };
                     let line = match crate::battle::win_battle(&mut mem) {
+                        Ok(ok) => ok,
+                        Err(e) => format!("err {e}"),
+                    };
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
+                Job::LeaveBattle => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = match crate::battle::leave_battle(&mut mem) {
                         Ok(ok) => ok,
                         Err(e) => format!("err {e}"),
                     };

@@ -115,6 +115,12 @@ namespace FFXU.Runtime.UI
             _saveController.Load(entry);
             return true;
         }
+
+        /// <summary>F12's developer save from anywhere (lane B148): a battle is left first, under the loading cover.
+        /// False while another save or load runs.</summary>
+        internal bool LoadDevSave(FfxGame game, int n) => _saveController.LoadDevSave(game, n);
+        /// <summary>A load waits for the game to allow it (a battle being left, a map change).</summary>
+        internal bool LoadWaiting => _saveController.LoadWaiting;
         internal SaveThumbnail SaveCapture { get; } = new();
         private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
         private string _thumbnailLevel;
@@ -506,7 +512,7 @@ namespace FFXU.Runtime.UI
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
-                if (saveBlocking) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
+                if (saveBlocking || _saveController.LoadWaiting || Saves.LoadCover.Rule.Active) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 else
                 {
                     if (NameEntry.Open) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
@@ -709,13 +715,15 @@ namespace FFXU.Runtime.UI
                 _saves.Operation(true, "Saving…");
                 StartQuickSave(game);
             };
-            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), KeepsProgress(), UnsavedProgress);
+            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), KeepsProgress(), UnsavedProgress, LoadLeaves());
             _saveController.NumberedSaved += () => _progress.Saved(_saveScreen == 2 ? "sphere save" : "save", -1);
             _saveController.LoadQueued += () =>
             {
                 _progress.LoadQueued();
                 if (_menuSaves) Pause.Resume();
             };
+            // lane B148: a battle ends (a map change finishes) through the game's own updates, which the open menu holds
+            _saveController.WaitingOnGame += () => { if (_menuSaves) Pause.Resume(); };
             _saveController.QuickSaveDone += entry =>
             {
                 if (entry != null) _progress.Saved(entry.ShortName.Length != 0 ? $"quick save {entry.ShortName}" : "quick save", -1);
@@ -746,6 +754,16 @@ namespace FFXU.Runtime.UI
                 }
                 ShowNoticePicture(_saveController.LastPicture);
             };
+        }
+
+        /// <summary>Lane B148: what a load from here leaves ("this battle", "this cutscene"), for its prompt; empty in
+        /// free control and on the title.</summary>
+        private string LoadLeaves()
+        {
+            if (GameHost.Instance is not { Game: { } game } host) return "";
+            var s = host.View.Current;
+            bool menu = s != null && (s.Menus.MainMask != 0 || s.Menus.EscMenu);
+            return LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu);
         }
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
