@@ -957,17 +957,10 @@ namespace FFXU.Runtime.UI
         /// <summary>A settled windowed resize, from the keeper. Does not apply a size: the window is already there.</summary>
         internal static void ObserveWindow(int width, int height, bool windowed, double now)
         {
-            if (windowed && !_apply.Pending && width >= 320 && height >= 240)
-            {
-                bool hasPos = !Application.isBatchMode;
-                Vector2Int pos = hasPos ? Screen.mainWindowPosition : default;
-                Fullscreen.ObserveWindowed(width, height, true, hasPos, pos.x, pos.y);
-                if (hasPos)
-                {
-                    var disp = Screen.mainWindowDisplayInfo;
-                    if (disp.width > 0 && disp.height > 0) { _lastWindowedDisplay = disp; _hasLastWindowedDisplay = true; }
-                }
-            }
+            // Every frame: the size only. The place and display are read when the window leaves windowed mode (F11,
+            // Settings), not here: Screen.mainWindowDisplayInfo marshals the display's name, a new string each call.
+            if (windowed && !_apply.Pending)
+                Fullscreen.ObserveWindowed(width, height, true, false, 0, 0);
             if (!Sizes.Observe(width, height, windowed, now)) return;
             var prefs = UserSettings.Current;
             prefs.Width = Sizes.SavedWidth;
