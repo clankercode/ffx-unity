@@ -5,9 +5,11 @@ using System.Threading;
 using FFXU.Api;
 using FFXU.Gd;
 using FFXU.Runtime;
+using FFXU.Runtime.Looks.AmbientOcclusion;
 using FFXU.Runtime.Rooms3D;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace FFXU.Tests.EditMode
 {
@@ -406,6 +408,90 @@ namespace FFXU.Tests.EditMode
             {
                 RebuiltRoom.BuildBudgetMs = 1.0;
                 room.Dispose();
+                foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
+        [Test]
+        public void FloorSkirtExtrudesOutwardWithSoftFadeAndCoreFirstOrdering()
+        {
+            var data = RoomGameData.Parse(Json, 263)!;
+            var v = new List<Vector3>(); var n = new List<Vector3>(); var c = new List<Color>(); var t = new List<int>();
+            RoomGeometry.Floor(data.PageFor(0)!, v, n, c, t);
+            // 1 core triangle (3 indices) + 3 boundary edges * (inner quad + outer quad = 4 tris * 3 indices) = 3 + 36 = 39 indices
+            Assert.That(t.Count, Is.EqualTo(39));
+            Assert.That(c.Count, Is.EqualTo(v.Count));
+            // Core vertices first (alpha == 1)
+            for (int i = 0; i < 3; i++) Assert.That(c[i].a, Is.EqualTo(1f).Within(1e-5f));
+            // Inner collar next (3 quads = 12 verts, alpha 1 -> FloorInnerAlpha)
+            for (int i = 3; i < 15; i += 4)
+            {
+                Assert.That(c[i].a, Is.EqualTo(1f).Within(1e-5f));
+                Assert.That(c[i + 2].a, Is.EqualTo(RoomGeometry.FloorInnerAlpha).Within(1e-5f));
+            }
+            // Outer fade ring last (3 quads = 12 verts, alpha FloorInnerAlpha -> 0)
+            for (int i = 15; i < 27; i += 4)
+            {
+                Assert.That(c[i].a, Is.EqualTo(RoomGeometry.FloorInnerAlpha).Within(1e-5f));
+                Assert.That(c[i + 2].a, Is.EqualTo(0f).Within(1e-5f));
+            }
+            // Every skirt vertex lies strictly outside the core triangle's interior and keeps upward normals
+            foreach (var normal in n) Assert.That(normal.y, Is.GreaterThan(.99f));
+            float maxX = float.MinValue, minX = float.MaxValue;
+            foreach (var p in v) { maxX = Mathf.Max(maxX, p.x); minX = Mathf.Min(minX, p.x); }
+            Assert.That(maxX, Is.GreaterThan(20f + RoomGeometry.FloorInnerMargin), "skirt extends outward beyond core bounds");
+            Assert.That(minX, Is.LessThan(-20f - RoomGeometry.FloorInnerMargin));
+        }
+
+        [Test]
+        public void RebuiltRoomGatesPlaneDepthPassesAndSuppressesSsaoOnlyWhileUndressedDraws()
+        {
+            var objects = new List<Object>();
+            var flatSolid = Flat("scene0layer0", 0, objects);
+            var flatMask = Flat("scene0layer1", 0, objects);
+            flatMask.Renderer.sharedMaterial.SetFloat("_ZWrite", 0f);
+            AmbientOcclusionRuntime.ResetForTest();
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flatSolid, flatMask }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263; s.Camera.Valid = true; s.Camera.Squeezed = true; s.Layers.Valid = true; s.Layers.Scene = 0;
+                var frame = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[0]);
+                RebuiltRoom.BuildBudgetMs = 1000;
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end) { room.Tick(s, frame, null, false, 65536f); if (room.Loading) Thread.Sleep(5); }
+                room.Tick(s, frame, null, false, 65536f);
+                Assert.That(room.Drawing, room.Why);
+                Assert.That(room.HasActiveFloor, Is.True);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.True, "undressed rebuilt room suppresses SSAO");
+
+                var solidMat = room.PlaneOf(flatSolid.Renderer)!.sharedMaterial;
+                var maskMat = room.PlaneOf(flatMask.Renderer)!.sharedMaterial;
+                Assert.That(solidMat.GetFloat("_ShadowReceive"), Is.EqualTo(0f));
+                Assert.That(solidMat.GetShaderPassEnabled("DepthOnly"), Is.True);
+                Assert.That(solidMat.GetShaderPassEnabled("DepthNormals"), Is.False);
+                Assert.That(maskMat.GetShaderPassEnabled("DepthOnly"), Is.False, "MASK_DEPTH plane never joins DepthOnly");
+                Assert.That(maskMat.GetShaderPassEnabled("DepthNormals"), Is.False, "MASK_DEPTH plane never joins DepthNormals");
+
+                room.AuditPlanes(out int rcv, out int dn, out int mz);
+                Assert.That(rcv, Is.EqualTo(0));
+                Assert.That(dn, Is.EqualTo(0));
+                Assert.That(mz, Is.EqualTo(0));
+
+                // Floor material has zero camera pull so character boots always win depth
+                var floorMat = room.FloorOf(0)!.sharedMaterial;
+                Assert.That(floorMat.GetFloat("_FloorPull"), Is.LessThanOrEqualTo(0f));
+
+                // Switching to Classic restores SSAO suppression state cleanly
+                room.Tick(s, frame, null, true, 65536f);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.False);
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                room.Dispose();
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.False);
+                AmbientOcclusionRuntime.ResetForTest();
                 foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
             }
         }

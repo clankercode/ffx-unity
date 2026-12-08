@@ -28,6 +28,8 @@ namespace FFXU.Runtime.Looks
     public static class ShadowRule
     {
         public const float MinElevation = 38, MaxElevation = 62, DefaultElevation = 52, DefaultBearing = 35;
+        /// <summary>Lane B149: elevation and strength bounds for rebuilt painted 2D rooms, where the game's key light is often a near-horizontal character fill light and the painting already carries diffuse indoor shading.</summary>
+        public const float RebuiltMinElevation = 58, RebuiltMaxElevation = 72, RebuiltMaxStrength = .42f;
         public const float MinStrength = .34f, MaxStrength = .58f;
         public const float MinKeyLuminance = .12f, MinKeyShare = .25f, MinRealtimeStrength = .05f;
         public const float MinKeyLuminanceExit = .08f, MinKeyShareExit = .18f, FallbackDwell = .75f;
@@ -89,13 +91,16 @@ namespace FFXU.Runtime.Looks
         /// lights a normal n by dot(L, n), so L points towards the light and the light travels along -L. Its height is
         /// clamped; a light from below or straight above keeps the default bearing.
         /// </summary>
-        public static Vector3 Travel(Vector3 towardLight)
+        public static Vector3 Travel(Vector3 towardLight, bool rebuiltRoom = false)
         {
-            if (towardLight.sqrMagnitude < 1e-8f || !IsFinite(towardLight)) return FromAngles(DefaultElevation, DefaultBearing);
+            float minEl = rebuiltRoom ? RebuiltMinElevation : MinElevation;
+            float maxEl = rebuiltRoom ? RebuiltMaxElevation : MaxElevation;
+            float defEl = rebuiltRoom ? Mathf.Clamp(DefaultElevation, minEl, maxEl) : DefaultElevation;
+            if (towardLight.sqrMagnitude < 1e-8f || !IsFinite(towardLight)) return FromAngles(defEl, DefaultBearing);
             var travel = -towardLight.normalized;
             var flat = new Vector3(travel.x, 0, travel.z);
             float bearing = flat.sqrMagnitude < 1e-6f ? DefaultBearing : Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg;
-            float elevation = Mathf.Clamp(Elevation(travel), MinElevation, MaxElevation);
+            float elevation = Mathf.Clamp(Elevation(travel), minEl, maxEl);
             return FromAngles(elevation, bearing);
         }
 
@@ -217,10 +222,11 @@ namespace FFXU.Runtime.Looks
         }
 
         /// <summary>A room's shadow light from the game's look values (the shader's key vector and colours), and the table.</summary>
-        public static ShadowLight For(string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient)
+        public static ShadowLight For(string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient, bool rebuiltRoom = false)
         {
-            var travel = Travel(towardLight);
+            var travel = Travel(towardLight, rebuiltRoom);
             float strength = Strength(keyColour, ambient);
+            if (rebuiltRoom && strength > RebuiltMaxStrength) strength = RebuiltMaxStrength;
             if (Table.TryGetValue(Key(level), out var e))
             {
                 if (e.Elevation.HasValue || e.Bearing.HasValue)

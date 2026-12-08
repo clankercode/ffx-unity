@@ -228,5 +228,43 @@ namespace FFXU.Runtime.Looks
             }
             return kept;
         }
+
+        private static IReadOnlyList<ClassicLibrary.Part>? _floorCheckedParts;
+        private static bool _floorCheckedResult;
+
+        /// <summary>
+        /// Lane B149: true when a 3D map carries at least one non-prop horizontal shadow-receiving floor surface
+        /// (cached per map parts list). Hybrid 3D+2D rooms whose 3D model only holds small props like a save sphere
+        /// (<c>slik04</c>, <c>swin04</c>) return false so real-time shadows fall back cleanly to B57 whenever the room's
+        /// 3D rebuild is not drawing.
+        /// </summary>
+        internal static bool Has3DFloorReceiver(IReadOnlyList<ClassicLibrary.Part>? parts)
+        {
+            if (parts == null || parts.Count == 0) return false;
+            if (ReferenceEquals(parts, _floorCheckedParts)) return _floorCheckedResult;
+            bool found = false;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                var r = part.Renderer;
+                if (r == null || part.Mesh == null) continue;
+                var size = WorldBoundsSize(part.Mesh.bounds, r.transform.localToWorldMatrix);
+                if (!float.IsFinite(size.x) || !float.IsFinite(size.z)) continue;
+                // A real 3D floor spans well beyond a single prop footprint in XZ.
+                if (Mathf.Max(size.x, size.z) <= PropSize) continue;
+                foreach (var m in r.sharedMaterials)
+                {
+                    if (m != null && m.HasProperty(Receive) && m.GetFloat(Receive) > 0.5f)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) break;
+            }
+            _floorCheckedParts = parts;
+            _floorCheckedResult = found;
+            return found;
+        }
     }
 }
