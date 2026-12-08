@@ -348,6 +348,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
       yet?)"): likely cause, not checked yet: FFXU draws only the item list, and the game's own top bar
       (Use / Sort / Key Items) is hidden, so the first Back moves the game's focus to that bar and the second closes.
       Draw the whole page (the bar, sort, key items, use on whom with the B150 picker) and confirm the cause.
+      **Landed 76ca8d1e** (owner check 143; Opus-high review: land with follow-ups, 2 fixes: a made-up fallback
+      state never drives the game (B29), parse tests; lead merge with B150 kept both, Items on the generic page
+      interface; FieldMenu|PartyPicker|Items|Formation|Portrait 119/119, sweep 3/3, open 0.0032 ms). Follow-ups: FFXU
+      strings on the page stay English in other languages (tk table or Lua); layout/hint texts to Lua; one Debug.Log
+      per cursor move (log focus changes only); literal USS colours (tokenise all sheets together).
     - **Abilities** (owner: "Is there any description to go along with them or just a list?"): the game has a help
       line for every command and ability (kernel `command` and `a_ability` tables: name plus description;
       `ffx_import::kernel_name` reads only the name today). Show descriptions, MP cost, the categories (Skill,

@@ -1044,6 +1044,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Known: a menu that asks "Leave?" on exit (the Sphere Grid) can time out after 30 s; nothing loads then.
      Result:
 
+143. **Triangle › Items is the whole page, and Back no longer seems to need two presses** (lane B151 `items-page`;
+     landed 76ca8d1e; next build). Your report: Back/Esc had to be pressed twice to close Items. Try: open Items on a
+     save with items and press Back once. The top bar should light up gold with "▸ Use", the help line read "Use
+     item." and the Back button "Close"; a second Back closes Items. Click a Potion, then a hurt member on the party
+     picker's cards: they heal; a member at full HP refuses. Try Sort → Manual (swap two), Sort → Auto, Equipment and
+     Key Items; double-click and spin the wheel fast (nothing is used twice); F7 for both looks.
+     Known: FFXU's own labels on the page (hints, "Top bar focused") stay English when the game runs in another
+     language.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
