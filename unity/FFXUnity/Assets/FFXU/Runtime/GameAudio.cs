@@ -36,6 +36,9 @@ namespace FFXU.Runtime
             set => Volatile.Write(ref _gain, float.IsNaN(value) ? 1 : Math.Max(0, Math.Min(1, value)));
         }
         private GainRamp _ramp = new(1);
+        /// <summary>Lane B148: a load that leaves a battle or a scene fades the game's mix out under its cover (the
+        /// mixer runs on, so no voice or event waits on a held sound); <see cref="Setup.LoadingScreen"/> sets it.</summary>
+        internal static volatile bool LoadDucked;
         /// <summary>Diagnostics (<c>--selftest-focus-audio</c>): when on, the audio thread sums the squares of the mix's
         /// first channel before the gain (<see cref="MeterRms"/>).</summary>
         internal static volatile bool Meter;
@@ -126,7 +129,7 @@ namespace FFXU.Runtime
                 else
                 {
                     if (Meter) MeterBlock(data, channels);
-                    _ramp.Apply(data, channels, Gain, _rate);
+                    _ramp.Apply(data, channels, LoadDucked ? 0 : Gain, _rate);
                 }
             }
             catch (Exception)

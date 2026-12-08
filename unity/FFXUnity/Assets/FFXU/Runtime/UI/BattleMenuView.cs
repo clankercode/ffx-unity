@@ -94,6 +94,8 @@ namespace FFXU.Runtime.UI
         // lane B49: the other side's battlers while the game lets the side swap (a click there swaps and confirms)
         private readonly List<int> _otherIds = new();
         private readonly List<(VisualElement Mark, Vector3 Point)> _hands = new();
+        /// <summary>Lane B146: the battler each open hand marks (its point is taken again each frame, where it is drawn).</summary>
+        private readonly List<int> _handBattlers = new();
         private readonly BattleEndView _end;
         private readonly BattleStatusLine _status;
         /// <summary>Lane B80: the gear comparison beside the window while a Weapon or Armor list is open.</summary>
@@ -494,13 +496,19 @@ namespace FFXU.Runtime.UI
                         if (ClickTarget(actor) != TargetClickAction.None) e.StopPropagation();
                     });
                     _hands.Add((mark, Vector3.zero));
+                    _handBattlers.Add(-1);
                 }
                 var hand = _hands[_handsOpen].Mark;
                 hand.userData = i; hand.EnableInClassList("target-mark-on", _wholeSide || i == target.Character);
                 // lane R5: over the body where it is drawn (a KO'd fighter's ragdoll lies where it fell)
-                _hands[_handsOpen++] = (hand, StateView3D.BodyPoint(a) + 16 * Vector3.up);
+                _handBattlers[_handsOpen] = i;
+                _hands[_handsOpen++] = (hand, HandPoint(a));
             }
         }
+
+        /// <summary>Where a target hand points: over the body where it is drawn this frame (lanes R5, B146).</summary>
+        private static Vector3 HandPoint(Actor a) =>
+            (BattlerPoints.Legacy ? GameStateView.FieldPoint(a.Position) : StateView3D.BodyPoint(a)) + 16 * Vector3.up;
 
         /// <summary>The command window's pages, as the tabs show them in the game's d-pad order.</summary>
         internal enum PageTab { Left = 0, Main = 1, Right = 2, None = -1 }
@@ -1374,14 +1382,43 @@ namespace FFXU.Runtime.UI
             var camera = Ui.Camera;
             PickBodies(camera);
             WalkAim();
+        }
+
+        /// <summary>
+        /// Projects a target hand's viewport point into panel coordinates, rejecting behind-camera, off-screen, or
+        /// non-finite values and unlaid-out panels so no hand writes NaN or sticks at the screen edge.
+        /// </summary>
+        internal static bool ProjectHand(Vector3 viewport, float width, float height, out float left, out float top)
+        {
+            left = top = 0f;
+            if (!(width > 0f) || !(height > 0f) || !float.IsFinite(width) || !float.IsFinite(height)) return false;
+            if (!(viewport.z > 0f) || !float.IsFinite(viewport.x) || !float.IsFinite(viewport.y)) return false;
+            if (viewport.x < -0.1f || viewport.x > 1.1f || viewport.y < -0.1f || viewport.y > 1.1f) return false;
+            left = viewport.x * width - 11f;
+            top = (1f - viewport.y) * height - 30f;
+            return float.IsFinite(left) && float.IsFinite(top);
+        }
+
+        /// <summary>
+        /// Lane B146: the target hands over their battlers, each frame after the camera is placed and the models posed
+        /// (<see cref="UiFollowers"/>, 125), at the body's drawn place.
+        /// </summary>
+        internal void PlaceFollowers()
+        {
+            var camera = Ui.Camera;
+            float rw = _root.layout.width, rh = _root.layout.height;
             for (int i = 0; i < _hands.Count; i++)
             {
                 var hand = _hands[i];
                 if (i >= _handsOpen || camera == null) { Ui.Show(hand.Mark, false); continue; }
-                var at = camera.WorldToViewportPoint(hand.Point);
-                Ui.Show(hand.Mark, at.z > 0);
-                hand.Mark.style.left = at.x * _root.layout.width - 11;
-                hand.Mark.style.top = (1 - at.y) * _root.layout.height - 30;
+                // lane B146: the body's drawn place this frame, not the one the target list was built at
+                if (GameHost.Instance?.View.Current is { } s && BattleHudView.ActorOf(s, _handBattlers[i]) is { } a)
+                    _hands[i] = hand = (hand.Mark, HandPoint(a));
+                bool show = ProjectHand(camera.WorldToViewportPoint(hand.Point), rw, rh, out float left, out float top);
+                Ui.Show(hand.Mark, show);
+                if (!show) continue;
+                hand.Mark.style.left = left;
+                hand.Mark.style.top = top;
             }
         }
     }

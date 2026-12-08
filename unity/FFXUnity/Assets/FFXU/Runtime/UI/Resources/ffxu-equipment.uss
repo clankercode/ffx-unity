@@ -1,0 +1,941 @@
+/* FFXU (lane B153, equipment-page): Triangle › Equipment page (Remastered teal glass & Classic PS2 navy). */
+
+.equip-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    justify-content: center;
+    align-items: center;
+}
+
+.equip-panel {
+    position: relative;
+    width: 94%;
+    max-width: 1120px;
+    max-height: 92%;
+    padding: 12px 18px 10px 18px;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* ---- Header & Member Strip ---- */
+.equip-header {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom-width: 1px;
+    border-bottom-color: #345960;
+}
+
+.equip-title-group {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    margin-right: 10px;
+}
+
+.equip-title {
+    margin: 0;
+    padding: 0;
+    font-size: 22px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    white-space: nowrap;
+}
+
+.equip-inv-badge {
+    margin: 0 0 0 10px;
+    padding: 2px 8px;
+    font-size: 13px;
+    color: #b1dccc;
+    background-color: rgba(9, 26, 33, 0.85);
+    border-width: 1px;
+    border-color: #3d656c;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.equip-member-strip {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    margin-right: 10px;
+}
+
+.equip-shoulder-hint {
+    margin: 0 4px;
+    padding: 2px 5px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #84c8ba;
+    background-color: rgba(10, 29, 36, 0.85);
+    border-width: 1px;
+    border-color: #3d656c;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+Button.equip-member-pill {
+    margin: 0 2px;
+    padding: 3px 9px;
+    font-size: 14px;
+    color: #c9e6dc;
+    background-color: rgba(12, 34, 43, 0.78);
+    border-width: 1px;
+    border-color: #355c63;
+    border-radius: 3px;
+    white-space: nowrap;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+Button.equip-member-pill:hover {
+    color: #ffe1aa;
+    background-color: #214a52;
+    border-color: #84c8ba;
+}
+
+Button.equip-member-pill-active,
+Button.equip-member-pill-active:hover {
+    color: #102026;
+    background-color: #84c8ba;
+    border-color: #ffe1aa;
+    -unity-font-style: bold;
+}
+
+Button.equip-back-btn {
+    margin: 0;
+    padding: 5px 14px;
+    font-size: 15px;
+    color: #f4f5ec;
+    background-color: #193c46;
+    border-width: 1px;
+    border-color: #5b8d92;
+    border-radius: 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+Button.equip-back-btn:hover {
+    color: #ffe1aa;
+    background-color: #27535b;
+    border-color: #f3c787;
+}
+
+/* ---- Two-column Body ---- */
+.equip-body {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.equip-left-col {
+    width: 40%;
+    min-width: 260px;
+    flex-direction: column;
+    flex-shrink: 0;
+    margin-right: 12px;
+    overflow: hidden;
+}
+
+.equip-right-col {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.equip-card {
+    background-color: rgba(10, 28, 36, 0.78);
+    border-width: 1px;
+    border-color: rgba(66, 106, 112, 0.75);
+    border-radius: 4px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+}
+
+/* ---- Member Status & Stats Card ---- */
+.equip-member-card {
+    flex-shrink: 0;
+}
+
+.equip-member-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 5px;
+    margin-bottom: 5px;
+    border-bottom-width: 1px;
+    border-bottom-color: #2c4e55;
+}
+
+.equip-member-name {
+    margin: 0;
+    padding: 0;
+    font-size: 20px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    white-space: nowrap;
+}
+
+.equip-vitals {
+    flex-direction: row;
+    align-items: center;
+}
+
+.equip-vital-hp {
+    margin: 0 10px 0 0;
+    padding: 0;
+    font-size: 14px;
+    color: #e9f6f0;
+    white-space: nowrap;
+}
+
+.equip-vital-mp {
+    margin: 0;
+    padding: 0;
+    font-size: 14px;
+    color: #cbe7ef;
+    white-space: nowrap;
+}
+
+.equip-stats-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+
+.equip-stat-cell {
+    width: 48%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1px 2px;
+}
+
+.equip-stat-label {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    color: #8fb8b5;
+    white-space: nowrap;
+}
+
+.equip-stat-value {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    color: #e6f2ee;
+    -unity-font-style: bold;
+    white-space: nowrap;
+}
+
+.equip-stat-up {
+    color: #9fe6a8;
+}
+
+.equip-stat-down {
+    color: #ff9d8a;
+}
+
+/* ---- Weapon & Armour Slot Cards ---- */
+.equip-slot-card {
+    flex-shrink: 0;
+    border-left-width: 4px;
+    border-left-color: #3d656c;
+    padding: 7px 10px;
+}
+
+.equip-slot-card:hover {
+    background-color: #1c414a;
+    border-color: #77b9ad;
+}
+
+.equip-slot-focused,
+.equip-slot-focused:hover {
+    background-color: #1f4850;
+    border-color: #84c8ba;
+    border-left-color: #f3c787;
+}
+
+.equip-slot-open,
+.equip-slot-open:hover {
+    background-color: rgba(27, 74, 82, 0.92);
+    border-color: #7ee3d6;
+    border-left-color: #7ee3d6;
+}
+
+.equip-slot-head {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 2px;
+}
+
+.equip-slot-mark {
+    width: 16px;
+    margin: 0 2px 0 0;
+    padding: 0;
+    font-size: 15px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+}
+
+.equip-slot-kind {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #84c8ba;
+    -unity-font-style: bold;
+    flex-grow: 1;
+}
+
+.equip-slot-celestial {
+    margin: 0 6px 0 0;
+    padding: 1px 5px;
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: #102026;
+    background-color: #f3c787;
+    border-radius: 2px;
+}
+
+.equip-slot-count {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    color: #9fbfb8;
+    white-space: nowrap;
+}
+
+.equip-slot-name {
+    margin: 0 0 4px 0;
+    padding: 0;
+    font-size: 18px;
+    color: #f4f5ec;
+    -unity-font-style: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.equip-slot-focused .equip-slot-name,
+.equip-slot-open .equip-slot-name {
+    color: #ffe1aa;
+}
+
+.equip-slot-abilities {
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+
+.equip-slot-ab {
+    width: 50%;
+    margin: 0;
+    padding: 1px 4px 1px 0;
+    font-size: 13px;
+    color: #d7ebe5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.equip-slot-ab-empty {
+    color: #6f8f8a;
+    -unity-font-style: italic;
+}
+
+.equip-slot-meta {
+    margin: 3px 0 0 0;
+    padding: 0;
+    font-size: 12px;
+    color: #a9d4c7;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---- Gear List Card ---- */
+.equip-list-card {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.equip-list-active {
+    border-color: #7ee3d6;
+}
+
+.equip-list-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 5px;
+    margin-bottom: 4px;
+    border-bottom-width: 1px;
+    border-bottom-color: #2f535a;
+    flex-shrink: 0;
+}
+
+.equip-list-title {
+    margin: 0;
+    padding: 0;
+    font-size: 15px;
+    color: #84c8ba;
+    -unity-font-style: bold;
+    letter-spacing: 0.5px;
+}
+
+.equip-list-counter {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    color: #9fbfb8;
+}
+
+.equip-more {
+    margin: 0 0 2px 0;
+    padding: 1px 0;
+    font-size: 12px;
+    color: #84c8ba;
+    -unity-text-align: middle-center;
+    flex-shrink: 0;
+}
+
+.equip-list-host {
+    flex-direction: column;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.equip-empty {
+    margin: 18px 0;
+    padding: 0;
+    font-size: 16px;
+    color: #8fb8b5;
+    -unity-text-align: middle-center;
+}
+
+.equip-row {
+    flex-direction: row;
+    align-items: center;
+    min-height: 34px;
+    padding: 3px 10px 3px 6px;
+    margin-bottom: 3px;
+    border-width: 1px;
+    border-left-width: 3px;
+    border-color: rgba(52, 89, 96, 0.48);
+    border-left-color: rgba(0, 0, 0, 0);
+    border-radius: 3px;
+    background-color: rgba(11, 30, 38, 0.72);
+    flex-shrink: 0;
+}
+
+.equip-row-preview {
+    opacity: 0.86;
+}
+
+.equip-row:hover,
+.equip-row-hovered {
+    background-color: #254f57;
+    border-color: #77b9ad;
+    border-left-color: #7ee3d6;
+}
+
+.equip-row-selected,
+.equip-row-selected:hover {
+    background-color: #214a52;
+    border-color: #84c8ba;
+    border-left-color: #f3c787;
+}
+
+.equip-row-mark {
+    width: 18px;
+    margin: 0 4px 0 0;
+    padding: 0;
+    font-size: 16px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    flex-shrink: 0;
+}
+
+.equip-row-name {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    margin: 0 8px 0 0;
+    padding: 0;
+    font-size: 16px;
+    color: #f0f4ee;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.equip-row-selected > .equip-row-name {
+    color: #ffe1aa;
+    -unity-font-style: bold;
+}
+
+.equip-row-unequip > .equip-row-name {
+    color: #b5ccca;
+    -unity-font-style: italic;
+}
+
+.equip-row-dots {
+    margin: 0 8px 0 0;
+    padding: 0;
+    font-size: 13px;
+    letter-spacing: 2px;
+    color: #9ad1c4;
+    flex-shrink: 0;
+}
+
+.equip-row-badge {
+    margin: 0;
+    padding: 1px 7px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    border-radius: 3px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.equip-badge-equipped {
+    color: #0e242c;
+    background-color: #84c8ba;
+}
+
+.equip-badge-other {
+    color: #1c1304;
+    background-color: #f3c787;
+}
+
+.equip-badge-celestial {
+    color: #1c1304;
+    background-color: #ffd875;
+}
+
+.equip-badge-unequip {
+    color: #c8d8d6;
+    background-color: rgba(45, 65, 70, 0.85);
+    border-width: 1px;
+    border-color: #5b7c80;
+}
+
+/* ---- Lane B80 Comparison Pane ---- */
+.equip-compare {
+    flex-shrink: 0;
+    margin-bottom: 0;
+    border-top-width: 3px;
+    border-top-color: #84c8ba;
+}
+
+.equip-compare-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+}
+
+.equip-compare-title {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: #84c8ba;
+    -unity-font-style: bold;
+}
+
+.equip-compare-badge {
+    margin: 0;
+    padding: 1px 7px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #1c1304;
+    background-color: #f3c787;
+    border-radius: 3px;
+}
+
+.equip-compare-cols {
+    flex-direction: row;
+}
+
+.equip-cmp-col {
+    width: 50%;
+    overflow: hidden;
+}
+
+.equip-cmp-col-worn {
+    padding-right: 10px;
+    border-right-width: 1px;
+    border-right-color: #345960;
+}
+
+.equip-cmp-col-sel {
+    padding-left: 10px;
+}
+
+.equip-cmp-head {
+    margin: 0;
+    padding: 0;
+    height: 16px;
+    font-size: 12px;
+    color: #9fbfb8;
+    -unity-font-style: bold;
+}
+
+.equip-cmp-name {
+    margin: 0 0 3px 0;
+    padding: 0;
+    height: 22px;
+    font-size: 16px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.equip-cmp-row {
+    margin: 0;
+    padding: 0;
+    height: 19px;
+    font-size: 14px;
+    color: #e6f2ee;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.equip-cmp-added {
+    color: #9fe6a8;
+    -unity-font-style: bold;
+}
+
+.equip-cmp-dropped {
+    color: #ff9d8a;
+}
+
+.equip-cmp-empty {
+    color: #6f8f8a;
+    -unity-font-style: italic;
+}
+
+.equip-cmp-on-worn {
+    left: 10px;
+    right: 0;
+    top: 38px;
+    height: 76px;
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+
+.equip-cmp-stats {
+    margin: 5px 0 0 0;
+    padding: 0;
+    font-size: 14px;
+    color: #ffb378;
+    -unity-font-style: bold;
+}
+
+.equip-cmp-stats.equip-cmp-up {
+    color: #9fe6a8;
+}
+
+.equip-cmp-formula {
+    margin: 2px 0 0 0;
+    padding: 0;
+    font-size: 13px;
+    color: #b1dccc;
+    -unity-font-style: italic;
+}
+
+/* ---- Footer ---- */
+.equip-footer {
+    flex-direction: column;
+    flex-shrink: 0;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top-width: 1px;
+    border-top-color: #345960;
+}
+
+.equip-help {
+    margin: 0 0 2px 0;
+    padding: 0;
+    font-size: 15px;
+    color: #f1e9cd;
+    white-space: normal;
+}
+
+.equip-hint {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    color: #9ad1c4;
+    white-space: normal;
+}
+
+/* ---- HP/MP Drop Confirmation Modal ---- */
+.equip-modal-scrim {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(4, 12, 16, 0.68);
+    justify-content: center;
+    align-items: center;
+}
+
+.equip-dialog-card {
+    width: 440px;
+    max-width: 86%;
+    padding: 16px 20px;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.equip-dialog-prompt {
+    margin: 0 0 14px 0;
+    padding: 0;
+    font-size: 17px;
+    color: #f4f5ec;
+    white-space: normal;
+    -unity-text-align: middle-center;
+}
+
+.equip-dialog-buttons {
+    flex-direction: row;
+    justify-content: center;
+}
+
+Button.equip-dialog-btn {
+    min-width: 108px;
+    margin: 0 8px;
+    padding: 6px 18px;
+    font-size: 16px;
+    color: #f4f5ec;
+    background-color: #193c46;
+    border-width: 1px;
+    border-color: #5b8d92;
+    border-radius: 4px;
+}
+
+Button.equip-dialog-btn:hover,
+Button.equip-dialog-btn-selected {
+    color: #ffe1aa;
+    background-color: #27535b;
+    border-color: #f3c787;
+    -unity-font-style: bold;
+}
+
+/* ---- Classic Look (PS2 navy, square corners, yellow highlight) ---- */
+.equip-classic .ui-panel {
+    background-color: rgba(10, 14, 40, 0.94);
+    border-color: #8a8fb8;
+    border-top-color: #c9cde8;
+    border-radius: 0;
+}
+
+.equip-classic .equip-header,
+.equip-classic .equip-member-head,
+.equip-classic .equip-list-head,
+.equip-classic .equip-footer,
+.equip-classic .equip-cmp-col-worn {
+    border-color: #5a5f88;
+}
+
+.equip-classic .equip-card {
+    background-color: rgba(10, 14, 42, 0.86);
+    border-color: #5a5f88;
+    border-radius: 0;
+}
+
+.equip-classic .equip-title,
+.equip-classic .equip-member-name,
+.equip-classic .equip-slot-mark,
+.equip-classic .equip-slot-focused .equip-slot-name,
+.equip-classic .equip-slot-open .equip-slot-name,
+.equip-classic .equip-row-mark,
+.equip-classic .equip-row-selected > .equip-row-name,
+.equip-classic .equip-cmp-on-worn {
+    color: #fff27a;
+}
+
+.equip-classic .equip-inv-badge,
+.equip-classic .equip-shoulder-hint,
+.equip-classic Button.equip-member-pill,
+.equip-classic Button.equip-back-btn,
+.equip-classic .equip-row,
+.equip-classic .equip-row-badge,
+.equip-classic .equip-slot-celestial,
+.equip-classic .equip-compare-badge,
+.equip-classic Button.equip-dialog-btn {
+    border-radius: 0;
+}
+
+.equip-classic .equip-inv-badge,
+.equip-classic .equip-shoulder-hint {
+    color: #c9cde8;
+    background-color: rgba(6, 8, 24, 0.9);
+    border-color: #5a5f88;
+}
+
+.equip-classic Button.equip-member-pill {
+    color: #ffffff;
+    background-color: rgba(16, 22, 62, 0.88);
+    border-color: #5a5f88;
+}
+
+.equip-classic Button.equip-member-pill:hover {
+    color: #fff27a;
+    background-color: rgba(42, 52, 120, 0.92);
+    border-color: #c9cde8;
+}
+
+.equip-classic Button.equip-member-pill-active,
+.equip-classic Button.equip-member-pill-active:hover {
+    color: #0a0e28;
+    background-color: #fff27a;
+    border-color: #ffffff;
+}
+
+.equip-classic Button.equip-back-btn,
+.equip-classic Button.equip-dialog-btn {
+    color: #ffffff;
+    background-color: rgba(24, 30, 78, 0.92);
+    border-color: #8a8fb8;
+}
+
+.equip-classic Button.equip-back-btn:hover,
+.equip-classic Button.equip-dialog-btn:hover,
+.equip-classic Button.equip-dialog-btn-selected {
+    color: #fff27a;
+    background-color: rgba(48, 58, 128, 0.95);
+    border-color: #fff27a;
+}
+
+.equip-classic .equip-slot-kind,
+.equip-classic .equip-list-title,
+.equip-classic .equip-compare-title,
+.equip-classic .equip-stat-label,
+.equip-classic .equip-cmp-head,
+.equip-classic .equip-list-counter,
+.equip-classic .equip-slot-count,
+.equip-classic .equip-more,
+.equip-classic .equip-hint {
+    color: #c9cde8;
+}
+
+.equip-classic .equip-slot-card {
+    border-left-color: #6b7ab8;
+}
+
+.equip-classic .equip-slot-focused,
+.equip-classic .equip-slot-focused:hover {
+    background-color: rgba(34, 44, 108, 0.96);
+    border-color: #c9cde8;
+    border-left-color: #fff27a;
+}
+
+.equip-classic .equip-slot-open,
+.equip-classic .equip-slot-open:hover {
+    background-color: rgba(30, 62, 124, 0.96);
+    border-color: #9be4ff;
+    border-left-color: #9be4ff;
+}
+
+.equip-classic .equip-list-active {
+    border-color: #c9cde8;
+}
+
+.equip-classic .equip-row {
+    background-color: rgba(10, 14, 42, 0.82);
+    border-color: #3a3f6b;
+}
+
+.equip-classic .equip-row:hover,
+.equip-classic .equip-row-hovered {
+    background-color: rgba(42, 52, 120, 0.9);
+    border-color: #a9b0db;
+    border-left-color: #9be4ff;
+}
+
+.equip-classic .equip-row-selected,
+.equip-classic .equip-row-selected:hover {
+    background-color: rgba(34, 44, 108, 0.96);
+    border-color: #c9cde8;
+    border-left-color: #fff27a;
+}
+
+.equip-classic .equip-row-name,
+.equip-classic .equip-cmp-name,
+.equip-classic .equip-cmp-row,
+.equip-classic .equip-help {
+    color: #ffffff;
+}
+
+.equip-classic .equip-compare {
+    border-top-color: #c9cde8;
+}
+
+.equip-classic .equip-cmp-added,
+.equip-classic .equip-stat-up,
+.equip-classic .equip-cmp-stats.equip-cmp-up {
+    color: #8cf08c;
+}
+
+.equip-classic .equip-cmp-dropped,
+.equip-classic .equip-stat-down {
+    color: #ff8a7a;
+}
+
+.equip-classic .equip-cmp-empty,
+.equip-classic .equip-slot-ab-empty {
+    color: #8a8fb8;
+}
+
+.equip-classic .equip-cmp-stats {
+    color: #ffcf6a;
+}
+
+.equip-classic .equip-cmp-formula {
+    color: #c9cde8;
+}
+
+.equip-classic .equip-badge-equipped {
+    color: #0a0e28;
+    background-color: #9be4ff;
+}
+
+.equip-classic .equip-badge-other,
+.equip-classic .equip-badge-celestial,
+.equip-classic .equip-slot-celestial,
+.equip-classic .equip-compare-badge {
+    color: #0a0e28;
+    background-color: #fff27a;
+}
