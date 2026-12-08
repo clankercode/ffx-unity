@@ -363,6 +363,8 @@ the battle, 8,0,4 by default) makes a quick save and loads it from a cutscene (d
 movie (22), the field menu, a battle and a map change (71), each twice, then ten times in a row from a cutscene. It
 checks the map, story value and party, that no title frame shows, that the screen is never black past B95's cap, and
 that memory, effects, screen filters and music are where they were after the ten loads.
+`--load-anywhere-places=FieldMenu,Battle` runs only those places (names: Cutscene, Dialogue, Movie, FieldMenu, Battle,
+MapChange), then the ten loads.
 
 ## A save is never left empty
 

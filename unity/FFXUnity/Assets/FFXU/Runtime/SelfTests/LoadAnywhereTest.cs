@@ -34,13 +34,15 @@ namespace FFXU.Runtime
     {
         private enum Phase { Boot, Saving, Arrange, Settle, Loading, Again, AgainLoading, Repeat, RepeatLoading, Done }
         private enum Place { Cutscene, Dialogue, Movie, FieldMenu, Battle, MapChange }
-        private static readonly Place[] Places = { Place.Cutscene, Place.Dialogue, Place.Movie, Place.FieldMenu, Place.Battle, Place.MapChange };
+        private static readonly Place[] AllPlaces = { Place.Cutscene, Place.Dialogue, Place.Movie, Place.FieldMenu, Place.Battle, Place.MapChange };
+        /// <summary>The places to load from: all, or <c>--load-anywhere-places=FieldMenu,Battle</c> (a retry of some).</summary>
+        private Place[] Places = AllPlaces;
         private const int Title = 0x17, Triangle = 0x2f, Repeats = 10;
         /// <summary>B95's cap on one room load (RoomLoadHold.DefaultLimitSeconds), plus the cover's fade.</summary>
         private const double BlackCap = RoomLoadHold.DefaultLimitSeconds + 1;
         private Phase _phase;
         private int _place, _repeat, _notices, _armedLoads;
-        private double _started, _at, _controlSince, _blackSince = -1, _longestBlack;
+        private double _started, _at, _controlSince, _blackSince = -1, _longestBlack, _lastTap;
         private bool _done, _sawTitle, _armed, _fired, _sawLeave;
         private SaveEntry? _target;
         private ushort _map, _story;
@@ -72,6 +74,14 @@ namespace FFXU.Runtime
             if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit fresh --data-dir is required"); return; }
             if (GameSettings.Arg("devsave") == null) { Finish(false, "pass --devsave=N (a save that starts in the field)"); return; }
             if (Directory.Exists(Path.Combine(Paths.Data, "anywhere"))) Finish(false, "the data folder already holds saves: use a fresh one");
+            if (GameSettings.Arg("load-anywhere-places") is { Length: > 0 } only)
+            {
+                var picked = new List<Place>();
+                foreach (var name in only.Split(','))
+                    if (Enum.TryParse(name.Trim(), true, out Place p)) picked.Add(p);
+                    else { Finish(false, $"unknown place '{name}' (use {string.Join(",", AllPlaces)})"); return; }
+                Places = picked.ToArray();
+            }
         }
 
         private void LateUpdate()
@@ -123,7 +133,7 @@ namespace FFXU.Runtime
                     if (!Arrange(game, ui, now)) return;
                     Next(Phase.Settle, now); break;
                 case Phase.Settle:
-                    if (!Ready(s, game, ui, now)) { if (elapsed > 90) Finish(false, $"{Name()}: the place never came: {Describe(s, game, ui)}"); break; }
+                    if (!Ready(s, game, ui, now)) { if (elapsed > 90) Finish(false, $"{Name()}: the place never came: {Describe(s, game, ui)}; input: {host.InputState()}"); break; }
                     Load(game, ui, s, now, Phase.Loading); break;
                 case Phase.Loading when Loaded(s, settled):
                     if (!Check(s, game, "first load")) return;
@@ -206,7 +216,8 @@ namespace FFXU.Runtime
                     return Away(w) && Media.MovieView.Instance is { PictureVisible: true } && game.LoadAvailability is 7 or 5;
                 case Place.FieldMenu:
                     if (s.Menus.MainMask != 0) return game.LoadAvailability is 7 or 1;
-                    if (now - _at > 1 && Math.Floor((now - _at) * 2) % 3 == 0) _host!.Tap(Triangle, .15);
+                    // as FormationSelfTest opens it: a tap over two game updates, again every 1.5 s until it shows
+                    if (now - _at > 1 && now - _lastTap > 1.5) { _host!.TapUpdates(Triangle); _lastTap = now; }
                     return false;
                 case Place.Battle:
                     return w.Battle && StateView3D.Instance?.MapLevel == w.Level && s.Menus.BattleIds.Length >= 2
@@ -221,7 +232,9 @@ namespace FFXU.Runtime
         private void Load(FfxGame game, Ui ui, Snapshot s, double now, Phase next)
         {
             bool menu = s.Menus.MainMask != 0 || s.Menus.EscMenu;
-            _armedAt = (game.LoadAvailability, LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu));
+            // the place's own code and prompt: the first load (the second starts from save A's field)
+            if (next != Phase.AgainLoading)
+                _armedAt = (game.LoadAvailability, LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu));
             if (_target == null || !ui.LoadSave(_target)) { Finish(false, $"{Name()}: the load did not start (busy {ui.SaveBusy})"); return; }
             Debug.Log($"ffx selftest: load anywhere: {Name()}: load from code {_armedAt.Code} at map {s.World.Map}, event frame {s.World.EventFrame}");
             _fired = true;
