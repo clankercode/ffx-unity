@@ -805,6 +805,7 @@ namespace FFXU.Runtime.UI.Battle
                 model = world.ActorModel((ushort)slot);
                 if (model == null || model.Parts.Count == 0) return Skip(ref c, "no reserve model");
                 if (!model.Root.activeInHierarchy) return Skip(ref c, "reserve model inactive");
+                if (world.IsReserveIdlePending((ushort)slot)) return Skip(ref c, "reserve idle loading");
                 list = ListOf(model, now);
                 if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
                 if (now - list.First < 0.08) return Skip(ref c, "new");

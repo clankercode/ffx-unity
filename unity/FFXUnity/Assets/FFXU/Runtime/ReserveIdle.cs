@@ -2,6 +2,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -161,12 +162,88 @@ namespace FFXU.Runtime
             }
         }
 
+        internal const int MaxCacheEntries = 64;
+        private static readonly object Sync = new();
         private static readonly Dictionary<(string Model, int Motion), Clip?> Cache = new();
+        private static readonly HashSet<(string Model, int Motion)> InFlight = new();
+        private static int _generation;
         private static readonly List<int> Tried = new(4);
         /// <summary>For the checks and the report: the clip each model got last ("c001 0x109e battle", or "rest").</summary>
         internal static readonly Dictionary<string, string> Chosen = new();
-        /// <summary>For the tests: replaces the archive read (model, motion) → bytes.</summary>
+        /// <summary>For the tests: replaces the archive read (model, motion) → bytes synchronously.</summary>
         internal static Func<string, int, byte[]>? ReadOverride;
+        /// <summary>For the tests: replaces the background archive read used by <see cref="TryFor"/>.</summary>
+        internal static Func<string, int, byte[]>? AsyncReadOverride;
+        internal static int CacheCount { get { lock (Sync) return Cache.Count; } }
+
+        private static void PutLocked((string Model, int Motion) key, Clip? clip)
+        {
+            if (Cache.Count >= MaxCacheEntries && !Cache.ContainsKey(key))
+                Cache.Clear();
+            Cache[key] = clip;
+        }
+
+        private static void LoadAsync(string model, int motion, int kind, int generation, Func<string, int, byte[]> reader)
+        {
+            Clip? clip = null;
+            try
+            {
+                clip = Clip.Parse(reader(model, motion));
+                if (clip != null) { clip.Motion = motion; clip.Kind = kind; }
+            }
+            catch (Exception)
+            {
+                clip = null;
+            }
+            lock (Sync)
+            {
+                var key = (model, motion);
+                InFlight.Remove(key);
+                if (generation != _generation) return;
+                PutLocked(key, clip);
+            }
+        }
+
+        /// <summary>
+        /// Non-blocking lookup for the main thread: returns true when a clip (or null for rest pose) is ready, or
+        /// false while a candidate is being read from the archive on a background thread (avoiding a main-thread
+        /// hitch when the swap screen first opens).
+        /// </summary>
+        internal static bool TryFor(string model, uint actorMotion, out Clip? clip)
+        {
+            if (ReadOverride != null) { clip = For(model, actorMotion); return true; }
+            Candidates(model, actorMotion, Tried);
+            for (int k = 0; k < Tried.Count; k++)
+            {
+                int motion = Tried[k];
+                var key = (model, motion);
+                bool found;
+                lock (Sync)
+                {
+                    found = Cache.TryGetValue(key, out clip);
+                    if (!found)
+                    {
+                        if (InFlight.Add(key))
+                        {
+                            int kind = k == 0 && BattleIdle(model) == motion ? 0 : 1;
+                            int gen = _generation;
+                            var reader = AsyncReadOverride ?? Interop.FfxGame.ClassicMotionClip;
+                            Task.Run(() => LoadAsync(model, motion, kind, gen, reader));
+                        }
+                        clip = null;
+                        return false;
+                    }
+                }
+                if (clip != null)
+                {
+                    Note(model, $"{model} 0x{clip.Motion:x4} {(clip.Kind == 0 ? "battle idle" : "field idle")}");
+                    return true;
+                }
+            }
+            Note(model, $"{model} rest pose (no idle clip)");
+            clip = null;
+            return true;
+        }
 
         /// <summary>
         /// The clip a reserve member plays, or null for the rest pose: the first of <see cref="Candidates"/> the
@@ -178,12 +255,15 @@ namespace FFXU.Runtime
             for (int k = 0; k < Tried.Count; k++)
             {
                 var key = (model, Tried[k]);
-                if (!Cache.TryGetValue(key, out var clip))
+                Clip? clip;
+                bool found;
+                lock (Sync) found = Cache.TryGetValue(key, out clip);
+                if (!found)
                 {
                     byte[] bytes = ReadOverride != null ? ReadOverride(model, Tried[k]) : Interop.FfxGame.ClassicMotionClip(model, Tried[k]);
                     clip = Clip.Parse(bytes);
                     if (clip != null) { clip.Motion = Tried[k]; clip.Kind = k == 0 && BattleIdle(model) == Tried[k] ? 0 : 1; }
-                    Cache[key] = clip;
+                    lock (Sync) PutLocked(key, clip);
                 }
                 if (clip != null)
                 {
@@ -203,6 +283,12 @@ namespace FFXU.Runtime
         }
 
         /// <summary>For the tests.</summary>
-        internal static void ResetForTests() { Cache.Clear(); Chosen.Clear(); ReadOverride = null; }
+        internal static void ResetForTests()
+        {
+            lock (Sync) { _generation++; Cache.Clear(); InFlight.Clear(); }
+            Chosen.Clear();
+            ReadOverride = null;
+            AsyncReadOverride = null;
+        }
     }
 }

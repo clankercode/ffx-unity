@@ -149,6 +149,9 @@ namespace FFXU.Runtime
 
         internal bool IsPortraitReserveSlot(ushort slot) => _portraitReserveSlots.Contains(slot);
 
+        /// <summary>True while a staged reserve slot is still waiting for its background clip read (prevents T-pose flash).</summary>
+        internal bool IsReserveIdlePending(ushort slot) => _portraitReserveSlots.Contains(slot) && !_reserveRestApplied.Contains(slot);
+
         internal void SetPortraitReserveSlots(IReadOnlyList<int>? slots)
         {
             if (slots == null || slots.Count == 0)
@@ -1413,13 +1416,21 @@ namespace FFXU.Runtime
                     n.Root.transform.SetPositionAndRotation(new Vector3(0f, -10000f, 0f), Quaternion.identity);
                     n.Root.transform.localScale = Vector3.one;
                     if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance!, _hidden.Mask(a.Slot), n.HiddenApplied);
-                    // lane B145: the member's own idle loop, every drawn frame, by the game's clock (updates and the
-                    // blend between them: the game's speed, frozen while the game is paused); the rest pose only when
-                    // the archive has no idle for it
-                    bool first = _reserveRestApplied.Add(a.Slot);
+                    // lane B145: the member's own idle loop, every drawn frame, by the game's clock (blended GameTime:
+                    // follows game speed, frozen while paused); clips load off the main thread so the first open never
+                    // hitches and BattlePortraits skips drawing until the first pose is applied
+                    bool applied = _reserveRestApplied.Contains(a.Slot);
                     if (n.Bones is { BoneCount: > 0 } reserveBones)
                     {
-                        if (first) _reserveClips[a.Slot] = ReserveIdle.For(n.GameModel, a.Motion);
+                        bool first = false;
+                        if (!applied)
+                        {
+                            if (!ReserveIdle.TryFor(n.GameModel, a.Motion, out var loaded))
+                                continue;
+                            _reserveRestApplied.Add(a.Slot);
+                            _reserveClips[a.Slot] = loaded;
+                            first = true;
+                        }
                         if (_reserveClips.TryGetValue(a.Slot, out var idle) && idle != null && !(ReserveIdleBenchOff && !first))
                         {
                             long tIdle = BenchProbe.Begin();
@@ -1432,6 +1443,10 @@ namespace FFXU.Runtime
                             BenchProbe.End("pose/reserve_idle", tIdle);
                         }
                         else if (first) { reserveBones.Invalidate(); reserveBones.Rest(); }
+                    }
+                    else
+                    {
+                        _reserveRestApplied.Add(a.Slot);
                     }
                     continue;
                 }

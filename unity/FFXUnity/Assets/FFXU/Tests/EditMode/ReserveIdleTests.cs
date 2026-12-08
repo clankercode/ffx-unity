@@ -167,4 +167,36 @@ public sealed class ReserveIdleTests
         clock.Detach();
         Assert.That(clock.Advance(50.0, 50.0 + 1.0 / 30.0, blend: true, alpha: 0.0f, paused: false), Is.EqualTo(beforeClose).Within(1e-6));
     }
+
+    [Test]
+    public void TryForLoadsOffMainThreadAndCacheStaysBounded()
+    {
+        var gate = new System.Threading.ManualResetEventSlim(false);
+        int reads = 0;
+        ReserveIdle.AsyncReadOverride = (m, n) =>
+        {
+            System.Threading.Interlocked.Increment(ref reads);
+            gate.Wait(2000);
+            return ClipBytes(5, 3);
+        };
+        // First call returns immediately (pending) without blocking the caller; repeated calls coalesce.
+        Assert.That(ReserveIdle.TryFor("c001", 0, out var pending), Is.False);
+        Assert.That(pending, Is.Null);
+        Assert.That(ReserveIdle.TryFor("c001", 0, out _), Is.False);
+        gate.Set();
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        ReserveIdle.Clip? loaded = null;
+        while (!ReserveIdle.TryFor("c001", 0, out loaded) && DateTime.UtcNow < deadline)
+            System.Threading.Thread.Sleep(5);
+        Assert.That(loaded, Is.Not.Null);
+        Assert.That(loaded!.Motion, Is.EqualTo(0x109e));
+        Assert.That(reads, Is.EqualTo(1));
+
+        // Cache stays bounded at MaxCacheEntries even across many distinct (model, motion) keys.
+        ReserveIdle.ResetForTests();
+        ReserveIdle.ReadOverride = (m, n) => ClipBytes(3, 2);
+        for (int i = 1; i <= ReserveIdle.MaxCacheEntries + 20; i++)
+            ReserveIdle.For("c009", (uint)(0x0009_0000 | i));
+        Assert.That(ReserveIdle.CacheCount, Is.LessThanOrEqualTo(ReserveIdle.MaxCacheEntries));
+    }
 }
