@@ -146,20 +146,38 @@ namespace FFXU.Runtime
         // lane B85: reserve party slots temporarily staged on HiddenLayer for battle Party-swap (0xa) portraits
         private readonly HashSet<ushort> _portraitReserveSlots = new();
         private readonly HashSet<ushort> _reserveRestApplied = new();
+        // lane B145: each staged reserve member's idle clip (null: none, rest pose), chosen when it is staged
+        private readonly Dictionary<ushort, ReserveIdle.Clip?> _reserveClips = new();
+        private readonly List<ushort> _reserveClipDrop = new();
+        private ReserveIdle.Clock _reserveClock;
+        /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
+        internal static bool ReserveIdleBenchOff;
+        /// <summary>Lane B145, for the checks: how many reserve poses were played (it stops when the swap screen shuts).</summary>
+        internal static long ReserveIdlePlays;
 
         internal bool IsPortraitReserveSlot(ushort slot) => _portraitReserveSlots.Contains(slot);
+
+        /// <summary>True while a staged reserve slot is still waiting for its background clip read (prevents T-pose flash).</summary>
+        internal bool IsReserveIdlePending(ushort slot) => _portraitReserveSlots.Contains(slot) && !_reserveRestApplied.Contains(slot);
 
         internal void SetPortraitReserveSlots(IReadOnlyList<int>? slots)
         {
             if (slots == null || slots.Count == 0)
             {
-                if (_portraitReserveSlots.Count > 0) { _portraitReserveSlots.Clear(); _reserveRestApplied.Clear(); }
+                if (_portraitReserveSlots.Count > 0) { _portraitReserveSlots.Clear(); _reserveRestApplied.Clear(); _reserveClips.Clear(); }
+                _reserveClock.Detach();
                 return;
             }
             _portraitReserveSlots.Clear();
             for (int i = 0; i < slots.Count; i++)
                 if (slots[i] >= 0 && slots[i] <= ushort.MaxValue) _portraitReserveSlots.Add((ushort)slots[i]);
             _reserveRestApplied.IntersectWith(_portraitReserveSlots);
+            if (_reserveClips.Count > 0)
+            {
+                _reserveClipDrop.Clear();
+                foreach (var k in _reserveClips.Keys) if (!_portraitReserveSlots.Contains(k)) _reserveClipDrop.Add(k);
+                foreach (var k in _reserveClipDrop) _reserveClips.Remove(k);
+            }
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -1321,9 +1339,23 @@ namespace FFXU.Runtime
             int magic = view.Current?.Effects.Magic ?? 0;
             var snapActors = view.Current?.Actors;
             var battleView = UI.Battle.BattleData.Shared.View;
-            if (view.Current is { World: { Battle: false } } && _portraitSlots.Count > 0) _portraitSlots.Clear();
+            if (view.Current is { World: { Battle: false } })
+            {
+                if (_portraitSlots.Count > 0) _portraitSlots.Clear();
+                if (_portraitReserveSlots.Count > 0 || _reserveClips.Count > 0)
+                {
+                    _portraitReserveSlots.Clear();
+                    _reserveRestApplied.Clear();
+                    _reserveClips.Clear();
+                    _reserveClock.Detach();
+                }
+            }
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
+            double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
+                ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
+                    !view.Cut && view.Previous != null, actorAlpha, reserveCur.World.Paused || reserveCur.Menus.EscMenu)
+                : _reserveClock.Seconds;
             foreach (var f in actors)
             {
                 var a = f.Actor;
@@ -1335,6 +1367,8 @@ namespace FFXU.Runtime
                 else if (n == null || n.Id != a.Id || n.PoolKey != key)
                 {
                     _deathFades.Remove(a.Slot);
+                    _reserveRestApplied.Remove(a.Slot);
+                    _reserveClips.Remove(a.Slot);
                     if (n != null) ReleaseNode(n);
                     n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
@@ -1402,14 +1436,42 @@ namespace FFXU.Runtime
                     n.Root.transform.SetPositionAndRotation(new Vector3(0f, -10000f, 0f), Quaternion.identity);
                     n.Root.transform.localScale = Vector3.one;
                     if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance!, _hidden.Mask(a.Slot), n.HiddenApplied);
-                    if (_reserveRestApplied.Add(a.Slot))
+                    // lane B145: the member's own idle loop, every drawn frame, by the game's clock (blended GameTime:
+                    // follows game speed, frozen while paused); clips load off the main thread so the first open never
+                    // hitches and BattlePortraits skips drawing until the first pose is applied
+                    bool applied = _reserveRestApplied.Contains(a.Slot);
+                    if (n.Bones is { BoneCount: > 0 } reserveBones)
                     {
-                        n.Bones?.Invalidate();
-                        n.Bones?.Rest();
+                        bool first = false;
+                        if (!applied)
+                        {
+                            if (!ReserveIdle.TryFor(n.GameModel, a.Motion, out var loaded))
+                                continue;
+                            _reserveRestApplied.Add(a.Slot);
+                            _reserveClips[a.Slot] = loaded;
+                            first = true;
+                        }
+                        if (_reserveClips.TryGetValue(a.Slot, out var idle) && idle != null && !(ReserveIdleBenchOff && !first))
+                        {
+                            long tIdle = BenchProbe.Begin();
+                            // members start at different points of their loops, so the rows do not breathe in step
+                            // (in double and wrapped to the loop, so hours of play keep the blend smooth)
+                            double at = reserveTime + a.Slot * 0.37;
+                            float seconds = (float)(at % idle.Length);
+                            posed += reserveBones.Play(idle, seconds);
+                            ReserveIdlePlays++;
+                            BenchProbe.End("pose/reserve_idle", tIdle);
+                        }
+                        else if (first) { reserveBones.Invalidate(); reserveBones.Rest(); }
+                    }
+                    else
+                    {
+                        _reserveRestApplied.Add(a.Slot);
                     }
                     continue;
                 }
                 _reserveRestApplied.Remove(a.Slot);
+                _reserveClips.Remove(a.Slot);
                 if (!active || n.Instance == null)
                 {
                     if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
@@ -2070,6 +2132,44 @@ namespace FFXU.Runtime
             /// The bones the game does not pose back at the model's rest pose (after an override; the next
             /// <see cref="Tick"/> poses the others). Call it before the characters are posed, or the frame shows them.
             /// </summary>
+            /// <summary>
+            /// Lane B145: poses the bones from <paramref name="clip"/> at <paramref name="seconds"/> into its loop (a reserve
+            /// member on the swap screen, which the game does not pose). Each bone takes the clip's bone of its element;
+            /// a bone with none, or past the clip's bones, keeps its rest pose. The skeleton is the clip's own (the game's
+            /// battle model, never a high-detail swap), so no retarget is needed. Returns the bones posed.
+            /// </summary>
+            /// <summary>Lane B145, for the checks: a sum of the bones' local rotations.</summary>
+        internal float PoseSignature()
+        {
+            float sum = 0;
+            for (int i = 0; i < _bones.Length; i++)
+            {
+                var t = _bones[i].Target;
+                if (t == null) continue;
+                var q = t.localRotation;
+                sum += q.x * 1.3f + q.y * 1.7f + q.z * 2.3f + q.w;
+            }
+            return sum;
+        }
+
+        internal int Play(ReserveIdle.Clip clip, float seconds)
+            {
+                int posed = 0;
+                for (int i = 0; i < _bones.Length; i++)
+                {
+                    var target = _bones[i].Target;
+                    if (target == null) continue;
+                    int e = _bones[i].Element;
+                    if (e < 0 || e >= clip.Bones || _bones[i].HasOffset) { SetLocal(target, _rest[i]); continue; }
+                    clip.Sample(e, seconds, out var p, out var r, out var s);
+                    target.SetLocalPositionAndRotation(p, r);
+                    target.localScale = s;
+                    posed++;
+                }
+                // the batch's saved pose is the game's, from before: drop it, so the next game pose starts afresh
+                Invalidate();
+                return posed;
+            }
             public void Rest()
             {
                 for (int i = 0; i < _bones.Length; i++)
@@ -2252,6 +2352,7 @@ namespace FFXU.Runtime
         {
             _portraitReserveSlots.Clear();
             _reserveRestApplied.Clear();
+            _reserveClips.Clear();
             if (_loadHold.Holding)
             {
                 _loadHold.ForceRelease(Time.realtimeSinceStartupAsDouble);
@@ -2300,6 +2401,21 @@ namespace FFXU.Runtime
         }
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
+
+        /// <summary>
+        /// Lane B145, for the checks: each staged reserve member's slot, model, the motion it plays (-1: rest pose) and
+        /// a sum of its bones' local rotations (it changes from frame to frame while the idle plays).
+        /// </summary>
+        internal void DescribeReserveIdles(List<(ushort Slot, string Model, int Motion, float Pose)> into)
+        {
+            into.Clear();
+            foreach (var slot in _portraitReserveSlots)
+            {
+                if (!_actors.TryGetValue(slot, out var n) || n.Bones == null || !_reserveRestApplied.Contains(slot)) continue;
+                int motion = _reserveClips.TryGetValue(slot, out var clip) && clip != null ? clip.Motion : -1;
+                into.Add((slot, n.GameModel, motion, n.Bones.PoseSignature()));
+            }
+        }
         internal bool IsModelSwapped(ushort slot) =>
             _actors.TryGetValue(slot, out var n) && !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
         internal string? VisualModelName(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Model : null;

@@ -887,7 +887,7 @@ namespace FFXU.Runtime.Looks.Water
             if (WaterRuntime.Instance is { } r)
             {
                 r.Override = null; r.MethodOverride = null; r.QualityOverride = null; r.ClarityOverride = null; r.DebugView = 0; r.F0Override = null;
-                r.Probe = 0; r.VisibilityGate = GateDefault;
+                r.SeaOverride = null; r.Probe = 0; r.VisibilityGate = GateDefault;
             }
             if (_dir != null) File.WriteAllText(Path.Combine(_dir, "report.txt"), _report.ToString());
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (water: {why})");

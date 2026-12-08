@@ -80,5 +80,5 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-report-title { font-size: 24px; color: #f1e9cd; -unity-font-style: bold; margin-bottom: 6px; }
 .pc-report-note { font-size: 15px; color: #cfe3dd; white-space: normal; margin-bottom: 10px; }
 .pc-report-help { font-size: 14px; color: #ace0d4; margin: 8px 0 0 0; }
-.pc-report-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #84c8ba; border-radius: 4px; padding: 8px 10px; font-size: 16px; -unity-text-align: top-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
+.pc-report-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #84c8ba; border-radius: 4px; padding: 8px 10px; font-size: 16px; white-space: normal; -unity-text-align: top-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .pc-report-input:focus .unity-base-text-field__input { border-color: #f3c787; }

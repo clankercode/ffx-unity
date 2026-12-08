@@ -36,12 +36,26 @@ float4 _FfxuWaterPlane;
 float4 _FfxuWaterReflect;
 // x: 1 to see into the water (Clear); y: how much the water's own colour tints what lies deeper (0..1)
 float4 _FfxuWaterClear;
+// lane B142 (water-3): open-sea reflection balance
+// x: rough-water grazing Fresnel cap (0..1); y: planar distance fade start; z: distance fade end; w: far floor (0..1)
+float4 _FfxuWaterSea;
+// xy: feathered min XZ of level plane (-1e6 if open); zw: feathered max XZ (+1e6 if open)
+float4 _FfxuWaterBounds;
+// x: wave-normal weight in Fresnel (0..1); y: outer sheet-edge feather width (world units); zw: unused
+float4 _FfxuWaterSeaExtra;
 
 float FfxuFresnel(float cosView, float f0)
 {
     float k = 1 - saturate(cosView);
     float k2 = k * k;
     return f0 + (1 - f0) * k2 * k2 * k;
+}
+
+float FfxuRoughFresnel(float cosView, float f0, float maxReflect)
+{
+    float k = 1 - saturate(cosView);
+    float k2 = k * k;
+    return f0 + max(maxReflect - f0, 0) * k2 * k2 * k;
 }
 
 // The eye depth of the opaque scene at a screen position (URP _CameraDepthTexture), and whether it is the sky.
@@ -117,9 +131,14 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
     float4 c = (bodyRaw + reflectV * _Shininess * float4(_SpecularColour.rgb, 1)) * colour;
     // the body alone, through the same fog and curve: what the water looks like under a reflection of our own
     float3 body = (bodyRaw * colour).rgb;
+    float fogT = 0;
 #if FFX_FOG
     c.rgb = Fog(c.rgb, depth);
     body = Fog(body, depth);
+    {
+        float ft = saturate((depth - _ffx_fog.x) / max(_ffx_fog.y - _ffx_fog.x, .01));
+        fogT = min(pow(ft, max(_ffx_fog.z, .001)), _ffx_fog.w) * _FogEffect;
+    }
 #endif
     c = saturate(c * float4(_ffx_colour_scale, 1)); c.rgb = OutputColour(Curve(c.rgb));
     body = OutputColour(Curve(saturate(body * _ffx_colour_scale)));
@@ -135,14 +154,25 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
 #else
     P = mode < .5 ? c.rgb : c.rgb * c.a;
 #endif
-    // feathered shoreline edges (vertex alpha fading to 0) keep their soft border without a hard mirror or clear step
-    float edgeAlpha = mode < 1.5 ? smoothstep(0, .18, c.a) : 1;
+    // feathered shoreline edges (vertex alpha fading to 0) keep their soft border without a hard mirror or clear step.
+    // mode 0 (refraction) has low c.a across the body so feathers over 0..0.18; mode 1 (alpha-blended seas such as
+    // Besaid cliff over its turquoise shoal) uses c.a directly as sheet opacity, so scaling linearly avoids a seam.
+    float edgeAlpha = mode < .5 ? smoothstep(0, .18, c.a) : mode < 1.5 ? saturate(c.a) : 1;
 
     // ---- 2. reflections -----------------------------------------------------------------------------------------------
-    float facing = saturate(dot(-v, flatN));
-    float fres = FfxuFresnel(facing, _FfxuWaterReflect.z);
-    // the ripple: the game's normal maps tilt the reflected picture
-    float2 ripple = (n.xz - flatN.xz) * _FfxuWaterReflect.y;
+    float flatFacing = saturate(dot(-v, flatN));
+    float normalWeight = _FfxuWaterSeaExtra.x;
+    float3 fresN = normalize(lerp(flatN, n, normalWeight));
+    float facing = saturate(dot(-v, fresN));
+    float maxReflect = _FfxuWaterSea.x > 0 ? _FfxuWaterSea.x : 1;
+    float fres = FfxuRoughFresnel(facing, _FfxuWaterReflect.z, maxReflect);
+    float clearFres = FfxuFresnel(flatFacing, _FfxuWaterReflect.z);
+    // camera-aligned wave ripple (invariant to camera yaw), stretched vertically at grazing open-sea distances so
+    // sky and clouds break up into shimmering wave reflections instead of blurry static smears
+    float2 rippleTilt = mul((float3x3)UNITY_MATRIX_V, n - flatN).xy;
+    float farWave = smoothstep(200.0, 900.0, depth);
+    float verticalBoost = lerp(1.0, lerp(1.2, 2.6, 1 - flatFacing), farWave);
+    float2 ripple = float2(rippleTilt.x, rippleTilt.y * verticalBoost) * _FfxuWaterReflect.y;
     float4 mirror = 0;
     float method = _FfxuWaterReflect.x;
     if (method > .5 && method < 1.5)
@@ -151,13 +181,31 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
         if (_FfxuWaterPlane.y > .5 && dist < _FfxuWaterPlane.z)
         {
             float planeFade = saturate((_FfxuWaterPlane.z - dist) / max(_FfxuWaterPlane.z * .25, 1e-3));
-            mirror = float4(SAMPLE_TEXTURE2D(_FfxuWaterReflection, sampler_FfxuWaterReflection, saturate(screen + ripple)).rgb, planeFade);
+            float distFade = 1;
+            if (_FfxuWaterSea.z > _FfxuWaterSea.y)
+            {
+                float dt = saturate((depth - _FfxuWaterSea.y) / (_FfxuWaterSea.z - _FfxuWaterSea.y));
+                dt = dt * dt * (3 - 2 * dt);
+                distFade = lerp(1, _FfxuWaterSea.w, dt);
+            }
+            float sheetEdge = 1;
+            if (_FfxuWaterSeaExtra.y > 0)
+            {
+                float edgeDist = min(min(world.x - _FfxuWaterBounds.x, _FfxuWaterBounds.z - world.x),
+                                     min(world.z - _FfxuWaterBounds.y, _FfxuWaterBounds.w - world.z));
+                float ef = saturate(edgeDist / _FfxuWaterSeaExtra.y);
+                ef = ef * ef * (3 - 2 * ef);
+                // keep near-camera shore/dock reflections full strength; feather only distant outer sheet boundaries
+                sheetEdge = lerp(1, ef, smoothstep(350.0, 650.0, depth));
+            }
+            mirror = float4(SAMPLE_TEXTURE2D(_FfxuWaterReflection, sampler_FfxuWaterReflection, saturate(screen + ripple)).rgb,
+                planeFade * distFade * sheetEdge);
         }
     }
     else if (method > 1.5)
         mirror = FfxuScreenReflect(world, reflect(v, n));
-    // R: how much of the reflection lies over the water; where it covers, the game's cube highlight gives way to it
-    float R = saturate(fres * _FfxuWaterPlane.w * mirror.a) * edgeAlpha;
+    // R: reflection share, attenuated by room fog so foggy horizons and mesh boundaries stay seamless
+    float R = saturate(fres * _FfxuWaterPlane.w * mirror.a * (1 - fogT)) * edgeAlpha;
 
     // ---- 3. the scene under the surface -------------------------------------------------------------------------------
     float s = 0;
@@ -176,7 +224,7 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
         {
             float through = exp(-path * _WaterClarity.x);
             float edge = saturate((_WaterClarity.z - path) / (_WaterClarity.z * .2));
-            s = _WaterClarity.y * through * (1 - fres) * edge * edgeAlpha;
+            s = _WaterClarity.y * through * (1 - clearFres) * edge * edgeAlpha;
             below = SampleSceneColor(refr);
             // what lies deeper takes the water's own colour (its hue at full brightness); untextured refraction
             // sheets (e.g. Besaid's lagoon) have black bodyRaw and carry their colour in c.rgb
@@ -193,15 +241,8 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
 
     // Clear applies to the water body under the surface reflection (so shallow water keeps its Fresnel reflection
     // rather than attenuating R by 1 - s); total weights R + (1 - R)*sIn + (1 - R)*(1 - sIn) = 1.
-    if (R > 0)
-    {
-#if FFX_REFRACTION
-        float3 under = body * a + (1 - a) * refractDiff;
-#else
-        float3 under = mode < .5 || mode > 1.5 ? body : body * a;
-#endif
-        P = mode > 1.5 ? body : lerp(under, P, 1 - R);
-    }
+    // Keep the game's wave surface P intact under the reflection (rather than stripping it down to near-black body
+    // on seas whose MaterialColour is near zero, such as Besaid cliff and Besaid lagoon).
     if (s > 0)
     {
         float sIn = saturate(s / max(1 - R, 1e-4));
@@ -211,7 +252,8 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
     if (R > 0)
     {
         P = R * mirror.rgb + (1 - R) * P;
-        if (mode < 1.5) a = R + (1 - R) * a;
+        if (mode < .5) a = R + (1 - R) * a;
+        else if (mode < 1.5) a = lerp(a, R + (1 - R) * a, edgeAlpha);
     }
     if (mode > 1.5) return float4(P, c.a);
     if (mode > .5) return float4(P / max(a, 1e-4), a);

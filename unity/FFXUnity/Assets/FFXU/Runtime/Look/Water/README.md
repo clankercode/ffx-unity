@@ -15,7 +15,7 @@ already costs most of it. Under the Classic look (F7, or `--look=classic`) the g
 the row says. Command line, for the run:
 - `--water=classic|clear|reflections`;
 - `--water-quality=low|high` (the gallery's Low: a quarter-size mirror that also leaves out parts under 4 pixels);
-- for the gallery: `--water-reflect=planar|ssr` and `--water-clarity=default|clearer`;
+- for the gallery: `--water-reflect=planar|ssr`, `--water-clarity=default|clearer`, and `--water-sea=balanced|deep|bright` (lane B142);
 - `--water-debug=floor|reflection` draws the share of the floor or the share of the reflection as grey;
 - `--water-f0=F` sets the reflectance looking straight down (0.04).
 
@@ -63,9 +63,14 @@ water path. With the keyword off the classic path is the same code as before, by
    - 2: any other.
 
    With the other two terms at 0 the output equals the classic one.
-2. **Real reflections.** The mirror replaces the cube's highlight where it covers. Its share is Schlick's Fresnel:
-   F0 0.04 straight down, 1 at grazing angles. The game's two normal maps ripple it: the picture is sampled at the
-   screen position shifted by the normal's tilt.
+2. **Real reflections.** The mirror replaces the cube's highlight where it covers. Its share is rough-water Schlick
+   Fresnel (`WaterRules.RoughFresnel`, lane B142) evaluated on the wave-perturbed normal so front wave slopes keep deep
+   ocean colour while crests catch reflections, capped below 1 at grazing angles. The game's two normal maps ripple it in
+   view space (camera-yaw invariant), stretched vertically over open-sea distances so clouds break up into shimmering wave
+   bands instead of flat smears. Reflections fade cleanly with room fog (`WaterRules.FogFactor`), with distance
+   (`WaterRules.DistanceFade`, full strength on nearby docks/cliffs), with vertex alpha on alpha-blended sheets, and along
+   distant outer edges of a level sheet surrounded by non-level sea (`WaterRules.FeatheredBounds`,
+   `WaterRules.SheetEdgeFade`, eliminating the Besaid lagoon horizon seam).
 3. **The floor by depth.** The camera's depth behind the water gives the length of water the view ray crosses. That
    length is measured at the refracted pixel, or at the straight one if the bent sample lands in front of the water.
    - The floor shows through by Beer-Lambert, `Most × exp(−path / Length) × (1 − Fresnel)`, with Length 30 units
