@@ -33,7 +33,7 @@ namespace FFXU.Runtime.Looks
                     {
                         // Hold the current room's shadow state across transient invalid-Look frames so fallback cannot pop.
                         if (_level.Length > 0 && world.MapLevel == _level) return;
-                        Tick(world.MapLevel, Vector3.zero, Vector3.zero, Vector3.one * .42f, WorldCamera(), Time.unscaledDeltaTime, false, world.LayersOnly);
+                        Tick(world.MapLevel, Vector3.zero, Vector3.zero, Vector3.one * .42f, WorldCamera(), Time.unscaledDeltaTime, false, !world.HasShadowFloor, world.RoomRebuilt);
                         return;
                     }
                     Vector3 toward = Vector3.zero, key = Vector3.zero;
@@ -45,7 +45,7 @@ namespace FFXU.Runtime.Looks
                     }
                     var ambient = look.Ambient + look.CharacterAmbient;
                     bool hasClearKey = ShadowRule.HasClearKeyLight(toward, key, ambient);
-                    Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime, hasClearKey, world.LayersOnly);
+                    Tick(world.MapLevel, toward, key, ambient, WorldCamera(), Time.unscaledDeltaTime, hasClearKey, !world.HasShadowFloor, world.RoomRebuilt);
                 }
             }
         }
@@ -68,8 +68,10 @@ namespace FFXU.Runtime.Looks
             if (light != null && light.shadows != LightShadows.None) light.shadows = LightShadows.None;
             FallbackActive = false;
             _layersOnly = false;
+            _rebuiltRoom = false;
             _fallbackPending = 0;
             _level = "";
+            ShadowSettings.ResetFloorCache();
         }
 
         /// <summary>Lane B75: in a switchable run starting in Classic, pre-classifies map shadow casters and caches the inactive light so the first switch to Remastered does no scan.</summary>
@@ -114,7 +116,7 @@ namespace FFXU.Runtime.Looks
         private static string _level = "";
         private static Vector3 _travel = Vector3.down;
         private static float _strength, _fallbackPending;
-        private static bool _keyword, _logged, _layersOnly;
+        private static bool _keyword, _logged, _layersOnly, _rebuiltRoom;
         private static IReadOnlyList<ClassicLibrary.Part>? _trimmedParts;
 
         /// <summary>The light now (after easing): for the self-check and the log.</summary>
@@ -133,13 +135,13 @@ namespace FFXU.Runtime.Looks
         /// <param name="towardLight">The characters' key light (<c>_ffx_light_dirs[0]</c>: towards the light, world).</param>
         public static void Tick(
             string level, Vector3 towardLight, Vector3 keyColour, Vector3 ambient, Camera? world, float dt,
-            bool hasClearKeyLight = true, bool layersOnly = false)
+            bool hasClearKeyLight = true, bool layersOnly = false, bool rebuiltRoom = false)
         {
             bool on = ShadowSettings.On && world != null;
             if (!on) { DisableShadows(world); return; }
             var light = Light();
             if (light == null) return;
-            var want = ShadowRule.For(level, towardLight, keyColour, ambient);
+            var want = ShadowRule.For(level, towardLight, keyColour, ambient, rebuiltRoom);
             // classify the shown room's map parts immediately (after StateView3D has scaled and placed them)
             var parts = StateView3D.Instance?.MapParts;
             if (parts != null && parts.Count > 0 && !ReferenceEquals(parts, _trimmedParts))
@@ -160,10 +162,12 @@ namespace FFXU.Runtime.Looks
                 fallback = true;
             FallbackActive = fallback;
             _layersOnly = layersOnly;
+            bool snapLight = roomChanged || rebuiltRoom != _rebuiltRoom;
+            _rebuiltRoom = rebuiltRoom;
             float targetStrength = (!fallback && !hasTableStrength && want.Strength < ShadowRule.MinStrength)
                 ? ShadowRule.MinStrength
                 : want.Strength;
-            if (roomChanged)
+            if (snapLight)
             {
                 _travel = want.Travel; _strength = targetStrength; _level = level; _logged = false;
             }

@@ -34,14 +34,34 @@ namespace FFXU.Runtime.Saves
         private Task<byte[]?>? _thumbnail;
         private Task<SaveEntry>? _write;
         private Task<byte[]>? _read;
+        /// <summary>A save read and waiting for its moment (lane B148): a battle being left, a map change waited out.</summary>
+        private byte[]? _pending;
+        /// <summary>A developer save waiting for its moment instead (F12's Load, lane B148): null when none.</summary>
+        private int? _pendingDev;
+        private LoadWait? _wait;
+        /// <summary>Payload held while <see cref="_loading"/> is in flight so a transient state race (e.g. a post-battle
+        /// map jump or multi-part battle wave 2) retries instead of abandoning the load after leaving a battle.</summary>
+        private byte[]? _firedBytes;
+        private LoadWait? _firedWait;
         private bool _loading, _classic, _numbered;
         private bool _numberedWrite;
         private SaveEntry? _overwrite;
         internal SaveLibrary Library => _library;
         internal event Action? NumberedSaved;
-        internal bool Busy => _packed != null || _write != null || _read != null || _loading;
+        internal bool Busy => _packed != null || _write != null || _read != null || LoadWaiting || _loading;
+        /// <summary>A load waits for the game to allow it (a battle being left, a map change), lane B148.</summary>
+        internal bool LoadWaiting => _pending != null || _pendingDev.HasValue;
+        /// <summary>The load waiting now left a battle first.</summary>
+        internal bool LeftBattle => _wait?.Left ?? false;
         internal event Action<string>? Notice;
         internal event Action? LoadQueued;
+        /// <summary>Lane B148: a load waits on the game (a battle being left, a map change): the game must run, so the
+        /// Esc menu closes.</summary>
+        internal event Action? WaitingOnGame;
+        private bool _toldWaiting;
+        /// <summary>Lane B148: Cancel (X / Esc to the game) closes the game's main menu before a load, a level a tap.</summary>
+        private const double MenuTapSeconds = 0.5;
+        private double _lastMenuTap = -1;
         /// <summary>A quick save finished: its entry, or null when it was refused or its write failed.</summary>
         internal event Action<SaveEntry?>? QuickSaveDone;
         /// <summary>The picture of the quick save that just finished (PNG), if it has one.</summary>
@@ -140,6 +160,114 @@ namespace FFXU.Runtime.Saves
             if (Busy) return;
             _classic = entry.Classic;
             _read = Task.Run(() => _library.Load(entry));
+            LoadCover.Begin();
+        }
+
+        /// <summary>
+        /// F12's developer save from anywhere (lane B148): the developers' loader takes control from a cutscene itself;
+        /// a battle is left first and a map change waited out, as for a save (<see cref="LoadWait"/>), under the cover.
+        /// Its reply arrives in the game's request results, as before. False while another save or load runs.
+        /// </summary>
+        internal bool LoadDevSave(FfxGame game, int n)
+        {
+            if (Busy) return false;
+            if (!LoadRoute.ValidDevSave(n))
+            {
+                Notice?.Invoke($"Developer save must be {LoadRoute.MinDevSave}..{LoadRoute.MaxDevSave}.");
+                return false;
+            }
+            int code = game.LoadAvailability;
+            if (LoadRoute.Step(code) == LoadStep.Refuse)
+            {
+                Notice?.Invoke(SaveRules.Refusal("Loading", LoadRoute.Refusal(code)));
+                return false;
+            }
+            _pendingDev = n; _wait = new LoadWait(); _toldWaiting = false;
+            LoadCover.Begin(code != 1);
+            TickPending(game);
+            return true;
+        }
+
+        /// <summary>Lane B148: asks the game for the load when its place allows it, leaving a battle first and waiting
+        /// out a map change (<see cref="LoadWait"/>). The cover (<see cref="LoadCover"/>) stays up meanwhile.</summary>
+        private void TickPending(FfxGame game)
+        {
+            if (!LoadWaiting || _wait is not { } wait) return;
+            int code = game.LoadAvailability;
+            if (code != 1) LoadCover.Leaving(); // a battle, a scene or a map change: covered from now on
+            var movie = Media.MovieView.Instance;
+            var host = GameHost.Instance;
+            bool menuOpen = host?.View.Current is { } snap && snap.Menus.MainMask != 0;
+            double now = Time.realtimeSinceStartupAsDouble;
+            var act = wait.Tick(code, now, movie != null && movie.Playing, menuOpen);
+            if (wait.CodeChanged)
+            {
+                wait.CodeChanged = false;
+                Debug.Log($"ffx: saves: load: code {code}, {act} at {wait.Elapsed(now):0.0} s{(menuOpen ? $", menu 0x{(host?.View.Current?.Menus.MainMask ?? 0):x}" : "")}{(movie != null && movie.Playing ? ", movie open" : "")}");
+            }
+            switch (act)
+            {
+                case LoadWait.Act.CloseSaveScreen:
+                    LoadCover.Leaving();
+                    TellWaiting();
+                    if (now - _lastMenuTap > MenuTapSeconds)
+                    {
+                        if (game.SaveScreen != 0) game.CloseSaveScreen();
+                        else host?.TapUpdates(LoadRoute.CancelScan);
+                        _lastMenuTap = now;
+                    }
+                    return;
+                case LoadWait.Act.CloseMenu:
+                    LoadCover.Leaving();
+                    TellWaiting(); // the Esc menu goes first: it holds the game's input
+                    if (host != null && now - _lastMenuTap > MenuTapSeconds)
+                    {
+                        host.TapUpdates(LoadRoute.CloseKey(host.View.Current?.Menus.MainMask ?? 0)); // a level at a time
+                        _lastMenuTap = now;
+                    }
+                    return;
+                case LoadWait.Act.SkipMovie:
+                    LoadCover.Leaving();
+                    if (movie != null && movie.Skip()) Debug.Log("ffx: saves: load: skipping the movie first");
+                    TellWaiting();
+                    return;
+                case LoadWait.Act.Leave: // asked again while the battle is still opening (the game takes it once active)
+                    if (!game.RequestBattleLeave()) Drop(game.LastError.Length != 0 ? game.LastError : "The battle could not be left.");
+                    else { if (!wait.LeaveLogged) Debug.Log("ffx: saves: load: leaving the battle first"); wait.LeaveLogged = true; TellWaiting(); }
+                    return;
+                case LoadWait.Act.None:
+                    TellWaiting();
+                    return;
+                case LoadWait.Act.Fire:
+                    var bytes = _pending; int? dev = _pendingDev; var activeWait = _wait;
+                    _pending = null; _pendingDev = null; _wait = null;
+                    if (bytes == null)
+                    {
+                        if (!dev.HasValue || !game.RequestDevSave(dev.Value)) { Notice?.Invoke(game.LastError); LoadCover.Fail(); }
+                        else { LoadCover.Queued(); Debug.Log($"ffx: saves: developer save {dev.Value} asked"); }
+                    }
+                    else if (!game.RequestSaveLoad(bytes, _classic)) { Notice?.Invoke(game.LastError); LoadCover.Fail(); }
+                    else { _firedBytes = bytes; _firedWait = activeWait; _loading = true; }
+                    return;
+                case LoadWait.Act.Fail:
+                    Drop(wait.Reason);
+                    return;
+            }
+        }
+
+        private void TellWaiting()
+        {
+            if (_toldWaiting) return;
+            _toldWaiting = true;
+            WaitingOnGame?.Invoke();
+        }
+
+        private void Drop(string reason)
+        {
+            _pending = null; _pendingDev = null; _wait = null;
+            _firedBytes = null; _firedWait = null;
+            LoadCover.Fail();
+            Notice?.Invoke(reason);
         }
 
         internal void Tick(FfxGame game)
@@ -195,7 +323,7 @@ namespace FFXU.Runtime.Saves
                     {
                         if (write.Result.ShortName.Length != 0)
                             Debug.Log($"ffx: saves: quick save {write.Result.ShortName} ({write.Result.Id})");
-                        if (_thenLoad != null) { _classic = _thenLoad.Classic; _read = _thenRead; }
+                        if (_thenLoad != null) { _classic = _thenLoad.Classic; _read = _thenRead; LoadCover.Begin(); }
                         _thenLoad = null; _thenRead = null;
                         QuickSaveDone?.Invoke(write.Result);
                     }
@@ -211,16 +339,45 @@ namespace FFXU.Runtime.Saves
             if (_read is { IsCompleted: true } read)
             {
                 _read = null;
-                if (!read.IsCompletedSuccessfully) Notice?.Invoke(read.Exception?.GetBaseException().Message ?? "Load canceled.");
-                else if (!game.RequestSaveLoad(read.Result, _classic)) Notice?.Invoke(game.LastError);
-                else _loading = true;
+                if (!read.IsCompletedSuccessfully)
+                {
+                    LoadCover.Fail();
+                    Notice?.Invoke(read.Exception?.GetBaseException().Message ?? "Load canceled.");
+                }
+                else if (!game.ValidateSaveLoad(read.Result, _classic))
+                {
+                    LoadCover.Fail();
+                    Notice?.Invoke(game.LastError.Length != 0 ? game.LastError : "This save cannot be loaded.");
+                }
+                else { _pending = read.Result; _wait = new LoadWait(); _toldWaiting = false; }
             }
+            TickPending(game);
             if (!_loading) return;
             int loaded = game.TakeSaveLoad(_text);
             if (loaded == 0) return;
             _loading = false;
-            Notice?.Invoke(loaded == -2 ? "Load details are too large." : FfxGame.SaveResponseText(_text));
-            if (loaded == 1) LoadQueued?.Invoke();
+            string message = loaded == -2 ? "Load details are too large." : FfxGame.SaveResponseText(_text);
+            if (loaded == 1)
+            {
+                _firedBytes = null; _firedWait = null;
+                Notice?.Invoke(message);
+                LoadCover.Queued(); LoadQueued?.Invoke();
+                return;
+            }
+            // If the load raced with a transient game state change (or a battle was already left), keep waiting and
+            // retry instead of dropping the load and leaving the player past a skipped battle.
+            if (loaded == -1 && _firedBytes != null && _firedWait != null
+                && (_firedWait.Left || LoadRoute.IsTransientLoadError(game.LoadAvailability, message))
+                && _firedWait.Elapsed(Time.realtimeSinceStartupAsDouble) <= LoadWait.LimitSeconds)
+            {
+                Debug.Log($"ffx: saves: load raced with game state ({message}); retrying");
+                _pending = _firedBytes; _wait = _firedWait;
+                _firedBytes = null; _firedWait = null;
+                return;
+            }
+            _firedBytes = null; _firedWait = null;
+            Notice?.Invoke(message);
+            LoadCover.Fail();
         }
     }
 }
