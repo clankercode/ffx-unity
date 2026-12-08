@@ -436,6 +436,7 @@ impl Game {
         crate::equipment::reset();
         crate::party_picker::reset();
         crate::items::reset();
+        crate::abilities::reset();
         true
     }
 
@@ -949,6 +950,8 @@ fn run_game(
     crate::party_picker::observe(s);
     // lane B151: Triangle › Items page state, stored before the snapshot it goes with is published
     crate::items::observe(s);
+    // lane B152: the Abilities page, likewise
+    crate::abilities::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows

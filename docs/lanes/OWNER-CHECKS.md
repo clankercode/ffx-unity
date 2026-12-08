@@ -1095,6 +1095,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      2's own HUD fixes both); halftime and the second half come with slice 2 (the map of the pool is slice 2 too).
      Result:
 
+148. **Triangle › Abilities: a proper page with descriptions** (lane B152 `abilities-page`; landed c05227bf; next
+     build). Your question: "Is there any description to go along with them or just a list?" Try: Triangle ›
+     Abilities, pick a member. The tabs (Skill, Special, White and Black Magic) show each ability's MP cost and the
+     game's own description; abilities you can't use are greyed. L1/R1 or the member strip switches members. Cure a
+     hurt member: the target cards open, HP rises and MP drops; a full-HP member is refused. Try 4:3, 21:9 and F7
+     (Classic). Also checked in Japanese.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
