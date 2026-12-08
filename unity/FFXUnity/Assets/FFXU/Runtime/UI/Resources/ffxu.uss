@@ -202,7 +202,7 @@
 }
 /* lane B154: the soft band behind a bare line (Remastered): a feathered dark shade, no edges, no plate */
 .message-band {
-    position: absolute; left: -40px; right: -40px; top: -32px; bottom: -32px;
+    position: absolute; /* reach and 9-slice set in code (MessageView.BandOutsetX/Y, BandFeather) */
     -unity-background-image-tint-color: rgba(255, 255, 255, 1);
     -unity-background-scale-mode: stretch-to-fill;
 }

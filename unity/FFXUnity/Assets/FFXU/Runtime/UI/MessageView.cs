@@ -43,6 +43,15 @@ namespace FFXU.Runtime.UI
             }
             return b.ToString();
         }
+        /// <summary>
+        /// For the contrast measure (lane B154): hides (or shows again) the text of every bare window while its band stays,
+        /// so a picture shows exactly what lies behind the glyphs.
+        /// </summary>
+        internal void HideBareTextForTest(bool hide)
+        {
+            foreach (var w in _windows.Values)
+                if (w.Shown && w.Bare) w.Body.style.visibility = hide ? Visibility.Hidden : StyleKeyword.Null;
+        }
         /// <summary>For the checks (lane B154): whether a fully opened bare window (no plate) with text is shown.</summary>
         internal bool BareShownForTest()
         {
@@ -85,6 +94,23 @@ namespace FFXU.Runtime.UI
             _party = root.Q("battle-party");
             if (_party != null)
                 _party.RegisterCallback<GeometryChangedEvent>(_ => PlaceShown());
+            // lane B154: the band follows F7 at once, also while the game is paused (no window update to sync it then)
+            FFXU.Runtime.Looks.LiveLook.Changed += OnLook;
+        }
+
+        private void OnLook(bool classic) => SyncBands();
+
+        /// <summary>Lane B154: stops following the look (the Ui going away).</summary>
+        internal void Dispose() => FFXU.Runtime.Looks.LiveLook.Changed -= OnLook;
+
+        /// <summary>Tests: whether the window's soft band is drawn.</summary>
+        internal bool BandShownForTest(int id) =>
+            _windows.TryGetValue(id, out var w) && w.Band.style.display.value == DisplayStyle.Flex;
+
+        /// <summary>Lane B154: every window's band shown or hidden for the current look (<see cref="BandWanted"/>).</summary>
+        internal void SyncBands()
+        {
+            foreach (var w in _windows.Values) w.SyncBand();
         }
 
         private Rect PartyRect()
@@ -475,12 +501,13 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// The band's shade: black whose alpha falls off smoothly from the middle to nothing at every edge (a
-        /// smoothstep in x and y), so it has no visible edge at any size. Built once, 64x32, no mips.
+        /// smoothstep in x and y), so it has no visible edge at any size. Built once, 64x64, no mips; drawn 9-sliced
+        /// (<see cref="BandFeather"/> texels a side) so the fall-off keeps its size on any length of line.
         /// </summary>
         internal static Texture2D BandTexture()
         {
             if (_bandTexture != null) return _bandTexture;
-            const int W = 64, H = 32;
+            const int W = BandTextureSize, H = BandTextureSize;
             var t = new Texture2D(W, H, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "ffxu-bare-band" };
             var px = new Color32[W * H];
             for (int y = 0; y < H; y++)
@@ -501,8 +528,23 @@ namespace FFXU.Runtime.UI
                 d = Mathf.Clamp01(d);
                 return d * d * (3 - 2 * d);
             }
-            return Edge(u, 0.14f) * Edge(v, 0.22f);
+            const float f = (float)BandFeather / BandTextureSize;
+            return Edge(u, f) * Edge(v, f);
         }
+
+        /// <summary>The band texture's side, in texels.</summary>
+        internal const int BandTextureSize = 64;
+
+        /// <summary>
+        /// Lane B154: the band's fall-off at each side, in texels of the texture and (9-sliced) in UI points on screen.
+        /// It was a share of the band (14% of its width), so on a long line it reached ~50 px into the last words over
+        /// bright snow (Gagazet 2.51:1 there). Held under the band's reach past the text (<see cref="BandOutsetX"/>,
+        /// <see cref="BandOutsetY"/>), every glyph sits on the full shade.
+        /// </summary>
+        internal const int BandFeather = 28;
+
+        /// <summary>How far the band reaches past the text box, in UI points, left/right and top/bottom.</summary>
+        internal const float BandOutsetX = 40f, BandOutsetY = 32f;
 
         /// <summary>How much the band darkens at its middle, as a multiply on the picture's sRGB values (0.72: 28% left).</summary>
         internal const float BandPeak = 0.72f;
@@ -885,6 +927,10 @@ namespace FFXU.Runtime.UI
                 Band = new VisualElement { name = "bare-band", pickingMode = PickingMode.Ignore };
                 Band.AddToClassList("message-band");
                 Band.style.backgroundImage = new StyleBackground(BandTexture());
+                Band.style.left = -BandOutsetX; Band.style.right = -BandOutsetX;
+                Band.style.top = -BandOutsetY; Band.style.bottom = -BandOutsetY;
+                Band.style.unitySliceLeft = BandFeather; Band.style.unitySliceRight = BandFeather;
+                Band.style.unitySliceTop = BandFeather; Band.style.unitySliceBottom = BandFeather;
                 Ui.Show(Band, false);
                 Panel.Add(Band);
                 Panel.style.minWidth = DefaultMinWidth;

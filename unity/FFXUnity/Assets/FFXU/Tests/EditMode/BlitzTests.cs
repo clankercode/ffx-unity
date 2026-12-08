@@ -207,6 +207,20 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BareBandFallOffStaysOutsideTheText()
+        {
+            // the feather is a fixed size (9-sliced) and shorter than the band's reach past the text: no glyph on it
+            Assert.That((float)FFXU.Runtime.UI.MessageView.BandFeather,
+                Is.LessThanOrEqualTo(FFXU.Runtime.UI.MessageView.BandOutsetX));
+            Assert.That((float)FFXU.Runtime.UI.MessageView.BandFeather,
+                Is.LessThanOrEqualTo(FFXU.Runtime.UI.MessageView.BandOutsetY));
+            Assert.That(2 * FFXU.Runtime.UI.MessageView.BandFeather, Is.LessThan(FFXU.Runtime.UI.MessageView.BandTextureSize));
+            float inner = (FFXU.Runtime.UI.MessageView.BandFeather + 0.5f) / FFXU.Runtime.UI.MessageView.BandTextureSize;
+            Assert.That(FFXU.Runtime.UI.MessageView.BandAlpha(inner, 0.5f), Is.EqualTo(1f).Within(1e-4f), "solid past the feather");
+            Assert.That(FFXU.Runtime.UI.MessageView.BandAlpha(0.5f, inner), Is.EqualTo(1f).Within(1e-4f));
+        }
+
+        [Test]
         public void BareBandBlendsInLinearToTheApprovedSrgbDarkening()
         {
             // linear colour: a texture alpha a keeps 1 - a of the light; the approved look keeps (1 - 0.72)^2.2 at the middle
@@ -214,6 +228,36 @@ namespace FFXU.Tests
             Assert.That(1f - mid, Is.EqualTo(UnityEngine.Mathf.Pow(1f - FFXU.Runtime.UI.MessageView.BandPeak, 2.2f)).Within(1e-4f));
             Assert.That(mid, Is.GreaterThan(0.93f).And.LessThan(0.95f));
             Assert.That(FFXU.Runtime.UI.MessageView.BandBlendAlpha(0f, 0.5f), Is.EqualTo(0f).Within(1e-4f), "no edge");
+        }
+
+        [Test]
+        public void BareBandFollowsTheLookWithoutAWindowUpdate()
+        {
+            // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                host = new UnityEngine.GameObject("Blitz band look test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("line", 256, 448, bare: true);
+                Assert.That(view.BandShownForTest(15), Is.True, "Remastered: band under the bare line");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BandShownForTest(15), Is.False, "Classic at once: the game's own bare text");
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                Assert.That(view.BandShownForTest(15), Is.True, "back to Remastered at once");
+                view.Dispose();
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BandShownForTest(15), Is.True, "a disposed view no longer listens");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
         }
 
         [Test]
