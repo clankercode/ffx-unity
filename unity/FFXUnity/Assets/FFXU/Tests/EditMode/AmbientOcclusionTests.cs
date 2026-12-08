@@ -284,5 +284,38 @@ namespace FFXU.Tests.EditMode
             Assert.That(link, Does.Contain("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion\""));
             Assert.That(link, Does.Contain("UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusionSettings\""));
         }
+
+        [Test]
+        public void ShippedSsaoReadsTheMeshNormalsNotDepth()
+        {
+            // lane B143: with Source: Depth SSAO rebuilt each pixel's normal from the depth buffer, one flat normal per
+            // triangle, and the occlusion drew every model's facets. DepthNormals reads the meshes' smooth normals.
+            var ssao = LoadShippedSsaoFeature();
+            Assert.That(ssao, Is.Not.Null);
+            var settings = SsaoSelfTest.TuneSettings(ssao, out string why);
+            Assert.That(settings, Is.Not.Null, why);
+            var f = settings!.GetType().GetField("Source",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.Instance);
+            Assert.That(f, Is.Not.Null, "URP's SSAO settings have no Source field");
+            Assert.That(f!.GetValue(settings).ToString(), Is.EqualTo("DepthNormals"));
+        }
+
+        [Test]
+        public void FloraAndGrassJoinTheDepthNormalsPrepassOnlyWhileSsaoIsOn()
+        {
+            // lane B143: the GPU flora and grass draw themselves, so they redraw into URP's depth-normals prepass
+            // (else they would be missing from SSAO's normals and from the camera depth the water reads).
+            AmbientOcclusionRuntime.SetOverride(false);
+            Assert.That(DepthNormalsPrepassPass.Wanted, Is.False);
+            AmbientOcclusionRuntime.SetOverride(true);
+            Assert.That(DepthNormalsPrepassPass.Wanted, Is.EqualTo(AmbientOcclusionRuntime.Active));
+            foreach (var t in new[] { typeof(FFXU.Runtime.Looks.Flora.FloraDrawPass), typeof(FFXU.Runtime.Looks.Foliage.FoliageGrass) })
+            {
+                var nested = t.GetNestedType("Prepass", System.Reflection.BindingFlags.NonPublic);
+                Assert.That(nested, Is.Not.Null, t.Name);
+                Assert.That(typeof(DepthNormalsPrepassPass).IsAssignableFrom(nested), Is.True, t.Name);
+            }
+        }
     }
 }
