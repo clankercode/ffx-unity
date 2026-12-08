@@ -386,6 +386,8 @@ namespace FFXU.Runtime
         private IEnumerator CaptureSequence(GameHost host, StateView3D world, bool inBattle)
         {
             if (_shotDir.Length > 0) Directory.CreateDirectory(_shotDir);
+            Looks.AmbientOcclusion.SsaoSelfTest.ApplySourceArg(
+                Looks.AmbientOcclusion.AmbientOcclusionRuntime.FindFeature(), m => Debug.Log("ffx model-detail: " + m));
 
             if (inBattle)
             {
