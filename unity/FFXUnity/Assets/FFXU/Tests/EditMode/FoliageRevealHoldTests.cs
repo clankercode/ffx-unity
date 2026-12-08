@@ -27,6 +27,9 @@ namespace FFXU.Tests
             // once released, the same room never holds again
             Assert.That(hold.Step(Bsil02, true, true, true, 10.3), Is.EqualTo(Decision.None));
             Assert.That(hold.Holding, Is.False);
+            // entering a later room that does not hold clears LastHoldMs instead of echoing the previous room's hold
+            Assert.That(hold.Step(Bsil00, settingUp: false, covered: true, allowed: true, now: 11.0), Is.EqualTo(Decision.None));
+            Assert.That(hold.LastHoldMs, Is.EqualTo(0));
         }
 
         [Test]

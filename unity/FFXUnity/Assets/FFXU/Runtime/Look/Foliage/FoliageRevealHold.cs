@@ -101,6 +101,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (room != _room)
             {
                 var stop = Stop(now, timedOut: false);
+                if (stop == Decision.None) LastHoldMs = 0;
                 _room = room;
                 _decided = false;
                 if (stop != Decision.None && !(settingUp && covered && allowed))
