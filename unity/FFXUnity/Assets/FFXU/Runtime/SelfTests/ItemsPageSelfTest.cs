@@ -514,7 +514,7 @@ namespace FFXU.Runtime.SelfTests
                 if (now > battleDeadline) { Finish(false, "timed out hurting an ally in battle"); yield break; }
                 var cs = host.View.Current;
                 if (cs == null || !cs.World.Battle) { yield return null; continue; }
-                if (AnyBattlerHurt(cs) && BattleData.Shared.View.ActingActor == BattleView.NoActor) break;
+                if (AnyBattlerHurt(cs) && cs.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor) break;
                 if (cs.Messages.Count > 0)
                 {
                     if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.35; }
@@ -574,9 +574,9 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"timed out returning to field after battle win ({diag})");
                     yield break;
                 }
-                if (cs != null && !cs.World.MapLoading && now - lastTap > 0.5)
+                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.5)
                 {
-                    host.TapUpdates(ConfirmScan);
+                    host.TapUpdates(ConfirmScan, 2);
                     lastTap = now;
                 }
                 yield return null;
