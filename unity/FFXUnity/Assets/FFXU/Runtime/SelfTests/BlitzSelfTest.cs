@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.UI;
 using UnityEngine;
 
@@ -67,6 +68,25 @@ namespace FFXU.Runtime.SelfTests
         private bool _sizesOnBare;
         private string _bareKey = "";
         private int _bareShots;
+        // --blitz-talk=MAP:WORKER[,...]: story points the run walks to and talks to when it has control in that room
+        private readonly List<(int map, int worker)> _talks = new();
+        private readonly HashSet<int> _talked = new();
+        private bool _talking;
+
+        /// <summary>Parses <c>--blitz-talk=MAP:WORKER[,MAP:WORKER...]</c>; bad entries are skipped.</summary>
+        internal static List<(int map, int worker)> ParseTalks(string? arg)
+        {
+            var list = new List<(int, int)>();
+            if (string.IsNullOrWhiteSpace(arg)) return list;
+            foreach (var one in arg!.Split(','))
+            {
+                var mw = one.Split(':');
+                if (mw.Length == 2 && int.TryParse(mw[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m) && m >= 0
+                    && int.TryParse(mw[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int w) && w >= 0)
+                    list.Add((m, w));
+            }
+            return list;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -98,6 +118,7 @@ namespace FFXU.Runtime.SelfTests
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
             _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
             _sizesOnBare = GameSettings.Flag("blitz-sizes-bare");
+            _talks.AddRange(ParseTalks(GameSettings.Arg("blitz-talk")));
             if (GameSettings.Arg("blitz-sizes") is { Length: > 0 } sizes)
                 foreach (var one in sizes.Split(','))
                 {
@@ -138,7 +159,7 @@ namespace FFXU.Runtime.SelfTests
                 yield return null;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (host.Error.Length != 0) { Finish(false, $"host error: {host.Error}"); yield break; }
-                if (HasStalled(now, lastChange))
+                if (HasStalled(now, lastChange) && !(_sizesOnBare && !_sizesDone))
                 {
                     // a bare-picture run is done once its sizes and some lines are in
                     if (_sizesOnBare && _sizesDone) { Finish(true, $"bare pictures: sizes and {_bareShots} lines"); yield break; }
@@ -151,6 +172,15 @@ namespace FFXU.Runtime.SelfTests
                     if (host.Game!.RequestMapJump(_warpMap, _warpEntrance)) { warped = true; Log($"warp accepted to {_warpMap},{_warpEntrance}"); }
                     else Log($"warp refused: {host.Game.LastError}");
                 }
+                // a story point the game waits for the player to reach (devsave 28: lchb13's worker 33 at story 518)
+                if (!_talking && s.World.PlayerControl && s.Messages.Count == 0 && !s.World.Fading)
+                    foreach (var (tmap, tworker) in _talks)
+                        if (tmap == s.World.Map && _talked.Add(tmap << 16 | tworker))
+                        {
+                            yield return Talk(host, s, tworker);
+                            lastChange = Time.realtimeSinceStartupAsDouble;
+                            break;
+                        }
                 bool inMatch = IsInMatchRoom(s.World.Map, s.World.Event);
                 // any bltz event (the matches and the tutorial): the radar's steps (sizes, cost, pictures) run there
                 bool inBltz = s.World.Event.IndexOf("bltz", StringComparison.Ordinal) >= 0;
@@ -239,6 +269,51 @@ namespace FFXU.Runtime.SelfTests
             if (_probe && sawMatch && sawBltz) { Finish(true, $"probe: room {MatchRoom} seen (bltz event {sawBltz})"); yield break; }
             if (_sizesOnBare && _sizesDone) { Finish(true, $"bare pictures: sizes and {_bareShots} lines"); yield break; }
             Finish(false, $"time out: match room seen {sawMatch}, bltz event {sawBltz}, last {lastKey}");
+        }
+
+        /// <summary>
+        /// Walks to the room's talk target for <paramref name="worker"/> with click-to-move (its walk mesh path and its
+        /// own Confirm on arrival), then taps Confirm once more if the game still gives control.
+        /// </summary>
+        private IEnumerator Talk(GameHost host, Snapshot s0, int worker)
+        {
+            _talking = true;
+            try
+            {
+                var ctrl = ClickToMoveController.Instance;
+                if (ctrl == null) { Log($"talk {s0.World.Map}:{worker}: no click-to-move"); yield break; }
+                ctrl.WarmUpNow();
+                double until = Time.realtimeSinceStartupAsDouble + 10;
+                while (!ctrl.HasNav && Time.realtimeSinceStartupAsDouble < until) { yield return null; ctrl.WarmUpNow(); }
+                FFXU.Interop.TalkTargetInfo target = default;
+                bool found = false;
+                for (int i = 0; i < ctrl.TalkTargetCount; i++)
+                {
+                    var t = ctrl.GetTalkTarget(i);
+                    if (t.WorkerId == worker) { target = t; found = true; break; }
+                }
+                if (!found)
+                {
+                    var b = new StringBuilder();
+                    for (int i = 0; i < ctrl.TalkTargetCount; i++) b.Append(' ').Append(ctrl.GetTalkTarget(i).WorkerId);
+                    Log($"talk {s0.World.Map}:{worker}: not a talk target now (targets:{b})");
+                    yield break;
+                }
+                bool started = ctrl.StartWalkToTalkTarget(target);
+                Log($"talk {s0.World.Map}:{worker}: walk {(started ? "started" : "refused")} type {target.WorkerType} reach {target.Reach:F1}");
+                if (!started) yield break;
+                until = Time.realtimeSinceStartupAsDouble + 30;
+                while (ctrl.IsWalking && Time.realtimeSinceStartupAsDouble < until) yield return null;
+                if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
+                Log($"talk {s0.World.Map}:{worker}: walk ended {ctrl.LastStopReason} confirms {ctrl.ConfirmsSent} story {host.View.Current?.World.Story}");
+                yield return new WaitForSeconds(1f);
+                if (host.View.Current is { } s1 && s1.World.PlayerControl && s1.World.Story == s0.World.Story)
+                {
+                    host.TapUpdates(ConfirmScan, 2);
+                    Log($"talk {s0.World.Map}:{worker}: Confirm");
+                }
+            }
+            finally { _talking = false; }
         }
 
         private const int ChoiceHoldUpdates = 15;

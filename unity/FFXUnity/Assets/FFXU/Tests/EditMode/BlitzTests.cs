@@ -189,5 +189,31 @@ namespace FFXU.Tests
             Assert.That(lowTops[0], Is.EqualTo(680f));
             Assert.That(lowTops[1] + 30f, Is.LessThanOrEqualTo(680f));
         }
+    
+        [Test]
+        public void BareBandFadesToNothingAtEveryEdge()
+        {
+            float mid = FFXU.Runtime.UI.MessageView.BandAlpha(0.5f, 0.5f);
+            Assert.That(mid, Is.EqualTo(1f).Within(1e-4f), "solid across the middle");
+            foreach (var (u, v) in new[] { (0f, 0.5f), (1f, 0.5f), (0.5f, 0f), (0.5f, 1f), (0f, 0f), (1f, 1f) })
+                Assert.That(FFXU.Runtime.UI.MessageView.BandAlpha(u, v), Is.EqualTo(0f).Within(1e-4f), $"edge {u},{v}");
+            float prev = 0;
+            for (int i = 0; i <= 25; i++)
+            {
+                float a = FFXU.Runtime.UI.MessageView.BandAlpha(i / 50f, 0.5f);
+                Assert.That(a, Is.GreaterThanOrEqualTo(prev - 1e-5f), "rises monotonically toward the middle");
+                prev = a;
+            }
+        }
+
+        [Test]
+        public void TalkListParsesMapWorkerPairsAndSkipsBadOnes()
+        {
+            var t = FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks("72:33, 124:5,bad,-1:3,9:");
+            Assert.That(t.Count, Is.EqualTo(2));
+            Assert.That(t[0], Is.EqualTo((72, 33)));
+            Assert.That(t[1], Is.EqualTo((124, 5)));
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks(null), Is.Empty);
+        }
     }
 }
