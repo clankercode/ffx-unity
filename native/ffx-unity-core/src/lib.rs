@@ -1,4 +1,5 @@
 mod abi;
+mod abilities; // lane B152 (abilities-page): Triangle-menu Abilities page state
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
