@@ -50,6 +50,10 @@ namespace FFXU.Runtime.SelfTests
         internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults;
         internal readonly HashSet<string> Models = new();
         internal readonly List<string> Lines = new();
+        // per model and kind ("m022 game turn"), and the motions the game faults fell in
+        private readonly SortedDictionary<string, int> _counts = new(System.StringComparer.Ordinal);
+        private readonly SortedDictionary<string, int> _motions = new(System.StringComparer.Ordinal);
+        private void Count(string key) => _counts[key] = _counts.TryGetValue(key, out int n) ? n + 1 : 1;
 
         /// <summary>Whether <paramref name="b"/> left the line from <paramref name="a"/> to <paramref name="c"/> by more than <paramref name="limit"/>.</summary>
         internal static bool IsSpike(Vector3 a, Vector3 b, Vector3 c, float limit)
@@ -125,8 +129,15 @@ namespace FFXU.Runtime.SelfTests
                         && IsSpike(t.GameProbeA[i], t.GameProbeB[i], probe[i], JumpShare * t.Size);
                     if (!flip && !jump && !turn) continue;
                     GameFaults++;
-                    if (Lines.Count < 60)
-                        Lines.Add($"game {t.Model}#{a.Slot} update {update - 1} element {i}: {(flip ? $"det {t.DetA[i]:G3} -> {t.DetB[i]:G3} -> {det[i]:G3}" : "")}{(jump ? $" jump {(t.GameB[i] - (t.GameA[i] + now[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}{(turn ? $" turn {(t.GameProbeB[i] - (t.GameProbeA[i] + probe[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}");
+                    Count($"{t.Model} game {(flip ? "flip" : jump ? "jump" : "turn")}");
+                    if (!flip)
+                    {
+                        string motion = $"{t.Model} motion 0x{a.Motion:x}";
+                        _motions[motion] = _motions.TryGetValue(motion, out int m) ? m + 1 : 1;
+                    }
+                    // the collapses of rigid parts the game hides are many and alike: keep the lines for the rest
+                    if (Lines.Count < 60 && (!flip || GameFaults < 20))
+                        Lines.Add($"game {t.Model}#{a.Slot} update {update - 1} element {i} motion 0x{a.Motion:x} frame {a.MotionFrame:F1}: {(flip ? $"det {t.DetA[i]:G3} -> {t.DetB[i]:G3} -> {det[i]:G3}" : "")}{(jump ? $" jump {(t.GameB[i] - (t.GameA[i] + now[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}{(turn ? $" turn {(t.GameProbeB[i] - (t.GameProbeA[i] + probe[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}");
                 }
             System.Array.Copy(t.GameB, t.GameA, n); System.Array.Copy(now, t.GameB, n);
             System.Array.Copy(t.GameProbeB, t.GameProbeA, n); System.Array.Copy(probe, t.GameProbeB, n);
@@ -174,6 +185,7 @@ namespace FFXU.Runtime.SelfTests
                         && IsSpike(t.DrawnProbeA[i], t.DrawnProbeB[i], probe[i], JumpShare * size);
                     if (!jump && !flip && !turn) continue;
                     DrawnFaults++;
+                    Count($"{t.Model} drawn {(flip ? "flip" : jump ? "jump" : "turn")}");
                     if (Lines.Count < 60)
                         Lines.Add($"drawn {t.Model}#{a.Slot} at update {update} bone {i} ({_bones[i].name}, element {_elements[i]}): "
                             + (jump ? $"out {(t.DrawnB[i] - (t.DrawnA[i] + now[i]) * 0.5f).magnitude:F3}"
@@ -192,6 +204,20 @@ namespace FFXU.Runtime.SelfTests
             var sb = new StringBuilder();
             sb.Append($"{Models.Count} monster model(s) [{string.Join(",", Models)}], {GameUpdates} update(s), {DrawnFrames} frame(s): ");
             sb.Append($"{GameFaults} game fault(s), {DrawnFaults} drawn fault(s)");
+            if (_counts.Count > 0)
+            {
+                sb.Append(" [");
+                bool first = true;
+                foreach (var kv in _counts) { if (!first) sb.Append(", "); first = false; sb.Append(kv.Key).Append(' ').Append(kv.Value); }
+                sb.Append(']');
+            }
+            if (_motions.Count > 0)
+            {
+                sb.Append(" in [");
+                bool first = true;
+                foreach (var kv in _motions) { if (!first) sb.Append(", "); first = false; sb.Append(kv.Key).Append(" x").Append(kv.Value); }
+                sb.Append(']');
+            }
             return sb.ToString();
         }
     }
