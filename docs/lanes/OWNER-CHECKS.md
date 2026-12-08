@@ -973,6 +973,41 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      wraps inside its box.
      Result:
 
+136. **Room graph mouse** (lane B147 `graph-mouse`; landed 11f43424; next build). Your change: "make left mouse
+     pan, scroll zoom, right mouse move orbital camera, and often the camera rotation movements for the mouse
+     (currently) feel backwards". Try: `~` › Room graph (3D). Left-drag pans and the ground point stays under the
+     pointer; middle-drag pans too; right-drag orbits (drag right turns the world right, drag up tilts it more
+     top-down); the wheel zooms toward the pointer; a left click without moving selects a room. `Q`/`E` and the right
+     stick orbit the same way. Release a drag outside the window and move back: nothing keeps panning. `Tab` to 2D:
+     left/middle-drag pans, the wheel zooms, right-drag does nothing. Do the directions feel right now?
+     Result:
+
+137. **The Remastered sea at Q-35** (lane B142 `water-3`; landed 386c1b92; next build). Your report: "the water
+     clouds / effects" look bad. Try: load your quick save Q-35 in Remastered, look out to sea, then F7 to Classic and
+     back. Does the sea keep a deep blue with ripples (not flat white cloud), with no hard wall at the horizon, and
+     do the falls show no white cloud blobs? Also Besaid beach (lagoon and shore foam) and Luca's dock. Then pick a
+     sea look (balanced, deep or bright) in the gallery http://xsm:10435/ffxu/water-3/ (balanced is the default
+     until you pick).
+     Gallery answered 19:58: Balanced (the default; nothing changes).
+     Result:
+
+138. **Plants are there when a room appears, and reach twice as far** (lane B141 `foliage-distance`; landed
+     e9eb73ac; next build). Your report: grass and plants pop in a frame or two after leaving Besaid's huts, and
+     shrink away too close. Try in Remastered: walk out of the three huts on the right of Besaid village, then
+     across the beach, crossroads and falls, and into Kilika woods or Mi'ihen. Are the plants already there as each
+     room fades in? Down a long outdoor stretch, do plants stay about twice as far and still shrink away smoothly at
+     the far edge? Also at ×2/×4, coming back from a battle, and after F7 to Classic (Classic and Foliage Off never
+     pause or hold black). A white story fade should stay white.
+     Known: debug warps (Room Graph) have no fade, so plants still appear over a few frames there.
+     Result:
+
+139. **Reserve members pose on the battle swap screen** (lane B145 `reserve-pose`; landed b386cd53; next build).
+     Your report: reserve avatars stand in a T-pose. Try: any battle with reserve members (a 7-member save), open
+     Party (the swap screen) in both looks, at 16:9 and 21:9. Does each reserve portrait play that character's own
+     smooth battle idle at the same framing as the active portraits, with no T-pose flash or hitch on first open?
+     Does it follow ×2/×4, freeze under Pause and Esc, and stop when the swap screen shuts?
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

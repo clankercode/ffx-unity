@@ -315,6 +315,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Blitzball you can play** (owner, 2026-12-08 20:1x: "please prioritize the blizball interface if you haven't
+  already started it. It's blocking my main playthrough."). The match (room 62, `bltz0000`) runs on the game's script
+  VM; its HUD, minimap and play menus are the game's 2D layer and windows, which FFXU doesn't fully draw. **Lane
+  B154 `blitz-ui`** (Opus high, brief `docs/lanes/briefs/B154-blitz-ui.md`, started 20:2x, top priority): diagnose
+  what's missing, read the match state, draw the HUD and play menu, play a whole match.
+- **F11 toggles fullscreen; a soft movie side fill** (owner, 2026-12-08 20:1x: "f11 should toggle full screen";
+  "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
+  / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane
+  B155 `f11-movie-fill`** (agy Gemini 4 Neon, brief `docs/lanes/briefs/B155-f11-movie-fill.md`).
 - **Triangle menu pages** (owner, 2026-12-08 18:4x): "we need to build menu pages (for triangle menu)". Today
   `Runtime/UI/FieldMenuView.cs` draws Items, Abilities, Equipment, Status and Overdrive as plain text rows, and the
   game's character select before Abilities/Equipment/Status is never drawn (the player moves the game's cursor
@@ -323,7 +332,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - **B150 `party-picker`** (brief `docs/lanes/briefs/B150-party-picker.md`): split `FieldMenuView` into one class
     per page first; then the game's character select drawn as posed 3D party models, picked like battle targets
     (B85/B87 portraits, B145's battle idles), plus a member strip pages can embed.
-  - **Then one lane per page, in parallel, after B150 lands:**
+  - **Then one lane per page, in parallel, stacked on B150's page split (fb43b6ba):** B151 `items-page`, B152
+    `abilities-page`, B153 `equipment-page` (briefs `docs/lanes/briefs/B15[123]-*.md`); Status/Overdrive after
+    B150's member strip.
     - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
       B80 `gear-compare` pane, equip/remove through the game's inputs.
     - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
@@ -638,6 +649,35 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `SetPaused(false)` directly, instead of `GameHost.HoldPause(owner, false)`, so they release every hold: the free
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
+
+## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
+
+Read-only copies with saves and pictures: `.scratch/owner-2026-12-08/reports/` (folder per report, named by time
+and room). Grouped by cause; started lanes first.
+- **High-detail field models move like the game's** (klyt11, klyt03, swin02, lchb03, lchb13: no lip sync for Lulu,
+  Yuna, Tidus, Seymour; Lulu's hair sticks out, Wakka's doesn't move; Kimahri's eyes and fingers; Yuna's hand pose;
+  a pattern on Seymour's face). **Lane B158 `hd-faces`** (agy). Gates animation lane 6 (owner).
+- **Missing or too-eagerly culled geometry** (ptkl02 building and ship invisible in Remastered, see-through
+  background; cdsp02 crane invisible in both looks; lchb01 flag pops at 21:9; ptkl16 NPC pops in at the pier).
+  **Lane B159 `missing-geometry`** (agy).
+- **Battle** (queued, next agy slot): pyreflies on machina (lchb02) and on the Oblitzerator, which also faded after
+  its death though a cutscene shows it next (cdsp02: the game's death kind/flag); Lulu's CTB portrait (lchb02);
+  Dinonix vertices spike for a frame (klyt00); a moomba with back faces on first load, also once in the encounter
+  editor (klyt00); the results screen's equipment flips faces between looks (cdsp02); "ice moomba won" but it looks
+  like a fire moomba (lchb04: check the game's own text first).
+- **Shadows and outlines** (queued): Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
+  objects shouldn't cast (lchb13: "a way to identify classes of objects that shouldn't cast"); line-art halos around
+  characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). Check B149 room-shadows first.
+- **Polygonal NPCs** (kami04, ptkl18, lchb08 in both looks): normal smoothing on NPCs and crowd models. B143
+  (faceted-models, in 091) fixed SSAO's normals; the 090 reports predate it. Recheck on 092+ before a lane.
+- **Fire** (queued): Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
+  flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle).
+- **Small items** (queued): reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
+  shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
+  (luca08); the swin02 travel scene shows a boat and place names where a world map is expected (check the game);
+  a sidebar or fill to hide the water background at ptkl18; a graphics glitch at lchb13 (owner save 133);
+  Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it (R11/B142 water distance).
+- Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
 
@@ -1105,6 +1145,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (save 9, `--battle=9,1,0`) fails "scene did not become ready", and `--selftest-pose` on saves 7 and 22 runs to
   its 150 s limit on x-boss; (b) FFXU has no content-pack loader yet (design 11.2): decide before lane 7 whether it
   is its own lane; (c) lane 1 must take left/right from the spec's table (4.5), not the throwaway `label.py`.
+  **Owner answers (2026-12-08 20:4x): all 8 as recommended** ("so basically all recommended"). Q7 yes: lane 2's
+  carried ffx-state patch is approved. Q8 yes, but lane 6 (B90 `c10x` onto the layer) starts only once lip sync,
+  animations and fingers on the high-detail models are fixed ("once we've figured out lip sync, animations, fingers,
+  etc."). The 10 lanes are approved; lanes 1 (B156 anim-rig-maps) and 2 (B157 anim-snapshot) start now.
 
 ## Remaster look
 
@@ -1348,6 +1392,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Remastered there and on other sea views (Besaid beach `bsil00`, Kilika dock `ptkl01`, Luca `lchb05`): the sea's
   surface, the clouds and sky it reflects, and the game's water effects (foam, spray, surf strips) under the
   Remastered water. Lane B142 `water-3`.
+  **Done: B142 water-3 landed 386c1b92** (agy lane 642821b2; Opus-high review: land with follow-ups, 1 fix c437c96d:
+  Besaid's wrap-addressed fall strips shimmer again now their UVs hold still; Water|FallingWater 67/67, water and
+  falling-water self-tests PASS at Q-35 and bsil05, sweep 3/3 exact; planar High +0.38 ms main, +0.23 ms render).
+  Owner check 137; gallery `~/served-html/ffxu/water-3/` (balanced/deep/bright) waits for the owner's pick.
+  Follow-ups: (1) measure the sea's GPU cost unpaced (every option read 4.00 ms, paced); (2) once the owner picks a
+  look make it the default, and add `lchb01` (Luca bay reads paler than Classic under balanced) to the gallery;
+  (3) falls found in more rooms later get listed by id with their part.
+  **Owner pick 2026-12-08 19:58: Balanced** (gallery `water-3`), already the default; follow-up (2) is now only
+  `lchb01` (Luca bay reads paler than Classic under balanced).
 
 - **Remastered grass and plants pop in a frame or two after a room appears, and shrink away too close** (owner,
   2026-12-08 16:1x). (1) Leaving any of the three huts on the right of Besaid village, the room shows first and the
@@ -1357,6 +1410,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   with distance from the camera too soon: about 2x the distance (today `FoliageGrass` 400, `FloraGroundCover` 300,
   `FloraJointPlants` 240, `FloraDetail` 175, `FloraBushes` 420, `FloraVines` 380, `FloraUnderwater` 460, each
   shrinking over its last 25-30%). Measure the cost. Lane B141 `foliage-distance`.
+  **Done: B141 `foliage-distance` landed e9eb73ac** (Opus lane dd9a3e5c; agy Neon review: land with follow-ups, 5
+  fixes: live Classic never holds or blacks out, the hold only over black fades (additive flashes don't count),
+  the room decided on release and the hold cleared on disable or refusal, non-finite distance scales clamped,
+  `LastHoldMs` reset on a room change). A room's first picture is held under its fade until foliage is revealed;
+  every distance is 2x and still shrinks over its last stretch. Pop-in 0 frames in every measured room (75/22/40
+  frames with the hold off); results-load-flash, shatter and load-hold self-tests PASS; sweep 3/3; GPU at 2x
+  about ±0.02 ms; post-land 166/0/4. Follow-ups: a 3D indoor room with 0 plants still runs its probe pass (≤2 s cap,
+  usually a few hundred ms) before it knows; debug warps (`--foliage-jump`, Room Graph) have no fade, so no hold.
 
 - **The bug report box should word-wrap** (owner, 2026-12-08 17:2x: "change: bug report should word wrap"). The box
   is a multiline `TextField` (`Debug/BugReports.cs:853`, USS `.pc-report-input` in `UI/Resources/pc-menu.uss`) with
@@ -1371,12 +1432,25 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   its label instead of its text. Follow-up: the census misses a positional `new TextField(label, max, true, ...)`;
   a runtime census over panels would catch that.
 
+- **The real-data isolation test fails whenever someone plays a build during a full EditMode run** (lead,
+  2026-12-08 19:3x). `RealDataIsolationTests.TheRealDataFolderIsUnchangedByTheRun` hashes the whole real data
+  folder before and after; load-anywhere's full run failed because the owner's live 091 game wrote `ffx_000.bak`
+  and two new files meanwhile. EditMode can't write there, so it's noise. Make the check see only what the test
+  process could have written (e.g. watch with inotify for writes from this process, or compare only files the
+  run's sandbox redirects), so live play is never a test failure. Small lane; `Tests/EditMode/RealDataIsolation.cs`.
+
 - **Reserve party avatars on the battle swap screen stand in a T-pose** (owner, 2026-12-08 17:2x: "They should have a
   proper pose at least, if not their idle battle animations or something appropriate"). B85 `battle-menu-ux` stages
   reserve portraits on the hidden layer in bind pose (`StateView3D.cs` reserve branch: `Bones.Invalidate()` +
   `Bones.Rest()`; `BattlePortraits.AimReserve` frames the wide T-pose box). Give them the character's own battle
   idle (animated, blended between updates like every 3D animation), or at least a still idle frame, and refit the
   framing. Lane B145 `reserve-pose`.
+  **Done: B145 `reserve-pose` landed b386cd53** (Opus lane 2fce2102; agy Neon review: land, 4 fixes: the idle clock
+  follows `GameTime` and holds under Pause and the Esc menu, clips load off the main thread (the first open blocked
+  about 21 ms) with the cache capped at 64, `c008` Seymour's idle and pruning fixed, native clip bounds guarded with
+  C header and ABI tests). Each reserve portrait plays its character's own battle idle (`ReserveIdle`, read from
+  the `.chr` motion table by a new native call), blended between updates and framed like the active portraits.
+  Full EditMode 2034/0/10, native 346, x-boss 16:9 and 21:9 PASS. No follow-ups.
 
 - **Monster HP labels follow their monster in steps, not smoothly** (owner bug report 2026-12-08 17:20, `kami00_a`,
   Buer and Kusariqqu, 90 fps, 2×: "Are their positions only updated at 30fps?"). The labels are the `encounters` Lua
@@ -1389,6 +1463,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
   `_dragPan3D`). Swap them, make the orbit "grab the world" (map-viewer convention), keep click-to-select and keep
   keyboard/pad orbit in the same sense. Lane B147 `graph-mouse`.
+  **Done: B147 graph-mouse landed 11f43424** (agy lane fe721adc; Opus-high review: land, 2 fixes: the drawn camera
+  pans with the pointer instead of easing behind it (e4ba41f8), a drag whose release was lost outside the window
+  ends instead of panning on plain moves (977374ea); RoomGraph 24/24, room-graph self-tests default/keys/pad PASS).
+  Owner check 136.
 
 - **Load a save from a cutscene (or anywhere)** (owner, 2026-12-08 17:5x: "if need be, soft reset then load ...
   restarting the game is annoying just to load a new save cause you get stuck in a cutscene"). Loading needs free

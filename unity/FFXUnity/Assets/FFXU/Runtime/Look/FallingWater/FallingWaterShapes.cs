@@ -135,6 +135,7 @@ namespace FFXU.Runtime.Looks.FallingWater
         internal const float UvLimit = 64;
         internal const int MeasuresKept = 30;
 
+        private static readonly Shape EmptyFrame = new Shape();
         private readonly Dictionary<string, Shape> _shapes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Shape> _staging = new(StringComparer.Ordinal);
         private readonly Stack<Shape> _pool = new();
@@ -283,6 +284,17 @@ namespace FFXU.Runtime.Looks.FallingWater
                 }
                 kept.Seen++;
                 kept.LastSeen = _update;
+            }
+            // Lane B142 (water-3): flipbooks (strips and splashes) that drew nothing on this update were absent from
+            // _staging; push an empty frame into their loop so their time-averaged brightness matches the game's duty
+            // cycle instead of packing only active frames into LoopFrames.
+            foreach (var kv in _shapes)
+            {
+                var kept = kv.Value;
+                if (kept.Part == FallingWaterRules.Part.Sheet || _staging.ContainsKey(kv.Key) || kept.LastLoopUpdate == _update)
+                    continue;
+                kept.LastLoopUpdate = _update;
+                if (AddToLoop(kept, EmptyFrame)) Revision++;
             }
             // the game stopped drawing a fall (a script, a cut): it goes
             List<string>? gone = null;
