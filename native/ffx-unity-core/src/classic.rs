@@ -347,6 +347,14 @@ impl Classic {
         self.decode(language, &help)
     }
 
+    /// Initial Overdrive mode learning thresholds for character `chr` from
+    /// `ply_save.bin` (`+0x60..+0x88`, lane B162).
+    #[must_use]
+    pub fn ply_save_limit_thresholds(&self, language: &str, chr: u8) -> Option<[u16; 20]> {
+        let open = lock(&self.open).clone()?;
+        open.importer.ply_save_limit_thresholds(language, chr)
+    }
+
     /// Sphere grid node kind `kind`'s name in `language`, decoded
     /// (`ffx_import::Importer::grid_node_name`).
     #[must_use]

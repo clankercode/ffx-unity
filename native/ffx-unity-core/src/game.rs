@@ -205,6 +205,9 @@ pub(crate) struct Game {
     pub(crate) shop: Vec<u8>,
     /// Lane B151: `ffxu_items_state`'s held binary buffer (only filled while Items is open).
     pub(crate) items: Vec<u8>,
+    /// Lane B162: `ffxu_status_state` and `ffxu_overdrive_menu_state` held buffers.
+    pub(crate) status_page: Vec<u8>,
+    pub(crate) overdrive_menu: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -366,6 +369,8 @@ impl Game {
             atel_workers: Vec::new(),
             shop: Vec::new(),
             items: Vec::new(),
+            status_page: Vec::new(),
+            overdrive_menu: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -433,6 +438,7 @@ impl Game {
         crate::formation::reset();
         crate::party_picker::reset();
         crate::items::reset();
+        crate::status_overdrive::reset();
         true
     }
 
@@ -944,6 +950,8 @@ fn run_game(
     crate::party_picker::observe(s);
     // lane B151: Triangle › Items page state, stored before the snapshot it goes with is published
     crate::items::observe(s);
+    // lane B162: Triangle › Status & Overdrive page state, stored before the snapshot is published
+    crate::status_overdrive::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
@@ -1014,6 +1022,8 @@ mod tests {
             atel_workers: Vec::new(),
             shop: Vec::new(),
             items: Vec::new(),
+            status_page: Vec::new(),
+            overdrive_menu: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
