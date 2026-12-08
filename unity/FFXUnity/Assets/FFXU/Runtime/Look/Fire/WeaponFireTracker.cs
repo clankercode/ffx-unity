@@ -152,9 +152,9 @@ namespace FFXU.Runtime.Looks.Fire
                 float spanY = o.Max.y - o.Min.y;
                 float spanZ = o.Max.z - o.Min.z;
                 float horiz = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
-                Vector3 worldBase = new Vector3(centroid.x, Mathf.Lerp(o.Min.y, centroid.y, 0.30f), centroid.z);
-                float radius = Mathf.Clamp(horiz * 0.42f, 0.90f, 2.20f);
-                float height = Mathf.Clamp(Mathf.Max(spanY * 0.52f, horiz * 0.65f), 1.80f, 3.80f);
+                Vector3 worldBase = new Vector3(centroid.x, Mathf.Lerp(o.Min.y, centroid.y, 0.55f), centroid.z);
+                float radius = Mathf.Clamp(horiz * 0.48f, 1.15f, 2.50f);
+                float height = Mathf.Clamp(Mathf.Max(spanY * 0.85f, horiz * 1.05f), 2.60f, 6.20f);
                 float meanLum = o.ColorVerts > 0 ? o.LumSum / o.ColorVerts : 0.65f;
                 float brightness = Mathf.Clamp01(0.55f * meanLum + 0.45f * o.PeakLum);
 
@@ -258,7 +258,7 @@ namespace FFXU.Runtime.Looks.Fire
 
                 Vector3 basePos = wep != null ? wep.TransformPoint(s.LocalBase) : s.WorldBase;
                 uint seed = 0x57455000u ^ ((uint)s.ChrSlot << 8) ^ s.WeaponSlotId;
-                float intensity = Mathf.Lerp(1.10f, 1.55f, s.Brightness);
+                float intensity = Mathf.Lerp(1.30f, 1.75f, s.Brightness);
                 float lightRad = Mathf.Clamp(s.Radius * 5.0f, 8.0f, 18.0f);
                 float lightReach = Mathf.Clamp(s.Radius * 3.8f, 6.0f, 14.0f);
 
@@ -288,7 +288,7 @@ namespace FFXU.Runtime.Looks.Fire
                             Seed = seed ^ ((uint)(p + 1) * 2654435761u),
                             Intensity = intensity,
                             Alpha = 0.94f,
-                            TempScale = 0.92f,
+                            TempScale = 1.00f,
                             SmokeShare = 0f,
                             FlickerAmp = 0.14f,
                             FlameTaper = 0.48f,
@@ -313,7 +313,7 @@ namespace FFXU.Runtime.Looks.Fire
                     Seed = seed,
                     Intensity = intensity,
                     Alpha = 0.95f,
-                    TempScale = 0.92f,
+                    TempScale = 1.00f,
                     SmokeShare = 0f,
                     FlickerAmp = 0.14f,
                     FlameTaper = 0.48f,
