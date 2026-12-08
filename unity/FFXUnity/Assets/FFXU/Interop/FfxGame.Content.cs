@@ -19,6 +19,14 @@ namespace FFXU.Interop
         public ClassicResult[] ClassicFinished() => ParseArray<ClassicResult>(ReadText((b, n) => ffxu_classic_finished(_game, b, n)));
         public string DecodeText(byte[] text, string language) => ReadText((b, n) => ffxu_decode_text(_game, text, (uint)text.Length, language, b, n));
         public string KernelName(int id, string language) => ReadText((b, n) => ffxu_kernel_name(_game, id, language, b, n));
+        private static bool _kernelHelpMissing;
+        /// <summary>Lane B151: a kernel record's help description (NAME_HELP string index 2) in <paramref name="language"/>.</summary>
+        public string KernelHelp(int id, string language)
+        {
+            if (_kernelHelpMissing) return "";
+            try { return ReadText((b, n) => ffxu_kernel_help(_game, id, language, b, n)); }
+            catch (EntryPointNotFoundException) { _kernelHelpMissing = true; return ""; }
+        }
         public static long GearRecord(GearSpoil g) => g.Used ? g.NameId | (long)g.Character << 16 | (g.Kana ? 1L : 0L) << 24 : -1;
         public string WeaponName(long record, string language) => ReadText((b, n) => ffxu_weapon_name(_game, record, language, b, n));
         /// <summary>Lane B107: a piece of gear's 3D model id (0x4000 | n, weapon or armour) from <c>w_name.bin</c>; 0 if unavailable.</summary>

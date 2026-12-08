@@ -30,6 +30,15 @@ namespace FFXU.Runtime.UI
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
+        internal bool AnyPageOpen
+        {
+            get
+            {
+                foreach (var p in _pages) if (p.Open) return true;
+                return false;
+            }
+        }
+        internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -54,10 +63,17 @@ namespace FFXU.Runtime.UI
             _choices.GameMenuOpen = () => _main;
         }
 
-        internal void SyncLook() => _formation.SyncLook();
+        internal void SyncLook()
+        {
+            _formation.SyncLook();
+            foreach (var p in _pages) p.SyncLook();
+        }
 
-        internal void Pump(GameHost host, Snapshot s, bool blocked, double now) =>
+        internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        {
             _formation.Pump(host, s, blocked, now);
+            foreach (var p in _pages) p.Pump(host, s, blocked, now);
+        }
 
         /// <summary>
         /// The open section's bit (0: the main menu or none): the first of the pages' bits and the sphere grid's
@@ -95,7 +111,7 @@ namespace FFXU.Runtime.UI
             foreach (var p in _pages) p.Show(p == open);
             _main = main && bit == 0 && !formationOpen;
             if (formationOpen) return;
-            if (open != null) { open.Render(s, text); return; }
+            if (open != null) { open.Render(s, game, text); return; }
             if (!_main) return;
             _members.Clear();
             Span<bool> seen = stackalloc bool[256]; seen.Clear();
