@@ -285,6 +285,7 @@ namespace FFXU.Modding
                 var ov = cam.WorldToViewportPoint(head);
                 Vector2 old = new Vector2(ov.x * w, (1 - ov.y) * h);
                 bool boundary = tr.Has && tr.LastSnapUpdate != s.Update;
+                bool wasCalibrated = tr.HasSkinLocal;
 
                 if (tr.SkinBone != null && !tr.HasSkinLocal && bv.Update == s.Update)
                 {
@@ -379,7 +380,7 @@ namespace FFXU.Modding
                     double errOld = (old - bone).magnitude;
                     tr.SumOld += errOld; tr.MaxOld = Math.Max(tr.MaxOld, errOld);
                 }
-                if (tr.Has)
+                if (tr.Has && wasCalibrated == tr.HasSkinLocal)
                 {
                     var refMove = tr.HasSkinLocal ? (drawn - tr.LastDrawn) : (bone - tr.LastBone);
                     if (refMove.magnitude > .5f)
