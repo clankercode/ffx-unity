@@ -170,6 +170,30 @@ namespace FFXU.Tests
             Assert.That(UnityEngine.Vector2.Dot(step.normalized, h.normalized), Is.GreaterThan(0.999f));
         }
 
+        /// <summary>
+        /// Review: the radar gives way to the Esc menu on the frame it opens, with no new game update (the menu holds the
+        /// game; before, only <c>Render</c> on a new update applied it, so the radar stayed up under the menu).
+        /// </summary>
+        [Test]
+        public void TheRadarHidesUnderAMenuWithoutAGameUpdate()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var radar = new BlitzRadar(root);
+            Assert.That(radar.State.Decode(Record(), BlitzState.WireBytes), Is.True);
+            radar.Bounds = BlitzRadar.PoolBounds.WholePool();
+            radar.Cover(false);
+            Assert.That(radar.Shown, Is.True);
+            Assert.That(radar.Box.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
+            radar.Cover(true);
+            Assert.That(radar.Shown, Is.False, "the Esc menu opened while the game is held");
+            Assert.That(radar.Box.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            radar.Cover(false);
+            Assert.That(radar.Shown, Is.True, "back when the menu closes");
+            radar.State.Clear();
+            radar.Cover(false);
+            Assert.That(radar.Shown, Is.False, "no match: never shown");
+        }
+
         [Test]
         public void TheRadarTextIsTheScoreAndTheClock()
         {

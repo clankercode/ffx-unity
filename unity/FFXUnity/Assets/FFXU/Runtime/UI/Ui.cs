@@ -524,6 +524,9 @@ namespace FFXU.Runtime.UI
                     if (NameEntry.Open) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
                     Pause.Tick(host, game, s, _text);
                 }
+                // lane B154 review: the radar gives way to the Esc menu and its Saves page on the frame they open, while
+                // the game is held too (Blitz.Render runs only on a new game update)
+                Blitz.Cover(Pause.Blocking || _menuSaves || saveBlocking);
                 Cloister.Tick(host, game, s,
                     Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || RoomMap.MapView.Active || host.Captured,
                     now);
