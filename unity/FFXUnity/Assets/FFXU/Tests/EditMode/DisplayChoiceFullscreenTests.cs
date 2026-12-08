@@ -46,6 +46,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void QuickThirdPressDuringSwitchBackKeepsTheWindowedSizeAndPlace()
+        {
+            // Review (B155): windowed 1280x720 @ (140, 80) -> F11 borderless -> F11 back to windowed, and a third F11
+            // before the compositor has answered. The window is still 2560x1080 fullscreen at (0, 0) then.
+            var toggle = new FullscreenToggle();
+            toggle.Toggle(FullScreenMode.Windowed, 1280, 720, 2560, 1080, 0, 0, true, 140, 80, 1.0);
+            var back = toggle.Toggle(FullScreenMode.FullScreenWindow, 2560, 1080, 2560, 1080, 0, 0, false, 0, 0, 2.0);
+            var apply = new WindowApply();
+            Assert.That(apply.Request(back.Width, back.Height, (int)back.ScreenMode, 2560, 1080,
+                (int)FullScreenMode.FullScreenWindow, 2.0), Is.True, "the switch back is on its way");
+
+            OptionsPanel.ToggleSource(apply, FullScreenMode.FullScreenWindow, 2560, 1080,
+                out var mode, out int w, out int h, out bool live);
+            Assert.That(mode, Is.EqualTo(FullScreenMode.Windowed), "the pending request's mode");
+            Assert.That((w, h), Is.EqualTo((1280, 720)), "the pending request's size, not the live fullscreen size");
+            Assert.That(live, Is.False, "no live place read while the window is still fullscreen");
+
+            var third = toggle.Toggle(mode, w, h, 2560, 1080, 0, 0, live, 0, 0, 2.05);
+            Assert.That(third.ScreenMode, Is.EqualTo(FullScreenMode.FullScreenWindow));
+            var fourth = toggle.Toggle(FullScreenMode.FullScreenWindow, 2560, 1080, 2560, 1080, 0, 0, false, 0, 0, 3.0);
+            Assert.That((fourth.Width, fourth.Height), Is.EqualTo((1280, 720)), "not a monitor-sized window");
+            Assert.That((fourth.RestoreX, fourth.RestoreY), Is.EqualTo((140, 80)), "not moved to the corner");
+
+            OptionsPanel.ToggleSource(new WindowApply(), FullScreenMode.Windowed, 1600, 900,
+                out mode, out w, out h, out live);
+            Assert.That((mode, w, h, live), Is.EqualTo((FullScreenMode.Windowed, 1600, 900, true)), "settled: the live window");
+        }
+
+        [Test]
         public void StartingInFullscreenFallsBackToSavedSizeOrSafeDefault()
         {
             var toggle = new FullscreenToggle();
