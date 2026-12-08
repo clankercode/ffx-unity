@@ -124,6 +124,18 @@ namespace FFXU.Tests.EditMode
             left.Tick(3, 0);
             Assert.That(left.Tick(3, LoadWait.LimitSeconds + 1), Is.EqualTo(LoadWait.Act.Fail));
             Assert.That(left.Reason, Is.EqualTo("The battle did not end, so nothing was loaded."));
+            // Once a battle has been left and the field is loadable, timeout still fires rather than leaving the battle skipped
+            var leftEnded = new LoadWait();
+            leftEnded.Tick(3, 0);
+            Assert.That(leftEnded.Tick(8, 1), Is.EqualTo(LoadWait.Act.CloseSaveScreen), "post-battle save screen is closed");
+            Assert.That(leftEnded.Tick(7, LoadWait.LimitSeconds + 1, menuOpen: true), Is.EqualTo(LoadWait.Act.Fire));
+            Assert.That(LoadRoute.ValidDevSave(0), Is.False);
+            Assert.That(LoadRoute.ValidDevSave(1), Is.True);
+            Assert.That(LoadRoute.ValidDevSave(110), Is.True);
+            Assert.That(LoadRoute.ValidDevSave(111), Is.False);
+            Assert.That(LoadRoute.IsTransientLoadError(5, "Not while the map is changing."), Is.True);
+            Assert.That(LoadRoute.IsTransientLoadError(3, "Not in battle: leave the battle first."), Is.True);
+            Assert.That(LoadRoute.IsTransientLoadError(1, "Save CRC does not match."), Is.False);
             var stuck = new LoadWait();
             stuck.Tick(5, 0);
             Assert.That(stuck.Tick(5, LoadWait.LimitSeconds + 1), Is.EqualTo(LoadWait.Act.Fail));

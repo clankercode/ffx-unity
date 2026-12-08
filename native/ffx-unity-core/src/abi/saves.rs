@@ -490,6 +490,30 @@ pub unsafe extern "C" fn ffxu_save_book(g: *mut Game) -> i32 {
     unsafe { with_game(g, |_| i32::from(load::active())) }
 }
 
+/// Lane B148 (review): pre-flight validation of a save pack (size, playable
+/// map, CRC and target book folder) before leaving a battle for it. Returns 1
+/// when loadable, 0 with the reason in `ffxu_last_error` otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_validate_save_load(
+    g: *mut Game,
+    bytes: *const u8,
+    len: u32,
+    book: i32,
+) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            if len != SIZE || bytes.is_null() || !(0..=1).contains(&book) {
+                return i32::from(g.fail("Expected a PC save and a valid book."));
+            }
+            let slice = std::slice::from_raw_parts(bytes, SIZE as usize);
+            match load::validate_load(slice, book == 1) {
+                Ok(_) => 1,
+                Err(e) => i32::from(g.fail(&e)),
+            }
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_load_pack(
     g: *mut Game,
@@ -509,11 +533,11 @@ pub unsafe extern "C" fn ffxu_request_load_pack(
                 return i32::from(g.fail("A load is already pending."));
             }
             let elsewhere = book == 1;
-            let directory = match load::prepare_target(elsewhere) {
+            let bytes = std::slice::from_raw_parts(bytes, SIZE as usize).to_vec();
+            let directory = match load::validate_load(&bytes, elsewhere) {
                 Ok(dir) => dir,
                 Err(e) => return i32::from(g.fail(&e)),
             };
-            let bytes = std::slice::from_raw_parts(bytes, SIZE as usize).to_vec();
             if !g.enqueue_boundary_job(move |exec| {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     load::load(exec, &bytes, elsewhere, directory)
