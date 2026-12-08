@@ -485,7 +485,7 @@ namespace FFXU.Runtime.UI
             var px = new Color32[W * H];
             for (int y = 0; y < H; y++)
                 for (int x = 0; x < W; x++)
-                    px[y * W + x] = new Color32(0, 0, 0, (byte)Mathf.RoundToInt(255f * BandAlpha((x + 0.5f) / W, (y + 0.5f) / H)));
+                    px[y * W + x] = new Color32(0, 0, 0, (byte)Mathf.RoundToInt(255f * BandBlendAlpha((x + 0.5f) / W, (y + 0.5f) / H)));
             t.SetPixels32(px);
             t.Apply(false, true);
             _bandTexture = t;
@@ -502,6 +502,20 @@ namespace FFXU.Runtime.UI
                 return d * d * (3 - 2 * d);
             }
             return Edge(u, 0.14f) * Edge(v, 0.22f);
+        }
+
+        /// <summary>How much the band darkens at its middle, as a multiply on the picture's sRGB values (0.72: 28% left).</summary>
+        internal const float BandPeak = 0.72f;
+
+        /// <summary>
+        /// The texture's alpha at (u, v). The project draws in linear colour, so a plain alpha a keeps 1 - a of the
+        /// background's linear light; the band is meant to keep (1 - peak * shape) of its sRGB value, which is
+        /// (1 - peak * shape)^2.2 of its linear light. At the middle that is 94% opacity, not 72%.
+        /// </summary>
+        internal static float BandBlendAlpha(float u, float v)
+        {
+            float keep = 1f - BandPeak * BandAlpha(u, v);
+            return 1f - Mathf.Pow(keep, 2.2f);
         }
 
         /// <summary>
