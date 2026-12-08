@@ -84,6 +84,7 @@ namespace FFXU.Runtime.DebugTools
 
         public static void StyleTextField(TextField tf)
         {
+            if (tf.multiline) UiTextFields.ConfigureMultiline(tf);
             tf.style.color = TextCream;
             tf.style.fontSize = 13;
             tf.style.marginLeft = 0;
@@ -237,7 +238,7 @@ namespace FFXU.Runtime.DebugTools
                 changed();
             }
 
-            var editorHost = new VisualElement { style = { flexGrow = 1, flexDirection = FlexDirection.Row, alignItems = Align.Center, flexWrap = Wrap.Wrap } };
+            var editorHost = new VisualElement { style = { flexGrow = 1, minWidth = 0, flexDirection = FlexDirection.Row, alignItems = Align.Center, flexWrap = Wrap.Wrap } };
             if (f.ReadOnly)
                 editorHost.Add(MakeLabel(rec.FormatValue(f, rec.GetCurrent(f.Key)), 13, TextSub));
             else if (f.Kind == "elem_mask")
@@ -250,6 +251,7 @@ namespace FFXU.Runtime.DebugTools
                 StyleTextField(tf);
                 tf.style.flexGrow = 1;
                 tf.style.minWidth = 220;
+                if (f.Kind == "textarea") tf.style.maxHeight = 160;
                 tf.RegisterValueChangedCallback(ev => { rec.SetDraft(f.Key, ev.newValue ?? ""); Refresh(); });
                 editorHost.Add(tf);
             }
