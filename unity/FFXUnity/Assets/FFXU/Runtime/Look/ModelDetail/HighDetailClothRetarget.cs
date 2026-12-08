@@ -1,0 +1,1033 @@
+// FFXU (lane B158, hd-faces): live PS2 cloth transfer from low-poly c00x actors onto swapped
+// high-detail c10x field models (direct barycentric cloth-to-cloth transfer + bone-local
+// displacement transfer for hair cloth that exists only on c00x, e.g. Wakka c005->c105).
+// Pure C# implementation (MIT OR Apache-2.0).
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using FFXU.Runtime.Effects;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+
+namespace FFXU.Runtime.Looks.ModelDetail
+{
+    /// <summary>
+    /// Cached cloth-retargeting tables between one low-poly <c>c00x</c> model and its swapped high-poly
+    /// <c>c10x</c> counterpart. Built once per model pair from GLB bind-pose geometry; zero per-frame allocations.
+    /// </summary>
+    internal sealed class ClothRetargetMap
+    {
+        internal readonly struct TriBind
+        {
+            public readonly int A, B, C;
+            public readonly float U, V, W, H;
+
+            public TriBind(int a, int b, int c, float u, float v, float w, float h)
+            {
+                A = a; B = b; C = c; U = u; V = v; W = w; H = h;
+            }
+        }
+
+        internal sealed class SurfaceTransfer
+        {
+            public readonly ClothView.Surface HighSurface;
+            public readonly ClothView.Surface LowSurface;
+            public readonly TriBind[] Binds;
+
+            public SurfaceTransfer(ClothView.Surface highSurface, ClothView.Surface lowSurface, TriBind[] binds)
+            {
+                HighSurface = highSurface;
+                LowSurface = lowSurface;
+                Binds = binds;
+            }
+        }
+
+        internal sealed class DisplacementSegment
+        {
+            public readonly ClothView.Surface LowSurface;
+            public readonly int SlotOffset;
+            /// <summary>Bind-pose positions of each low cloth slot in Unity space local to <see cref="DisplacementGroup.LowBoneElement"/>.</summary>
+            public readonly Vector3[] RestInBoneUnity;
+            /// <summary>Bind-pose positions in glTF space (used once at mesh-clone time to bind high vertices).</summary>
+            public readonly Vector3[] RestGltf;
+            public readonly float MaxY;
+
+            public DisplacementSegment(
+                ClothView.Surface lowSurface,
+                int slotOffset,
+                Vector3[] restInBoneUnity,
+                Vector3[] restGltf,
+                float maxY)
+            {
+                LowSurface = lowSurface;
+                SlotOffset = slotOffset;
+                RestInBoneUnity = restInBoneUnity;
+                RestGltf = restGltf;
+                MaxY = maxY;
+            }
+        }
+
+        internal sealed class DisplacementGroup
+        {
+            public readonly int LowBoneElement;
+            public readonly int HighBoneElement;
+            public readonly DisplacementSegment[] Segments;
+            public readonly int TotalSlots;
+
+            public DisplacementGroup(int lowBone, int highBone, DisplacementSegment[] segments, int totalSlots)
+            {
+                LowBoneElement = lowBone;
+                HighBoneElement = highBone;
+                Segments = segments;
+                TotalSlots = totalSlots;
+            }
+        }
+
+        public readonly string LowModel, HighModel;
+        /// <summary>(highModelId, highPiece, highCount) -> barycentric transfer from a matching c00x cloth segment.</summary>
+        public readonly Dictionary<(int Model, int Piece, int Count), SurfaceTransfer> Surfaces = new();
+        /// <summary>(highMeshIndex, highPrimitiveIndex) -> displacement group driving a non-cloth high submesh (e.g. Wakka hair).</summary>
+        public readonly Dictionary<(int Mesh, int Primitive), DisplacementGroup> DisplacementTargets = new();
+        public int MatchedClothSurfaces => Surfaces.Count;
+        public int DisplacementTargetCount => DisplacementTargets.Count;
+
+        public ClothRetargetMap(string lowModel, string highModel)
+        {
+            LowModel = lowModel;
+            HighModel = highModel;
+        }
+
+        public bool TryGetSurface(ClothView.Surface highSurface, out SurfaceTransfer transfer) =>
+            Surfaces.TryGetValue((highSurface.Model, highSurface.Piece, highSurface.Count), out transfer!);
+
+        public bool TryGetDisplacementTarget(int meshIndex, int primitiveIndex, out DisplacementGroup group) =>
+            DisplacementTargets.TryGetValue((meshIndex, primitiveIndex), out group!);
+    }
+
+    internal static class HighDetailClothRetarget
+    {
+        private sealed class ClothPrim
+        {
+            public readonly int MeshIndex, PrimIndex;
+            public readonly ClothView.Surface Surface;
+            public readonly Vector3[] Positions; // glTF space
+            public readonly int[] ClothSlots;    // per-vertex slot in [0, Surface.Count), -1 if invalid
+            public readonly int[] Indices;       // triangle indices into Positions
+            public readonly int DominantBone;    // SkeletonNode element id (-1 if none)
+            public readonly float DominantWeight;
+            public readonly Vector3 BoundsMin, BoundsMax;
+
+            public ClothPrim(
+                int meshIndex,
+                int primIndex,
+                ClothView.Surface surface,
+                Vector3[] positions,
+                int[] clothSlots,
+                int[] indices,
+                int domBone,
+                float domWeight)
+            {
+                MeshIndex = meshIndex;
+                PrimIndex = primIndex;
+                Surface = surface;
+                Positions = positions;
+                ClothSlots = clothSlots;
+                Indices = indices;
+                DominantBone = domBone;
+                DominantWeight = domWeight;
+
+                Vector3 mn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 mx = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                for (int i = 0; i < positions.Length; i++)
+                {
+                    Vector3 p = positions[i];
+                    if (p.x < mn.x) mn.x = p.x; if (p.x > mx.x) mx.x = p.x;
+                    if (p.y < mn.y) mn.y = p.y; if (p.y > mx.y) mx.y = p.y;
+                    if (p.z < mn.z) mn.z = p.z; if (p.z > mx.z) mx.z = p.z;
+                }
+                BoundsMin = mn;
+                BoundsMax = mx;
+            }
+        }
+
+        private sealed class RigidPrim
+        {
+            public readonly int MeshIndex, PrimIndex;
+            public readonly Vector3[] Positions;
+            public readonly int DominantBone;
+            public readonly float DominantWeight;
+            public readonly Vector3 BoundsMin, BoundsMax;
+
+            public RigidPrim(int meshIndex, int primIndex, Vector3[] positions, int domBone, float domWeight)
+            {
+                MeshIndex = meshIndex;
+                PrimIndex = primIndex;
+                Positions = positions;
+                DominantBone = domBone;
+                DominantWeight = domWeight;
+                Vector3 mn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                Vector3 mx = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                for (int i = 0; i < positions.Length; i++)
+                {
+                    Vector3 p = positions[i];
+                    if (p.x < mn.x) mn.x = p.x; if (p.x > mx.x) mx.x = p.x;
+                    if (p.y < mn.y) mn.y = p.y; if (p.y > mx.y) mx.y = p.y;
+                    if (p.z < mn.z) mn.z = p.z; if (p.z > mx.z) mx.z = p.z;
+                }
+                BoundsMin = mn;
+                BoundsMax = mx;
+            }
+        }
+
+        private static readonly Dictionary<(string Low, string High), ClothRetargetMap?> Cache = new();
+
+        internal static void ClearCache() => Cache.Clear();
+
+        /// <summary>
+        /// Builds (and caches) a cloth transfer map from <paramref name="lowGlbPath"/> to <paramref name="highGlbPath"/>.
+        /// </summary>
+        internal static ClothRetargetMap? GetOrBuild(
+            string lowModel,
+            string lowGlbPath,
+            string highModel,
+            string highGlbPath,
+            SkeletonRetargetMap? skeletonMap)
+        {
+            var key = (lowModel, highModel);
+            if (Cache.TryGetValue(key, out var cached)) return cached;
+
+            try
+            {
+                var map = Build(lowModel, lowGlbPath, highModel, highGlbPath, skeletonMap);
+                Debug.Log(
+                    $"ffx model-detail: cloth retarget {lowModel}->{highModel}: " +
+                    $"surfaces={map.MatchedClothSurfaces}, displacement_targets={map.DisplacementTargetCount}");
+                Cache[key] = map;
+                return map;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"ffx model-detail: cloth retarget {lowModel}->{highModel} failed: {e.Message}");
+                Cache[key] = null;
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Evaluates a single high cloth vertex from three live low-cloth world positions and weights in Unity field space.
+        /// </summary>
+        internal static void EvalTriangle(
+            Vector3 qa, Vector3 qb, Vector3 qc,
+            float wa, float wb, float wc,
+            in ClothRetargetMap.TriBind bind,
+            out Vector3 q, out float w)
+        {
+            w = Mathf.Clamp01(bind.U * wa + bind.V * wb + bind.W * wc);
+            q = bind.U * qa + bind.V * qb + bind.W * qc;
+            if (Mathf.Abs(bind.H) > 1e-5f)
+            {
+                Vector3 cross = Vector3.Cross(qb - qa, qc - qa);
+                float lenSq = cross.sqrMagnitude;
+                if (lenSq > 1e-6f)
+                    q += cross * (bind.H / Mathf.Sqrt(lenSq));
+            }
+        }
+
+        /// <summary>
+        /// Projects point <paramref name="p"/> onto triangle (<paramref name="a"/>, <paramref name="b"/>, <paramref name="c"/>)
+        /// returning clamped barycentric coordinates and squared distance.
+        /// </summary>
+        internal static float ClosestPointOnTriangle(
+            Vector3 p, Vector3 a, Vector3 b, Vector3 c,
+            out float u, out float v, out float w)
+        {
+            // Christer Ericson, Real-Time Collision Detection (Voronoi region projection).
+            Vector3 ab = b - a;
+            Vector3 ac = c - a;
+            Vector3 ap = p - a;
+            float d1 = Vector3.Dot(ab, ap);
+            float d2 = Vector3.Dot(ac, ap);
+            if (d1 <= 0f && d2 <= 0f) { u = 1f; v = 0f; w = 0f; return (p - a).sqrMagnitude; }
+
+            Vector3 bp = p - b;
+            float d3 = Vector3.Dot(ab, bp);
+            float d4 = Vector3.Dot(ac, bp);
+            if (d3 >= 0f && d4 <= d3) { u = 0f; v = 1f; w = 0f; return (p - b).sqrMagnitude; }
+
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f)
+            {
+                float denom = d1 - d3;
+                v = denom > 1e-12f ? d1 / denom : 0f;
+                u = 1f - v; w = 0f;
+                return (p - (a + v * ab)).sqrMagnitude;
+            }
+
+            Vector3 cp = p - c;
+            float d5 = Vector3.Dot(ab, cp);
+            float d6 = Vector3.Dot(ac, cp);
+            if (d6 >= 0f && d5 <= d6) { u = 0f; v = 0f; w = 1f; return (p - c).sqrMagnitude; }
+
+            float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f)
+            {
+                float denom = d2 - d6;
+                w = denom > 1e-12f ? d2 / denom : 0f;
+                u = 1f - w; v = 0f;
+                return (p - (a + w * ac)).sqrMagnitude;
+            }
+
+            float va = d3 * d6 - d5 * d4;
+            if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
+            {
+                float denom = (d4 - d3) + (d5 - d6);
+                w = denom > 1e-12f ? (d4 - d3) / denom : 0f;
+                u = 0f; v = 1f - w;
+                return (p - (b + w * (c - b))).sqrMagnitude;
+            }
+
+            float sum = va + vb + vc;
+            float inv = sum > 1e-12f ? 1f / sum : 0f;
+            v = vb * inv;
+            w = vc * inv;
+            u = 1f - v - w;
+            return (p - (a + v * ab + w * ac)).sqrMagnitude;
+        }
+
+        /// <summary>
+        /// Writes <c>TEXCOORD_2</c> (<c>(lowClothSlot, maskWeight)</c>) onto displacement-target submeshes of a
+        /// cloned swapped high-detail <paramref name="mesh"/>, preserving existing cloth UVs on all other submeshes.
+        /// </summary>
+        internal static bool ApplyDisplacementUvs(
+            Mesh mesh,
+            int meshIndex,
+            int[] primitiveIndices,
+            ClothRetargetMap map)
+        {
+            if (mesh == null || primitiveIndices == null || map.DisplacementTargets.Count == 0)
+                return false;
+
+            bool anyTarget = false;
+            int subCount = Math.Min(mesh.subMeshCount, primitiveIndices.Length);
+            for (int s = 0; s < subCount; s++)
+            {
+                if (map.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out _))
+                {
+                    anyTarget = true;
+                    break;
+                }
+            }
+            if (!anyTarget) return false;
+
+            var verts = mesh.vertices;
+            int vCount = verts.Length;
+            if (vCount == 0) return false;
+
+            var uv2 = new List<Vector2>(vCount);
+            mesh.GetUVs(2, uv2);
+            if (uv2.Count != vCount)
+            {
+                uv2.Clear();
+                for (int i = 0; i < vCount; i++) uv2.Add(Vector2.zero);
+            }
+
+            var visited = new HashSet<int>();
+            for (int s = 0; s < subCount; s++)
+            {
+                if (!map.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out var group))
+                    continue;
+
+                var tris = mesh.GetTriangles(s);
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !visited.Add(vi)) continue;
+
+                    // Convert Unity mesh vertex back to glTF bind space (undo glTFast MirrorX).
+                    Vector3 vp = verts[vi];
+                    Vector3 pGltf = new Vector3(-vp.x, vp.y, vp.z);
+
+                    int bestSlot = 0;
+                    float bestDistSq = float.MaxValue;
+                    float bestSegMaxY = 0f;
+                    for (int si = 0; si < group.Segments.Length; si++)
+                    {
+                        var seg = group.Segments[si];
+                        var rpos = seg.RestGltf;
+                        for (int j = 0; j < rpos.Length; j++)
+                        {
+                            float d2 = (pGltf - rpos[j]).sqrMagnitude;
+                            if (d2 < bestDistSq)
+                            {
+                                bestDistSq = d2;
+                                bestSlot = seg.SlotOffset + j;
+                                bestSegMaxY = seg.MaxY;
+                            }
+                        }
+                    }
+
+                    float dist = Mathf.Sqrt(bestDistSq);
+                    float dMask = 1f - SmoothStep(0.75f, 1.45f, dist);
+                    // Keep vertices below the cloth segment's bottom hairline/headband anchored (Y is down in FFX).
+                    float yMask = SmoothStep(bestSegMaxY + 0.05f, bestSegMaxY - 0.45f, pGltf.y);
+                    float mask = Mathf.Clamp01(dMask * yMask);
+                    uv2[vi] = new Vector2(bestSlot, mask);
+                }
+            }
+
+            mesh.SetUVs(2, uv2);
+            return true;
+        }
+
+        private static ClothRetargetMap Build(
+            string lowModel,
+            string lowGlbPath,
+            string highModel,
+            string highGlbPath,
+            SkeletonRetargetMap? skeletonMap)
+        {
+            var map = new ClothRetargetMap(lowModel, highModel);
+            ReadGlb(lowGlbPath, out var lowJson, out var lowBin);
+            ReadGlb(highGlbPath, out var highJson, out var highBin);
+
+            var lowCloth = ExtractClothPrimitives(lowJson, lowBin);
+            var highCloth = ExtractClothPrimitives(highJson, highBin);
+            var claimedLow = new HashSet<int>();
+
+            // 1. Direct barycentric cloth-to-cloth matching for every c10x cloth submesh.
+            for (int hi = 0; hi < highCloth.Count; hi++)
+            {
+                var hp = highCloth[hi];
+                if (hp.Surface.Count <= 0 || hp.Positions.Length == 0) continue;
+
+                int bestLowIdx = -1;
+                float bestMedian = 0.55f;
+                float bestP95 = 1.50f;
+                for (int li = 0; li < lowCloth.Count; li++)
+                {
+                    var lp = lowCloth[li];
+                    if (lp.Surface.Count <= 0 || lp.Indices.Length < 3) continue;
+                    if (!BoundsClose(hp.BoundsMin, hp.BoundsMax, lp.BoundsMin, lp.BoundsMax, 1.6f))
+                        continue;
+
+                    ComputeVertexDistanceStats(hp.Positions, lp.Positions, out float med, out float p95);
+                    if (med < bestMedian && p95 < bestP95)
+                    {
+                        bestMedian = med;
+                        bestP95 = p95;
+                        bestLowIdx = li;
+                    }
+                }
+
+                if (bestLowIdx < 0) continue;
+                var matchedLow = lowCloth[bestLowIdx];
+                claimedLow.Add(bestLowIdx);
+
+                var binds = BuildBarycentricBinds(hp, matchedLow);
+                map.Surfaces[(hp.Surface.Model, hp.Surface.Piece, hp.Surface.Count)] =
+                    new ClothRetargetMap.SurfaceTransfer(hp.Surface, matchedLow.Surface, binds);
+            }
+
+            // 2. Unclaimed low single-bone cloth segments -> displacement transfer onto overlapping high submeshes
+            //    (e.g. Wakka c005 top/back hair cloth p3/p4 -> c105 rigid hair p1/p5/p8).
+            if (skeletonMap != null && lowCloth.Count > claimedLow.Count)
+            {
+                var lowBoneWorlds = ReadBoneWorldMatrices(lowJson);
+                var highRigid = ExtractRigidPrimitives(highJson, highBin);
+
+                // Invert skeletonMap (lowBone -> highBone) for exact/chain matched bones.
+                var lowToHighBone = new Dictionary<int, int>();
+                foreach (var kv in skeletonMap.HighToLowElement)
+                {
+                    if (!lowToHighBone.ContainsKey(kv.Value))
+                        lowToHighBone[kv.Value] = kv.Key;
+                }
+
+                var byLowBone = new Dictionary<int, List<ClothPrim>>();
+                for (int li = 0; li < lowCloth.Count; li++)
+                {
+                    if (claimedLow.Contains(li)) continue;
+                    var lp = lowCloth[li];
+                    if (lp.Surface.Count < 16 || lp.DominantBone < 0 || lp.DominantWeight < 0.60f) continue;
+                    if (!lowToHighBone.ContainsKey(lp.DominantBone) || !lowBoneWorlds.ContainsKey(lp.DominantBone)) continue;
+                    if (!byLowBone.TryGetValue(lp.DominantBone, out var list))
+                        byLowBone[lp.DominantBone] = list = new List<ClothPrim>();
+                    list.Add(lp);
+                }
+
+                foreach (var kv in byLowBone)
+                {
+                    int lowBone = kv.Key;
+                    int highBone = lowToHighBone[lowBone];
+                    var segs = kv.Value;
+                    Matrix4x4 lowBoneInvUnity = ModelRetarget.MirrorX(lowBoneWorlds[lowBone].inverse);
+
+                    var dispSegs = new List<ClothRetargetMap.DisplacementSegment>(segs.Count);
+                    int totalSlots = 0;
+                    for (int si = 0; si < segs.Count; si++)
+                    {
+                        var lp = segs[si];
+                        int count = lp.Surface.Count;
+                        var restGltf = BuildPerSlotPositions(lp);
+                        var restInBone = new Vector3[count];
+                        float maxY = float.MinValue;
+                        for (int k = 0; k < count; k++)
+                        {
+                            Vector3 pg = restGltf[k];
+                            if (pg.y > maxY) maxY = pg.y;
+                            // glTFast mirrors X when importing bind positions into Unity character space.
+                            Vector3 pUnity = new Vector3(-pg.x, pg.y, pg.z);
+                            restInBone[k] = lowBoneInvUnity.MultiplyPoint3x4(pUnity);
+                        }
+                        dispSegs.Add(new ClothRetargetMap.DisplacementSegment(
+                            lp.Surface, totalSlots, restInBone, restGltf, maxY));
+                        totalSlots += count;
+                    }
+
+                    var group = new ClothRetargetMap.DisplacementGroup(lowBone, highBone, dispSegs.ToArray(), totalSlots);
+                    for (int ri = 0; ri < highRigid.Count; ri++)
+                    {
+                        var rp = highRigid[ri];
+                        if (rp.DominantBone != highBone || rp.DominantWeight < 0.75f) continue;
+                        int near = CountNearVertices(rp.Positions, dispSegs, 1.40f);
+                        if (near >= 40)
+                            map.DisplacementTargets[(rp.MeshIndex, rp.PrimIndex)] = group;
+                    }
+                }
+            }
+
+            return map;
+        }
+
+        private static Vector3 ToFieldSpace(Vector3 gltf) => new Vector3(gltf.x, -gltf.y, gltf.z);
+
+        private static ClothRetargetMap.TriBind[] BuildBarycentricBinds(ClothPrim high, ClothPrim low)
+        {
+            int highCount = high.Surface.Count;
+            var highSlots = BuildPerSlotPositions(high);
+            var binds = new ClothRetargetMap.TriBind[highCount];
+
+            // Pre-convert low vertices to field space (x, -y, z) so triangle normals share ClothView's handedness.
+            int lowVertCount = low.Positions.Length;
+            var lowField = new Vector3[lowVertCount];
+            for (int i = 0; i < lowVertCount; i++) lowField[i] = ToFieldSpace(low.Positions[i]);
+
+            int triCount = low.Indices.Length / 3;
+            int lowCount = low.Surface.Count;
+
+            for (int k = 0; k < highCount; k++)
+            {
+                Vector3 pH = ToFieldSpace(highSlots[k]);
+                int bestA = 0, bestB = 0, bestC = 0;
+                float bestU = 1f, bestV = 0f, bestW = 0f;
+                float bestDistSq = float.MaxValue;
+                Vector3 bestNorm = Vector3.zero;
+                bool bestHasNorm = false;
+
+                for (int t = 0; t < triCount; t++)
+                {
+                    int ia = low.Indices[t * 3 + 0];
+                    int ib = low.Indices[t * 3 + 1];
+                    int ic = low.Indices[t * 3 + 2];
+                    if ((uint)ia >= (uint)lowVertCount || (uint)ib >= (uint)lowVertCount || (uint)ic >= (uint)lowVertCount)
+                        continue;
+                    int ca = low.ClothSlots[ia], cb = low.ClothSlots[ib], cc = low.ClothSlots[ic];
+                    if ((uint)ca >= (uint)lowCount || (uint)cb >= (uint)lowCount || (uint)cc >= (uint)lowCount)
+                        continue;
+
+                    Vector3 pa = lowField[ia], pb = lowField[ib], pc = lowField[ic];
+                    float d2 = ClosestPointOnTriangle(pH, pa, pb, pc, out float u, out float v, out float w);
+                    if (d2 < bestDistSq)
+                    {
+                        bestDistSq = d2;
+                        bestA = ca; bestB = cb; bestC = cc;
+                        bestU = u; bestV = v; bestW = w;
+                        Vector3 cr = Vector3.Cross(pb - pa, pc - pa);
+                        float area2 = cr.sqrMagnitude;
+                        if (area2 > 1e-6f)
+                        {
+                            bestNorm = cr / Mathf.Sqrt(area2);
+                            bestHasNorm = true;
+                        }
+                        else
+                        {
+                            bestHasNorm = false;
+                        }
+                    }
+                }
+
+                float hOff = 0f;
+                if (bestHasNorm && bestDistSq < 0.36f)
+                {
+                    // Project residual onto rest triangle normal; clamp to avoid spikes on thin strips.
+                    Vector3 proj = bestU * ToFieldSpace(GetSlotPos(low, bestA))
+                        + bestV * ToFieldSpace(GetSlotPos(low, bestB))
+                        + bestW * ToFieldSpace(GetSlotPos(low, bestC));
+                    hOff = Mathf.Clamp(Vector3.Dot(pH - proj, bestNorm), -0.30f, 0.30f);
+                }
+
+                binds[k] = new ClothRetargetMap.TriBind(bestA, bestB, bestC, bestU, bestV, bestW, hOff);
+            }
+            return binds;
+        }
+
+        private static Vector3 GetSlotPos(ClothPrim prim, int slot)
+        {
+            for (int i = 0; i < prim.ClothSlots.Length; i++)
+                if (prim.ClothSlots[i] == slot) return prim.Positions[i];
+            return prim.Positions.Length > 0 ? prim.Positions[0] : Vector3.zero;
+        }
+
+        private static Vector3[] BuildPerSlotPositions(ClothPrim prim)
+        {
+            int count = prim.Surface.Count;
+            var sums = new Vector3[count];
+            var counts = new int[count];
+            for (int i = 0; i < prim.Positions.Length; i++)
+            {
+                int slot = prim.ClothSlots[i];
+                if ((uint)slot >= (uint)count) continue;
+                sums[slot] += prim.Positions[i];
+                counts[slot]++;
+            }
+            Vector3 fallback = prim.Positions.Length > 0 ? prim.Positions[0] : Vector3.zero;
+            for (int k = 0; k < count; k++)
+                sums[k] = counts[k] > 0 ? sums[k] / counts[k] : fallback;
+            return sums;
+        }
+
+        private static bool BoundsClose(Vector3 aMin, Vector3 aMax, Vector3 bMin, Vector3 bMax, float pad) =>
+            aMin.x <= bMax.x + pad && aMax.x >= bMin.x - pad &&
+            aMin.y <= bMax.y + pad && aMax.y >= bMin.y - pad &&
+            aMin.z <= bMax.z + pad && aMax.z >= bMin.z - pad;
+
+        private static void ComputeVertexDistanceStats(Vector3[] a, Vector3[] b, out float median, out float p95)
+        {
+            var dists = new float[a.Length];
+            for (int i = 0; i < a.Length; i++)
+            {
+                Vector3 pa = a[i];
+                float best = float.MaxValue;
+                for (int j = 0; j < b.Length; j++)
+                {
+                    float d2 = (pa - b[j]).sqrMagnitude;
+                    if (d2 < best) best = d2;
+                }
+                dists[i] = Mathf.Sqrt(best);
+            }
+            Array.Sort(dists);
+            median = dists[dists.Length / 2];
+            p95 = dists[Math.Min(dists.Length - 1, (int)(dists.Length * 0.95f))];
+        }
+
+        private static int CountNearVertices(
+            Vector3[] verts,
+            List<ClothRetargetMap.DisplacementSegment> segs,
+            float maxDist)
+        {
+            float maxD2 = maxDist * maxDist;
+            int count = 0;
+            for (int i = 0; i < verts.Length; i++)
+            {
+                Vector3 vp = verts[i];
+                bool near = false;
+                for (int si = 0; si < segs.Count && !near; si++)
+                {
+                    var rpos = segs[si].RestGltf;
+                    for (int j = 0; j < rpos.Length; j++)
+                    {
+                        if ((vp - rpos[j]).sqrMagnitude <= maxD2) { near = true; break; }
+                    }
+                }
+                if (near) count++;
+            }
+            return count;
+        }
+
+        private static float SmoothStep(float edge0, float edge1, float x)
+        {
+            float denom = edge1 - edge0;
+            if (Mathf.Abs(denom) < 1e-6f) return x >= edge1 ? 1f : 0f;
+            float t = Mathf.Clamp01((x - edge0) / denom);
+            return t * t * (3f - 2f * t);
+        }
+
+        // ---- Lightweight GLB binary reader (no glTFast instantiation) ----
+
+        private static void ReadGlb(string path, out JObject root, out byte[] bin)
+        {
+            using var reader = new BinaryReader(File.OpenRead(path));
+            if (reader.ReadUInt32() != 0x46546C67)
+                throw new InvalidDataException("Not a GLB file");
+            if (reader.ReadUInt32() != 2)
+                throw new InvalidDataException("Unsupported GLB version");
+            long total = reader.ReadUInt32();
+            int jsonLen = checked((int)reader.ReadUInt32());
+            if (reader.ReadUInt32() != 0x4E4F534A || jsonLen > total - 20)
+                throw new InvalidDataException("Invalid GLB JSON chunk");
+            string json = Encoding.UTF8.GetString(reader.ReadBytes(jsonLen));
+            root = JObject.Parse(json);
+
+            if (reader.BaseStream.Position + 8 <= reader.BaseStream.Length)
+            {
+                int binLen = checked((int)reader.ReadUInt32());
+                uint binType = reader.ReadUInt32();
+                if (binType == 0x004E4942 && binLen > 0)
+                    bin = reader.ReadBytes(binLen);
+                else
+                    bin = Array.Empty<byte>();
+            }
+            else
+            {
+                bin = Array.Empty<byte>();
+            }
+        }
+
+        private static List<ClothPrim> ExtractClothPrimitives(JObject root, byte[] bin)
+        {
+            var result = new List<ClothPrim>();
+            if (root["nodes"] is not JArray nodes || root["meshes"] is not JArray meshes) return result;
+            var nodeToElem = BuildNodeElements(nodes);
+            var skinJoints = BuildSkinJoints(root);
+
+            for (int ni = 0; ni < nodes.Count; ni++)
+            {
+                if (nodes[ni] is not JObject nd) continue;
+                int meshIdx = GltfExtras.Integer(nd["mesh"], -1);
+                if (meshIdx < 0 || meshIdx >= meshes.Count) continue;
+                int skinIdx = GltfExtras.Integer(nd["skin"], -1);
+                int[]? joints = skinIdx >= 0 && skinIdx < skinJoints.Count ? skinJoints[skinIdx] : null;
+                if (meshes[meshIdx]?["primitives"] is not JArray prims) continue;
+
+                for (int pi = 0; pi < prims.Count; pi++)
+                {
+                    if (prims[pi] is not JObject prim) continue;
+                    if (prim["extras"]?["ffx_cloth"] is not JArray c || c.Count < 5) continue;
+                    var surf = new ClothView.Surface(
+                        GltfExtras.Integer(c[0], 0), GltfExtras.Integer(c[1], 0),
+                        GltfExtras.Integer(c[2], 0), GltfExtras.Integer(c[3], 0),
+                        GltfExtras.Integer(c[4], 2));
+                    if (surf.Count <= 0 || surf.UV < 2 || surf.UV >= 8) continue;
+
+                    var attrs = prim["attributes"] as JObject;
+                    if (attrs == null) continue;
+                    int posAcc = GltfExtras.Integer(attrs["POSITION"], -1);
+                    int uvAcc = GltfExtras.Integer(attrs["TEXCOORD_" + surf.UV], -1);
+                    if (posAcc < 0 || uvAcc < 0) continue;
+
+                    var positions = ReadVec3(root, bin, posAcc);
+                    var uvs = ReadVec2(root, bin, uvAcc);
+                    var slots = new int[positions.Length];
+                    for (int i = 0; i < positions.Length; i++)
+                        slots[i] = i < uvs.Length ? Mathf.RoundToInt(uvs[i].x) - surf.First : -1;
+
+                    int idxAcc = GltfExtras.Integer(prim["indices"], -1);
+                    var indices = idxAcc >= 0 ? ReadIndices(root, bin, idxAcc) : SequentialIndices(positions.Length);
+                    ReadDominantBone(root, bin, attrs, joints, nodeToElem, out int domBone, out float domWeight);
+                    result.Add(new ClothPrim(meshIdx, pi, surf, positions, slots, indices, domBone, domWeight));
+                }
+            }
+            return result;
+        }
+
+        private static List<RigidPrim> ExtractRigidPrimitives(JObject root, byte[] bin)
+        {
+            var result = new List<RigidPrim>();
+            if (root["nodes"] is not JArray nodes || root["meshes"] is not JArray meshes) return result;
+            var nodeToElem = BuildNodeElements(nodes);
+            var skinJoints = BuildSkinJoints(root);
+
+            for (int ni = 0; ni < nodes.Count; ni++)
+            {
+                if (nodes[ni] is not JObject nd) continue;
+                int meshIdx = GltfExtras.Integer(nd["mesh"], -1);
+                if (meshIdx < 0 || meshIdx >= meshes.Count) continue;
+                int skinIdx = GltfExtras.Integer(nd["skin"], -1);
+                int[]? joints = skinIdx >= 0 && skinIdx < skinJoints.Count ? skinJoints[skinIdx] : null;
+                if (meshes[meshIdx]?["primitives"] is not JArray prims) continue;
+
+                for (int pi = 0; pi < prims.Count; pi++)
+                {
+                    if (prims[pi] is not JObject prim) continue;
+                    if (prim["extras"]?["ffx_cloth"] != null) continue;
+                    var attrs = prim["attributes"] as JObject;
+                    if (attrs == null) continue;
+                    int posAcc = GltfExtras.Integer(attrs["POSITION"], -1);
+                    if (posAcc < 0) continue;
+                    var positions = ReadVec3(root, bin, posAcc);
+                    ReadDominantBone(root, bin, attrs, joints, nodeToElem, out int domBone, out float domWeight);
+                    result.Add(new RigidPrim(meshIdx, pi, positions, domBone, domWeight));
+                }
+            }
+            return result;
+        }
+
+        private static Dictionary<int, int> BuildNodeElements(JArray nodes)
+        {
+            var map = new Dictionary<int, int>();
+            const string prefix = "SkeletonNode_";
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                string? name = GltfExtras.Str(nodes[i]?["name"]);
+                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
+                    && int.TryParse(name.AsSpan(prefix.Length), out int elem))
+                    map[i] = elem;
+            }
+            return map;
+        }
+
+        private static List<int[]> BuildSkinJoints(JObject root)
+        {
+            var list = new List<int[]>();
+            if (root["skins"] is not JArray skins) return list;
+            for (int i = 0; i < skins.Count; i++)
+            {
+                if (skins[i]?["joints"] is JArray ja)
+                {
+                    var arr = new int[ja.Count];
+                    for (int k = 0; k < ja.Count; k++) arr[k] = GltfExtras.Integer(ja[k], -1);
+                    list.Add(arr);
+                }
+                else list.Add(Array.Empty<int>());
+            }
+            return list;
+        }
+
+        private static Dictionary<int, Matrix4x4> ReadBoneWorldMatrices(JObject root)
+        {
+            var result = new Dictionary<int, Matrix4x4>();
+            if (root["nodes"] is not JArray nodes || nodes.Count == 0) return result;
+            int count = nodes.Count;
+            var parent = new int[count];
+            for (int i = 0; i < count; i++) parent[i] = -1;
+            var locals = new Matrix4x4[count];
+            var elems = new int[count];
+            const string prefix = "SkeletonNode_";
+            for (int i = 0; i < count; i++)
+            {
+                elems[i] = -1;
+                if (nodes[i] is not JObject obj) { locals[i] = Matrix4x4.identity; continue; }
+                string? name = GltfExtras.Str(obj["name"]);
+                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
+                    && int.TryParse(name.AsSpan(prefix.Length), out int e))
+                    elems[i] = e;
+                locals[i] = ReadLocalMatrix(obj);
+                if (obj["children"] is JArray kids)
+                {
+                    foreach (var kv in kids)
+                    {
+                        int c = GltfExtras.Integer(kv, -1);
+                        if (c >= 0 && c < count) parent[c] = i;
+                    }
+                }
+            }
+            var worlds = new Matrix4x4[count];
+            var done = new bool[count];
+            Matrix4x4 Compute(int idx)
+            {
+                if (done[idx]) return worlds[idx];
+                done[idx] = true;
+                int p = parent[idx];
+                worlds[idx] = p >= 0 ? Compute(p) * locals[idx] : locals[idx];
+                return worlds[idx];
+            }
+            for (int i = 0; i < count; i++)
+            {
+                Compute(i);
+                if (elems[i] >= 0) result[elems[i]] = worlds[i];
+            }
+            return result;
+        }
+
+        private static Matrix4x4 ReadLocalMatrix(JObject obj)
+        {
+            if (obj["matrix"] is JArray mat && mat.Count == 16)
+            {
+                var m = new Matrix4x4();
+                for (int col = 0; col < 4; col++)
+                    m.SetColumn(col, new Vector4(
+                        (float)(GltfExtras.Number(mat[col * 4 + 0]) ?? 0),
+                        (float)(GltfExtras.Number(mat[col * 4 + 1]) ?? 0),
+                        (float)(GltfExtras.Number(mat[col * 4 + 2]) ?? 0),
+                        (float)(GltfExtras.Number(mat[col * 4 + 3]) ?? 0)));
+                return m;
+            }
+            Vector3 t = Vector3.zero, s = Vector3.one;
+            Quaternion r = Quaternion.identity;
+            if (obj["translation"] is JArray ta && ta.Count == 3)
+                t = new Vector3((float)(GltfExtras.Number(ta[0]) ?? 0), (float)(GltfExtras.Number(ta[1]) ?? 0), (float)(GltfExtras.Number(ta[2]) ?? 0));
+            if (obj["rotation"] is JArray ra && ra.Count == 4)
+                r = new Quaternion((float)(GltfExtras.Number(ra[0]) ?? 0), (float)(GltfExtras.Number(ra[1]) ?? 0), (float)(GltfExtras.Number(ra[2]) ?? 0), (float)(GltfExtras.Number(ra[3]) ?? 1));
+            if (obj["scale"] is JArray sa && sa.Count == 3)
+                s = new Vector3((float)(GltfExtras.Number(sa[0]) ?? 1), (float)(GltfExtras.Number(sa[1]) ?? 1), (float)(GltfExtras.Number(sa[2]) ?? 1));
+            return Matrix4x4.TRS(t, r, s);
+        }
+
+        private static void ReadDominantBone(
+            JObject root, byte[] bin, JObject attrs, int[]? joints, Dictionary<int, int> nodeToElem,
+            out int domBone, out float domWeight)
+        {
+            domBone = -1;
+            domWeight = 0f;
+            if (joints == null || joints.Length == 0) return;
+            int jAcc = GltfExtras.Integer(attrs["JOINTS_0"], -1);
+            int wAcc = GltfExtras.Integer(attrs["WEIGHTS_0"], -1);
+            if (jAcc < 0 || wAcc < 0) return;
+
+            var jData = ReadJoints4(root, bin, jAcc);
+            var wData = ReadVec4(root, bin, wAcc);
+            int n = Math.Min(jData.Length / 4, wData.Length);
+            var accum = new Dictionary<int, float>(8);
+            float total = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                Vector4 w = wData[i];
+                Accum(accum, joints, nodeToElem, jData[i * 4 + 0], w.x, ref total);
+                Accum(accum, joints, nodeToElem, jData[i * 4 + 1], w.y, ref total);
+                Accum(accum, joints, nodeToElem, jData[i * 4 + 2], w.z, ref total);
+                Accum(accum, joints, nodeToElem, jData[i * 4 + 3], w.w, ref total);
+            }
+            if (total <= 1e-4f) return;
+            float best = 0f;
+            foreach (var kv in accum)
+            {
+                if (kv.Value > best) { best = kv.Value; domBone = kv.Key; }
+            }
+            domWeight = best / total;
+        }
+
+        private static void Accum(
+            Dictionary<int, float> accum, int[] joints, Dictionary<int, int> nodeToElem,
+            int jointIdx, float weight, ref float total)
+        {
+            if (weight <= 0f || (uint)jointIdx >= (uint)joints.Length) return;
+            if (!nodeToElem.TryGetValue(joints[jointIdx], out int elem)) return;
+            accum.TryGetValue(elem, out float cur);
+            accum[elem] = cur + weight;
+            total += weight;
+        }
+
+        private static bool GetAccessorLayout(JObject root, int accIdx, out int offset, out int stride, out int count, out int compType)
+        {
+            offset = stride = count = compType = 0;
+            if (root["accessors"] is not JArray accs || (uint)accIdx >= (uint)accs.Count) return false;
+            if (accs[accIdx] is not JObject acc) return false;
+            int bvIdx = GltfExtras.Integer(acc["bufferView"], -1);
+            if (root["bufferViews"] is not JArray bvs || (uint)bvIdx >= (uint)bvs.Count) return false;
+            if (bvs[bvIdx] is not JObject bv) return false;
+
+            compType = GltfExtras.Integer(acc["componentType"], 0);
+            count = GltfExtras.Integer(acc["count"], 0);
+            offset = GltfExtras.Integer(bv["byteOffset"], 0) + GltfExtras.Integer(acc["byteOffset"], 0);
+            int compSize = compType switch { 5120 or 5121 => 1, 5122 or 5123 => 2, 5125 or 5126 => 4, _ => 0 };
+            int numComp = GltfExtras.Str(acc["type"]) switch
+            {
+                "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, _ => 0
+            };
+            int elemBytes = compSize * numComp;
+            if (elemBytes <= 0 || count <= 0) return false;
+            stride = GltfExtras.Integer(bv["byteStride"], elemBytes);
+            if (stride < elemBytes) stride = elemBytes;
+            return true;
+        }
+
+        private static Vector3[] ReadVec3(JObject root, byte[] bin, int accIdx)
+        {
+            if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct) || ct != 5126)
+                return Array.Empty<Vector3>();
+            var arr = new Vector3[count];
+            for (int i = 0; i < count; i++)
+            {
+                int p = off + i * stride;
+                if (p + 12 > bin.Length) break;
+                arr[i] = new Vector3(
+                    BitConverter.ToSingle(bin, p),
+                    BitConverter.ToSingle(bin, p + 4),
+                    BitConverter.ToSingle(bin, p + 8));
+            }
+            return arr;
+        }
+
+        private static Vector2[] ReadVec2(JObject root, byte[] bin, int accIdx)
+        {
+            if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct) || ct != 5126)
+                return Array.Empty<Vector2>();
+            var arr = new Vector2[count];
+            for (int i = 0; i < count; i++)
+            {
+                int p = off + i * stride;
+                if (p + 8 > bin.Length) break;
+                arr[i] = new Vector2(BitConverter.ToSingle(bin, p), BitConverter.ToSingle(bin, p + 4));
+            }
+            return arr;
+        }
+
+        private static Vector4[] ReadVec4(JObject root, byte[] bin, int accIdx)
+        {
+            if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct) || ct != 5126)
+                return Array.Empty<Vector4>();
+            var arr = new Vector4[count];
+            for (int i = 0; i < count; i++)
+            {
+                int p = off + i * stride;
+                if (p + 16 > bin.Length) break;
+                arr[i] = new Vector4(
+                    BitConverter.ToSingle(bin, p),
+                    BitConverter.ToSingle(bin, p + 4),
+                    BitConverter.ToSingle(bin, p + 8),
+                    BitConverter.ToSingle(bin, p + 12));
+            }
+            return arr;
+        }
+
+        private static int[] ReadJoints4(JObject root, byte[] bin, int accIdx)
+        {
+            if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct))
+                return Array.Empty<int>();
+            var arr = new int[count * 4];
+            for (int i = 0; i < count; i++)
+            {
+                int p = off + i * stride;
+                if (ct == 5121 && p + 4 <= bin.Length)
+                {
+                    arr[i * 4 + 0] = bin[p + 0];
+                    arr[i * 4 + 1] = bin[p + 1];
+                    arr[i * 4 + 2] = bin[p + 2];
+                    arr[i * 4 + 3] = bin[p + 3];
+                }
+                else if (ct == 5123 && p + 8 <= bin.Length)
+                {
+                    arr[i * 4 + 0] = BitConverter.ToUInt16(bin, p + 0);
+                    arr[i * 4 + 1] = BitConverter.ToUInt16(bin, p + 2);
+                    arr[i * 4 + 2] = BitConverter.ToUInt16(bin, p + 4);
+                    arr[i * 4 + 3] = BitConverter.ToUInt16(bin, p + 6);
+                }
+            }
+            return arr;
+        }
+
+        private static int[] ReadIndices(JObject root, byte[] bin, int accIdx)
+        {
+            if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct))
+                return Array.Empty<int>();
+            var arr = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                int p = off + i * stride;
+                if (ct == 5123 && p + 2 <= bin.Length) arr[i] = BitConverter.ToUInt16(bin, p);
+                else if (ct == 5125 && p + 4 <= bin.Length) arr[i] = (int)BitConverter.ToUInt32(bin, p);
+                else if (ct == 5121 && p + 1 <= bin.Length) arr[i] = bin[p];
+            }
+            return arr;
+        }
+
+        private static int[] SequentialIndices(int n)
+        {
+            var arr = new int[n];
+            for (int i = 0; i < n; i++) arr[i] = i;
+            return arr;
+        }
+    }
+}
