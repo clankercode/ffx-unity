@@ -1441,6 +1441,25 @@ pub fn win_battle(mem: &mut impl Mem) -> Result<String, String> {
     Ok("battle win: ended through game end-of-battle path (END_FORCED=2)".into())
 }
 
+/// Lane B148 (load anywhere): ends the active battle as an escape through the
+/// game's own end-of-battle path, so that a save can be loaded from a battle:
+/// `END_FORCED` (`0x0112_c9f1`) 3 (the end status of an escape: no results,
+/// no game over) and `STATUS` 1 to 2, as [`win_battle`] does for a victory.
+/// The battle's closing then runs as after a flee and the field comes back,
+/// where the load takes over. Never edits HP or actor records. Refused outside
+/// an active battle; a battle already ending is left to end.
+pub fn leave_battle(mem: &mut impl Mem) -> Result<String, String> {
+    match STATUS.get(mem) {
+        0 => Err("battle leave refused: not in a battle".into()),
+        1 => {
+            ffx_battle::menu::bridge::END_FORCED.set(mem, 3);
+            STATUS.set(mem, 2);
+            Ok("battle leave: ended as an escape through the game's end-of-battle path (END_FORCED=3)".into())
+        }
+        s => Ok(format!("battle leave: the battle is already ending (status {s})")),
+    }
+}
+
 /// The self-check's full Overdrive gauge (lane B21, the Overdrive proof): sets
 /// actor `actor`'s gauge (`+0x5bc`, `MsGetChrLimitGauge`) to its full mark
 /// (`+0x5bd`, `MsGetChrLimitGaugeMax`), as ffx-rust's
@@ -2277,6 +2296,21 @@ mod tests {
         let msg = win_battle(&mut mem).expect("active battle");
         assert!(msg.contains("END_FORCED=2"), "{msg}");
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 2);
+        assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
+    }
+
+    #[test]
+    fn leave_battle_ends_as_an_escape_only_when_active() {
+        let m = Fake::default();
+        assert!(leave_battle(&mut Overlay::new(&m)).is_err(), "not in battle");
+        m.put(0x0112_a8e0, &[2]);
+        let mut mem = Overlay::new(&m);
+        assert!(leave_battle(&mut mem).unwrap().contains("already ending"));
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "an ending battle keeps its own end");
+        m.put(0x0112_a8e0, &[1]);
+        let mut mem = Overlay::new(&m);
+        assert!(leave_battle(&mut mem).unwrap().contains("END_FORCED=3"));
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 3);
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
     }
 

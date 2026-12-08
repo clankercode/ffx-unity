@@ -77,6 +77,10 @@ int32_t ffxu_selfcheck_full_gauge(ffxu_game *g, uint32_t actor);
  * the game's own end-of-battle path (Native_7034_BtlSetEndForced(2)). Result
  * appears in ffxu_request_results. */
 int32_t ffxu_request_battle_win(ffxu_game *g);
+/* Lane B148 (load anywhere): ends the active battle as an escape through the
+ * game's own end-of-battle path (END_FORCED 3), so that a load can follow in
+ * the field. Result appears in ffxu_request_results ("battle leave: ..."). */
+int32_t ffxu_request_battle_leave(ffxu_game *g);
 int32_t ffxu_request_devsave(ffxu_game *g, int64_t n);
 /* Opt into front-end ownership before entering a stock save/load screen. */
 int32_t ffxu_set_owned_save_screen(ffxu_game *g, int32_t on);
@@ -87,10 +91,11 @@ int32_t ffxu_close_save_screen(ffxu_game *g);
 /* Cached at a game boundary: 0 unknown, 1 free control in the field (save and
  * load), 2 blocked, 3 battle, 4 the title with its menu idle (load only). */
 int32_t ffxu_save_availability(ffxu_game *g);
-/* Cached at a game boundary, and the check a load makes: 0 unknown, 1 a save
- * can be loaded (free control in the field, the title's idle menu, or the
- * title's own Load screen), 2 blocked, 3 battle, 5 a map change is queued,
- * 6 the title is not ready yet. */
+/* Whether a save can be loaded now (lane B148): 0 unknown, 1 yes (free field
+ * control, the title's idle menu or its own Load screen), 7 yes, leaving what
+ * runs (a cutscene, dialogue, a movie, a menu), 3 battle (leave it first with
+ * ffxu_request_battle_leave), 5 a map change is queued, 6 the title is not
+ * ready yet, 8 the game's save screen is open, 2 no event runs yet. */
 int32_t ffxu_load_availability(ffxu_game *g);
 /* Request one pack on the game thread; free field control is rechecked there. */
 int32_t ffxu_request_save_pack(ffxu_game *g);

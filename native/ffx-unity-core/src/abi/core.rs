@@ -223,6 +223,13 @@ pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> 
 pub unsafe extern "C" fn ffxu_request_battle_win(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.request_battle_win())) }
 }
+/// Lane B148 (load anywhere): ends the active battle as an escape through the
+/// game's own end-of-battle path, so that a load can follow in the field. The
+/// outcome arrives in `ffxu_request_results` ("battle leave: ...").
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_request_battle_leave(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.request_battle_leave())) }
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32 {
     unsafe {
