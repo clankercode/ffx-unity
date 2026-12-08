@@ -68,22 +68,45 @@ namespace FFXU.Runtime.SelfTests
         private bool _sizesOnBare;
         private string _bareKey = "";
         private int _bareShots;
-        // --blitz-talk=MAP:WORKER[,...]: story points the run walks to and talks to when it has control in that room
-        private readonly List<(int map, int worker)> _talks = new();
+        // --blitz-talk=MAP:WORKER|MAP@X;Y;Z[,...]: story points the run goes to once it has control in that room: a talk
+        // target (walk there and talk) or a point in game space (walk into it: the game's area triggers, type-3 workers)
+        internal readonly struct StoryPoint
+        {
+            public readonly int Map, Worker;
+            public readonly Vector3 Game;
+            public StoryPoint(int map, int worker, Vector3 game) { Map = map; Worker = worker; Game = game; }
+            public bool IsPoint => Worker < 0;
+            public override string ToString() => IsPoint
+                ? string.Format(CultureInfo.InvariantCulture, "{0}@{1:F1};{2:F1};{3:F1}", Map, Game.x, Game.y, Game.z)
+                : string.Format(CultureInfo.InvariantCulture, "{0}:{1}", Map, Worker);
+        }
+        private readonly List<StoryPoint> _talks = new();
         private readonly HashSet<int> _talked = new();
         private bool _talking;
 
-        /// <summary>Parses <c>--blitz-talk=MAP:WORKER[,MAP:WORKER...]</c>; bad entries are skipped.</summary>
-        internal static List<(int map, int worker)> ParseTalks(string? arg)
+        /// <summary>Parses <c>--blitz-talk=MAP:WORKER|MAP@X;Y;Z[,...]</c>; bad entries are skipped.</summary>
+        internal static List<StoryPoint> ParseTalks(string? arg)
         {
-            var list = new List<(int, int)>();
+            var list = new List<StoryPoint>();
             if (string.IsNullOrWhiteSpace(arg)) return list;
+            const NumberStyles F = NumberStyles.Float;
+            var inv = CultureInfo.InvariantCulture;
             foreach (var one in arg!.Split(','))
             {
+                int at = one.IndexOf('@');
+                if (at > 0)
+                {
+                    var xyz = one.Substring(at + 1).Split(';');
+                    if (int.TryParse(one.Substring(0, at), NumberStyles.Integer, inv, out int pm) && pm >= 0 && xyz.Length == 3
+                        && float.TryParse(xyz[0], F, inv, out float x) && float.TryParse(xyz[1], F, inv, out float y)
+                        && float.TryParse(xyz[2], F, inv, out float z) && float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z))
+                        list.Add(new StoryPoint(pm, -1, new Vector3(x, y, z)));
+                    continue;
+                }
                 var mw = one.Split(':');
-                if (mw.Length == 2 && int.TryParse(mw[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m) && m >= 0
-                    && int.TryParse(mw[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int w) && w >= 0)
-                    list.Add((m, w));
+                if (mw.Length == 2 && int.TryParse(mw[0], NumberStyles.Integer, inv, out int m) && m >= 0
+                    && int.TryParse(mw[1], NumberStyles.Integer, inv, out int w) && w >= 0)
+                    list.Add(new StoryPoint(m, w, default));
             }
             return list;
         }
@@ -174,10 +197,10 @@ namespace FFXU.Runtime.SelfTests
                 }
                 // a story point the game waits for the player to reach (devsave 28: lchb13's worker 33 at story 518)
                 if (!_talking && s.World.PlayerControl && s.Messages.Count == 0 && !s.World.Fading)
-                    foreach (var (tmap, tworker) in _talks)
-                        if (tmap == s.World.Map && _talked.Add(tmap << 16 | tworker))
+                    for (int ti = 0; ti < _talks.Count; ti++)
+                        if (_talks[ti].Map == s.World.Map && _talked.Add(ti))
                         {
-                            yield return Talk(host, s, tworker);
+                            yield return Talk(host, s, _talks[ti]);
                             lastChange = Time.realtimeSinceStartupAsDouble;
                             break;
                         }
@@ -275,16 +298,32 @@ namespace FFXU.Runtime.SelfTests
         /// Walks to the room's talk target for <paramref name="worker"/> with click-to-move (its walk mesh path and its
         /// own Confirm on arrival), then taps Confirm once more if the game still gives control.
         /// </summary>
-        private IEnumerator Talk(GameHost host, Snapshot s0, int worker)
+        private IEnumerator Talk(GameHost host, Snapshot s0, StoryPoint point)
         {
             _talking = true;
             try
             {
                 var ctrl = ClickToMoveController.Instance;
-                if (ctrl == null) { Log($"talk {s0.World.Map}:{worker}: no click-to-move"); yield break; }
+                if (ctrl == null) { Log($"talk {point}: no click-to-move"); yield break; }
                 ctrl.WarmUpNow();
                 double until = Time.realtimeSinceStartupAsDouble + 10;
                 while (!ctrl.HasNav && Time.realtimeSinceStartupAsDouble < until) { yield return null; ctrl.WarmUpNow(); }
+                if (point.IsPoint)
+                {
+                    // walk into the point (an area trigger fires on entry; no Confirm)
+                    Vector3 goal = FFXU.Runtime.RoomMap.MapData.World(point.Game.x, point.Game.y, point.Game.z);
+                    bool walking = ctrl.StartWalkToWorldPoint(goal);
+                    Log($"talk {point}: walk to {goal:F1} {(walking ? "started" : "refused")}");
+                    if (!walking) yield break;
+                    until = Time.realtimeSinceStartupAsDouble + 30;
+                    while (ctrl.IsWalking && Time.realtimeSinceStartupAsDouble < until
+                           && host.View.Current is { World: { PlayerControl: true } }) yield return null;
+                    if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
+                    Log($"talk {point}: walk ended {ctrl.LastStopReason} story {host.View.Current?.World.Story}"
+                        + $" ctl {host.View.Current?.World.PlayerControl}");
+                    yield break;
+                }
+                int worker = point.Worker;
                 FFXU.Interop.TalkTargetInfo target = default;
                 bool found = false;
                 for (int i = 0; i < ctrl.TalkTargetCount; i++)

@@ -207,12 +207,17 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TalkListParsesMapWorkerPairsAndSkipsBadOnes()
+        public void TalkListParsesWorkersAndPointsAndSkipsBadOnes()
         {
-            var t = FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks("72:33, 124:5,bad,-1:3,9:");
-            Assert.That(t.Count, Is.EqualTo(2));
-            Assert.That(t[0], Is.EqualTo((72, 33)));
-            Assert.That(t[1], Is.EqualTo((124, 5)));
+            var t = FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks("72:33, 124:5,bad,-1:3,9:,72@-102.4;-3.96;-6.46,7@1;2,8@a;b;c");
+            Assert.That(t.Count, Is.EqualTo(3));
+            Assert.That((t[0].Map, t[0].Worker, t[0].IsPoint), Is.EqualTo((72, 33, false)));
+            Assert.That((t[1].Map, t[1].Worker), Is.EqualTo((124, 5)));
+            Assert.That(t[2].IsPoint, Is.True);
+            Assert.That(t[2].Map, Is.EqualTo(72));
+            Assert.That(t[2].Game.x, Is.EqualTo(-102.4f).Within(1e-4f));
+            Assert.That(t[2].Game.z, Is.EqualTo(-6.46f).Within(1e-4f));
+            Assert.That(t[2].ToString(), Is.EqualTo("72@-102.4;-4.0;-6.5"));
             Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks(null), Is.Empty);
         }
     }
