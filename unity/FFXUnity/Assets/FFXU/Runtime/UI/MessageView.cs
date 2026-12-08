@@ -763,13 +763,16 @@ namespace FFXU.Runtime.UI
             return $"{w.Fade.Opacity:F2} \"{(body.Length > 40 ? body.Substring(0, 40) : body)}\"";
         }
 
-        internal void ShowForTest(string text, int x, int y)
+        /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the Remastered band), for
+        /// the contrast check on scenes where no line is spoken (developer saves open at a save sphere).</param>
+        internal void ShowForTest(string text, int x, int y, bool bare = false)
         {
-            _testLine = text; _testX = x; _testY = y;
+            _testLine = text; _testX = x; _testY = y; _testBare = bare;
             DrawTestLine();
         }
         private string _testLine;
         private int _testX, _testY;
+        private bool _testBare;
 
         // (each render, so the line stays up and takes a change of device or bindings as the game's lines do)
         private void DrawTestLine()
@@ -783,6 +786,8 @@ namespace FFXU.Runtime.UI
             Ui.Show(w.Rows.Root, false);
             Ui.Show(w.Panel, true);
             w.Seen = true; w.State = 2; w.Openness = 1;
+            w.SetBare(_testBare);
+            w.SyncBand();
             w.Fade.Update(2, 1, 1 / 30.0);
             w.Draw();
             w.X = _testX; w.Y = _testY; w.Place();

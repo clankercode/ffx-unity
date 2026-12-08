@@ -67,6 +67,10 @@ namespace FFXU.Runtime.SelfTests
         private bool _drillPicked;
         private long _matchKey = -1;
         private bool _sizesOnBare;
+        // --blitz-test-line=TEXT (with --blitz-sizes-bare): a bare line drawn by FFXU at the game's subtitle point once the
+        // field is in control, for the contrast check in rooms where the developer save speaks no line (snow, ice)
+        private string? _testLine;
+        private bool _testLineShown;
         private string _bareKey = "";
         private int _bareShots;
         // --blitz-talk=MAP:WORKER|MAP@X;Y;Z[,...]: story points the run goes to once it has control in that room: a talk
@@ -142,6 +146,7 @@ namespace FFXU.Runtime.SelfTests
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
             _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
             _sizesOnBare = GameSettings.Flag("blitz-sizes-bare");
+            if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             _talks.AddRange(ParseTalks(GameSettings.Arg("blitz-talk")));
             if (GameSettings.Arg("blitz-sizes") is { Length: > 0 } sizes)
                 foreach (var one in sizes.Split(','))
@@ -257,11 +262,22 @@ namespace FFXU.Runtime.SelfTests
                     _choiceShot = true;
                     yield return Capture("choice");
                 }
+                // --blitz-test-line: the bare line drawn once the save's room is in control and settled (no fade, no window)
+                if (_testLine != null && !_testLineShown && ui?.Messages is { } tm && s.World.PlayerControl && !s.World.Fading
+                    && s.Messages.Count == 0 && now - lastChange > 2)
+                {
+                    _testLineShown = true;
+                    tm.ShowForTest(_testLine, 256, 448, bare: true);
+                    Log($"test line drawn bare at 256,448 in room {s.World.Map}");
+                    yield return null;
+                    yield return null;
+                }
                 // the sizes and looks once the radar is up in open play (after the cost window, which they would disturb);
                 // with --blitz-sizes-bare, at the first fully drawn bare window instead (subtitles, prompts: any room)
                 bool sizesNow = _sizesOnBare
                     ? ui?.Messages is { } mv && mv.BareShownForTest()
-                    : inBltz && ui?.Blitz is { Shown: true } && openFor < 0 && !_costing && (_costSeconds <= 0 || _costInDone);
+                    : inBltz && s.World.Map == MatchRoom && ui?.Blitz is { Shown: true } && openFor < 0 && !_costing
+                      && (_costSeconds <= 0 || _costInDone);
                 if (!_sizesDone && _sizes.Count > 0 && sizesNow)
                 {
                     _sizesDone = true;
