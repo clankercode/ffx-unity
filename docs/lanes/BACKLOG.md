@@ -697,11 +697,13 @@ and room). Grouped by cause; started lanes first.
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
   `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`).
-- **Small items** (queued): reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
+- **Small items**: reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
   shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
-  (luca08); the swin02 travel scene shows a boat and place names where a world map is expected (check the game);
-  a sidebar or fill to hide the water background at ptkl18; a graphics glitch at lchb13 (owner save 133);
-  Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it (R11/B142 water distance).
+  (luca08); a teal underwater-like tint in a dry room at lchb13 (owner save 133). **Lane B163 `small-fixes`** (Opus,
+  brief `docs/lanes/briefs/B163-small-fixes.md`).
+  The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
+  the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
+  **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
