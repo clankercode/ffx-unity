@@ -29,7 +29,27 @@ namespace FFXU.Runtime.SelfTests
         private const ushort MatchRoom = 62;
         private const ushort StoryReturnRoom = 124;
         private const ushort ResultRoom = 212;
-        private const double StallSeconds = 20.0;
+        internal const double StallSeconds = 20.0;
+
+        /// <summary>Parses <c>--blitz-warp=MAP[,ENT]</c>; true only when an explicit non-negative map id is given.</summary>
+        internal static bool ParseWarp(string? warp, out int map, out int entrance)
+        {
+            map = -1; entrance = 0;
+            if (string.IsNullOrWhiteSpace(warp)) return false;
+            var parts = warp.Split(',');
+            if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m) || m < 0) return false;
+            map = m;
+            if (parts.Length >= 2 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int e) && e >= 0)
+                entrance = e;
+            return true;
+        }
+
+        /// <summary>Whether the self-test has gone past <see cref="StallSeconds"/> without any observed change.</summary>
+        internal static bool HasStalled(double now, double lastChange) => now - lastChange > StallSeconds;
+
+        /// <summary>Whether the game is actually inside the blitzball match room (room 62, not the map 355 tutorial).</summary>
+        internal static bool IsInMatchRoom(int map, string? ev) =>
+            map == MatchRoom && ev != null && ev.IndexOf("bltz", StringComparison.Ordinal) >= 0;
 
         private string? _shots;
         private bool _done, _probe;
@@ -60,11 +80,10 @@ namespace FFXU.Runtime.SelfTests
                 Directory.CreateDirectory(_shots);
             }
             _probe = GameSettings.Flag("blitz-probe");
-            if (GameSettings.Arg("blitz-warp") is { Length: > 0 } warp)
+            if (ParseWarp(GameSettings.Arg("blitz-warp"), out int warpMap, out int warpEnt))
             {
-                var parts = warp.Split(',');
-                if (parts.Length >= 1) int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _warpMap);
-                if (parts.Length >= 2) int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out _warpEntrance);
+                _warpMap = warpMap;
+                _warpEntrance = warpEnt;
             }
             _warpStory = GameSettings.Int("blitz-warp-story", 0);
             _seconds = Math.Max(10, GameSettings.Int("blitz-seconds", 600));
@@ -90,6 +109,7 @@ namespace FFXU.Runtime.SelfTests
             while (Time.realtimeSinceStartupAsDouble < deadline)
             {
                 host = GameHost.Instance;
+                if (host is { Error: { Length: > 0 } err }) { Finish(false, $"host error: {err}"); yield break; }
                 if (host is { Started: true } && host.View.Current is { } s && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)) break;
                 yield return null;
             }
@@ -110,6 +130,9 @@ namespace FFXU.Runtime.SelfTests
             {
                 yield return null;
                 double now = Time.realtimeSinceStartupAsDouble;
+                if (host.Error.Length != 0) { Finish(false, $"host error: {host.Error}"); yield break; }
+                if (HasStalled(now, lastChange))
+                { Finish(false, $"no state change for {StallSeconds:F0} s: {lastKey}"); yield break; }
                 if (host.View.Current is not { } s) continue;
                 if (!warped && now >= nextWarp && s.World.PlayerControl && s.World.Story >= _warpStory)
                 {
@@ -117,14 +140,14 @@ namespace FFXU.Runtime.SelfTests
                     if (host.Game!.RequestMapJump(_warpMap, _warpEntrance)) { warped = true; Log($"warp accepted to {_warpMap},{_warpEntrance}"); }
                     else Log($"warp refused: {host.Game.LastError}");
                 }
-                bool inBltz = s.World.Event.IndexOf("bltz", StringComparison.Ordinal) >= 0;
-                if ((s.World.Map == MatchRoom || inBltz) && !sawMatch)
+                bool inMatch = IsInMatchRoom(s.World.Map, s.World.Event);
+                if (s.World.Map == MatchRoom && !sawMatch)
                 {
                     sawMatch = true;
                     if (_speed != 1) host.Game!.SetSpeed(1);
                 }
                 else if (!sawMatch && _speed != 1 && Math.Abs(host.Game!.Speed - _speed) > 0.01) host.Game.SetSpeed(_speed);
-                if (inBltz) sawBltz = true;
+                if (inMatch) sawBltz = true;
                 if (sawBltz && s.World.Map == StoryReturnRoom && !_probe)
                 {
                     yield return Capture("zz-returned");
@@ -183,10 +206,8 @@ namespace FFXU.Runtime.SelfTests
                         host.TapUpdates(scan, 2);
                     }
                 }
-                if (now - lastChange > StallSeconds && s.Update == 0)
-                { Finish(false, $"no game updates for {StallSeconds} s: {key}"); yield break; }
             }
-            if (_probe && sawMatch) { Finish(true, $"probe: room {MatchRoom} seen (bltz event {sawBltz})"); yield break; }
+            if (_probe && sawMatch && sawBltz) { Finish(true, $"probe: room {MatchRoom} seen (bltz event {sawBltz})"); yield break; }
             Finish(false, $"time out: match room seen {sawMatch}, bltz event {sawBltz}, last {lastKey}");
         }
 
@@ -276,7 +297,7 @@ namespace FFXU.Runtime.SelfTests
                 b.Append(" | w").Append(m.Window).Append(" st").Append(m.State).Append(" mode 0x").Append(m.Mode.ToString("x"))
                     .Append(" at ").Append(m.X).Append(',').Append(m.Y);
                 if (frames != null && m.Window < FFXU.Interop.MessageWindows.Count && frames.Frames[m.Window].Known)
-                    b.Append(" a").Append(frames.Frames[m.Window].Anchor);
+                    b.Append(" a").Append(frames.Frames[m.Window].Anchor).Append(" k").Append(frames.Frames[m.Window].Kind);
                 if (m.Choice >= 0 && (m.Flags >> 8) > 0)
                     b.Append(" choice ").Append(m.Choice).Append('/').Append(m.Flags >> 8);
                 string text = ui?.GameText is { } t ? MessageView.Clean(t.Message(s, m)) : "";

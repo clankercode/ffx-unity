@@ -139,6 +139,7 @@ namespace FFXU.Runtime.Looks
 
             private int _count;
             private string _level = "";
+            private bool _rebuiltRoom;
             private Vector3 _travel = ShadowRule.FromAngles(ShadowRule.DefaultElevation, ShadowRule.DefaultBearing);
             private float _strength = ShadowRule.MaxStrength;
 
@@ -269,13 +270,15 @@ namespace FFXU.Runtime.Looks
                     key = l.Colour * Mathf.Max(l.Level, 0f);
                 }
                 var ambient = snap.Look is { Valid: true } a ? a.Ambient + a.CharacterAmbient : Vector3.one * 0.42f;
-                var wantLight = ShadowRule.For(world.MapLevel, toward, key, ambient);
-                if (world.MapLevel != _level)
+                bool rebuiltRoom = world.RoomRebuilt;
+                var wantLight = ShadowRule.For(world.MapLevel, toward, key, ambient, rebuiltRoom);
+                if (world.MapLevel != _level || rebuiltRoom != _rebuiltRoom)
                 {
+                    if (world.MapLevel != _level) _cache.Clear();
                     _level = world.MapLevel;
+                    _rebuiltRoom = rebuiltRoom;
                     _travel = wantLight.Travel;
                     _strength = wantLight.Strength;
-                    _cache.Clear();
                 }
                 else
                 {

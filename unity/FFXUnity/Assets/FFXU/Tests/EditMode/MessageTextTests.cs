@@ -374,11 +374,39 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(4), Is.False);
             Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(-1), Is.False);
             Assert.That(FFXU.Runtime.UI.MessageView.IsCornerAnchor(3), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzAnchor(4), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzAnchor(5), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzAnchor(-1), Is.False);
+        }
+
+        [TestCase(1280, 960)]  // 4:3 panel (1024x768 / 960x720 Expand)
+        [TestCase(1280, 720)]  // 16:9 panel (720p / 1080p / 1440p)
+        [TestCase(1707, 720)]  // 21:9 panel (2560x1080 / 3440x1440)
+        public void BlitzEncounterLogAtAnchor4ClearsFiveOptionBreakthroughMenuAtEveryAspect(int width, int height)
+        {
+            var view = new UnityEngine.Vector2(width, height);
+            // w0 Breakthrough with 5 options (~280 px tall) at (35, 30) anchor 0
+            var choiceSize = new UnityEngine.Vector2(280, 280);
+            var choiceAt = FFXU.Runtime.UI.MessageView.AnchorPoint(view, choiceSize, 35, 30, 0);
+            // w6 Encounter log (5 lines, ~180 px tall) at (38, 343) anchor 4
+            var logSize = new UnityEngine.Vector2(320, 180);
+            var logAt = FFXU.Runtime.UI.MessageView.AnchorPoint(view, logSize, 38, 343, 4);
+            Assert.That(choiceAt.y + choiceSize.y, Is.LessThan(logAt.y - 40f),
+                $"choice bottom ({choiceAt.y + choiceSize.y:F1}) must sit cleanly above encounter log top ({logAt.y:F1})");
+            Assert.That(logAt.y + logSize.y, Is.LessThanOrEqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin + 0.01f),
+                "encounter log stays inside bottom edge");
+            // Blitz dialogue at (256, 448) anchor 4 stays clamped at the bottom centre; unknown anchor falls back to Anchor
+            var dlg = FFXU.Runtime.UI.MessageView.AnchorPoint(view, new UnityEngine.Vector2(420, 110), 256, 448, 4);
+            Assert.That(dlg.x + 210f, Is.EqualTo(view.x * 0.5f).Within(0.5f));
+            Assert.That(dlg.y + 110f, Is.EqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.5f));
+            Assert.That(FFXU.Runtime.UI.MessageView.AnchorPoint(view, choiceSize, 256, 448, 99),
+                Is.EqualTo(FFXU.Runtime.UI.MessageView.Anchor(view, choiceSize, 256, 448)));
         }
 
         [Test]
         public void ABlankWindowIsOnlySpacesAndBlitzEventsAreNamed()
         {
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBlank(null), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlank("\u3000\u3000\n\u3000 \n"), Is.True, "the encounter log opens with full-width spaces");
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlank(""), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlank("\u3000Tidus"), Is.False);
@@ -386,6 +414,14 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent("bltz0201"), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent("lchb1300"), Is.False);
             Assert.That(FFXU.Runtime.UI.MessageView.IsBlitzEvent(null), Is.False);
+            // Blitzball holder/opponent name tags (a3, kind 1/2 pop window, no options) draw as free text without a box
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 3, 1, 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0002", 3, 2, 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 0, 0, 2), Is.False, "choice menu keeps its box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 3, 0, 0), Is.False, "kind 0 plate keeps its box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 3, 1, 2), Is.False, "options keep a box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("bl/bltz0000", 4, 1, 0), Is.False, "encounter log keeps its box");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsFreeText("lc/lchb1300", 3, 1, 0), Is.False, "non-blitz stays unchanged");
         }
 
         [Test]
@@ -416,6 +452,65 @@ namespace FFXU.Tests
             Assert.That(pick.Armed(confirms), Is.False, "still latched within the grace");
             pick.Track(2, "Tidus\nWakka\nLetty\nJassu", at + FFXU.Runtime.UI.MessageView.OnePick.LatchUpdates + 1, confirms);
             Assert.That(pick.Armed(confirms), Is.True, "re-armed once the game plainly didn't take it");
+            // closing straight to gone (state 0 / Reset) clears the latch so a later opening with the same text is armed at once
+            confirms++;
+            Assert.That(pick.Armed(confirms), Is.False, "second click after confirm is blocked immediately");
+            int openingBeforeReset = pick.Opening;
+            pick.Reset(confirms);
+            Assert.That(pick.Opening, Is.GreaterThan(openingBeforeReset), "reset advances the opening scope");
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", at + 50, confirms);
+            Assert.That(pick.Armed(confirms), Is.True, "same text reopened after disappearance is armed immediately");
+        }
+
+        [Test]
+        public void AnInPlaceMenuSwapClearsAnyPendingRowIntentAndOpeningStateBlocksClicks()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "blitz", false);
+            var pick = new FFXU.Runtime.UI.MessageView.OnePick();
+            int state = 1;
+            int confirms = 0;
+            list.GameMenuOpen = () => state == 2 && pick.Armed(confirms);
+            list.HoverSelects = false;
+            // click while the window is still opening (state 1) must be ignored
+            pick.Track(state, "Pass\nShoot", 10, confirms);
+            list.Present(new[] { "Pass", "Shoot" }, 0, pick.Opening);
+            list.Select(1, true);
+            Assert.That(list.Pending, Is.EqualTo(-1), "opening window rejects clicks");
+            // once open (state 2), clicking row 1 plans the walk
+            state = 2;
+            pick.Track(state, "Pass\nShoot", 12, confirms);
+            list.Present(new[] { "Pass", "Shoot" }, 0, pick.Opening);
+            list.Select(1, true);
+            Assert.That(list.Pending, Is.EqualTo(1));
+            // game swaps the window in place with new rows (same window id, still state 2): stale intent must be dropped
+            int prevOpening = pick.Opening;
+            pick.Track(state, "Tidus\nLetty\nJassu\nBotta", 14, confirms);
+            Assert.That(pick.Opening, Is.Not.EqualTo(prevOpening));
+            list.Present(new[] { "Tidus", "Letty", "Jassu", "Botta" }, 0, pick.Opening);
+            Assert.That(list.Pending, Is.EqualTo(-1), "stale row intent from previous menu is cleared");
+            // non-blitz list keeps HoverSelects on by default
+            var normal = new FFXU.Runtime.UI.MenuList(root, "normal", false);
+            Assert.That(normal.HoverSelects, Is.True);
+        }
+
+        [Test]
+        public void BlitzSelfTestOnlyWarpsWithExplicitFlagAndStallsAfterTwentySeconds()
+        {
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp(null, out int m, out int e), Is.False);
+            Assert.That(m, Is.EqualTo(-1));
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("", out m, out e), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("bad", out m, out e), Is.False);
+            Assert.That(m, Is.EqualTo(-1), "malformed warp argument must never warp to map 0");
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("-1,0", out m, out e), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseWarp("62,0", out m, out e), Is.True);
+            Assert.That((m, e), Is.EqualTo((62, 0)));
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.HasStalled(100.0, 80.0), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.HasStalled(100.1, 80.0), Is.True);
+            // Tutorial on map 355 (bl/bltz0005) must not count as entering the match room (62)
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.IsInMatchRoom(355, "bl/bltz0005"), Is.False);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.IsInMatchRoom(62, "bl/bltz0000"), Is.True);
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.IsInMatchRoom(62, "lc/lchb1300"), Is.False);
         }
 
         [Test]

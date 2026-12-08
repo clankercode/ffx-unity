@@ -1008,6 +1008,93 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Does it follow ×2/×4, freeze under Pause and Esc, and stop when the swap screen shuts?
      Result:
 
+140. **The party picker: your party as posed 3D cards** (lane B150 `party-picker`; landed 167a0d2c; next build).
+     Use a save with 3 members and one with 7, in both looks (F7), at 16:9 and at 21:9 or 4:3 if you can.
+     1. Press Triangle, then choose Status, Abilities, Equipment, Overdrive and Sphere Grid in turn. Each shows the
+        party as cards with 3D models in their battle idle. The game's cursor card is outlined in orange, members
+        the game won't take are greyed (and refuse Confirm), all cards fit, and no head or weapon is cut off.
+     2. Arrow keys and pad move; Confirm opens the right member; hover highlights; a click opens that member (a
+        quick second click never confirms twice). Back and the mouse back button go back.
+     3. In Status, L1/R1 or a click on a small model in the strip changes the member; the strip's highlight and the
+        3D outline follow.
+     4. In Items, Use an item: "on whom" hides the item list behind the cards; a click uses it once; greyed members
+        refuse.
+     5. Open and close a few times; F7 while open (also paused on Esc) restyles cleanly; idles freeze while paused.
+     Expected: the picker always agrees with the game, and a click is the same as walking the cursor and Confirm.
+     Known: the Status page itself is still the old text page (its own lane comes next).
+     Result:
+
+141. **Monster HP labels, damage numbers and target hands move smoothly with the model** (lane B146 `follow-smooth`;
+     landed 5dcc0a8a; next build). Your report: Buer's and Kusariqqu's HP labels moved like 30 fps. Try: a Thunder
+     Plains battle (Buer and Kusariqqu), Remastered and Classic, 90 or 144 fps, ×1 and ×2, with the `encounters`
+     mod on and Sensor/Scan. Do the HP labels stay locked to each bobbing monster's head with no stepping or lag?
+     Do damage numbers rise and fade smoothly, and do the target hands follow moving targets, also in the First,
+     Third and Free cameras?
+     Known: mods that read `ffxu.state.battlers[i].x/y` now get the drawn, blended head point (see docs/modding.md).
+     Result:
+
+142. **Load a save from anywhere: a cutscene, a movie, the Triangle menu or a battle** (lane B148 `load-anywhere`;
+     landed 41fe84b5; next build). Your ask: no more restarting the game to load when stuck in a cutscene. Try: Esc
+     → Saves in a cutscene, a movie, the Triangle menu and a battle, then Load (or Load the latest quick save).
+     Does the prompt say what it leaves ("progress since your last save is lost", no quick save offered)? Does the
+     loading screen cover at once with no flash of the old room, and does the save load cleanly, with the right
+     music? F12 developer saves take the same route.
+     Expected: loading is refused, with the reason, on the game's own save screen, during name entry, in a blitzball
+     match and during a battle's game over.
+     Known: a menu that asks "Leave?" on exit (the Sphere Grid) can time out after 30 s; nothing loads then.
+     Result:
+
+143. **Triangle › Items is the whole page, and Back no longer seems to need two presses** (lane B151 `items-page`;
+     landed 76ca8d1e; next build). Your report: Back/Esc had to be pressed twice to close Items. Try: open Items on a
+     save with items and press Back once. The top bar should light up gold with "▸ Use", the help line read "Use
+     item." and the Back button "Close"; a second Back closes Items. Click a Potion, then a hurt member on the party
+     picker's cards: they heal; a member at full HP refuses. Try Sort → Manual (swap two), Sort → Auto, Equipment and
+     Key Items; double-click and spin the wheel fast (nothing is used twice); F7 for both looks.
+     Known: FFXU's own labels on the page (hints, "Top bar focused") stay English when the game runs in another
+     language.
+     Result:
+
+144. **Triangle › Equipment is a proper page** (lane B153 `equipment-page`; landed 29fd2fe9; next build). Your ask:
+     "we need a better, proper UI". Try: open Equip on the Airship or at Mt. Gagazet; switch members with L1/R1 or
+     the top strip and open each Weapon and Armour list. Names, auto-abilities and empty slots show; CELESTIAL marks
+     only the seven celestial weapons (never Brotherhood). Hover a few: only the compare pane and coloured stat
+     deltas change, not the game's cursor. Click one to equip it, then close the menu: the game's equipment matches.
+     A double click or a click while the list scrolls equips once, the right piece. F7 for both looks; a 4:3 and a
+     21:9 window.
+     Known: when armour lowers max HP/MP, the game asks first and the page shows its current HP above the new
+     maximum (the game's own state, not a bug).
+     Result:
+
+145. **F11 toggles fullscreen; movie side bars are a smooth blur** (lane B155 `f11-movie-fill`; landed ddb87a51;
+     next build). Your ask: "f11 should toggle full screen" and less pixelated movie sidebars. Try: press F11 in
+     the field, in the Esc menu (Settings › Display open) and during an FMV. It switches between borderless
+     fullscreen and your last window size and place with no black flash, Settings › Display shows the new mode, and
+     the movie keeps playing; three quick F11s bring back the same window. Play an FMV in a 21:9 window (60 fps FSR
+     3 movies on): the side bars are a smooth darkened blur in Remastered and Classic, no blocks or banding.
+     Known: the fill's GPU cost (0.095 ms reported) wasn't re-measured; on Windows, F11 from Exclusive returns as
+     borderless.
+     Result:
+
+146. **Thunder Plains and other rebuilt rooms: soft short shadows, no grime** (lane B149 `room-shadows`; landed
+     d1dcd06b; next build). Your report: "there are some shadow bugs" (kami01, devsave 52). Try: Remastered, devsave
+     52 in the Thunder Plains Travel Agency; walk the room, the counter and the door with Shadows High, Low and Off,
+     then F7 for Classic. Boots stay bright, NPC shadows aren't clipped at the edges of the walkable area, shadows are
+     short and soft, and walls and props throw no long shadows or SSAO grime. Also look at Kilika (ptkl14, ptkl18),
+     the Highroad (hiku00) and the S.S. Liki/Winno cabins (slik04, swin04). GPU in kami01 2.62 → 1.80 ms.
+     Known: SSAO is now off in every rebuilt 2D room, characters there included (see Unblock Me); the light can
+     snap when the rebuild stops drawing mid-room during a camera pan.
+     Result:
+
+147. **Blitzball, part 1: the match's windows and free-text names** (lane B154 `blitz-ui` slice 1; landed 044a415d;
+     next build). Your asks: "prioritize the blizball interface", and "the player's name here shouldn't be drawn
+     with a box around it, should just be free text". Try: the Luca match (your locker-room save, or devsave 24).
+     Breakthrough, Action Commands and Pass targets open crisp and whole at the top left; the encounter log sits at
+     the bottom left without covering the choice rows; the names beside the stat bars are outlined text with no box,
+     in Remastered and Classic (F7). Hover a choice row: the game's cursor doesn't move; one click confirms once.
+     Try 4:3 and 21:9. Known: at 4:3 the names sit a little above their stat rows and at 21:9 a little right (slice
+     2's own HUD fixes both); halftime and the second half come with slice 2 (the map of the pool is slice 2 too).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
