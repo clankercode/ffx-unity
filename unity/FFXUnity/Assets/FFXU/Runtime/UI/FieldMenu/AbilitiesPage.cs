@@ -68,7 +68,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool PickerCards => _pickerCards;
         /// <summary>The picker's member strip is attached (the page's own member buttons are hidden).</summary>
         internal bool PickerStrip => _pickerStrip;
-        internal bool OwnTargetsShown => _targetPane.style.display.value != DisplayStyle.None && _model.TargetOpen;
+        internal bool OwnTargetsShown => _visible && _targetPane.style.display.value != DisplayStyle.None && _model.TargetOpen;
 
         internal AbilitiesState State => _state;
         internal AbilitiesModel Model => _model;
