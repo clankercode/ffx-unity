@@ -62,7 +62,7 @@ pub unsafe extern "C" fn ffxu_game_check(
             cache_error
         };
         // lane B166 (B156 follow-up): first run notices stale or missing rig maps
-        let rigs = ffx_import::rig::rig_cache_status(Path::new(cache));
+        let rigs = ffx_import::rig::rig_cache_status_for_game(Path::new(cache), Some(Path::new(game)));
         let result = json!({
             "rigMaps": rigs.describe(), "rigMapsOk": rigs.ok(),
             "archiveEntries": archive_entries, "archiveError": archive_error,
