@@ -45,6 +45,15 @@ namespace FFXU.Runtime.Looks.Fire
         /// ramp's orange). Non-zero only when <see cref="FireLook.MeasuredHue"/> asks for it.
         /// </summary>
         public float TintR, TintG, TintB, TintAmount;
+        /// <summary>
+        /// Lane B161: horizontal footprint for wide multi-plume fires (fire walls, cloister pits, giant wreckage
+        /// infernos). When <see cref="PlumeCount"/> &gt; 1, <see cref="FireReplacement"/> distributes plumes across
+        /// <see cref="SpanX"/> × <see cref="SpanZ"/> around <see cref="Base"/> instead of collapsing into one cone.
+        /// </summary>
+        public float SpanX, SpanZ;
+        public int PlumeCount;
+        /// <summary>Lane B161: true for battle weapon/gear fires (smaller ember scale and softer local light).</summary>
+        public bool IsWeaponFire;
     }
 
     /// <summary>Per-draw summary used by <see cref="MeasureCataloguedFire"/> (zero allocation).</summary>
@@ -74,7 +83,7 @@ namespace FFXU.Runtime.Looks.Fire
     internal static class FireDetector
     {
         private const int MaxMeasureDraws = 64;
-        private const int MaxMeasureTris = 512;
+        private const int MaxMeasureTris = 2048;
         private static readonly FireDrawStat[] MeasureDraws = new FireDrawStat[MaxMeasureDraws];
         private static readonly Vector3[] MeasureP0 = new Vector3[MaxMeasureTris];
         private static readonly Vector3[] MeasureP1 = new Vector3[MaxMeasureTris];
@@ -427,7 +436,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// diameter. Zero allocations.
         /// </summary>
         internal static bool MeasureCataloguedFire(EffectDrawView.Frame frame, Func<int, string?> idOf,
-            string targetId, Vector3 entryPos, out FireMeasuredSize measured, string? mirroredId = null)
+            string targetId, Vector3 entryPos, out FireMeasuredSize measured, string? mirroredId = null,
+            string? extraId1 = null, string? extraId2 = null)
         {
             measured = default;
             int vertLimit = Math.Min(frame.Positions.Length, frame.Colours.Length);
@@ -441,8 +451,7 @@ namespace FFXU.Runtime.Looks.Fire
                 var d = frame.Draws[i];
                 if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0 || d.First < 0) continue;
                 string? id = idOf(i);
-                if (!string.Equals(id, targetId, StringComparison.Ordinal)
-                    && (mirroredId == null || !string.Equals(id, mirroredId, StringComparison.Ordinal)))
+                if (!MatchesAnyId(id, targetId, mirroredId, extraId1, extraId2))
                     continue;
 
                 var look = EffectDrawView.LookOf(d, frame.Blends);
@@ -497,10 +506,10 @@ namespace FFXU.Runtime.Looks.Fire
                 float r = rSum / valid, g = gSum / valid, b = bSum / valid, a = aSum / valid;
                 float mer = erSum / lookVerts, meg = egSum / lookVerts, meb = ebSum / lookVerts, mea = eaSum / lookVerts;
                 float mlum = lumSum / lookVerts;
-                float spanX = dMax.x - dMin.x;
+                float dSpanX = dMax.x - dMin.x;
                 float spanY = dMax.y - dMin.y;
-                float spanZ = dMax.z - dMin.z;
-                float dHoriz = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
+                float dSpanZ = dMax.z - dMin.z;
+                float dHoriz = Mathf.Sqrt(dSpanX * dSpanX + dSpanZ * dSpanZ);
                 float dcx = (dMin.x + dMax.x) * 0.5f;
                 float dcz = (dMin.z + dMax.z) * 0.5f;
                 float offX = dcx - entryPos.x;
@@ -722,6 +731,8 @@ namespace FFXU.Runtime.Looks.Fire
             if (horiz < MeasureCollapsedAxis) horiz = spanYVal * MeasureFallbackWidthRatio;
             if (spanYVal < MeasureCollapsedAxis) spanYVal = horiz * MeasureFallbackHeightRatio;
 
+            float spanX = max.x - min.x;
+            float spanZ = max.z - min.z;
             float invKept = 1f / keptTris;
             float cr = keptR * invKept;
             float cg = keptG * invKept;
@@ -735,6 +746,10 @@ namespace FFXU.Runtime.Looks.Fire
                 RawHoriz = horiz,
                 RawSpanY = spanYVal,
                 RawMinY = min.y,
+                RawSpanX = spanX,
+                RawSpanZ = spanZ,
+                OffsetX = cx - entryPos.x,
+                OffsetZ = cz - entryPos.z,
                 HasLook = true,
                 Look = new FireLookMetrics
                 {
@@ -754,6 +769,15 @@ namespace FFXU.Runtime.Looks.Fire
                 },
             };
             return true;
+        }
+
+        internal static bool MatchesAnyId(string? id, string targetId, string? id1, string? id2, string? id3)
+        {
+            if (id == null) return false;
+            return string.Equals(id, targetId, StringComparison.Ordinal)
+                || (id1 != null && string.Equals(id, id1, StringComparison.Ordinal))
+                || (id2 != null && string.Equals(id, id2, StringComparison.Ordinal))
+                || (id3 != null && string.Equals(id, id3, StringComparison.Ordinal));
         }
 
         private static void RecordMeasureTri(int idx, in Vector3 p0, in Vector3 p1, in Vector3 p2,

@@ -57,11 +57,11 @@ namespace FFXU.Runtime.Looks.Fire
         private const int MaxIndices = 49152;
         private const int MaxParts = 256;
         /// <summary>
-        /// The second atlas's background (a linear value; the tile is sRGB, as the screen is, so it reads back about
-        /// 0.48): dark enough that additive light rarely clips it, bright enough to see a fire darken it. The value the
+        /// The second atlas's background in UNorm (matching ClassicPost's R8G8B8A8_UNorm render target):
+        /// dark enough that additive light rarely clips it, bright enough to see a fire darken it. The value the
         /// device really cleared to is read back from the atlas's last tile, which nothing draws on.
         /// </summary>
-        internal const float GreyClear = 0.2f;
+        internal const float GreyClear = 0.50f;
         /// <summary>A pixel the fire adds at least this much luminance to is lit.</summary>
         internal const float LitThreshold = 0.03f;
         /// <summary>A pixel at least this much darker than the grey background is darkened (smoke).</summary>
@@ -175,24 +175,24 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>
-        /// Queues fire <paramref name="id"/> (plus <paramref name="mirroredId"/>'s draws) from <paramref name="view"/>'s
+        /// Queues fire <paramref name="id"/> (plus optional co-located partner draws) from <paramref name="view"/>'s
         /// capture, framed by <paramref name="camera"/>. False when the batch is full or busy, the fire draws nothing,
         /// a texture of it is still loading, or its box is behind the camera; the caller tries again later.
         /// </summary>
         internal bool Queue(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId, Camera camera,
-            int key, int generation)
+            int key, int generation, string? extraId1 = null, string? extraId2 = null)
         {
             if (_disposed || _state != FlightState.Idle || _jobCount >= MaxTiles || view == null || camera == null) return false;
             long t0 = Stopwatch.GetTimestamp();
             try
             {
-                return QueueInner(view, idOf, id, mirroredId, camera, key, generation);
+                return QueueInner(view, idOf, id, mirroredId, extraId1, extraId2, camera, key, generation);
             }
             finally { RecordWork(t0); }
         }
 
-        private bool QueueInner(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId, Camera camera,
-            int key, int generation)
+        private bool QueueInner(EffectDrawView view, Func<int, string?> idOf, string id, string? mirroredId,
+            string? extraId1, string? extraId2, Camera camera, int key, int generation)
         {
             var frame = view.Capture;
             int vertLimit = Math.Min(frame.VertexCount, Math.Min(frame.Positions.Length, frame.Colours.Length));
@@ -204,8 +204,7 @@ namespace FFXU.Runtime.Looks.Fire
                 var d = frame.Draws[i];
                 if (d.Pass > EffectDrawView.PassDtt || d.LineList || d.Vertices == 0 || d.IndexCount < 3 || d.First < 0 || d.IndexFirst < 0) continue;
                 string? did = idOf(i);
-                if (!string.Equals(did, id, StringComparison.Ordinal)
-                    && (mirroredId == null || !string.Equals(did, mirroredId, StringComparison.Ordinal)))
+                if (!FireDetector.MatchesAnyId(did, id, mirroredId, extraId1, extraId2))
                     continue;
                 var look = EffectDrawView.LookOf(d, frame.Blends);
                 if (look.Mask == 0 || d.Texture == EffectDrawView.FrameBufferName) continue;
@@ -308,6 +307,18 @@ namespace FFXU.Runtime.Looks.Fire
             }
             float w = x1 - x0, h = y1 - y0;
             if (!(w > 1e-5f && h > 1e-5f) || w > 64f || h > 64f) return false;
+            // Lane B161: clamp overflowing wide fires (e.g. klyt10's 140u pit) to the visible viewport so the probe
+            // measures the fire at screen resolution instead of shrinking it into a tiny speck inside the 48x48 tile.
+            if (x1 > -1f && x0 < 1f && y1 > -1f && y0 < 1f)
+            {
+                if (x0 < -1f) x0 = -1f;
+                if (x1 > 1f) x1 = 1f;
+                if (y0 < -1f) y0 = -1f;
+                if (y1 > 1f) y1 = 1f;
+                w = x1 - x0;
+                h = y1 - y0;
+                if (!(w > 1e-4f && h > 1e-4f)) return false;
+            }
             // a small margin so the fire's edge pixels stay inside the tile
             float mx = w * 0.04f, my = h * 0.04f;
             x0 -= mx; x1 += mx; y0 -= my; y1 += my;
@@ -462,9 +473,10 @@ namespace FFXU.Runtime.Looks.Fire
 
         private static RenderTexture MakeTarget(string name)
         {
-            // sRGB, as the screen is: quads blend in linear light and are stored encoded, so the read-back is what the
-            // player sees; one more tile than the batch holds is the untouched background reference
-            var rt = new RenderTexture((Cols + 1) * Tile, Rows * Tile, 0, GraphicsFormat.R8G8B8A8_SRGB)
+            // Lane B161: UNorm, matching ClassicPost's "Classic gamma (UNorm)" target so ClassicEffect's gamma-space
+            // quads blend identically to the real Classic screen (no double sRGB encoding on dim flames).
+            // One extra tile beyond the batch holds the untouched background reference.
+            var rt = new RenderTexture((Cols + 1) * Tile, Rows * Tile, 0, GraphicsFormat.R8G8B8A8_UNorm)
             {
                 name = name,
                 hideFlags = HideFlags.HideAndDontSave,
@@ -506,7 +518,7 @@ namespace FFXU.Runtime.Looks.Fire
             int stride = (Cols + 1) * Tile * 4;
             int refAt = (Tile / 2) * stride + (Cols * Tile + Tile / 2) * 4;
             float greyBg = refAt + 2 < grey.Length
-                ? FireDetector.Luminance(SrgbToLinear(grey[refAt]), SrgbToLinear(grey[refAt + 1]), SrgbToLinear(grey[refAt + 2]))
+                ? FireDetector.Luminance(grey[refAt], grey[refAt + 1], grey[refAt + 2]) / 255f
                 : GreyClear;
             for (int j = 0; j < _flightCount; j++)
             {
@@ -567,11 +579,11 @@ namespace FFXU.Runtime.Looks.Fire
         internal static float SrgbToLinear(byte v) => Linear[v];
 
         /// <summary>
-        /// Lane B136: the statistics of one tile, from its sRGB pixels drawn over black (<paramref name="black"/>) and
-        /// over a grey background whose linear luminance is <paramref name="greyBg"/> (<paramref name="grey"/>), both RGBA8
-        /// with <paramref name="stride"/> bytes a row. Light and colour are what the player sees (the encoded values, as
-        /// a screenshot has them). Over the grey, in linear light, what still shows through gives the opacity
-        /// (1 - (grey - black) / background), and a pixel that ends darker than the background is smoke.
+        /// Lane B136/B161: the statistics of one tile, from its UNorm pixels drawn over black (<paramref name="black"/>)
+        /// and over a mid-grey background of luminance <paramref name="greyBg"/> (<paramref name="grey"/>), both RGBA8
+        /// UNorm matching ClassicPost's blend target, with <paramref name="stride"/> bytes a row. Over the grey, what
+        /// still shows through gives the opacity (1 - (grey - black) / background), and a pixel that ends darker than
+        /// the background is smoke.
         /// </summary>
         internal static FireScreenSample Analyse(ReadOnlySpan<byte> black, ReadOnlySpan<byte> grey, int stride,
             int x0, int y0, int w, int h, float greyBg = GreyClear)
@@ -588,12 +600,12 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     int o = row + x * 4;
                     if (o + 3 >= black.Length || o + 3 >= grey.Length) continue;
-                    // seen: the encoded light over black; linear: both tiles in linear light
-                    float seen = FireDetector.Luminance(black[o] * inv, black[o + 1] * inv, black[o + 2] * inv);
-                    float lb = FireDetector.Luminance(Linear[black[o]], Linear[black[o + 1]], Linear[black[o + 2]]);
-                    float lg = FireDetector.Luminance(Linear[grey[o]], Linear[grey[o + 1]], Linear[grey[o + 2]]);
+                    // Both tiles are UNorm (gamma-encoded values blended directly as in ClassicPost).
+                    float lb = FireDetector.Luminance(black[o] * inv, black[o + 1] * inv, black[o + 2] * inv);
+                    float lg = FireDetector.Luminance(grey[o] * inv, grey[o + 1] * inv, grey[o + 2] * inv);
+                    float seen = lb;
                     bool isLit = seen >= LitThreshold;
-                    bool isDark = lg <= bg * (1f - DarkThreshold * 4f);
+                    bool isDark = lg <= bg - DarkThreshold * 2f;
                     // unknown where the grey tile clipped at white
                     bool opKnown = grey[o] < 254 && grey[o + 1] < 254 && grey[o + 2] < 254;
                     float opacity = opKnown ? Mathf.Clamp01(1f - (lg - lb) / bg) : 0f;
