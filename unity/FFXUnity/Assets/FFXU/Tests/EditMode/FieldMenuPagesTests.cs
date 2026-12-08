@@ -59,7 +59,8 @@ namespace FFXU.Tests
         {
             var s = Snap();
             Assert.That(Rows(new AbilitiesPage(Root, null), s), Is.EqualTo(new[] { "k3000", "k3002", "k305f", "k3061" }));
-            Assert.That(Rows(new EquipmentPage(Root, null), s), Is.EqualTo(new[] { "Weapon  Rod", "Armour  #9" }));
+            // EquipmentPage was promoted to a dedicated full UI page in lane B153 (covered by EquipmentPageTests).
+            Assert.That(new EquipmentPage(Root, null).Bit, Is.EqualTo(4));
             Assert.That(Rows(new OverdrivePage(Root, null), s), Is.EqualTo(new[] { "Charge 5/100    Mode 2" }));
             Assert.That(Rows(new StatusPage(Root, null), s), Is.EqualTo(new[]
             {

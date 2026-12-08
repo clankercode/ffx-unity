@@ -636,3 +636,24 @@ the page.
 
 Player check: `--selftest-formation --devsave=N [--party=HEX]
 [--formation-shots=DIR] [--formation-cost=S]`.
+
+### Triangle-menu Equipment page (`FieldMenu/Equipment*.cs`, lane B153)
+
+FFX's Equipment page (`MainMask` bit 4 / `0x10`, slot 4, `TkMenuCtrlEquip`) reads
+its live state once per update via `ffxu_equipment_state` (`"FXEQ"` v1,
+`native/ffx-unity-core/src/equipment.rs`, lock-free and zero allocation while
+closed): slot cursor (`g_TkMenuEquipAltMode`), worn Weapon & Armour records with
+names/abilities/slots, list window (`EQUIP_WINDOW`, `MENU_ITEM_LIST`) in game
+order including Armour's unequip row, `equipped_by` wearer, celestial flags,
+read-only `MsSetSaveParam`-exact stat previews, HP/MP drop confirmation dialog
+(`YES_NO_WINDOW`), L1/R1 member order (`g_TkMenuPlayers`), and `g_TkMenuHelpMessage`.
+
+`EquipmentPage` (backed by `EquipmentState`, `EquipmentModel`, `EquipmentDriver`,
+and `ffxu-equipment.uss`, both Remastered and Classic looks) reuses lane B80's
+`GearCompareModel` for abilities/slots/power/crit/formula comparisons beside
+colour-coded stat deltas, a clickable L1/R1 member strip, and a scrollable gear
+list. Hover updates only the comparison pane and stat preview; clicks walk the
+game's cursor with scan codes and confirm (B29).
+
+Player check: `--selftest-equipment-page --devsave=N [--party=HEX]
+[--equipment-shots=DIR] [--equipment-cost=S]`.
