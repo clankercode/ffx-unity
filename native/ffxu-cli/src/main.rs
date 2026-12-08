@@ -173,7 +173,7 @@ fn doctor(game: &Path, cache: Option<&Path>) -> Result<(), Box<dyn std::error::E
     }
     // lane B166 (B156 follow-up): stale or missing rig maps, and how to rebuild them
     if let Some(cache) = cache {
-        println!("{}", ffx_import::rig::rig_cache_status(cache).describe());
+        println!("{}", ffx_import::rig::rig_cache_status_for_game(cache, Some(game)).describe());
     }
     check.archive?;
     if !check.executable?.supported {
