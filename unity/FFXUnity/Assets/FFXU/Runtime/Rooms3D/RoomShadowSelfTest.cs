@@ -9,7 +9,6 @@ using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.AmbientOcclusion;
 using Unity.Profiling;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.Rooms3D
@@ -191,10 +190,7 @@ namespace FFXU.Runtime.Rooms3D
             if (costSec > 0)
             {
                 if (Host.View.Current?.World.Map != 263)
-                {
-                    Host.Game!.RequestDevSave(52);
-                    yield return WaitMap(263, 20);
-                }
+                    yield return LoadDevSave(52);
                 yield return MeasureCost(costSec);
             }
 
@@ -204,10 +200,7 @@ namespace FFXU.Runtime.Rooms3D
         private IEnumerator RunKami01Walk(int save)
         {
             if (Host.View.Current?.World.Map != 263)
-            {
-                Host.Game!.RequestDevSave(save);
-                yield return WaitMap(263, 20);
-            }
+                yield return LoadDevSave(save);
 
             // Spot 0: spawn (full matrix)
             LogDiagnostics("kami01-spawn");
@@ -465,7 +458,13 @@ namespace FFXU.Runtime.Rooms3D
                 }
                 var s = Host.View.Current;
                 var w = StateView3D.Instance!;
-                string key = ShadowRule.Key(s?.World.Level ?? "");
+                if (s == null || s.World.Map != map)
+                {
+                    _censusRows.Add($"{map}\t-\t0\t0\t-1\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\tnever-arrived:{s?.World.Map ?? -1}");
+                    _failures.Add($"map {map}: never arrived (at {s?.World.Map ?? -1})");
+                    continue;
+                }
+                string key = ShadowRule.Key(s.World.Level ?? "");
                 var r = w.RebuiltRoom;
                 if (r == null || !r.Drawing)
                 {
@@ -491,8 +490,17 @@ namespace FFXU.Runtime.Rooms3D
 
                 var issues = new List<string>();
                 // Rule invariants:
-                // 1. Single shadow source per actor (never real-time + blob together).
+                // 1. Single shadow source per actor (never real-time + blob together, and never zero when actors are visible).
                 if (kwHi && gsHi) issues.Add("double-shadow-hi");
+                bool anyActor = false;
+                var actors = Host.View.Actors();
+                for (int ai = 0; ai < actors.Count; ai++)
+                {
+                    var af = actors[ai];
+                    if (GroundShadowRule.ShouldCast(af.Actor.Kind, af.Shown, af.Actor.Alpha, af.Actor.Hidden, af.Actor.Parent, af.Actor.Model))
+                    { anyActor = true; break; }
+                }
+                if (anyActor && !kwHi && !gsHi) issues.Add("no-shadow-source-hi");
                 // 2. Active walk-mesh floor receiver present and zero positive camera pull.
                 if (!floorOn || !w.HasShadowFloor) issues.Add("no-floor");
                 if (floorPull > 1e-4f) issues.Add($"floor-pull={floorPull:F4}");
@@ -503,7 +511,8 @@ namespace FFXU.Runtime.Rooms3D
                 // 4. SSAO suppressed on undressed rebuilt rooms.
                 if (r.DressedCount == 0 && aoHi) issues.Add("ao-active");
                 // 5. Rebuilt-room light elevation & strength bounds.
-                if (kwHi && elevHi < ShadowRule.RebuiltMinElevation - 0.5f) issues.Add($"elev={elevHi:F1}");
+                if (kwHi && (elevHi < ShadowRule.RebuiltMinElevation - 0.5f || elevHi > ShadowRule.RebuiltMaxElevation + 0.5f))
+                    issues.Add($"elev={elevHi:F1}");
                 if (kwHi && strHi > ShadowRule.RebuiltMaxStrength + 0.01f) issues.Add($"str={strHi:F2}");
 
                 yield return SetMode(classic: false, shadows: ShadowLevel.Off, blobOff: false, ao: true, $"census {key} off");

@@ -231,11 +231,17 @@ namespace FFXU.Tests.EditMode
             Assert.That(AmbientOcclusionRuntime.Apply(s, urp), Is.True);
             Assert.That(feature.isActive, Is.True);
 
-            // Lane B149: room suppression turns SSAO off cleanly and restores it when cleared
+            // Lane B149: room suppression turns SSAO off cleanly (even under SetOverride/Apply) and restores it when cleared
             AmbientOcclusionRuntime.SetRoomSuppressed(true, urp);
             Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.True);
             Assert.That(AmbientOcclusionRuntime.Active, Is.False);
             Assert.That(feature.isActive, Is.False);
+            AmbientOcclusionRuntime.SetOverride(true, urp);
+            Assert.That(AmbientOcclusionRuntime.Active, Is.False);
+            Assert.That(feature.isActive, Is.False);
+            Assert.That(AmbientOcclusionRuntime.Apply(s, urp), Is.False);
+            Assert.That(feature.isActive, Is.False);
+            AmbientOcclusionRuntime.SetOverride(null, urp);
             AmbientOcclusionRuntime.SetRoomSuppressed(false, urp);
             Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.False);
             Assert.That(AmbientOcclusionRuntime.Active, Is.True);

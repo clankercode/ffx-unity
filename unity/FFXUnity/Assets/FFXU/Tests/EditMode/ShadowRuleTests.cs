@@ -381,35 +381,57 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void Has3DFloorReceiverDistinguishesPropOnlyHybridMapsFromRealFloors()
         {
+            ShadowSettings.ResetFloorCache();
+            Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(null));
+            Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(System.Array.Empty<ClassicLibrary.Part>()));
+
             var mapShader = Resources.Load<Shader>("ClassicMap");
             Assert.IsNotNull(mapShader);
             var goProp = new GameObject("prop");
+            var goWall = new GameObject("wall");
+            var goSky = new GameObject("sky");
             var goFloor = new GameObject("floor");
             var mProp = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(1, 1, 1)) };
+            var mWall = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(10, 6, 0.2f)) }; // thin vertical wall (minXZ=2 < 10)
             var mFloor = new Mesh { bounds = new Bounds(Vector3.zero, new Vector3(10, 0.2f, 10)) };
-            var mat = new Material(mapShader);
+            var matRecv = new Material(mapShader);
+            var matNoRecv = new Material(mapShader);
             try
             {
-                mat.SetFloat("_ShadowReceive", 1f);
+                matRecv.SetFloat("_ShadowReceive", 1f);
+                matNoRecv.SetFloat("_ShadowReceive", 0f);
                 goProp.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 10x10x10 prop (<= PropSize 45)
-                var rProp = goProp.AddComponent<MeshRenderer>();
-                rProp.sharedMaterial = mat;
-                var propOnly = new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0) };
-                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(propOnly), "save-sphere-only hybrid map has no 3D floor");
+                goWall.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 100x60x2 thin vertical wall
+                goSky.transform.localScale = Vector3.one * ClassicLibrary.MapScale;  // 100x2x100 sky dome (DobjKind == 1)
+                goFloor.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 100x2x100 horizontal floor
 
-                goFloor.transform.localScale = Vector3.one * ClassicLibrary.MapScale; // 100x2x100 floor (> PropSize)
-                var rFloor = goFloor.AddComponent<MeshRenderer>();
-                rFloor.sharedMaterial = mat;
-                var withFloor = new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0), new ClassicLibrary.Part(rFloor, mFloor, default, 1, 0) };
-                Assert.IsTrue(ShadowSettings.Has3DFloorReceiver(withFloor), "large receiving map mesh counts as 3D floor");
+                var rProp = goProp.AddComponent<MeshRenderer>(); rProp.sharedMaterial = matRecv;
+                var rWall = goWall.AddComponent<MeshRenderer>(); rWall.sharedMaterial = matRecv;
+                var rSky = goSky.AddComponent<MeshRenderer>(); rSky.sharedMaterial = matRecv;
+                var rFloor = goFloor.AddComponent<MeshRenderer>(); rFloor.sharedMaterial = matRecv;
+
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0) }), "prop-only hybrid map has no 3D floor");
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rWall, mWall, default, 1, 0) }), "thin vertical wall is not a 3D floor");
+                var skyMeta = GltfExtras.Parse("{\"meshes\":[{\"extras\":{\"ffx_dobj_kind\":1}}]}").Meshes[0];
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rSky, mFloor, skyMeta, 2, 0) }), "sky dome is never a 3D floor");
+
+                rFloor.sharedMaterial = matNoRecv;
+                Assert.IsFalse(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rFloor, mFloor, default, 3, 0) }), "non-receiving floor does not count");
+                rFloor.sharedMaterial = matRecv;
+                Assert.IsTrue(ShadowSettings.Has3DFloorReceiver(new[] { new ClassicLibrary.Part(rProp, mProp, default, 0, 0), new ClassicLibrary.Part(rFloor, mFloor, default, 3, 0) }), "large horizontal receiving mesh counts as 3D floor");
             }
             finally
             {
+                ShadowSettings.ResetFloorCache();
                 Object.DestroyImmediate(goProp);
+                Object.DestroyImmediate(goWall);
+                Object.DestroyImmediate(goSky);
                 Object.DestroyImmediate(goFloor);
                 Object.DestroyImmediate(mProp);
+                Object.DestroyImmediate(mWall);
                 Object.DestroyImmediate(mFloor);
-                Object.DestroyImmediate(mat);
+                Object.DestroyImmediate(matRecv);
+                Object.DestroyImmediate(matNoRecv);
             }
         }
     }
