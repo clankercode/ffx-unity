@@ -11,10 +11,18 @@ gd-ffx's R7b (`RebuiltRoom.cs`, MIT OR Apache-2.0).
   2D scene's camera (`RoomProjector`: the 16:9 window's squeeze and the map's pan included), so each plane covers
   exactly the pixels the flat layer pass draws. UVs are projective (`u d, v d` and `d`, divided per pixel), so the
   picture is exact from the scene camera even where a layer's UVs are not affine. Shader: `ClassicProjectedLayer`
-  with an empty `_LayerRect`; queues 2010+i (opaque, far first), so URP's depth copy and SSAO see them.
-- **Floor.** The walk page of the scene (walkable triangles only), drawn with `FfxuRoomFloor` (queue 2450) inside
-  the painting's bounds (`_FfxuRoomPainting`): it multiplies the real-time shadow into the painting, then writes
-  depth (forward, DepthOnly, DepthNormals), pulled 0.3 % toward the camera so it never wins over a plane.
+  with an empty `_LayerRect`; queues 2010+i (opaque, far first), so URP's depth copy sees solid planes. Lane B149:
+  `MASK_DEPTH` / additive glow planes (`_ZWrite == 0`) disable `DepthOnly` and `DepthNormals`; undressed flat planes
+  disable `DepthNormals` and never receive shadows (`_ShadowReceive = 0`), and URP's `DepthNormals` SSAO is suppressed
+  while an undressed painted room draws (`AmbientOcclusionRuntime.SetRoomSuppressed`) so discrete depth cards never
+  generate fake grime/halos over the painting while `CopyDepth` still feeds real floor depth to Remastered water.
+- **Floor.** The walk page of the scene (walkable triangles plus a two-ring mitered boundary skirt: 3.5 u inner collar
+  at alpha 1 → 0.85 to cover character collision inset and NPC island gaps, and a 3.5–9 u outer fade ring to alpha 0 so
+  shadows never shear off at a razor edge, lane B149), drawn with `FfxuRoomFloor` (queue 2450) inside the painting's
+  bounds (`_FfxuRoomPainting`): `FloorShadow` multiplies the real-time shadow into the painting with stencil
+  deduplication (never double-darkening overlapping skirts) and `Offset 1, 1` (`_FloorPull = 0`, so characters' boots,
+  foreground occluders, and coplanar 3D map floors win depth), then `FloorDepth` writes depth for the core floor and
+  inner collar (`edgeAlpha >= 0.85`) so water and ground shadows read real floor depth without extending over drop-offs.
 - **When it draws.** Only in Remastered, once built, while the game's live camera is the scene camera
   (0.05 units, 0.02°, 0.02° of field of view). Otherwise the flat layers draw as before. While it draws, the
   flat renderers move to Unity layer 28 (`RebuiltRoom.FlatLayer`), which the camera culls; B51's side fill still
@@ -44,3 +52,5 @@ API 4 is taken by the kernel-text editor lane, and a Lua call needs a mesh file 
   [--rooms-3d-cost=S --rooms-3d-cost-map=263] [--hide-actors]`: rebuilt vs flat in one held frame per room
   (`RebuiltRoom.ForceFlat`), `rooms.tsv` with the difference, build and load timings. Results:
   `docs/rooms-3d-results.md`.
+- Room shadows (lane B149): `--selftest-room-shadows [--room-shadow-walk-kami01] [--room-shadow-rooms=...]
+  [--room-shadow-census=all] [--room-shadow-cost=S]`: verifies the shadow rule across all 78 rebuilt rooms.
