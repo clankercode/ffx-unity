@@ -86,6 +86,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal VisualElement GearRowElement(int index) => _gearSlots[index].Root;
         internal VisualElement TargetRowElement(int index) => _targetSlots[index].Root;
 
+        internal bool ClickBarTabForTest(int tab) => _visible && _driver.ClickBarTab(tab, _state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickSortChoiceForTest(int choice) => _visible && _driver.ClickSortChoice(choice, _state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickGridCellForTest(int flatIndex) => _visible && _driver.ClickGridCell(flatIndex, _state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickGearRowForTest(int row) => _visible && _driver.ClickGearRow(row, _state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickTargetRowForTest(int row) => _visible && _driver.ClickTargetRow(row, _state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        internal bool WheelForTest(int scan) => _visible && _driver.TapOnFocus(scan, _state, Time.realtimeSinceStartupAsDouble);
+
         internal ItemsPage(VisualElement safe, Ui? ui)
         {
             _ = ui;
