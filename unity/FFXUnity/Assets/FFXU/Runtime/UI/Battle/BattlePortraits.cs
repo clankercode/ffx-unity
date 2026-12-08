@@ -72,6 +72,7 @@ namespace FFXU.Runtime.UI.Battle
             public int Head = -2, Crown = -1;
             public Transform? HeadBone, CrownBone;
             public float Height;
+
             // lane B28: a fiend's or an aeon's face, the part of its skin its head point's bone moves (-2: not looked
             // for yet, -1: none), as a box in that bone's space
             public int Face = -2;
@@ -489,18 +490,7 @@ namespace FFXU.Runtime.UI.Battle
             meanBound /= Bound.Count; meanPosed /= Bound.Count;
             float along = 0;
             foreach (var b in Bound) along += (b.Y - meanBound) * (GameStateView.BonePoint(a.World, a.Bones[b.Element].Matrix).y - meanPosed);
-            float up = along < 0 ? -1 : 1, lo = float.PositiveInfinity, hi = float.NegativeInfinity;
-            foreach (var b in Bound) { lo = Mathf.Min(lo, up * b.Y); hi = Mathf.Max(hi, up * b.Y); }
-            float band = hi - (hi - lo) / 6, head = float.PositiveInfinity, crown = float.NegativeInfinity;
-            foreach (var b in Bound)
-            {
-                float y = up * b.Y;
-                if (y < band) continue;
-                if (y < head) { head = y; list.Head = b.Element; list.HeadBone = b.Bone; }
-                if (y > crown) { crown = y; list.Crown = b.Element; list.CrownBone = b.Bone; }
-            }
-            Bound.Clear();
-            if (list.Crown < 0) list.Head = -1;
+            PickHead(list, along < 0 ? -1 : 1);
         }
 
         /// <summary>For the checks: where a battler's root, bones and drawn meshes are.</summary>
@@ -705,46 +695,77 @@ namespace FFXU.Runtime.UI.Battle
         private static readonly Vector3 ReserveDirection = (Quaternion.AngleAxis(22f, Vector3.up) * new Vector3(0f, 0.14f, -1f)).normalized;
 
         /// <summary>
-        /// Lane B85: frames a reserve party member staged in bind pose on <c>HiddenLayer</c> (facing -Z, matching
-        /// <c>LoadingView</c>): head and shoulders from the live skeleton's top sixth, falling back to upper bounds.
+        /// Lane B85, refit by B145: frames a reserve party member staged on <c>HiddenLayer</c> (facing -Z, matching
+        /// <c>LoadingView</c>) as an active member's portrait is framed (<see cref="PersonFrame"/>): its head and crown
+        /// bones, found once from the pose it was bound in and followed as its idle moves them, and its body's
+        /// height when first framed, so reserve and active pictures are the same scale. Upper bounds when the
+        /// skeleton has no head to find.
         /// </summary>
-        private static bool AimReserve(ClassicLibrary.Instance model, out Vector3 centre, out Vector3 direction, out float radius)
+        private static bool AimReserve(ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius)
         {
             centre = Vector3.zero; direction = ReserveDirection; radius = 0;
-            bool any = false;
-            Bounds box = default;
-            foreach (var part in model.Parts)
+            if (!BodyBounds(model.Parts, out var box)) return false;
+            if (list.Head == -2)
             {
-                if (part.Renderer == null || !part.Renderer.enabled) continue;
-                if (any) box.Encapsulate(part.Renderer.bounds); else { box = part.Renderer.bounds; any = true; }
+                FindHeadStaged(model, list);
+                // the idle stands upright with its arms down, as an active member does when first framed; a member
+                // in its rest pose holds its arms out, so its height is the box's, never its arm span
+                list.Height = box.size.y > 1e-3f ? box.size.y : Mathf.Max(box.size.x, box.size.z);
             }
-            if (!any) return false;
-            // In bind/T-pose outstretched arms widen box.size.x; box.size.y is the true upright height.
-            float h = box.size.y > 1e-3f ? box.size.y : Mathf.Max(box.size.x, box.size.z);
-            if (!(h > 1e-3f)) return false;
-            float band = box.max.y - box.size.y / 6f;
-            float loY = float.PositiveInfinity, hiY = float.NegativeInfinity;
-            Vector3 headPos = Vector3.zero, crownPos = Vector3.zero;
-            int found = 0;
-            foreach (var part in model.Parts)
+            if (!(list.Height > 1e-3f)) return false;
+            if (list.HeadBone != null && list.CrownBone != null)
+                PersonFrame(list.HeadBone.position, list.CrownBone.position, list.Height, out centre, out radius);
+            else
             {
-                if (part.Renderer is not SkinnedMeshRenderer skin || !skin.enabled) continue;
-                var bones = skin.bones;
-                for (int k = 0; k < bones.Length; k++)
-                {
-                    if (bones[k] == null) continue;
-                    var p = bones[k].position;
-                    if (p.y < band || p.y > box.max.y + 0.05f * h) continue;
-                    found++;
-                    if (p.y < loY) { loY = p.y; headPos = p; }
-                    if (p.y > hiY) { hiY = p.y; crownPos = p; }
-                }
+                radius = .19f * list.Height;
+                centre = new Vector3(box.center.x, box.max.y - .13f * box.size.y, box.center.z);
             }
-            radius = .19f * h;
-            centre = found >= 2
-                ? .5f * (headPos + crownPos) - .22f * radius * Vector3.up
-                : new Vector3(box.center.x, box.max.y - .13f * box.size.y, box.center.z);
             return radius > 1e-3f && !float.IsNaN(centre.x + centre.y + centre.z);
+        }
+
+        /// <summary>
+        /// Lane B145: <see cref="FindHead"/> for a model the game does not pose (a reserve member): which way is up in
+        /// the bound pose is read off the bones as FFXU stages them (upright, on <c>HiddenLayer</c>).
+        /// </summary>
+        private static void FindHeadStaged(ClassicLibrary.Instance model, DrawList list)
+        {
+            list.Head = list.Crown = -1;
+            Bound.Clear();
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer skin || part.Mesh == null) continue;
+                var bones = skin.bones;
+                part.Mesh.GetBindposes(Binds);
+                for (int k = 0; k < bones.Length && k < Binds.Count; k++)
+                    if (bones[k] != null && bones[k].name.StartsWith(BoneName, System.StringComparison.Ordinal)
+                        && int.TryParse(bones[k].name.Substring(BoneName.Length), out int element))
+                        Bound.Add((element, Binds[k].inverse.m13, bones[k]));
+            }
+            Binds.Clear();
+            if (Bound.Count < 8) { Bound.Clear(); return; }
+            float meanBound = 0, meanPosed = 0;
+            foreach (var b in Bound) { meanBound += b.Y; meanPosed += b.Bone.position.y; }
+            meanBound /= Bound.Count; meanPosed /= Bound.Count;
+            float along = 0;
+            foreach (var b in Bound) along += (b.Y - meanBound) * (b.Bone.position.y - meanPosed);
+            PickHead(list, along < 0 ? -1 : 1);
+        }
+
+        /// <summary>Of the bound bones in the top sixth (up being <paramref name="up"/>), the lowest and the highest.</summary>
+        private static void PickHead(DrawList list, float up)
+        {
+            float lo = float.PositiveInfinity, hi = float.NegativeInfinity;
+            foreach (var b in Bound) { lo = Mathf.Min(lo, up * b.Y); hi = Mathf.Max(hi, up * b.Y); }
+            float band = hi - (hi - lo) / 6, head = float.PositiveInfinity, crown = float.NegativeInfinity;
+            foreach (var b in Bound)
+            {
+                float y = up * b.Y;
+                if (y < band) continue;
+                if (y < head) { head = y; list.Head = b.Element; list.HeadBone = b.Bone; }
+                if (y > crown) { crown = y; list.Crown = b.Element; list.CrownBone = b.Bone; }
+            }
+            Bound.Clear();
+            if (list.Crown < 0) { list.Head = -1; list.HeadBone = list.CrownBone = null; }
         }
 
         /// <summary>
@@ -787,8 +808,8 @@ namespace FFXU.Runtime.UI.Battle
                 list = ListOf(model, now);
                 if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
                 if (now - list.First < 0.08) return Skip(ref c, "new");
-                if (!AimReserve(model, out centre, out direction, out radius)) return Skip(ref c, "no reserve framing");
-                close = 0; _path = "reserve"; _box = Vector3.zero; _headIn = new Vector3(float.NaN, 0, 0);
+                if (!AimReserve(model, list, out centre, out direction, out radius)) return Skip(ref c, "no reserve framing");
+                close = 0; _path = list.HeadBone != null ? "reserve person" : "reserve (no head)"; _box = Vector3.zero; _headIn = new Vector3(float.NaN, 0, 0);
             }
             else
             {
