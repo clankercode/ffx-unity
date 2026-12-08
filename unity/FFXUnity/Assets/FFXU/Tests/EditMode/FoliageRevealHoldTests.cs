@@ -215,5 +215,28 @@ namespace FFXU.Tests
             Assert.That(FoliageDistances.Grass(true, 1f), Is.EqualTo(400f));
             Assert.That(FoliageDistances.Detail(1f), Is.EqualTo(175f));
         }
+
+        [Test]
+        public void DistanceScaleClampsAndRejectsNonFiniteValues()
+        {
+            Assert.That(FoliageDistances.ClampScale(1.5f), Is.EqualTo(1.5f));
+            Assert.That(FoliageDistances.ClampScale(0f), Is.EqualTo(FoliageDistances.MinScale));
+            Assert.That(FoliageDistances.ClampScale(-3f), Is.EqualTo(FoliageDistances.MinScale));
+            Assert.That(FoliageDistances.ClampScale(100f), Is.EqualTo(FoliageDistances.MaxScale));
+            Assert.That(FoliageDistances.ClampScale(float.NaN), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ClampScale(float.PositiveInfinity), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ClampScale(float.NegativeInfinity), Is.EqualTo(FoliageDistances.Scale));
+
+            Assert.That(FoliageDistances.ParseScale(null), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ParseScale(""), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ParseScale("nope"), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ParseScale("NaN"), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ParseScale("Infinity"), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ParseScale("-1"), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ParseScale("0"), Is.EqualTo(FoliageDistances.Scale));
+            Assert.That(FoliageDistances.ParseScale("0.1"), Is.EqualTo(FoliageDistances.MinScale));
+            Assert.That(FoliageDistances.ParseScale("20"), Is.EqualTo(FoliageDistances.MaxScale));
+            Assert.That(FoliageDistances.ParseScale("1.5"), Is.EqualTo(1.5f));
+        }
     }
 }

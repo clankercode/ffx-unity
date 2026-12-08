@@ -330,11 +330,7 @@ namespace FFXU.Runtime.Looks.Foliage
 
         // ---- lane B141: the fade distances, live ---------------------------------------------------------------------------
 
-        private float _distanceScale = DistanceScaleArg();
-
-        private static float DistanceScaleArg() =>
-            float.TryParse(GameSettings.Arg("foliage-distance-scale"), System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out float f) && f > 0 ? Mathf.Clamp(f, .25f, 8f) : FoliageDistances.Scale;
+        private float _distanceScale = FoliageDistances.ParseScale(GameSettings.Arg("foliage-distance-scale"));
         private bool _distHigh = true, _distFull = true;
 
         /// <summary>
@@ -347,7 +343,7 @@ namespace FFXU.Runtime.Looks.Foliage
             get => _distanceScale;
             set
             {
-                _distanceScale = Mathf.Clamp(value, .25f, 8f);
+                _distanceScale = FoliageDistances.ClampScale(value);
                 if (_grass != null) _grass.MaxDistance = FoliageDistances.Grass(_distHigh, _distanceScale);
                 if (_cover != null) _cover.MaxDistance = FoliageDistances.GroundCover(_distHigh, _distanceScale);
                 if (_bushes != null) _bushes.MaxDistance = FoliageDistances.Bushes(_distHigh, _distanceScale);
