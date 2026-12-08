@@ -341,6 +341,12 @@ namespace FFXU.Tests.EditMode
             afterStep.Record(93, Sample(0x11040, 1, 1, true, 1f, 0f, 40f));
             Assert.IsNull(afterStep.Failure, afterStep.Failure);
 
+            // A steady clip passing frame 3 (hokan 4) is not a restart.
+            var steady = new MotionBlendSelfTest.BlendTracker("leader");
+            steady.Record(1, Sample(0x11040, 4, 1, true, 2f, 0f, 40f));
+            steady.Record(2, Sample(0x11040, 4, 1, true, 3f, 0f, 40f));
+            Assert.AreEqual(0, steady.BlendsChecked);
+
             var lateBad = new MotionBlendSelfTest.BlendTracker("leader");
             lateBad.Record(1, Sample(0x11093, 4, 1, true, 10f, 0f, 24f));
             lateBad.Record(2, Sample(0x11040, 4, 1, true, 2f, 0f, 40f));
