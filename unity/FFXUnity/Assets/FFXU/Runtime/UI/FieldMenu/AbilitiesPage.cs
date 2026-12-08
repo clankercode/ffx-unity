@@ -48,6 +48,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly OwnedTaps _taps = new();
 
         private bool _sectionOpen, _visible, _logged, _hasKey, _pickerCards, _pickerStrip;
+        private readonly VisualElement _listRow;
+        /// <summary>One list line: a cell's height plus its bottom margin (ffxu-abilities.uss).</summary>
+        private const float LinePixels = 35f;
         private ulong _key;
         private double _lastWheelAt;
 
@@ -145,7 +148,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Label(listHead, "abilities-list-mp-heading", "MP");
             _scrollLabel = Ui.Label(listHead, "abilities-scroll-label", "");
             _emptyLabel = Ui.Label(_listPane, "abilities-empty", "");
-            var listRow = Box(_listPane, "abilities-list-content");
+            var listRow = _listRow = Box(_listPane, "abilities-list-content");
             _grid = Box(listRow, "abilities-grid");
             for (int i = 0; i < _cells.Length; i++)
             {
@@ -185,9 +188,31 @@ namespace FFXU.Runtime.UI.FieldMenu
             _back.AddToClassList("abilities-back");
             footer.Add(_back);
 
+            // the list draws as many lines as the panel has room for (4:3 with B150's strip on top has fewer)
+            _panel.RegisterCallback<GeometryChangedEvent>(_ => FitList());
+            _layer.RegisterCallback<GeometryChangedEvent>(_ => FitList());
+
             SyncLook();
             Ui.Show(_layer, false);
         }
+
+        /// <summary>
+        /// Lines the list has room for: the panel's tallest size (its max-height share of the layer) less everything
+        /// but the list. Measured against the tallest size, not the current one, so a shorter list can grow back.
+        /// </summary>
+        private void FitList()
+        {
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, list = _listRow.layout.height;
+            if (!(layer > 1f) || !(panel > 1f) || float.IsNaN(list)) return;
+            float tallest = layer * 0.92f;
+            int fit = Math.Max(1, (int)((tallest - (panel - list) + 3f) / LinePixels));
+            if (fit == _model.FitLines) return;
+            _model.FitLines = fit;
+            _hasKey = false; // redraw with the new count on the next update
+        }
+
+        /// <summary>For the checks: the list's lines at the current size.</summary>
+        internal int FitLinesForTest => _model.FitLines;
 
         private static VisualElement Box(VisualElement parent, string cls)
         {
@@ -342,6 +367,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (i < _model.Cells.Count) c.Bind(_model.Cells[i]);
                 else c.Hide();
             }
+            // a wrapped grid reports one line's height to the layout: give it its lines' height so the panel sizes to it
+            float gridHeight = Math.Max(1, _model.VisibleLines) * LinePixels;
+            if (!Mathf.Approximately(_grid.style.height.value.value, gridHeight)) _grid.style.height = gridHeight;
             Ui.Show(_scrollTrack, _model.ShowScrollBar);
             if (_model.ShowScrollBar)
             {
