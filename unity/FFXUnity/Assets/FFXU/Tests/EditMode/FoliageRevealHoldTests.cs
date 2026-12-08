@@ -64,6 +64,25 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void LiveClassicNeverHoldsAndReleasesWhenSwitchedTo()
+        {
+            Assert.That(FoliageRuntime.HoldAllowed(running: true, foliageShown: true, Bsil02, Bsil02, Bsil02), Is.True);
+            Assert.That(FoliageRuntime.HoldAllowed(running: true, foliageShown: false, Bsil02, Bsil02, Bsil02), Is.False);
+
+            var hold = new FoliageRevealHold();
+            bool classicAllowed = FoliageRuntime.HoldAllowed(running: true, foliageShown: false, Bsil02, Bsil02, Bsil02);
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: classicAllowed, now: 1.0), Is.EqualTo(Decision.None));
+            Assert.That(hold.Holding, Is.False);
+
+            // switching to live Classic (F7) while a room is held lets go at once
+            hold = new FoliageRevealHold();
+            bool remasteredAllowed = FoliageRuntime.HoldAllowed(running: true, foliageShown: true, Bsil02, Bsil02, Bsil02);
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: remasteredAllowed, now: 1.0), Is.EqualTo(Decision.Hold));
+            Assert.That(hold.Step(Bsil02, settingUp: true, covered: true, allowed: classicAllowed, now: 1.1), Is.EqualTo(Decision.Release));
+            Assert.That(hold.Holding, Is.False);
+        }
+
+        [Test]
         public void AnEmptyRoomNeverHolds()
         {
             var hold = new FoliageRevealHold();

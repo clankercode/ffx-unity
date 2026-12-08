@@ -416,6 +416,10 @@ namespace FFXU.Runtime.Looks.Foliage
         /// </summary>
         internal const double PendingBlackLimitSeconds = 3.0;
 
+        /// <summary>Whether a room's reveal hold may run: live Classic (F7) and Foliage Off never hold.</summary>
+        internal static bool HoldAllowed(bool running, bool foliageShown, string shownRoom, string room, string? gameRoom) =>
+            running && foliageShown && shownRoom == room && gameRoom == room;
+
         private void TickRevealHold(GameHost? host, StateView3D? world, string room, bool foliageShown)
         {
             double now = Time.realtimeSinceStartupAsDouble;
@@ -425,7 +429,7 @@ namespace FFXU.Runtime.Looks.Foliage
             bool running = !NoRevealHold && host != null && host.Game is { IsRunning: true } && world != null
                 && Setup.SetupFlow.Instance is not { Covering: true }
                 && Media.MovieView.Instance is not { IsActive: true };
-            bool allowed = running && world!.MapLevel == room && snapshot?.World.Level == room;
+            bool allowed = HoldAllowed(running, foliageShown, world != null ? world.MapLevel : "", room, snapshot?.World.Level);
             // The game entered a room under its black, but FFXU still shows the last one (StateView3D holds it for the
             // new room's map or characters while the game runs on): the game's fade-in starts meanwhile, so the room
             // would arrive half faded in, plants still to come. Keep the black drawn until the room shows (capped);
@@ -446,11 +450,11 @@ namespace FFXU.Runtime.Looks.Foliage
             if (!pending && _pendingCovered && room == _pendingRoom) covered = true;
             // a room whose first look comes while the game's black fade is still drawn at any strength (a save loaded
             // from the title: the fade-in ran on during the load) is held under full black too: its first picture is ours
-            if (!covered && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot)) covered = true;
+            if (!covered && allowed && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot)) covered = true;
             // the measure behind the check: frames the room is drawn, uncovered, before its foliage is revealed
             if (room != _uncoveredRoom) { _uncoveredRoom = room; UncoveredFramesBeforeReveal = 0; }
             // a held room is drawn under the game's black (ScreenFilterView.HoldBlack), so it counts as covered
-            if (settingUp && !covered && !_revealHold.Holding && world != null && world.MapLevel == room) UncoveredFramesBeforeReveal++;
+            if (settingUp && foliageShown && !covered && !_revealHold.Holding && world != null && world.MapLevel == room) UncoveredFramesBeforeReveal++;
             bool firstLook = settingUp && room != _revealHold.Room;
             var decision = _revealHold.Step(room, settingUp, covered, allowed, now);
             if (firstLook && decision != FoliageRevealHold.Decision.Hold)
