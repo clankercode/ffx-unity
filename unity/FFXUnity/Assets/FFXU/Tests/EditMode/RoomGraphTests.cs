@@ -1160,6 +1160,45 @@ namespace FFXU.Tests
             Assert.That(view.Pan.x, Is.LessThan(panBefore.x - 10f), "left-drag right in 2D pans world right");
         }
 
+        [Test]
+        public void Mouse3DPanKeepsGrabbedPointUnderPointerWhileDraggingWithoutWaitingForSmoothing()
+        {
+            _host = new GameObject("room-graph pan follow test");
+            var view = _host.AddComponent<RoomGraphView>();
+            Assert.That(view.Build(new VisualElement()), Is.True);
+            view.OpenForTest(MakeSampleModel("pan-follow-key"), currentMap: 70, is3D: true);
+            view.FitAll(immediate: true);
+            var cam = view.OrbitCamera;
+            Vector2 canvasSize = new Vector2(1280f, 674f);
+
+            Vector2 start = new Vector2(600f, 380f);
+            Assert.That(cam.TryIntersectDesiredGroundPlane(start, canvasSize, out Vector3 grabbed), Is.True);
+            Assert.That(view.HandleCanvasPointerDown(button: 0, start, pointerId: 1), Is.True);
+            // Several moves in one drag, with no smoothing Tick and no SnapImmediate in between: the drawn
+            // camera (Target/Position) must keep the grabbed ground point under the pointer at every step.
+            Vector2[] path = { new Vector2(640f, 390f), new Vector2(700f, 420f), new Vector2(760f, 400f) };
+            foreach (Vector2 p in path)
+            {
+                Assert.That(view.HandleCanvasPointerMove(p, pointerId: 1), Is.True);
+                Assert.That(cam.WorldToCanvas(grabbed, canvasSize, out Vector2 drawn, out _), Is.True);
+                Assert.That(Vector2.Distance(drawn, p), Is.LessThan(0.5f),
+                    $"grabbed point drawn at {drawn}, pointer at {p}: the pan must not trail behind the pointer");
+            }
+            Assert.That(view.HandleCanvasPointerUp(button: 0, path[path.Length - 1], pointerId: 1), Is.True);
+
+            // A long drag toward the edge stays inside the graph's bounds for both the desired and drawn target.
+            for (int i = 0; i < 40; i++)
+            {
+                Assert.That(view.HandleCanvasPointerDown(button: 0, new Vector2(100f, 300f), pointerId: 2), Is.True);
+                view.HandleCanvasPointerMove(new Vector2(1180f, 300f), pointerId: 2);
+                view.HandleCanvasPointerUp(button: 0, new Vector2(1180f, 300f), pointerId: 2);
+            }
+            Bounds b = view.Layout3D!.WorldBounds;
+            Assert.That(cam.Target.x, Is.InRange(b.min.x - 18.01f, b.max.x + 18.01f), "drawn target clamped like the desired one");
+            Assert.That(cam.DesiredTarget.x, Is.InRange(b.min.x - 18.01f, b.max.x + 18.01f));
+            Assert.That(float.IsNaN(cam.Target.x) || float.IsNaN(cam.Target.z), Is.False);
+        }
+
         // ---- Helpers ----------------------------------------------------------------------------------------------------
 
         private static RoomEdge? FindEdge(IReadOnlyList<RoomEdge> edges, int a, int b)
