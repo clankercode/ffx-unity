@@ -1199,6 +1199,35 @@ namespace FFXU.Tests
             Assert.That(float.IsNaN(cam.Target.x) || float.IsNaN(cam.Target.z), Is.False);
         }
 
+        [Test]
+        public void CanvasDragEndsWhenTheReleaseIsLost()
+        {
+            _host = new GameObject("room-graph lost release test");
+            var view = _host.AddComponent<RoomGraphView>();
+            Assert.That(view.Build(new VisualElement()), Is.True);
+            view.OpenForTest(MakeSampleModel("lost-release-key"), currentMap: 70, is3D: true);
+            view.FitAll(immediate: true);
+            var cam = view.OrbitCamera;
+
+            Assert.That(view.HandleCanvasPointerDown(button: 0, new Vector2(600f, 380f), pointerId: 1), Is.True);
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(700f, 380f), pointerId: 1, pressedButtons: 1), Is.True);
+            // The button came up outside the window (no PointerUp): the next plain move must not pan.
+            Vector3 targetAfterDrag = cam.DesiredTarget;
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(900f, 200f), pointerId: 1, pressedButtons: 0), Is.False,
+                "a move with no button held ends the drag and is treated as hover");
+            Assert.That(cam.DesiredTarget, Is.EqualTo(targetAfterDrag), "hover after a lost release does not pan");
+            Assert.That(view.HandleCanvasPointerUp(button: 0, new Vector2(900f, 200f), pointerId: 1), Is.False,
+                "a late release after the drag ended is ignored");
+
+            // Right-drag orbit cancelled the same way (capture lost) leaves yaw alone on later moves.
+            Assert.That(view.HandleCanvasPointerDown(button: 1, new Vector2(600f, 380f), pointerId: 2), Is.True);
+            view.CancelCanvasDrag();
+            float yaw = cam.DesiredYawDeg;
+            Assert.That(view.HandleCanvasPointerMove(new Vector2(800f, 380f), pointerId: 2, pressedButtons: 0), Is.False);
+            Assert.That(cam.DesiredYawDeg, Is.EqualTo(yaw), "no orbit after the drag was cancelled");
+            Assert.That(view.SelectedMap, Is.EqualTo(-1), "a cancelled drag never selects");
+        }
+
         // ---- Helpers ----------------------------------------------------------------------------------------------------
 
         private static RoomEdge? FindEdge(IReadOnlyList<RoomEdge> edges, int a, int b)
