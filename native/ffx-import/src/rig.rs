@@ -2469,6 +2469,127 @@ fn is_current_rig_file(path: &Path) -> bool {
         .is_some_and(|v| v.get("format").and_then(Value::as_u64) == Some(FORMAT))
 }
 
+/// What the cache holds of the rig maps (lane B166, the B156 follow-up: doctor
+/// and first run notice missing or stale maps). Read from the cache's files;
+/// the archive is opened only to tell which models without a map the catalog
+/// could map ([`rig_cache_status_for_game`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RigCacheStatus {
+    /// Classic character models in the cache (`chr/<model>.glb`).
+    pub models: usize,
+    /// Rig maps in [`FORMAT`].
+    pub current: usize,
+    /// Rig maps of another format, or unreadable: rewritten by the next import.
+    pub stale: usize,
+    /// Classic models without a rig map beside them that the catalog can map.
+    pub missing: usize,
+    /// Classic models the catalog can never map (no skeleton in the archive:
+    /// `k201`, the `c8xx` models without a PS2 `.chr`): never "missing".
+    pub unmappable: usize,
+    /// A few stale or missing model names, for the message.
+    pub examples: Vec<String>,
+}
+
+impl RigCacheStatus {
+    /// True when every map is current and none is missing (an empty cache too).
+    #[must_use]
+    pub const fn ok(&self) -> bool {
+        self.stale == 0 && self.missing == 0
+    }
+
+    /// One line for doctor and the first-run log, with how to rebuild.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        if self.ok() {
+            return format!(
+                "rig maps: {} current for {} cached character model(s)",
+                self.current, self.models
+            );
+        }
+        let names = if self.examples.is_empty() {
+            String::new()
+        } else {
+            format!(" (e.g. {})", self.examples.join(", "))
+        };
+        format!(
+            "rig maps: {} stale and {} missing of {} cached character model(s){names}; \
+rebuild them all with `ffx-import --game-dir DIR --out CACHE rig-maps` (no model is \
+re-imported); FFX Unity also rewrites each one when its model next loads",
+            self.stale, self.missing, self.models
+        )
+    }
+}
+
+/// Checks the rig maps in `cache` (`<cache>/chr/*.rig.json`) against the
+/// classic models there (`<cache>/chr/*.glb`). A map without a model is
+/// counted as current or stale like the others (the `rig-maps` step writes
+/// maps for models not imported yet). Reads only the `format` field. Every
+/// model without a map counts as missing; [`rig_cache_status_for_game`] leaves
+/// out the ones the catalog can never map.
+#[must_use]
+pub fn rig_cache_status(cache: &Path) -> RigCacheStatus {
+    rig_cache_status_with(cache, |_| true)
+}
+
+/// As [`rig_cache_status`], but a model without a map counts as missing only
+/// when the archive in `game` has a skeleton for it (what the catalog maps,
+/// [`build_catalog`]); the others are `unmappable` and never warn. The archive
+/// is opened only when some model has no map; without `game`, or when it does
+/// not open, every such model counts as missing.
+#[must_use]
+pub fn rig_cache_status_for_game(cache: &Path, game: Option<&Path>) -> RigCacheStatus {
+    let mut importer: Option<Option<Importer>> = None;
+    rig_cache_status_with(cache, |model| {
+        let Some(game) = game else { return true };
+        importer
+            .get_or_insert_with(|| Importer::open(game).ok())
+            .as_ref()
+            .is_none_or(|imp| imp.character_skeleton(model).is_some_and(|b| !b.is_empty()))
+    })
+}
+
+/// As [`rig_cache_status`], asking `mappable` about each model without a map.
+pub fn rig_cache_status_with(cache: &Path, mut mappable: impl FnMut(&str) -> bool) -> RigCacheStatus {
+    const EXAMPLES: usize = 5;
+    let mut status = RigCacheStatus::default();
+    let Ok(entries) = std::fs::read_dir(cache.join("chr")) else {
+        return status;
+    };
+    let mut models = Vec::new();
+    let mut maps = HashSet::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(model) = name.strip_suffix(".rig.json") {
+            maps.insert(model.to_ascii_lowercase());
+            if is_current_rig_file(&entry.path()) {
+                status.current += 1;
+            } else {
+                status.stale += 1;
+                if status.examples.len() < EXAMPLES {
+                    status.examples.push(model.to_string());
+                }
+            }
+        } else if let Some(model) = name.strip_suffix(".glb") {
+            models.push(model.to_ascii_lowercase());
+        }
+    }
+    models.sort_unstable();
+    status.models = models.len();
+    for model in models {
+        if !maps.contains(&model) {
+            if !mappable(&model) {
+                status.unmappable += 1;
+                continue;
+            }
+            status.missing += 1;
+            if status.examples.len() < EXAMPLES {
+                status.examples.push(model);
+            }
+        }
+    }
+    status
+}
+
 fn write_rig_file(out: &Path, rig: &RigMap) -> std::io::Result<()> {
     if is_current_rig_file(out) {
         return Ok(());
@@ -3203,5 +3324,85 @@ mod tests {
         let m001 = imp.rig_map("m001").unwrap();
         assert_eq!(m001.kind, RigKind::Creature);
         assert!(m001.bone("Root").is_some() && m001.bone("Head").is_some());
+    }
+
+    /// Lane B166: doctor and first run tell current, stale and missing maps
+    /// apart from the cache's files alone.
+    #[test]
+    fn rig_cache_status_counts_current_stale_and_missing() {
+        let dir = std::env::temp_dir().join(format!("ffxu-rig-status-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // no cache folder yet: nothing to say, and nothing wrong
+        let empty = rig_cache_status(&dir);
+        assert_eq!(empty, RigCacheStatus::default());
+        assert!(empty.ok());
+
+        let chr = dir.join("chr");
+        std::fs::create_dir_all(&chr).unwrap();
+        let (bones, points) = synthetic_person(false, false);
+        let rig = label_person("c_ok", &bones, &points).unwrap();
+        // c_ok: model and current map; c_old: model and a format-1 map; c_none: model only;
+        // c_map: a current map without its model (the rig-maps step writes those)
+        for model in ["c_ok", "c_old", "c_none"] {
+            std::fs::write(chr.join(format!("{model}.glb")), b"glb").unwrap();
+        }
+        write_rig_file(&rig_path(&dir, "c_ok"), &rig).unwrap();
+        write_rig_file(&rig_path(&dir, "c_map"), &rig).unwrap();
+        std::fs::write(rig_path(&dir, "c_old"), b"{\"format\":1}").unwrap();
+        std::fs::write(chr.join("c_ok.anim.json"), b"{}").unwrap();
+
+        let s = rig_cache_status(&dir);
+        assert_eq!((s.models, s.current, s.stale, s.missing), (3, 2, 1, 1));
+        assert!(!s.ok());
+        assert!(s.examples.contains(&"c_old".to_string()));
+        assert!(s.examples.contains(&"c_none".to_string()));
+        let line = s.describe();
+        assert!(line.contains("1 stale and 1 missing of 3"), "{line}");
+        assert!(line.contains("rig-maps"), "{line}");
+
+        // rewriting brings it back to ok
+        write_rig_file(&rig_path(&dir, "c_old"), &rig).unwrap();
+        write_rig_file(&rig_path(&dir, "c_none"), &rig).unwrap();
+        let s = rig_cache_status(&dir);
+        assert!(s.ok(), "{}", s.describe());
+        assert_eq!((s.current, s.stale, s.missing), (4, 0, 0));
+        assert!(s.describe().starts_with("rig maps: 4 current for 3"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review of B166: a cached model the catalog can never map (no skeleton:
+    /// `k201`, the `c8xx` models without a PS2 `.chr`) is not "missing", so
+    /// first run does not warn about it on every start.
+    #[test]
+    fn rig_cache_status_leaves_out_models_the_catalog_cannot_map() {
+        let dir = std::env::temp_dir().join(format!("ffxu-rig-unmappable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let chr = dir.join("chr");
+        std::fs::create_dir_all(&chr).unwrap();
+        let (bones, points) = synthetic_person(false, false);
+        let rig = label_person("c_ok", &bones, &points).unwrap();
+        for model in ["c_ok", "c_none", "k201", "c801"] {
+            std::fs::write(chr.join(format!("{model}.glb")), b"glb").unwrap();
+        }
+        write_rig_file(&rig_path(&dir, "c_ok"), &rig).unwrap();
+
+        // without the archive every model without a map counts
+        let all = rig_cache_status(&dir);
+        assert_eq!((all.models, all.missing, all.unmappable), (4, 3, 0));
+        // the catalog skips k201 and c801: only c_none warns
+        let s = rig_cache_status_with(&dir, |m| !matches!(m, "k201" | "c801"));
+        assert_eq!((s.models, s.current, s.missing, s.unmappable), (4, 1, 1, 2));
+        assert_eq!(s.examples, vec!["c_none".to_string()]);
+        // and with nothing mappable left out, the cache is fine
+        std::fs::remove_file(chr.join("c_none.glb")).unwrap();
+        let s = rig_cache_status_with(&dir, |m| !matches!(m, "k201" | "c801"));
+        assert!(s.ok(), "{}", s.describe());
+
+        // on the player's archive: the real skip list (game-gated)
+        if let Some(game) = std::env::var_os("FFX_GAME_DIR") {
+            let s = rig_cache_status_for_game(&dir, Some(Path::new(&game)));
+            assert_eq!((s.missing, s.unmappable), (0, 2), "{}", s.describe());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
