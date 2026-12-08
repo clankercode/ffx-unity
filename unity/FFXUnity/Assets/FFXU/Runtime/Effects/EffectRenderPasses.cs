@@ -30,7 +30,8 @@ namespace FFXU.Runtime.Effects
             if (view.Draw.HasPass(EffectDrawView.PassMain)) renderer.EnqueuePass(_main);
             if (view.Draw.HasPass(EffectDrawView.PassDtt)) renderer.EnqueuePass(_dtt);
             if (view.Draw.HasPass(EffectDrawView.PassAfterPost)) renderer.EnqueuePass(_after);
-            if (_overlay != null && (view.Fade.Visible || view.Distortion.Visible || view.Filter.Visible)) renderer.EnqueuePass(_overlay);
+            if (_overlay != null && (view.Fade.Visible || view.Distortion.Visible || view.Filter.Visible || ScreenFilterView.HoldBlack))
+                renderer.EnqueuePass(_overlay);
         }
         public void Dispose() => CoreUtils.Destroy(_screen);
 
@@ -94,9 +95,14 @@ namespace FFXU.Runtime.Effects
                     var copy = Copy(graph, target, "FFX distortion input");
                     Record(graph, copy, target, "FFX distortion", default, 3, f.Distortion.Grid);
                 }
-                if (f.Filter.Visible)
-                    foreach (var (colour, subtract) in f.Filter.Shown)
-                        if (colour.a > 0) target = Overlay(graph, target, "FFX screen filter", colour, subtract ? 2 : 0);
+                if (f.Filter.Visible || ScreenFilterView.HoldBlack)
+                    for (int slot = 0; slot < f.Filter.Shown.Length; slot++)
+                    {
+                        var (colour, subtract) = f.Filter.Shown[slot];
+                        colour = ScreenFilterView.Drawn(slot, colour, subtract);
+                        if (colour.a > 0)
+                            target = Overlay(graph, target, "FFX screen filter", colour, subtract ? 2 : 0);
+                    }
                 resources.cameraColor = target;
             }
             private TextureHandle Overlay(RenderGraph graph, TextureHandle source, string label, Color colour, int blend)

@@ -78,11 +78,12 @@ when paused, held or loading a room.
 
 Shader `FFXU/Look/FallingWater` (`Resources/FfxuFallingWater.shader`), drawn in one pass just after the game's Main
 effects (`AfterRenderingTransparents + 1`), depth-tested against the scene:
-- **Pass 0, the falls:** the game's texture on each kept shape, at the game's own scroll speed (measured) or, where
-  that can't be read, moved down the fall at 200 units a second; clamped strips hold their picture and a soft
-  shimmer runs down them; flipbook frames each at an eighth (the shader scales its whole output, as an added draw
-  ignores alpha); the game's blend (by alpha, added by alpha, added) as one premultiplied blend; soft foam over the
-  lowest fifth of a sheet or strip.
+- **Pass 0, the falls:** the game's texture on each sheet, at the game's own scroll speed (measured) or, where
+  that can't be read, moved down the fall at 200 units a second; strips never scroll (their UVs pick a sprite on an
+  atlas: scrolled, they slide into other sprites, lane B142), and they and clamped sheets hold their picture while a
+  soft shimmer runs down them; flipbook frames each at an eighth (the shader scales its whole output, as an added draw
+  ignores alpha; a silent update keeps an empty frame); the game's blend (by alpha, added by alpha, added) as one
+  premultiplied blend; soft foam over the lowest part of a sheet (not strips: they often end mid-cliff).
 - **Pass 1, mist and foam:** 5 mist puffs and 6 foam puffs where each sheet lands (camera-facing quads that rise,
   spread and fade on the clock). Strips and splashes get none: a strip often ends on a ledge mid-cliff.
 

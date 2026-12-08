@@ -14,6 +14,9 @@ namespace FFXU.Runtime.Looks.Water
     /// <summary>How the reflections are made: a mirrored view of the room (planar) or the picture itself (screen space).</summary>
     public enum WaterReflectionMethod { Planar = 0, ScreenSpace = 1 }
 
+    /// <summary>Lane B142 (water-3): open-sea reflection balance for the gallery (<c>--water-sea=balanced|deep|bright</c>).</summary>
+    public enum WaterSeaStyle { Balanced = 0, Deep = 1, Bright = 2 }
+
     public static class WaterRules
     {
         /// <summary>World units in a metre (the game's scale; foliage and ragdolls use the same).</summary>
@@ -35,6 +38,47 @@ namespace FFXU.Runtime.Looks.Water
             "ssr" or "screen" or "screen-space" => WaterReflectionMethod.ScreenSpace,
             _ => null,
         };
+
+        /// <summary>Lane B142: <c>--water-sea=balanced|deep|bright</c>, else null.</summary>
+        public static WaterSeaStyle? ParseSea(string? arg) => arg?.ToLowerInvariant() switch
+        {
+            "balanced" or "default" or "natural" => WaterSeaStyle.Balanced,
+            "deep" or "subtle" => WaterSeaStyle.Deep,
+            "bright" or "sheen" => WaterSeaStyle.Bright,
+            _ => null,
+        };
+
+        /// <summary>
+        /// Lane B142: open-sea reflection parameters: rough-water grazing reflectance cap (<see cref="MaxReflect"/>),
+        /// planar distance fade (<see cref="DistStart"/>..<see cref="DistEnd"/> toward <see cref="FarFloor"/>),
+        /// wave-normal weight in Fresnel (<see cref="NormalWeight"/>), and outer sheet-edge feather width
+        /// (<see cref="SheetFeather"/>) where a level sheet meets non-level water beyond it.
+        /// </summary>
+        public readonly struct SeaTuning : IEquatable<SeaTuning>
+        {
+            public readonly float MaxReflect, DistStart, DistEnd, FarFloor, NormalWeight, SheetFeather;
+            public SeaTuning(float maxReflect, float distStart, float distEnd, float farFloor, float normalWeight, float sheetFeather)
+            {
+                MaxReflect = maxReflect; DistStart = distStart; DistEnd = distEnd;
+                FarFloor = farFloor; NormalWeight = normalWeight; SheetFeather = sheetFeather;
+            }
+            public static readonly SeaTuning Balanced = new SeaTuning(.56f, 450f, 1800f, .16f, .55f, 450f);
+            public static readonly SeaTuning Deep = new SeaTuning(.42f, 350f, 1300f, 0f, .65f, 450f);
+            public static readonly SeaTuning Bright = new SeaTuning(.70f, 550f, 2200f, .28f, .50f, 450f);
+            public static SeaTuning For(WaterSeaStyle style) => style switch
+            {
+                WaterSeaStyle.Deep => Deep,
+                WaterSeaStyle.Bright => Bright,
+                _ => Balanced,
+            };
+            public Vector4 ToSeaVector() => new Vector4(MaxReflect, DistStart, DistEnd, FarFloor);
+            public Vector4 ToExtraVector() => new Vector4(NormalWeight, SheetFeather, 0, 0);
+            public bool Equals(SeaTuning o) => MaxReflect.Equals(o.MaxReflect) && DistStart.Equals(o.DistStart)
+                && DistEnd.Equals(o.DistEnd) && FarFloor.Equals(o.FarFloor) && NormalWeight.Equals(o.NormalWeight)
+                && SheetFeather.Equals(o.SheetFeather);
+            public override bool Equals(object? obj) => obj is SeaTuning o && Equals(o);
+            public override int GetHashCode() => HashCode.Combine(MaxReflect, DistStart, DistEnd, FarFloor, NormalWeight, SheetFeather);
+        }
 
         public static string Label(WaterLook look) => look switch
         {
@@ -77,6 +121,83 @@ namespace FFXU.Runtime.Looks.Water
         {
             float c = Mathf.Clamp01(cosView), k = 1 - c;
             return .02f + .98f * k * k * k * k * k;
+        }
+
+        /// <summary>
+        /// Lane B142: rough-water Schlick Fresnel capped at <paramref name="maxReflect"/> so grazing open seas keep
+        /// their wave texture and deep colour instead of turning into a 100% flat mirror of bright clouds.
+        /// </summary>
+        public static float RoughFresnel(float cosView, float f0, float maxReflect)
+        {
+            float c = Mathf.Clamp01(cosView), k = 1 - c;
+            float k2 = k * k;
+            return f0 + Mathf.Max(maxReflect - f0, 0) * k2 * k2 * k;
+        }
+
+        /// <summary>
+        /// Lane B142: the game's fog share at eye depth <paramref name="depth"/> (matching ClassicSurface.hlsl's
+        /// <c>Fog</c>), used to fade water reflections cleanly into room fog so foggy mesh edges never cut through.
+        /// </summary>
+        public static float FogFactor(float depth, float near, float far, float curve, float limit, float effect)
+        {
+            if (effect <= 0 || limit <= 0) return 0;
+            float t = Mathf.Clamp01((depth - near) / Mathf.Max(far - near, .01f));
+            return Mathf.Min(Mathf.Pow(t, Mathf.Max(curve, .001f)), limit) * effect;
+        }
+
+        /// <summary>
+        /// Lane B142: smooth distance fade for planar reflections from 1 (near/mid architecture, docks, cliffs) at
+        /// <paramref name="start"/> down to <paramref name="farFloor"/> at <paramref name="end"/>.
+        /// </summary>
+        public static float DistanceFade(float depth, float start, float end, float farFloor)
+        {
+            if (end <= start) return depth <= start ? 1 : farFloor;
+            float t = Mathf.Clamp01((depth - start) / (end - start));
+            t = t * t * (3 - 2 * t);
+            return Mathf.Lerp(1, farFloor, t);
+        }
+
+        /// <summary>Open bound sentinel: a side of the mirror plane with no non-level water beyond it is never feathered.</summary>
+        public const float OpenBound = 1e6f;
+
+        /// <summary>
+        /// Lane B142: sides of <paramref name="planeArea"/> where non-level water (e.g. Besaid beach's open-sea
+        /// cylinder) extends past the level sheet by more than <paramref name="margin"/> units. Sides without outer
+        /// non-level water keep <see cref="OpenBound"/> so near-shore docks never fade.
+        /// </summary>
+        public static Vector4 FeatheredBounds(Rect planeArea, IReadOnlyList<Surface> surfaces, float margin = 50f)
+        {
+            bool hasNonLevel = false;
+            float nMinX = float.MaxValue, nMinZ = float.MaxValue, nMaxX = float.MinValue, nMaxZ = float.MinValue;
+            for (int i = 0; i < surfaces.Count; i++)
+            {
+                if (surfaces[i].Level) continue;
+                var b = surfaces[i].Bounds;
+                hasNonLevel = true;
+                nMinX = Mathf.Min(nMinX, b.min.x); nMinZ = Mathf.Min(nMinZ, b.min.z);
+                nMaxX = Mathf.Max(nMaxX, b.max.x); nMaxZ = Mathf.Max(nMaxZ, b.max.z);
+            }
+            if (!hasNonLevel) return new Vector4(-OpenBound, -OpenBound, OpenBound, OpenBound);
+            return new Vector4(
+                nMinX < planeArea.xMin - margin ? planeArea.xMin : -OpenBound,
+                nMinZ < planeArea.yMin - margin ? planeArea.yMin : -OpenBound,
+                nMaxX > planeArea.xMax + margin ? planeArea.xMax : OpenBound,
+                nMaxZ > planeArea.yMax + margin ? planeArea.yMax : OpenBound);
+        }
+
+        /// <summary>
+        /// Lane B142: smooth fade to 0 over the outer <paramref name="feather"/> units of any feathered side of
+        /// <paramref name="bounds"/> (<see cref="FeatheredBounds"/>), eliminating hard seams where a level lagoon
+        /// sheet meets a non-level open-sea cylinder.
+        /// </summary>
+        public static float SheetEdgeFade(Vector2 xz, Vector4 bounds, float feather)
+        {
+            if (feather <= 0) return 1;
+            float d = Mathf.Min(
+                Mathf.Min(xz.x - bounds.x, bounds.z - xz.x),
+                Mathf.Min(xz.y - bounds.y, bounds.w - xz.y));
+            float t = Mathf.Clamp01(d / feather);
+            return t * t * (3 - 2 * t);
         }
 
         /// <summary>
