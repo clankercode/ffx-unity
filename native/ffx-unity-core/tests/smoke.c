@@ -30,5 +30,10 @@ int ffxu_c_smoke(void) {
     uint8_t formation[192];
     if (ffxu_formation_state(NULL, formation, sizeof formation) != 0) return 11;
     if (ffxu_formation_state(NULL, NULL, sizeof formation) != 0) return 12;
+    /* lane B150: no party-picker state without a game, null buffer or short cap */
+    uint8_t picker[64];
+    if (ffxu_party_picker_state(NULL, picker, sizeof picker) != 0) return 13;
+    if (ffxu_party_picker_state(NULL, NULL, sizeof picker) != 0) return 14;
+    if (ffxu_party_picker_state(NULL, picker, 63) != 0) return 15;
     return 0;
 }

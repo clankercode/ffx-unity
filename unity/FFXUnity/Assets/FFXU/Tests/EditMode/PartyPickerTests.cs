@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using FFXU.Api;
 using FFXU.Runtime.UI.PartyPicker;
 using NUnit.Framework;
+using Rect = UnityEngine.Rect;
 
 namespace FFXU.Tests
 {
@@ -69,6 +70,18 @@ namespace FFXU.Tests
             var t = new PartyPickerState();
             Assert.That(t.Decode(bad, bad.Length), Is.False);
             Assert.That(t.Open, Is.False);
+
+            // short buffer, unknown mode and out-of-range negative cursor fail/clamp cleanly
+            Assert.That(t.Decode(Record(PickerMode.Select, 1, new byte[] { 0 }, 1, 0), 63), Is.False);
+            Assert.That(t.Decode(new byte[16], 16), Is.False);
+            var badMode = Record(PickerMode.Select, 1, new byte[] { 0, 1 }, 2, 0);
+            badMode[12] = 99;
+            Assert.That(t.Decode(badMode, badMode.Length), Is.False);
+            Assert.That(t.Rows, Is.Zero);
+            var negCursor = Record(PickerMode.Select, 1, new byte[] { 0, 1 }, 2, 0);
+            negCursor[17] = unchecked((byte)(sbyte)-2);
+            Assert.That(t.Decode(negCursor, negCursor.Length), Is.True);
+            Assert.That(t.Cursor, Is.EqualTo(-1));
         }
 
         [Test]
@@ -112,6 +125,55 @@ namespace FFXU.Tests
             Assert.That(row, Is.EqualTo(perRow));
             Assert.That(card, Is.LessThanOrEqualTo(PickerLayout.MaxCardWidth));
             Assert.That(card * row + PickerLayout.Gap * (row - 1), Is.LessThanOrEqualTo(width + 0.01f));
+        }
+
+        // 1280x720 (16:9), 1024x768 (4:3), 1920x820 (21:9) panels' card areas, and a short window
+        [TestCase(7, 1167f, 520f, 1)]
+        [TestCase(3, 1167f, 520f, 1)]
+        [TestCase(7, 900f, 600f, 2)]
+        [TestCase(7, 1768f, 650f, 1)]
+        [TestCase(2, 1768f, 650f, 1)]
+        [TestCase(7, 1167f, 300f, 1)]
+        public void CardsStayInsideThePanelAtAnyShape(int count, float width, float height, int rows)
+        {
+            const float inset = 18f, chrome = 118f;
+            var (perRow, card, model) = PickerLayout.Fit(count, width, height, inset, chrome, 0.68f);
+            int got = (count + perRow - 1) / perRow;
+            Assert.That(got, Is.EqualTo(rows));
+            Assert.That(card * perRow + PickerLayout.Gap * (perRow - 1), Is.LessThanOrEqualTo(width));
+            Assert.That(got * (model + chrome), Is.LessThanOrEqualTo(height + 0.01f), "cards taller than the panel");
+            Assert.That(card, Is.LessThanOrEqualTo(PickerLayout.MaxCardWidth));
+            // the model keeps its cell's shape: as wide as the card's inside, or narrower when height-limited
+            Assert.That(model * 0.68f, Is.LessThanOrEqualTo(card - inset + 1f));
+        }
+
+        [Test]
+        public void ThePictureFitsItsElementWithoutCropping()
+        {
+            var wide = PickerFit.Inside(new Rect(0, 0, 200, 100), 0.5f);
+            Assert.That(wide.width, Is.EqualTo(50f).Within(1e-3f));
+            Assert.That(wide.height, Is.EqualTo(100f).Within(1e-3f));
+            Assert.That(wide.x, Is.EqualTo(75f).Within(1e-3f));
+            var tall = PickerFit.Inside(new Rect(10, 20, 50, 300), 0.5f);
+            Assert.That(tall.width, Is.EqualTo(50f).Within(1e-3f));
+            Assert.That(tall.height, Is.EqualTo(100f).Within(1e-3f));
+            Assert.That(tall.yMax, Is.EqualTo(320f).Within(1e-3f), "stands on the element's floor");
+        }
+
+        [Test]
+        public void AFigureIsFramedWithHeadRoomAndArmsInside()
+        {
+            // a standing figure: tall and narrow; the view is the height with margins, feet near the floor
+            var (cy, cx, half) = PickerFraming.Fit(0f, 1.7f, -0.2f, 0.2f, 0.68f);
+            float top = cy + half, bottom = cy - half;
+            Assert.That(top, Is.GreaterThanOrEqualTo(1.7f + 0.2f * 1.7f), "head room");
+            Assert.That(bottom, Is.LessThan(0f).And.GreaterThan(-0.2f));
+            Assert.That(cx, Is.EqualTo(0f).Within(1e-4f));
+            // arms out wider than the cell: the view grows so both hands stay inside, the feet stay on the floor
+            var (cy2, cx2, half2) = PickerFraming.Fit(0f, 1.7f, -1.0f, 0.6f, 0.68f);
+            Assert.That(half2 * 0.68f, Is.GreaterThanOrEqualTo(0.8f), "both hands inside");
+            Assert.That(cx2, Is.EqualTo(-0.2f).Within(1e-4f));
+            Assert.That(cy2 - half2, Is.EqualTo(bottom).Within(1e-4f));
         }
 
         [Test]
@@ -205,6 +267,46 @@ namespace FFXU.Tests
             Assert.That(d.NextScan(s, true, false, false, 0.2), Is.EqualTo(0));
             Assert.That(d.WrongWays, Is.EqualTo(1));
         }
+
+        [Test]
+        public void RapidSecondClickAndAnimationTransitionsNeverDoubleConfirmOrPickWrongMember()
+        {
+            // B102 double-use guard: a second click while Confirm is in flight or during item-use animation must not fire a second Confirm
+            var d = new PartyPickerDriver();
+            var s = State(Record(PickerMode.Target, 3, new byte[] { 0, 1, 2 }, 3, 1, mask: 0b111, ctrl: 5, update: 100));
+            Assert.That(d.Click(1, s, 0.0), Is.True);
+            Assert.That(d.NextScan(s, true, false, false, 0.0), Is.EqualTo(PartyPickerDriver.ScanConfirm));
+            // rapid second click before the game processes Confirm is refused
+            Assert.That(d.Click(1, s, 0.2), Is.False);
+            Assert.That(d.Click(2, s, 0.2), Is.False);
+            // game enters item-use animation (ctrl 6, not input-ready): clicks during animation are also refused
+            var anim = State(Record(PickerMode.Target, 2, new byte[] { 0, 1, 2 }, 3, 1, mask: 0b111, ctrl: 6, update: 106));
+            Assert.That(d.Click(1, anim, 0.3), Is.False);
+            // once back in state 5 (input-ready), a deliberate new click succeeds
+            var ready = State(Record(PickerMode.Target, 3, new byte[] { 0, 1, 2 }, 3, 1, mask: 0b111, ctrl: 5, update: 120));
+            Assert.That(d.Click(2, ready, 0.6), Is.True);
+
+            // leaving InputReady mid-walk aborts instead of resuming after the transition
+            Assert.That(d.NextScan(ready, true, false, false, 0.6), Is.EqualTo(PartyPickerDriver.ScanDown));
+            var midAnim = State(Record(PickerMode.Target, 2, new byte[] { 0, 1, 2 }, 3, 2, mask: 0b111, ctrl: 6, update: 122));
+            Assert.That(d.NextScan(midAnim, true, false, false, 0.7), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False);
+
+            // changing the character at the target row or the main-menu option mid-walk aborts
+            var sel = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 0, option: 4, update: 200));
+            Assert.That(d.Click(2, sel, 2.0), Is.True);
+            Assert.That(d.NextScan(sel, true, false, false, 2.0), Is.EqualTo(PartyPickerDriver.ScanDown));
+            var swapped = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 5, 3 }, 4, 1, option: 4, update: 206));
+            Assert.That(d.NextScan(swapped, true, false, false, 2.2), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False);
+
+            // clicking the same card again mid-walk keeps the walk intact without resetting attempts or double-tapping
+            var sel2 = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 0, option: 4, update: 220));
+            Assert.That(d.Click(2, sel2, 3.0), Is.True);
+            Assert.That(d.NextScan(sel2, true, false, false, 3.0), Is.EqualTo(PartyPickerDriver.ScanDown));
+            Assert.That(d.Click(2, sel2, 3.05), Is.True);
+            Assert.That(d.NextScan(sel2, true, false, false, 3.05), Is.EqualTo(0));
+        }
             [Test]
         public void TheStripListsTheMembersAPageStepsThroughAndClicksOthers()
         {
@@ -262,6 +364,22 @@ namespace FFXU.Tests
                 Assert.That(stage.KeptCount, Is.LessThanOrEqualTo(PartyPickerStage.MaxKept));
             }
             finally { stage.Dispose(); }
+        }
+
+        [Test]
+        public void ChangeKeyIsStableAcrossIdleUpdatesAndModelNamesAreCached()
+        {
+            Assert.That(ReferenceEquals(PartyPickerState.ModelName(1), PartyPickerState.ModelName(1)), Is.True);
+            var save = Save();
+            var a = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 0, update: 100));
+            var b = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 0, update: 101));
+            ulong k0 = PartyPickerModel.ChangeKey(a, save, PickerMode.Select, 0, "us");
+            Assert.That(PartyPickerModel.ChangeKey(b, save, PickerMode.Select, 0, "us"), Is.EqualTo(k0));
+            var moved = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 1, update: 102));
+            Assert.That(PartyPickerModel.ChangeKey(moved, save, PickerMode.Select, 0, "us"), Is.Not.EqualTo(k0));
+            Assert.That(PartyPickerModel.ChangeKey(b, save, PickerMode.Select, 1, "us"), Is.Not.EqualTo(k0));
+            save.Save.Members[1].Hp = 50;
+            Assert.That(PartyPickerModel.ChangeKey(b, save, PickerMode.Select, 0, "us"), Is.Not.EqualTo(k0));
         }
     }
 }

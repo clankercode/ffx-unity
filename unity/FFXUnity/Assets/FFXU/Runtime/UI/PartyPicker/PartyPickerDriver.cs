@@ -29,6 +29,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         private Goal _goal;
         private int _target = -1;
         private PickerMode _mode;
+        private ushort _originOption;
+        private bool _originSingle, _sawReady;
+        private byte _originCharacter = 0xff;
         private int _lastDistance = -1, _stalls, _attempts;
         private double _startedAt;
         private bool _waiting;
@@ -62,7 +65,8 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         public void Clear()
         {
-            _goal = Goal.None; _target = -1; _lastDistance = -1; _stalls = 0; _attempts = 0; _waiting = false;
+            _goal = Goal.None; _target = -1; _originOption = 0; _originSingle = false; _originCharacter = 0xff;
+            _sawReady = false; _lastDistance = -1; _stalls = 0; _attempts = 0; _waiting = false;
         }
 
         public void Reset()
@@ -74,9 +78,13 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>A click on the member in the game's row <paramref name="row"/>: refused when the game would refuse it.</summary>
         public bool Click(int row, PartyPickerState s, double now)
         {
+            Observe(s);
             if (s == null || !s.Open || !s.CanChoose(row)) return false;
-            if (s.Mode == PickerMode.Target && !s.Single) return false;
-            Start(s.Mode == PickerMode.Page ? Goal.Switch : Goal.Pick, row, s, now);
+            if (s.Mode == PickerMode.Target && (!s.Single || !s.InputReady)) return false;
+            if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
+            var goal = s.Mode == PickerMode.Page ? Goal.Switch : Goal.Pick;
+            if (_goal == goal && _target == row && _mode == s.Mode) return true;
+            Start(goal, row, s, now);
             return true;
         }
 
@@ -86,7 +94,10 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// </summary>
         public bool ConfirmAll(PartyPickerState s, double now)
         {
-            if (s == null || s.Mode != PickerMode.Target || s.Single || s.TargetMask == 0) return false;
+            Observe(s);
+            if (s == null || s.Mode != PickerMode.Target || s.Single || s.TargetMask == 0 || !s.InputReady) return false;
+            if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
+            if (_goal == Goal.Pick && _target < 0 && _mode == s.Mode) return true;
             Start(Goal.Pick, -1, s, now);
             return true;
         }
@@ -94,7 +105,10 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>Back: the game's own cancel, once.</summary>
         public bool Cancel(PartyPickerState s, double now)
         {
+            Observe(s);
             if (s == null || !s.Open || s.Mode == PickerMode.Page) return false;
+            if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
+            if (_goal == Goal.Cancel && _mode == s.Mode) return true;
             Start(Goal.Cancel, -1, s, now);
             return true;
         }
@@ -102,6 +116,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void Start(Goal goal, int target, PartyPickerState s, double now)
         {
             _goal = goal; _target = target; _mode = s.Mode;
+            _originOption = s.Option; _originSingle = s.Single;
+            _originCharacter = target >= 0 && (uint)target < s.Rows ? s.Players[target] : (byte)0xff;
+            _sawReady = false;
             _lastDistance = -1; _stalls = 0; _attempts = 0; _startedAt = now; _waiting = false;
         }
 
@@ -121,14 +138,22 @@ namespace FFXU.Runtime.UI.PartyPicker
             Observe(s);
             if (_goal == Goal.None) return 0;
             if (blocked || playerActed || !menuOpen || s == null || !s.Open || s.Mode != _mode
+                || (s.Mode == PickerMode.Select && s.Option != _originOption)
+                || (s.Mode == PickerMode.Target && s.Single != _originSingle)
+                || (_target >= 0 && ((uint)_target >= s.Rows || s.Players[_target] != _originCharacter))
                 || now - _startedAt > 4.0 || _attempts > 24)
             {
                 Clear();
                 return 0;
             }
+            if (!s.InputReady)
+            {
+                if (_sawReady) Clear();
+                return 0;
+            }
+            _sawReady = true;
             if (_waiting && unchecked(s.Update - _sentAt) < SettleUpdates) return 0;
             _waiting = false;
-            if (!s.InputReady) return 0;
             if (_sentAny)
             {
                 if (unchecked(s.Update - _lastSentUpdate) < SettleUpdates) return 0;

@@ -30,3 +30,19 @@ pub unsafe extern "C" fn ffxu_party_picker_state(g: *mut Game, out: *mut u8, cap
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abi_rejects_null_game_null_buffer_and_short_cap() {
+        let mut buf = [0u8; crate::party_picker::BYTES];
+        // SAFETY: passing null handle / null out / short cap are explicitly guarded by the C ABI.
+        unsafe {
+            assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32), 0);
+            assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), std::ptr::null_mut(), 64), 0);
+            assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), buf.as_mut_ptr(), 63), 0);
+        }
+    }
+}

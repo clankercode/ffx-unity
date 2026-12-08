@@ -64,19 +64,20 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (b == null || length < WireBytes || b.Length < WireBytes || b[0] != 'F' || b[1] != 'X' || b[2] != 'P' || b[3] != 'P'
                 || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(4)) != WireVersion
-                || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(6)) != WireBytes)
+                || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(6)) != WireBytes
+                || b[12] > (byte)PickerMode.Page)
             {
                 Clear();
                 return false;
             }
             Update = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(8));
-            Mode = b[12] <= 3 ? (PickerMode)b[12] : PickerMode.None;
+            Mode = (PickerMode)b[12];
             Flags = b[13];
             Rows = Math.Min(b[14], (byte)MaxRows);
             Selectable = Math.Min(b[15], Rows);
             PartyMask = Math.Min(b[16], (byte)3);
             Cursor = (sbyte)b[17];
-            if (Cursor >= Rows) Cursor = -1;
+            if (Cursor < 0 || Cursor >= Rows) Cursor = -1;
             Option = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(18));
             CtrlState = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(20));
             TargetMask = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(24));
@@ -103,12 +104,20 @@ namespace FFXU.Runtime.UI.PartyPicker
             };
         }
 
-        /// <summary>A model id as its file name (<c>0x0001</c> → <c>c001</c>; kind in the top four bits).</summary>
+        private static readonly System.Collections.Generic.Dictionary<ushort, string> ModelNameCache = new(16);
+
+        /// <summary>A model id as its file name (<c>0x0001</c> → <c>c001</c>; kind in the top four bits). Cached (zero alloc after first lookup).</summary>
         public static string ModelName(ushort id)
         {
+            if (id == 0) return "";
+            if (ModelNameCache.TryGetValue(id, out var cached)) return cached;
             int kind = id >> 12;
             char k = kind switch { 0 => 'c', 1 => 'm', 2 => 'n', 3 => 's', 4 => 'w', 5 => 'f', 6 => 'k', _ => '?' };
-            return k == '?' || id == 0 ? "" : $"{k}{id & 0xfff:000}";
+            if (k == '?') return "";
+            string name = $"{k}{id & 0xfff:000}";
+            if (ModelNameCache.Count >= 64) ModelNameCache.Clear();
+            ModelNameCache[id] = name;
+            return name;
         }
     }
 }

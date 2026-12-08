@@ -74,6 +74,49 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
+        /// <summary>
+        /// Zero-allocation hash of everything that affects the rendered cards/strip for <paramref name="state"/> and
+        /// <paramref name="s"/>, so steady frames while open skip rebuilding rows, string decoding and UI binding.
+        /// </summary>
+        public static ulong ChangeKey(PartyPickerState state, Snapshot? s, PickerMode mode, int look, string? language)
+        {
+            ulong h = 14695981039346656037UL;
+            static ulong Mix(ulong cur, ulong v) => (cur ^ v) * 1099511628211UL;
+            h = Mix(h, (ulong)mode);
+            h = Mix(h, state.Flags);
+            h = Mix(h, state.Rows);
+            h = Mix(h, state.Selectable);
+            h = Mix(h, state.PartyMask);
+            h = Mix(h, unchecked((ulong)(long)state.Cursor));
+            h = Mix(h, state.Option);
+            h = Mix(h, state.TargetMask);
+            h = Mix(h, unchecked((ulong)(long)look));
+            if (language != null)
+                for (int i = 0; i < language.Length; i++) h = Mix(h, language[i]);
+            for (int i = 0; i < state.Rows; i++)
+            {
+                byte chr = state.Players[i];
+                h = Mix(h, chr);
+                h = Mix(h, state.Models[i]);
+                if (s != null && chr < s.Save.Members.Count)
+                {
+                    var m = s.Save.Members[chr];
+                    h = Mix(h, m.Hp);
+                    h = Mix(h, m.MaxHp);
+                    h = Mix(h, m.Mp);
+                    h = Mix(h, m.MaxMp);
+                    h = Mix(h, m.SphereLevels);
+                    var name = m.Name;
+                    if (name != null)
+                    {
+                        h = Mix(h, (ulong)name.Length);
+                        for (int k = 0; k < name.Length; k++) h = Mix(h, name[k]);
+                    }
+                }
+            }
+            return h;
+        }
+
         /// <summary>The model's index of the game's row <paramref name="row"/>, -1 none.</summary>
         public int IndexOfRow(int row)
         {
@@ -103,28 +146,63 @@ namespace FFXU.Runtime.UI.PartyPicker
 
     /// <summary>
     /// Lays the cards out side by side (lane B150): 2 to 7 members, any width from 4:3 to 21:9, cards never narrower
-    /// than a readable minimum (two rows when they would be), tall enough for a standing model.
+    /// than a readable minimum (two rows when they would be), each model as tall as its cell, and the whole within the
+    /// panel's height (the cards shrink rather than overflow).
     /// </summary>
     public static class PickerLayout
     {
         public const float MinCardWidth = 120f;
         public const float MaxCardWidth = 230f;
         public const float Gap = 10f;
+        /// <summary>A pixel spare a row, so rounding never wraps an exact fit.</summary>
+        public const float Slack = 1f;
 
         /// <summary>
-        /// Cards a row and each card's width for <paramref name="count"/> cards in <paramref name="width"/> px.
+        /// Cards a row and each card's width for <paramref name="count"/> cards in <paramref name="width"/> px, with no
+        /// height limit.
         /// </summary>
         public static (int PerRow, float CardWidth) Fit(int count, float width)
         {
-            if (count <= 0 || !(width > 0)) return (0, 0);
-            int perRow = count;
-            float w = (width - Gap * (perRow - 1)) / perRow;
-            if (w < MinCardWidth && count > 1)
+            var (perRow, card, _) = Fit(count, width, float.PositiveInfinity, 0f, 0f, 1f);
+            return (perRow, card);
+        }
+
+        /// <summary>
+        /// Cards a row, card width and model height for <paramref name="count"/> cards in a <paramref name="width"/> by
+        /// <paramref name="height"/> px area. A card is <paramref name="inset"/> px wider than its model and
+        /// <paramref name="chrome"/> px taller (text, padding, margins); the model is <paramref name="aspect"/> wide to
+        /// tall. Picks one row or two, whichever gives the bigger cards; a row that would make cards narrower than
+        /// <see cref="MinCardWidth"/> is only used when two rows are smaller still.
+        /// </summary>
+        public static (int PerRow, float CardWidth, float ModelHeight) Fit(int count, float width, float height,
+            float inset, float chrome, float aspect)
+        {
+            if (count <= 0 || !(width > 0) || !(aspect > 0)) return (0, 0, 0);
+            var one = Try(count, 1, width, height, inset, chrome, aspect);
+            if (count == 1) return one;
+            var two = Try(count, 2, width, height, inset, chrome, aspect);
+            bool oneReadable = one.CardWidth >= MinCardWidth;
+            if (oneReadable && one.CardWidth >= two.CardWidth - .5f) return one;
+            if (!oneReadable && two.CardWidth > one.CardWidth) return two;
+            return oneReadable ? one : two;
+        }
+
+        private static (int PerRow, float CardWidth, float ModelHeight) Try(int count, int rows, float width, float height,
+            float inset, float chrome, float aspect)
+        {
+            int perRow = (count + rows - 1) / rows;
+            float w = Math.Min(MaxCardWidth, (width - Gap * (perRow - 1) - Slack) / perRow);
+            float model = Math.Max(1f, (w - inset) / aspect);
+            if (float.IsFinite(height) && height > 0)
             {
-                perRow = (count + 1) / 2;
-                w = (width - Gap * (perRow - 1)) / perRow;
+                float most = height / rows - chrome;
+                if (model > most)
+                {
+                    model = Math.Max(1f, most);
+                    w = model * aspect + inset;
+                }
             }
-            return (perRow, Math.Clamp(w, 1f, MaxCardWidth));
+            return (perRow, Math.Max(1f, (float)Math.Floor(w)), (float)Math.Floor(model));
         }
     }
 }
