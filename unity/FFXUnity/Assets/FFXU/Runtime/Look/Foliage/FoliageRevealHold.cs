@@ -1,6 +1,7 @@
 // FFXU (lane B141, foliage-distance): the room's first visible picture has its foliage, and the plants fade far away.
 #nullable enable
 using System;
+using System.Globalization;
 
 namespace FFXU.Runtime.Looks.Foliage
 {
@@ -14,6 +15,17 @@ namespace FFXU.Runtime.Looks.Foliage
     {
         /// <summary>Lane B141: every layer's distance times this (the pre-B141 distances were the 1x values below).</summary>
         public const float Scale = 2f;
+        public const float MinScale = 0.25f;
+        public const float MaxScale = 8f;
+
+        /// <summary>Clamps a live distance scale to [<see cref="MinScale"/>, <see cref="MaxScale"/>], falling back to <see cref="Scale"/> for NaN/Infinity.</summary>
+        public static float ClampScale(float scale) =>
+            float.IsFinite(scale) ? Math.Clamp(scale, MinScale, MaxScale) : Scale;
+
+        /// <summary>Parses <c>--foliage-distance-scale=F</c>; missing, non-positive or non-finite values fall back to <see cref="Scale"/>.</summary>
+        public static float ParseScale(string? arg) =>
+            float.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && float.IsFinite(f) && f > 0f
+                ? ClampScale(f) : Scale;
 
         /// <summary>Generated grass (<see cref="FoliageGrass"/>).</summary>
         public static float Grass(bool high, float scale = Scale) => (high ? 400f : 220f) * scale;
