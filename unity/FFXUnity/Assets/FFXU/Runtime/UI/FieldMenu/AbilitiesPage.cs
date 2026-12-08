@@ -268,7 +268,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("abilities-classic", classic);
-            ulong key = AbilitiesModel.ChangeKey(_state, s, classic);
+            ulong key = AbilitiesModel.ChangeKey(_state, s, classic, text.Language, Text.ButtonGlyphs.Version);
             // the picker renders first each update: what it shows decides the page's own target list and buttons
             var picker = _ui?.Field?.Picker;
             bool cards = picker is { CardsOpen: true }, strip = picker is { StripOpen: true };

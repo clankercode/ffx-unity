@@ -283,11 +283,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         /// <summary>A key of everything drawn, so the page rebuilds only when it changes.</summary>
-        public static ulong ChangeKey(AbilitiesState s, Snapshot? snapshot, bool classic)
+        public static ulong ChangeKey(AbilitiesState s, Snapshot? snapshot, bool classic,
+            string? language = null, int glyphVersion = 0)
         {
             ulong h = 1469598103934665603UL;
             void Mix(ulong v) { h ^= v; h *= 1099511628211UL; }
             Mix(classic ? 1UL : 0UL);
+            Mix((ulong)glyphVersion);
+            if (language != null) for (int i = 0; i < language.Length; i++) Mix(language[i]);
             Mix(s.Flags); Mix(s.Chr); Mix(s.Members); Mix(s.Mp); Mix(s.MaxMp); Mix(s.CtrlState);
             Mix((ulong)(s.CursorRow + 2)); Mix(s.Column); Mix(s.VisibleLines); Mix((ulong)(s.TopLine + 2)); Mix((ulong)s.RowCount);
             Mix((ulong)(s.TargetCursor + 2)); Mix(s.TargetMask); Mix(s.Command); Mix(s.TargetCount); Mix(s.PlayerPos);

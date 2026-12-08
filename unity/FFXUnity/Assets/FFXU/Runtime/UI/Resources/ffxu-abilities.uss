@@ -291,6 +291,7 @@ Button.abilities-tab-active:hover {
 
 .abilities-cell-mark {
     width: 14px;
+    flex-shrink: 0;
     margin: 0;
     padding: 0;
     font-size: 13px;
@@ -300,6 +301,7 @@ Button.abilities-tab-active:hover {
 .abilities-cell-name {
     flex-grow: 1;
     flex-shrink: 1;
+    min-width: 0;
     margin: 0;
     padding: 0;
     font-size: 16px;
@@ -310,6 +312,7 @@ Button.abilities-tab-active:hover {
 }
 
 .abilities-cell-field {
+    flex-shrink: 0;
     margin: 0 6px 0 0;
     padding: 0;
     font-size: 11px;
@@ -318,6 +321,7 @@ Button.abilities-tab-active:hover {
 
 .abilities-cell-mp {
     min-width: 28px;
+    flex-shrink: 0;
     margin: 0;
     padding: 0;
     font-size: 15px;
