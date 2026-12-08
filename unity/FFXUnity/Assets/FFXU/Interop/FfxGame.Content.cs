@@ -36,6 +36,20 @@ namespace FFXU.Interop
             try { return ffxu_weapon_model(_game, record); }
             catch (EntryPointNotFoundException) { return 0; }
         }
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_classic_motion_clip([MarshalAs(UnmanagedType.LPUTF8Str)] string name, uint motion, out NativeMethods.Buffer bytes);
+        private static bool _motionClipMissing;
+        /// <summary>
+        /// Lane B145: the clip motion <paramref name="motion"/> (its number, such as <c>0x109e</c>) of character
+        /// <paramref name="name"/> starts with, in <c>ReserveIdle.Clip.Parse</c>'s layout; empty if the
+        /// archive is closed, the motion missing, or the library older. Static: it needs only the open archive.
+        /// </summary>
+        public static byte[] ClassicMotionClip(string name, int motion)
+        {
+            if (_motionClipMissing || motion < 0 || string.IsNullOrEmpty(name)) return Array.Empty<byte>();
+            try { return Bytes(ffxu_classic_motion_clip(name, (uint)motion, out var bytes), bytes); }
+            catch (EntryPointNotFoundException) { _motionClipMissing = true; return Array.Empty<byte>(); }
+        }
         private static bool _itemIconMissing;
         /// <summary>Lane B121: an item's 2D menu icon index (sheet 0x3dc0) from <c>item.bin</c> byte +0x14; -1 if unavailable or not an item.</summary>
         public int ItemIcon(int id)

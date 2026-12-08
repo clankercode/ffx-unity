@@ -399,6 +399,15 @@ impl Classic {
         self.decode(language, &text)
     }
 
+    /// Lane B145: the clip motion `number` of character `name` starts with, as
+    /// [`ffx_import::chars::MotionClip::to_bytes`] (`ffx_import::Importer::motion_clip`); `None`
+    /// when unavailable. The battle's reserve portraits play their idles with it.
+    #[must_use]
+    pub fn motion_clip(&self, name: &str, number: u16) -> Option<Vec<u8>> {
+        let open = lock(&self.open).clone()?;
+        open.importer.motion_clip(name, number).map(|c| c.to_bytes())
+    }
+
     /// A piece of gear's 3D model id (`0x4001..0x4062`, weapon or armour) from
     /// `w_name.bin` (`ffx_import::Importer::weapon_model`, lane B107); 0 when
     /// unavailable.

@@ -323,7 +323,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   - **B150 `party-picker`** (brief `docs/lanes/briefs/B150-party-picker.md`): split `FieldMenuView` into one class
     per page first; then the game's character select drawn as posed 3D party models, picked like battle targets
     (B85/B87 portraits, B145's battle idles), plus a member strip pages can embed.
-  - **Then one lane per page, in parallel, after B150 lands:**
+  - **Then one lane per page, in parallel, stacked on B150's page split (fb43b6ba):** B151 `items-page`, B152
+    `abilities-page`, B153 `equipment-page` (briefs `docs/lanes/briefs/B15[123]-*.md`); Status/Overdrive after
+    B150's member strip.
     - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
       B80 `gear-compare` pane, equip/remove through the game's inputs.
     - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
@@ -1348,6 +1350,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Remastered there and on other sea views (Besaid beach `bsil00`, Kilika dock `ptkl01`, Luca `lchb05`): the sea's
   surface, the clouds and sky it reflects, and the game's water effects (foam, spray, surf strips) under the
   Remastered water. Lane B142 `water-3`.
+  **Done: B142 water-3 landed 386c1b92** (agy lane 642821b2; Opus-high review: land with follow-ups, 1 fix c437c96d:
+  Besaid's wrap-addressed fall strips shimmer again now their UVs hold still; Water|FallingWater 67/67, water and
+  falling-water self-tests PASS at Q-35 and bsil05, sweep 3/3 exact; planar High +0.38 ms main, +0.23 ms render).
+  Owner check 137; gallery `~/served-html/ffxu/water-3/` (balanced/deep/bright) waits for the owner's pick.
+  Follow-ups: (1) measure the sea's GPU cost unpaced (every option read 4.00 ms, paced); (2) once the owner picks a
+  look make it the default, and add `lchb01` (Luca bay reads paler than Classic under balanced) to the gallery;
+  (3) falls found in more rooms later get listed by id with their part.
 
 - **Remastered grass and plants pop in a frame or two after a room appears, and shrink away too close** (owner,
   2026-12-08 16:1x). (1) Leaving any of the three huts on the right of Besaid village, the room shows first and the
@@ -1357,6 +1366,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   with distance from the camera too soon: about 2x the distance (today `FoliageGrass` 400, `FloraGroundCover` 300,
   `FloraJointPlants` 240, `FloraDetail` 175, `FloraBushes` 420, `FloraVines` 380, `FloraUnderwater` 460, each
   shrinking over its last 25-30%). Measure the cost. Lane B141 `foliage-distance`.
+  **Done: B141 `foliage-distance` landed e9eb73ac** (Opus lane dd9a3e5c; agy Neon review: land with follow-ups, 5
+  fixes: live Classic never holds or blacks out, the hold only over black fades (additive flashes don't count),
+  the room decided on release and the hold cleared on disable or refusal, non-finite distance scales clamped,
+  `LastHoldMs` reset on a room change). A room's first picture is held under its fade until foliage is revealed;
+  every distance is 2x and still shrinks over its last stretch. Pop-in 0 frames in every measured room (75/22/40
+  frames with the hold off); results-load-flash, shatter and load-hold self-tests PASS; sweep 3/3; GPU at 2x
+  about ±0.02 ms; post-land 166/0/4. Follow-ups: a 3D indoor room with 0 plants still runs its probe pass (≤2 s cap,
+  usually a few hundred ms) before it knows; debug warps (`--foliage-jump`, Room Graph) have no fade, so no hold.
 
 - **The bug report box should word-wrap** (owner, 2026-12-08 17:2x: "change: bug report should word wrap"). The box
   is a multiline `TextField` (`Debug/BugReports.cs:853`, USS `.pc-report-input` in `UI/Resources/pc-menu.uss`) with
@@ -1377,6 +1394,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `Bones.Rest()`; `BattlePortraits.AimReserve` frames the wide T-pose box). Give them the character's own battle
   idle (animated, blended between updates like every 3D animation), or at least a still idle frame, and refit the
   framing. Lane B145 `reserve-pose`.
+  **Done: B145 `reserve-pose` landed b386cd53** (Opus lane 2fce2102; agy Neon review: land, 4 fixes: the idle clock
+  follows `GameTime` and holds under Pause and the Esc menu, clips load off the main thread (the first open blocked
+  about 21 ms) with the cache capped at 64, `c008` Seymour's idle and pruning fixed, native clip bounds guarded with
+  C header and ABI tests). Each reserve portrait plays its character's own battle idle (`ReserveIdle`, read from
+  the `.chr` motion table by a new native call), blended between updates and framed like the active portraits.
+  Full EditMode 2034/0/10, native 346, x-boss 16:9 and 21:9 PASS. No follow-ups.
 
 - **Monster HP labels follow their monster in steps, not smoothly** (owner bug report 2026-12-08 17:20, `kami00_a`,
   Buer and Kusariqqu, 90 fps, 2×: "Are their positions only updated at 30fps?"). The labels are the `encounters` Lua
@@ -1389,6 +1412,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
   `_dragPan3D`). Swap them, make the orbit "grab the world" (map-viewer convention), keep click-to-select and keep
   keyboard/pad orbit in the same sense. Lane B147 `graph-mouse`.
+  **Done: B147 graph-mouse landed 11f43424** (agy lane fe721adc; Opus-high review: land, 2 fixes: the drawn camera
+  pans with the pointer instead of easing behind it (e4ba41f8), a drag whose release was lost outside the window
+  ends instead of panning on plain moves (977374ea); RoomGraph 24/24, room-graph self-tests default/keys/pad PASS).
+  Owner check 136.
 
 - **Load a save from a cutscene (or anywhere)** (owner, 2026-12-08 17:5x: "if need be, soft reset then load ...
   restarting the game is annoying just to load a new save cause you get stuck in a cutscene"). Loading needs free

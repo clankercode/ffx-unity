@@ -14,6 +14,9 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         internal StatusPage(VisualElement safe, Ui? ui) : base(safe, ui) { }
 
+        /// <summary>Lane B150: the member strip sits atop the page (a click switches member with the game's L1/R1).</summary>
+        public override VisualElement? StripHost => Panel;
+
         internal override void BuildMember(Snapshot s, PartyMember m, IFieldMenuText text, FieldMenuRows rows)
         {
             rows.Values.Add($"HP {m.Hp}/{m.MaxHp}    MP {m.Mp}/{m.MaxMp}");

@@ -236,8 +236,8 @@ namespace FFXU.Runtime.DebugTools
                     RoomGraphInputState.Search =>
                         "Type to filter    ↑↓: matches    Enter: jump    Esc: cancel",
                     _ => is3D
-                        ? "↑↓←→/WASD: select    Drag/Q/E: orbit    R-drag: pan    Wheel/PgUp/PgDn: zoom    Enter: card    /: search    F: fit    C: current    Tab: 2D    Esc: close"
-                        : "↑↓←→/WASD: select    Enter: card    /: search    PgUp/PgDn: zoom    F: fit    C: current    Tab: 3D    Esc: close",
+                        ? "↑↓←→/WASD: select    L-drag: pan    R-drag/Q/E: orbit    Wheel/PgUp/PgDn: zoom    Enter: card    /: search    F: fit    C: current    Tab: 2D    Esc: close"
+                        : "↑↓←→/WASD: select    L-drag: pan    Wheel/PgUp/PgDn: zoom    Enter: card    /: search    F: fit    C: current    Tab: 3D    Esc: close",
                 };
             }
 

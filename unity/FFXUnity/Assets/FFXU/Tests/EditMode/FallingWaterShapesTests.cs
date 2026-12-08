@@ -369,4 +369,27 @@ public sealed class FallingWaterShapesTests
         var fb = draw; fb.Texture = EffectDrawView.FrameBufferName;
         Assert.That(EffectDrawView.CanTakeFall(fb, null), Is.False);
     }
+
+    [Test]
+    public void MissingUpdatesPushEmptyFramesIntoFlipbookLoopAndStripsDoNotScrollUvs()
+    {
+        var shapes = new FallingWaterShapes();
+        var (frame, d) = QuadCapture();
+        // A strip that emits a draw only 1 update out of 4 (completely absent from _staging on the other 3 updates)
+        for (int u = 1; u <= 8; u++)
+        {
+            shapes.Begin("/map/bsil/bsil05/", u);
+            if (u % 4 == 1)
+                shapes.Note("bsil05-fp18", FallingWaterRules.Part.Strip, frame, d, null, 1, 0);
+            shapes.End();
+        }
+        FallingWaterShapes.Shape strip = null;
+        foreach (var s in shapes.All) strip = s;
+        Assert.That(strip, Is.Not.Null);
+        Assert.That(strip.Loop.Count, Is.EqualTo(FallingWaterShapes.LoopFrames));
+        int nonEmpty = 0;
+        foreach (var f in strip.Loop) if (f.Triangles.Count > 0) nonEmpty++;
+        Assert.That(nonEmpty, Is.EqualTo(2), "silent updates record empty frames so duty cycle stays 2/8, not 8/8");
+        Assert.That(FallingWaterRuntime.ScrollOf(strip), Is.EqualTo(Vector2.zero), "flipbook strips never scroll atlas UVs");
+    }
 }
