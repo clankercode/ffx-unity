@@ -183,13 +183,14 @@ namespace FFXU.Runtime.SelfTests
             // long lists: the wheel scrolls; the description follows the cursor
             if (st.RowCount > 2)
             {
-                int before = page.State.Cursor;
+                // a line down and back (a short last line puts the game's cursor in column 0, so compare lines)
+                int before = page.State.Cursor, beforeLine = page.State.CursorRow;
                 page.WheelForTest(DownScan);
                 yield return WaitUntil(() => page.State.Cursor != before && !page.Driver.Busy, "wheel down");
                 if (_done) yield break;
                 if (page.Model.ShowScrollBar) yield return Capture($"04-member-{st.Chr}-scroll.png");
                 page.WheelForTest(UpScan);
-                yield return WaitUntil(() => page.State.Cursor == before && !page.Driver.Busy, "wheel up");
+                yield return WaitUntil(() => page.State.CursorRow == beforeLine && !page.Driver.Busy, "wheel up");
             }
             yield return Capture($"03-member-{st.Chr}.png");
         }
