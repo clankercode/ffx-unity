@@ -30,6 +30,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string Title => "Equipment";
         public bool Open => _open;
         public MenuList? Rows => null;
+        /// <summary>Lane B150: Equipment draws its own member strip (L1/R1), so it embeds none of the picker's.</summary>
+        public VisualElement? StripHost => null;
 
         private readonly VisualElement _layer, _panel;
         private readonly Label _title, _inventoryBadge, _help, _hint;
@@ -381,13 +383,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Show(_layer, true);
         }
 
-        internal void SyncLook() => _layer.EnableInClassList("equip-classic", Looks.LiveLook.Classic);
+        public void SyncLook() => _layer.EnableInClassList("equip-classic", Looks.LiveLook.Classic);
 
         /// <summary><see cref="IFieldMenuPage.Render"/> fallback (when called without <see cref="FfxGame"/>).</summary>
         public void Render(Snapshot s, UiText text) => Render(s, null, text);
 
         /// <summary>Reads native Equipment state and updates the page (called once per game update while open).</summary>
-        internal void Render(Snapshot s, FfxGame? game, UiText text)
+        public void Render(Snapshot s, FfxGame? game, UiText text)
         {
             if (!_open) return;
             if (RenderCost == null) { RenderCore(s, game, text); return; }
@@ -460,7 +462,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         /// <summary>Pumps planned mouse/touch scan codes into the game (B29: only while Equipment is open and unblocked).</summary>
-        internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        public void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
             if (!_open && !_driver.Busy && _ownedTapMask == 0) return;
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
