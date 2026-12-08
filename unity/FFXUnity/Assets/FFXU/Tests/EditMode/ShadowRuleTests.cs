@@ -401,6 +401,14 @@ namespace FFXU.Tests.EditMode
                 // a crate is not flat, whatever its triangles
                 var crate = ToMesh(Box(new Vector3(1f, 1f, 1f)), meshes);
                 Assert.IsFalse(ShadowSettings.IsCardMesh(crate, mapScale));
+
+                // B165 review: a mesh whose triangles can't be read keeps casting (its bounds alone can't tell a gate of
+                // bars from a door, so the bars would have lost their shadow)
+                var sealedGate = ToMesh(gate, meshes);
+                sealedGate.UploadMeshData(true);
+                Assert.IsFalse(sealedGate.isReadable);
+                Assert.IsTrue(ShadowSettings.IsFlatCard(ShadowSettings.OrientedSize(sealedGate.bounds, mapScale)), "flat by bounds");
+                Assert.IsFalse(ShadowSettings.IsCardMesh(sealedGate, mapScale), "unreadable: keeps casting");
             }
             finally
             {
