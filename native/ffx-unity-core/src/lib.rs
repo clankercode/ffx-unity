@@ -25,6 +25,7 @@ mod esc;
 mod flash;
 mod fmod_trace;
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
+mod blitz; // lane B154 (blitz-ui): blitzball match state
 mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
 mod party_picker; // lane B150 (party-picker): the Triangle menu's character selects
 mod fxevents;

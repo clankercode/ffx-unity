@@ -1143,6 +1143,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Known: chocobo races, the butterfly hunt, Remiem and the cactuar and aeon rides don't drop to ×1 yet.
      Result:
 
+153. **Blitzball, part 2: a map of the whole pool, free-text names and lines, the whole match** (lane B154
+     `blitz-ui` slice 2; landed bbf5745c; next build). Your asks: "We need a blitzball map, also, the player's name
+     here shouldn't be drawn with a box around it, should just be free text"; "we need to show directions for the
+     other players (which way they are going) and need to show the whole 'field' as well." Try: the Luca match (your
+     locker-room save, or devsave 24). A map of the whole pool shows all 12 players in team colours, each with an
+     arrow for the way they are heading, and the ball; it matches the pool seen from above. It hides under the Esc
+     menu at once, even while the game is held. Names and voiced lines are free text with no box; in Remastered
+     they sit over a soft shade (Classic draws them as the game does). Play through halftime, the second half and
+     the results. Try F7, 4:3, 21:9 and a resize. Known: on the halftime set-up menu the Lv column's rows are a
+     little off; on the results screen the digits overlap the team names; the game puts some names right against
+     the first HP digit.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

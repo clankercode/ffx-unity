@@ -326,6 +326,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   2173/0/10, x-boss blitz PASS at 16:9 both looks, 4:3 and 21:9, sweep 3/3). Follow-ups for slice 2: names line up
   with the 2D stat rows at 4:3 and 21:9 (SafeArea vs the 16:9 frame); halftime (map 212, `bltz0201`), second half,
   results and the return to room 124; a 1440p still.
+  **Slice 2 landed bbf5745c** (owner check 153; Opus-high review: land with follow-ups, 2 fixes: the radar was the
+  pool seen from below (mirrored), and it stayed over the Esc menu while the game was held; native offsets match
+  upstream, FXBZ 384 B both sides, no halftime end swap; EditMode filter 76/76, sweep 3/3, devsave 24 match both
+  looks PASS with halftime + results, radar 541/541; match room 62 main 2.57/4.25 ms, GPU 1.96/3.13, radar 0.002
+  ms). Follow-ups: the dev-tools.md blitz recipe needs `--blitz-match-speed=4` (B163 runs the match at ×1); a native
+  `size_of` assert in `abi/blitz.rs`; room 347 Lv-column row pitch; results digits over the team names; the
+  devsave 28 walk stops ~20 units short of the lchb13 trigger; a small gap after bare JP names in Remastered.
 - **F11 toggles fullscreen; a soft movie side fill** (owner, 2026-12-08 20:1x: "f11 should toggle full screen";
   "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
   / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane

@@ -20,6 +20,7 @@ pub(crate) use fx::{
 };
 mod abilities; // lane B152 (abilities-page)
 mod flash;
+mod blitz; // lane B154 (blitz-ui)
 mod formation; // lane B117 (formation)
 mod equipment; // lane B153 (equipment-page)
 mod party_picker; // lane B150 (party-picker)
