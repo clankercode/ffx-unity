@@ -440,7 +440,17 @@ namespace FFXU.Runtime
                         Fail(update, a, string.Format(CultureInfo.InvariantCulture,
                             "clip span changed [{0:F3}+{1:F3}] -> [{2:F3}+{3:F3}] without a new blend (steps {4}, hokan {5})",
                             _clipStart, _clipLength, a.MotionStart, a.MotionLength, steps, a.MotionHokan));
-                    if (restarted)
+                    if (!consecutive && _blending)
+                    {
+                        // Updates were not sampled (a slow box runs several game updates per frame): over a gap of
+                        // g updates at most g steps go, none come back. Resync; the next whole step is checked again.
+                        long gap = (long)update - _prevUpdate;
+                        if (steps > _prevSteps || steps < _prevSteps - gap)
+                            Fail(update, a, string.Format(CultureInfo.InvariantCulture,
+                                "blend steps left {0} -> {1} over a gap of {2} updates", _prevSteps, steps, gap));
+                        _blending = steps > 0;
+                    }
+                    else if (restarted)
                     {
                         BlendsChecked++;
                         _blending = true;
