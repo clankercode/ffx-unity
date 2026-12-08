@@ -102,6 +102,10 @@ int32_t ffxu_weapon_model(ffxu_game *g, int64_t record);
 /* Lane B121: an item's 2D menu icon index (sheet 0x3dc0, menu_us/d3d11/icon.dds.phyre) from
  * item.bin byte +0x14 for item ids 0x2000..0x2fff; -1 when unknown or not an item. */
 int32_t ffxu_item_icon(ffxu_game *g, int64_t id);
+/* Lane B145: one motion clip of a character (e.g. "c001", 0x109e) as plain floats
+ * (u32 frames, u32 bones, f32 fps, then frames*bones*10 floats: t[3], r[4], s[3]);
+ * 0 and empty buf when closed, unknown or missing. */
+int32_t ffxu_classic_motion_clip(const char *name, uint32_t motion, ffxu_buf *out);
 int32_t ffxu_loc_text(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text_utf8(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 
