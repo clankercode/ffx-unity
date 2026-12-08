@@ -2,7 +2,7 @@
  * FFXU (lane B154, blitz-ui): read-only state of a blitzball match.
  *
  * A match is one Atel event script (bltz0000 in room 62; bltz0002 for later
- * matches). Its state is the script's variables, read through the event's own
+ * matches; bltz0005 the Luca tutorial in room 355). Its state is the script's variables, read through the event's own
  * variable table (storage 6 of ctrl work 0's script block, the score from the
  * save), and the swimmers' and the ball's worker positions. Read once per game
  * update while g_AtelEventBltzFlag (0x01327100) is set and the event is a
@@ -31,6 +31,9 @@ typedef struct ffxu_game ffxu_game;
  *                                0x04 half_end (v214)
  *                                0x08 later_match (bltz0002)
  *                                0x10 ball (the ball's position is valid)
+ *                                0x20 tutorial (bltz0005: holder v69, slot base
+ *                                     v80, slots 0-5, ball worker 8; no score,
+ *                                     clock or menu)
  *   14 u8  holder (v166: slot 0-7 the player's team, 8-15 the opponents; 0xff unknown)
  *   15 u8  slot_base (v175: worker of slot 0)
  *   16 u8  score_a (v11, the player's team)   17 u8 score_b (v12)
@@ -43,7 +46,7 @@ typedef struct ffxu_game ffxu_game;
  *   31 u8  reserved (0)
  *   32 i32 aim_x (v125)  36 i32 aim_y (v126)  40 i32 keeper (v135): the shot mini-game
  *   44 u16 slot_mask (bit s: slot s has a position)   46 u16 reserved (0)
- *   48 f32[3] ball (worker 18's position)
+ *   48 f32[3] ball (worker 18's position; worker 8 in the tutorial)
  *   60 f32[16][3] slots (worker slot_base + s's position, game units)
  *  252 u32 reserved (0)
  *  256 i16[4][16] stats (per slot: v59, v61, v63, v69)

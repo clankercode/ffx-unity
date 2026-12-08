@@ -40,6 +40,9 @@ namespace FFXU.Runtime.SelfTests
         private double _costSeconds;
         private readonly List<Vector2Int> _sizes = new();
         private bool _sizesDone, _costInDone, _costing;
+        // the tutorial's topic to play once before its last row ends it (--blitz-drill, 0 none; 3 = passing)
+        private int _drill = 3;
+        private bool _drillPicked;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -68,6 +71,7 @@ namespace FFXU.Runtime.SelfTests
             _shotEvery = Math.Max(1, GameSettings.Int("blitz-shot-every", 5));
             _speed = Math.Clamp(GameSettings.Int("blitz-speed", 1), 1, 8);
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
+            _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
             if (GameSettings.Arg("blitz-sizes") is { Length: > 0 } sizes)
                 foreach (var one in sizes.Split(','))
                 {
@@ -171,7 +175,8 @@ namespace FFXU.Runtime.SelfTests
                 // answer the game's windows: a choice or a plain waiting window, one Confirm tap at a time
                 if (unchecked(s.Update - lastTapUpdate) >= 20 && (openFor < 0 || openFor >= ChoiceHoldUpdates))
                 {
-                    int scan = KeyFor(s, ui);
+                    int scan = KeyFor(s, ui, _drillPicked ? -1 : _drill, out bool pickedDrill);
+                    if (pickedDrill) { _drillPicked = true; Log($"tutorial: topic {_drill} picked"); }
                     if (scan != 0)
                     {
                         lastTapUpdate = s.Update;
@@ -216,18 +221,27 @@ namespace FFXU.Runtime.SelfTests
             return $"{n[0]}/{n[1]}/{n[2]}/{n[3]}/{n[4]}";
         }
 
-        private const int DownScan = 0xd0, TriangleScan = 0x2f;
+        private const int DownScan = 0xd0, UpScan = 0xc8, TriangleScan = 0x2f;
 
-        // The key the game waits for: in the tutorial's topic list (bltz0005, the last row ends it) Down to the last
-        // row, then Confirm; a "press [V]" prompt gets Triangle (V); any other choice or waiting window Confirm.
-        private static int KeyFor(Snapshot s, Ui? ui)
+        // The key the game waits for: in the tutorial's topic list (bltz0005, the last row ends it) the drill's row
+        // once, then the last row; a "press [V]" prompt gets Triangle (V); any other choice or waiting window Confirm.
+        private static int KeyFor(Snapshot s, Ui? ui, int drill, out bool pickedDrill)
         {
+            pickedDrill = false;
             bool tutorial = s.World.Event.IndexOf("bltz0005", StringComparison.Ordinal) >= 0;
             foreach (var m in s.Messages)
             {
                 if (m.State != 2) continue;
                 int rows = (int)(m.Flags >> 8);
-                if (tutorial && m.Choice >= 0 && rows > 4 && m.Choice < rows - 1) return DownScan;
+                if (tutorial && m.Choice >= 0 && rows > 4)
+                {
+                    // one topic first (its drill shows the swimmers), then the last row
+                    int target = drill > 0 && drill < rows - 1 ? drill : rows - 1;
+                    if (m.Choice < target) return DownScan;
+                    if (m.Choice > target) return UpScan;
+                    pickedDrill = target != rows - 1;
+                    return ConfirmScan;
+                }
                 string text = ui?.GameText is { } t ? MessageView.Clean(t.Message(s, m)) : "";
                 if (text.IndexOf("[V]", StringComparison.Ordinal) >= 0) return TriangleScan;
                 // the half-time / set-up menu (room 347, bltz0200: "ability setting, the six players, OK"): Down to OK,

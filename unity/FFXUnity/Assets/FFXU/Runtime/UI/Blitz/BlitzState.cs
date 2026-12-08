@@ -28,6 +28,8 @@ namespace FFXU.Runtime.UI.Blitz
         public const ushort FlagHalfEnd = 0x04;
         public const ushort FlagLaterMatch = 0x08;
         public const ushort FlagBall = 0x10;
+        /// <summary>The Luca tutorial (bltz0005): six swimmers, no score, clock or menu.</summary>
+        public const ushort FlagTutorial = 0x20;
 
         public uint Update;
         public ushort Flags;
@@ -47,6 +49,7 @@ namespace FFXU.Runtime.UI.Blitz
         public bool Active => (Flags & FlagActive) != 0;
         public bool MenuUp => (Flags & FlagMenu) != 0;
         public bool HasBall => (Flags & FlagBall) != 0;
+        public bool Tutorial => (Flags & FlagTutorial) != 0;
         public bool HolderKnown => Holder < Slots;
         public bool HolderIsOurs => Holder < TeamSize;
         public bool HasSlot(int slot) => (uint)slot < Slots && (SlotMask & (1 << slot)) != 0;
