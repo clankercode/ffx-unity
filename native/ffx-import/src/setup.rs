@@ -258,11 +258,30 @@ pub fn import_all(
     let (_, failed) = counts
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if failed == 0 {
+    let rig_err = importer.import_rig_maps(&cache).err();
+    if failed == 0 && rig_err.is_none() {
         Ok(())
+    } else if let Some(e) = rig_err
+        && failed == 0
+    {
+        Err(format!("Could not write character rig maps: {e}"))
     } else {
         Err(format!(
             "Could not prepare {failed} assets. Check cache space or start with on-demand import."
         ))
     }
+}
+
+/// Write `<cache>/chr/<model>.rig.json` for every character and monster model
+/// in `game` without re-importing any `.glb` files.
+///
+/// # Errors
+/// Returns an error if the cache path is rejected, the archive cannot be opened,
+/// or writing a rig map fails.
+pub fn import_rig_maps(game: &Path, cache: &Path) -> Result<crate::rig::RigReport, String> {
+    let cache = crate::cache_directory(cache, game).map_err(|e| e.to_string())?;
+    let importer = crate::Importer::open(game).map_err(|e| e.to_string())?;
+    importer
+        .import_rig_maps(&cache)
+        .map_err(|e| e.to_string())
 }
