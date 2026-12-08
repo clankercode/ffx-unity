@@ -185,12 +185,15 @@ namespace FFXU.Runtime.SelfTests
             {
                 // a line down and back (a short last line puts the game's cursor in column 0, so compare lines)
                 int before = page.State.Cursor, beforeLine = page.State.CursorRow;
-                page.WheelForTest(DownScan);
-                yield return WaitUntil(() => page.State.Cursor != before && !page.Driver.Busy, "wheel down");
+                // on the last line the wheel goes up first (the game's list stops at its ends)
+                bool last = beforeLine >= (st.RowCount - 1) / AbilitiesModel.Columns;
+                int away = last ? UpScan : DownScan, back = last ? DownScan : UpScan;
+                page.WheelForTest(away);
+                yield return WaitUntil(() => page.State.Cursor != before && !page.Driver.Busy, last ? "wheel up" : "wheel down");
                 if (_done) yield break;
                 if (page.Model.ShowScrollBar) yield return Capture($"04-member-{st.Chr}-scroll.png");
-                page.WheelForTest(UpScan);
-                yield return WaitUntil(() => page.State.CursorRow == beforeLine && !page.Driver.Busy, "wheel up");
+                page.WheelForTest(back);
+                yield return WaitUntil(() => page.State.CursorRow == beforeLine && !page.Driver.Busy, last ? "wheel down" : "wheel up");
             }
             yield return Capture($"03-member-{st.Chr}.png");
         }
