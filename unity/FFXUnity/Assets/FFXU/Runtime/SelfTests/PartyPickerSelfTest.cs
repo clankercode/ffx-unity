@@ -358,12 +358,31 @@ namespace FFXU.Runtime.SelfTests
 
         private SelfTestInput? _input;
 
+        private static int CountDevices<T>() where T : InputDevice
+        {
+            int n = 0;
+            foreach (var d in InputSystem.devices) if (d is T) n++;
+            return n;
+        }
+
         private IEnumerator DeviceMove(PartyPickerView picker, string what, Func<IEnumerator> down, Func<IEnumerator> up)
         {
             int from = picker.State.Cursor;
             yield return WaitUntil(() => picker.State.InputReady, $"{what}: input ready");
             if (_done) yield break;
-            yield return down();
+            // a device tap can be lost when another device becomes current between the press and the game's poll (the
+            // game reads Keyboard.current / the current pad): log what the game saw and tap again, up to three times
+            for (int attempt = 0; attempt < 3 && picker.State.Cursor == from; attempt++)
+            {
+                int sent0 = GameInput.PressesSent[DownScan];
+                yield return down();
+                double until = Time.realtimeSinceStartupAsDouble + 1.0;
+                while (picker.State.Cursor == from && Time.realtimeSinceStartupAsDouble < until) yield return null;
+                if (picker.State.Cursor == from)
+                    Debug.Log($"ffx selftest picker: {what} tap {attempt + 1} not seen: Down presses sent {GameInput.PressesSent[DownScan] - sent0}, "
+                        + $"current keyboard {Keyboard.current?.name ?? "none"}, current pad {Gamepad.current?.name ?? "none"}, "
+                        + $"keyboards {CountDevices<Keyboard>()}, pads {CountDevices<Gamepad>()}, game {picker.State.Mode} ready {picker.State.InputReady}");
+            }
             yield return WaitUntil(() => picker.State.InputReady && picker.State.Cursor != from, $"{what} moves the cursor");
             if (_done) yield break;
             int moved = picker.State.Cursor;

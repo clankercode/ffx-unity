@@ -452,6 +452,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             private readonly Label _name, _level, _hp, _mp;
             private readonly VisualElement _hpBar, _mpBar;
             private readonly int _slot;
+            private int _shownLevel = -1;
+            private uint _shownHp = uint.MaxValue, _shownMaxHp = uint.MaxValue, _shownMp = uint.MaxValue, _shownMaxMp = uint.MaxValue;
 
             internal Card(VisualElement parent, PartyPickerStage stage, int slot)
             {
@@ -489,11 +491,20 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Root.EnableInClassList("picker-card-greyed", row.Greyed);
                 Root.EnableInClassList("picker-card-active", row.Active);
                 Ui.Text(_name, row.Name);
-                Ui.Text(_level, $"S.Lv {row.Level}");
-                Ui.Text(_hp, $"HP {row.Hp}/{row.MaxHp}");
-                Ui.Text(_mp, $"MP {row.Mp}/{row.MaxMp}");
-                Fill(_hpBar, row.Hp, row.MaxHp);
-                Fill(_mpBar, row.Mp, row.MaxMp);
+                // the numbers' strings are built only when they change (the card rebinds every game update)
+                if (row.Level != _shownLevel) { _shownLevel = row.Level; Ui.Text(_level, $"S.Lv {row.Level}"); }
+                if (row.Hp != _shownHp || row.MaxHp != _shownMaxHp)
+                {
+                    _shownHp = row.Hp; _shownMaxHp = row.MaxHp;
+                    Ui.Text(_hp, $"HP {row.Hp}/{row.MaxHp}");
+                    Fill(_hpBar, row.Hp, row.MaxHp);
+                }
+                if (row.Mp != _shownMp || row.MaxMp != _shownMaxMp)
+                {
+                    _shownMp = row.Mp; _shownMaxMp = row.MaxMp;
+                    Ui.Text(_mp, $"MP {row.Mp}/{row.MaxMp}");
+                    Fill(_mpBar, row.Mp, row.MaxMp);
+                }
                 Model.Sync(_slot);
             }
 
