@@ -398,7 +398,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Text(_countBadge, _model.StatusBadge);
             Ui.Text(_prompt, _model.Prompt);
             _prompt.EnableInClassList("items-prompt-bar", _model.BarFocused);
-            _prompt.EnableInClassList("items-prompt-picking", _state.PickCount == 1);
+            _prompt.EnableInClassList("items-prompt-picking",
+                _model.TargetFocused || (_state.PickCount == 1 && _model.Focus is ItemsFocus.ItemListSort or ItemsFocus.GearListSort));
 
             // Top bar
             _barRow.EnableInClassList("items-bar-focused", _model.BarFocused);

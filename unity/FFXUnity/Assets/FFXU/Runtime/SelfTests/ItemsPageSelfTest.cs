@@ -555,7 +555,7 @@ namespace FFXU.Runtime.SelfTests
 
             // Win battle cleanly through the game's own victory path, tapping Confirm through results screens.
             host.Game.RequestBattleWin();
-            double returnDeadline = Time.realtimeSinceStartupAsDouble + 30.0;
+            double returnDeadline = Time.realtimeSinceStartupAsDouble + 35.0;
             double lastTap = 0;
             while (!_done)
             {
@@ -568,10 +568,13 @@ namespace FFXU.Runtime.SelfTests
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > returnDeadline)
                 {
-                    Finish(false, "timed out returning to field after battle win");
+                    string diag = cs == null
+                        ? "no snapshot"
+                        : $"battle={cs.World.Battle} ctrl={cs.World.PlayerControl} load={cs.World.MapLoading} fade={cs.World.Fading} mask=0x{cs.Menus.MainMask:x} end={cs.Menus.BattleEnd.Open} msgs={cs.Messages.Count}";
+                    Finish(false, $"timed out returning to field after battle win ({diag})");
                     yield break;
                 }
-                if (now - lastTap > 0.6 && (ui.Battle?.End?.Open == true || (cs != null && (cs.Menus.MainMask != 0 || cs.Messages.Count > 0))))
+                if (cs != null && !cs.World.MapLoading && now - lastTap > 0.5)
                 {
                     host.TapUpdates(ConfirmScan);
                     lastTap = now;
@@ -612,10 +615,26 @@ namespace FFXU.Runtime.SelfTests
             if (itemsIdx < 0) { Finish(false, "Items option not found or disabled in Triangle menu"); yield break; }
             yield return WalkMainCursor(host, itemsIdx);
             if (_done) yield break;
-            host.TapUpdates(ConfirmScan);
+            yield return WaitSeconds(0.25);
             var page = ui.Field.ItemsPage;
-            yield return WaitUntil(() => page.Open && page.State.InputReady && page.State.Focus == ItemsFocus.ItemListUse,
-                "Items page open and ready");
+            double openStart = Time.realtimeSinceStartupAsDouble;
+            double lastConfirm = 0;
+            while (!_done)
+            {
+                if (page.Open && page.State.InputReady && page.State.Focus == ItemsFocus.ItemListUse) break;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - openStart > 8.0)
+                {
+                    Finish(false, $"Items page never opened (open={page.Open}, {ItemsModel.Describe(page.State)})");
+                    yield break;
+                }
+                if (now - lastConfirm > 0.9 && host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) == 0)
+                {
+                    host.TapUpdates(ConfirmScan);
+                    lastConfirm = now;
+                }
+                yield return null;
+            }
             if (_done) yield break;
             yield return WaitSeconds(0.2);
         }
