@@ -155,5 +155,20 @@ namespace FFXU.Tests
             Assert.That(FieldMenuView.Section((1u << 2) | (1u << 3), pages, out _), Is.EqualTo(3));
             Assert.That(FieldMenuView.Section((1u << 21) | (1u << 19), pages, out _), Is.EqualTo(19));
         }
+
+        [Test]
+        public void ShowingAndHidingAPageUpdatesItsOpenFlagAndRowsDriveGate()
+        {
+            var items = new ItemsPage(Root, null);
+            Assert.That(items.Open, Is.False);
+            Assert.That(items.Rows!.Drives, Is.False);
+            items.Show(true);
+            Assert.That(items.Open, Is.True);
+            Assert.That(items.Rows!.Drives, Is.True);
+            // hiding the page when Target cards cover it must disable its MenuList drive gate (B29)
+            items.Show(false);
+            Assert.That(items.Open, Is.False);
+            Assert.That(items.Rows!.Drives, Is.False);
+        }
     }
 }

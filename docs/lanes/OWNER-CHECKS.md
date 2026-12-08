@@ -1008,6 +1008,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Does it follow ×2/×4, freeze under Pause and Esc, and stop when the swap screen shuts?
      Result:
 
+140. **The party picker: your party as posed 3D cards** (lane B150 `party-picker`; landed 167a0d2c; next build).
+     Use a save with 3 members and one with 7, in both looks (F7), at 16:9 and at 21:9 or 4:3 if you can.
+     1. Press Triangle, then choose Status, Abilities, Equipment, Overdrive and Sphere Grid in turn. Each shows the
+        party as cards with 3D models in their battle idle. The game's cursor card is outlined in orange, members
+        the game won't take are greyed (and refuse Confirm), all cards fit, and no head or weapon is cut off.
+     2. Arrow keys and pad move; Confirm opens the right member; hover highlights; a click opens that member (a
+        quick second click never confirms twice). Back and the mouse back button go back.
+     3. In Status, L1/R1 or a click on a small model in the strip changes the member; the strip's highlight and the
+        3D outline follow.
+     4. In Items, Use an item: "on whom" hides the item list behind the cards; a click uses it once; greyed members
+        refuse.
+     5. Open and close a few times; F7 while open (also paused on Esc) restyles cleanly; idles freeze while paused.
+     Expected: the picker always agrees with the game, and a click is the same as walking the cursor and Confirm.
+     Known: the Status page itself is still the old text page (its own lane comes next).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
