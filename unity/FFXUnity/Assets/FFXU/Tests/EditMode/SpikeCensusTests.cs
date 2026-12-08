@@ -33,5 +33,16 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(SpikeCensus.Flips(0f, 0f, 1f), "a hidden bone shown");
             Assert.IsFalse(SpikeCensus.Flips(1f, 0f, 0f), "a bone hidden");
         }
+
+        [Test]
+        public void ABoneThatSpinsInPlaceMovesItsProbe()
+        {
+            // the census's turn rule: a point off the bone along its axes; a half-turn for one frame swings it through
+            Vector3 place = Vector3.zero, off = Vector3.one * 2f;
+            var before = place + off;
+            var spun = place + Quaternion.Euler(0, 180, 0) * off;
+            Assert.IsTrue(SpikeCensus.IsSpike(before, spun, before, 1f), "spun for one frame");
+            Assert.IsFalse(SpikeCensus.IsSpike(place, place, place, 1f), "the bone's own place never moved");
+        }
     }
 }
