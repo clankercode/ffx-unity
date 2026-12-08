@@ -1912,6 +1912,8 @@ namespace FFXU.Runtime
         }
         internal sealed class BoneDriver
         {
+            /// <summary>Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> restores skipping rigid parts on mixed skinned+rigid models.</summary>
+            internal static bool LegacySkipMixedRigid = GameSettings.Flag("missing-geo-legacy");
             private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix, Matrix4x4 RetargetOffset, bool HasOffset)[] _bones;
             private readonly Dictionary<Transform, int> _boneElements = new();
             private readonly (Transform Target, int Model, Matrix4x4 ParentInv)[] _rigid;
@@ -1998,27 +2000,33 @@ namespace FFXU.Runtime
                         HasRetargetOffset = _bones[i].HasOffset ? (byte)1 : (byte)0,
                     };
                 }
-                _rigid = _bones.Length == 0 ? BuildRigid(root, instance.Parts) : Array.Empty<(Transform, int, Matrix4x4)>();
+                // Lane B159: mixed skinned+rigid models (32 models including m133 Crane, m110 Oblitzerator, m111, m131,
+                // m132, s006/s024/s026..s028) carry both a SkinnedMeshRenderer and rigid MeshRenderers driven by
+                // Models[id].Base. Always build rigid entries for non-skinned parts.
+                _rigid = (_bones.Length == 0 || !LegacySkipMixedRigid)
+                    ? BuildRigid(root, instance.Parts)
+                    : Array.Empty<(Transform, int, Matrix4x4)>();
             }
             internal bool TryMappedElement(Transform bone, out int element) => _boneElements.TryGetValue(bone, out element);
             /// <summary>
-            /// Lane B46: the transforms of a rigid (unskinned) actor that <see cref="BoneDriver"/> drives directly.
-            /// glTFast puts primitive 0 of a mesh on the glTF node itself and extra primitives (<c>Number &gt; 0</c>,
-            /// such as Brotherhood's cloth tassels on <c>w001</c>) as child GameObjects under that node with an
-            /// identity local transform. Driving those children too applies the model's bone matrix twice (<c>M * M</c>),
-            /// pulling unsimulated (weight-0) cloth anchors and culling bounds away from the weapon. Any extra
-            /// primitive parented under a driven primary primitive inherits its transform and is skipped here.
+            /// Lane B46 &amp; B159: the transforms of rigid (unskinned) parts that <see cref="BoneDriver"/> drives directly
+            /// (both on skinless models and on mixed skinned+rigid models). Skinned renderers are driven by <see cref="_bones"/>
+            /// and skipped here. glTFast puts primitive 0 of a mesh on the glTF node itself and extra primitives
+            /// (<c>Number &gt; 0</c>, such as Brotherhood's cloth tassels on <c>w001</c>) as child GameObjects under that node
+            /// with an identity local transform. Driving those children too applies the model's bone matrix twice (<c>M * M</c>),
+            /// pulling unsimulated (weight-0) cloth anchors and culling bounds away from the weapon. Any extra primitive
+            /// parented under a driven primary primitive inherits its transform and is skipped here.
             /// </summary>
             internal static (Transform Target, int Model, Matrix4x4 ParentInv)[] BuildRigid(
                 Transform root, IReadOnlyList<ClassicLibrary.Part> parts)
             {
                 var driven = new HashSet<Transform>();
                 foreach (var p in parts)
-                    if (p.Number == 0 && p.Renderer != null) driven.Add(p.Renderer.transform);
+                    if (p.Number == 0 && p.Renderer != null && p.Renderer is not SkinnedMeshRenderer) driven.Add(p.Renderer.transform);
                 var rigid = new List<(Transform, int, Matrix4x4)>();
                 foreach (var p in parts)
                 {
-                    if (p.Renderer == null) continue;
+                    if (p.Renderer == null || p.Renderer is SkinnedMeshRenderer) continue;
                     var t = p.Renderer.transform;
                     if (p.Number > 0)
                     {
@@ -2097,9 +2105,8 @@ namespace FFXU.Runtime
             public Transform? PosedPart(Actor a, Transform root)
             {
                 Transform? best = null; int least = int.MaxValue;
-                if (_bones.Length != 0)
+                if (_bones.Length != 0 && _decoded >= 0)
                 {
-                    if (_decoded < 0) return null;
                     for (int i = 0; i < _bones.Length; i++)
                     {
                         if (!CurrentPose(i).Solid) continue;
@@ -2110,7 +2117,7 @@ namespace FFXU.Runtime
                         for (var t = _bones[i].Target; t != null && t != root; t = t.parent) depth++;
                         if (depth < least) { least = depth; best = _bones[i].Target; }
                     }
-                    return best;
+                    if (best != null) return best;
                 }
                 foreach (var (t, id, inv) in _rigid)
                 {
