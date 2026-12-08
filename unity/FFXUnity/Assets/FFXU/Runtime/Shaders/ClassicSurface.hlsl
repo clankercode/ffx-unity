@@ -43,8 +43,7 @@ float4 _ffx_target_mask_value;
 TEXTURE2D_X_FLOAT(_ffx_target_scene_depth);
 float4 _ffx_target_id_scale; // xy: full-res / id-res, zw: full-res - 1
 #endif
-// lane R11 (water): 1 while the planar reflection's mirrored view draws (the 2D layers and the water itself stay out of it)
-float _FfxuWaterMirror;
+// (_FfxuWaterMirror is declared in RoomSceneryClip.hlsl, included via SeeThrough.hlsl)
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
 #if FFX_CLOTH
     float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5; float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;

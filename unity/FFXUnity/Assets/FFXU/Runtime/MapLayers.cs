@@ -34,10 +34,11 @@ namespace FFXU.Runtime
         private int _map = -1;
         // lane R13: the room rebuilt in 3D (Remastered; never made in a Classic-only run, so the sweep's frames are untouched)
         private RebuiltRoom? _rebuilt;
-        private bool _rebuiltOrdered, _hasRoomPainting;
-        private Vector4 _lastRoomPainting;
+        private bool _rebuiltOrdered, _hasRoomPainting, _hasSceneryBounds;
+        private Vector4 _lastRoomPainting, _lastSceneryBounds;
         private readonly List<Renderer> _farFirst = new();
         private static readonly int RoomPaintingId = Shader.PropertyToID("_FfxuRoomPainting");
+        private static readonly int SceneryBoundsId = Shader.PropertyToID("_FfxuSceneryBounds");
         /// <summary>Lane R13: the room is drawn rebuilt in 3D this frame (planes and a walk-mesh floor, not flat layers).</summary>
         internal bool RebuiltDrawing => _rebuilt?.Drawing == true;
         /// <summary>Lane R13: the rebuild of the shown room (null: none, Classic-only, or not a 2D room).</summary>
@@ -109,6 +110,42 @@ namespace FFXU.Runtime
             return bottomY > -1f + 1e-4f || topY < 1f - 1e-4f;
         }
         /// <summary>
+        /// Lane B164 (water-edges): true when a 2D painted room needs <see cref="RoomSideFill"/> and 3D scenery clipping.
+        /// UI prerender overlays over a 3D world (<paramref name="uiOverlay"/>, e.g. swin02/slik00 travel map) never
+        /// activate side fill or clip the 3D scene behind them.
+        /// </summary>
+        internal static bool ShouldShowSideFill(int visibleCount, bool uiOverlay, float windowAspect, Vector4 window) =>
+            visibleCount > 0 && !uiOverlay && NeedsFill(windowAspect, window);
+        /// <summary>
+        /// Lane B164 (water-edges): logical NDC clip bounds <c>(leftX, rightX, bottomY, topY)</c> for 3D scenery,
+        /// water, flora and effects in a 2D room while <see cref="RoomSideFill"/> is active; <see cref="Vector4.zero"/>
+        /// (disabled: <c>rightX &lt;= leftX</c>) everywhere else. Characters (<c>FFX_CHARACTER</c>) are never clipped
+        /// and may still walk over the fill.
+        /// </summary>
+        internal static Vector4 SceneryClipBounds(bool active, bool uiOverlay, float windowAspect, Vector4 window)
+        {
+            if (!active || uiOverlay || !NeedsFill(windowAspect, window)) return Vector4.zero;
+            float scaleX = HorizontalScale(windowAspect);
+            var (leftX, rightX) = PaintingBoundsNdcFromScale(scaleX, window.z);
+            var (bottomY, topY) = PaintingVerticalBoundsNdc(window);
+            bool horiz = scaleX < 1f - 1e-4f && (leftX > -1f || rightX < 1f);
+            bool vert = bottomY > -1f + 1e-4f || topY < 1f - 1e-4f;
+            if (!horiz && !vert) return Vector4.zero;
+            return new Vector4(horiz ? leftX : -2f, horiz ? rightX : 2f, vert ? bottomY : -2f, vert ? topY : 2f);
+        }
+        private void SetSceneryBounds(Vector4 bounds)
+        {
+            if (_hasSceneryBounds && bounds == _lastSceneryBounds) return;
+            _lastSceneryBounds = bounds;
+            _hasSceneryBounds = true;
+            Shader.SetGlobalVector(SceneryBoundsId, bounds);
+        }
+        private void ClearSideFill()
+        {
+            _sideFill?.SetInactive();
+            SetSceneryBounds(Vector4.zero);
+        }
+        /// <summary>
         /// Maps a 2D layer PS2 pixel (<paramref name="px"/> in 0..512, <paramref name="py"/> in 0..448) to logical
         /// NDC, mirroring <c>ClassicSurface.hlsl</c>'s <c>FFX_LAYER</c> vertex block.
         /// </summary>
@@ -155,7 +192,9 @@ namespace FFXU.Runtime
         internal static bool RebuildOff => GameSettings.Flag("no-rooms-3d");
         internal void Dispose()
         {
-            _animations?.Dispose(); _animations = null; _sideFill?.Dispose(); _sideFill = null;
+            _animations?.Dispose(); _animations = null;
+            ClearSideFill();
+            _sideFill?.Dispose(); _sideFill = null;
             _rebuilt?.Dispose(); _rebuilt = null; _hasRoomPainting = false;
         }
         internal void Load(ClassicLibrary lib, Transform parent, string level, CancellationToken cancel)
@@ -191,7 +230,7 @@ namespace FFXU.Runtime
             _animations?.Dispose(); _animations = null;
             _shown = level; _layers.Clear(); _meshes.Clear(); _map = -1;
             _model = level == _ready ? _readyModel : null;
-            if (_model == null) { _sideFill?.SetInactive(); return; }
+            if (_model == null) { ClearSideFill(); return; }
             _model.Root.SetActive(true);
             foreach (var part in _model.Parts)
             {
@@ -212,7 +251,7 @@ namespace FFXU.Runtime
         internal void Tick(Snapshot s, float far, GameStateView.CameraFrame c)
         {
             if (_ready == _shown && _readyModel != null && _readyModel != _model) Show(_shown);
-            if (_layers.Count == 0) { _sideFill?.SetInactive(); return; }
+            if (_layers.Count == 0) { ClearSideFill(); return; }
             if (_map != s.World.Map)
             {
                 _map = s.World.Map;
@@ -254,13 +293,15 @@ namespace FFXU.Runtime
                     Shader.SetGlobalVector(RoomPaintingId, painting);
                 }
             }
-            if (_visible.Count > 0 && NeedsFill(aspect, window))
+            bool uiOverlay = live != null && live.Off;
+            if (ShouldShowSideFill(_visible.Count, uiOverlay, aspect, window))
             {
                 var (bottomY, topY) = PaintingVerticalBoundsNdc(window);
                 _sideFill ??= RoomSideFill.Create();
                 _sideFill?.SetActive(_visible, scaleX, window, bottomY, topY);
+                SetSceneryBounds(SceneryClipBounds(true, uiOverlay, aspect, window));
             }
-            else _sideFill?.SetInactive();
+            else ClearSideFill();
         }
     }
 }
