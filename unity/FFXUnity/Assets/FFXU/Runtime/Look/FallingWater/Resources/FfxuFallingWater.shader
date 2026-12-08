@@ -79,9 +79,10 @@ Shader "FFXU/Look/FallingWater"
                 else if (form > 1.5 && form < 2.5) c = float4(2 * i.c.a * i.c.rgb, i.c.a);
                 else if (form > 2.5) c = float4(2 * i.c.a * i.c.rgb, 2 * i.c.a);
                 c = saturate(c);
-                // a clamped sheet holds its picture still: a soft shimmer runs down it instead
+                // a clamped sheet holds its picture still, and a strip never scrolls (its UVs are an atlas sprite,
+                // FallingWaterRuntime.ScrollOf): a soft shimmer runs down them instead, so they still flow
                 bool still = i.address.x > 2.5 || i.address.y > 2.5;
-                if (still && part < .5)
+                if (still && part < .5 || part > .5 && part < 1.5)
                     c *= .8 + .4 * Noise2(float2(i.fall.x * .08 + i.fall.w * 9, (i.fall.y - _FwTime * 160) * .025));
                 // a splash breathes a little instead of holding one picture
                 if (part > 1.5) c *= .82 + .18 * sin(_FwTime * 3.1 + i.fall.w * 6.2831);
