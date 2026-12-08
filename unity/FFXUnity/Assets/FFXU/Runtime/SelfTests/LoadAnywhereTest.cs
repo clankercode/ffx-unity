@@ -32,23 +32,26 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(1100)]
     internal sealed class LoadAnywhereTest : MonoBehaviour
     {
-        private enum Phase { Boot, Saving, Arrange, Settle, Loading, Again, AgainLoading, Repeat, RepeatLoading, Done }
-        private enum Place { Cutscene, Dialogue, Movie, FieldMenu, Battle, MapChange }
+        private enum Phase { Boot, Saving, Arrange, Settle, ShotHome, ShotPage, ShotPrompt, Loading, Again, AgainLoading, Repeat, RepeatLoading, Done }
+        private enum Place { Cutscene, Dialogue, Movie, FieldMenu, Battle, MapChange, Title }
         private static readonly Place[] AllPlaces = { Place.Cutscene, Place.Dialogue, Place.Movie, Place.FieldMenu, Place.Battle, Place.MapChange };
         /// <summary>The places to load from: all, or <c>--load-anywhere-places=FieldMenu,Battle</c> (a retry of some).</summary>
         private Place[] Places = AllPlaces;
-        private const int Title = 0x17, Triangle = 0x2f, Repeats = 10;
+        private bool _shots, _noRepeat, _tookCoverShot;
+        private const int TitleMap = 0x17, Triangle = 0x2f, Repeats = 10;
         /// <summary>The most resident memory may grow over loads 2-10 (nine round trips through a cutscene): about
         /// 20 MB a load, well above allocator noise; a load that kept its map, movie or effects would go over it.</summary>
         private const double LeakLimitMb = 180;
         /// <summary>B95's cap on one room load (RoomLoadHold.DefaultLimitSeconds), plus the cover's fade.</summary>
         private const double BlackCap = RoomLoadHold.DefaultLimitSeconds + 1;
         private Phase _phase;
-        private int _place, _repeat, _notices, _armedLoads;
+        private int _place, _repeat, _notices;
         private double _started, _at, _controlSince, _blackSince = -1, _longestBlack, _lastTap;
         private bool _done, _sawTitle, _armed, _fired, _sawLeave;
         private SaveEntry? _target;
         private ushort _map, _story;
+        private uint _gil, _playTime;
+        private int _music;
         private string _party = "";
         private FfxGame? _game;
         private GameHost? _host;
@@ -77,12 +80,14 @@ namespace FFXU.Runtime
             if (GameSettings.Arg("data-dir") == null) { Finish(false, "an explicit fresh --data-dir is required"); return; }
             if (GameSettings.Arg("devsave") == null) { Finish(false, "pass --devsave=N (a save that starts in the field)"); return; }
             if (Directory.Exists(Path.Combine(Paths.Data, "anywhere"))) Finish(false, "the data folder already holds saves: use a fresh one");
+            _shots = GameSettings.Flag("load-anywhere-shots");
+            _noRepeat = GameSettings.Flag("load-anywhere-no-repeat");
             if (GameSettings.Arg("load-anywhere-places") is { Length: > 0 } only)
             {
                 var picked = new List<Place>();
                 foreach (var name in only.Split(','))
                     if (Enum.TryParse(name.Trim(), true, out Place p)) picked.Add(p);
-                    else { Finish(false, $"unknown place '{name}' (use {string.Join(",", AllPlaces)})"); return; }
+                    else { Finish(false, $"unknown place '{name}' (use {string.Join(",", AllPlaces)},Title)"); return; }
                 Places = picked.ToArray();
             }
         }
@@ -128,17 +133,52 @@ namespace FFXU.Runtime
                 case Phase.Saving when !ui.SaveBusy && elapsed > .5:
                     _target = ui.SaveLibrary.Read().Find(e => !e.Stock);
                     if (_target == null) { Finish(false, "the quick save was not written"); return; }
-                    (_map, _story, _party) = (w.Map, w.Story, Party(s));
-                    Debug.Log($"ffx selftest: load anywhere: save A is {_target.ShortName}: map {_map}, story {_story}, party {_party}");
+                    (_map, _story, _party, _gil, _playTime, _music) = (w.Map, w.Story, Party(s), s.Save.Gil, s.Save.PlayTime, s.Effects.Music);
+                    Debug.Log($"ffx selftest: load anywhere: save A is {_target.ShortName}: map {_map}, story {_story}, party {_party}, gil {_gil}, play {_playTime}s, music {_music}");
                     Next(Phase.Arrange, now); break;
                 case Phase.Arrange:
                     if (!Arrange(game, ui, now)) return;
                     Next(Phase.Settle, now); break;
                 case Phase.Settle:
                     if (!Ready(s, game, ui, now)) { if (elapsed > 90) Finish(false, $"{Name()}: the place never came: {Describe(s, game, ui)}; input: {host.InputState()}"); break; }
+                    if (_shots && _place == 0 && Places[_place] != Place.Title)
+                    {
+                        bool menu = s.Menus.MainMask != 0 || s.Menus.EscMenu;
+                        _armedAt = (game.LoadAvailability, LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu));
+                        ui.Pause.Open(host, game, false);
+                        Next(Phase.ShotHome, now); break;
+                    }
                     Load(game, ui, s, now, Phase.Loading); break;
-                case Phase.Loading when Loaded(s, settled):
+                case Phase.ShotHome when ui.Pause.Blocking && elapsed > .5:
+                    if (!ui.SavesPageOpen)
+                    {
+                        ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Down = true, AnyKey = true });
+                        ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
+                    }
+                    if (!ui.SavesPageOpen) { Finish(false, $"ShotHome did not open Saves (screen '{ui.Pause.Screen}')"); return; }
+                    Next(Phase.ShotPage, now); break;
+                case Phase.ShotPage when ui.OwnedSaves.Listed && elapsed > .7:
+                    ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
+                    ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
+                    if (!ui.OwnedSaves.Confirming) { Finish(false, $"ShotPage did not open confirmation prompt (status '{ui.OwnedSaves.Status}')"); return; }
+                    Debug.Log($"ffx selftest: load anywhere: UI prompt: \"{ui.OwnedSaves.Prompt}\"");
+                    Next(Phase.ShotPrompt, now); break;
+                case Phase.ShotPrompt when elapsed > .4:
+                    Shot("load-anywhere-prompt");
+                    _tookCoverShot = false;
+                    if (!ui.OwnedSaves.ConfirmAccepts) ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Right = true, AnyKey = true });
+                    ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
+                    _fired = true;
+                    Next(Phase.Loading, now); break;
+                case Phase.Loading:
+                    if (_shots && !_tookCoverShot && LoadingScreen.Instance is { Shown: true, Opacity: >= 0.99f })
+                    {
+                        _tookCoverShot = true;
+                        Shot("load-anywhere-cover");
+                    }
+                    if (!Loaded(s, settled)) break;
                     if (!Check(s, game, "first load")) return;
+                    if (_shots && _place == 0) Shot("load-anywhere-loaded");
                     Next(Phase.Again, now); break;
                 case Phase.Again:
                     Load(game, ui, s, now, Phase.AgainLoading); break;
@@ -149,6 +189,7 @@ namespace FFXU.Runtime
                         + $"then again; longest black {_longestBlack:F2} s{(_sawLeave ? "; the battle was left first" : "")}");
                     _longestBlack = 0; _sawLeave = false; _sawTitle = false;
                     if (++_place < Places.Length) { Next(Phase.Arrange, now); break; }
+                    if (_noRepeat) { Finish(true, string.Join(" | ", _results)); return; }
                     _repeat = 0; Next(Phase.Repeat, now); break;
                 case Phase.Repeat:
                     if (!ui.LoadDevSave(game, 22)) break; // a cutscene each time: the heaviest place to leave
@@ -188,8 +229,11 @@ namespace FFXU.Runtime
             {
                 case Place.Cutscene or Place.Movie: return Dev(game, ui, 22);
                 case Place.Dialogue: return Dev(game, ui, 6);
-                case Place.MapChange: _armedLoads = 0; return Dev(game, ui, 71);
+                case Place.MapChange: return Dev(game, ui, 71);
                 case Place.FieldMenu: return true;
+                case Place.Title:
+                    if (!game.SavesTestHook(1)) { Finish(false, $"title jump refused: {game.LastError}"); return false; }
+                    return true;
                 case Place.Battle:
                     var parts = (GameSettings.Arg("battle") ?? "8,0,4").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g) || !int.TryParse(parts[2], out int m))
@@ -231,6 +275,8 @@ namespace FFXU.Runtime
                 case Place.MapChange:
                     // the developer save's jump is queued (or its new map not started): code 5 is the place
                     return game.LoadAvailability == 5 || w.MapChange;
+                case Place.Title:
+                    return w.Map == TitleMap && game.LoadAvailability == 1;
             }
             return false;
         }
@@ -253,15 +299,24 @@ namespace FFXU.Runtime
         /// save 6 starts on save A's map).</summary>
         private bool Away(World w) => w.Map != _map || w.Story != _story;
 
-        /// <summary>The loaded game is save A's: its map, story value and party.</summary>
+        /// <summary>The loaded game is save A's: its map, story value, party, gil, play time, music, and no leftover UI.</summary>
         private bool Check(Snapshot s, FfxGame game, string what)
         {
             _fired = false;
             var w = s.World;
             string party = Party(s);
-            if (w.Map != _map || w.Story != _story || party != _party)
-            { Finish(false, $"{Name()} {what}: map {w.Map}/{_map}, story {w.Story}/{_story}, party {party}/{_party}"); return false; }
-            if (_sawTitle) { Finish(false, $"{Name()} {what}: the title showed on the way"); return false; }
+            if (w.Map != _map || w.Story != _story || party != _party || s.Save.Gil != _gil)
+            { Finish(false, $"{Name()} {what}: map {w.Map}/{_map}, story {w.Story}/{_story}, party {party}/{_party}, gil {s.Save.Gil}/{_gil}"); return false; }
+            if (s.Save.PlayTime < _playTime || s.Save.PlayTime > _playTime + 15)
+            { Finish(false, $"{Name()} {what}: play time {s.Save.PlayTime}s (save A {_playTime}s)"); return false; }
+            if (s.Messages.Count != 0)
+            { Finish(false, $"{Name()} {what}: {s.Messages.Count} message window(s) survived load"); return false; }
+            if (s.Menus.MainMask != 0)
+            { Finish(false, $"{Name()} {what}: game menu mask 0x{s.Menus.MainMask:x} survived load"); return false; }
+            if (s.Effects.Music != _music)
+            { Finish(false, $"{Name()} {what}: music {s.Effects.Music} (save A {_music})"); return false; }
+            if (_sawTitle && Places[Math.Min(_place, Places.Length - 1)] != Place.Title)
+            { Finish(false, $"{Name()} {what}: the title showed on the way"); return false; }
             if (_longestBlack > BlackCap) { Finish(false, $"{Name()} {what}: black for {_longestBlack:F2} s (cap {BlackCap:F0} s)"); return false; }
             if (GameAudio.LoadDucked) { Finish(false, $"{Name()} {what}: the game's sound is still ducked after the load"); return false; }
             if (Media.MovieView.Instance is { Playing: true })
@@ -269,11 +324,20 @@ namespace FFXU.Runtime
             return true;
         }
 
+        private static void Shot(string name)
+        {
+            string dir = Path.Combine(Paths.Data, "selftest-shots");
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, name + ".png");
+            ScreenCapture.CaptureScreenshot(file);
+            Debug.Log($"ffx selftest: load anywhere: picture {name}.png");
+        }
+
         /// <summary>A title frame or a black stall on screen: the title map shown, or neither a room nor the cover up.</summary>
         private void WatchScreen(double now, Snapshot s, Ui ui)
         {
             if (!_fired && _phase != Phase.RepeatLoading) { _blackSince = -1; return; }
-            if (s.World.Map == Title && StateView3D.Instance?.MapLevel == s.World.Level) _sawTitle = true;
+            if (s.World.Map == TitleMap && StateView3D.Instance?.MapLevel == s.World.Level) _sawTitle = true;
             var world = StateView3D.Instance;
             bool roomShown = world != null && world.MapLevel == s.World.Level && !world.LoadHeld;
             bool cover = LoadingScreen.Instance is { Shown: true } || LoadingScreen.Instance is { Off: true } && LoadCover.Rule.Active;
