@@ -65,8 +65,20 @@ positive frame count and avoids wrapping `end - 1 == -1` (a zero-length clip) to
   a patch-apply check verifies `ffx-state-motion-blend.patch` applies cleanly with `git apply --check` on a clean
   export of the pinned `ffx-rust` revision.
 - Unity EditMode & live checks: `StateReaderTests` verifies C# decode round-trip of the new fields;
-  `--selftest-motion-blend --devsave=7` verifies live hokan countdown and clip bounds across a stand -> walk -> stand
-  motion change on Besaid.
+  `--selftest-motion-blend --devsave=7` verifies on Besaid, for the leader (stand -> walk -> run -> stand) and an
+  NPC: the first count after a change is hokan-1, one step per update until the done bit, each clip's bounds, and
+  loops_left only dropping at a wrap. `SnapshotMotionBlendTests` checks the same rules on fixed samples.
+
+## Offering it upstream
+
+The patch is already in upstream form. It is additive, touches only `ffx-state`, and reads memory without writing it.
+It adds eight `Actor` fields at the end of the motion group, bumps `API_VERSION` 13 → 14, updates the pinned schema
+hash and `docs/state-api.md`, and adds one unit test. The doc comments state the game's rules: the countdown with the
+`flags` bit 16 done bit, the last loop parking at 1, and `0xffff` for no loop. Upstream needs no FFXU code to use it.
+To offer it, export the pinned revision, apply the four patches above it, then apply this one and commit it alone; the
+result is a single commit on `0bdfabe`. FFXU accepts upstream's field names if they differ (see "Dropping it").
+The choice is between offering it now, so upstream carries API 14 and FFXU drops its fifth patch, and carrying it
+until upstream adds motion data of its own.
 
 ## Dropping it
 
