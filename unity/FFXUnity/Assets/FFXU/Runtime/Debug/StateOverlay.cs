@@ -205,7 +205,13 @@ namespace FFXU.Runtime
             var actions = new VisualElement(); card.Add(actions);
             var devsave = new IntegerField("Developer save") { value = 7 };
             var battle = new TextField("Battle (field,group,formation)") { value = "3,0,0" };
-            AttachAction(actions, devsave, "Load", () => Request(g => g.RequestDevSave(devsave.value)));
+            // lane B148: from anywhere: a battle is left first, under the loading cover (SaveController.LoadDevSave)
+            AttachAction(actions, devsave, "Load", () =>
+            {
+                if (GameHost.Instance?.Game is not { } g || UI.Ui.Instance is not { } ui) return;
+                if (ui.LoadDevSave(g, devsave.value)) DevSaveAsked(g);
+                else SetStatus("Another save or load is running.");
+            });
             AttachAction(actions, battle, "Start", () =>
             {
                 var parts = battle.value.Split(',');
@@ -326,6 +332,18 @@ namespace FFXU.Runtime
             var row = new VisualElement(); row.style.flexDirection = FlexDirection.Row;
             field.style.flexGrow = 1; row.Add(field);
             row.Add(new Button(action) { text = text }); parent.Add(row);
+        }
+
+        /// <summary>Lane B148: the developer save waits in the save controller (a battle is left first); its reply comes
+        /// through the request results as before, so the panel waits for it as for any request.</summary>
+        private void DevSaveAsked(FfxGame game)
+        {
+            if (_request) return;
+            if (_held) { ResumeNative(); SetMode(GameHost.Instance!, false, true); }
+            _request = true; _battleAsked = false;
+            _requestUpdate = GameHost.Instance!.View.Current?.Update ?? -1L;
+            _requestDeadline = Time.realtimeSinceStartupAsDouble + 45; // a battle left first, then the load
+            SetStatus(game.LoadAvailability == 3 ? "Leaving the battle, then loading…" : "Request queued");
         }
 
         private void Request(Func<FfxGame, bool> send, bool battle = false)

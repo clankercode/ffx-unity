@@ -159,12 +159,14 @@ namespace FFXU.Runtime.Setup
         }
 
         /// <summary>Called every frame: <paramref name="waiting"/> is true while the next area is not drawn yet.</summary>
-        internal void Tick(bool waiting, double now, ClassicLibrary? library, ShowcaseMemory memory)
+        /// <param name="immediate">Show without <see cref="Delay"/> (lane B148: a load that leaves a battle or a scene
+        /// covers it from the first frame).</param>
+        internal void Tick(bool waiting, double now, ClassicLibrary? library, ShowcaseMemory memory, bool immediate = false)
         {
             MaintainSpare(library, memory, now, waiting);
             if (waiting && !_waiting) Begin(now, library);
             _waiting = waiting;
-            bool show = waiting && now - _since >= Delay;
+            bool show = waiting && (immediate || now - _since >= Delay);
             float target = show ? 1 : 0;
             if (_alpha != target)
             {

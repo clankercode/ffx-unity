@@ -260,23 +260,20 @@ namespace FFXU.Runtime
                     ui.Pause.Open(host, game, false);
                     Next(Phase.BattleHome, now); break;
                 case Phase.BattlePage when page.Listed && elapsed > .7:
-                    if (!Button(page, 0, "Load · Not in battle", false) || !Button(page, 5, "Quick save · Not in battle", false)
-                        || !Button(page, 6, "Load the latest quick save · Not in battle", false)) break;
+                    // lane B148: Load works in battle (the battle is left first); saving stays off
+                    if (!Button(page, 0, "Load", true) || !Button(page, 5, "Quick save · Not in battle", false)
+                        || !Button(page, 6, "Load the latest quick save", true)) break;
                     if (!page.SelectForTest(false, false, _undoId)) break;
                     Next(Phase.BattleShot, now); break;
                 case Phase.BattleShot when elapsed > 1:
-                    if (!Button(page, 0, "Load · Not in battle", false) || !Button(page, 1, "Keep as a save", true)) break;
+                    if (!Button(page, 0, "Load", true) || !Button(page, 1, "Keep as a save", true)) break;
                     if (ui.BattleHudShown) { Fail("the battle's turn order, gauges and commands show through the Saves page"); break; }
                     if (ui.SaveNoticeShown) { Fail($"a notice from before the page covers it in battle: '{ui.SaveNotice}'"); break; }
                     Debug.Log("ffx selftest: ok   in battle the HUD is off screen under the Esc menu, and no older notice covers the page");
                     Shot("saves-menu-battle");
                     Next(Phase.BattleKeep, now); break;
                 case Phase.BattleKeep when elapsed > .7:
-                    page.PressForTest(0);
-                    Keys(ui, up: true); // no usable button on the bar: the list keeps the cursor
-                    if (page.Confirming || page.ZoneName != "List") { Fail($"a disabled Load or bar could be reached in battle (zone {page.ZoneName})"); break; }
-                    Keys(ui, confirm: true); // the first usable action is Keep as a save
-                    Keys(ui, confirm: true);
+                    page.PressForTest(1); // Keep as a save (Load is usable in battle since lane B148)
                     Next(Phase.BattleKeeping, now); break;
                 case Phase.BattleKeeping when page.Listed && elapsed > 1 && page.Selected != null:
                     if (!Kept(page, 2, _undoId, "Before loading Save 1", "Q-3")) break;

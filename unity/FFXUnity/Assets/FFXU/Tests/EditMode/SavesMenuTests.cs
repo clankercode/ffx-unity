@@ -126,14 +126,17 @@ namespace FFXU.Tests.EditMode
         private static readonly SaveEntry Numbered = new SaveEntry { id = "4", label = "Save 4", Stock = true };
         private static readonly SaveEntry Damaged = new SaveEntry { id = "5", label = "Save 5", Stock = true, Damaged = true };
 
-        // the native codes: save 1 free control, 2 blocked, 3 battle, 4 title; load 1 allowed, 2 blocked, 3 battle,
-        // 5 map changing, 6 title not ready. The world map is a field to the game: the same codes as the field.
+        // the native codes: save 1 free control, 2 blocked, 3 battle, 4 title; load (lane B148) 1 allowed, 7 allowed
+        // leaving what runs, 3 battle (left first), 5 map changing and 6 title not ready (waited out), 8 the game's save
+        // screen, 2 no event yet. The world map is a field to the game: the same codes as the field.
         [TestCase(1, 1, "Load", true, "Quick save", true, TestName = "Field or world map (free control)")]
-        [TestCase(3, 3, "Load · Not in battle", false, "Quick save · Not in battle", false, TestName = "Battle")]
-        [TestCase(2, 2, "Load · Not during a cutscene", false, "Quick save · Not during a cutscene", false, TestName = "Cutscene or event")]
+        [TestCase(3, 3, "Load", true, "Quick save · Not in battle", false, TestName = "Battle (left first)")]
+        [TestCase(7, 2, "Load", true, "Quick save · Not during a cutscene", false, TestName = "Cutscene or event")]
         [TestCase(1, 4, "Load", true, "Quick save · Not on the title screen", false, TestName = "Title")]
-        [TestCase(6, 2, "Load · The title is not ready yet", false, "Quick save · Not during a cutscene", false, TestName = "Title on its way in")]
-        [TestCase(5, 1, "Load · Not while the map is changing", false, "Quick save", true, TestName = "Map change queued")]
+        [TestCase(6, 2, "Load", true, "Quick save · Not during a cutscene", false, TestName = "Title on its way in (waited out)")]
+        [TestCase(5, 1, "Load", true, "Quick save", true, TestName = "Map change queued (waited out)")]
+        [TestCase(8, 2, "Load · Not while the game's save screen is open", false, "Quick save · Not during a cutscene", false, TestName = "The game's save screen")]
+        [TestCase(2, 2, "Load · Not available yet", false, "Quick save · Not during a cutscene", false, TestName = "No event yet")]
         [TestCase(0, 0, "Load · Not available yet", false, "Quick save · Not available yet", false, TestName = "Before the game answers")]
         public void LoadAndQuickSaveFollowThePlace(int load, int save, string loadText, bool loadOn, string saveText, bool saveOn)
         {
@@ -202,14 +205,18 @@ namespace FFXU.Tests.EditMode
             Assert.That(page.LastSavedText, Is.EqualTo("Last saved 12 min ago (quick save)"));
 
             page.SetPlace(SaveRules.LoadReason(3), SaveRules.SaveReason(3), true, "");
-            Assert.That(page.ButtonState(0), Is.EqualTo(("Load · Not in battle", true, false)));
+            Assert.That(page.ButtonState(0), Is.EqualTo(("Load", true, true)), "lane B148: a battle is left first");
             Assert.That(page.ButtonState(5), Is.EqualTo(("Quick save · Not in battle", true, false)));
-            Assert.That(page.ButtonState(6), Is.EqualTo(("Load the latest quick save · Not in battle", true, false)));
+            Assert.That(page.ButtonState(6), Is.EqualTo(("Load the latest quick save", true, true)));
+
+            page.SetPlace(SaveRules.LoadReason(8), SaveRules.SaveReason(2), true, "");
+            Assert.That(page.ButtonState(0), Is.EqualTo(("Load · Not while the game's save screen is open", true, false)));
+            Assert.That(page.ButtonState(6), Is.EqualTo(("Load the latest quick save · Not while the game's save screen is open", true, false)));
             page.PressForTest(0);
             Assert.That(page.Confirming, Is.False, "a disabled Load asks nothing");
 
             page.SetPlace(SaveRules.LoadReason(2), SaveRules.SaveReason(2), false, "");
-            Assert.That(page.ButtonState(0), Is.EqualTo(("Load · Not during a cutscene", true, false)));
+            Assert.That(page.ButtonState(0), Is.EqualTo(("Load · Not available yet", true, false)));
             Assert.That(page.ButtonState(5).Shown, Is.False, "a pure run: no Quick save");
             Assert.That(page.ButtonState(1).Shown, Is.False, "a pure run: no Keep as a save");
         }
@@ -376,6 +383,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(SaveRules.LoadPrompt("“Boss”", true, true), Is.EqualTo("Load “Boss”? Your current progress is kept as a quick save first."));
             Assert.That(SaveRules.LoadPrompt("the autosave", false, true), Is.EqualTo("Load the autosave? Unsaved progress will be lost."));
             Assert.That(SaveRules.LoadPrompt("the autosave", false, false), Is.EqualTo("Load the autosave? Nothing has changed since your last save."));
+            // lane B148: a load that leaves a scene says so, and promises no quick save it cannot make
+            Assert.That(SaveRules.LoadPrompt("Save 3", false, true, "this cutscene"),
+                Is.EqualTo("Load Save 3? Leaves this cutscene; progress since your last save is lost."));
+            Assert.That(SaveRules.LoadPrompt("Save 3", true, true, "this battle"),
+                Is.EqualTo("Load Save 3? Leaves this battle; progress since your last save is lost."));
             Assert.That(SaveRules.BeforeLoadingLabel(new string('x', 80)).Length, Is.EqualTo(SaveLibrary.MaxLabel));
         }
 
@@ -394,7 +406,8 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void RefusalsSayWhy()
         {
-            Assert.That(SaveRules.Refusal("Loading", SaveRules.LoadReason(3)), Is.EqualTo("Loading is off here: not in battle."));
+            Assert.That(SaveRules.Refusal("Loading", SaveRules.LoadReason(8)), Is.EqualTo("Loading is off here: not while the game's save screen is open."));
+            Assert.That(SaveRules.Refusal("Loading", SaveRules.LoadReason(3)), Is.Empty, "lane B148: a battle is left first");
             Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(2)), Is.EqualTo("Saving is off here: not during a cutscene."));
             Assert.That(SaveRules.Refusal("Saving", SaveRules.SaveReason(1)), Is.Empty);
         }
