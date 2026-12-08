@@ -101,6 +101,13 @@ const BTL_ESCAPED: u32 = 0xdcd;
 /// end (the Oblitzerator, Chocobo Eater, Sin, Tanker, the Magus sisters) stays on the field
 /// for the cutscene that follows: it is neither faded nor given pyreflies.
 const BTL_END_FORCED: u32 = 0x0112_c9f1;
+/// `MsBattleProcess_Status`'s step (`ffx_battle::state::STATUS`): 1 while the battle runs, 2 once
+/// its end is known, 0x17 waiting on sound, 0x18 and on closing. The game's own end
+/// (`end_wait`, 0x17) also writes [`BTL_END_FORCED`] (the end status, 2 or 4 on a victory), after
+/// it moves this to 0x18. A script's `BtlSetEndForced` writes it before (status 1 or 2).
+const BTL_PROCESS_STATUS: u32 = 0x0112_a8e0;
+/// The first [`BTL_PROCESS_STATUS`] step of the game's own end write.
+const BTL_END_CLOSING: u8 = 0x18;
 /// How many updates after a boss's KO the fallback waits for its death entry to force the
 /// battle's end before it reports the death (the entry runs with the KO, in the same few updates).
 const BOSS_DEATH_WAIT: u32 = 6;
@@ -459,6 +466,8 @@ struct State {
     boss_died: [bool; MONSTER_SLOTS],
     /// A fallback death waiting [`BOSS_DEATH_WAIT`] updates for a forced end, per monster slot.
     boss_pending: [Option<Event>; MONSTER_SLOTS],
+    /// A script forced this battle's end (see [`end_forced_by_script`]).
+    end_scripted: bool,
 }
 
 /// Events kept while Unity does not ask (the oldest go first).
@@ -835,6 +844,22 @@ pub fn encode_owners(o: &Owners) -> Vec<u8> {
     out
 }
 
+/// [`BTL_END_FORCED`] when a monster's script forced the battle's end, else 0.
+///
+/// Review (B160): the byte alone can't tell: the game's own end (`end_wait`) writes the end
+/// status there too (2 or 4 on a victory) as it moves [`BTL_PROCESS_STATUS`] to 0x18, so a boss
+/// killed last (Sinspawn Geneaux) was taken for a kept one. A value first seen while the battle
+/// is still before its closing steps is the script's; once taken it holds until the byte clears.
+fn end_forced_by_script(m: &impl Read, s: &mut State) -> u8 {
+    let raw = m.u8(BTL_END_FORCED);
+    if raw == 0 {
+        s.end_scripted = false;
+    } else if !s.end_scripted && m.u8(BTL_PROCESS_STATUS) < BTL_END_CLOSING {
+        s.end_scripted = true;
+    }
+    if s.end_scripted { raw } else { 0 }
+}
+
 /// Detects a monster that finished `MsSetDeath` (`+0xdcc == 2`) without calling `op_et_eff`
 /// (e.g. Sinspawn Geneaux, whose death pattern is 1), reading the game's `BtlChr` table strictly
 /// read-only so each battle slot maps directly to its own `g_ChrArray` character slot.
@@ -845,15 +870,17 @@ fn observe_boss_deaths(m: &impl Read, in_battle: bool, snap_update: u32, s: &mut
     if !in_battle {
         s.boss_died = [false; MONSTER_SLOTS];
         s.boss_pending = Default::default();
+        s.end_scripted = false;
         return;
     }
     let top = m.u32(BTL_CHR_TOP);
     if top == 0 {
         s.boss_died = [false; MONSTER_SLOTS];
         s.boss_pending = Default::default();
+        s.end_scripted = false;
         return;
     }
-    let forced = m.u8(BTL_END_FORCED);
+    let forced = end_forced_by_script(m, s);
     for offset in 0..MONSTER_SLOTS {
         let Some(e) = s.boss_pending[offset] else { continue };
         if forced != 0 {
@@ -1452,6 +1479,55 @@ mod tests {
         observe_boss_deaths(&m, false, 302, &mut s);
         observe_boss_deaths(&m, true, 330, &mut s);
         assert!(s.events.is_empty());
+    }
+
+    /// Review (B160): the game's own victory writes its end status into `END_FORCED` too
+    /// (`end_wait`, status 0x17 → 0x18). A boss killed last whose fallback death is still held
+    /// (Sinspawn Geneaux, live at ×4: "kept: the battle's end is forced (2)") is let go, not
+    /// kept; a script's forced end (status 1 or 2) still keeps it.
+    #[test]
+    fn the_games_own_battle_end_does_not_keep_a_boss() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [0.0; 3]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        m.put(BTL_PROCESS_STATUS, &[1]);
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 100, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 101, &mut s);
+        // the last foe is down: the end is known (2), then end_wait writes the victory (2)
+        m.put(BTL_PROCESS_STATUS, &[2]);
+        observe_boss_deaths(&m, true, 102, &mut s);
+        m.put(BTL_PROCESS_STATUS, &[BTL_END_CLOSING]);
+        m.put(BTL_END_FORCED, &[2]);
+        for u in 103..=101 + BOSS_DEATH_WAIT {
+            observe_boss_deaths(&m, true, u, &mut s);
+        }
+        observe_boss_deaths(&m, true, 102 + BOSS_DEATH_WAIT, &mut s);
+        assert_eq!(s.events.len(), 1, "the boss's death is let go");
+        assert!(!s.end_scripted);
+
+        // the same byte written while the battle still runs (status 2) is the script's
+        let mut m = Fake::default();
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [0.0; 3]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        m.put(BTL_PROCESS_STATUS, &[1]);
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 200, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 201, &mut s);
+        m.put(BTL_END_FORCED, &[2]);
+        m.put(BTL_PROCESS_STATUS, &[2]);
+        observe_boss_deaths(&m, true, 202, &mut s);
+        // and stays the script's when end_wait later rewrites it at 0x18
+        m.put(BTL_PROCESS_STATUS, &[BTL_END_CLOSING]);
+        for u in 203..230 {
+            observe_boss_deaths(&m, true, u, &mut s);
+        }
+        assert!(s.events.is_empty(), "a scripted end keeps the boss");
     }
 
     #[test]
