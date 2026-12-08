@@ -126,7 +126,9 @@ float4 FfxuEncodeDepthNormal(float3 world, float3 normal)
     // its normal on the far side of the triangle: turn it to the side that is seen. Only that: a smooth normal on a
     // silhouette leans away from the camera on the seen side too, and turning it round (the old rule tested it against
     // the view) pointed it into the body, so SSAO drew a dark line round every character ("line-art" halos).
-    if (dot(n, gn) < 0) n = -n;
+    // A back faces away from the camera too: a fixed hint normal (the GPU grass passes straight up) on a blade that
+    // leans towards the camera is behind the blade's plane but faces the camera, and must stay up (B165 review).
+    if (dot(n, gn) < 0 && dot(n, viewDir) < 0) n = -n;
     // a silhouette's normal may still lean slightly away from the view: lay it in the view's plane instead
     float facing = dot(n, viewDir);
     if (facing < .05) n = normalize(n + viewDir * (.05 - facing));

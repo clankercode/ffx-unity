@@ -110,10 +110,14 @@ namespace FFXU.Tests.EditMode
                 StringComparison.Ordinal);
             int close = text.IndexOf("#endif", open, StringComparison.Ordinal);
             string body = Regex.Replace(text.Substring(open, close - open), @"//[^\n]*", "");
-            Assert.That(Regex.IsMatch(body, @"dot\(\s*n\s*,\s*viewDir\s*\)\s*<\s*0\s*\)\s*n\s*=\s*-\s*n"), Is.False,
-                "a normal must not be negated because it leans away from the view");
-            Assert.That(Regex.IsMatch(body, @"dot\(\s*n\s*,\s*gn\s*\)\s*<\s*0\s*\)\s*n\s*=\s*-\s*n"), Is.True,
-                "a normal on the far side of the drawn triangle (gn) turns to the seen side");
+            Assert.That(Regex.IsMatch(body, @"if\s*\(\s*dot\(\s*n\s*,\s*viewDir\s*\)\s*<\s*0\s*\)\s*n\s*=\s*-\s*n"), Is.False,
+                "a normal must not be negated only because it leans away from the view");
+            // B165 review: the back of a sheet is on the far side of the drawn triangle AND faces away from the camera.
+            // The plane test alone flipped the GPU grass's fixed up normal to down on every blade leaning towards the
+            // camera (its plane normal then points down), so SSAO read half the grass upside down.
+            Assert.That(Regex.IsMatch(body,
+                    @"if\s*\(\s*dot\(\s*n\s*,\s*gn\s*\)\s*<\s*0\s*&&\s*dot\(\s*n\s*,\s*viewDir\s*\)\s*<\s*0\s*\)\s*n\s*=\s*-\s*n"),
+                Is.True, "a normal turns only when it is behind the drawn triangle (gn) and faces away from the view");
             Assert.That(body, Does.Contain("cross(ddy(world), ddx(world))"), "gn is the drawn triangle's plane");
         }
 
