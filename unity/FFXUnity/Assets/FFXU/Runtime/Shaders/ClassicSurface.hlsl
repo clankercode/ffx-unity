@@ -23,6 +23,7 @@ float _ActorAlpha; // the game's actor fade (1: opaque; set on a character's own
 // lane R11 (water, Remastered only, FFXU_WATER_CLEAR): x 1/clear length (per world unit), y most of the scene behind shown,
 // z the path beyond which there is no floor (the game's look stays), w the game's blend (0 premultiplied, 1 by alpha, 2 other)
 float4 _WaterClarity;
+float _WaterOuterSea; // lane B164: 1 on outer open-sea cylinders/bowls surrounding a level water plane
 #if FFX_CLOTH
 float4 _ClothBase;
 float _ClothUV;
