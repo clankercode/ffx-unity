@@ -1112,6 +1112,37 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      brighter than Classic.
      Result:
 
+150. **Battle: deaths by the game's own kind, party CTB portraits, results equipment** (lane B160 `battle-fixes`;
+     landed cf38c94e; next build). Your reports: pyreflies on machina (lchb02) and on the Oblitzerator, which also
+     faded though a cutscene shows it next (cdsp02); Lulu's CTB portrait side-on (lchb02); Dinonix spiking for a
+     frame (klyt00); results-screen equipment inside out (cdsp02). Try: a machina battle (Luca, lchb02): sparks as
+     the game draws them, no pyreflies. A fiend battle: pyreflies and the fade as before. A boss killed last
+     (Geneaux): pyreflies and a fade from a whole body. The Oblitzerator (cdsp02): it stays for the cutscene. Party
+     CTB portraits face the camera (try Lulu). Win near water: the results equipment isn't inside out. Both looks
+     (F7). Known: the Dinonix spike is the game's own pose (0 drawn faults in ~27,500 frames); the moomba's
+     "ice/fire" name is the game's own text.
+     Result:
+
+151. **Shadows and outlines: flat cards, line-art halos** (lane B165 `shadows-outlines`; landed 643cc811; next
+     build). Your reports: the lchb13 door threw a long hard shadow; dark outlines round Yuna (swin02), the Guado and
+     Wakka (lchb07); shadows at ptkl18; faceted NPCs (kami04, ptkl18, lchb08). Try, in Remastered: the stadium
+     corridor (lchb13): the door and hanging banners no longer throw blades of shadow, and characters and solid props
+     still cast. The S.S. Winno deck at night (swin02) and the stadium (lchb07): no dark outline round arms and
+     shoulders. Kilika (ptkl18) and kami04: smooth shading, one shadow per character. Grass near the camera keeps its
+     shading. Classic is unchanged. Open: the blitzball sphere-pool cutscene in Classic (lchb08): is Wakka's face
+     still faceted? If so, a save from just before it would let us picture it.
+     Result:
+
+152. **Small items: mini-games at ×1, the shop's Yes/No, room-screen videos, the lchb13 tint** (lane B163
+     `small-fixes`; landed 03c14ed3; next build). Your reports: reset the game speed to ×1 during the Jecht Shot and
+     other timed mini-games (swin02); the shop's yes/no stacked on the right (lchb01); the luca08 screen white; a teal
+     tint at lchb13. Try at ×2 or faster: the Jecht Shot on the S.S. Winno and a blitzball match drop to ×1 and give
+     your speed back after; Thunder Plains also holds ×1 for the whole area (the game reads the pad there all the
+     time: say if you want that). A shop: Yes above No on the right; Esc means No. The Luca café (luca08) screen plays
+     its video in both looks. The stadium corridor (lchb13): no teal sheet, and Tidus close to the camera isn't cut.
+     Known: chocobo races, the butterfly hunt, Remiem and the cactuar and aeon rides don't drop to ×1 yet.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

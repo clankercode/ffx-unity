@@ -701,12 +701,20 @@ and room). Grouped by cause; started lanes first.
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
   back faces on first load, also once in the encounter editor (klyt00); the results screen's equipment flips faces
   between looks (cdsp02); "ice moomba won" but it looks like a fire moomba (lchb04: check the game's own text first).
+  **Landed cf38c94e** (owner check 150; Opus-high review: land with follow-ups, 4 fixes: the game's own victory write
+  no longer keeps a boss killed last, a held boss death fades from a whole body, party picker obeys the mirror rule,
+  spike census reuses buffers). Follow-ups: Oblitzerator keep not seen live (native tests only); a pyreflies
+  self-test mode for "game effect, 0 taken" (machina, Classic); the Garuda (8,0,4) self-test stall.
 - **Shadows and outlines**: Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
   objects shouldn't cast (lchb13: "a way to identify classes of objects that shouldn't cast"); line-art halos around
   characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). B149 room-shadows landed first.
 - **Polygonal NPCs** (kami04, ptkl18, lchb08 in both looks): normal smoothing on NPCs and crowd models. B143
   (faceted-models, in 091) fixed SSAO's normals, but two lchb08 reports are 091 Classic.
   Both bullets: **lane B165 `shadows-outlines`** (Opus, brief `docs/lanes/briefs/B165-shadows-outlines.md`).
+  **Landed 643cc811** (owner check 151; Opus-high review: land with follow-ups, 2 fixes: grass normals the halo fix
+  had flipped, an unreadable mesh is never a card). Follow-ups: lchb08 Classic pool cutscene not reproduced (needs a
+  "picture at update N" for held cutscenes, or an owner save); bvyt09 and sins06 pictures (warps stall at a scene);
+  the x-left rooms-3d "game is paused" refusal (B105); a render test in place of the SSAO regex test.
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
   `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`). **Landed 2ad6728e** (owner check 149;
@@ -720,6 +728,10 @@ and room). Grouped by cause; started lanes first.
   shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
   (luca08); a teal underwater-like tint in a dry room at lchb13 (owner save 133). **Lane B163 `small-fixes`** (Opus,
   brief `docs/lanes/briefs/B163-small-fixes.md`).
+  **Landed 03c14ed3** (owner check 152; Opus-high review: land with follow-ups, no fixes; game camera near plane = the
+  game's 1, which was 0.5 in every room). Follow-ups: Thunder Plains holds ×1 for the whole area (owner's call);
+  chocobo races, butterfly hunt, Remiem, cactuar/aeon rides not detected; the 20-room texture-video leak loop not run
+  (no devsave in control in such a room); the video decodes while minimized (~0.02 ms).
   The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
   the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
   **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).

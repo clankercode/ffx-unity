@@ -295,6 +295,172 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FlatCardsNeverCastButSolidPropsDo()
+        {
+            // lane B165: lchb13's door leaf (GLB 3.0 x 2.4 x 0.1: 30 x 24 x 1 units placed) threw a long hard blade across
+            // the floor; posters, banners and floor decals are sheets too. Crates, pots and statues keep casting.
+            var mapScale = Matrix4x4.Scale(Vector3.one * ClassicLibrary.MapScale);
+            var door = new Bounds(Vector3.zero, new Vector3(3f, 2.4f, .1f));
+            Assert.IsTrue(ShadowSettings.IsPropSized(ShadowSettings.WorldBoundsSize(door, mapScale)), "the door is prop-sized");
+            Assert.IsTrue(ShadowSettings.IsFlatCard(ShadowSettings.OrientedSize(door, mapScale)));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(door, mapScale));
+
+            var poster = new Bounds(Vector3.zero, new Vector3(0, .8f, 3f));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(poster, mapScale));
+            var rug = new Bounds(Vector3.zero, new Vector3(2f, .02f, 2f));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(rug, mapScale));
+
+            var crate = new Bounds(Vector3.zero, new Vector3(1f, 1f, 1f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(crate, mapScale));
+            var pot = new Bounds(Vector3.zero, new Vector3(.6f, .9f, .6f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(pot, mapScale));
+            // a thin pole is not a card: thin on two axes, its middle side is no wider than 2 units either
+            var signpost = new Bounds(Vector3.zero, new Vector3(.3f, 3f, .3f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(signpost, mapScale));
+            // a slab 2.5 units thick is solid enough to cast
+            var bench = new Bounds(Vector3.zero, new Vector3(3f, .25f, 1f));
+            Assert.IsTrue(ShadowSettings.MapPartCasts(bench, mapScale));
+
+            // turned 45° about the vertical, the door's world AABB is no longer thin, but its own axes still are
+            var turned = Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(0, 45, 0), Vector3.one * ClassicLibrary.MapScale);
+            Assert.IsFalse(ShadowSettings.IsFlatCard(ShadowSettings.WorldBoundsSize(door, turned)));
+            Assert.IsTrue(ShadowSettings.IsFlatCard(ShadowSettings.OrientedSize(door, turned)));
+            Assert.IsFalse(ShadowSettings.MapPartCasts(door, turned));
+
+            Assert.IsFalse(ShadowSettings.IsFlatCard(Vector3.zero));
+            Assert.IsFalse(ShadowSettings.IsFlatCard(new Vector3(float.NaN, 1, 1)));
+        }
+
+        [Test]
+        public void ThinButDetailedPartsAreNotCards()
+        {
+            // lane B165 census: a gate of bars, a ship's wheel or a carved relief is as thin as a door, but its triangles
+            // face sideways (bars) or are dense (relief); those keep casting. A door leaf or poster is a low-detail sheet.
+            var size = new Vector3(1, 24, 30);
+            Assert.AreEqual(0, ShadowSettings.ThinAxis(size));
+            Assert.AreEqual(1, ShadowSettings.ThinAxis(new Vector3(5, .5f, 5)));
+            Assert.AreEqual(2, ShadowSettings.ThinAxis(new Vector3(5, 6, .5f)));
+
+            Assert.IsTrue(ShadowSettings.IsFlatCard(size, 1f, 228), "lchb13's door: 228 triangles over 720 units²");
+            Assert.IsFalse(ShadowSettings.IsFlatCard(size, .31f, 228), "mostly sideways faces: bars, a wheel");
+            Assert.IsFalse(ShadowSettings.IsFlatCard(size, 1f, 1500), "dense: a relief carved into a slab");
+            Assert.IsFalse(ShadowSettings.IsFlatCard(new Vector3(10, 10, 10), 1f, 2), "not flat at all");
+            Assert.IsFalse(ShadowSettings.IsFlatCard(size, float.NaN, 2));
+            // an edge-on quad with no thickness still has a face
+            Assert.IsTrue(ShadowSettings.IsFlatCard(new Vector3(0, 8, 30), 1f, 2));
+        }
+
+        [Test]
+        public void SheetShareCountsAreaFacingTheThinAxis()
+        {
+            // a quad in the YZ plane faces X
+            var quad = new[] { new Vector3(0, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 1), new Vector3(0, 0, 1) };
+            var quadTris = new[] { 0, 1, 2, 0, 2, 3 };
+            Assert.That(ShadowSettings.SheetShare(quad, quadTris, Vector3.one, 0), Is.EqualTo(1).Within(1e-5f));
+            Assert.That(ShadowSettings.SheetShare(quad, quadTris, Vector3.one, 1), Is.EqualTo(0).Within(1e-5f));
+
+            // one bar of a gate (0.1 x 0.1 x 3): its front and back face X, but its two sides are as big: about half
+            var bar = Box(new Vector3(.1f, .1f, 3f));
+            float share = ShadowSettings.SheetShare(bar.v, bar.t, Vector3.one, 0);
+            Assert.That(share, Is.LessThan(ShadowSettings.CardSheetShare));
+            // a slab (door leaf) 0.1 thick: nearly all its area is the front and back
+            var slab = Box(new Vector3(.1f, 2.4f, 3f));
+            Assert.That(ShadowSettings.SheetShare(slab.v, slab.t, Vector3.one, 0), Is.GreaterThan(.9f));
+
+            // the placed scale counts: squashing X shrinks the side faces, so more of the area faces X
+            Assert.That(ShadowSettings.SheetShare(slab.v, slab.t, new Vector3(1, 1, 1), 0),
+                Is.LessThan(ShadowSettings.SheetShare(slab.v, slab.t, new Vector3(.01f, 1, 1), 0) + 1e-5f));
+
+            // empty, degenerate and out-of-range indices are ignored
+            Assert.AreEqual(0, ShadowSettings.SheetShare(quad, new int[0], Vector3.one, 0));
+            Assert.AreEqual(0, ShadowSettings.SheetShare(quad, new[] { 0, 0, 0 }, Vector3.one, 0));
+            Assert.AreEqual(0, ShadowSettings.SheetShare(quad, new[] { 0, 1, 99 }, Vector3.one, 0));
+        }
+
+        [Test]
+        public void CardMeshTestReadsTheMeshTriangles()
+        {
+            var mapScale = Matrix4x4.Scale(Vector3.one * ClassicLibrary.MapScale);
+            var meshes = new System.Collections.Generic.List<Mesh>();
+            try
+            {
+                // a door leaf (3.0 x 2.4 x 0.1, 12 triangles): a card
+                var door = ToMesh(Box(new Vector3(3f, 2.4f, .1f)), meshes);
+                Assert.IsTrue(ShadowSettings.IsCardMesh(door, mapScale));
+                // turned 45° about the vertical it is still a card (its own axes)
+                var turned = Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(0, 45, 0), Vector3.one * ClassicLibrary.MapScale);
+                Assert.IsTrue(ShadowSettings.IsCardMesh(door, turned));
+
+                // a gate of 10 upright bars across 3 units: flat by its bounds, but its faces point sideways
+                var gate = new MeshData();
+                for (int i = 0; i < 10; i++) gate.Add(Box(new Vector3(.1f, 2.4f, .1f)), new Vector3(-1.35f + .3f * i, 0, 0));
+                var gateMesh = ToMesh(gate, meshes);
+                Assert.IsTrue(ShadowSettings.IsFlatCard(ShadowSettings.OrientedSize(gateMesh.bounds, mapScale)), "flat by bounds");
+                Assert.IsFalse(ShadowSettings.IsCardMesh(gateMesh, mapScale), "bars keep casting");
+
+                // a crate is not flat, whatever its triangles
+                var crate = ToMesh(Box(new Vector3(1f, 1f, 1f)), meshes);
+                Assert.IsFalse(ShadowSettings.IsCardMesh(crate, mapScale));
+
+                // B165 review: a mesh whose triangles can't be read keeps casting (its bounds alone can't tell a gate of
+                // bars from a door, so the bars would have lost their shadow)
+                var sealedGate = ToMesh(gate, meshes);
+                sealedGate.UploadMeshData(true);
+                Assert.IsFalse(sealedGate.isReadable);
+                Assert.IsTrue(ShadowSettings.IsFlatCard(ShadowSettings.OrientedSize(sealedGate.bounds, mapScale)), "flat by bounds");
+                Assert.IsFalse(ShadowSettings.IsCardMesh(sealedGate, mapScale), "unreadable: keeps casting");
+            }
+            finally
+            {
+                foreach (var m in meshes) UnityEngine.Object.DestroyImmediate(m);
+            }
+        }
+
+        private sealed class MeshData
+        {
+            public readonly System.Collections.Generic.List<Vector3> v = new System.Collections.Generic.List<Vector3>();
+            public readonly System.Collections.Generic.List<int> t = new System.Collections.Generic.List<int>();
+
+            public void Add(MeshData other, Vector3 offset)
+            {
+                int b = v.Count;
+                foreach (var p in other.v) v.Add(p + offset);
+                foreach (var i in other.t) t.Add(i + b);
+            }
+        }
+
+        private static MeshData Box(Vector3 size)
+        {
+            var d = new MeshData();
+            var h = size * .5f;
+            for (int axis = 0; axis < 3; axis++)
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    int u = (axis + 1) % 3, w = (axis + 2) % 3, b = d.v.Count;
+                    for (int c = 0; c < 4; c++)
+                    {
+                        var p = Vector3.zero;
+                        p[axis] = sign * h[axis];
+                        p[u] = (c == 1 || c == 2 ? 1 : -1) * h[u];
+                        p[w] = (c >= 2 ? 1 : -1) * h[w];
+                        d.v.Add(p);
+                    }
+                    d.t.AddRange(new[] { b, b + 1, b + 2, b, b + 2, b + 3 });
+                }
+            return d;
+        }
+
+        private static Mesh ToMesh(MeshData d, System.Collections.Generic.List<Mesh> owned)
+        {
+            var m = new Mesh();
+            owned.Add(m);
+            m.SetVertices(d.v);
+            m.SetTriangles(d.t, 0);
+            m.RecalculateBounds();
+            return m;
+        }
+
+        [Test]
         public void SwappedFoliageAndMossMapMaterialsStillCountAsMapCasters()
         {
             // lane B65: Foliage/Flora swap FFXU/Classic/Map for their own copies on a room's first frame; switching

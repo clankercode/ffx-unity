@@ -15,5 +15,14 @@ namespace FFXU.Interop
         /// It can change inside one room. -1 before the game runs.
         /// </summary>
         public int SavePlace => ffxu_save_place(_game);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern float ffxu_camera_near(IntPtr g);
+
+        /// <summary>
+        /// Lane B163: the near plane the game's camera projects with (1 in the field rooms seen), or -1 before the
+        /// game runs or with an unusable value. What sits nearer the camera than this the game clips away.
+        /// </summary>
+        public float CameraNear => _game == IntPtr.Zero ? -1 : ffxu_camera_near(_game);
     }
 }

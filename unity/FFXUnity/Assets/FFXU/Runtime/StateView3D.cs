@@ -212,7 +212,7 @@ namespace FFXU.Runtime
             _camera.backgroundColor = Color.black;
             _camera.allowHDR = false;
             Looks.AntiAliasing.AntiAliasingRuntime.SyncCamera(_camera);
-            _camera.nearClipPlane = .5f; // The snapshot exposes far only, as in gd-ffx.
+            _camera.nearClipPlane = NearFor(-1, true); // LateUpdate sets the game's own near plane (lane B163)
             // Layer 31 is the showcase and a character claimed for the next room. Skip it here: the loading
             // screen also clears it, but only after it has staged a model, and not at all with the screen off.
             _camera.cullingMask &= ~(1 << HiddenLayer);
@@ -228,6 +228,20 @@ namespace FFXU.Runtime
         /// </summary>
         internal static float CameraFarClip(float gameFar) =>
             float.IsFinite(gameFar) ? Mathf.Clamp(gameFar, 100f, 200000f) : 65536f;
+
+        /// <summary>The near plane FFXU's own camera modes draw with (third person, first person, free).</summary>
+        internal const float OwnModeNear = .5f;
+
+        /// <summary>
+        /// Lane B163: the near plane to draw with. The game camera uses the game's own (<c>gameNear</c>, read from its
+        /// PCamera; 1 on the fields), unknown (≤ 0 or not finite) as 1: effects the game lays across the camera, such as
+        /// lchb13's light shafts, pass between 0.5 and 1 in front of it and covered the view at FFXU's old 0.5. FFXU's
+        /// own camera modes keep <see cref="OwnModeNear"/> (a boom close to walls). The game's value is floored at that
+        /// old 0.5: mtgz00 reads under 0.01 for a frame while its camera changes, which would cost the depth buffer its
+        /// precision against a far plane of 65,536.
+        /// </summary>
+        internal static float NearFor(float gameNear, bool gameCamera) =>
+            !gameCamera ? OwnModeNear : float.IsFinite(gameNear) && gameNear > 0 ? Mathf.Clamp(gameNear, OwnModeNear, 100f) : 1f;
 
         private void LateUpdate()
         {
@@ -260,6 +274,14 @@ namespace FFXU.Runtime
             {
                 _camera.transform.SetPositionAndRotation(c.Transform.Origin, c.Transform.Rotation);
                 _camera.farClipPlane = CameraFarClip(c.Far);
+                float near = NearFor(host.Game.CameraNear, Cameras.CameraModes.Instance is not { } modes
+                    || modes.Drawn == Cameras.CameraMode.Game);
+                if (near != _camera.nearClipPlane)
+                {
+                    // lane B163's census: the game's near plane per room and battle (it changes rarely)
+                    Debug.Log(FormattableString.Invariant($"ffx camera: near plane {_camera.nearClipPlane:G4} -> {near:G4} at {s.World.Level} (battle {s.World.Battle})"));
+                    _camera.nearClipPlane = near;
+                }
                 _camera.fieldOfView = c.FovY * Mathf.Rad2Deg;
                 float squeeze = c.Squeezed ? 4f / 3 : 1;
                 // lane B11: the one aspect policy (Viewport): the game's Hor+ from 4:3 up (unchanged), Vert- below

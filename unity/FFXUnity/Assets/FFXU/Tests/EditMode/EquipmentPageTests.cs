@@ -391,6 +391,31 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void HpDropDialogStacksYesOverNoOnTheRight()
+        {
+            // B163: the game's yes/no window (the same record the shop reads) stacks Yes over No.
+            var root = new VisualElement();
+            var page = new EquipmentPage(root, null);
+            var s = MakeState(listOpen: true, altMode: 0, cursor: 1);
+            s.Flags |= EquipmentState.FlagDialogOpen | EquipmentState.FlagDialogYesNo;
+            s.DialogCursor = 1;
+            s.DialogText = Encoding.UTF8.GetBytes("Max HP will drop. Equip anyway?");
+            s.DialogYes = Encoding.UTF8.GetBytes("Yes");
+            s.DialogNo = Encoding.UTF8.GetBytes("No");
+            page.RenderStagedForTest(s, new FakeText(), classic: false);
+
+            var yes = page.DialogButton(true);
+            var no = page.DialogButton(false);
+            var row = yes.parent;
+            Assert.That(no.parent, Is.SameAs(row));
+            Assert.That(row.IndexOf(yes), Is.LessThan(row.IndexOf(no)));
+            Assert.That(row.style.flexDirection.value, Is.EqualTo(FlexDirection.Column));
+            Assert.That(row.style.alignItems.value, Is.EqualTo(Align.FlexEnd));
+            Assert.That(no.ClassListContains("equip-dialog-btn-selected"), Is.True);
+            Assert.That(yes.ClassListContains("equip-dialog-btn-selected"), Is.False);
+        }
+
+        [Test]
         public void PageRendersStagedStateInRemasteredAndClassicLooks()
         {
             var root = new VisualElement();
