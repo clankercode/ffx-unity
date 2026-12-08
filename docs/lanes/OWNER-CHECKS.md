@@ -1133,6 +1133,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      still faceted? If so, a save from just before it would let us picture it.
      Result:
 
+152. **Small items: mini-games at ×1, the shop's Yes/No, room-screen videos, the lchb13 tint** (lane B163
+     `small-fixes`; landed 03c14ed3; next build). Your reports: reset the game speed to ×1 during the Jecht Shot and
+     other timed mini-games (swin02); the shop's yes/no stacked on the right (lchb01); the luca08 screen white; a teal
+     tint at lchb13. Try at ×2 or faster: the Jecht Shot on the S.S. Winno and a blitzball match drop to ×1 and give
+     your speed back after; Thunder Plains also holds ×1 for the whole area (the game reads the pad there all the
+     time: say if you want that). A shop: Yes above No on the right; Esc means No. The Luca café (luca08) screen plays
+     its video in both looks. The stadium corridor (lchb13): no teal sheet, and Tidus close to the camera isn't cut.
+     Known: chocobo races, the butterfly hunt, Remiem and the cactuar and aeon rides don't drop to ×1 yet.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

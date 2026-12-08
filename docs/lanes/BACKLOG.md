@@ -728,6 +728,10 @@ and room). Grouped by cause; started lanes first.
   shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
   (luca08); a teal underwater-like tint in a dry room at lchb13 (owner save 133). **Lane B163 `small-fixes`** (Opus,
   brief `docs/lanes/briefs/B163-small-fixes.md`).
+  **Landed 03c14ed3** (owner check 152; Opus-high review: land with follow-ups, no fixes; game camera near plane = the
+  game's 1, which was 0.5 in every room). Follow-ups: Thunder Plains holds ×1 for the whole area (owner's call);
+  chocobo races, butterfly hunt, Remiem, cactuar/aeon rides not detected; the 20-room texture-video leak loop not run
+  (no devsave in control in such a room); the video decodes while minimized (~0.02 ms).
   The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
   the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
   **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
