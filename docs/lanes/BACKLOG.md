@@ -1525,6 +1525,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,
   where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms. Lane B149 `room-shadows`
   (agy, 2026-12-08 18:2x, brief `docs/lanes/briefs/B149-room-shadows.md`) finds and fixes them without waiting.
+  **Landed d1dcd06b** (owner check 146; Opus-high review: land with follow-ups, no fixes; 6 fault classes over 78
+  rebuilt rooms: collision-inset walk meshes clipped shadows, the floor pulled ahead of boots, flat cards wrote
+  SSAO grime, low fill lights threw long shadows (clamped 58°-72°, ≤0.42), blob spray, prop-only 3D rooms; census
+  78/78, full EditMode 2169/0/10, rooms-3d self-test 10/10, sweep 3/3; GPU kami01 2.62 → 1.80 ms). Follow-ups:
+  owner's call on AO for characters in rebuilt rooms (SSAO off there now); the light snaps when the rebuild stops
+  mid-room; the R13 self-test's plain pass keeps blob shadows (kami01 diff 0.0001 → 0.24); census skirt bounds.
 
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and

@@ -1075,6 +1075,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      borderless.
      Result:
 
+146. **Thunder Plains and other rebuilt rooms: soft short shadows, no grime** (lane B149 `room-shadows`; landed
+     d1dcd06b; next build). Your report: "there are some shadow bugs" (kami01, devsave 52). Try: Remastered, devsave
+     52 in the Thunder Plains Travel Agency; walk the room, the counter and the door with Shadows High, Low and Off,
+     then F7 for Classic. Boots stay bright, NPC shadows aren't clipped at the edges of the walkable area, shadows are
+     short and soft, and walls and props throw no long shadows or SSAO grime. Also look at Kilika (ptkl14, ptkl18),
+     the Highroad (hiku00) and the S.S. Liki/Winno cabins (slik04, swin04). GPU in kami01 2.62 → 1.80 ms.
+     Known: SSAO is now off in every rebuilt 2D room, characters there included (see Unblock Me); the light can
+     snap when the rebuild stops drawing mid-room during a camera pan.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
