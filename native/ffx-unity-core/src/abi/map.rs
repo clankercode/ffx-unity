@@ -89,3 +89,70 @@ pub unsafe extern "C" fn ffxu_camera_near(g: *mut Game) -> f32 {
         })
     }
 }
+
+/// `g_ChrIdMapTable` (`0x013019d8`): one `u32` per walk-mesh kind. A triangle
+/// of kind `0x30..0x3f` stands for the kind its entry holds (`Sg_IdMatchChr`,
+/// `0x0083e4e0`; ffx-rust's docs/formats/main.md). Scripts set the entries
+/// (`Native_4017_IdSetMapTable`) to open and close parts of a room, and every
+/// map change clears them (`Sg_IdEventInitAll`).
+const CHR_ID_MAP_TABLE: u32 = 0x0130_19d8;
+/// The first switch kind and how many there are.
+const SWITCH_FIRST: u32 = 0x30;
+const SWITCH_KINDS: usize = 16;
+
+/// Lane B167: the entries of the switch kinds `0x30..0x3f`, in order.
+fn walk_kind_map(arena: &Arc<Arena>) -> Option<[u32; SWITCH_KINDS]> {
+    let mut out = [0u32; SWITCH_KINDS];
+    for (k, slot) in (SWITCH_FIRST..).zip(out.iter_mut()) {
+        *slot = read::<u32>(arena, CHR_ID_MAP_TABLE.wrapping_add(4 * k))?;
+    }
+    Some(out)
+}
+
+/// Lane B167: copies the kinds the walk-mesh switch kinds `0x30..0x3f` stand
+/// for right now (16 `u32`, `g_ChrIdMapTable`'s entries) into `out` (`cap` at
+/// least 16) and returns 16, or 0 without a game, without its memory or
+/// without room. Click-to-move resolves those triangles with it, as the game
+/// does, so a part of the room a script has closed is not walked across.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_walk_kind_map(g: *mut Game, out: *mut u32, cap: u32) -> i32 {
+    if g.is_null() || out.is_null() || (cap as usize) < SWITCH_KINDS {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            g.shared()
+                .filter(|_| g.running())
+                .and_then(|s| walk_kind_map(s.arena()))
+                .map_or(0, |map| {
+                    // SAFETY: the caller passes at least `cap` (>= 16) writable u32s.
+                    std::ptr::copy_nonoverlapping(map.as_ptr(), out, SWITCH_KINDS);
+                    i32::try_from(SWITCH_KINDS).unwrap_or(0)
+                })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ffxu_walk_kind_map, CHR_ID_MAP_TABLE, SWITCH_FIRST, SWITCH_KINDS};
+
+    #[test]
+    fn the_switch_kinds_are_the_tables_entries_0x30_to_0x3f() {
+        assert_eq!(CHR_ID_MAP_TABLE + 4 * SWITCH_FIRST, 0x0130_1a98);
+        assert_eq!(SWITCH_KINDS, 0x40 - 0x30);
+    }
+
+    #[test]
+    fn no_game_or_no_room_copies_nothing() {
+        let mut out = [7u32; SWITCH_KINDS];
+        let cap = u32::try_from(SWITCH_KINDS).unwrap_or(0);
+        // SAFETY: a null game is refused before anything is read or written.
+        let n = unsafe { ffxu_walk_kind_map(std::ptr::null_mut(), out.as_mut_ptr(), cap) };
+        assert_eq!(n, 0);
+        assert!(out.iter().all(|&v| v == 7));
+        // SAFETY: a short buffer is refused before anything is written.
+        let n = unsafe { ffxu_walk_kind_map(std::ptr::null_mut(), out.as_mut_ptr(), cap - 1) };
+        assert_eq!(n, 0);
+    }
+}
