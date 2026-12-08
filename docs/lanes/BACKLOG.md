@@ -659,6 +659,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `SplitNormalPositions`, its backface cutoff on cards, UV-seam splits), whether the swapped models bring their own
   flat-shaded normals, and whether skinning or the cloth drape replaces the smoothed normals. Fix the shared cause
   for every model (RULES), with before/after close-ups of each party member in both looks.
+  **Done: B143 `faceted-models` landed 17c284ec** (lane 64864651; agy Neon review: land, no fixes). The meshes were
+  smooth; Remastered SSAO (`Source: Depth`, default since B124) rebuilt one flat normal per triangle. SSAO now reads
+  mesh normals (`Source: DepthNormals`) and GPU flora/grass draw into the depth-normals prepass. Faceted corners
+  27-62% → 1-12% on 21 models; SSAO GPU +0.12 → +0.22-0.26 ms, render +0.07-0.16 ms, main flat; 130/130, sweep 3/3.
+  Follow-ups: cache `FindPass("DepthNormals")` per material in `FloraBatch`/`FoliageGrass`; skip tiny `FloraDetail`
+  in the prepass if it ever costs on slow GPUs; `ClassicProjectedLayer` DepthNormals ignores `_ZWrite < 0.5`.
 
 - **Zanarkand sky, FFXU's own name entry, Ctrl+Shift+Right skip** (owner, 2026-12-04): given to ffx-unity-agy1 as
   lanes `znkd-sky`, `name-entry` and `cutscene-skip` (`docs/lanes/briefs/BATCH-agy1-2026-12-04.md`).
@@ -1335,6 +1341,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   is a multiline `TextField` (`Debug/BugReports.cs:853`, USS `.pc-report-input` in `UI/Resources/pc-menu.uss`) with
   no wrap, so a long line runs off to the right. Same class: every multiline text field FFXU makes (the text editor's
   `l-text`, `Debug/Editors/TextEditorView.cs:477`). Lane B144 `text-wrap`.
+  **Done: B144 `text-wrap` landed 053950e5** (agy lane b58e59d3; Opus-medium review: land with follow-ups, fix
+  379db79d). Cause: Unity's runtime theme sets `white-space: nowrap` on `.unity-base-text-field__input`. One helper,
+  `UiTextFields.ConfigureMultiline`, wraps the input's own text element and gives a vertical-only scroller. It is
+  used by the bug report, the text editor's `l-text` and `EditorUi` `textarea` rows (the kernel and enemy
+  editors). Shared rules are in `ffxu.uss`, and a census test keeps new multiline fields on the helper. 58/58; the
+  bug report PASS at 1280x720 and 1920x1080, main thread p99 8.4 ms. The review fixed a labelled field wrapping
+  its label instead of its text. Follow-up: the census misses a positional `new TextField(label, max, true, ...)`;
+  a runtime census over panels would catch that.
 
 - **Reserve party avatars on the battle swap screen stand in a T-pose** (owner, 2026-12-08 17:2x: "They should have a
   proper pose at least, if not their idle battle animations or something appropriate"). B85 `battle-menu-ux` stages
@@ -1364,7 +1378,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 - **Thunder Plains shadow bugs** (owner, 2026-12-08 17:2x, devsave 52 in `kami01`: "there are some shadow bugs, but
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,
-  where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms.
+  where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms. Lane B149 `room-shadows`
+  (agy, 2026-12-08 18:2x, brief `docs/lanes/briefs/B149-room-shadows.md`) finds and fixes them without waiting.
 
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
