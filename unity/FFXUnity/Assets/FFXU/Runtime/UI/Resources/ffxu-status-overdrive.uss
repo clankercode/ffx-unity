@@ -213,6 +213,16 @@
     min-height: 0;
 }
 
+.so-col-scroll {
+    flex-shrink: 1;
+    min-height: 0;
+}
+
+.so-col-scroll .unity-scroll-view__content-container {
+    flex-direction: column;
+    padding-right: 2px;
+}
+
 /* Vitals */
 .so-vital-row {
     flex-direction: column;
@@ -921,10 +931,15 @@ Button.so-btn:hover {
 .so-classic .so-gear-row,
 .so-classic .so-sub-cell,
 .so-classic .so-mode-card,
-.so-classic .so-tech-cell {
+.so-classic .so-tech-cell,
+.so-classic .so-elem-chip {
     border-radius: 0;
     background-color: rgba(14, 20, 56, 0.86);
     border-color: #3a3f6b;
+}
+
+.so-classic .so-od-body-focused {
+    border-color: #a9b0db;
 }
 
 .so-classic .so-mode-learned:hover,

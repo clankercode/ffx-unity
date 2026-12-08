@@ -124,15 +124,15 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>
         /// Computes an element's defensive affinity following FFX's precedence (<c>ffx-battle/src/damage.rs</c>):
-        /// Weak &gt; Resist (Half) &gt; Immune &gt; Absorb &gt; Neutral.
+        /// Weak &gt; Absorb &gt; Immune &gt; Resist (Half) &gt; Neutral.
         /// </summary>
         public static ElementAffinity ResolveElementAffinity(byte weak, byte resist, byte immune, byte absorb, int bit)
         {
             byte mask = (byte)(1 << bit);
             if ((weak & mask) != 0) return ElementAffinity.Weak;
-            if ((resist & mask) != 0) return ElementAffinity.Resist;
-            if ((immune & mask) != 0) return ElementAffinity.Immune;
             if ((absorb & mask) != 0) return ElementAffinity.Absorb;
+            if ((immune & mask) != 0) return ElementAffinity.Immune;
+            if ((resist & mask) != 0) return ElementAffinity.Resist;
             return ElementAffinity.Neutral;
         }
 
@@ -363,6 +363,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Mix(ref h, (uint)(s.ModeName?.Length ?? 0));
             Mix(ref h, classic ? 1u : 0u);
             Mix(ref h, compact ? 1u : 0u);
+            Mix(ref h, snap != null ? (uint)snap.World.Language : 0u);
             Mix(ref h, snap != null && s.ChrId < snap.Save.Members.Count ? (uint)snap.Save.Members[s.ChrId].Name.Length : 0u);
             return h;
         }
@@ -699,6 +700,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             Mix(ref h, classic ? 1u : 0u);
             Mix(ref h, compact ? 1u : 0u);
+            Mix(ref h, snap != null ? (uint)snap.World.Language : 0u);
             Mix(ref h, (uint)(inspectedModeId + 2));
             Mix(ref h, snap != null && s.ChrId < snap.Save.Members.Count ? (uint)snap.Save.Members[s.ChrId].Name.Length : 0u);
             return h;

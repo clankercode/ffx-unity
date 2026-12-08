@@ -40,7 +40,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _activeGroup, _immunityGroup;
         private readonly Label _activeNone, _immunityNone;
         private readonly Label[] _activePills = new Label[12];
-        private readonly Label[] _immunityPills = new Label[16];
+        private readonly Label[] _immunityPills = new Label[24];
 
         // Gear
         private readonly GearBlock _weaponBlock, _armorBlock;
@@ -61,11 +61,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly UiTextBridge _textBridge = new();
         private byte[] _buffer = new byte[2048];
 
+        private const byte TapConfirm = 1 << 0, TapCancel = 1 << 1, TapAll = TapConfirm | TapCancel;
+
         private bool _sectionOpen;
         private bool _visible;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
         private GameHost? _lastHost;
+        private byte _ownedTapMask;
 
         /// <summary>Main-thread cost hooks for self-checks (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost;
@@ -137,9 +140,11 @@ namespace FFXU.Runtime.UI.FieldMenu
             colLeft.AddToClassList("so-col-left");
             _mainBody.Add(colLeft);
 
-            var colRight = new VisualElement { name = "status-col-right" };
-            colRight.AddToClassList("so-col-right");
-            _mainBody.Add(colRight);
+            var colRightScroll = new ScrollView(ScrollViewMode.Vertical) { name = "status-col-right" };
+            colRightScroll.AddToClassList("so-col-right");
+            colRightScroll.AddToClassList("so-col-scroll");
+            _mainBody.Add(colRightScroll);
+            var colRight = colRightScroll.contentContainer;
 
             // ---- Left 1: Vitals card (HP, MP, AP/S.Lv, Overdrive) ----
             var vitalsCard = MakeCard(colLeft, "Vitals & Growth", "");
@@ -273,7 +278,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 _visible = false;
                 _hasChangeKey = false;
+                _model.InSubPage = false;
                 _driver.Clear();
+                ClearOwnedTaps(_lastHost, TapAll);
                 _state.Clear();
                 Ui.Show(_layer, false);
             }
@@ -289,6 +296,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public void Render(Snapshot s, FfxGame? game, UiText text)
         {
+            if (!_sectionOpen && !_visible) return;
             if (RenderCost == null) { RenderCore(s, game, text); return; }
             long t0 = Stopwatch.GetTimestamp();
             RenderCore(s, game, text);
@@ -430,6 +438,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
+            if (!_sectionOpen && !_visible && !_driver.Busy && _ownedTapMask == 0) return;
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
             long t0 = Stopwatch.GetTimestamp();
             PumpCore(host, s, blocked, now);
@@ -438,56 +447,76 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
-            _ = s; _ = now;
+            _ = now;
             _lastHost = host;
-            if (!_visible || !_sectionOpen || !_state.Open || _state.IsFallback)
+            bool menuOpen = _visible && _sectionOpen && s.Save.Valid && !s.World.Battle && !s.World.MapLoading
+                && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+                && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open && !_state.IsFallback;
+            bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+            bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0) && PlayerPressedNavKey();
+            if (!menuOpen || effectiveBlocked || playerActed)
+                ClearOwnedTaps(host, TapAll);
+
+            int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, playerActed);
+            if (scan != 0)
             {
-                _driver.Clear();
-                return;
+                RecordOwnedTap(host, scan);
+                host.TapUpdates(scan);
             }
-            bool playerActed = PlayerPressedNavKey();
-            int scan = _driver.NextScan(_state, _visible, blocked, playerActed);
-            if (scan != 0) host.TapUpdates(scan);
+        }
+
+        private void RecordOwnedTap(GameHost host, int scan)
+        {
+            _lastHost = host;
+            if (scan == StatusDriver.ScanConfirm) _ownedTapMask |= TapConfirm;
+            else if (scan == StatusDriver.ScanCancel) _ownedTapMask |= TapCancel;
+        }
+
+        private void ClearOwnedTaps(GameHost? host, byte clearMask)
+        {
+            byte toClear = (byte)(_ownedTapMask & clearMask);
+            if (toClear == 0) return;
+            _ownedTapMask = (byte)(_ownedTapMask & ~toClear);
+            var h = host ?? _lastHost;
+            if (h == null) return;
+            if ((toClear & TapConfirm) != 0) h.ClearTap(StatusDriver.ScanConfirm);
+            if ((toClear & TapCancel) != 0) h.ClearTap(StatusDriver.ScanCancel);
         }
 
         private void OnActionClick()
         {
             if (!_visible || _state.IsFallback) return;
             _driver.RequestConfirm(_state);
-            if (_lastHost != null && _state.InputReady)
-            {
-                int scan = _driver.NextScan(_state, _visible, false, false);
-                if (scan != 0) _lastHost.TapUpdates(scan);
-            }
         }
 
         private void OnBackClick()
         {
             if (!_visible || _state.IsFallback) return;
             _driver.RequestCancel(_state);
-            if (_lastHost != null && _state.InputReady)
-            {
-                int scan = _driver.NextScan(_state, _visible, false, false);
-                if (scan != 0) _lastHost.TapUpdates(scan);
-            }
         }
 
         private bool IsCompactViewport()
         {
-            float h = _panel.panel != null ? _panel.panel.visualTree.worldBound.height : 0f;
-            if (h <= 0f) h = Screen.height;
-            return h > 0f && h <= StatusOverdriveTheme.CompactViewportHeight;
+            Rect tree = _panel.panel != null ? _panel.panel.visualTree.worldBound : default;
+            float h = tree.height > 0f ? tree.height : Screen.height;
+            float w = tree.width > 0f ? tree.width : Screen.width;
+            return (h > 0f && h <= StatusOverdriveTheme.CompactViewportHeight)
+                || (w > 0f && w <= StatusOverdriveTheme.CompactViewportWidth);
         }
 
         private static bool PlayerPressedNavKey()
         {
+            if (PcMenuRouting.MouseBack) return true;
             var kb = Keyboard.current;
-            if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame
+            if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
+                || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame
+                || kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame
                 || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame))
                 return true;
             var pad = Gamepad.current;
             if (pad != null && (pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
-                || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame))
+                || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame
+                || pad.leftStick.ReadValue().sqrMagnitude > 0.25f))
                 return true;
             return false;
         }
@@ -539,12 +568,25 @@ namespace FFXU.Runtime.UI.FieldMenu
         private static void PresentPills(System.Collections.Generic.List<StatusBadge> badges, Label[] pool, Label noneLabel)
         {
             Ui.Show(noneLabel, badges.Count == 0);
+            bool overflow = badges.Count > pool.Length;
+            int shown = overflow ? pool.Length - 1 : badges.Count;
             for (int i = 0; i < pool.Length; i++)
             {
                 var p = pool[i];
                 if (i >= badges.Count) { Ui.Show(p, false); continue; }
-                var b = badges[i];
                 Ui.Show(p, true);
+                if (overflow && i == pool.Length - 1)
+                {
+                    int remaining = badges.Count - shown;
+                    Ui.Text(p, $"+{remaining} more");
+                    p.EnableInClassList("so-badge-active", false);
+                    p.EnableInClassList("so-badge-auto", false);
+                    p.EnableInClassList("so-badge-sos", false);
+                    p.EnableInClassList("so-badge-immune", true);
+                    p.EnableInClassList("so-badge-ward", false);
+                    continue;
+                }
+                var b = badges[i];
                 Ui.Text(p, string.IsNullOrEmpty(b.Tag) || b.Tag == "Active" ? b.Name : $"{b.Name} · {b.Tag}");
                 p.EnableInClassList("so-badge-active", b.CssClass == "so-badge-active");
                 p.EnableInClassList("so-badge-auto", b.CssClass == "so-badge-auto");

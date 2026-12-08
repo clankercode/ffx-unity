@@ -14,6 +14,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const string ClassicClass = "so-classic";
         public const string CompactClass = "so-compact";
         public const float CompactViewportHeight = 760f;
+        public const float CompactViewportWidth = 1100f;
         public const int StatMax = 255;
 
         /// <summary>Canonical FFX stat labels (matching <c>ply_save +0x2f..+0x36</c> order).</summary>
@@ -61,11 +62,11 @@ namespace FFXU.Runtime.UI.FieldMenu
             { 0x1016, "Protect" }, { 0x1017, "Reflect" }, { 0x1018, "NulTide" }, { 0x1019, "NulBlaze" },
             { 0x101a, "NulShock" }, { 0x101b, "NulFrost" }, { 0x101c, "Regen" }, { 0x101d, "Haste" },
             { 0x101e, "Slow" },
-            // Extra statuses (0x1020 + 0..14)
+            // Extra statuses (0x1020 + 0..14, matching ffx-battle actor +0x616 / battle.md)
             { 0x1020, "Scan" }, { 0x1021, "Distill Power" }, { 0x1022, "Distill Mana" }, { 0x1023, "Distill Speed" },
-            { 0x1024, "Distill Ability" }, { 0x1025, "Shield" }, { 0x1026, "Boost" }, { 0x1027, "Eject" },
-            { 0x1028, "Auto-Life" }, { 0x1029, "Curse" }, { 0x102a, "Defend" }, { 0x102b, "Guard" },
-            { 0x102c, "Sentinel" }, { 0x102d, "Doom" }, { 0x102e, "Full-Life" },
+            { 0x1024, "Distill Move" }, { 0x1025, "Distill Ability" }, { 0x1026, "Shield" }, { 0x1027, "Boost" },
+            { 0x1028, "Eject" }, { 0x1029, "Auto-Life" }, { 0x102a, "Curse" }, { 0x102b, "Defend" },
+            { 0x102c, "Guard" }, { 0x102d, "Sentinel" }, { 0x102e, "Doom" },
         };
 
         /// <summary>Fallback Overdrive category names by party member index (0..7).</summary>

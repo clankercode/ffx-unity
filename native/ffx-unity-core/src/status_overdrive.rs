@@ -23,7 +23,7 @@ use ffx_battle::state::bridge::STATUS as BATTLE_STATUS;
 use ffx_bridge::Mem;
 use ffx_host::arena::Arena;
 use ffx_host::exec::Shared;
-use ffx_kernel::bridge::{A_ABILITY, excel_data};
+use ffx_kernel::bridge::{A_ABILITY, COMMAND, excel_data};
 
 use crate::battle::{Overlay, Source};
 use crate::items::GearEntry;
@@ -508,6 +508,20 @@ fn push_status_name<S: Source>(
     }
 }
 
+/// Reads a command's localized name from `ffx_kernel::bridge::COMMAND` (matches `TkMn2GetCommandName`).
+fn command_name_text<S: Source>(mem: &Overlay<'_, S>, id: u16, kana: u32) -> Vec<u8> {
+    let table = COMMAND.get(mem);
+    if table == 0 {
+        return Vec::new();
+    }
+    let (record, strings) = excel_data(mem, i32::from(id & 0x0fff), table);
+    if record == 0 || strings == 0 {
+        return Vec::new();
+    }
+    let off = mem.read::<u16>(record.wrapping_add(kana * 4));
+    read_plain_text(mem, strings.wrapping_add(u32::from(off)))
+}
+
 /// Reads the Status page's full state from guest memory (read-only).
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -734,6 +748,9 @@ pub fn read_status<S: Source>(source: &S, update: u32, _language: u8) -> StatusP
             }
             1..=4 => {
                 let group = [0x40u8, 0x41, 0x45, 0x44][(s.sub_page - 1) as usize];
+                if let Some(&hdr_id) = scan_status_rom_commands(&mem, group, 0x48).first() {
+                    s.sub_page_title = command_name_text(&mem, hdr_id, kana);
+                }
                 for id in scan_status_rom_commands(&mem, group, 0) {
                     if ms_get_save_command(&mut mem, chr_i32, u32::from(id)) != 0
                         && s.sub_commands.len() < MAX_SUB_COMMANDS
@@ -816,7 +833,8 @@ fn read_sel_items_window<S: Source>(
     if scrolling {
         s.flags |= OD_FLAG_LIST_SCROLLING;
     }
-    if is_active && w_state == 3 && answer == 0 && !scrolling {
+    // TkMn2CtrlSelItemsWindow rests in w_state 2 while idle waiting for input and transitions to 3 on input.
+    if is_active && matches!(w_state, 2 | 3) && answer == 0 && !scrolling {
         s.flags |= OD_FLAG_INPUT_READY;
     }
 }
@@ -1014,7 +1032,7 @@ pub fn read_overdrive<S: Source>(
     if chr_id < 8 {
         let cat_cmds = scan_status_rom_commands(&mem, chr_id, 0x48);
         if let Some(&cat_id) = cat_cmds.first() {
-            s.category_name = read_plain_text(&mem, ms_menu_get_text(&mem, 0, u32::from(cat_id & 0x0fff), kana));
+            s.category_name = command_name_text(&mem, cat_id, kana);
         }
         if chr_id == 1 {
             for c in 8..16u16 {
@@ -1532,10 +1550,10 @@ mod tests {
         m.w32(ply + 0x88, (1 << 0) | (1 << 2) | (1 << 5)); // learned: 0, 2, 5
         m.w16(ply + 0x60 + 2, 40); // mode 1 remaining = 40
 
-        // LIMIT_WINDOW2 ready at cursor 1 (Stoic)
+        // LIMIT_WINDOW2 idle-ready (w_state == 2) at cursor 1 (Stoic)
         let w2 = 0x0320_0000;
         m.w32(LIMIT_WINDOW2, w2);
-        m.w32(w2 + 0x28, 3);
+        m.w32(w2 + 0x28, 2);
         m.w16(w2 + 0x30, 3);
         m.w16(w2 + 0x3a, 7);
         m.w16(w2 + 0x48, 1);
