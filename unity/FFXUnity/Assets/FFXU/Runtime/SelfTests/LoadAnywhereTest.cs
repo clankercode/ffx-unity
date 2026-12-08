@@ -38,7 +38,7 @@ namespace FFXU.Runtime
         /// <summary>The places to load from: all, or <c>--load-anywhere-places=FieldMenu,Battle</c> (a retry of some).</summary>
         private Place[] Places = AllPlaces;
         private bool _shots, _noRepeat, _tookCoverShot;
-        private const int TitleMap = 0x17, Triangle = 0x2f, Repeats = 10;
+        private const int TitleMap = 0x17, OpeningMap = 0x15d, StartScan = 0x30, Triangle = 0x2f, Repeats = 10;
         /// <summary>The most resident memory may grow over loads 2-10 (nine round trips through a cutscene): about
         /// 20 MB a load, well above allocator noise; a load that kept its map, movie or effects would go over it.</summary>
         private const double LeakLimitMb = 180;
@@ -280,9 +280,9 @@ namespace FFXU.Runtime
                     return game.LoadAvailability == 5 || w.MapChange;
                 case Place.Title:
                     if (w.Map == TitleMap && game.LoadAvailability == 1) return true;
-                    if (w.Map == TitleMap && game.LoadAvailability == 6 && now - _lastTap > 1.5)
+                    if (w.Map == OpeningMap && now - _lastTap > 1.0)
                     {
-                        _host!.TapUpdates(LoadRoute.ConfirmScan);
+                        _host!.TapUpdates(StartScan);
                         _lastTap = now;
                     }
                     return false;
