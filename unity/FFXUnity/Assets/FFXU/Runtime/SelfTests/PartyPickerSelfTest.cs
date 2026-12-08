@@ -295,6 +295,7 @@ namespace FFXU.Runtime.SelfTests
                 if (r.Greyed && picker.ClickForTest(i)) { Finish(false, $"{name}: greyed row {i} took a click"); yield break; }
             }
             if (cursors != 1) { Finish(false, $"{name}: {cursors} cursor cards"); yield break; }
+            if (Ui.Instance is { MenuUpForTest: false }) { Finish(false, $"{name}: MenuUp is false while the picker cards are open"); yield break; }
             var bounds = picker.PanelBounds;
             var tree = picker.BackButton.panel?.visualTree.worldBound ?? new Rect(0, 0, Screen.width, Screen.height);
             if (bounds.xMin < tree.xMin - 1 || bounds.yMin < tree.yMin - 1 || bounds.xMax > tree.xMax + 1 || bounds.yMax > tree.yMax + 1)
@@ -439,6 +440,13 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.CurrentPlayer == chr && picker.State.Cursor == to,
                 $"strip switches to row {to} (L1/R1)");
             if (_done) yield break;
+            yield return null;
+            int toCell = picker.Model.IndexOfRow(to);
+            if (toCell < 0 || picker.Stage.MarkOf(toCell) != PartyPickerStage.Mark.Cursor)
+            { Finish(false, $"strip outline mark did not follow switch to row {to} (cell {toCell}, mark {picker.Stage.MarkOf(toCell)})"); yield break; }
+            for (int i = 0; i < picker.Model.Rows.Count; i++)
+                if (i != toCell && picker.Stage.MarkOf(i) != PartyPickerStage.Mark.None)
+                { Finish(false, $"strip left stale outline mark on cell {i} ({picker.Stage.MarkOf(i)})"); yield break; }
             Debug.Log($"ffx selftest picker: strip switched to row {to} (chr {chr}) with the game's L1/R1");
             _passed.Add("strip L1/R1");
         }
@@ -501,6 +509,8 @@ namespace FFXU.Runtime.SelfTests
             }
             yield return WaitUntil(() => picker.CardsOpen && picker.State.InputReady && AllReady(picker), "use on whom: cards");
             if (_done) yield break;
+            if (Ui.Instance?.Field is { AnyPageOpen: true }) { Finish(false, "use on whom: underlying field page stayed open behind Target cards"); yield break; }
+            if (Ui.Instance is { MenuUpForTest: false }) { Finish(false, "use on whom: MenuUp is false while Target cards are open"); yield break; }
             yield return Pictures(picker, "use-on-whom");
             if (_done) yield break;
             var st = picker.State;
