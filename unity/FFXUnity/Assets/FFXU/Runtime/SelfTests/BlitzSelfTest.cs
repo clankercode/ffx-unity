@@ -276,8 +276,9 @@ namespace FFXU.Runtime.SelfTests
                 // with --blitz-sizes-bare, at the first fully drawn bare window instead (subtitles, prompts: any room)
                 bool sizesNow = _sizesOnBare
                     ? ui?.Messages is { } mv && mv.BareShownForTest()
-                    : inBltz && s.World.Map == MatchRoom && ui?.Blitz is { Shown: true } && openFor < 0 && !_costing
-                      && (_costSeconds <= 0 || _costInDone);
+                    : inBltz && s.World.Map == MatchRoom && ui?.Blitz is { Shown: true } rb && openFor < 0 && !_costing
+                      && (_costSeconds <= 0 || _costInDone) && PlayFor(rb, now) > 3
+                      && ui.Messages is { } nm && nm.BareShownForTest();
                 if (!_sizesDone && _sizes.Count > 0 && sizesNow)
                 {
                     _sizesDone = true;
@@ -626,6 +627,16 @@ namespace FFXU.Runtime.SelfTests
             }
         }
         private string? _backdropFor;
+
+        // lane B154: the size pictures wait for open play: the swimmers placed (a radar of only the ball and goals at the
+        // match's first frame proved nothing) and held a few seconds, so the name tags beside the stat rows are drawn
+        private double _playSince = -1;
+        private double PlayFor(FFXU.Runtime.UI.Blitz.BlitzRadar radar, double now)
+        {
+            if (radar.PlayersForTest() < 8) { _playSince = -1; return 0; }
+            if (_playSince < 0) _playSince = now;
+            return now - _playSince;
+        }
 
         /// <summary>
         /// With the game held on a choice window: a picture at each <c>--blitz-sizes</c> size in both looks, then the window

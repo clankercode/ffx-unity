@@ -109,6 +109,15 @@ namespace FFXU.Runtime.UI.Blitz
         internal static Action<long>? RenderCost;
 
         internal bool Shown => _shown;
+
+        /// <summary>For the checks: how many swimmers the radar has a place for this update.</summary>
+        internal int PlayersForTest()
+        {
+            if (!State.Active) return 0;
+            int n = 0;
+            for (int i = 0; i < BlitzState.Slots; i++) if (Drawn(i) && State.HasSlot(i)) n++;
+            return n;
+        }
         internal VisualElement Box => _box;
 
         /// <summary>Once per new game update (<see cref="Ui"/>'s render pass).</summary>
