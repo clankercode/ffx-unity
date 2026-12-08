@@ -1962,17 +1962,84 @@ fn parent_signature(bones: &[Bone]) -> Vec<Option<u16>> {
     bones.iter().map(|b| b.parent).collect()
 }
 
+/// The person limb groups whose sides are checked when a map is inherited:
+/// arms and legs (`Left`/`Right` + part).
+const LIMB_GROUPS: [&[&str]; 2] = [
+    &["Shoulder", "UpperArm", "LowerArm", "Hand"],
+    &["UpperLeg", "LowerLeg", "Foot", "Toes"],
+];
+
+/// Which limb groups of `donor`'s person map lie on the other side in the
+/// target's own bind pose. Models can share a parent list and still number
+/// their legs the other way round (`n199`/`n200`/`k213` against `n066`,
+/// `k016` against `n042`, `k204` against `n072`: their own foot points and
+/// their clips put element 9 on the right, where `n066` has it on the left),
+/// so an inherited map is checked against the child's skeleton, not copied.
+fn mirrored_limb_groups(donor: &RigMap, globals: &[GlobalPose]) -> [bool; 2] {
+    let mut out = [false; 2];
+    if donor.kind != RigKind::Person {
+        return out;
+    }
+    let Some(hips) = donor.bone("Hips").filter(|h| usize::from(h.element) < globals.len()) else {
+        return out;
+    };
+    let mean_x = |prefix: &str, parts: &[&str], target: bool| -> Option<f32> {
+        let xs: Vec<f32> = parts
+            .iter()
+            .filter_map(|p| donor.bone(&format!("{prefix}{p}")))
+            .filter(|b| usize::from(b.element) < globals.len())
+            .map(|b| {
+                if target {
+                    globals[usize::from(b.element)].pos[0] - globals[usize::from(hips.element)].pos[0]
+                } else {
+                    b.rest_position[0] - hips.rest_position[0]
+                }
+            })
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        (!xs.is_empty()).then(|| xs.iter().sum::<f32>() / xs.len() as f32)
+    };
+    for (g, parts) in LIMB_GROUPS.iter().enumerate() {
+        if let (Some(dl), Some(dr), Some(tl), Some(tr)) = (
+            mean_x("Left", parts, false),
+            mean_x("Right", parts, false),
+            mean_x("Left", parts, true),
+            mean_x("Right", parts, true),
+        ) {
+            out[g] = (dl - dr) * (tl - tr) < 0.0;
+        }
+    }
+    out
+}
+
+/// `name` with `Left`/`Right` exchanged when its limb group is in `swap`.
+fn swapped_side_name(name: &str, swap: [bool; 2]) -> Option<String> {
+    let (part, other) = match name.strip_prefix("Left") {
+        Some(p) => (p, "Right"),
+        None => (name.strip_prefix("Right")?, "Left"),
+    };
+    LIMB_GROUPS
+        .iter()
+        .zip(swap)
+        .any(|(parts, s)| s && parts.contains(&part))
+        .then(|| format!("{other}{part}"))
+}
+
 /// Applies a donor rig map's element indices onto a model with an identical
 /// parent list, recomputing rest poses and alignment from the target's own
 /// bind pose and preferring the target's own attachment points for sockets.
 fn inherit_from(model: &str, bones: &[Bone], points: &[Point], donor: &RigMap) -> RigMap {
     let n = bones.len();
     let globals = global_bind_poses(bones);
+    let swap = mirrored_limb_groups(donor, &globals);
     let mapped_bones: Vec<BoneEntry> = donor
         .bones
         .iter()
         .filter(|b| usize::from(b.element) < n)
-        .map(|b| bone_entry(b.name.clone(), usize::from(b.element), &globals))
+        .map(|b| {
+            let name = swapped_side_name(&b.name, swap).unwrap_or_else(|| b.name.clone());
+            bone_entry(name, usize::from(b.element), &globals)
+        })
         .collect();
     let chains: Vec<ChainEntry> = donor
         .chains
@@ -1984,7 +2051,25 @@ fn inherit_from(model: &str, bones: &[Bone], points: &[Point], donor: &RigMap) -
         })
         .collect();
     let own_sockets = sockets_from_points(points, n);
-    let sockets = merge_sockets(own_sockets, &donor.sockets, n);
+    // The donor's sockets fill gaps only; a hand or foot socket of a mirrored
+    // limb group belongs to the other side on this skeleton.
+    let donor_sockets: Vec<SocketEntry> = donor
+        .sockets
+        .iter()
+        .map(|s| {
+            let mut s = s.clone();
+            let flip = |a: &str, b: &str| -> Option<String> {
+                if s.name == a { Some(b.to_string()) } else if s.name == b { Some(a.to_string()) } else { None }
+            };
+            let renamed = if swap[0] { flip("Hand.L", "Hand.R") } else { None }
+                .or_else(|| if swap[1] { flip("Foot.L", "Foot.R") } else { None });
+            if let Some(name) = renamed {
+                s.name = name;
+            }
+            s
+        })
+        .collect();
+    let sockets = merge_sockets(own_sockets, &donor_sockets, n);
     let hips = mapped_bones
         .iter()
         .find(|b| b.name == "Hips")
@@ -2805,6 +2890,55 @@ mod tests {
         assert_eq!(ov.bone("Hips").unwrap().element, 1);
         assert_eq!(ov.chain("Eyelid.L").unwrap().elements, vec![28]);
         assert_eq!(ov.socket("Head").unwrap().element, 5);
+    }
+
+    /// Review (B156): a model sharing the donor's parent list can number its
+    /// legs the other way round (`n199`/`n200` against `n066`). The inherited
+    /// map must follow the child's own bind pose, not copy the donor's sides.
+    #[test]
+    fn inherited_map_swaps_sides_mirrored_in_the_childs_own_skeleton() {
+        let (donor_bones, donor_pts) = synthetic_person(false, false);
+        let mut child = donor_bones.clone();
+        // Elements 20.. are the donor's left leg (+X), 24.. its right leg (-X): mirror them.
+        child[20].translation[0] = -1.0;
+        child[24].translation[0] = 1.0;
+        let inputs = vec![
+            ModelInput {
+                name: "n_donor".into(),
+                archive_kind: "person",
+                bones: donor_bones,
+                points: donor_pts,
+            },
+            ModelInput {
+                name: "n_child".into(),
+                archive_kind: "person",
+                bones: child,
+                points: Vec::new(),
+            },
+        ];
+        let (maps, report) = build_catalog_with_overrides(&inputs, &[]);
+        assert!(report.failures.is_empty(), "{report:?}");
+        let donor = maps.iter().find(|m| m.model == "n_donor").unwrap();
+        assert_eq!(donor.bone("LeftUpperLeg").unwrap().element, 20);
+        assert_eq!(donor.bone("LeftFoot").unwrap().element, 22);
+        let c = maps.iter().find(|m| m.model == "n_child").unwrap();
+        assert_eq!(c.source, RigSource::Inherited);
+        assert_eq!(c.bone("LeftUpperLeg").unwrap().element, 24);
+        assert_eq!(c.bone("LeftLowerLeg").unwrap().element, 25);
+        assert_eq!(c.bone("LeftFoot").unwrap().element, 26);
+        assert_eq!(c.bone("LeftToes").unwrap().element, 27);
+        assert_eq!(c.bone("RightFoot").unwrap().element, 22);
+        // Arms were not mirrored and keep the donor's sides.
+        assert_eq!(c.bone("LeftHand").unwrap().element, 11);
+        assert_eq!(c.bone("RightHand").unwrap().element, 17);
+        for side in ["Left", "Right"] {
+            let x = c.bone(&format!("{side}Foot")).unwrap().rest_position[0];
+            assert_eq!(x > 0.0, side == "Left", "{side}Foot at x={x}");
+        }
+        // Without points of its own, the child takes the donor's foot sockets on its own sides.
+        assert_eq!(c.socket("Foot.L").unwrap().element, 26);
+        assert_eq!(c.socket("Foot.R").unwrap().element, 22);
+        assert_eq!(c.socket("Hand.L").unwrap().element, 12);
     }
 
     #[test]
