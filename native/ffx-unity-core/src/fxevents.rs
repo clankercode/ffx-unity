@@ -1486,8 +1486,10 @@ mod tests {
         m.put(u4 + UNIT_PART, &part_addr.to_le_bytes());
         m.put(part_addr + 0x30, &obj_addr.to_le_bytes());
 
-        let mut seen = Seen::default();
-        seen.weapon_fires = read_weapon_fires(&m, true);
+        let seen = Seen {
+            weapon_fires: read_weapon_fires(&m, true),
+            ..Default::default()
+        };
         assert_eq!(seen.weapon_fires.len(), 1);
         assert_eq!(seen.weapon_fires[0].slot, 4);
 

@@ -273,7 +273,7 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float WideFireSpanThreshold = 48.0f;
         internal const float MaxWideFireHeight = 140.0f;
         internal const float MaxWidePlumeRadius = 24.0f;
-        internal const int MaxWallPlumes = 10;
+        internal const int MaxWallPlumes = 12;
 
         /// <summary>
         /// All catalogued orange-fire field programs across Final Fantasy X (41 maps: 40 field maps + 1 battle stage).
@@ -489,9 +489,9 @@ namespace FFXU.Runtime.Looks.Fire
         /// seen = 1 - exp(-k·gain). <see cref="ApplyScreenRule"/> inverts it to give each fire the gain whose flames
         /// show the light the game's own draws showed.
         /// </summary>
-        internal const float ScreenGainK = 1.885f;
-        /// <summary>Lane B136: the 95th-percentile light per unit of gain, fitted the same way.</summary>
-        internal const float ScreenPeakGainK = 3.392f;
+        internal const float ScreenGainK = 0.86f;
+        /// <summary>Lane B136/B161: the 95th-percentile UNorm light per unit of gain, fitted the same way.</summary>
+        internal const float ScreenPeakGainK = 2.20f;
 
         /// <summary>
         /// Lane B136: the rule from what the game's fire shows on screen (<see cref="FireScreenProbe"/>): its light
@@ -585,7 +585,7 @@ namespace FFXU.Runtime.Looks.Fire
                     float effSpanX = Mathf.Max(measured.RawSpanX, measured.RawHoriz * 0.55f);
                     float effSpanZ = Mathf.Max(measured.RawSpanZ, measured.RawHoriz * 0.55f);
                     float maxH = Mathf.Max(recipe.MaxHeight, MaxWideFireHeight);
-                    height = Mathf.Clamp(measured.Height * 1.08f, recipe.MinHeight, maxH);
+                    height = Mathf.Clamp(Mathf.Max(measured.Height * 1.15f, measured.RawSpanY * 0.90f), recipe.MinHeight, maxH);
                     float rawOffsetY = measured.OffsetY;
                     if (height < measured.Height)
                         rawOffsetY += (measured.Height - height) * 0.5f;
@@ -596,10 +596,10 @@ namespace FFXU.Runtime.Looks.Fire
                     offsetZ = Mathf.Clamp(measured.OffsetZ, -maxOffXZ, maxOffXZ);
 
                     // Distribute overlapping plumes across the Classic footprint so a 140u pit or 200u inferno stays massive.
-                    float plumeRad = Mathf.Clamp(Mathf.Min(Mathf.Max(effSpanX, effSpanZ) * 0.22f, height * 0.38f), 7.5f, MaxWidePlumeRadius);
-                    int cols = Mathf.Clamp(Mathf.RoundToInt(effSpanX / Mathf.Max(plumeRad * 1.35f, 6f)), 1, 5);
-                    int rows = Mathf.Clamp(Mathf.RoundToInt(effSpanZ / Mathf.Max(plumeRad * 1.55f, 6f)), 1, 3);
-                    plumeCount = Mathf.Clamp(cols * rows, 2, MaxWallPlumes);
+                    float plumeRad = Mathf.Clamp(Mathf.Min(Mathf.Max(effSpanX, effSpanZ) * 0.24f, height * 0.40f), 7.5f, MaxWidePlumeRadius);
+                    int cols = Mathf.Clamp(Mathf.RoundToInt(effSpanX / Mathf.Max(plumeRad * 1.25f, 6f)), 2, 6);
+                    int rows = Mathf.Clamp(Mathf.RoundToInt(effSpanZ / Mathf.Max(plumeRad * 1.45f, 6f)), 1, 3);
+                    plumeCount = Mathf.Clamp(cols * rows, 3, MaxWallPlumes);
                     radius = plumeRad;
                     spanX = Mathf.Clamp(effSpanX, plumeRad * 2f, 280f);
                     spanZ = Mathf.Clamp(effSpanZ, plumeRad * 1.2f, 280f);

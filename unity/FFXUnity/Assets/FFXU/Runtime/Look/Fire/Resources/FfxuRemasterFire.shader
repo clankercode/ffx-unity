@@ -120,10 +120,10 @@ Shader "FFXU/Look/RemasterFire"
             float3 FireRamp(float temp)
             {
                 float t = saturate(temp);
-                float3 c0 = float3(0.62, 0.05, 0.002);
-                float3 c1 = float3(1.00, 0.28, 0.01);
-                float3 c2 = float3(1.00, 0.62, 0.05);
-                float3 c3 = float3(1.00, 0.92, 0.32);
+                float3 c0 = float3(0.65, 0.04, 0.002);
+                float3 c1 = float3(1.00, 0.22, 0.005);
+                float3 c2 = float3(1.00, 0.56, 0.03);
+                float3 c3 = float3(1.00, 0.90, 0.26);
                 float3 col = lerp(c0, c1, smoothstep(0.0, 0.36, t));
                 col = lerp(col, c2, smoothstep(0.30, 0.72, t));
                 col = lerp(col, c3, smoothstep(0.68, 1.0, t));
@@ -152,8 +152,8 @@ Shader "FFXU/Look/RemasterFire"
                 if (window <= 0.001) return 0;
 
                 // Silhouette profile driven by archetype style (broad billowing wreckage vs slim calm candle).
-                float baseW = lerp(0.92, 0.72, taper);
-                float tipW = lerp(0.38, 0.16, taper);
+                float baseW = lerp(0.96, 0.78, taper);
+                float tipW = lerp(0.40, 0.18, taper);
                 float baseWidth = lerp(baseW, tipW, pow(saturate(v), lerp(0.58, 0.88, taper)));
                 // Gentle wind sway increasing with height and turbulence.
                 float sway = (0.14 * sin(t * 2.1 + seed * 6.2832 + v * 2.6) + 0.07 * sin(t * 4.7 + seed * 13.1)) * v * v * turb;

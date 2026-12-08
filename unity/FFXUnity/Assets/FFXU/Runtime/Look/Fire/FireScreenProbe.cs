@@ -307,6 +307,18 @@ namespace FFXU.Runtime.Looks.Fire
             }
             float w = x1 - x0, h = y1 - y0;
             if (!(w > 1e-5f && h > 1e-5f) || w > 64f || h > 64f) return false;
+            // Lane B161: clamp overflowing wide fires (e.g. klyt10's 140u pit) to the visible viewport so the probe
+            // measures the fire at screen resolution instead of shrinking it into a tiny speck inside the 48x48 tile.
+            if (x1 > -1f && x0 < 1f && y1 > -1f && y0 < 1f)
+            {
+                if (x0 < -1f) x0 = -1f;
+                if (x1 > 1f) x1 = 1f;
+                if (y0 < -1f) y0 = -1f;
+                if (y1 > 1f) y1 = 1f;
+                w = x1 - x0;
+                h = y1 - y0;
+                if (!(w > 1e-4f && h > 1e-4f)) return false;
+            }
             // a small margin so the fire's edge pixels stay inside the tile
             float mx = w * 0.04f, my = h * 0.04f;
             x0 -= mx; x1 += mx; y0 -= my; y1 += my;

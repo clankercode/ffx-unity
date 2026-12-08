@@ -19,7 +19,7 @@ namespace FFXU.Runtime.Looks.Fire
         // the campfire, every detected fire, and battle weapon fires
         private const int MaxFires = 1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources;
         private const int FlameLayers = 5;
-        private const int WallPlumeLayers = 3;
+        private const int WallPlumeLayers = 4;
         private const int SmokyFlameLayers = 3;
         private const int SmokeLayers = 2;
         private const int EmbersPerFire = 18;
@@ -779,8 +779,8 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             int layers = smokeShare >= 0.10f ? 2 : WallPlumeLayers;
-            float layerGainBase = effIntensity * alpha * 1.45f;
-            float outerWeight = layers > 1 ? 0.66f / (layers - 1) : 0f;
+            float layerGainBase = effIntensity * alpha * 1.85f;
+            float outerWeight = layers > 1 ? 0.68f / (layers - 1) : 0f;
             int emitted = 0;
             for (int r = 0; r < rows && emitted < plumes; r++)
             {
@@ -810,9 +810,9 @@ namespace FFXU.Runtime.Looks.Fire
                     }
 
                     Vector3 coalCenter = pBase + Vector3.up * (pHeight * 0.10f);
-                    AddCenteredQuad(coalCenter, right, up, pRad * 1.30f, pRad * 0.85f,
+                    AddCenteredQuad(coalCenter, right, up, pRad * 1.35f, pRad * 0.90f,
                         new Vector4(0, 0, pSeedF, 2f),
-                        new Vector4(0.32f * effIntensity * alpha, 1f, 0f, tempScale),
+                        new Vector4(0.42f * effIntensity * alpha, 1f, 0f, tempScale),
                         cStyle);
 
                     for (int l = 0; l < layers; l++)
@@ -957,8 +957,8 @@ namespace FFXU.Runtime.Looks.Fire
             float peakLum = 0f;
             int totalSamples = 0;
 
-            float baseW = Mathf.Lerp(0.92f, 0.72f, Mathf.Clamp01(taper));
-            float tipW = Mathf.Lerp(0.38f, 0.16f, Mathf.Clamp01(taper));
+            float baseW = Mathf.Lerp(0.96f, 0.78f, Mathf.Clamp01(taper));
+            float tipW = Mathf.Lerp(0.40f, 0.18f, Mathf.Clamp01(taper));
             float taperPow = Mathf.Lerp(0.58f, 0.88f, Mathf.Clamp01(taper));
 
             for (int ti = 0; ti < timeSteps; ti++)
@@ -1067,10 +1067,10 @@ namespace FFXU.Runtime.Looks.Fire
         internal static Vector3 EvalFireRamp(float temp)
         {
             float t = Mathf.Clamp01(temp);
-            Vector3 c0 = new Vector3(0.62f, 0.05f, 0.002f);
-            Vector3 c1 = new Vector3(1.00f, 0.28f, 0.01f);
-            Vector3 c2 = new Vector3(1.00f, 0.62f, 0.05f);
-            Vector3 c3 = new Vector3(1.00f, 0.92f, 0.32f);
+            Vector3 c0 = new Vector3(0.65f, 0.04f, 0.002f);
+            Vector3 c1 = new Vector3(1.00f, 0.22f, 0.005f);
+            Vector3 c2 = new Vector3(1.00f, 0.56f, 0.03f);
+            Vector3 c3 = new Vector3(1.00f, 0.90f, 0.26f);
             Vector3 col = Vector3.Lerp(c0, c1, Smoothstep(0f, 0.36f, t));
             col = Vector3.Lerp(col, c2, Smoothstep(0.30f, 0.72f, t));
             col = Vector3.Lerp(col, c3, Smoothstep(0.68f, 1.0f, t));
