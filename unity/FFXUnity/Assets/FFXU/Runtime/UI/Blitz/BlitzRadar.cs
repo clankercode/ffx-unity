@@ -36,8 +36,50 @@ namespace FFXU.Runtime.UI.Blitz
         private bool _shown;
         private uint _lastUpdate = uint.MaxValue;
         private int _scoreKey = -1, _clockKey = -1;
-        // the pool's extent on the ground plane, grown from what the swimmers reach (reset at each match)
+        // the pool's extent on the ground plane: the whole sphere from the start, grown if a swimmer goes past it
         internal PoolBounds Bounds;
+        // each swimmer's direction of travel, from its moves between game updates
+        internal readonly HeadingTracker Headings = new HeadingTracker();
+
+        /// <summary>
+        /// Which way each swimmer is going: the direction of its last move on the ground plane (X/Z) of at least
+        /// <see cref="MinStep"/> units. A swimmer holding still (the game pauses everyone while a menu is up) keeps the
+        /// heading it had, so the arrows don't flicker away at each play menu.
+        /// </summary>
+        internal sealed class HeadingTracker
+        {
+            internal const float MinStep = 2f;
+            private readonly float[] _lastX = new float[BlitzState.Slots], _lastZ = new float[BlitzState.Slots];
+            private readonly float[] _dirX = new float[BlitzState.Slots], _dirZ = new float[BlitzState.Slots];
+            private readonly bool[] _seen = new bool[BlitzState.Slots], _has = new bool[BlitzState.Slots];
+
+            internal void Reset()
+            {
+                Array.Clear(_seen, 0, _seen.Length);
+                Array.Clear(_has, 0, _has.Length);
+            }
+
+            internal void Track(int slot, float x, float z)
+            {
+                if ((uint)slot >= BlitzState.Slots || float.IsNaN(x + z) || float.IsInfinity(x + z)) return;
+                if (_seen[slot])
+                {
+                    float dx = x - _lastX[slot], dz = z - _lastZ[slot];
+                    float len = (float)Math.Sqrt(dx * dx + dz * dz);
+                    if (len < MinStep) return; // still: keep the heading and the point it is measured from
+                    _dirX[slot] = dx / len; _dirZ[slot] = dz / len; _has[slot] = true;
+                }
+                _lastX[slot] = x; _lastZ[slot] = z; _seen[slot] = true;
+            }
+
+            /// <summary>The unit heading on the ground plane, false until the swimmer has moved.</summary>
+            internal bool Heading(int slot, out float dx, out float dz)
+            {
+                bool has = (uint)slot < BlitzState.Slots && _has[slot];
+                dx = has ? _dirX[slot] : 0f; dz = has ? _dirZ[slot] : 0f;
+                return has;
+            }
+        }
 
         internal BlitzRadar(VisualElement parent)
         {
@@ -87,7 +129,7 @@ namespace FFXU.Runtime.UI.Blitz
             if (!match)
             {
                 if (_shown) { _shown = false; Ui.Show(_box, false); }
-                if (State.Active) { State.Clear(); Bounds = default; }
+                if (State.Active) { State.Clear(); Bounds = default; Headings.Reset(); }
                 return;
             }
             if (s.Update != _lastUpdate)
@@ -96,11 +138,15 @@ namespace FFXU.Runtime.UI.Blitz
                 int n = game.BlitzState(_buffer);
                 bool was = State.Active;
                 if (n < BlitzState.WireBytes || !State.Decode(_buffer, n)) State.Clear();
-                if (!was && State.Active) Bounds = default;
+                if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Headings.Reset(); }
                 if (State.Active)
                 {
                     for (int i = 0; i < BlitzState.Slots; i++)
-                        if (Drawn(i) && State.HasSlot(i)) Bounds.Grow(State.X[i], State.Z[i]);
+                        if (Drawn(i) && State.HasSlot(i))
+                        {
+                            Bounds.Grow(State.X[i], State.Z[i]);
+                            Headings.Track(i, State.X[i], State.Z[i]);
+                        }
                     UpdateLabels();
                     _plot.MarkDirtyRepaint();
                 }
@@ -140,6 +186,16 @@ namespace FFXU.Runtime.UI.Blitz
             internal float MinX, MaxX, MinZ, MaxZ;
             internal bool Valid;
 
+            /// <summary>
+            /// The sphere pool's ground-plane extent: the keepers float at z ±580 (run 3, every match), the swimmers
+            /// stay inside a circle of that radius, so the radar shows the whole pool from the first update.
+            /// </summary>
+            internal const float PoolRadius = 600f;
+            internal static PoolBounds WholePool() => new PoolBounds
+            {
+                MinX = -PoolRadius, MaxX = PoolRadius, MinZ = -PoolRadius, MaxZ = PoolRadius, Valid = true,
+            };
+
             internal void Grow(float x, float z)
             {
                 if (float.IsNaN(x) || float.IsNaN(z) || float.IsInfinity(x) || float.IsInfinity(z)) return;
@@ -156,7 +212,7 @@ namespace FFXU.Runtime.UI.Blitz
             internal Vector2 Map(float x, float z, float size)
             {
                 float cx = (MinX + MaxX) * 0.5f, cz = (MinZ + MaxZ) * 0.5f;
-                float half = Math.Max(Math.Max(MaxX - MinX, MaxZ - MinZ) * 0.55f, 1f);
+                float half = Math.Max(Math.Max(MaxX - MinX, MaxZ - MinZ) * 0.525f, 1f);
                 var p = new Vector2((x - cx) / half, (z - cz) / half);
                 if (p.sqrMagnitude > 1f) p.Normalize();
                 float r = size * 0.5f;
@@ -203,6 +259,20 @@ namespace FFXU.Runtime.UI.Blitz
                 }
                 else p.Arc(at, dot, 0f, 360f);
                 p.Fill();
+                // which way it is going: a small arrowhead just beyond the dot (screen y follows the pool's z)
+                if (!Keeper(i) && Headings.Heading(i, out float hx, out float hz))
+                {
+                    var d = new Vector2(hx, hz);
+                    var n = new Vector2(-d.y, d.x);
+                    var tip = at + d * (dot * 2.4f);
+                    var root = at + d * (dot * 1.15f);
+                    p.BeginPath();
+                    p.MoveTo(tip);
+                    p.LineTo(root + n * (dot * 0.75f));
+                    p.LineTo(root - n * (dot * 0.75f));
+                    p.ClosePath();
+                    p.Fill();
+                }
                 if (i == State.Holder)
                 {
                     p.strokeColor = HolderRing;
