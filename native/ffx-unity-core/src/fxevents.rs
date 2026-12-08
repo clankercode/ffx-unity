@@ -96,6 +96,9 @@ const BTL_DEATH_LOOK: u32 = 0x701;
 const BTL_DEATH_KIND: u32 = 0x702;
 const BTL_KO_STATE: u32 = 0xdcc;
 const BTL_ESCAPED: u32 = 0xdcd;
+/// `BtlChr + 0xe90`: active Firestrike (`part 0x3c`, `id_group 0x0d`) effect id started by
+/// `MsSetWeaponEffectAttribute` (`0x0079ed40`) and cleared by `MsResetWeaponEffectAttribute`.
+const BTL_WEAPON_FIRE_EFF: u32 = 0xe90;
 /// `g_OpusBattle`: `+0x20` its units (0x100 bytes each), `u16 +0x34` how many.
 const OPUS_BATTLE: u32 = 0x012a_40c0;
 const UNIT_SIZE: u32 = 0x100;
@@ -117,6 +120,8 @@ pub const EVENT_DEATH: u32 = 2;
 /// Owner kinds, in an owner word's top byte (`fxowner` has 1 and 2).
 pub const KIND_WALK: u32 = 3;
 pub const KIND_DEATH: u32 = 4;
+/// Lane B161: continuous Firestrike (`part 0x3c`) fire on an equipped battle weapon (`BtlChr + 0xe90`).
+pub const KIND_WEAPON_FIRE: u32 = 5;
 /// Hooks installed ([`hooks`]).
 pub const HOOK_KICK: u32 = 1;
 pub const HOOK_WALK: u32 = 2;
@@ -360,11 +365,22 @@ pub struct Death {
     pub event: u32,
 }
 
+/// An active Firestrike (`part 0x3c`) weapon effect read from `BtlChr[actor] + 0xe90`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponFire {
+    pub effect: u32,
+    /// The wielding character's `g_ChrArray` slot (`0..254`), or `0xff` when unknown.
+    pub slot: u32,
+    /// Distinct non-zero 16-bit tag combining the effect's counter and battle actor index.
+    pub serial: u32,
+}
+
 /// What the hooks have seen and not yet forgotten.
 #[derive(Debug, Default)]
 pub struct Seen {
     pub walks: VecDeque<WalkUnit>,
     pub deaths: VecDeque<Death>,
+    pub weapon_fires: Vec<WeaponFire>,
 }
 
 impl Seen {
@@ -678,10 +694,45 @@ fn units(m: &impl Read) -> Option<(u32, u32)> {
     (battle != 0 && units != 0 && count != 0).then_some((units, count))
 }
 
+/// Reads every active battle actor's Firestrike (`part 0x3c`, `id_group 0x0d`) weapon effect
+/// directly from `BtlChr[0..BTL_ACTORS] + 0xe90` (strictly read-only).
+pub fn read_weapon_fires(m: &impl Read, in_battle: bool) -> Vec<WeaponFire> {
+    if !in_battle {
+        return Vec::new();
+    }
+    let top = m.u32(BTL_CHR_TOP);
+    if top == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for i in 0..BTL_ACTORS {
+        let at = top.wrapping_add(i * BTL_ACTOR_SIZE);
+        let eff = m.u32(at + BTL_WEAPON_FIRE_EFF);
+        if eff == 0 || ((eff >> 8) & 0xff) != 0x0d || (eff & 0xff) != i {
+            continue;
+        }
+        let chr = m.u32(at);
+        let slot = if chr != 0 { slot_of(m, chr) } else { -1 };
+        let slot_u8 = if (0..255).contains(&slot) {
+            slot.cast_unsigned()
+        } else {
+            0xff
+        };
+        let serial = (((eff >> 16) & 0x3ff) << 6) | ((i & 0x1f) << 1) | 1;
+        out.push(WeaponFire {
+            effect: eff,
+            slot: slot_u8,
+            serial,
+        });
+    }
+    out
+}
+
 /// The owner of unit `index`: a walk effect's unit or one it made (the
-/// parent index, `u16 +0x1c`), or a unit of a death effect's record.
+/// parent index, `u16 +0x1c`), or a unit of a death or weapon-fire effect's record.
 fn owner_of_unit(m: &impl Read, seen: &Seen, units: u32, count: u32, index: u32) -> u32 {
     let mut at = index;
+    let mut record = 0u32;
     for _ in 0..8 {
         let unit = units + at * UNIT_SIZE;
         if let Some(w) = seen
@@ -692,22 +743,29 @@ fn owner_of_unit(m: &impl Read, seen: &Seen, units: u32, count: u32, index: u32)
         {
             return owner(KIND_WALK, w.event, w.slot.cast_unsigned());
         }
+        if record == 0 {
+            let r = u32::from(m.u16(unit + 0x14));
+            if r != 0 && r < ET_EFFS {
+                record = r;
+            }
+        }
         let parent = u32::from(m.u16(unit + 0x1c));
         if parent == at || parent >= count {
             break;
         }
         at = parent;
     }
-    let record = u32::from(m.u16(units + index * UNIT_SIZE + 0x14));
     if record == 0 || record >= ET_EFFS {
         return 0;
     }
     let effect = m.u32(ET_EFF + record * 0x20);
-    seen.deaths
+    if let Some(d) = seen.deaths.iter().rev().find(|d| d.effect == effect) {
+        return owner(KIND_DEATH, d.event, d.actor);
+    }
+    seen.weapon_fires
         .iter()
-        .rev()
-        .find(|d| d.effect == effect)
-        .map_or(0, |d| owner(KIND_DEATH, d.event, d.actor))
+        .find(|w| w.effect == effect)
+        .map_or(0, |w| owner(KIND_WEAPON_FIRE, w.serial, w.slot))
 }
 
 /// The owner of the op-system draw whose key's high word is `hi` (its low
@@ -915,11 +973,14 @@ pub fn observe(shared: &Arc<Shared>) {
         let mut guard = state();
         let s = &mut *guard;
         s.seen.forget(snap.update);
+        s.seen.weapon_fires = read_weapon_fires(&m, snap.world.battle);
         observe_boss_deaths(&m, snap.world.battle, snap.update, s);
         let Some(frame) = frame else {
             return;
         };
-        let any = !s.seen.walks.is_empty() || !s.seen.deaths.is_empty();
+        let any = !s.seen.walks.is_empty()
+            || !s.seen.deaths.is_empty()
+            || !s.seen.weapon_fires.is_empty();
         let parts = if any {
             PartObjects::read(&m)
         } else {
@@ -1393,5 +1454,57 @@ mod tests {
         // Leaving battle resets boss_died so the next battle starts fresh.
         observe_boss_deaths(&m, false, 201, &mut s);
         assert_eq!(s.boss_died, [false; MONSTER_SLOTS]);
+    }
+
+    #[test]
+    fn weapon_fire_tags_root_child_and_particle_draws_with_character_slot() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        // Lulu (battle actor 5) sits in g_ChrArray slot 4 with Firestrike effect 0x0001_0d05 at +0xe90.
+        let lulu = setup_btl_monster(&mut m, chr_base, top, 5, 4, 0x0005, [0.0; 3]);
+        let fire_id = eff_id(1, 0x0d, 5);
+        m.put(lulu + BTL_WEAPON_FIRE_EFF, &fire_id.to_le_bytes());
+
+        // Set up g_OpusBattle with root unit 3 (record 7 -> fire_id) and child unit 4 (parent 3, record 0).
+        let (battle, units_base) = (0x0400_0000u32, 0x0410_0000u32);
+        m.put(OPUS_BATTLE, &battle.to_le_bytes());
+        m.put(battle + 0x20, &units_base.to_le_bytes());
+        m.put(battle + 0x34, &16u16.to_le_bytes());
+        m.put(ET_EFF + 7 * 0x20, &fire_id.to_le_bytes());
+
+        let u3 = units_base + 3 * UNIT_SIZE;
+        m.put(u3, &1u32.to_le_bytes());
+        m.put(u3 + 0x14, &7u16.to_le_bytes());
+        m.put(u3 + 0x1c, &3u16.to_le_bytes());
+
+        let u4 = units_base + 4 * UNIT_SIZE;
+        let part_addr = OP_PARTS + 2 * OP_PART_SIZE;
+        let obj_addr = 0x0500_1200u32;
+        m.put(u4, &1u32.to_le_bytes());
+        m.put(u4 + 0x14, &0u16.to_le_bytes());
+        m.put(u4 + 0x1c, &3u16.to_le_bytes());
+        m.put(u4 + UNIT_PART, &part_addr.to_le_bytes());
+        m.put(part_addr + 0x30, &obj_addr.to_le_bytes());
+
+        let seen = Seen {
+            weapon_fires: read_weapon_fires(&m, true),
+            ..Default::default()
+        };
+        assert_eq!(seen.weapon_fires.len(), 1);
+        assert_eq!(seen.weapon_fires[0].slot, 4);
+
+        let w_root = owner_of(&m, &seen, u3);
+        let w_child = owner_of(&m, &seen, u4);
+        let parts = PartObjects::read(&m);
+        let w_part = parts.owner_of(&m, &seen, obj_addr);
+        assert_eq!(w_root >> 24, KIND_WEAPON_FIRE);
+        assert_eq!(w_root & 0xff, 4);
+        assert_eq!(w_child, w_root);
+        assert_eq!(w_part, w_root);
+
+        // Outside battle or after MsResetWeaponEffectAttribute clears +0xe90, no weapon fires are reported.
+        assert!(read_weapon_fires(&m, false).is_empty());
+        m.put(lulu + BTL_WEAPON_FIRE_EFF, &0u32.to_le_bytes());
+        assert!(read_weapon_fires(&m, true).is_empty());
     }
 }

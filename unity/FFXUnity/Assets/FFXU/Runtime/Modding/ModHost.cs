@@ -55,6 +55,12 @@ namespace FFXU.Modding
         /// <summary>Lane B138 (API 4): line <paramref name="key"/> of message document <paramref name="document"/>
         /// (<c>scene:bsil0000</c> …) in the player's language with its codes as tags; null with <paramref name="error"/>.</summary>
         string ReadMessage(string document, string key, out string error);
+        /// <summary>Lane B161 (API 5): reads live Remastered fire state (counts, active flags, tuning).</summary>
+        ModFireState ReadFireState();
+        /// <summary>Lane B161 (API 5): applies bounded Remastered fire tuning for <paramref name="modId"/>. Null on success.</summary>
+        string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire);
+        /// <summary>Lane B161 (API 5): clears any Remastered fire tuning owned by <paramref name="modId"/>.</summary>
+        void ClearFireTuning(string modId);
     }
 
     /// <summary>
@@ -503,6 +509,7 @@ end";
             BattlersTables(m); // lanes B91/B92: every mod
             if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
             if (m.Manifest.Api >= 3) Api3(m, ffxu); // lane B134
+            if (m.Manifest.Api >= 5) Api5(m, ffxu); // lane B161
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -838,6 +845,7 @@ end";
             if (m.Script != null && m.Store != null) KeepStore(m);
             StopApi2(m);
             StopApi3(m);
+            StopApi5(m);
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
