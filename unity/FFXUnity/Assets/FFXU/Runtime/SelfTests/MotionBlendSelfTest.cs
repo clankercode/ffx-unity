@@ -482,7 +482,7 @@ namespace FFXU.Runtime
                     bool held = steps == _prevSteps && a.MotionFrame == _prevFrame && !spanChanged;
                     // Ch_SetMotionSeq started another clip under the same id (a motion script): the blend reloads.
                     int fromStart = StepsFromStart(a);
-                    bool restarted = hokan1 > 0 && !held && (spanChanged || steps >= _prevSteps)
+                    bool restarted = hokan1 > 0 && !held && (spanChanged || steps > _prevSteps || a.MotionFrame < _prevFrame - 1e-3f)
                         && (fromStart >= 0 ? FirstCountMatches(hokan, fromStart, steps) && fromStart < hokan : consecutive && steps == hokan1);
                     if (spanChanged && consecutive && !restarted && steps != hokan1)
                         Fail(update, a, string.Format(CultureInfo.InvariantCulture,
