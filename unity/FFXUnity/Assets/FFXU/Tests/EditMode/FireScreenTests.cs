@@ -16,14 +16,9 @@ public sealed class FireScreenTests
 
     private const int W = 16, H = 16, Stride = W * 4;
 
-    private static byte Enc(float linear)
-    {
-        linear = Mathf.Clamp01(linear);
-        float s = linear <= 0.0031308f ? linear * 12.92f : 1.055f * Mathf.Pow(linear, 1f / 2.4f) - 0.055f;
-        return (byte)Mathf.RoundToInt(s * 255f);
-    }
+    private static byte Enc(float unorm) => (byte)Mathf.RoundToInt(Mathf.Clamp01(unorm) * 255f);
 
-    /// <summary>Two RGBA8 sRGB tiles: over black and over the grey background, with <paramref name="paint"/> per pixel.</summary>
+    /// <summary>Two RGBA8 UNorm tiles (matching ClassicPost): over black and over the grey background, with <paramref name="paint"/> per pixel.</summary>
     private static (byte[] Black, byte[] Grey) Tiles(Func<int, int, (Color Add, float Cover)> paint, float bg = FireScreenProbe.GreyClear)
     {
         var black = new byte[Stride * H];
@@ -33,7 +28,7 @@ public sealed class FireScreenTests
             {
                 var (add, cover) = paint(x, y);
                 int o = y * Stride + x * 4;
-                // over black: what the fire adds; over grey: the grey it lets through plus what it adds
+                // over black: what the fire adds; over grey: the grey it lets through plus what it adds (UNorm blend)
                 black[o] = Enc(add.r); black[o + 1] = Enc(add.g); black[o + 2] = Enc(add.b); black[o + 3] = 255;
                 float g = bg * (1f - cover);
                 grey[o] = Enc(g + add.r); grey[o + 1] = Enc(g + add.g); grey[o + 2] = Enc(g + add.b); grey[o + 3] = 255;
@@ -45,7 +40,7 @@ public sealed class FireScreenTests
     public void ProbeAnalysisMeasuresLightCoverageOpacityHueAndSmoke()
     {
         // half the tile lit by an additive orange flame (opacity 0), nothing elsewhere
-        var (black, grey) = Tiles((x, y) => x < W / 2 ? (new Color(0.6f, 0.25f, 0.03f), 0f) : (Color.black, 0f));
+        var (black, grey) = Tiles((x, y) => x < W / 2 ? (new Color(0.6f, 0.32f, 0.03f), 0f) : (Color.black, 0f));
         var s = FireScreenProbe.Analyse(black, grey, Stride, 0, 0, W, H);
         Assert.That(s.LitPixels, Is.EqualTo(W * H / 2));
         Assert.That(s.Coverage, Is.EqualTo(0.5f).Within(0.01f));
@@ -53,7 +48,7 @@ public sealed class FireScreenTests
         Assert.That(s.SmokeShare, Is.EqualTo(0f));
         Assert.That(s.R, Is.EqualTo(1f).Within(0.001f));
         Assert.That(s.G, Is.InRange(0.45f, 0.75f), "orange: green about half of red, as seen");
-        float seen = FireDetector.Luminance(Enc(0.6f) / 255f, Enc(0.25f) / 255f, Enc(0.03f) / 255f);
+        float seen = FireDetector.Luminance(Enc(0.6f) / 255f, Enc(0.32f) / 255f, Enc(0.03f) / 255f);
         Assert.That(s.MeanLum, Is.EqualTo(seen).Within(0.01f));
         Assert.That(s.PeakLum, Is.EqualTo(seen).Within(0.01f));
 
@@ -66,7 +61,7 @@ public sealed class FireScreenTests
         Assert.That(smoke.Opacity, Is.EqualTo(0.8f).Within(0.06f));
 
         // a dim grey light is pale smoke, a bright orange one isn't
-        var (b3, g3) = Tiles((x, y) => (new Color(0.06f, 0.06f, 0.06f), 0f));
+        var (b3, g3) = Tiles((x, y) => (new Color(0.22f, 0.22f, 0.22f), 0f));
         Assert.That(FireScreenProbe.Analyse(b3, g3, Stride, 0, 0, W, H).GreyShare, Is.EqualTo(1f));
         Assert.That(s.GreyShare, Is.EqualTo(0f));
     }
@@ -442,5 +437,21 @@ public sealed class FireScreenTests
             UnityEngine.Object.DestroyImmediate(go);
             FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
         }
+    }
+
+    [Test]
+    public void FireRampStaysVividAndWarmEvenAtPeakTemperature()
+    {
+        // Mid-orange flame stays richly saturated; hot core stays vivid gold (low blue so daylight doesn't wash it pale).
+        Vector3 mid = FireReplacement.EvalFireRamp(0.55f);
+        FireScreenCensus.HueOf(mid.x, mid.y, mid.z, out float midHue, out float midSat);
+        Assert.That(midHue, Is.InRange(15f, 42f), "mid flame is vivid orange-amber");
+        Assert.That(midSat, Is.GreaterThan(0.90f), "mid flame has high saturation");
+
+        Vector3 hot = FireReplacement.EvalFireRamp(1.0f);
+        FireScreenCensus.HueOf(hot.x, hot.y, hot.z, out float hotHue, out float hotSat);
+        Assert.That(hotHue, Is.InRange(42f, 58f), "hot core is incandescent gold");
+        Assert.That(hotSat, Is.GreaterThan(0.60f), "hot core does not wash out to pale beige in daylight");
+        Assert.That(FireDetector.Luminance(hot.x, hot.y, hot.z), Is.GreaterThan(0.85f), "hot core stays luminous");
     }
 }

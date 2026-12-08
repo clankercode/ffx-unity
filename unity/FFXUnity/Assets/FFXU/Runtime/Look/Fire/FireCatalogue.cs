@@ -510,11 +510,11 @@ namespace FFXU.Runtime.Looks.Fire
             // the gain each statistic asks for (inverse of 1 - exp(-k·gain)); the mean and the peak have their say
             float gainMean = -Mathf.Log(1f - mean) / ScreenGainK;
             float gainPeak = -Mathf.Log(1f - peak) / ScreenPeakGainK;
-            float gain = Mathf.Clamp(0.5f * gainMean + 0.5f * gainPeak, 0.04f, 1.6f);
+            float gain = Mathf.Clamp(0.5f * gainMean + 0.5f * gainPeak, 0.04f, 2.4f);
 
             float alpha = Mathf.Clamp(Mathf.Lerp(0.45f, 1.00f, opacity), 0.45f, 1.00f);
-            float intensity = Mathf.Clamp(gain / alpha, 0.05f, 1.8f);
-            float tempScale = Mathf.Clamp(Mathf.Lerp(0.44f, 0.96f, Mathf.Clamp01((peak - 0.30f) / 0.62f)), 0.44f, 0.96f);
+            float intensity = Mathf.Clamp(gain / alpha, 0.05f, 2.6f);
+            float tempScale = Mathf.Clamp(Mathf.Lerp(0.46f, 0.98f, Mathf.Clamp01((peak - 0.25f) / 0.65f)), 0.46f, 0.98f);
 
             // smoke where the game's fire darkens (dark smoke) or lays dim grey light (pale smoke) over what is behind it
             float smoky = Mathf.Max(look.ScreenSmoke, look.ScreenGrey);
