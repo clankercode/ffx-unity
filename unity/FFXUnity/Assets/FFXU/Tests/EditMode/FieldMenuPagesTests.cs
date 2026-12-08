@@ -60,17 +60,6 @@ namespace FFXU.Tests
             var s = Snap();
             Assert.That(Rows(new AbilitiesPage(Root, null), s), Is.EqualTo(new[] { "k3000", "k3002", "k305f", "k3061" }));
             Assert.That(Rows(new EquipmentPage(Root, null), s), Is.EqualTo(new[] { "Weapon  Rod", "Armour  #9" }));
-            Assert.That(Rows(new OverdrivePage(Root, null), s), Is.EqualTo(new[] { "Charge 5/100    Mode 2" }));
-            Assert.That(Rows(new StatusPage(Root, null), s), Is.EqualTo(new[]
-            {
-                "HP 101/200    MP 10/20", "Strength    1", "Defence    2", "Magic    3", "Magic def.    4", "Agility    5",
-                "Luck    6", "Evasion    7", "Accuracy    8", "AP 7    S.Lv 3    Overdrive 5/100",
-            }));
-            var rows = new FieldMenuRows();
-            var status = new StatusPage(Root, null);
-            rows.Clear(status.Title);
-            status.Build(s, new FakeText(), rows);
-            Assert.That(rows.Title, Is.EqualTo("Status / Yuna"));
         }
 
         [Test]
@@ -79,11 +68,29 @@ namespace FFXU.Tests
             var s = Snap();
             s.Menus.CurrentPlayer = 0xff;
             var rows = new FieldMenuRows();
-            var page = new StatusPage(Root, null);
+            var page = new AbilitiesPage(Root, null);
             rows.Clear(page.Title);
             page.Build(s, new FakeText(), rows);
             Assert.That(rows.Values, Is.Empty);
-            Assert.That(rows.Title, Is.EqualTo("Status"));
+            Assert.That(rows.Title, Is.EqualTo("Abilities"));
+        }
+
+        [Test]
+        public void StatusAndOverdrivePagesImplementTheirSectionBits()
+        {
+            var status = new StatusPage(Root, null);
+            Assert.That(status.Bit, Is.EqualTo(6));
+            Assert.That(status.Title, Is.EqualTo("Status"));
+            Assert.That(status.Open, Is.False);
+            Assert.That(status.Rows, Is.Null);
+            Assert.That(status.StripHost, Is.Not.Null);
+
+            var overdrive = new OverdrivePage(Root, null);
+            Assert.That(overdrive.Bit, Is.EqualTo(21));
+            Assert.That(overdrive.Title, Is.EqualTo("Overdrive"));
+            Assert.That(overdrive.Open, Is.False);
+            Assert.That(overdrive.Rows, Is.Null);
+            Assert.That(overdrive.StripHost, Is.Not.Null);
         }
 
         [Test]
@@ -160,30 +167,43 @@ namespace FFXU.Tests
         public void ShowingAndHidingAPageUpdatesItsOpenFlagAndRowsDriveGate()
         {
             // a plain row page: its MenuList drives the game only while shown
-            var status = new StatusPage(Root, null);
-            Assert.That(status.Open, Is.False);
-            Assert.That(status.Rows!.Drives, Is.False);
-            status.Show(true);
-            Assert.That(status.Open, Is.True);
-            Assert.That(status.Rows!.Drives, Is.True);
+            var abilities = new AbilitiesPage(Root, null);
+            Assert.That(abilities.Open, Is.False);
+            Assert.That(abilities.Rows!.Drives, Is.False);
+            abilities.Show(true);
+            Assert.That(abilities.Open, Is.True);
+            Assert.That(abilities.Rows!.Drives, Is.True);
             // hiding the page when Target cards cover it must disable its MenuList drive gate (B29)
-            status.Show(false);
-            Assert.That(status.Open, Is.False);
-            Assert.That(status.Rows!.Drives, Is.False);
+            abilities.Show(false);
+            Assert.That(abilities.Open, Is.False);
+            Assert.That(abilities.Rows!.Drives, Is.False);
 
-            // lane B151: Items is a custom page with no MenuList; its clicks are refused while hidden (B29)
+            // lane B151/B162: custom pages with no MenuList refuse clicks while hidden or unrendered (B29)
             var items = new ItemsPage(Root, null);
             Assert.That(items.Rows, Is.Null);
             Assert.That(items.Open, Is.False);
             Assert.That(items.ClickBackForTest(), Is.False);
-            // Show(true) only arms the section: Items is drawn (Open) once a real items state renders
-            // (ItemsPageTests covers the staged render), so it still refuses clicks here
             items.Show(true);
             Assert.That(items.Open, Is.False);
             Assert.That(items.ClickBackForTest(), Is.False);
             items.Show(false);
             Assert.That(items.Open, Is.False);
-            Assert.That(items.ClickBackForTest(), Is.False);
+
+            var status = new StatusPage(Root, null);
+            Assert.That(status.Rows, Is.Null);
+            Assert.That(status.Open, Is.False);
+            Assert.That(status.ClickBackForTest(), Is.False);
+            status.Show(true);
+            Assert.That(status.Open, Is.False);
+            status.Show(false);
+
+            var overdrive = new OverdrivePage(Root, null);
+            Assert.That(overdrive.Rows, Is.Null);
+            Assert.That(overdrive.Open, Is.False);
+            Assert.That(overdrive.ClickBackForTest(), Is.False);
+            overdrive.Show(true);
+            Assert.That(overdrive.Open, Is.False);
+            overdrive.Show(false);
         }
     }
 }

@@ -1,0 +1,417 @@
+#nullable enable
+using System;
+
+namespace FFXU.Runtime.UI.FieldMenu
+{
+    /// <summary>
+    /// Plans and paces DirectInput scan codes to drive FFX's Triangle › Overdrive page (<c>TkMenuCtrlLimit</c>,
+    /// lane B162) from mouse clicks without ever writing party or save memory (lane B29).
+    /// </summary>
+    public sealed class OverdriveDriver
+    {
+        public const int ScanConfirm = 0x1c;
+        public const int ScanCancel = 0x2d;
+        public const int ScanUp = 0xc8;
+        public const int ScanDown = 0xd0;
+        public const int ScanLeft = 0xcb;
+        public const int ScanRight = 0xcd;
+
+        public const int SettleUpdates = 5;
+        public const double CommitHoldSeconds = 1.0;
+        public const int MaxStalls = 6;
+
+        private enum GoalKind : byte
+        {
+            None = 0,
+            PickTab = 1,
+            SelectMode = 2,
+            FocusTech = 3,
+            Cancel = 4,
+        }
+
+        private GoalKind _goal;
+        private int _target = -1;
+        private byte _targetModeId;
+        private bool _enterTab;
+        private OverdriveFocus _originFocus;
+        private byte _originChr;
+        private int _lastDistance = -1;
+        private int _stalls;
+        private int _attempts;
+        private uint _sentAt;
+        private bool _waiting;
+        private bool _sentAny;
+        private uint _lastSentUpdate;
+        private bool _lastWasCommit;
+        private double _commitAt;
+        private byte _commitMode;
+        private OverdriveFocus _commitFocus;
+
+        public bool Busy => _goal != GoalKind.None;
+        public int StallAborts { get; private set; }
+
+        /// <summary>
+        /// Two-column grid step matching <c>TkMn2CtrlSelItemsWindow</c> (<c>sel_items_input</c> in <c>tk.rs</c>):
+        /// walks rows first (<c>Up</c>/<c>Down</c>), then column (<c>Left</c>/<c>Right</c>).
+        /// </summary>
+        public static int StepTwoColGrid(int current, int target, int total)
+        {
+            if (total <= 1 || (uint)current >= (uint)total || (uint)target >= (uint)total || current == target)
+                return 0;
+            int curRow = current / 2;
+            int curCol = current % 2;
+            int dstRow = target / 2;
+            int dstCol = target % 2;
+            if (curRow < dstRow) return ScanDown;
+            if (curRow > dstRow) return ScanUp;
+            if (curCol < dstCol) return ScanRight;
+            if (curCol > dstCol) return ScanLeft;
+            return 0;
+        }
+
+        public static int DistanceTwoColGrid(int current, int target, int total)
+        {
+            if (total <= 1 || (uint)current >= (uint)total || (uint)target >= (uint)total) return 0;
+            return Math.Abs(current / 2 - target / 2) + Math.Abs((current % 2) - (target % 2));
+        }
+
+        /// <summary>Horizontal wrap step over the 2-entry sub-command bar (0 = Overdrives, 1 = Overdrive Modes).</summary>
+        public static int StepBar(int current, int target)
+        {
+            if (current == target || (uint)target > 1u) return 0;
+            return target > current ? ScanRight : ScanLeft;
+        }
+
+        public void Clear()
+        {
+            _goal = GoalKind.None;
+            _target = -1;
+            _targetModeId = 0;
+            _enterTab = false;
+            _lastDistance = -1;
+            _stalls = 0;
+            _attempts = 0;
+            _waiting = false;
+        }
+
+        public void Reset()
+        {
+            Clear();
+            _sentAny = false;
+            _lastWasCommit = false;
+        }
+
+        /// <summary>Clicks tab 0 (Overdrives) or 1 (Overdrive Modes).</summary>
+        public bool ClickTab(int tab, OverdriveMenuState state, double now)
+        {
+            if (state == null || !state.Open || state.IsFallback || (uint)tab > 1u) return false;
+            // If already in the bar on this tab, confirm to enter its list; otherwise switch to the tab.
+            bool enter = state.Focus == OverdriveFocus.Bar && state.BarCursor == tab;
+            BeginGoal(GoalKind.PickTab, tab, 0, enter, state, now);
+            return true;
+        }
+
+        /// <summary>
+        /// Clicks a learned Overdrive mode (at <paramref name="gameListIndex"/> in <c>LIMIT_WINDOW2</c>, id
+        /// <paramref name="modeId"/>) to equip it through the game's own inputs.
+        /// </summary>
+        public bool ClickMode(int gameListIndex, byte modeId, OverdriveMenuState state, double now)
+        {
+            if (state == null || !state.Open || state.IsFallback || state.IsAeon) return false;
+            if (gameListIndex < 0 || gameListIndex >= state.LearnedModeCount) return false;
+            BeginGoal(GoalKind.SelectMode, gameListIndex, modeId, false, state, now);
+            return true;
+        }
+
+        /// <summary>Clicks an Overdrive technique row in Tab 0 to focus it (does not confirm, as confirm exits Tab 0).</summary>
+        public bool ClickTech(int flatIndex, OverdriveMenuState state, double now)
+        {
+            if (state == null || !state.Open || state.IsFallback) return false;
+            if (flatIndex < 0 || flatIndex >= state.TechCount) return false;
+            BeginGoal(GoalKind.FocusTech, flatIndex, 0, false, state, now);
+            return true;
+        }
+
+        /// <summary>Sends a single Back/Cancel press (from list -> bar, from bar -> closes Overdrive page).</summary>
+        public bool RequestCancel(OverdriveMenuState state, double now)
+        {
+            if (state == null || !state.Open || state.IsFallback) return false;
+            BeginGoal(GoalKind.Cancel, -1, 0, false, state, now);
+            return true;
+        }
+
+        private void BeginGoal(GoalKind kind, int target, byte modeId, bool enterTab, OverdriveMenuState state, double now)
+        {
+            _goal = kind;
+            _target = target;
+            _targetModeId = modeId;
+            _enterTab = enterTab;
+            _originFocus = state.Focus;
+            _originChr = state.ChrId;
+            _lastDistance = -1;
+            _stalls = 0;
+            _attempts = 0;
+            _waiting = false;
+            _ = now;
+        }
+
+        /// <summary>
+        /// Returns the next DirectInput scan code to send on this frame, or 0 to wait.
+        /// Never fires when closed, fallback, blocked, scrolling, or after player manual input.
+        /// </summary>
+        public int NextScan(OverdriveMenuState state, bool pageOpen, bool blocked, bool playerActed, double now)
+        {
+            if (!pageOpen || state == null || !state.Open || state.IsFallback || blocked)
+            {
+                if (_goal != GoalKind.None) Clear();
+                return 0;
+            }
+            if (playerActed)
+            {
+                if (_goal != GoalKind.None) Clear();
+                return 0;
+            }
+            if (_goal == GoalKind.None) return 0;
+
+            // Member changed underneath us (e.g. L1/R1 pressed): cancel stale goal.
+            if (state.ChrId != _originChr)
+            {
+                Clear();
+                return 0;
+            }
+
+            // Cross-goal commit settle check.
+            if (_lastWasCommit)
+            {
+                bool settled = state.SelectedMode != _commitMode
+                    || state.Focus != _commitFocus
+                    || (now - _commitAt) >= CommitHoldSeconds;
+                if (!settled) return 0;
+                _lastWasCommit = false;
+            }
+
+            if (_waiting)
+            {
+                if (state.Update < _sentAt + SettleUpdates) return 0;
+                _waiting = false;
+            }
+
+            if (!state.InputReady || state.ListScrolling) return 0;
+
+            int scan = PlanStep(state, out bool isCommit, out int distance);
+            if (scan == 0)
+            {
+                Clear();
+                return 0;
+            }
+
+            if (_lastDistance >= 0 && distance >= _lastDistance)
+            {
+                _stalls++;
+                if (_stalls >= MaxStalls)
+                {
+                    StallAborts++;
+                    Clear();
+                    return 0;
+                }
+            }
+            else
+            {
+                _stalls = 0;
+            }
+            _lastDistance = distance;
+            _attempts++;
+            if (_attempts > 48)
+            {
+                StallAborts++;
+                Clear();
+                return 0;
+            }
+
+            _sentAt = state.Update;
+            _waiting = true;
+            _sentAny = true;
+            _lastSentUpdate = state.Update;
+            if (isCommit)
+            {
+                _lastWasCommit = true;
+                _commitAt = now;
+                _commitMode = state.SelectedMode;
+                _commitFocus = state.Focus;
+                // Commit goals complete after sending confirm/cancel.
+                if (_goal == GoalKind.Cancel
+                    || (_goal == GoalKind.PickTab && state.Focus == OverdriveFocus.Bar && state.BarCursor == _target && _enterTab)
+                    || (_goal == GoalKind.SelectMode && state.Focus == OverdriveFocus.ModesList && state.ListCursor == _target))
+                {
+                    Clear();
+                }
+            }
+            return scan;
+        }
+
+        private int PlanStep(OverdriveMenuState s, out bool isCommit, out int distance)
+        {
+            isCommit = false;
+            distance = 0;
+
+            switch (_goal)
+            {
+                case GoalKind.Cancel:
+                    if (s.Focus != _originFocus) return 0;
+                    isCommit = true;
+                    distance = 1;
+                    return ScanCancel;
+
+                case GoalKind.PickTab:
+                    if (s.Focus is OverdriveFocus.OverdrivesList or OverdriveFocus.ModesList)
+                    {
+                        // If we're already inside the requested tab's list, done!
+                        if ((_target == 0 && s.Focus == OverdriveFocus.OverdrivesList)
+                            || (_target == 1 && s.Focus == OverdriveFocus.ModesList))
+                            return 0;
+                        distance = 3;
+                        return ScanCancel;
+                    }
+                    if (s.Focus == OverdriveFocus.Bar)
+                    {
+                        if (s.BarCursor != _target)
+                        {
+                            distance = 2;
+                            return StepBar(s.BarCursor, _target);
+                        }
+                        if (_enterTab)
+                        {
+                            isCommit = true;
+                            distance = 1;
+                            return ScanConfirm;
+                        }
+                        return 0;
+                    }
+                    return 0;
+
+                case GoalKind.SelectMode:
+                    // Already equipped and we aren't just re-confirming? Still allow moving cursor & confirming,
+                    // or finish immediately if already on the exact mode while in ModesList and mode matches.
+                    if (s.Focus == OverdriveFocus.OverdrivesList)
+                    {
+                        distance = 100;
+                        return ScanCancel;
+                    }
+                    if (s.Focus == OverdriveFocus.Bar)
+                    {
+                        if (s.BarCursor != 1)
+                        {
+                            distance = 90;
+                            return StepBar(s.BarCursor, 1);
+                        }
+                        distance = 80;
+                        return ScanConfirm;
+                    }
+                    if (s.Focus == OverdriveFocus.ModesList)
+                    {
+                        int total = Math.Max((int)s.ListTotal, (int)s.LearnedModeCount);
+                        if (_target < 0 || _target >= total) return 0;
+                        int step = StepTwoColGrid(s.ListCursor, _target, total);
+                        if (step != 0)
+                        {
+                            distance = DistanceTwoColGrid(s.ListCursor, _target, total) + 1;
+                            return step;
+                        }
+                        // Cursor is on target mode: confirm to equip!
+                        if (s.SelectedMode == _targetModeId && _sentAny && _lastSentUpdate == s.Update)
+                            return 0;
+                        isCommit = true;
+                        distance = 1;
+                        return ScanConfirm;
+                    }
+                    return 0;
+
+                case GoalKind.FocusTech:
+                    if (s.Focus == OverdriveFocus.ModesList)
+                    {
+                        distance = 100;
+                        return ScanCancel;
+                    }
+                    if (s.Focus == OverdriveFocus.Bar)
+                    {
+                        if (s.BarCursor != 0)
+                        {
+                            distance = 90;
+                            return StepBar(s.BarCursor, 0);
+                        }
+                        distance = 80;
+                        return ScanConfirm;
+                    }
+                    if (s.Focus == OverdriveFocus.OverdrivesList)
+                    {
+                        int total = Math.Max((int)s.ListTotal, s.TechCount);
+                        if (_target < 0 || _target >= total) return 0;
+                        int step = StepTwoColGrid(s.ListCursor, _target, total);
+                        distance = DistanceTwoColGrid(s.ListCursor, _target, total);
+                        return step;
+                    }
+                    return 0;
+
+                default:
+                    return 0;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Minimal single-tap driver for Triangle › Status page buttons ("Abilities ›" / "Next Page ›" = Confirm,
+    /// "Back" = Cancel; lane B29).
+    /// </summary>
+    public sealed class StatusDriver
+    {
+        public const int ScanConfirm = 0x1c;
+        public const int ScanCancel = 0x2d;
+        public const int SettleUpdates = 5;
+
+        private int _pendingScan;
+        private uint _sentAt;
+        private bool _waiting;
+
+        public bool Busy => _pendingScan != 0;
+
+        public void Clear() { _pendingScan = 0; _waiting = false; }
+
+        public bool RequestConfirm(StatusPageState state)
+        {
+            if (state == null || !state.Open || state.IsFallback) return false;
+            _pendingScan = ScanConfirm;
+            _waiting = false;
+            return true;
+        }
+
+        public bool RequestCancel(StatusPageState state)
+        {
+            if (state == null || !state.Open || state.IsFallback) return false;
+            _pendingScan = ScanCancel;
+            _waiting = false;
+            return true;
+        }
+
+        public int NextScan(StatusPageState state, bool pageOpen, bool blocked, bool playerActed)
+        {
+            if (!pageOpen || state == null || !state.Open || state.IsFallback || blocked || playerActed)
+            {
+                Clear();
+                return 0;
+            }
+            if (_pendingScan == 0) return 0;
+            if (_waiting)
+            {
+                if (state.Update < _sentAt + SettleUpdates) return 0;
+                _waiting = false;
+                return 0;
+            }
+            if (!state.InputReady) return 0;
+            int scan = _pendingScan;
+            _pendingScan = 0;
+            _sentAt = state.Update;
+            _waiting = true;
+            return scan;
+        }
+    }
+}

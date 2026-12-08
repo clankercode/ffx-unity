@@ -636,3 +636,27 @@ the page.
 
 Player check: `--selftest-formation --devsave=N [--party=HEX]
 [--formation-shots=DIR] [--formation-cost=S]`.
+
+### Triangle › Status and Overdrive (lane B162)
+
+`StatusPage` (`MainMask` bit 6, `TkMenuCtrlStatus`) and `OverdrivePage`
+(`MainMask` bit 21, `TkMenuCtrlLimit`) under `Runtime/UI/FieldMenu/` draw the
+full pages in both Remastered and Classic looks (`ffxu-status-overdrive.uss`)
+with lane B150's member strip atop each page and compact responsive layout at
+720p and below:
+
+- **Status (`FXST` v1, `ffxu_status_state`)**: HP/MP/AP/S.Lv/Overdrive vitals,
+  grouped level-free stats with equipment bonuses, elemental affinities (weak,
+  half, immune, absorb, weapon strike), current/auto/SOS statuses, armour status
+  immunities and wards, equipped weapon and armour with auto-abilities, learned
+  abilities counts, and the game's Confirm-opened ability sub-pages.
+- **Overdrive (`FXOL` v1, `ffxu_overdrive_menu_state`)**: Overdrive gauge and
+  current mode header, two-tab bar (`Overdrives` / `Overdrive Modes`), all 17
+  Overdrive modes with learned/equipped markers and learning progress bars
+  (`ply_save.bin` initial counters vs live remaining counters), plus the
+  member's Overdrive techniques (or Yuna's unlocked Aeons). Clicking a learned
+  mode drives the game's own inputs via `OverdriveDriver` without writing save
+  or party memory (lane B29).
+
+Player check: `--selftest-status-page --devsave=N [--status-shots=DIR]
+[--status-cost=S]`.
