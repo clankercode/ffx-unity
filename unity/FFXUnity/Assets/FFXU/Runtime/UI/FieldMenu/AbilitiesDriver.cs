@@ -35,6 +35,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         private bool _confirm;
         private bool _originTarget;
         private byte _originChr;
+        private uint _originCtrl;
+        private ushort _originCommand;
+        private bool _originSingle;
+        private bool _originAeons;
+        private byte _originTargetChr = 0xff;
+        private bool _sawReady;
         private int _tapScan;
         private int _lastDistance = -1;
         private int _stalls;
@@ -72,6 +78,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public void Clear()
         {
             _goal = Goal.None; _target = -1; _confirm = false; _tapScan = 0;
+            _originCtrl = 0; _originCommand = 0; _originSingle = false; _originAeons = false;
+            _originTargetChr = 0xff; _sawReady = false;
             _lastDistance = -1; _stalls = 0; _attempts = 0;
         }
 
@@ -82,6 +90,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             _lastWasCommit = false;
         }
 
+        private bool InCommitHold(double now) => _lastWasCommit && now - _commitAt < CommitHoldSeconds;
+
+        private static byte TargetChr(AbilitiesState s, int row) =>
+            s.TargetAeons
+                ? ((uint)row < AbilitiesState.MaxSummons ? s.Summons[row] : (byte)0xff)
+                : ((uint)row < AbilitiesState.MaxPlayers ? s.Players[row] : (byte)0xff);
+
         /// <summary>
         /// A click on list entry <paramref name="index"/>: walk the cursor there, then Confirm only when the game marks
         /// the row usable (a field spell someone needs, with the MP for it); otherwise the click just shows its
@@ -89,19 +104,23 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// </summary>
         public bool ClickCell(int index, AbilitiesState s, double now)
         {
-            if (s == null || !s.Open || s.TargetOpen || (uint)index >= (uint)s.RowCount) return false;
+            Observe(s);
+            if (s == null || !s.Open || s.TargetOpen || !s.ListReady || (uint)index >= (uint)s.RowCount) return false;
+            if (InCommitHold(now)) return false;
             var r = s.Rows[index];
-            Begin(Goal.Cell, index, r.Usable && r.FieldUse, s, now);
+            Begin(Goal.Cell, index, r.Usable && r.FieldUse, s, now, r.Id);
             return true;
         }
 
         /// <summary>A click on a category tab: walk the cursor to the category's first row (no Confirm).</summary>
         public bool ClickTab(int tab, AbilitiesState s, double now)
         {
-            if (s == null || !s.Open || s.TargetOpen) return false;
+            Observe(s);
+            if (s == null || !s.Open || s.TargetOpen || !s.ListReady) return false;
+            if (InCommitHold(now)) return false;
             int first = AbilitiesModel.FirstOfTab(s, tab);
             if (first < 0) return false;
-            Begin(Goal.Cell, first, false, s, now);
+            Begin(Goal.Cell, first, false, s, now, s.Rows[first].Id);
             return true;
         }
 
@@ -111,42 +130,54 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// </summary>
         public bool ClickTarget(int row, AbilitiesState s, double now)
         {
-            if (s == null || !s.Open || !s.TargetOpen || (uint)row >= (uint)s.TargetCount) return false;
+            Observe(s);
+            if (s == null || !s.Open || !s.TargetOpen || !s.TargetReady || (uint)row >= (uint)s.TargetCount) return false;
+            if (InCommitHold(now)) return false;
             bool confirm = s.TargetSingle ? s.IsTargetValid(row) : s.TargetMask != 0;
-            Begin(Goal.Target, row, confirm, s, now);
+            Begin(Goal.Target, row, confirm, s, now, s.Command);
             return true;
         }
 
         /// <summary>A click on member <paramref name="pos"/> (index in the game's player list): L1/R1 taps to it.</summary>
         public bool ClickMember(int pos, AbilitiesState s, double now)
         {
-            if (s == null || !s.Open || s.TargetOpen || s.Members <= 1 || (uint)pos >= s.Members || pos == s.PlayerPos)
+            Observe(s);
+            if (s == null || !s.Open || s.TargetOpen || !s.ListReady || s.Members <= 1 || (uint)pos >= s.Members || pos == s.PlayerPos)
                 return false;
-            Begin(Goal.Member, pos, false, s, now);
+            if (InCommitHold(now)) return false;
+            Begin(Goal.Member, pos, false, s, now, 0);
             return true;
         }
 
         /// <summary>Back: one Cancel tap (closes the target window, or leaves the page), as X / Esc / mouse back do.</summary>
         public bool RequestCancel(AbilitiesState s, double now)
         {
+            Observe(s);
             if (s == null || !s.Open) return false;
-            Begin(Goal.Cancel, -1, false, s, now);
+            if (InCommitHold(now)) return false;
+            Begin(Goal.Cancel, -1, false, s, now, 0);
             return true;
         }
 
         /// <summary>One tap for the wheel (Up/Down in the list or the target window).</summary>
         public bool Tap(int scan, AbilitiesState s, double now)
         {
-            if (s == null || !s.Open || scan == 0) return false;
-            Begin(Goal.Tap, -1, false, s, now);
+            Observe(s);
+            if (s == null || !s.Open || scan == 0 || !s.InputReady) return false;
+            if (InCommitHold(now)) return false;
+            Begin(Goal.Tap, -1, false, s, now, 0);
             _tapScan = scan;
             return true;
         }
 
-        private void Begin(Goal goal, int target, bool confirm, AbilitiesState s, double now)
+        private void Begin(Goal goal, int target, bool confirm, AbilitiesState s, double now, ushort command)
         {
             _goal = goal; _target = target; _confirm = confirm; _tapScan = 0;
             _originTarget = s.TargetOpen; _originChr = s.Chr;
+            _originCtrl = s.CtrlState; _originCommand = command;
+            _originSingle = s.TargetSingle; _originAeons = s.TargetAeons;
+            _originTargetChr = goal == Goal.Target && target >= 0 ? TargetChr(s, target) : (byte)0xff;
+            _sawReady = false;
             _lastDistance = -1; _stalls = 0; _attempts = 0; _startedAt = now;
         }
 
@@ -170,8 +201,18 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return 0;
             }
             // the window must be the one the goal was planned in (a cast or a cancel moved on: stop)
-            if (s.TargetOpen != _originTarget && _goal != Goal.Cancel) { Clear(); return 0; }
-            if (!s.InputReady) return 0;
+            if (s.TargetOpen != _originTarget) { Clear(); return 0; }
+            if (_goal == Goal.Cell && (s.CtrlState != AbilitiesState.CtrlList || s.Chr != _originChr))
+            { Clear(); return 0; }
+            if (_goal == Goal.Target && (s.CtrlState != _originCtrl || s.Command != _originCommand
+                || s.TargetSingle != _originSingle || s.TargetAeons != _originAeons))
+            { Clear(); return 0; }
+            if (!s.InputReady)
+            {
+                if (_goal == Goal.Target && _sawReady) Clear();
+                return 0;
+            }
+            _sawReady = true;
             if (_sentAny)
             {
                 if (unchecked(s.Update - _lastSentUpdate) < SettleUpdates) return 0;
@@ -213,14 +254,16 @@ namespace FFXU.Runtime.UI.FieldMenu
 
                 case Goal.Cell:
                 {
-                    if (!s.ListReady || s.Chr != _originChr || (uint)_target >= (uint)s.RowCount) { Clear(); return 0; }
+                    if (!s.ListReady || s.Chr != _originChr || (uint)_target >= (uint)s.RowCount
+                        || s.Rows[_target].Id != _originCommand) { Clear(); return 0; }
                     int from = s.Cursor;
                     if (from < 0) { Clear(); return 0; }
                     int dist = CommandList.Distance(from, _target, AbilitiesModel.Columns);
                     if (!Progress(dist)) return 0;
                     if (dist == 0)
                     {
-                        bool confirm = _confirm && s.Rows[_target].Usable;
+                        var r = s.Rows[_target];
+                        bool confirm = _confirm && r.Usable && r.FieldUse;
                         Clear();
                         return confirm ? ScanConfirm : 0;
                     }
@@ -237,7 +280,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                         return any ? ScanConfirm : 0;
                     }
                     int n = s.TargetCount;
-                    if ((uint)_target >= (uint)n || (uint)s.TargetCursor >= (uint)n) { Clear(); return 0; }
+                    if ((uint)_target >= (uint)n || (uint)s.TargetCursor >= (uint)n
+                        || TargetChr(s, _target) != _originTargetChr) { Clear(); return 0; }
                     int dist = DistanceWrap(s.TargetCursor, _target, n);
                     if (!Progress(dist)) return 0;
                     if (dist == 0)
