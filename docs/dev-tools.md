@@ -338,6 +338,42 @@ The sweep runs once per save, serially in CPU-rendered Xvfb. The local Markdown 
 
 It takes about four minutes; `--selftest-timeout=S` changes its 420 s limit. The native test `headless_real_clock_and_besaid_devsave` covers the same path without a player: three titles, both books, through the title's Load screen and from the idle menu, and it checks that nothing is loadable while the title is on its way in.
 
+## Load from anywhere
+
+Lane B148: a save loads from every place the Esc menu opens: free control, the title, a cutscene, dialogue, a movie, the
+game's menus, a battle and a map change. The Saves page's Load and Load the latest quick save, the title's Load and
+F12's developer save all take the same route (`Saves/LoadRoute.cs`, from the native `ffxu_load_availability`):
+
+| Place | Code | Route |
+|---|---|---|
+| Free control, the title, the game's Load screen | 1 | the stock load |
+| A cutscene, dialogue, a movie, a menu | 7 | the load's map jump takes control, as the developers' loader does |
+| A battle | 3 | `ffxu_request_battle_leave` ends it as an escape (the game's own end of battle), asked again while it is still opening or a command is queued; a scripted battle's camera is released and its results closed with Confirm, then the load |
+| A map change, the title fading in | 5, 6 | waited out, then the load |
+| The game's own save screen or active save write | 8 | refused: "Not while the game's save screen is open" |
+| Name entry | 9 | refused: "Not during name entry" |
+| Blitzball match | 10 | refused: "Not during a blitzball match" |
+| Battle game over | 11 | refused: "Not during game over" |
+
+A movie playing is skipped first, through the game's own skip, and the load fires once the game has closed its player:
+a load under a movie leaves the player running behind the loaded room, with its picture over the field and the main menu
+held shut. The game's own main menu (Triangle) is closed first the same way, with its Cancel a level at a time: the
+load's map jump would wait behind the open menu.
+
+Where the load leaves something, its prompt says so and promises no quick save ("Load Save 3? Leaves this cutscene;
+progress since your last save is lost."). The loading screen covers the whole route, from the press to the loaded
+room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the game's mix is faded out
+under it. The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
+Lua API is unchanged.
+
+`--selftest-load-anywhere --devsave=7` (a fresh `--data-dir`, `--language=en --assume-focus`; `--battle=F,G,N` picks
+the battle, 8,0,4 by default) makes a quick save and loads it from a cutscene (developer save 22), dialogue (6), a
+movie (22), the field menu, a battle and a map change (71), each twice, then ten times in a row from a cutscene. It
+checks the map, story value and party, that no title frame shows, that the screen is never black past B95's cap, and
+that memory, effects, screen filters and music are where they were after the ten loads.
+`--load-anywhere-places=FieldMenu,Battle` runs only those places (names: Cutscene, Dialogue, Movie, FieldMenu, Battle,
+MapChange), then the ten loads.
+
 ## A save is never left empty
 
 The game writes a save by opening it, which empties the file, and then writing it. The owner's Classic autosave was 0 bytes after a session of build 011 (2026-12-04). Three things now protect a slot:
@@ -360,7 +396,7 @@ Two checks, each on a fresh data folder (`tools/test-box.sh (not published) run 
 1. `--selftest-saves-menu --devsave=7 --battle=3,0,0`:
    - In the field: the quick save key (its notice must carry the save's picture), then Esc → Saves → Quick save → Keep as a save → Load. The kept save must be Anywhere save 1, byte-identical to the quick save, with its sidecar and picture. That load asks "Nothing has changed since your last save" and makes no extra save.
    - After a few seconds of play, the same load again: the confirmation must say the progress is kept, and a quick save "Before loading Save 1" must be there afterwards.
-   - In the battle: the key and the page refuse with "Not in battle" (Load, Quick save, Load the latest quick save), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
+   - In the battle: the key and the page refuse to save with "Not in battle" (Quick save), Load and Load the latest quick save stay usable (lane B148: the battle is left first), and Keep as a save, Rename and Delete still work. With "Save anywhere" off, Quick save and Keep are hidden and the list, Load and Rename stay. The Quit page has no "Quick save and quit" row there.
    - Without `--battle` the run ends after the field part.
 2. `--selftest-saves-menu=quit --devsave=7`: the Quit page's third row, "Quick save and quit", must write one quick save and end the run.
 
