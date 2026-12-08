@@ -110,12 +110,28 @@ namespace FFXU.Runtime.Setup
 
         private void LateUpdate()
         {
-            // lane B148: the game's mix is ducked only while a load's cover holds (never left on by a skipped frame)
+            // lane B148: the game's mix is ducked only while a load's cover holds (never left on by a skipped frame
+            // or a stopped game)
+            if (GameHost.Instance is not { Started: true } host)
+            {
+                if (Saves.LoadCover.Rule.Active) Saves.LoadCover.Fail();
+                GameAudio.LoadDucked = false;
+                return;
+            }
             if (GameAudio.LoadDucked && !Saves.LoadCover.Rule.Active) GameAudio.LoadDucked = false;
-            if (_off || GameHost.Instance is not { Started: true } host || host.View.Current is not { } snapshot) return;
+            if (host.View.Current is not { } snapshot) return;
             var world = StateView3D.Instance;
             if (world == null) return;
             string level = snapshot.World.Level;
+            if (_off)
+            {
+                var offCover = Saves.LoadCover.Rule;
+                if (offCover.Active)
+                    offCover.Holding(Time.realtimeSinceStartupAsDouble, level, world.MapLevel ?? "",
+                        snapshot.World.MapChange, world.LoadHeld, snapshot.World.EventFrame);
+                GameAudio.LoadDucked = false;
+                return;
+            }
             bool shown = world.MapLevel == level;
             // what the showcase may turn: the shown room's weapons and objects, looked at now and then
             if (shown && Time.frameCount >= _nextNote)

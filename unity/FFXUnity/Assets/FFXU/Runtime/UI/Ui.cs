@@ -506,7 +506,7 @@ namespace FFXU.Runtime.UI
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
-                if (saveBlocking) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
+                if (saveBlocking || _saveController.LoadWaiting || Saves.LoadCover.Rule.Active) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 else
                 {
                     if (NameEntry.Open) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);

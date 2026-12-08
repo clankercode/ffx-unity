@@ -30,8 +30,8 @@ namespace FFXU.Runtime.Saves
         internal void Leaving() { if (_state != State.Idle) Immediate = true; }
         /// <summary>The load was refused or failed: nothing changes on screen, the cover goes.</summary>
         internal void Fail() { _state = State.Idle; Immediate = false; }
-        /// <summary>The game took the load: the cover stays until the room it jumps to is shown.</summary>
-        internal void Queued(double now) { _state = State.Queued; _since = now; _levelAtQueue = null; _lastEventFrame = -1; _sawChange = false; }
+        /// <summary>The game took the load: the cover stays opaque until the room it jumps to is shown.</summary>
+        internal void Queued(double now) { _state = State.Queued; _since = now; _levelAtQueue = null; _lastEventFrame = -1; _sawChange = false; Immediate = true; }
 
         /// <summary>
         /// Whether the cover holds on this frame. <paramref name="level"/>: the game's room; <paramref name="shown"/>:

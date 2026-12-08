@@ -170,7 +170,7 @@ namespace FFXU.Runtime.Setup
             float target = show ? 1 : 0;
             if (_alpha != target)
             {
-                _alpha = Mathf.MoveTowards(_alpha, target, (float)(Time.unscaledDeltaTime / Fade));
+                _alpha = show && immediate ? 1 : Mathf.MoveTowards(_alpha, target, (float)(Time.unscaledDeltaTime / Fade));
                 _screen.style.opacity = _alpha;
                 Ui.Show(_screen, _alpha > 0);
                 if (show && _shownAt <= 0) _shownAt = now;
