@@ -183,6 +183,46 @@ namespace FFXU.Runtime.Looks
             return max > 1e-4f && max <= PropSize;
         }
 
+        /// <summary>Lane B165: a part is a flat card when its thinnest side is at most this many game units...</summary>
+        public const float CardThickness = 2;
+
+        /// <summary>...and at most this share of its longest side.</summary>
+        public const float CardRatio = .1f;
+
+        /// <summary>
+        /// The size of <paramref name="local"/> along the mesh's own axes once placed (an oriented box: a door or a
+        /// banner turned 45° about the vertical stays thin, where its world AABB would not).
+        /// </summary>
+        public static Vector3 OrientedSize(Bounds local, Matrix4x4 localToWorld)
+        {
+            var s = local.size;
+            return new Vector3(
+                s.x * ((Vector3)localToWorld.GetColumn(0)).magnitude,
+                s.y * ((Vector3)localToWorld.GetColumn(1)).magnitude,
+                s.z * ((Vector3)localToWorld.GetColumn(2)).magnitude);
+        }
+
+        /// <summary>
+        /// Lane B165: a flat card (a door leaf, poster, banner, flag, sign, rug or floor decal: its thinnest side
+        /// <see cref="CardThickness"/> units or less and <see cref="CardRatio"/> of its longest or less) never casts.
+        /// The painting already shades it, and a sheet with no depth throws a long hard blade across the floor (owner,
+        /// lchb13's door) or sits on the floor it lies on. Solid props (crates, pots, barrels, statues) keep casting.
+        /// </summary>
+        public static bool IsFlatCard(Vector3 size)
+        {
+            if (!float.IsFinite(size.x) || !float.IsFinite(size.y) || !float.IsFinite(size.z)) return false;
+            float min = Mathf.Min(size.x, Mathf.Min(size.y, size.z));
+            float max = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
+            return max > 1e-4f && min <= CardThickness && min <= CardRatio * max;
+        }
+
+        /// <summary>
+        /// The caster rule for one placed map part: prop-sized (<see cref="IsPropSized"/>, world bounds) and not a flat
+        /// card (<see cref="IsFlatCard"/>, its own axes).
+        /// </summary>
+        public static bool MapPartCasts(Bounds local, Matrix4x4 localToWorld) =>
+            IsPropSized(WorldBoundsSize(local, localToWorld)) && !IsFlatCard(OrientedSize(local, localToWorld));
+
         /// <summary>
         /// Whether <paramref name="r"/> draws with a map shader that has a caster pass on: the classic map shader, or
         /// the Remastered copies Foliage and Flora swap in on a room's first frame (<c>FFXU/Foliage/Map</c>,
@@ -200,6 +240,12 @@ namespace FFXU.Runtime.Looks
             name == "FFXU/Classic/Map"
             || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap" || name == "FFXU/Flora/PathMap"));
 
+        /// <summary>Dev builds: <c>--shadows-keep-cards</c> lets flat cards cast as before lane B165 (before pictures).</summary>
+        private static readonly bool KeepCards = BuildFlavor.IsDev && GameSettings.Flag("shadows-keep-cards");
+
+        /// <summary>How many of the last classified room's prop-sized parts were turned off as flat cards.</summary>
+        internal static int LastCards { get; private set; }
+
         /// <summary>Dev builds: <c>--shadows-classic-map-only</c> keeps the rule before lane B65 (for its before count).</summary>
         private static readonly bool ClassicMapOnly = BuildFlavor.IsDev && GameSettings.Flag("shadows-classic-map-only");
 
@@ -210,6 +256,7 @@ namespace FFXU.Runtime.Looks
         internal static int ApplyMapCasters(IReadOnlyList<ClassicLibrary.Part> parts, out int dropped)
         {
             dropped = 0;
+            LastCards = 0;
             int kept = 0;
             bool allow = !LiveLook.ClassicOnly;
             for (int i = 0; i < parts.Count; i++)
@@ -222,9 +269,12 @@ namespace FFXU.Runtime.Looks
                     r.shadowCastingMode = ShadowCastingMode.Off;
                     continue;
                 }
-                if (IsPropSized(WorldBoundsSize(part.Mesh.bounds, r.transform.localToWorldMatrix)))
-                { r.shadowCastingMode = ShadowCastingMode.On; kept++; }
-                else { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; }
+                var l2w = r.transform.localToWorldMatrix;
+                if (!IsPropSized(WorldBoundsSize(part.Mesh.bounds, l2w)))
+                { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; }
+                else if (!KeepCards && IsFlatCard(OrientedSize(part.Mesh.bounds, l2w)))
+                { r.shadowCastingMode = ShadowCastingMode.Off; dropped++; LastCards++; }
+                else { r.shadowCastingMode = ShadowCastingMode.On; kept++; }
             }
             return kept;
         }

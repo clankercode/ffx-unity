@@ -82,7 +82,7 @@ namespace FFXU.Runtime.Looks
             int kept = ShadowSettings.ApplyMapCasters(parts, out int dropped);
             var light = Light();
             if (light != null && !ShadowSettings.On) light.shadows = LightShadows.None;
-            Debug.Log($"ffx shadows: {ShadowRule.Key(level)} (warm): {kept} map props cast, {dropped} map parts too big to cast");
+            Debug.Log($"ffx shadows: {ShadowRule.Key(level)} (warm): {kept} map props cast, {dropped - ShadowSettings.LastCards} map parts too big to cast, {ShadowSettings.LastCards} flat cards");
         }
 
         /// <summary>Lane B75: caches the inactive directional shadow light at startup in switchable Classic runs.</summary>
@@ -148,7 +148,7 @@ namespace FFXU.Runtime.Looks
             {
                 _trimmedParts = parts;
                 int kept = ShadowSettings.ApplyMapCasters(parts, out int dropped);
-                Debug.Log($"ffx shadows: {ShadowRule.Key(level)}: {kept} map props cast, {dropped} map parts too big to cast");
+                Debug.Log($"ffx shadows: {ShadowRule.Key(level)}: {kept} map props cast, {dropped - ShadowSettings.LastCards} map parts too big to cast, {ShadowSettings.LastCards} flat cards");
             }
             bool roomChanged = level != _level;
             bool snapFallback = roomChanged || layersOnly != _layersOnly;
