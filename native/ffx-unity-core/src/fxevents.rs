@@ -863,7 +863,10 @@ fn observe_boss_deaths(m: &impl Read, in_battle: bool, snap_update: u32, s: &mut
             s.boss_pending[offset] = None;
         } else if snap_update.wrapping_sub(e.update) > BOSS_DEATH_WAIT {
             s.boss_pending[offset] = None;
-            push(s, e);
+            // review (B160): stamped with the update it is let go on, as a fresh event is: the
+            // fade (`FadeActor`, `Update + 1`) would otherwise start 7 updates in the past and
+            // the body would pop to about 40% gone on its first frame
+            push(s, Event { update: snap_update.saturating_sub(1), ..e });
         }
     }
     let update = snap_update.saturating_sub(1);
@@ -1368,7 +1371,11 @@ mod tests {
         observe_boss_deaths(&m, true, 102 + BOSS_DEATH_WAIT, &mut s);
         assert_eq!(s.events.len(), 1);
         let e = s.events.pop_front().unwrap();
-        assert_eq!((e.kind, e.update, e.slot, e.id, e.a, e.b, e.c, e.d), (EVENT_DEATH, 101, 15, 0x1066, 0x14, 1, 0, 0));
+        // stamped with the update it is let go on (the last finished one), not the KO's
+        assert_eq!(
+            (e.kind, e.update, e.slot, e.id, e.a, e.b, e.c, e.d),
+            (EVENT_DEATH, 101 + BOSS_DEATH_WAIT, 15, 0x1066, 0x14, 1, 0, 0)
+        );
         assert_eq!(e.position, [1.0, 2.0, 3.0]);
 
         // Subsequent updates do not fire again.
@@ -1382,6 +1389,26 @@ mod tests {
         observe_boss_deaths(&m, true, 131, &mut s);
         observe_boss_deaths(&m, true, 140, &mut s);
         assert_eq!(s.events.len(), 1);
+    }
+
+    /// Review (B160): a held boss death is due on the update it is let go on, so the
+    /// Remastered fade (`Update + 1`, 16 updates) starts from a whole body, at any game speed.
+    #[test]
+    fn a_held_boss_death_is_due_when_it_is_let_go() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [0.0; 3]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 6280, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        // at ×4 a snapshot can skip updates: the KO is seen at 6281, the next look at 6290
+        observe_boss_deaths(&m, true, 6281, &mut s);
+        observe_boss_deaths(&m, true, 6290, &mut s);
+        let e = s.events.pop_front().expect("let go after the hold");
+        assert_eq!(e.update, 6289, "due on the last finished update, not the KO's 6280");
+        assert!(s.events.is_empty());
     }
 
     /// Lane B160: a boss whose death entry forces the battle's end (`BtlSetEndForced`: the
