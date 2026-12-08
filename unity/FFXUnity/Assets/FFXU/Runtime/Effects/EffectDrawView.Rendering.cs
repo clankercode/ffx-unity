@@ -474,9 +474,10 @@ namespace FFXU.Runtime.Effects
             int indexEnd = Math.Min(d.IndexFirst + d.IndexCount, capture.Indices.Length) - 3;
             int vertLimit = Math.Min(d.First + d.Vertices, capture.VertexCount);
             float total = 0;
-            Span<Vector4> nearClip = stackalloc Vector4[4];
-            Span<Vector2> polyA = stackalloc Vector2[8];
-            Span<Vector2> polyB = stackalloc Vector2[8];
+            Span<Vector4> nearClip = stackalloc Vector4[6];
+            Span<Vector4> nearTmp = stackalloc Vector4[6];
+            Span<Vector2> polyA = stackalloc Vector2[12]; // a triangle cut by 2 planes (5) then the 4 viewport edges
+            Span<Vector2> polyB = stackalloc Vector2[12];
             for (int k = d.IndexFirst; k <= indexEnd; k += 3)
             {
                 int a = capture.Indices[k], b = capture.Indices[k + 1], c = capture.Indices[k + 2];
@@ -488,9 +489,12 @@ namespace FFXU.Runtime.Effects
                 Vector4 ca = ToClip(worldToClip, capture.Positions[a]);
                 Vector4 cb = ToClip(worldToClip, capture.Positions[b]);
                 Vector4 cc = ToClip(worldToClip, capture.Positions[c]);
+                // lane B163: clip at the projection's near plane (z >= -w, Unity's GL-style clip space), not just in
+                // front of the eye, so the share is what the camera draws: lchb13's light shafts pass between 0.5 and 1
                 const float minW = 1e-4f;
-                if (ca.w <= minW && cb.w <= minW && cc.w <= minW) continue;
-                if (ca.w > minW && cb.w > minW && cc.w > minW)
+                if ((ca.w <= minW && cb.w <= minW && cc.w <= minW) || (ca.z + ca.w < 0 && cb.z + cb.w < 0 && cc.z + cc.w < 0))
+                    continue;
+                if (InFront(ca, minW) && InFront(cb, minW) && InFront(cc, minW))
                 {
                     Vector2 p0 = ToViewport(ca), p1 = ToViewport(cb), p2 = ToViewport(cc);
                     if ((p0.x <= 0 && p1.x <= 0 && p2.x <= 0) || (p0.x >= 1 && p1.x >= 1 && p2.x >= 1)
@@ -509,7 +513,11 @@ namespace FFXU.Runtime.Effects
                     if (total >= 1f) return 1f;
                     continue;
                 }
-                int n = ClipNearW(ca, cb, cc, minW, nearClip);
+                nearTmp[0] = ca; nearTmp[1] = cb; nearTmp[2] = cc;
+                int n = ClipPlane(nearTmp, 3, nearClip, new Vector4(0, 0, 0, 1), -minW);
+                if (n < 3) continue;
+                for (int i = 0; i < n; i++) nearTmp[i] = nearClip[i];
+                n = ClipPlane(nearTmp, n, nearClip, new Vector4(0, 0, 1, 1), 0);
                 if (n < 3) continue;
                 for (int i = 0; i < n; i++) polyA[i] = ToViewport(nearClip[i]);
                 total += ClippedViewportArea(polyA, n, polyB);
@@ -530,24 +538,21 @@ namespace FFXU.Runtime.Effects
             return new Vector2(c.x * inv + 0.5f, c.y * inv + 0.5f);
         }
 
-        private static int ClipNearW(Vector4 a, Vector4 b, Vector4 c, float minW, Span<Vector4> dst)
+        private static bool InFront(Vector4 v, float minW) => v.w > minW && v.z + v.w >= 0;
+
+        /// <summary>Clips a convex polygon to <c>dot(plane, v) + offset >= 0</c> (Sutherland-Hodgman, one plane).</summary>
+        private static int ClipPlane(ReadOnlySpan<Vector4> src, int count, Span<Vector4> dst, Vector4 plane, float offset)
         {
-            Span<Vector4> src = stackalloc Vector4[3];
-            src[0] = a; src[1] = b; src[2] = c;
             int n = 0;
-            Vector4 prev = src[2];
-            bool prevIn = prev.w >= minW;
-            for (int i = 0; i < 3; i++)
+            Vector4 prev = src[count - 1];
+            float prevD = Vector4.Dot(plane, prev) + offset;
+            for (int i = 0; i < count; i++)
             {
                 Vector4 cur = src[i];
-                bool curIn = cur.w >= minW;
-                if (curIn != prevIn)
-                {
-                    float t = (minW - prev.w) / (cur.w - prev.w);
-                    dst[n++] = Vector4.LerpUnclamped(prev, cur, t);
-                }
-                if (curIn) dst[n++] = cur;
-                prev = cur; prevIn = curIn;
+                float curD = Vector4.Dot(plane, cur) + offset;
+                if ((curD >= 0) != (prevD >= 0)) dst[n++] = Vector4.LerpUnclamped(prev, cur, prevD / (prevD - curD));
+                if (curD >= 0) dst[n++] = cur;
+                prev = cur; prevD = curD;
             }
             return n;
         }
