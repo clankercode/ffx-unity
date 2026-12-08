@@ -136,6 +136,10 @@ namespace FFXU.Tests
                 var white = new Color(1, 1, 1, .5f);
                 Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, white), Is.EqualTo(white));
                 Assert.That(ScreenFilterView.Drawn(2, fadingIn), Is.EqualTo(fadingIn));
+                Assert.That(ScreenFilterView.Drawn(2, Color.clear), Is.EqualTo(Color.clear));
+                // the fade already ended (StateView3D kept the last room up meanwhile): the slot still draws black
+                Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, Color.clear), Is.EqualTo(new Color(0, 0, 0, 1)));
+                ScreenFilterView.HoldBlack = false;
                 Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, Color.clear), Is.EqualTo(Color.clear));
             }
             finally { ScreenFilterView.HoldBlack = false; }
@@ -158,6 +162,9 @@ namespace FFXU.Tests
             Assert.That(FoliageDistances.Vines(false), Is.EqualTo(480f));
             Assert.That(FoliageDistances.JointPlants(true), Is.EqualTo(480f));
             Assert.That(FoliageDistances.JointPlants(false), Is.EqualTo(300f));
+            // the before/after check's 1x is the pre-B141 table
+            Assert.That(FoliageDistances.Grass(true, 1f), Is.EqualTo(400f));
+            Assert.That(FoliageDistances.Detail(1f), Is.EqualTo(175f));
         }
     }
 }

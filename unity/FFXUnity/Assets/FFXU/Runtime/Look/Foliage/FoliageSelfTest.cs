@@ -24,6 +24,8 @@ namespace FFXU.Runtime.Looks.Foliage
     /// <item><c>--foliage-clip=S</c>: S seconds of every frame at a 60 fps cap while walking, in the last room
     /// (<c>clip/0000.jpg</c>...; <c>ffmpeg -framerate 60</c>).</item>
     /// <item><c>--foliage-cost=S</c>: S seconds a phase, foliage off/on/off/on, standing still; GPU and frame time.</item>
+    /// <item><c>--foliage-distance-ab=S</c> (lane B141): each room's fade distances at 1x and 2x: held pictures, then S s of
+    /// each, two rounds (main-thread work, render thread, GPU). <c>--foliage-distance-scale=F</c> sets the scale for a run.</item>
     /// <item><c>--foliage-turn=DEG</c>: turns the third-person camera this far round the leader for the pictures.</item>
     /// </list>
     /// Fails when the rules find no plant in a Besaid room, or a picture pair of a planted room (5+ plant parts or
@@ -150,6 +152,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 yield return Pictures(host, foliage, $"{step:00}-{room}", r => ok &= r);
                 if (GameSettings.Arg("foliage-cam") is { Length: > 0 } customCam)
                     yield return CustomViews(host, foliage, $"{step:00}-{room}", customCam);
+                if (GameSettings.Int("foliage-distance-ab", 0) is int abSeconds && abSeconds > 0)
+                    yield return DistanceAB(host, foliage, $"{step:00}-{room}", abSeconds);
                 if (!GameSettings.Flag("foliage-no-views") && (foliage.Plants >= 5 || foliage.Blades > 0 || foliage.VineCount > 0 || foliage.JointPlantCount > 0))
                     yield return Views(host, foliage, $"{step:00}-{room}");
                 if (step >= rooms.Count) break;
@@ -1030,6 +1034,98 @@ namespace FFXU.Runtime.Looks.Foliage
                     "    cost R12 total (+vines+path vs before-r12): main-work {0:+0.000;-0.000;0.000} ms, render {1:+0.000;-0.000;0.000} ms, GPU {2:+0.000;-0.000;0.000} ms",
                     totalMain, totalRender, totalGpu));
             }
+        }
+
+        /// <summary>
+        /// Lane B141: the fade distances before (1x, the pre-B141 table) and after (<see cref="FoliageDistances.Scale"/>)
+        /// in the same room: a held picture of each from the game's camera (and each <c>--foliage-cam</c> view), then
+        /// <paramref name="seconds"/> s of each with the game running, two rounds, uncapped: main-thread work (minus the
+        /// present waits), render thread and GPU, mean and p95/p99.
+        /// </summary>
+        private IEnumerator DistanceAB(GameHost host, FoliageRuntime foliage, string name, int seconds)
+        {
+            float after = foliage.DistanceScale, before = 1f;
+            var scales = new[] { before, after };
+            string[] tags = { "dist-1x", FormattableString.Invariant($"dist-{after:0.#}x") };
+            host.HoldPause(this, true);
+            GameStateView.Frozen = true;
+            for (int i = 0; i < 4; i++) yield return null;
+            var pics = new Texture2D?[2];
+            for (int k = 0; k < 2; k++)
+            {
+                foliage.DistanceScale = scales[k];
+                for (int i = 0; i < 3; i++) yield return null;
+                int slot = k;
+                yield return Shot(Path.Combine(_dir, $"{name}-{tags[k]}.png"), t => pics[slot] = t);
+            }
+            _report.AppendLine($"  {name}: {DiffPixels(pics[0], pics[1])} pixel(s) differ between the 1x and {after:0.#}x fade distances");
+            foreach (var t in pics) if (t != null) Destroy(t);
+            GameStateView.Frozen = false;
+            host.HoldPause(this, false);
+            if (GameSettings.Arg("foliage-cam") is { Length: > 0 } spec)
+                for (int k = 0; k < 2; k++)
+                {
+                    foliage.DistanceScale = scales[k];
+                    yield return CustomViews(host, foliage, $"{name}-{tags[k]}", spec);
+                }
+
+            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            ProfilerRecorder gpu = StartRecorder(ProfilerCategory.Render, "GPU Frame Time"),
+                main = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time"),
+                render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
+                wait = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"),
+                gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            var timings = new FrameTiming[1];
+            var gpuS = new[] { new List<double>(), new List<double>() };
+            var mainS = new[] { new List<double>(), new List<double>() };
+            var renderS = new[] { new List<double>(), new List<double>() };
+            for (int round = 0; round < 2; round++)
+                for (int k = 0; k < 2; k++)
+                {
+                    foliage.DistanceScale = scales[k];
+                    double until = Time.realtimeSinceStartupAsDouble + seconds;
+                    int n = -30;
+                    while (Time.realtimeSinceStartupAsDouble < until)
+                    {
+                        yield return null;
+                        if (++n <= 0) continue;
+                        double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
+                        if (g <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime; }
+                        double m = main.Valid && main.Count > 0 ? main.LastValue * 1e-6 : 0;
+                        double w = wait.Valid && wait.Count > 0 ? wait.LastValue * 1e-6 : 0;
+                        double gw = gfxWait.Valid && gfxWait.Count > 0 ? gfxWait.LastValue * 1e-6 : 0;
+                        double r = render.Valid && render.Count > 0 ? render.LastValue * 1e-6 : 0;
+                        if (g > 0) gpuS[k].Add(g);
+                        if (m > 0) mainS[k].Add(Math.Max(0, m - Math.Max(w, gw)));
+                        if (r > 0) renderS[k].Add(r);
+                    }
+                }
+            foliage.DistanceScale = after;
+            if (gpu.Valid) gpu.Dispose();
+            if (main.Valid) main.Dispose();
+            if (render.Valid) render.Dispose();
+            if (wait.Valid) wait.Dispose();
+            if (gfxWait.Valid) gfxWait.Dispose();
+            Application.targetFrameRate = was;
+            QualitySettings.vSyncCount = vsync;
+            _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "  {0}: distance cost ({1} s x2 rounds each, uncapped, {2}x{3}; blades={4}, cover={5}, bushes={6}, underwater={7}, detail={8}):",
+                name, seconds, Screen.width, Screen.height, foliage.Blades, foliage.CoverCount, foliage.BushCount, foliage.UnderwaterCount, foliage.DetailCount));
+            for (int k = 0; k < 2; k++)
+            {
+                gpuS[k].Sort(); mainS[k].Sort(); renderS[k].Sort();
+                _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "    distance {0,-8}: main-work {1:F3} ms (p95 {2:F3}, p99 {3:F3}), render {4:F3} ms (p95 {5:F3}, p99 {6:F3}), GPU {7:F3} ms (p95 {8:F3}, p99 {9:F3}), n={10}",
+                    tags[k], Mean(mainS[k]), Percentile(mainS[k], .95), Percentile(mainS[k], .99),
+                    Mean(renderS[k]), Percentile(renderS[k], .95), Percentile(renderS[k], .99),
+                    Mean(gpuS[k]), Percentile(gpuS[k], .95), Percentile(gpuS[k], .99), gpuS[k].Count));
+            }
+            _report.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "    distance delta: main-work {0:+0.000;-0.000;0.000} ms, render {1:+0.000;-0.000;0.000} ms, GPU {2:+0.000;-0.000;0.000} ms (p99 {3:+0.000;-0.000;0.000})",
+                Mean(mainS[1]) - Mean(mainS[0]), Mean(renderS[1]) - Mean(renderS[0]), Mean(gpuS[1]) - Mean(gpuS[0]),
+                Percentile(gpuS[1], .99) - Percentile(gpuS[0], .99)));
         }
 
         private static void CountPathRenderTextures(out int total, out int pathRelief, out int pathTemp)

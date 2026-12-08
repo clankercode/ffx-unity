@@ -14,15 +14,15 @@ public sealed class ScreenFilterView
     /// <summary>The fade slot (<c>Sg_FadeIn</c>/<c>Sg_FadeOut</c>, slot 4).</summary>
     internal const int FadeSlot = 4;
     /// <summary>
-    /// FFXU (lane B141): while set, a black fade in the fade slot draws fully black. The foliage's reveal hold pauses
-    /// the game under the room's black cover, but the update already running steps the fade-in once (about 0.93):
-    /// without this the held room would show at a few per cent before its plants arrive.
+    /// FFXU (lane B141): while set, the fade slot draws opaque black (unless it holds a coloured fade or flash). The
+    /// foliage keeps a room the game entered under its black covered until its plants are ready: the game's fade-in
+    /// may have started (one update in flight, or the frames StateView3D kept the last room up) or even ended.
     /// </summary>
     internal static bool HoldBlack;
 
     /// <summary>The colour the pass draws for slot <paramref name="slot"/> (<see cref="HoldBlack"/> applied).</summary>
     internal static Color Drawn(int slot, Color colour) =>
-        HoldBlack && slot == FadeSlot && colour.a > 0 && colour.r == 0 && colour.g == 0 && colour.b == 0
+        HoldBlack && slot == FadeSlot && (colour.a <= 0 || colour.r == 0 && colour.g == 0 && colour.b == 0)
             ? new Color(0, 0, 0, 1) : colour;
     /// <summary>
     /// The alpha <c>Sg_DrawFilter</c> draws a slot with, from the slot as the snapshot holds it
