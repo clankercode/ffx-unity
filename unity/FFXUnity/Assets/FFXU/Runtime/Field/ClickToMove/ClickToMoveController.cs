@@ -133,6 +133,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         internal Vector3 Destination => _destination;
         internal int WaypointCount => _waypoints.Count;
         internal int WaypointIndex => _waypointIndex;
+        internal Vector3 Waypoint(int i) => _waypoints[i];
         internal WalkCancelReason LastStopReason => _lastStopReason;
         internal int HoveredTalkWorker => _hoveredIndex >= 0 && _hoveredIndex < _talkCount ? _talkBuf[_hoveredIndex].WorkerId : -1;
         internal int HoveredTalkSlot => _hoveredIndex >= 0 && _hoveredIndex < _talkCount ? _talkBuf[_hoveredIndex].ActorSlot : -1;

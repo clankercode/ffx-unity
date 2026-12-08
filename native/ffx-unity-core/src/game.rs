@@ -433,6 +433,7 @@ impl Game {
         crate::vfx_cull::reset();
         crate::shop::reset();
         crate::formation::reset();
+        crate::blitz::reset();
         crate::equipment::reset();
         crate::party_picker::reset();
         crate::items::reset();
@@ -946,6 +947,8 @@ fn run_game(
     crate::shop::observe(s);
     // lane B117: Triangle-menu Formation page state, stored before the snapshot it goes with is published
     crate::formation::observe(s);
+    // lane B154: the blitzball match's state, likewise
+    crate::blitz::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
     crate::equipment::observe(s);
     // lane B150: the Triangle menu's character selects (member select, target window, member pages)

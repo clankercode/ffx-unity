@@ -1,0 +1,361 @@
+// FFXU (lane B154, blitz-ui): the match record parser and the radar's mapping.
+using System;
+using FFXU.Runtime.UI.Blitz;
+using NUnit.Framework;
+
+namespace FFXU.Tests
+{
+    public sealed class BlitzTests
+    {
+        private static byte[] Record()
+        {
+            var b = new byte[BlitzState.WireBytes];
+            b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'B'; b[3] = (byte)'Z';
+            BitConverter.GetBytes((ushort)1).CopyTo(b, 4);
+            BitConverter.GetBytes((ushort)BlitzState.WireBytes).CopyTo(b, 6);
+            BitConverter.GetBytes(4242u).CopyTo(b, 8);
+            BitConverter.GetBytes((ushort)(BlitzState.FlagActive | BlitzState.FlagMenu | BlitzState.FlagBall)).CopyTo(b, 12);
+            b[14] = 9; b[15] = 2; b[16] = 1; b[17] = 0; b[18] = 0; b[19] = 2;
+            BitConverter.GetBytes(186).CopyTo(b, 20); // TIME 03:06
+            BitConverter.GetBytes(300).CopyTo(b, 24); // a 5-minute half
+            b[28] = 0; b[29] = 1; b[30] = 0xff;
+            BitConverter.GetBytes(55).CopyTo(b, 32);
+            BitConverter.GetBytes(-7).CopyTo(b, 36);
+            BitConverter.GetBytes(12).CopyTo(b, 40);
+            BitConverter.GetBytes((ushort)0xfffb).CopyTo(b, 44); // slot 2 missing
+            BitConverter.GetBytes(1.5f).CopyTo(b, 48);
+            BitConverter.GetBytes(-2f).CopyTo(b, 52);
+            BitConverter.GetBytes(3f).CopyTo(b, 56);
+            for (int s = 0; s < BlitzState.Slots; s++)
+            {
+                BitConverter.GetBytes(10f * s).CopyTo(b, 60 + 12 * s);
+                BitConverter.GetBytes(-1f).CopyTo(b, 64 + 12 * s);
+                BitConverter.GetBytes(-5f * s).CopyTo(b, 68 + 12 * s);
+            }
+            for (int i = 0; i < BlitzState.Stats * BlitzState.Slots; i++)
+                BitConverter.GetBytes((short)(100 + i)).CopyTo(b, 256 + 2 * i);
+            return b;
+        }
+
+        [Test]
+        public void TheMatchRecordDecodesEveryField()
+        {
+            var s = new BlitzState();
+            Assert.That(s.Decode(Record(), BlitzState.WireBytes), Is.True);
+            Assert.That(s.Update, Is.EqualTo(4242u));
+            Assert.That(s.Active && s.MenuUp && s.HasBall, Is.True);
+            Assert.That(s.Holder, Is.EqualTo(9));
+            Assert.That(s.HolderKnown, Is.True);
+            Assert.That(s.HolderIsOurs, Is.False, "slot 9 is an opponent");
+            Assert.That(s.ScoreA, Is.EqualTo(1));
+            Assert.That(s.ScoreB, Is.EqualTo(0));
+            Assert.That(s.Met, Is.EqualTo(2));
+            Assert.That(s.SecondsLeft, Is.EqualTo(114), "the clock counts seconds: 300 - 186");
+            Assert.That((s.Breakthrough, s.Action, s.PassTo), Is.EqualTo(((sbyte)0, (sbyte)1, (sbyte)-1)));
+            Assert.That((s.AimX, s.AimY, s.Keeper), Is.EqualTo((55, -7, 12)));
+            Assert.That(s.HasSlot(1), Is.True);
+            Assert.That(s.HasSlot(2), Is.False);
+            Assert.That(s.HasSlot(16), Is.False);
+            Assert.That(s.X[15], Is.EqualTo(150f));
+            Assert.That(s.Z[15], Is.EqualTo(-75f));
+            Assert.That(s.BallZ, Is.EqualTo(3f));
+            Assert.That(s.StatOf(1, 3), Is.EqualTo(100 + 16 + 3));
+            Assert.That(s.StatOf(4, 0), Is.EqualTo(0), "out of range reads 0");
+        }
+
+        [Test]
+        public void ABadRecordClearsTheState()
+        {
+            var s = new BlitzState();
+            Assert.That(s.Decode(Record(), BlitzState.WireBytes), Is.True);
+            var bad = Record(); bad[3] = (byte)'M';
+            Assert.That(s.Decode(bad, BlitzState.WireBytes), Is.False);
+            Assert.That(s.Active, Is.False);
+            Assert.That(s.Holder, Is.EqualTo(0xff));
+            Assert.That(s.Decode(Record(), 100), Is.False, "short");
+            var version = Record(); version[4] = 2;
+            Assert.That(s.Decode(version, BlitzState.WireBytes), Is.False, "another version");
+            Assert.That(s.SecondsLeft, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void TheRadarShowsSwimmersAndKeepersAndKeepsThemOnThePool()
+        {
+            // workers 2-6 and 10-14 swim, 7 and 15 keep: slots 0-5 and 8-13; 6, 7, 14 and 15 aren't players
+            Assert.That(BlitzRadar.Drawn(0) && BlitzRadar.Drawn(5) && BlitzRadar.Drawn(8) && BlitzRadar.Drawn(13), Is.True);
+            Assert.That(BlitzRadar.Drawn(6) || BlitzRadar.Drawn(7) || BlitzRadar.Drawn(14) || BlitzRadar.Drawn(15), Is.False);
+            Assert.That(BlitzRadar.Keeper(5) && BlitzRadar.Keeper(13), Is.True);
+            Assert.That(BlitzRadar.Keeper(4), Is.False);
+
+            var b = new BlitzRadar.PoolBounds();
+            Assert.That(b.Valid, Is.False);
+            b.Grow(float.NaN, 0f);
+            Assert.That(b.Valid, Is.False, "a NaN position doesn't start the bounds");
+            b.Grow(-100f, -50f);
+            b.Grow(100f, 50f);
+            var centre = b.Map(0f, 0f, 200f);
+            Assert.That(centre.x, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(centre.y, Is.EqualTo(100f).Within(0.01f));
+            // everything maps inside the circle, far points onto its edge
+            var far = b.Map(10000f, 0f, 200f);
+            Assert.That(far.x, Is.EqualTo(196f).Within(0.01f));
+            Assert.That(far.y, Is.EqualTo(100f).Within(0.01f));
+            var corner = b.Map(100f, 50f, 200f);
+            Assert.That((corner - centre).magnitude, Is.LessThanOrEqualTo(96.01f));
+        }
+
+        [Test]
+        public void EverySwimmerGetsAHeadingFromItsMovesAndKeepsItWhileStill()
+        {
+            var h = new BlitzRadar.HeadingTracker();
+            h.Track(0, 0f, 0f);
+            Assert.That(h.Heading(0, out _, out _), Is.False, "no heading before it moves");
+            h.Track(0, 30f, 40f);
+            Assert.That(h.Heading(0, out float dx, out float dz), Is.True);
+            Assert.That(dx, Is.EqualTo(0.6f).Within(1e-4f));
+            Assert.That(dz, Is.EqualTo(0.8f).Within(1e-4f));
+            // a menu pauses the match: no move, the heading stays
+            h.Track(0, 30f, 40f);
+            h.Track(0, 30.5f, 40f);
+            Assert.That(h.Heading(0, out dx, out dz) && dx > 0.59f && dz > 0.79f, Is.True);
+            // turns back
+            h.Track(0, 30f, 10f);
+            Assert.That(h.Heading(0, out dx, out dz) && dz < -0.99f, Is.True);
+            h.Reset();
+            Assert.That(h.Heading(0, out _, out _), Is.False, "a new match starts without headings");
+            h.Track(99, 1f, 1f); // out of range: ignored
+            Assert.That(h.Heading(99, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void TheRadarShowsTheWholePoolFromTheStart()
+        {
+            var b = BlitzRadar.PoolBounds.WholePool();
+            Assert.That(b.Valid, Is.True);
+            // both keepers (z ±580) are inside the circle, not on its clamped edge
+            var top = b.Map(0f, 580f, 200f);
+            var bottom = b.Map(0f, -580f, 200f);
+            Assert.That(top.y, Is.GreaterThan(4f));
+            Assert.That(bottom.y, Is.LessThan(196f));
+            Assert.That((top + bottom) * 0.5f, Is.EqualTo(new UnityEngine.Vector2(100f, 100f)));
+        }
+
+        /// <summary>
+        /// Review: the radar is the pool seen from above as the 3D view shows it, not mirrored. The 3D world puts game
+        /// (x, y, z) at Unity (x, -y, z) (<c>GameStateView.FieldPoint</c>); a camera looking down with Unity +z up has
+        /// Unity +x on its right. Before the fix game +z went down the plot, which with +x right is the view from below.
+        /// </summary>
+        [Test]
+        public void TheRadarIsThePoolSeenFromAboveAsTheWorldIsDrawn()
+        {
+            var b = BlitzRadar.PoolBounds.WholePool();
+            var centre = b.Map(0f, 0f, 200f);
+            var east = b.Map(300f, 0f, 200f);
+            var north = b.Map(0f, 300f, 200f);
+            // the same view from above in Unity space: look down, Unity +z up the picture
+            var down = UnityEngine.Quaternion.LookRotation(UnityEngine.Vector3.down, UnityEngine.Vector3.forward);
+            var worldEast = FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(300f, 0f, 0f));
+            var worldNorth = FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(0f, 0f, 300f));
+            var inv = UnityEngine.Quaternion.Inverse(down);
+            var camEast = inv * worldEast;
+            var camNorth = inv * worldNorth;
+            // camera space: +x right, +y up; the plot: +x right, +y down
+            Assert.That(UnityEngine.Mathf.Sign(east.x - centre.x), Is.EqualTo(UnityEngine.Mathf.Sign(camEast.x)), "game +x");
+            Assert.That(UnityEngine.Mathf.Sign(centre.y - north.y), Is.EqualTo(UnityEngine.Mathf.Sign(camNorth.y)), "game +z");
+            Assert.That(north.y, Is.LessThan(centre.y), "game +z is up the plot");
+            Assert.That(east.x, Is.GreaterThan(centre.x), "game +x is right");
+            // a heading points where Map moves the swimmer
+            var step = b.Map(30f, 40f, 200f) - centre;
+            var h = BlitzRadar.ScreenHeading(0.6f, 0.8f);
+            Assert.That(UnityEngine.Vector2.Dot(step.normalized, h.normalized), Is.GreaterThan(0.999f));
+        }
+
+        /// <summary>
+        /// Review: the radar gives way to the Esc menu on the frame it opens, with no new game update (the menu holds the
+        /// game; before, only <c>Render</c> on a new update applied it, so the radar stayed up under the menu).
+        /// </summary>
+        [Test]
+        public void TheRadarHidesUnderAMenuWithoutAGameUpdate()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var radar = new BlitzRadar(root);
+            Assert.That(radar.State.Decode(Record(), BlitzState.WireBytes), Is.True);
+            radar.Bounds = BlitzRadar.PoolBounds.WholePool();
+            radar.Cover(false);
+            Assert.That(radar.Shown, Is.True);
+            Assert.That(radar.Box.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
+            radar.Cover(true);
+            Assert.That(radar.Shown, Is.False, "the Esc menu opened while the game is held");
+            Assert.That(radar.Box.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            radar.Cover(false);
+            Assert.That(radar.Shown, Is.True, "back when the menu closes");
+            radar.State.Clear();
+            radar.Cover(false);
+            Assert.That(radar.Shown, Is.False, "no match: never shown");
+        }
+
+        [Test]
+        public void TheRadarTextIsTheScoreAndTheClock()
+        {
+            Assert.That(BlitzRadar.ScoreText(2, 1), Is.EqualTo("<color=#60B0FF>2</color> – <color=#FF9648>1</color>"));
+            Assert.That(BlitzRadar.ClockText(125), Is.EqualTo("2:05"));
+            Assert.That(BlitzRadar.ClockText(0), Is.EqualTo("0:00"));
+        }
+    }
+
+    /// <summary>Lane B154: windows the game draws without a plate (its TO window kinds 1 and 2), for every room.</summary>
+    public sealed class MessageViewBareTests
+    {
+        private static FFXU.Interop.MessageWindowFrame Frame(short kind, bool known = true) =>
+            new FFXU.Interop.MessageWindowFrame { Known = known, Kind = kind, State = 2, Openness = 1 };
+
+        [Test]
+        public void TheGamesPlatelessKindsAreDrawnBareOutsideBattle()
+        {
+            // MsgSetStyle(w, 1): the blitzball names and log, the examine prompt, the movie subtitles
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1), 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(2), 0), Is.True);
+            // kind 0 (a menu plate) and the sliding kinds 3-9 keep their panel
+            foreach (short k in new short[] { 0, 3, 4, 5, 9, 10 })
+                Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(k), 0), Is.False, "kind " + k);
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, Frame(1), 0), Is.False, "battle windows keep the B47 place and panel");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1), 3), Is.False, "rows to pick keep their panel");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1, known: false), 0), Is.False, "no frame read: as before");
+        }
+
+        [Test]
+        public void BareWindowsShownTogetherDoNotOverlap()
+        {
+            // two names placed on rows 20 px apart, each 30 px tall (the text is taller than the game's rows)
+            var boxes = new[]
+            {
+                new UnityEngine.Rect(1000, 60, 120, 30),
+                new UnityEngine.Rect(1010, 40, 120, 30),
+                new UnityEngine.Rect(100, 45, 120, 30), // elsewhere on the screen: not moved
+            };
+            var tops = FFXU.Runtime.UI.MessageView.Separate(boxes, 720f);
+            Assert.That(tops[1], Is.EqualTo(40f), "the upper one stays");
+            Assert.That(tops[0], Is.EqualTo(72f).Within(0.01f), "the lower one moves below it");
+            Assert.That(tops[2], Is.EqualTo(45f));
+            // at the bottom edge, a clash moves above instead of off the view
+            var low = new[] { new UnityEngine.Rect(0, 680, 100, 30), new UnityEngine.Rect(0, 690, 100, 30) };
+            var lowTops = FFXU.Runtime.UI.MessageView.Separate(low, 720f);
+            Assert.That(lowTops[0], Is.EqualTo(680f));
+            Assert.That(lowTops[1] + 30f, Is.LessThanOrEqualTo(680f));
+        }
+    
+        [Test]
+        public void BareBandFadesToNothingAtEveryEdge()
+        {
+            float mid = FFXU.Runtime.UI.MessageView.BandAlpha(0.5f, 0.5f);
+            Assert.That(mid, Is.EqualTo(1f).Within(1e-4f), "solid across the middle");
+            foreach (var (u, v) in new[] { (0f, 0.5f), (1f, 0.5f), (0.5f, 0f), (0.5f, 1f), (0f, 0f), (1f, 1f) })
+                Assert.That(FFXU.Runtime.UI.MessageView.BandAlpha(u, v), Is.EqualTo(0f).Within(1e-4f), $"edge {u},{v}");
+            float prev = 0;
+            for (int i = 0; i <= 25; i++)
+            {
+                float a = FFXU.Runtime.UI.MessageView.BandAlpha(i / 50f, 0.5f);
+                Assert.That(a, Is.GreaterThanOrEqualTo(prev - 1e-5f), "rises monotonically toward the middle");
+                prev = a;
+            }
+        }
+
+        [Test]
+        public void BareBandFallOffStaysOutsideTheText()
+        {
+            // the feather is a fixed size (9-sliced) and shorter than the band's reach past the text: no glyph on it
+            Assert.That((float)FFXU.Runtime.UI.MessageView.BandFeather,
+                Is.LessThanOrEqualTo(FFXU.Runtime.UI.MessageView.BandOutsetX));
+            Assert.That((float)FFXU.Runtime.UI.MessageView.BandFeather,
+                Is.LessThanOrEqualTo(FFXU.Runtime.UI.MessageView.BandOutsetY));
+            Assert.That(2 * FFXU.Runtime.UI.MessageView.BandFeather, Is.LessThan(FFXU.Runtime.UI.MessageView.BandTextureSize));
+            float inner = (FFXU.Runtime.UI.MessageView.BandFeather + 0.5f) / FFXU.Runtime.UI.MessageView.BandTextureSize;
+            Assert.That(FFXU.Runtime.UI.MessageView.BandAlpha(inner, 0.5f), Is.EqualTo(1f).Within(1e-4f), "solid past the feather");
+            Assert.That(FFXU.Runtime.UI.MessageView.BandAlpha(0.5f, inner), Is.EqualTo(1f).Within(1e-4f));
+        }
+
+        [Test]
+        public void BareBandBlendsInLinearToTheApprovedSrgbDarkening()
+        {
+            // linear colour: a texture alpha a keeps 1 - a of the light; the approved look keeps (1 - 0.72)^2.2 at the middle
+            float mid = FFXU.Runtime.UI.MessageView.BandBlendAlpha(0.5f, 0.5f);
+            Assert.That(1f - mid, Is.EqualTo(UnityEngine.Mathf.Pow(1f - FFXU.Runtime.UI.MessageView.BandPeak, 2.2f)).Within(1e-4f));
+            Assert.That(mid, Is.GreaterThan(0.93f).And.LessThan(0.95f));
+            Assert.That(FFXU.Runtime.UI.MessageView.BandBlendAlpha(0f, 0.5f), Is.EqualTo(0f).Within(1e-4f), "no edge");
+        }
+
+        [Test]
+        public void BareBandFollowsTheLookWithoutAWindowUpdate()
+        {
+            // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                host = new UnityEngine.GameObject("Blitz band look test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("line", 256, 448, bare: true);
+                Assert.That(view.BandShownForTest(15), Is.True, "Remastered: band under the bare line");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BandShownForTest(15), Is.False, "Classic at once: the game's own bare text");
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                Assert.That(view.BandShownForTest(15), Is.True, "back to Remastered at once");
+                view.Dispose();
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BandShownForTest(15), Is.True, "a disposed view no longer listens");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void SeparatedNameTagFollowsItsAnchorThroughAResize()
+        {
+            // two name tags 4 px apart at 4:3 are pushed apart; the window is then resized to 16:9 while the game is
+            // held (no window update): each tag must move with its anchor, not stay at the 4:3 height
+            var view43 = new UnityEngine.Vector2(1280, 960);
+            var view169 = new UnityEngine.Vector2(1280, 720);
+            var size = new UnityEngine.Vector2(90, 40);
+            var a43 = FFXU.Runtime.UI.MessageView.AnchorPoint(view43, size, 362, 19, 0);
+            var b43 = FFXU.Runtime.UI.MessageView.AnchorPoint(view43, size, 362, 23, 0);
+            var tops = FFXU.Runtime.UI.MessageView.Separate(new[]
+            {
+                new UnityEngine.Rect(a43, size), new UnityEngine.Rect(b43, size),
+            }, view43.y);
+            float shiftA = FFXU.Runtime.UI.MessageView.SeparationShift(a43.y, tops[0]);
+            float shiftB = FFXU.Runtime.UI.MessageView.SeparationShift(b43.y, tops[1]);
+            Assert.That(float.IsNaN(shiftA) && float.IsNaN(shiftB), Is.False, "the tags overlapped and were moved");
+            var a169 = FFXU.Runtime.UI.MessageView.AnchorPoint(view169, size, 362, 19, 0);
+            var b169 = FFXU.Runtime.UI.MessageView.AnchorPoint(view169, size, 362, 23, 0);
+            float topA = a169.y + (float.IsNaN(shiftA) ? 0 : shiftA);
+            float topB = b169.y + (float.IsNaN(shiftB) ? 0 : shiftB);
+            Assert.That(a169.y, Is.LessThan(a43.y - 100), "16:9 anchors the tag higher than 4:3 (its stat row moved up)");
+            Assert.That(UnityEngine.Mathf.Abs(topA - a169.y), Is.LessThan(size.y + 4), "tag A stays by its 16:9 anchor");
+            Assert.That(UnityEngine.Mathf.Abs(topB - b169.y), Is.LessThan(size.y + 4), "tag B stays by its 16:9 anchor");
+            Assert.That(UnityEngine.Mathf.Abs(topA - topB), Is.GreaterThanOrEqualTo(size.y), "and still apart");
+            Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.SeparationShift(100, float.NaN)), "NaN: back to the anchor");
+            Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.SeparationShift(100, 100.01f)), "no move: no shift");
+        }
+
+        [Test]
+        public void TalkListParsesWorkersAndPointsAndSkipsBadOnes()
+        {
+            var t = FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks("72:33, 124:5,bad,-1:3,9:,72@-102.4;-3.96;-6.46,7@1;2,8@a;b;c");
+            Assert.That(t.Count, Is.EqualTo(3));
+            Assert.That((t[0].Map, t[0].Worker, t[0].IsPoint), Is.EqualTo((72, 33, false)));
+            Assert.That((t[1].Map, t[1].Worker), Is.EqualTo((124, 5)));
+            Assert.That(t[2].IsPoint, Is.True);
+            Assert.That(t[2].Map, Is.EqualTo(72));
+            Assert.That(t[2].Game.x, Is.EqualTo(-102.4f).Within(1e-4f));
+            Assert.That(t[2].Game.z, Is.EqualTo(-6.46f).Within(1e-4f));
+            Assert.That(t[2].ToString(), Is.EqualTo("72@-102.4;-4.0;-6.5"));
+            Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks(null), Is.Empty);
+        }
+    }
+}
