@@ -701,6 +701,10 @@ and room). Grouped by cause; started lanes first.
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
   back faces on first load, also once in the encounter editor (klyt00); the results screen's equipment flips faces
   between looks (cdsp02); "ice moomba won" but it looks like a fire moomba (lchb04: check the game's own text first).
+  **Landed cf38c94e** (owner check 150; Opus-high review: land with follow-ups, 4 fixes: the game's own victory write
+  no longer keeps a boss killed last, a held boss death fades from a whole body, party picker obeys the mirror rule,
+  spike census reuses buffers). Follow-ups: Oblitzerator keep not seen live (native tests only); a pyreflies
+  self-test mode for "game effect, 0 taken" (machina, Classic); the Garuda (8,0,4) self-test stall.
 - **Shadows and outlines**: Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
   objects shouldn't cast (lchb13: "a way to identify classes of objects that shouldn't cast"); line-art halos around
   characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). B149 room-shadows landed first.
