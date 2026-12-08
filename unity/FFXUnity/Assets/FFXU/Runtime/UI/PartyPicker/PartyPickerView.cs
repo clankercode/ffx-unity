@@ -190,6 +190,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (_shown is PickerMode.Select or PickerMode.Target) Ui.Show(_layer, false);
                 _strip.Attach(stripHost!);
                 _strip.Present(_model);
+                SyncStripMarks();
             }
             else
             {
@@ -260,6 +261,13 @@ namespace FFXU.Runtime.UI.PartyPicker
                     : i == _hover && !row.Greyed ? PartyPickerStage.Mark.Hover : PartyPickerStage.Mark.None);
             }
             _layoutDirty |= _cards.childCount > 0 && count != _laidOutCount;
+        }
+
+        private void SyncStripMarks()
+        {
+            int count = _model.Rows.Count;
+            for (int i = 0; i < PartyPickerStage.MaxCells; i++)
+                _stage.SetMark(i, i < count && _model.Rows[i].IsCursor ? PartyPickerStage.Mark.Cursor : PartyPickerStage.Mark.None);
         }
 
         private int _laidOutCount = -1;
