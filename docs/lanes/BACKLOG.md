@@ -1227,6 +1227,16 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   don't notice missing or stale rig maps; Lulu's skirt and hair aren't chains; 31 creature limb tips on the far side;
   lane 3 retargets with global rotations (static Chest/Neck helpers); `clippy -p ffx-import --all-targets` has 5 test
   lints (2 in rig.rs, 3 older in chars.rs/lib.rs) outside the `--lib --bins` gate.
+  **B166 `anim-rig-seam` landed f3dbe987** (lane 3; Opus lane with its own Opus review, 5 fixes; independent
+  Opus-high review: land with follow-ups, 3 fixes: shadow feet skip an unposed socket node, tests pin the pre-seam
+  readers on a swapped BoneDriver and the grip on an offset socket, no missing-map warning for the 17 models the
+  catalog can't map). `Runtime/Animation/` (CanonicalRig, RigMap FORMAT 2, IRigView, ClassicRigView, RigMappedView,
+  RigRetarget); ragdoll grips, camera eye and size, ground shadows and blink read through it; Classic builds and
+  allocates nothing new; `--rig-seam=identity` runs the mapped path live (props 0.000 from the game's place). Sweep
+  3/3, native 389/0/3, EditMode 188/0/1, census 856 maps; Luca p99 rise not real over 5 interleaved pairs.
+  Follow-ups: `--selftest-model-detail --md-verify-live` fails in Remastered after F7 (mesh stays smooth; also on
+  build 098, not B166); `is_current_rig_file` parses each whole map; devsave 7 `--battle=8,0,4` stalls (use devsave
+  12 `--battle=34,0,0`); a content-pack loader, lane 4 RigRetarget + Hips scaling, lane 8 readers.
 
 ## Remaster look
 

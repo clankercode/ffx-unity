@@ -1156,6 +1156,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the first HP digit.
      Result:
 
+154. **Animation layer, lane 3: one seam for everything that reads bones** (lane B166 `anim-rig-seam`; landed
+     f3dbe987; next build). Behind the scenes, for your approved animation plan: ragdoll grips, the camera's eye,
+     ground shadows and blinking now read bones by name through one seam, ready for replacement models. Nothing should
+     look different. Try: first and third person (the camera eye at the same height), a battle with a KO'd
+     member's ragdoll and a held weapon, shadows under feet, and blinking, in both looks (F7). Say if anything moved.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
