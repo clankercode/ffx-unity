@@ -10,6 +10,8 @@
 //! ffx-import --game-dir DIR --out DIR map2d <level>...   # a map's 2D layers (/map/kami/kami01/)
 //! ffx-import --game-dir DIR --out DIR chr <model>...     # c001, m009, w041
 //! ffx-import --game-dir DIR --out DIR chr-motions <model>...  # a character with its motions as glTF animations (the editor's preview)
+//! ffx-import --game-dir DIR --out DIR rig-maps           # write <model>.rig.json for every model (no .glb re-import)
+//! ffx-import --game-dir DIR rig [report | <model>...]    # print rig-map report or model rig JSON
 //! ffx-import --game-dir DIR characters [LANG...]         # the character list as JSON: kind, names, motions, attachment points
 //! ffx-import --game-dir DIR devsaves                     # the developers' saves: map, entrance, scenario
 //! ffx-import --game-dir DIR list <text>...               # archive paths containing the text
@@ -28,6 +30,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+#[allow(clippy::too_many_lines)]
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut game = std::env::var_os("FFX_GAME_DIR").map(PathBuf::from);
@@ -101,6 +104,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if what == "rig-maps" {
+        return rig_maps(&imp, &out);
+    }
     let mut ok = true;
     for n in names {
         let r = match what {
@@ -538,6 +544,7 @@ fn inspect(imp: &ffx_import::Importer, what: &str, names: &[String]) -> Option<E
         "flash" => flash(imp, names),
         "maps" => maps(imp, names),
         "parts" => each(names, |n| parts(imp, n)),
+        "rig" => rig(imp, names),
         _ => return None,
     })
 }
@@ -848,4 +855,36 @@ fn parts(imp: &ffx_import::Importer, name: &str) -> bool {
             false
         }
     }
+}
+
+/// `rig-maps`: writes `<out>/chr/<model>.rig.json` for every model with a skeleton.
+fn rig_maps(imp: &ffx_import::Importer, out: &std::path::Path) -> ExitCode {
+    match imp.import_rig_maps(out) {
+        Ok(report) => {
+            println!("{:#}", report.to_json());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("rig-maps: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `rig [report | <model>...]`: prints the archive-wide rig-map report or each
+/// requested model's rig map as JSON.
+fn rig(imp: &ffx_import::Importer, names: &[String]) -> ExitCode {
+    if names.is_empty() || (names.len() == 1 && names[0] == "report") {
+        println!("{:#}", imp.rig_report().to_json());
+        return ExitCode::SUCCESS;
+    }
+    each(names, |n| {
+        if let Some(map) = imp.rig_map(n) {
+            println!("{:#}", map.to_json());
+            true
+        } else {
+            eprintln!("{n}: no rig map");
+            false
+        }
+    })
 }

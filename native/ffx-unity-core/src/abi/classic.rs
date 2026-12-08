@@ -228,6 +228,7 @@ pub unsafe extern "C" fn ffxu_decode_text(
 }
 
 text_call!(ffxu_kernel_name(id: i64); language; u16::try_from(id).ok().and_then(|id| classic().kernel_name(language, id)).unwrap_or_default());
+text_call!(ffxu_kernel_help(id: i64); language; u16::try_from(id).ok().and_then(|id| classic().kernel_help(language, id)).unwrap_or_default());
 text_call!(ffxu_grid_node_name(kind: i64); language; u16::try_from(kind).ok().and_then(|id| classic().grid_node_name(language, id)).unwrap_or_default());
 text_call!(ffxu_place_name(index: i64); language; u16::try_from(index).ok().and_then(|id| classic().place_name(language, id)).unwrap_or_default());
 
@@ -876,6 +877,15 @@ mod tests {
         assert_eq!(unsafe { ffxu_item_icon(null_mut(), 0x3000) }, -1, "non-item id");
         assert_eq!(unsafe { ffxu_item_icon(null_mut(), -1) }, -1, "negative id");
         assert_eq!(unsafe { ffxu_item_icon(null_mut(), 0x2fff) }, -1, "out-of-range item id");
+        // Lane B151: item help and key item (0xa000, important.bin) name & help.
+        let mut hbuf = [0 as c_char; 512];
+        let lang_us = c"us".as_ptr();
+        let hlen = unsafe { ffxu_kernel_help(null_mut(), 0x2000, lang_us, hbuf.as_mut_ptr(), hbuf.len() as u32) };
+        assert!(hlen > 0, "Potion kernel help empty");
+        let klen = unsafe { ffxu_kernel_name(null_mut(), 0xa000, lang_us, hbuf.as_mut_ptr(), hbuf.len() as u32) };
+        assert!(klen > 0, "Key item 0xa000 name empty");
+        let khlen = unsafe { ffxu_kernel_help(null_mut(), 0xa000, lang_us, hbuf.as_mut_ptr(), hbuf.len() as u32) };
+        assert!(khlen > 0, "Key item 0xa000 help empty");
         let sheet = importer
             .runtime_texture_rgba("ffx_data/gamedata/ps3data/menu_us/d3d11/icon.dds.phyre")
             .expect("menu_us/d3d11/icon.dds.phyre decodes");
