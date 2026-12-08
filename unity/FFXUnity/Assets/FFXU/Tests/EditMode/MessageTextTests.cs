@@ -452,6 +452,46 @@ namespace FFXU.Tests
             Assert.That(pick.Armed(confirms), Is.False, "still latched within the grace");
             pick.Track(2, "Tidus\nWakka\nLetty\nJassu", at + FFXU.Runtime.UI.MessageView.OnePick.LatchUpdates + 1, confirms);
             Assert.That(pick.Armed(confirms), Is.True, "re-armed once the game plainly didn't take it");
+            // closing straight to gone (state 0 / Reset) clears the latch so a later opening with the same text is armed at once
+            confirms++;
+            Assert.That(pick.Armed(confirms), Is.False, "second click after confirm is blocked immediately");
+            int openingBeforeReset = pick.Opening;
+            pick.Reset(confirms);
+            Assert.That(pick.Opening, Is.GreaterThan(openingBeforeReset), "reset advances the opening scope");
+            pick.Track(2, "Tidus\nWakka\nLetty\nJassu", at + 50, confirms);
+            Assert.That(pick.Armed(confirms), Is.True, "same text reopened after disappearance is armed immediately");
+        }
+
+        [Test]
+        public void AnInPlaceMenuSwapClearsAnyPendingRowIntentAndOpeningStateBlocksClicks()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "blitz", false);
+            var pick = new FFXU.Runtime.UI.MessageView.OnePick();
+            int state = 1;
+            int confirms = 0;
+            list.GameMenuOpen = () => state == 2 && pick.Armed(confirms);
+            list.HoverSelects = false;
+            // click while the window is still opening (state 1) must be ignored
+            pick.Track(state, "Pass\nShoot", 10, confirms);
+            list.Present(new[] { "Pass", "Shoot" }, 0, pick.Opening);
+            list.Select(1, true);
+            Assert.That(list.Pending, Is.EqualTo(-1), "opening window rejects clicks");
+            // once open (state 2), clicking row 1 plans the walk
+            state = 2;
+            pick.Track(state, "Pass\nShoot", 12, confirms);
+            list.Present(new[] { "Pass", "Shoot" }, 0, pick.Opening);
+            list.Select(1, true);
+            Assert.That(list.Pending, Is.EqualTo(1));
+            // game swaps the window in place with new rows (same window id, still state 2): stale intent must be dropped
+            int prevOpening = pick.Opening;
+            pick.Track(state, "Tidus\nLetty\nJassu\nBotta", 14, confirms);
+            Assert.That(pick.Opening, Is.Not.EqualTo(prevOpening));
+            list.Present(new[] { "Tidus", "Letty", "Jassu", "Botta" }, 0, pick.Opening);
+            Assert.That(list.Pending, Is.EqualTo(-1), "stale row intent from previous menu is cleared");
+            // non-blitz list keeps HoverSelects on by default
+            var normal = new FFXU.Runtime.UI.MenuList(root, "normal", false);
+            Assert.That(normal.HoverSelects, Is.True);
         }
 
         [Test]

@@ -454,13 +454,24 @@ namespace FFXU.Runtime.UI
             private string _openText;
             private uint _latchedAt;
             private bool _latching;
+            /// <summary>Advances on each distinct opening of the window so <see cref="MenuList"/> drops any stale row intent.</summary>
+            internal int Opening { get; private set; }
 
             internal bool Armed(int confirms) => confirms == _confirmsAtOpen;
+
+            internal void Reset(int confirms)
+            {
+                if (_openText != null || _latching || _confirmsAtOpen != confirms) Opening++;
+                _confirmsAtOpen = confirms;
+                _openText = null;
+                _latching = false;
+            }
 
             internal void Track(int state, string text, uint update, int confirms)
             {
                 if (state != 2 || !string.Equals(text, _openText, StringComparison.Ordinal))
                 {
+                    if (_openText != null || state == 2) Opening++;
                     _confirmsAtOpen = confirms;
                     _openText = state == 2 ? text : null;
                     _latching = false;
@@ -540,13 +551,13 @@ namespace FFXU.Runtime.UI
                 w.Options = layout.Options;
                 // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
                 // timer and a pointer resting over it would pick); a click still walks the cursor and confirms.
+                w.State = m.State;
+                w.TrackOpening(m.State, decoded, snap.Update);
                 w.Rows.HoverSelects = !IsBlitzEvent(snap.World.Event);
-                w.Rows.Present(layout.Options, layout.Cursor, m.Window);
+                w.Rows.Present(layout.Options, layout.Cursor, w.Scope);
                 Ui.Show(w.Panel, true);
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 w.Openness = frame.Known ? frame.Openness : -1;
-                w.State = m.State;
-                w.TrackOpening(m.State, decoded, snap.Update);
                 w.Fade.Update(m.State, w.Openness, update);
                 w.Draw();
                 w.X = m.X; w.Y = m.Y;
@@ -584,7 +595,8 @@ namespace FFXU.Runtime.UI
                 if (w.Openness != -2)
                 {
                     w.Openness = -2;
-                    w.Rows.Present(w.Options, -1, w.Id);
+                    w.ResetOpening();
+                    w.Rows.Present(w.Options, -1, w.Scope);
                 }
                 w.State = 0;
                 w.Fade.Update(0, -1, update);
@@ -661,7 +673,9 @@ namespace FFXU.Runtime.UI
             internal int PointAnchor = -1;
             internal bool Seen, Shown;
             internal OnePick Pick;
+            internal int Scope => (Id << 20) ^ (Pick.Opening & 0xFFFFF);
             internal void TrackOpening(int state, string text, uint update) => Pick.Track(state, text, update, Rows.Confirms);
+            internal void ResetOpening() => Pick.Reset(Rows.Confirms);
             /// <summary>The game's openness at the last update (0..1); -1 unknown; -2 gone from the game.</summary>
             internal float Openness = -1;
             internal int State;
@@ -726,6 +740,7 @@ namespace FFXU.Runtime.UI
                 PointAnchor = -1;
                 _tight = false;
                 SetFreeText(false);
+                ResetOpening();
                 Openness = -1;
                 _drawn = -1;
                 ResetWidthLimit();
