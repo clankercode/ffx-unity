@@ -25,6 +25,7 @@ namespace FFXU.Runtime.UI
         private readonly List<bool> _enabled = new();
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
+        private readonly EquipmentPage _equipment;
         private readonly PartyPickerView _picker;
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
@@ -32,7 +33,7 @@ namespace FFXU.Runtime.UI
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
-        internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
+        internal EquipmentPage Equipment => _equipment;
         /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
         internal PartyPickerView Picker => _picker;
         internal bool PickerOpen => _picker.CardsOpen;
@@ -44,6 +45,7 @@ namespace FFXU.Runtime.UI
                 return false;
             }
         }
+        internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -56,9 +58,10 @@ namespace FFXU.Runtime.UI
             _menu = Ui.Panel(safe, "field-menu", 280);
             _menu.style.left = Length.Percent(6); _menu.style.bottom = Length.Percent(6);
             Ui.Label(_menu, "ui-title", "Menu"); _choices = ui.Menu(_menu, "field-choices");
+            _equipment = new EquipmentPage(safe, ui);
             _pages = new IFieldMenuPage[]
             {
-                new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), new EquipmentPage(safe, ui), new StatusPage(safe, ui),
+                new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
                 new ConfigPage(safe, ui), new HelpPage(safe, ui), new OverdrivePage(safe, ui),
             };
             _grid = new SphereGridView(root);
@@ -80,7 +83,9 @@ namespace FFXU.Runtime.UI
         {
             _formation.Pump(host, s, blocked, now);
             _picker.Pump(host, s, blocked, now);
-            foreach (var p in _pages) p.Pump(host, s, blocked, now);
+            // lane B29: a page never drives the game while the picker's cards own the input (B150 merge note)
+            bool cards = blocked || _picker.CardsOpen;
+            foreach (var p in _pages) p.Pump(host, s, cards, now);
         }
 
         /// <summary>Destroys the picker's models and render targets (the UI going away).</summary>

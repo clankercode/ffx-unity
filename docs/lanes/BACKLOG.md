@@ -324,6 +324,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
   / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane
   B155 `f11-movie-fill`** (agy Gemini 4 Neon, brief `docs/lanes/briefs/B155-f11-movie-fill.md`).
+  **Landed ddb87a51** (owner check 145; Opus-high review: land with follow-ups, 2 fixes: a fast third F11 during the
+  pending switch saved the fullscreen size as the window size; the window keeper allocated a string every windowed
+  frame; full EditMode 2109/2099/0/10, F11 live PASS on Vulkan and OpenGL with 0 black frames, sweep 3/3).
+  Follow-ups: re-run the fill cost bench on a free x-left GPU; update the fill on real frames only, not FSR 3
+  midpoints; free the fill textures while minimised; Windows Exclusive → borderless on F11; ResetDisplayForTest
+  Sizes.
 - **Triangle menu pages** (owner, 2026-12-08 18:4x): "we need to build menu pages (for triangle menu)". Today
   `Runtime/UI/FieldMenuView.cs` draws Items, Abilities, Equipment, Status and Overdrive as plain text rows, and the
   game's character select before Abilities/Equipment/Status is never drawn (the player moves the game's cursor
@@ -344,16 +350,27 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     B150's member strip.
     - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
       B80 `gear-compare` pane, equip/remove through the game's inputs.
+      **Landed 29fd2fe9** (owner check 144; Opus-high review: land with follow-ups, 1 fix: CELESTIAL is the game's
+      own `+3 & 4` test (`TkFindLegendWeapon`), Brotherhood no longer tagged; lead merge with B150+B151 kept both,
+      Equipment on the generic page interface; native 363/0/3, FieldMenu|PartyPicker|Items|Equipment|Formation|
+      Portrait 137/137, sweep 3/3). Follow-ups: self-test `celestials=` counts sightings; pass `--language=en` in
+      self-tests; dim the current HP while the game's max-HP prompt is up; worn-by-another badges live-checked once.
     - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
       yet?)"): likely cause, not checked yet: FFXU draws only the item list, and the game's own top bar
       (Use / Sort / Key Items) is hidden, so the first Back moves the game's focus to that bar and the second closes.
       Draw the whole page (the bar, sort, key items, use on whom with the B150 picker) and confirm the cause.
+      **Landed 76ca8d1e** (owner check 143; Opus-high review: land with follow-ups, 2 fixes: a made-up fallback
+      state never drives the game (B29), parse tests; lead merge with B150 kept both, Items on the generic page
+      interface; FieldMenu|PartyPicker|Items|Formation|Portrait 119/119, sweep 3/3, open 0.0032 ms). Follow-ups: FFXU
+      strings on the page stay English in other languages (tk table or Lua); layout/hint texts to Lua; one Debug.Log
+      per cursor move (log focus changes only); literal USS colours (tokenise all sheets together).
     - **Abilities** (owner: "Is there any description to go along with them or just a list?"): the game has a help
       line for every command and ability (kernel `command` and `a_ability` tables: name plus description;
       `ffx_import::kernel_name` reads only the name today). Show descriptions, MP cost, the categories (Skill,
       Special, White/Black Magic), greyed rows, and using an ability outside battle (Cure on whom).
     - **Status** and **Overdrive**: the game's full pages (stats, elements and statuses, overdrive modes and their
       counts), with the B150 strip.
+      Lane B162 `status-page` (agy Gemini 4 Neon, brief `docs/lanes/briefs/B162-status-page.md`, 2026-12-08 21:5x).
 - **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
   build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
   cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since
@@ -680,11 +697,13 @@ and room). Grouped by cause; started lanes first.
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
   `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`).
-- **Small items** (queued): reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
+- **Small items**: reset game speed to 1× during the Jecht Shot and other timed minigames (swin02); the
   shop's yes/no confirm stacked on the right, up/down as the game's (lchb01); the luca08 movie shows white
-  (luca08); the swin02 travel scene shows a boat and place names where a world map is expected (check the game);
-  a sidebar or fill to hide the water background at ptkl18; a graphics glitch at lchb13 (owner save 133);
-  Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it (R11/B142 water distance).
+  (luca08); a teal underwater-like tint in a dry room at lchb13 (owner save 133). **Lane B163 `small-fixes`** (Opus,
+  brief `docs/lanes/briefs/B163-small-fixes.md`).
+  The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
+  the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
+  **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
@@ -1466,6 +1485,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the battle readback (`BattleModel` `HeadX/Y/Z`), which changes once per game update, while the models are drawn
   blended between updates. Anchor every screen element that follows a 3D point (Lua follow windows, damage numbers,
   the menu hands, sensor/scan labels, drops) to the drawn, blended position. Lane B146 `follow-smooth`.
+  **Landed 5dcc0a8a** (owner check 141; agy Gemini 4 Neon review: land with follow-ups, 3 fix commits: the head
+  offset kept in the head bone's frame and blended between updates (the native battle view can run an update ahead),
+  damage-number rise/fade blended, hand/mod screen points guarded against NaN and off-screen, an independent
+  smoothness check from the skinned mesh; ×2 p99 7-15 → 0.05-0.18 px, held frames 400-730 → 0, 0 B/frame, full
+  EditMode 2083/2073/0/10, sweep 3/3; `.scratch/landed/follow-smooth/REVIEW.md`). Follow-ups: (1) the CTB portrait's
+  `HeadFrame` fallback for monsters with unreadable skins still reads the per-update head point
+  (`BattlePortraits.cs:1471`); (2) the `PickBodies` fallback hover box runs before the own cameras (order 100 vs 120):
+  move it to `UiFollowers` (125). Field followers were audited: none unblended.
 
 - **Room graph mouse: left-drag pans, scroll zooms, right-drag orbits; orbit directions feel backwards** (owner,
   2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
@@ -1481,7 +1508,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   control or the title today (`abi/saves.rs` `load_eligibility`, `SaveRules.LoadReason`). Known routes back to the
   title: `AtelJumpGameOver` (used by the saves self-test) and the soft reset `g_AtelResetRequest = 1` (found by B66
   room-warp, room 399). Load through the cleanest route from each state behind the loading cover. Lane B148
-  `load-anywhere`.
+  `load-anywhere`. Landed 41fe84b5 (owner check 142; agy Neon review: land, 4 fix rounds: refusals on save screens,
+  name entry, blitzball and game over, a battle-leave deadlock, load validated before leaving a battle, the cover
+  snaps on with no flash; full EditMode 2094/2084/0/10, 6 states ×2 + 10 repeats PASS, sweep 3/3). Follow-ups: a
+  close path for menus that confirm on exit (Sphere Grid, now a clean 30 s time-out); hold the map-entry autosave
+  while a post-battle load is queued, if ever seen.
 
 - **Thunder Plains shadow bugs** (owner, 2026-12-08 17:2x, devsave 52 in `kami01`: "there are some shadow bugs, but
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,

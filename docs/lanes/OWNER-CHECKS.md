@@ -1024,6 +1024,57 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Known: the Status page itself is still the old text page (its own lane comes next).
      Result:
 
+141. **Monster HP labels, damage numbers and target hands move smoothly with the model** (lane B146 `follow-smooth`;
+     landed 5dcc0a8a; next build). Your report: Buer's and Kusariqqu's HP labels moved like 30 fps. Try: a Thunder
+     Plains battle (Buer and Kusariqqu), Remastered and Classic, 90 or 144 fps, ×1 and ×2, with the `encounters`
+     mod on and Sensor/Scan. Do the HP labels stay locked to each bobbing monster's head with no stepping or lag?
+     Do damage numbers rise and fade smoothly, and do the target hands follow moving targets, also in the First,
+     Third and Free cameras?
+     Known: mods that read `ffxu.state.battlers[i].x/y` now get the drawn, blended head point (see docs/modding.md).
+     Result:
+
+142. **Load a save from anywhere: a cutscene, a movie, the Triangle menu or a battle** (lane B148 `load-anywhere`;
+     landed 41fe84b5; next build). Your ask: no more restarting the game to load when stuck in a cutscene. Try: Esc
+     → Saves in a cutscene, a movie, the Triangle menu and a battle, then Load (or Load the latest quick save).
+     Does the prompt say what it leaves ("progress since your last save is lost", no quick save offered)? Does the
+     loading screen cover at once with no flash of the old room, and does the save load cleanly, with the right
+     music? F12 developer saves take the same route.
+     Expected: loading is refused, with the reason, on the game's own save screen, during name entry, in a blitzball
+     match and during a battle's game over.
+     Known: a menu that asks "Leave?" on exit (the Sphere Grid) can time out after 30 s; nothing loads then.
+     Result:
+
+143. **Triangle › Items is the whole page, and Back no longer seems to need two presses** (lane B151 `items-page`;
+     landed 76ca8d1e; next build). Your report: Back/Esc had to be pressed twice to close Items. Try: open Items on a
+     save with items and press Back once. The top bar should light up gold with "▸ Use", the help line read "Use
+     item." and the Back button "Close"; a second Back closes Items. Click a Potion, then a hurt member on the party
+     picker's cards: they heal; a member at full HP refuses. Try Sort → Manual (swap two), Sort → Auto, Equipment and
+     Key Items; double-click and spin the wheel fast (nothing is used twice); F7 for both looks.
+     Known: FFXU's own labels on the page (hints, "Top bar focused") stay English when the game runs in another
+     language.
+     Result:
+
+144. **Triangle › Equipment is a proper page** (lane B153 `equipment-page`; landed 29fd2fe9; next build). Your ask:
+     "we need a better, proper UI". Try: open Equip on the Airship or at Mt. Gagazet; switch members with L1/R1 or
+     the top strip and open each Weapon and Armour list. Names, auto-abilities and empty slots show; CELESTIAL marks
+     only the seven celestial weapons (never Brotherhood). Hover a few: only the compare pane and coloured stat
+     deltas change, not the game's cursor. Click one to equip it, then close the menu: the game's equipment matches.
+     A double click or a click while the list scrolls equips once, the right piece. F7 for both looks; a 4:3 and a
+     21:9 window.
+     Known: when armour lowers max HP/MP, the game asks first and the page shows its current HP above the new
+     maximum (the game's own state, not a bug).
+     Result:
+
+145. **F11 toggles fullscreen; movie side bars are a smooth blur** (lane B155 `f11-movie-fill`; landed ddb87a51;
+     next build). Your ask: "f11 should toggle full screen" and less pixelated movie sidebars. Try: press F11 in
+     the field, in the Esc menu (Settings › Display open) and during an FMV. It switches between borderless
+     fullscreen and your last window size and place with no black flash, Settings › Display shows the new mode, and
+     the movie keeps playing; three quick F11s bring back the same window. Play an FMV in a 21:9 window (60 fps FSR
+     3 movies on): the side bars are a smooth darkened blur in Remastered and Classic, no blocks or banding.
+     Known: the fill's GPU cost (0.095 ms reported) wasn't re-measured; on Windows, F11 from Exclusive returns as
+     borderless.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
