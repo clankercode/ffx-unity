@@ -1,0 +1,123 @@
+// FFXU (lane B141, foliage-distance): the room's first visible picture has its foliage, and the plants fade far away.
+#nullable enable
+using System;
+
+namespace FFXU.Runtime.Looks.Foliage
+{
+    /// <summary>
+    /// The foliage and flora layers' fade distances (world units from the camera; each layer shrinks to nothing over
+    /// the last 25-30% of its distance in its shader). Lane B141 doubled every layer at the owner's request (2026-12-08:
+    /// "they should stay visible further away, maybe 2x the distance"); <see cref="Scale"/> is that factor, so a
+    /// future change is one number. Low keeps its shorter distances, also doubled.
+    /// </summary>
+    public static class FoliageDistances
+    {
+        /// <summary>Lane B141: every layer's distance times this (the pre-B141 distances were the 1x values below).</summary>
+        public const float Scale = 2f;
+
+        /// <summary>Generated grass (<see cref="FoliageGrass"/>).</summary>
+        public static float Grass(bool high) => (high ? 400f : 220f) * Scale;
+        /// <summary>Ferns and clovers (<c>FloraGroundCover</c>).</summary>
+        public static float GroundCover(bool high) => (high ? 300f : 180f) * Scale;
+        /// <summary>Bushes and bush ferns (<c>FloraBushes</c>).</summary>
+        public static float Bushes(bool high) => (high ? 420f : 240f) * Scale;
+        /// <summary>Sea grass, kelp and coral (<c>FloraUnderwater</c>); motes keep their own short reach in the shader.</summary>
+        public static float Underwater(bool high) => (high ? 460f : 280f) * Scale;
+        /// <summary>Flowers, seed heads and fallen leaves (<c>FloraDetail</c>, High only).</summary>
+        public static float Detail() => 175f * Scale;
+        /// <summary>Vines (<c>FloraVines</c>): the full distance whenever the foliage look itself is off or on High.</summary>
+        public static float Vines(bool fullDetail) => (fullDetail ? 380f : 240f) * Scale;
+        /// <summary>Path-joint tufts, moss and ferns (<c>FloraJointPlants</c>).</summary>
+        public static float JointPlants(bool fullDetail) => (fullDetail ? 240f : 150f) * Scale;
+    }
+
+    /// <summary>
+    /// Lane B141: holds the game at the first covered update of a room whose foliage is still being set up, so the
+    /// picture that the cover (the game's own black fade, or FFXU's loading screen) lifts to already has its grass and
+    /// plants. Before B141 a room was shown the moment its map and characters were ready and the foliage set-up
+    /// (spread over 16-96 frames since B83) started then: the fade-in ran meanwhile and the plants popped in at about
+    /// 80% brightness (bsil00 to bsil02: 16 frames, 364 ms).
+    /// <para>
+    /// The rule only holds what nobody can see: the room must be fully covered on the frame it is shown. A room that
+    /// arrives uncovered (a warp, a cut with no fade) never holds; it reveals its foliage as before. Classic, Foliage
+    /// Off, F7-hidden foliage and rooms whose set-up finds nothing never hold (FoliageRuntime is Ready at once or the
+    /// set-up is not wanted). <see cref="LimitSeconds"/> caps a broken or slow set-up. Pure (no Unity calls) for the
+    /// EditMode tests; <see cref="FoliageRuntime"/> applies each <see cref="Decision"/>.
+    /// </para>
+    /// </summary>
+    public sealed class FoliageRevealHold
+    {
+        /// <summary>Most a room's foliage may hold the game, seconds (observed set-ups: 140-650 ms wall).</summary>
+        public const double DefaultLimitSeconds = 2.0;
+
+        /// <summary>Cover alpha at or above which the screen counts as fully covered (the fade's black is opaque).</summary>
+        public const float CoveredAlpha = .98f;
+
+        public enum Decision
+        {
+            None,
+            Hold,
+            Release,
+            TimedOutRelease,
+        }
+
+        public readonly double LimitSeconds;
+        private string _room = "";
+        private bool _decided;
+        private double _since = -1;
+
+        public bool Holding { get; private set; }
+        public double LastHoldMs { get; private set; }
+        /// <summary>The room the last decision was for (the log and the checks).</summary>
+        public string Room => _room;
+
+        public FoliageRevealHold(double limitSeconds = DefaultLimitSeconds) =>
+            LimitSeconds = limitSeconds > 0 ? limitSeconds : DefaultLimitSeconds;
+
+        /// <summary>Whether the screen hides the world: the game's fade or the loading screen at full strength.</summary>
+        public static bool Covered(float fadeAlpha, bool loadingScreenFull) => loadingScreenFull || fadeAlpha >= CoveredAlpha;
+
+        /// <summary>
+        /// One frame's decision, after the shown room (<paramref name="room"/>) is set and FoliageRuntime has stepped.
+        /// <paramref name="settingUp"/>: the room's foliage set-up is running (not Ready). <paramref name="covered"/>:
+        /// <see cref="Covered"/> this frame. <paramref name="allowed"/>: nothing forbids a hold (no --no-hold, the game
+        /// runs, no movie or setup screen over it). A hold starts only on the first frame a room is seen setting up, so a
+        /// room seen uncovered never starts one later (the fade-in would freeze half-way).
+        /// </summary>
+        public Decision Step(string room, bool settingUp, bool covered, bool allowed, double now)
+        {
+            if (room != _room)
+            {
+                var stop = Stop(now, timedOut: false);
+                _room = room;
+                _decided = false;
+                if (stop != Decision.None && !(settingUp && covered && allowed)) return stop;
+            }
+            if (Holding)
+            {
+                if (!settingUp || !allowed) return Stop(now, timedOut: false);
+                if (now - _since >= LimitSeconds) return Stop(now, timedOut: true);
+                return Decision.None;
+            }
+            if (_decided) return Decision.None;
+            if (!settingUp) { _decided = true; return Decision.None; }
+            _decided = true;
+            if (!covered || !allowed || room.Length == 0) return Decision.None;
+            Holding = true;
+            _since = now;
+            return Decision.Hold;
+        }
+
+        /// <summary>Lets go at once (the view is going away, or a hold was refused).</summary>
+        public Decision ForceRelease(double now) => Stop(now, timedOut: false);
+
+        private Decision Stop(double now, bool timedOut)
+        {
+            if (!Holding) return Decision.None;
+            Holding = false;
+            LastHoldMs = _since >= 0 ? Math.Max(0, (now - _since) * 1000.0) : 0;
+            _since = -1;
+            return timedOut ? Decision.TimedOutRelease : Decision.Release;
+        }
+    }
+}
