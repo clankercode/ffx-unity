@@ -315,6 +315,27 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 ## UI polish
 
+- **Triangle menu pages** (owner, 2026-12-08 18:4x): "we need to build menu pages (for triangle menu)". Today
+  `Runtime/UI/FieldMenuView.cs` draws Items, Abilities, Equipment, Status and Overdrive as plain text rows, and the
+  game's character select before Abilities/Equipment/Status is never drawn (the player moves the game's cursor
+  blind). Order (owner): "do the character selector for the party members first, then each of the other menu pages
+  that are rather basic can get an agent to go over them and fix them up to be fully featured."
+  - **B150 `party-picker`** (brief `docs/lanes/briefs/B150-party-picker.md`): split `FieldMenuView` into one class
+    per page first; then the game's character select drawn as posed 3D party models, picked like battle targets
+    (B85/B87 portraits, B145's battle idles), plus a member strip pages can embed.
+  - **Then one lane per page, in parallel, after B150 lands:**
+    - **Equipment** (owner: "we need a better, proper UI"): weapon and armour lists with abilities and slots, the
+      B80 `gear-compare` pane, equip/remove through the game's inputs.
+    - **Items** (owner bug: "you have to press back/esc twice to close (is there part of it that isn't implemented
+      yet?)"): likely cause, not checked yet: FFXU draws only the item list, and the game's own top bar
+      (Use / Sort / Key Items) is hidden, so the first Back moves the game's focus to that bar and the second closes.
+      Draw the whole page (the bar, sort, key items, use on whom with the B150 picker) and confirm the cause.
+    - **Abilities** (owner: "Is there any description to go along with them or just a list?"): the game has a help
+      line for every command and ability (kernel `command` and `a_ability` tables: name plus description;
+      `ffx_import::kernel_name` reads only the name today). Show descriptions, MP cost, the categories (Skill,
+      Special, White/Black Magic), greyed rows, and using an ability outside battle (Cure on whom).
+    - **Status** and **Overdrive**: the game's full pages (stats, elements and statuses, overdrive modes and their
+      counts), with the B150 strip.
 - **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
   build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
   cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since
@@ -1368,6 +1389,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   2026-12-08 17:5x). Today in 3D left-drag orbits and right/middle-drag pans (`RoomGraphView.OnCanvasPointerDown`,
   `_dragPan3D`). Swap them, make the orbit "grab the world" (map-viewer convention), keep click-to-select and keep
   keyboard/pad orbit in the same sense. Lane B147 `graph-mouse`.
+  **Done: B147 graph-mouse landed 11f43424** (agy lane fe721adc; Opus-high review: land, 2 fixes: the drawn camera
+  pans with the pointer instead of easing behind it (e4ba41f8), a drag whose release was lost outside the window
+  ends instead of panning on plain moves (977374ea); RoomGraph 24/24, room-graph self-tests default/keys/pad PASS).
+  Owner check 136.
 
 - **Load a save from a cutscene (or anywhere)** (owner, 2026-12-08 17:5x: "if need be, soft reset then load ...
   restarting the game is annoying just to load a new save cause you get stuck in a cutscene"). Loading needs free
