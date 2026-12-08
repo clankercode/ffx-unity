@@ -28,6 +28,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// the one open), null for a page without rows.
         /// </summary>
         MenuList? Rows { get; }
+        /// <summary>
+        /// Where the page embeds lane B150's member strip (<c>PartyPicker.MemberStrip</c>: the shown member large, the
+        /// others small, a click switches member through the game's L1/R1), or null for none. Read while the page is
+        /// open; the strip is put first in it.
+        /// </summary>
+        VisualElement? StripHost { get; }
     }
 
     /// <summary>The text a page needs, so a page's rows can be built in a test without the game (lane B150).</summary>
@@ -78,6 +84,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>For the checks: the rows last built.</summary>
         internal FieldMenuRows Built => _built;
         internal VisualElement Panel => _panel;
+        /// <summary>No member strip by default; a member page that wants one returns its panel (see <see cref="StatusPage"/>).</summary>
+        public virtual VisualElement? StripHost => null;
 
         /// <param name="ui">The UI that pumps the rows' walks; null in the EditMode checks (rows drawn, never pumped).</param>
         protected FieldMenuPage(VisualElement safe, Ui? ui)

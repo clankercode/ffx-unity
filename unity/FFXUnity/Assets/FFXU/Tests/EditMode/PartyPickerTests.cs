@@ -205,5 +205,63 @@ namespace FFXU.Tests
             Assert.That(d.NextScan(s, true, false, false, 0.2), Is.EqualTo(0));
             Assert.That(d.WrongWays, Is.EqualTo(1));
         }
+            [Test]
+        public void TheStripListsTheMembersAPageStepsThroughAndClicksOthers()
+        {
+            var state = State(Record(PickerMode.Page, 1, new byte[] { 0, 4, 1, 2, 3 }, 3, 1, ctrl: 0));
+            var model = new PartyPickerModel();
+            model.Build(state, Save(), new Names());
+            var stage = new PartyPickerStage();
+            try
+            {
+                int clicked = -1;
+                var strip = new MemberStrip(stage, r => clicked = r);
+                strip.Present(model);
+                // only the rows L1/R1 step through; the shown member is the current one
+                Assert.That(new[] { strip.RowOf(0), strip.RowOf(1), strip.RowOf(2), strip.RowOf(3) }, Is.EqualTo(new[] { 0, 1, 2, -1 }));
+                Assert.That(strip.ItemElement(1)!.ClassListContains("picker-strip-current"), Is.True);
+                Assert.That(strip.ItemElement(0)!.ClassListContains("picker-strip-current"), Is.False);
+                var host = new UnityEngine.UIElements.VisualElement();
+                strip.Attach(host);
+                Assert.That(strip.Attached && host.Contains(strip.Root), Is.True);
+                strip.Detach();
+                Assert.That(strip.Attached || host.Contains(strip.Root), Is.False);
+                Assert.That(clicked, Is.EqualTo(-1));
+            }
+            finally { stage.Dispose(); }
+        }
+
+        [Test]
+        public void TheStageHoldsNothingWhileShutAndKeepsModelsBounded()
+        {
+            var stage = new PartyPickerStage();
+            try
+            {
+                Assert.That(stage.Open, Is.False);
+                stage.Tick(null, null);
+                Assert.That(stage.Poses + stage.Draws, Is.Zero);
+                var rows = new System.Collections.Generic.List<PickerRow>();
+                for (int i = 0; i < 7; i++) rows.Add(new PickerRow { Row = i, Character = (byte)i, Model = $"c00{i + 1}", Name = "x" });
+                stage.Show(rows, null, UnityEngine.Color.black);
+                Assert.That(stage.Open && stage.CellCount == 7, Is.True);
+                Assert.That(stage.KeptCount, Is.EqualTo(7));
+                stage.SetMark(2, PartyPickerStage.Mark.Cursor);
+                Assert.That(stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.Cursor));
+                stage.Hide();
+                Assert.That(stage.Open || stage.Atlas != null, Is.False);
+                Assert.That(stage.MarkOf(2), Is.EqualTo(PartyPickerStage.Mark.None));
+                // twenty opens of the same party add nothing; a long run of guests stays capped
+                for (int n = 0; n < 20; n++) { stage.Show(rows, null, UnityEngine.Color.black); stage.Hide(); }
+                Assert.That(stage.KeptCount, Is.EqualTo(7));
+                for (int n = 0; n < 20; n++)
+                {
+                    rows[6] = new PickerRow { Row = 6, Character = 7, Model = $"c{100 + n:000}", Name = "guest" };
+                    stage.Show(rows, null, UnityEngine.Color.black);
+                    stage.Hide();
+                }
+                Assert.That(stage.KeptCount, Is.LessThanOrEqualTo(PartyPickerStage.MaxKept));
+            }
+            finally { stage.Dispose(); }
+        }
     }
 }

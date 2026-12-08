@@ -4,6 +4,7 @@ using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
+using FFXU.Runtime.UI.PartyPicker;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
@@ -24,12 +25,15 @@ namespace FFXU.Runtime.UI
         private readonly List<bool> _enabled = new();
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
+        private readonly PartyPickerView _picker;
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
         private bool _main;
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
+        /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
+        internal PartyPickerView Picker => _picker;
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -49,15 +53,22 @@ namespace FFXU.Runtime.UI
             };
             _grid = new SphereGridView(root);
             _formation = new FormationView(root);
+            _picker = new PartyPickerView(root);
             Ui.Show(_menu, false); Ui.Show(_party, false);
             // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
             _choices.GameMenuOpen = () => _main;
         }
 
-        internal void SyncLook() => _formation.SyncLook();
+        internal void SyncLook() { _formation.SyncLook(); _picker.SyncLook(); }
 
-        internal void Pump(GameHost host, Snapshot s, bool blocked, double now) =>
+        internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        {
             _formation.Pump(host, s, blocked, now);
+            _picker.Pump(host, s, blocked, now);
+        }
+
+        /// <summary>Destroys the picker's models and render targets (the UI going away).</summary>
+        internal void Dispose() => _picker.Dispose();
 
         /// <summary>
         /// The open section's bit (0: the main menu or none): the first of the pages' bits and the sphere grid's
@@ -90,10 +101,16 @@ namespace FFXU.Runtime.UI
             int bit = field ? Section(mask, _pages, out open) : 0;
             _grid.Render(s, text, bit == SphereGridBit);
             bool formationOpen = _formation.Render(s, game, text, main && bit == 0);
-            Ui.Show(_party, main && bit == 0 && !formationOpen);
-            Ui.Show(_menu, main && bit == 0 && !formationOpen);
+            // lane B150: the member select and the "use on whom" window draw as the party picker's cards, over the
+            // main menu or the page; a member page that embeds the strip gets it
+            var picked = formationOpen ? PickerMode.None
+                : _picker.Render(s, game, text, field, open?.StripHost);
+            bool cards = picked is PickerMode.Select or PickerMode.Target;
+            Ui.Show(_party, main && bit == 0 && !formationOpen && !cards);
+            Ui.Show(_menu, main && bit == 0 && !formationOpen && !cards);
             foreach (var p in _pages) p.Show(p == open);
-            _main = main && bit == 0 && !formationOpen;
+            // the option list drives the game only while the game takes its input (not while it asks for a member)
+            _main = main && bit == 0 && !formationOpen && !cards;
             if (formationOpen) return;
             if (open != null) { open.Render(s, text); return; }
             if (!_main) return;
