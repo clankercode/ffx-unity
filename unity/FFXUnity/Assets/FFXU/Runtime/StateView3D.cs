@@ -659,6 +659,38 @@ namespace FFXU.Runtime
                 ? null
                 : Looks.ModelDetail.ProceduralBlink.TryCreate(visualModel, inst.Root.transform, seed);
 
+        /// <summary>
+        /// Gives a node's freshly attached instance its bone driver, its blink and (lane B166) its rig view. The classic
+        /// path is unchanged; the mapped view is built only for a replacement, which today means
+        /// <see cref="Animation.RigSeam.Identity"/> in Remastered (no content pack replaces models yet). A model without a
+        /// usable map keeps its classic path (<see cref="Animation.RigMaps.For"/> logs it once).
+        /// </summary>
+        private void Attach(ActorNode n, int seed)
+        {
+            n.Bones = CreateBoneDriver(n.Instance!, n.GameModel, n.Model);
+            n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed);
+            n.MappedView = WantsMappedView() ? CreateMappedView(n) : null;
+        }
+
+        private static bool WantsMappedView() => Animation.RigSeam.Identity && !Looks.LiveLook.Classic;
+
+        private Animation.RigMappedView? CreateMappedView(ActorNode n)
+        {
+            if (_library == null || n.Instance == null) return null;
+            var game = Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true));
+            if (game == null) return null;
+            var shown = string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase)
+                ? game : Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true));
+            return shown == null ? null : Animation.RigMappedView.Create(n, game, shown, n.Instance.Root.transform);
+        }
+
+        /// <summary>
+        /// Lane B166: the rig seam of the character in <paramref name="slot"/> (null: no model attached there). Classic
+        /// and Remastered without a replacement answer with today's numbers; a replacement by canonical names.
+        /// </summary>
+        internal Animation.IRigView? RigView(ushort slot) =>
+            _actors.TryGetValue(slot, out var n) && n.Instance != null && n.Bones != null ? n.View : null;
+
         /// <summary>Models the incoming snapshot draws that do not yet have an instance, and how many do.</summary>
         private (int Placed, int Ready, int Failed, int Coming) Incoming(GameStateView view)
         {
@@ -942,12 +974,8 @@ namespace FFXU.Runtime
             inst.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
             inst.Root.SetActive(true);
             SyncAttachedDetailMesh(inst);
-            var node = new ActorNode(root, 0, gameModel, visual, key)
-            {
-                Instance = inst,
-                Bones = CreateBoneDriver(inst, gameModel, visual),
-                Blink = CreateBlink(inst, gameModel, visual, key.GetHashCode()),
-            };
+            var node = new ActorNode(root, 0, gameModel, visual, key) { Instance = inst };
+            Attach(node, key.GetHashCode());
             _ready.Add((key, node));
         }
 
@@ -1303,24 +1331,33 @@ namespace FFXU.Runtime
             public Size(float game, float drawn, float ratio, int bones, float unblended, float blend, float travel, float speed)
             { Game = game; Drawn = drawn; Ratio = ratio; Bones = bones; Unblended = unblended; Blend = blend; Travel = travel; Speed = speed; }
         }
-        private sealed class ActorNode
+        /// <summary>
+        /// A slot's drawn character. It is its own classic rig view (lane B166): <see cref="Animation.ClassicRigView"/> holds
+        /// the root, instance and bone driver, so Classic builds nothing for the seam. <see cref="Mapped"/> is the named
+        /// view, made only for a replacement (or <c>--rig-seam=identity</c>).
+        /// </summary>
+        private sealed class ActorNode : Animation.ClassicRigView
         {
-            public GameObject Root;
             public ushort Id;
             public string GameModel;
             public string Model;
             public string PoolKey;
             public bool Seen;
-            public ClassicLibrary.Instance? Instance;
             public Task<ClassicLibrary.Instance?>? Loading;
-            public BoneDriver? Bones;
             public Looks.ModelDetail.ProceduralBlink? Blink;
+            /// <summary>Lane B166: the rig-map view of a replacement (null: classic, the node itself answers).</summary>
+            public Animation.RigMappedView? MappedView;
+            /// <summary>Lane B166: the snapshot record this node was last placed from, and how it was blended.</summary>
+            public Actor? Frame, FramePrevious;
+            public float FrameAlpha = 1;
+            /// <summary>The seam a reader asks: the mapped view of a replacement, else this node (today's numbers).</summary>
+            public Animation.IRigView View => MappedView != null && !Looks.LiveLook.Classic ? MappedView : this;
             /// <summary>Lane B22: the hidden models last applied to <see cref="Instance"/>'s submeshes.</summary>
             public ulong HiddenApplied;
             public BodyOverride? Override;
             public ActorFader? Fader;
-            public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey)
-            { Root = root; Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
+            public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
+            { Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
         }
         private void SyncActorDetailMeshes()
         {
@@ -1374,6 +1411,8 @@ namespace FFXU.Runtime
             }
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
+            bool mappedSeam = WantsMappedView();
+            _socketProps.Clear();
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
                 ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
                     !view.Cut && view.Previous != null, actorAlpha, reserveCur.World.Paused || reserveCur.Menus.EscMenu)
@@ -1415,8 +1454,7 @@ namespace FFXU.Runtime
                     {
                         n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180); // exporter FlipXY, not a handedness conversion
                         SyncAttachedDetailMesh(n.Instance);
-                        n.Bones = CreateBoneDriver(n.Instance, n.GameModel, n.Model);
-                        n.Blink = CreateBlink(n.Instance, n.GameModel, n.Model, a.Slot * 31 + n.Model.GetHashCode());
+                        Attach(n, a.Slot * 31 + n.Model.GetHashCode());
                         n.Instance.Root.SetActive(true);
                         attaches++;
                     }
@@ -1523,6 +1561,9 @@ namespace FFXU.Runtime
                 }
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
                 else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
+                n.Frame = a; n.FramePrevious = f.Previous; n.FrameAlpha = actorAlpha;
+                // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
+                if (mappedSeam && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
                 var size = RootScale(a.World);
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
@@ -1550,6 +1591,7 @@ namespace FFXU.Runtime
             }
             posed += _poseBatch.Execute();
             _posedFrame = Time.frameCount;
+            if (_socketProps.Count > 0) PlaceOnSockets();
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
@@ -1743,6 +1785,64 @@ namespace FFXU.Runtime
             }
             position = now.Position; rotation = now.Rotation;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B166: where a prop bound to element <paramref name="element"/> of the character in <paramref name="slot"/>
+        /// hangs this frame. Classic (and any model without a rig map): the game's own element, blended as drawn
+        /// (<see cref="GameBonePose"/>). A replacement: the shown model's socket the game map names on that element, else
+        /// the nearest named one (gd-ffx's AttachMap rule). False when the slot has no placed character or the element
+        /// is not posed.
+        /// </summary>
+        internal bool SocketFrame(ushort slot, int element, out Vector3 position, out Quaternion rotation)
+        {
+            position = default; rotation = Quaternion.identity;
+            if (!_actors.TryGetValue(slot, out var n) || n.Frame is not { } a) return false;
+            if (n.MappedView is { } mapped && !Looks.LiveLook.Classic)
+            {
+                if (!mapped.ElementFrame(a, n.FramePrevious, n.FrameAlpha, element, out var frame)) return false;
+                position = frame.GetColumn(3);
+                rotation = frame.rotation;
+                return true;
+            }
+            return GameBonePose(a, n.FramePrevious, n.FrameAlpha, element, out position, out rotation);
+        }
+
+        /// <summary>Lane B166: props placed on a replacement's socket this session, and the farthest from the game's place (units).</summary>
+        internal int SocketPlaced { get; private set; }
+        internal float SocketFarthest { get; private set; }
+        private readonly List<ActorNode> _socketProps = new(8);
+        private readonly HashSet<string> _socketLogged = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Lane B166: a held prop on a replacement keeps the game's grip (its root in the frame of the element it is bound
+        /// to, from the game's matrices) and hangs from the shown model's socket. Runs after the poses, so the socket is
+        /// this frame's. Classic never gets here: held weapons stay on the game's <c>Actor.World</c>.
+        /// </summary>
+        private void PlaceOnSockets()
+        {
+            foreach (var prop in _socketProps)
+            {
+                if (prop.Frame is not { } w || !_actors.TryGetValue((ushort)w.Parent, out var holder)
+                    || holder.MappedView is not { } mapped || holder.Frame is not { } h || holder.Instance == null
+                    || holder.Root == null || !holder.Root.activeInHierarchy) continue;
+                if (!GameBonePose(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var handAt, out var handTurn)
+                    || !mapped.ElementFrame(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var socket)) continue;
+                var root = prop.Root.transform;
+                var inverse = Quaternion.Inverse(handTurn);
+                var gripAt = inverse * (root.position - handAt);
+                var gripTurn = inverse * root.rotation;
+                var at = socket.MultiplyPoint3x4(gripAt);
+                float moved = (at - root.position).magnitude;
+                root.SetPositionAndRotation(at, socket.rotation * gripTurn);
+                SocketPlaced++;
+                if (moved > SocketFarthest) SocketFarthest = moved;
+                if (_socketLogged.Add(prop.Model))
+                    Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "ffx rig: {0} held by {1} on element {2} placed on socket {3}, {4:F3} units from the game's place",
+                        prop.Model, holder.Model, w.ParentBone, Animation.RigSeam.NameOn(mapped.Game, w.ParentBone) is { Length: > 0 } name ? name : "(via nearest)", moved));
+            }
+            _socketProps.Clear();
         }
 
         private readonly List<ushort> _groupSlots = new(8);
@@ -1951,8 +2051,7 @@ namespace FFXU.Runtime
                 {
                     n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
                     SyncAttachedDetailMesh(n.Instance);
-                    n.Bones = CreateBoneDriver(n.Instance, n.GameModel, n.Model);
-                    n.Blink = CreateBlink(n.Instance, n.GameModel, n.Model, n.PoolKey.GetHashCode());
+                    Attach(n, n.PoolKey.GetHashCode());
                     Pool(n);
                 }
                 else Destroy(n.Root);
