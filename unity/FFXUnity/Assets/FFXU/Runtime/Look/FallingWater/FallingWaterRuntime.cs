@@ -274,11 +274,13 @@ namespace FFXU.Runtime.Looks.FallingWater
         /// </summary>
         internal static Vector2 ScrollOf(FallingWaterShapes.Shape s)
         {
-            // a clamped texture would slide off its picture: it holds still (the shader moves a shimmer down it)
-            if (s.Part == FallingWaterRules.Part.Splash || Clamps(s.AddressU) || Clamps(s.AddressV)) return Vector2.zero;
+            // Only continuous sheets scroll their UVs: strips and splashes are flipbooks/particles whose UVs map
+            // sprites on an atlas (scrolling them slides off the sprite into bright regions of the texture), and a
+            // clamped texture would slide off its picture.
+            if (s.Part != FallingWaterRules.Part.Sheet || Clamps(s.AddressU) || Clamps(s.AddressV)) return Vector2.zero;
             // the game's own scroll, unless it barely moves (the battle's second sheet swaps two states instead)
             var game = s.Velocity * (float)EffectClock.UpdatesPerSecond;
-            if (s.Part == FallingWaterRules.Part.Sheet && s.Measures >= 3 && game.magnitude >= MinScroll) return game;
+            if (s.Measures >= 3 && game.magnitude >= MinScroll) return game;
             var g = UpGradient(s.Positions, s.Uvs, s.Triangles);
             return g * FallSpeed;
         }

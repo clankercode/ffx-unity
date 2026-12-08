@@ -371,5 +371,64 @@ namespace FFXU.Tests
             Assert.That(WaterRules.MirrorSkips(new Vector3(0, 20, 100), 30, eye, 0, ppu, 4), Is.False, "a near hut: kept");
             Assert.That(WaterRules.MirrorSkips(new Vector3(0, 5, 3000), 1, eye, 0, ppu, 0), Is.False, "High keeps everything above");
         }
+
+        // ---- lane B142 (water-3): open-sea reflection rules -----------------------------------------------------------
+
+        [Test]
+        public void RoughFresnelStaysBoundedAndMatchesAtNormalIncidence()
+        {
+            Assert.That(WaterRules.RoughFresnel(1, .04f, .56f), Is.EqualTo(.04f).Within(1e-5f));
+            Assert.That(WaterRules.RoughFresnel(0, .04f, .56f), Is.EqualTo(.56f).Within(1e-5f), "grazing reflection caps below 1");
+            Assert.That(WaterRules.RoughFresnel(.1f, .04f, .56f), Is.LessThan(WaterRules.Fresnel(.1f)), "rough sea reflects less than flat glass");
+            Assert.That(WaterRules.RoughFresnel(.1f, .04f, .56f), Is.GreaterThan(WaterRules.RoughFresnel(.6f, .04f, .56f)));
+        }
+
+        [Test]
+        public void FogFactorAttenuatesReflectionsIntoRoomFog()
+        {
+            Assert.That(WaterRules.FogFactor(100, 500, 2000, 1, 1, 1), Is.EqualTo(0).Within(1e-5f), "before fog starts");
+            Assert.That(WaterRules.FogFactor(1250, 500, 2000, 1, 1, 1), Is.EqualTo(.5f).Within(1e-4f), "halfway through fog");
+            Assert.That(WaterRules.FogFactor(3000, 500, 2000, 1, 1, 1), Is.EqualTo(1).Within(1e-5f), "fully fogged");
+            Assert.That(WaterRules.FogFactor(3000, 500, 2000, 1, .8f, .5f), Is.EqualTo(.4f).Within(1e-4f), "respects limit and _FogEffect");
+            Assert.That(WaterRules.FogFactor(3000, 500, 2000, 1, 1, 0), Is.EqualTo(0), "fog disabled on surface");
+        }
+
+        [Test]
+        public void DistanceAndSheetEdgeFadeEliminateOpenSeaHorizonSeams()
+        {
+            Assert.That(WaterRules.DistanceFade(200, 450, 1800, .16f), Is.EqualTo(1f).Within(1e-5f), "near docks stay full strength");
+            Assert.That(WaterRules.DistanceFade(2000, 450, 1800, .16f), Is.EqualTo(.16f).Within(1e-5f), "far horizon settles at farFloor");
+            Assert.That(WaterRules.DistanceFade(1000, 450, 1800, .16f), Is.InRange(.16f, 1f));
+
+            // Besaid beach geometry: level lagoon surrounded by a wider non-level open-sea cylinder
+            var lagoon = Sheet(-1600, -1400, 3200, 3000, -2.5f, 1f);
+            var cylinder = Sheet(-3000, -3000, 6000, 6000, 46f, 880f);
+            var plane = WaterRules.FindPlane(new[] { lagoon, cylinder });
+            Assert.That(plane, Is.Not.Null);
+            var bounds = WaterRules.FeatheredBounds(plane!.Value.Area, new[] { lagoon, cylinder });
+            Assert.That(bounds.x, Is.EqualTo(-1600f).Within(1f));
+            Assert.That(bounds.w, Is.EqualTo(1600f).Within(1f));
+            Assert.That(WaterRules.SheetEdgeFade(new Vector2(0, 0), bounds, 450f), Is.EqualTo(1f).Within(1e-5f), "lagoon interior stays full");
+            Assert.That(WaterRules.SheetEdgeFade(new Vector2(0, 1599f), bounds, 450f), Is.LessThan(.01f), "outer edge meets open sea seamlessly");
+            Assert.That(WaterRules.SheetEdgeFade(new Vector2(0, 1375f), bounds, 450f), Is.EqualTo(.5f).Within(.05f));
+
+            // Room with only level sheets (e.g. bsil05 / lchb05): no sides feathered
+            var openBounds = WaterRules.FeatheredBounds(plane.Value.Area, new[] { lagoon });
+            Assert.That(WaterRules.SheetEdgeFade(new Vector2(-1599f, 1599f), openBounds, 450f), Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void SeaStyleFlagParsesAndHasDistinctPresets()
+        {
+            Assert.That(WaterRules.ParseSea("balanced"), Is.EqualTo(WaterSeaStyle.Balanced));
+            Assert.That(WaterRules.ParseSea("Deep"), Is.EqualTo(WaterSeaStyle.Deep));
+            Assert.That(WaterRules.ParseSea("bright"), Is.EqualTo(WaterSeaStyle.Bright));
+            Assert.That(WaterRules.ParseSea("unknown"), Is.Null);
+            var deep = WaterRules.SeaTuning.For(WaterSeaStyle.Deep);
+            var bal = WaterRules.SeaTuning.For(WaterSeaStyle.Balanced);
+            var bright = WaterRules.SeaTuning.For(WaterSeaStyle.Bright);
+            Assert.That(deep.MaxReflect, Is.LessThan(bal.MaxReflect));
+            Assert.That(bal.MaxReflect, Is.LessThan(bright.MaxReflect));
+        }
     }
 }
