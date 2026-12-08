@@ -141,11 +141,13 @@ namespace FFXU.Runtime.SelfTests
                 {
                     _choiceShot = true;
                     yield return Capture("choice");
-                    if (!_sizesDone && _sizes.Count > 0 && inBltz)
-                    {
-                        _sizesDone = true;
-                        yield return Sizes(host);
-                    }
+                }
+                // the sizes and looks once the radar is up in open play (after the cost window, which they would disturb)
+                if (!_sizesDone && _sizes.Count > 0 && inBltz && ui?.Blitz is { Shown: true } && openFor < 0
+                    && !_costing && (_costSeconds <= 0 || _costInDone))
+                {
+                    _sizesDone = true;
+                    yield return Sizes(host);
                 }
                 // the match's cost, measured once beside the play (the radar up, choices still answered)
                 if (_costSeconds > 0 && !_costInDone && inBltz && ui?.Blitz is { Shown: true } && openFor < 0)
