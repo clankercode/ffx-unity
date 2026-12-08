@@ -104,12 +104,20 @@ namespace FFXU.Runtime.UI.PartyPicker
             };
         }
 
-        /// <summary>A model id as its file name (<c>0x0001</c> → <c>c001</c>; kind in the top four bits).</summary>
+        private static readonly System.Collections.Generic.Dictionary<ushort, string> ModelNameCache = new(16);
+
+        /// <summary>A model id as its file name (<c>0x0001</c> → <c>c001</c>; kind in the top four bits). Cached (zero alloc after first lookup).</summary>
         public static string ModelName(ushort id)
         {
+            if (id == 0) return "";
+            if (ModelNameCache.TryGetValue(id, out var cached)) return cached;
             int kind = id >> 12;
             char k = kind switch { 0 => 'c', 1 => 'm', 2 => 'n', 3 => 's', 4 => 'w', 5 => 'f', 6 => 'k', _ => '?' };
-            return k == '?' || id == 0 ? "" : $"{k}{id & 0xfff:000}";
+            if (k == '?') return "";
+            string name = $"{k}{id & 0xfff:000}";
+            if (ModelNameCache.Count >= 64) ModelNameCache.Clear();
+            ModelNameCache[id] = name;
+            return name;
         }
     }
 }

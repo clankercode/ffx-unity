@@ -107,7 +107,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private CancellationTokenSource _cancel = new();
         private ReserveIdle.Clock _clock;
         private int _cellCount, _cellW, _cellH, _use;
-        private bool _open, _renderRequested, _disposed;
+        private bool _open, _renderRequested, _disposed, _outlineTried;
         private int _drawnFrame = -1, _rpFrame = -1, _requestedFrame = -1;
         private Color _backdrop = new Color32(10, 30, 40, 255);
 
@@ -167,6 +167,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// </summary>
         private void WarmOne()
         {
+            if (!_outlineTried)
+            {
+                EnsureOutline();
+                return;
+            }
             foreach (var m in _kept.Values)
             {
                 if (m.Warm || m.Instance == null || m.Bones == null || !m.ClipKnown) continue;
@@ -180,6 +185,17 @@ namespace FFXU.Runtime.UI.PartyPicker
                 return;
             }
         }
+
+        private void EnsureOutline()
+        {
+            if (_outlineTried) return;
+            _outlineTried = true;
+            var shader = Resources.Load<Shader>("PortraitOutline");
+            if (shader != null && shader.isSupported) _outline = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            _props ??= new MaterialPropertyBlock();
+        }
+
+        internal void SetBackdrop(Color backdrop) => _backdrop = backdrop;
 
         /// <summary>Members readied while shut by <see cref="WarmOne"/> (each once), for the checks.</summary>
         internal long WarmPoses;
@@ -228,24 +244,24 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// Each frame while open: finishes loads, poses every member by the game's clock (blended between updates,
         /// frozen while paused) and asks for a frame. Does nothing while shut.
         /// </summary>
-        internal void Tick(GameStateView? view, ClassicLibrary? library)
+        internal void Tick(GameStateView? view, ClassicLibrary? library, bool paused = false)
         {
             if (!_open || _disposed || Suppress) { _renderRequested = false; return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { TickCore(view, library); }
+            try { TickCore(view, library, paused); }
             finally { TickTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
         }
 
         /// <summary>Main-thread time in Tick (posing, framing, fallback draws; Stopwatch ticks), for the checks.</summary>
         internal static long TickTicks;
 
-        private void TickCore(GameStateView? view, ClassicLibrary? library)
+        private void TickCore(GameStateView? view, ClassicLibrary? library, bool paused)
         {
             if (library != null) Advance(library);
             double t = _clock.Seconds;
             if (view?.Current is { } cur)
                 t = _clock.Advance(view.Previous?.GameTime ?? cur.GameTime, cur.GameTime, !view.Cut && view.Previous != null,
-                    view.Cut ? 1f : view.Alpha, cur.World.Paused || cur.Menus.EscMenu);
+                    view.Cut ? 1f : view.Alpha, cur.World.Paused || cur.Menus.EscMenu || paused);
             bool any = false;
             for (int i = 0; i < _cellCount; i++)
             {
@@ -467,12 +483,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             { name = AtlasName, antiAliasing = 1, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
             _atlas.Create();
             _commands ??= new CommandBuffer { name = "FFXU party picker" };
-            if (_outline == null)
-            {
-                var shader = Resources.Load<Shader>("PortraitOutline");
-                if (shader != null && shader.isSupported) _outline = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-                _props = new MaterialPropertyBlock();
-            }
+            EnsureOutline();
             Version++;
         }
 
@@ -583,6 +594,10 @@ namespace FFXU.Runtime.UI.PartyPicker
                     cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, _props);
                 }
             }
+            else
+            {
+                cmd.Blit(_canvas, _atlas);
+            }
 
             cmd.SetGlobalFloat(LinearOut, 0f);
             cmd.SetGlobalVector(FogId, fog);
@@ -607,7 +622,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (_canvas != null) { _canvas.Release(); DestroyObject(_canvas); _canvas = null; }
             if (_atlas != null) { _atlas.Release(); DestroyObject(_atlas); _atlas = null; }
-            if (_commands != null) { _commands.Release(); _commands = null; }
             _cellW = _cellH = 0;
             _drawnFrame = _rpFrame = _requestedFrame = -1;
             Version++;
@@ -640,6 +654,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             _cancel.Dispose();
             foreach (var m in _kept.Values) Destroy(m);
             _kept.Clear();
+            if (_commands != null) { _commands.Release(); _commands = null; }
             if (_outline != null) { DestroyObject(_outline); _outline = null; }
             if (_stage != null) { DestroyObject(_stage); _stage = null; }
         }

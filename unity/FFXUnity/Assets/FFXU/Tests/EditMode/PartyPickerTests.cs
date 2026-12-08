@@ -364,5 +364,21 @@ namespace FFXU.Tests
             }
             finally { stage.Dispose(); }
         }
+
+        [Test]
+        public void ChangeKeyIsStableAcrossIdleUpdatesAndModelNamesAreCached()
+        {
+            Assert.That(ReferenceEquals(PartyPickerState.ModelName(1), PartyPickerState.ModelName(1)), Is.True);
+            var save = Save();
+            var a = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 0, update: 100));
+            var b = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 0, update: 101));
+            ulong k0 = PartyPickerModel.ChangeKey(a, save, PickerMode.Select, 0, "us");
+            Assert.That(PartyPickerModel.ChangeKey(b, save, PickerMode.Select, 0, "us"), Is.EqualTo(k0));
+            var moved = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 1, update: 102));
+            Assert.That(PartyPickerModel.ChangeKey(moved, save, PickerMode.Select, 0, "us"), Is.Not.EqualTo(k0));
+            Assert.That(PartyPickerModel.ChangeKey(b, save, PickerMode.Select, 1, "us"), Is.Not.EqualTo(k0));
+            save.Save.Members[1].Hp = 50;
+            Assert.That(PartyPickerModel.ChangeKey(b, save, PickerMode.Select, 0, "us"), Is.Not.EqualTo(k0));
+        }
     }
 }
