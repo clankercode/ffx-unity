@@ -385,6 +385,18 @@ namespace FFXU.Runtime.Looks.Foliage
             return false;
         }
 
+        /// <summary>The game's fade from or to black is drawn this update, at any strength.</summary>
+        internal static bool BlackFadeDrawn(Snapshot? s)
+        {
+            if (s?.Effects?.Filters is not { } filters) return false;
+            for (int i = 0; i < filters.Count; i++)
+            {
+                var f = filters[i];
+                if (f.Drawn && (f.Mode == 2 || f.Mode == 3) && f.Alpha > .02f) return true;
+            }
+            return false;
+        }
+
         /// <summary>The alpha the game's fade filter drew in the update shown (modes 2-5: from/to black or white; 0 if none).</summary>
         internal static float FadeFilterAlpha(Snapshot? s)
         {
@@ -423,12 +435,18 @@ namespace FFXU.Runtime.Looks.Foliage
                 && gameRoom.StartsWith("/map/", StringComparison.Ordinal);
             if (pending)
             {
-                if (gameRoom != _pendingRoom) { _pendingRoom = gameRoom; _pendingSince = now; _pendingCovered = covered && CoverIsBlack(snapshot); }
+                if (gameRoom != _pendingRoom) { _pendingRoom = gameRoom; _pendingSince = now; _pendingCovered = false; }
+                // the black may settle a frame or two after the game moved on (a save loaded from the title): once it
+                // is black while the room waits, the room is kept black until it shows
                 if (now - _pendingSince >= PendingBlackLimitSeconds) _pendingCovered = false;
+                else if (covered && CoverIsBlack(snapshot)) _pendingCovered = true;
             }
             else if (gameRoom != _pendingRoom || room != gameRoom) { _pendingRoom = ""; _pendingCovered = false; }
             // the room just shown arrives covered by the black kept for it
             if (!pending && _pendingCovered && room == _pendingRoom) covered = true;
+            // a room whose first look comes while the game's black fade is still drawn at any strength (a save loaded
+            // from the title: the fade-in ran on during the load) is held under full black too: its first picture is ours
+            if (!covered && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot)) covered = true;
             // the measure behind the check: frames the room is drawn, uncovered, before its foliage is revealed
             if (room != _uncoveredRoom) { _uncoveredRoom = room; UncoveredFramesBeforeReveal = 0; }
             // a held room is drawn under the game's black (ScreenFilterView.HoldBlack), so it counts as covered

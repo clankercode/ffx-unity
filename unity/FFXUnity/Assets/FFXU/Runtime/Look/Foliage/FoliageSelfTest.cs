@@ -1060,6 +1060,25 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             _report.AppendLine($"  {name}: {DiffPixels(pics[0], pics[1])} pixel(s) differ between the 1x and {after:0.#}x fade distances");
             foreach (var t in pics) if (t != null) Destroy(t);
+            // a long view down the room's planted ground (the game's cameras are close): from one end of the plants'
+            // longest extent, raised, across to the other end, so the far plants are where the fade distances show
+            if (FarView(foliage) is { } far)
+            {
+                var holder = gameObject.GetComponent<FoliageViewCamera>() ?? gameObject.AddComponent<FoliageViewCamera>();
+                holder.Hold = far;
+                var farPics = new Texture2D?[2];
+                for (int k = 0; k < 2; k++)
+                {
+                    foliage.DistanceScale = scales[k];
+                    for (int i = 0; i < 4; i++) yield return null;
+                    int slot = k;
+                    yield return Shot(Path.Combine(_dir, $"{name}-far-{tags[k]}.png"), t => farPics[slot] = t);
+                }
+                holder.Hold = null;
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  {name}: far view {far.Eye} -> {far.Target} ({Vector3.Distance(far.Eye, far.Target):F0} units): {DiffPixels(farPics[0], farPics[1])} pixel(s) differ between 1x and {after:0.#}x"));
+                foreach (var t in farPics) if (t != null) Destroy(t);
+            }
             GameStateView.Frozen = false;
             host.HoldPause(this, false);
             if (GameSettings.Arg("foliage-cam") is { Length: > 0 } spec)
@@ -1126,6 +1145,24 @@ namespace FFXU.Runtime.Looks.Foliage
                 "    distance delta: main-work {0:+0.000;-0.000;0.000} ms, render {1:+0.000;-0.000;0.000} ms, GPU {2:+0.000;-0.000;0.000} ms (p99 {3:+0.000;-0.000;0.000})",
                 Mean(mainS[1]) - Mean(mainS[0]), Mean(renderS[1]) - Mean(renderS[0]), Mean(gpuS[1]) - Mean(gpuS[0]),
                 Percentile(gpuS[1], .99) - Percentile(gpuS[0], .99)));
+        }
+
+        /// <summary>A view from one end of the room's plants (and grass) along their longest extent, eye raised.</summary>
+        private static FoliageView? FarView(FoliageRuntime foliage)
+        {
+            var points = new List<Vector3>();
+            foliage.PlantPoints(points, 8);
+            points.AddRange(foliage.GrassPoints);
+            if (points.Count < 8) return null;
+            Vector3 min = points[0], max = points[0];
+            foreach (var p in points) { min = Vector3.Min(min, p); max = Vector3.Max(max, p); }
+            var size = max - min;
+            bool alongX = size.x >= size.z;
+            float lift = Mathf.Max(20f, Mathf.Max(size.x, size.z) * .08f);
+            var centre = (min + max) * .5f;
+            var eye = alongX ? new Vector3(min.x, centre.y + lift, centre.z) : new Vector3(centre.x, centre.y + lift, min.z);
+            var target = alongX ? new Vector3(max.x, centre.y, centre.z) : new Vector3(centre.x, centre.y, max.z);
+            return new FoliageView { Name = "far", Eye = eye, Target = target, Fov = 50f };
         }
 
         private static void CountPathRenderTextures(out int total, out int pathRelief, out int pathTemp)
