@@ -39,6 +39,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         private static readonly string[] BothEyes = { Animation.CanonicalRig.EyelidL, Animation.CanonicalRig.EyelidR };
 
+        private static readonly HashSet<string> Logged = new(StringComparer.OrdinalIgnoreCase); // models whose blink was logged
+
         // Which upper eyelids blink on each high-detail model, and their local +X pitch (verified from FFX_Data.vbf c10x
         // rigs; the elements are the rig map's Eyelid.* chains, written at first run).
         private static readonly Dictionary<string, BlinkSpec> Specs = new(StringComparer.OrdinalIgnoreCase)
@@ -100,6 +102,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 rest.Add(t.localRotation);
             }
             if (found.Count == 0) return null;
+            if (Logged.Add(visualModel))
+                Debug.Log($"ffx rig: {visualModel} blinks with {found.Count} lid(s) from its "
+                    + $"{string.Join("/", spec.Eyelids)} chain(s), elements {string.Join(",", wanted)}");
             return new ProceduralBlink(found.ToArray(), rest.ToArray(), spec.CloseAngleDeg, seed);
         }
 
