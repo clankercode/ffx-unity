@@ -27,6 +27,10 @@ namespace FFXU.Runtime.Looks.Foliage
     /// <see cref="FoliageBudgetSplitter"/>) with async GPU texture probes and pure computation on a worker thread.
     /// While set-up runs, the room shows cleanly without foliage; once every layer is ready, all materials, meshes,
     /// and generated flora are revealed together in a single atomic frame.</para>
+    /// <para>Lane B141: a room shown under a full cover (the game's black fade, or the loading screen) holds the game
+    /// and its sound at that covered update until its foliage is revealed (<see cref="FoliageRevealHold"/>, capped at
+    /// 2 s), so the picture the cover lifts to already has its plants. The layers fade at twice their old distances
+    /// (<see cref="FoliageDistances"/>).</para>
     /// </summary>
     [DefaultExecutionOrder(160)] // after StateView3D (100) and ShadowView (150): prop shadow casters are classified on Classic/Map before materials swap
     public sealed class FoliageRuntime : MonoBehaviour
@@ -173,6 +177,13 @@ namespace FFXU.Runtime.Looks.Foliage
         public int SetupFrames { get; private set; }
         /// <summary>Wall time from room change until foliage became visible, ms.</summary>
         public double ArrivalMs { get; private set; }
+        /// <summary>Lane B141: the current room's foliage holds the game (and sound) under its cover until it is revealed.</summary>
+        public bool RevealHolding => _revealHold.Holding;
+        /// <summary>Lane B141: how long the last reveal hold kept the game, ms (0 when none held).</summary>
+        public double LastRevealHoldMs => _revealHold.LastHoldMs;
+        /// <summary>Lane B141: Unity frames the current room was drawn before its foliage was revealed (0: the reveal
+        /// came on or before the room's first visible frame; counted only while the screen was not covered).</summary>
+        public int UncoveredFramesBeforeReveal { get; private set; }
 
         // ---- the clock and the wind ------------------------------------------------------------------------------------
 
@@ -230,8 +241,20 @@ namespace FFXU.Runtime.Looks.Foliage
             if (FoliageSelfTest.Wanted) gameObject.AddComponent<FoliageSelfTest>();
         }
 
+        private void OnDisable() => ClearRevealHold();
+
+        private void ClearRevealHold()
+        {
+            ReleaseRevealHold(_revealHold.ForceRelease(Time.realtimeSinceStartupAsDouble));
+            _holdBlack = false;
+            _pendingRoom = "";
+            _pendingCovered = false;
+            Effects.ScreenFilterView.HoldBlack = false;
+        }
+
         private void OnDestroy()
         {
+            ClearRevealHold();
             CancelSetup();
             Restore();
             _grass?.Dispose();
@@ -300,6 +323,200 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (Ready) Apply(show, showPath, showVines);
             }
             Tick(host);
+            TickRevealHold(host, world, room, show || showPath || showVines);
+        }
+
+        // ---- lane B141: the room's first visible picture has its foliage ------------------------------------------------
+
+        // ---- lane B141: the fade distances, live ---------------------------------------------------------------------------
+
+        private float _distanceScale = FoliageDistances.ParseScale(GameSettings.Arg("foliage-distance-scale"));
+        private bool _distHigh = true, _distFull = true;
+
+        /// <summary>
+        /// Lane B141: the layers' fade distances as a multiple of the pre-B141 ones (<see cref="FoliageDistances.Scale"/>,
+        /// 2, by default; <c>--foliage-distance-scale=F</c> for a run). Setting it re-applies every built layer's distance at
+        /// once (a shader constant: no rebuild), which the self-test's before/after uses.
+        /// </summary>
+        public float DistanceScale
+        {
+            get => _distanceScale;
+            set
+            {
+                _distanceScale = FoliageDistances.ClampScale(value);
+                if (_grass != null) _grass.MaxDistance = FoliageDistances.Grass(_distHigh, _distanceScale);
+                if (_cover != null) _cover.MaxDistance = FoliageDistances.GroundCover(_distHigh, _distanceScale);
+                if (_bushes != null) _bushes.MaxDistance = FoliageDistances.Bushes(_distHigh, _distanceScale);
+                if (_underwater != null) _underwater.MaxDistance = FoliageDistances.Underwater(_distHigh, _distanceScale);
+                if (_detail != null) _detail.MaxDistance = FoliageDistances.Detail(_distanceScale);
+                if (_vines != null) _vines.MaxDistance = FoliageDistances.Vines(_distFull, _distanceScale);
+                if (_jointPlants != null) _jointPlants.MaxDistance = FoliageDistances.JointPlants(_distFull, _distanceScale);
+            }
+        }
+
+        private readonly FoliageRevealHold _revealHold = new FoliageRevealHold();
+        /// <summary>Lane B141: the set-up's per-frame main-thread budget while the room is held under its cover, ms.</summary>
+        internal const double CoveredBudgetMs = 6.0;
+        private readonly PauseHolds.Owner _revealPauseOwner = new PauseHolds.Owner("foliage reveal");
+        private readonly PauseHolds.Owner _revealAudioOwner = new PauseHolds.Owner("foliage reveal");
+        private GameHost? _revealHost;
+        private string _uncoveredRoom = "";
+        /// <summary><c>--no-foliage-hold</c>: show a room without waiting for its foliage (the pop-in check's before run).</summary>
+        private static readonly bool NoRevealHold = GameSettings.Flag("no-foliage-hold") || GameSettings.Flag("no-hold");
+
+        /// <summary>
+        /// The screen hides the world this frame: the game's own room fade (<c>Sg_FadeOut</c>/<c>Sg_FadeIn</c>, the
+        /// screen filter's fade slot, modes 2-5: <see cref="FadeFilterAlpha"/>) at full strength, the effects' screen fade
+        /// or black cover, or the loading screen.
+        /// </summary>
+        internal static bool ScreenCovered(Snapshot? s)
+        {
+            float fade = FadeFilterAlpha(s);
+            if (Effects.EffectsRuntime.Instance is { } fx)
+                fade = Mathf.Max(fade, ScreenFadeCoverAlpha(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible, fx.Fade.Blend, fx.Fade.Colour.a));
+            return FoliageRevealHold.Covered(fade, Setup.LoadingScreen.Instance is { FullyShown: true });
+        }
+
+        /// <summary>Cover strength from <c>ScreenFadeView</c>: PassUi2d black cover or an opaque Mix fade (never additive/subtractive flashes).</summary>
+        internal static float ScreenFadeCoverAlpha(float overlayBlackAlpha, bool fadeVisible, int fadeBlend, float fadeAlpha) =>
+            Mathf.Max(overlayBlackAlpha, fadeVisible && fadeBlend == 0 ? fadeAlpha : 0f);
+
+        /// <summary>The cover is black (a fade from/to black, the effects' black, or the loading screen), not a white-out.</summary>
+        internal static bool CoverIsBlack(Snapshot? s)
+        {
+            if (Setup.LoadingScreen.Instance is { FullyShown: true }) return true;
+            if (Effects.EffectsRuntime.Instance is { } fx && fx.Fade.OverlayBlackAlpha >= FoliageRevealHold.CoveredAlpha) return true;
+            if (s?.Effects?.Filters is not { } filters) return false;
+            for (int i = 0; i < filters.Count; i++)
+            {
+                var f = filters[i];
+                if (f.Drawn && (f.Mode == 2 || f.Mode == 3) && f.Alpha >= FoliageRevealHold.CoveredAlpha) return true;
+            }
+            return false;
+        }
+
+        /// <summary>The game's fade-in from black (mode 2) is drawn this update, at any strength.</summary>
+        internal static bool BlackFadeDrawn(Snapshot? s)
+        {
+            if (s?.Effects?.Filters is not { } filters) return false;
+            for (int i = 0; i < filters.Count; i++)
+            {
+                var f = filters[i];
+                if (f.Drawn && f.Mode == 2 && f.Alpha > .02f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>The alpha the game's fade filter drew in the update shown (modes 2-5: from/to black or white; 0 if none).</summary>
+        internal static float FadeFilterAlpha(Snapshot? s)
+        {
+            float alpha = 0f;
+            if (s?.Effects?.Filters is not { } filters) return 0f;
+            for (int i = 0; i < filters.Count; i++)
+            {
+                var f = filters[i];
+                if (f.Drawn && f.Mode >= 2 && f.Mode <= 5) alpha = Mathf.Max(alpha, Mathf.Clamp01(f.Alpha));
+            }
+            return alpha;
+        }
+
+        /// <summary>
+        /// Most a room the game entered under its black may keep the black drawn while FFXU has not shown it yet
+        /// (StateView3D waits for its map or characters), seconds. Past it the game's own fade shows as before.
+        /// </summary>
+        internal const double PendingBlackLimitSeconds = 3.0;
+
+        /// <summary>Whether a room's reveal hold may run: live Classic (F7) and Foliage Off never hold.</summary>
+        internal static bool HoldAllowed(bool running, bool foliageShown, string shownRoom, string room, string? gameRoom) =>
+            running && foliageShown && shownRoom == room && gameRoom == room;
+
+        private void TickRevealHold(GameHost? host, StateView3D? world, string room, bool foliageShown)
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            var snapshot = host?.View.Current;
+            bool settingUp = _setup != null && !Ready && _setup.Room == room;
+            bool covered = ScreenCovered(snapshot);
+            bool running = !NoRevealHold && host != null && host.Game is { IsRunning: true } && world != null
+                && Setup.SetupFlow.Instance is not { Covering: true }
+                && Media.MovieView.Instance is not { IsActive: true };
+            bool allowed = HoldAllowed(running, foliageShown, world != null ? world.MapLevel : "", room, snapshot?.World.Level);
+            // The game entered a room under its black, but FFXU still shows the last one (StateView3D holds it for the
+            // new room's map or characters while the game runs on): the game's fade-in starts meanwhile, so the room
+            // would arrive half faded in, plants still to come. Keep the black drawn until the room shows (capped);
+            // the reveal hold below takes over from there. Classic and Foliage Off draw the game's fade as it is.
+            string gameRoom = snapshot?.World.Level ?? "";
+            bool pending = running && foliageShown && world!.MapLevel != gameRoom
+                && gameRoom.StartsWith("/map/", StringComparison.Ordinal);
+            if (pending)
+            {
+                if (gameRoom != _pendingRoom) { _pendingRoom = gameRoom; _pendingSince = now; _pendingCovered = false; }
+                // the black may settle a frame or two after the game moved on (a save loaded from the title): once it
+                // is black while the room waits, the room is kept black until it shows
+                if (now - _pendingSince >= PendingBlackLimitSeconds) _pendingCovered = false;
+                else if (covered && CoverIsBlack(snapshot)) _pendingCovered = true;
+            }
+            else if (gameRoom != _pendingRoom || room != gameRoom) { _pendingRoom = ""; _pendingCovered = false; }
+            // the room just shown arrives covered by the black kept for it
+            bool pendingBlack = !pending && _pendingCovered && room == _pendingRoom;
+            if (pendingBlack) covered = true;
+            // a room whose first look comes while the game's black fade-in is still drawn at any strength (a save loaded
+            // from the title: the fade-in ran on during the load) is held under full black too: its first picture is ours
+            bool fadeInBlack = !covered && allowed && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot);
+            if (fadeInBlack) covered = true;
+            bool blackCover = pendingBlack || fadeInBlack || (covered && CoverIsBlack(snapshot));
+            // the measure behind the check: frames the room is drawn, uncovered, before its foliage is revealed
+            if (room != _uncoveredRoom) { _uncoveredRoom = room; UncoveredFramesBeforeReveal = 0; }
+            // a held room is drawn under the game's cover, so it counts as covered
+            if (settingUp && foliageShown && !covered && !_revealHold.Holding && world != null && world.MapLevel == room) UncoveredFramesBeforeReveal++;
+            bool firstLook = settingUp && room != _revealHold.Room;
+            var decision = _revealHold.Step(room, settingUp, covered, allowed, now);
+            if (firstLook && decision != FoliageRevealHold.Decision.Hold)
+                Debug.Log(FormattableString.Invariant(
+                    $"ffx foliage: {room} shown without a reveal hold (covered={covered}, allowed={allowed}, fade filter {FadeFilterAlpha(host?.View.Current):F2})"));
+            if (decision == FoliageRevealHold.Decision.Hold && host != null)
+            {
+                host.HoldPause(_revealPauseOwner, true, out bool refused);
+                if (refused)
+                {
+                    host.HoldPause(_revealPauseOwner, false);
+                    _revealHold.ForceRelease(now);
+                    _holdBlack = false;
+                    Debug.LogWarning($"ffx foliage: reveal hold for {room} refused: {host.Game?.LastError}");
+                }
+                else
+                {
+                    AudioPause.Hold(_revealAudioOwner, true);
+                    _revealHost = host;
+                    _holdBlack = blackCover;
+                    Debug.Log($"ffx foliage: holding {room} under its cover until the foliage is revealed");
+                }
+            }
+            else
+            {
+                ReleaseRevealHold(decision);
+                if (!_revealHold.Holding) _holdBlack = false;
+                else AudioPause.SyncNative();
+            }
+            // the shown room's black is kept only for its first look; after that the hold (or nothing) decides
+            if (!pending && room == _pendingRoom) { _pendingRoom = ""; _pendingCovered = false; }
+            Effects.ScreenFilterView.HoldBlack = (_revealHold.Holding && _holdBlack) || (pending && _pendingCovered);
+        }
+
+        private string _pendingRoom = "";
+        private bool _pendingCovered;
+        private double _pendingSince;
+        private bool _holdBlack;
+
+        private void ReleaseRevealHold(FoliageRevealHold.Decision decision)
+        {
+            if (decision != FoliageRevealHold.Decision.Release && decision != FoliageRevealHold.Decision.TimedOutRelease) return;
+            AudioPause.Hold(_revealAudioOwner, false);
+            (_revealHost ?? GameHost.Instance)?.HoldPause(_revealPauseOwner, false);
+            _revealHost = null;
+            if (decision == FoliageRevealHold.Decision.TimedOutRelease)
+                Debug.LogWarning($"ffx foliage: {_revealHold.Room}: the foliage was not ready after {_revealHold.LimitSeconds:F1} s; showing the room without it");
+            else
+                Debug.Log($"ffx foliage: {_revealHold.Room}: reveal hold released after {_revealHold.LastHoldMs:F0} ms");
         }
 
         /// <summary>
@@ -783,7 +1000,8 @@ namespace FFXU.Runtime.Looks.Foliage
             long frameStart = Stopwatch.GetTimestamp();
             double baseMs = setup.PendingFrameMs;
             setup.PendingFrameMs = 0;
-            double budget = FoliageBudgetSplitter.DefaultBudgetMs;
+            // lane B141: under a reveal hold nothing of the room is seen, so a frame may take a little more (still spread)
+            double budget = _revealHold.Holding ? CoveredBudgetMs : FoliageBudgetSplitter.DefaultBudgetMs;
             double ElapsedMs() => baseMs + (Stopwatch.GetTimestamp() - frameStart) * 1000.0 / Stopwatch.Frequency;
 
             if (setup.RawParts.Count > 0) TryStartFloor(setup);
@@ -1875,10 +2093,12 @@ namespace FFXU.Runtime.Looks.Foliage
                     break;
                 case 1:
                     setup.LastAssetTag = "Assets:underwater";
+                    _distHigh = setup.High;
+                    _distFull = !setup.FoliageBuilt || setup.High;
                     if (output.Underwater is { AllItems: { Count: > 0 } })
                     {
                         _underwater ??= new FloraUnderwater();
-                        _underwater.MaxDistance = setup.High ? 460 : 280;
+                        _underwater.MaxDistance = FoliageDistances.Underwater(setup.High, DistanceScale);
                         _underwater.ApplyData(output.Underwater);
                     }
                     else _underwater?.Clear();
@@ -1888,7 +2108,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (output.Bushes is { AllAnchors: { Count: > 0 } })
                     {
                         _bushes ??= new FloraBushes();
-                        _bushes.MaxDistance = setup.High ? 420 : 240;
+                        _bushes.MaxDistance = FoliageDistances.Bushes(setup.High, DistanceScale);
                         _bushes.ApplyData(output.Bushes);
                     }
                     else _bushes?.Clear();
@@ -1898,7 +2118,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (output.Grass is { AllBlades: { Count: > 0 } })
                     {
                         _grass ??= new FoliageGrass();
-                        _grass.MaxDistance = setup.High ? 400 : 220;
+                        _grass.MaxDistance = FoliageDistances.Grass(setup.High, DistanceScale);
                         _grass.MaxBlades = setup.High ? 60000 : 25000;
                         _grass.ApplyData(output.Grass, setup.Materials);
                     }
@@ -1909,7 +2129,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (output.Cover is { AllItems: { Count: > 0 } })
                     {
                         _cover ??= new FloraGroundCover();
-                        _cover.MaxDistance = setup.High ? 300 : 180;
+                        _cover.MaxDistance = FoliageDistances.GroundCover(setup.High, DistanceScale);
                         _cover.MaxItems = setup.High ? 14000 : 5000;
                         _cover.ApplyData(output.Cover, setup.Materials);
                     }
@@ -1920,7 +2140,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (output.Detail is { AllItems: { Count: > 0 } })
                     {
                         _detail ??= new FloraDetail();
-                        _detail.MaxDistance = 175;
+                        _detail.MaxDistance = FoliageDistances.Detail(DistanceScale);
                         _detail.ApplyData(output.Detail, setup.Materials);
                     }
                     else _detail?.Clear();
@@ -1930,7 +2150,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (output.Vines is { Indices: { Count: > 0 } })
                     {
                         _vines ??= new FloraVines();
-                        _vines.MaxDistance = (!setup.FoliageBuilt || setup.High) ? 380f : 240f;
+                        _vines.MaxDistance = FoliageDistances.Vines(!setup.FoliageBuilt || setup.High, DistanceScale);
                         _vines.ApplyData(output.Vines);
                     }
                     else _vines?.Clear();
@@ -1940,7 +2160,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (output.JointPlants is { AllItems: { Count: > 0 } })
                     {
                         _jointPlants ??= new FloraJointPlants();
-                        _jointPlants.MaxDistance = (!setup.FoliageBuilt || setup.High) ? 240f : 150f;
+                        _jointPlants.MaxDistance = FoliageDistances.JointPlants(!setup.FoliageBuilt || setup.High, DistanceScale);
                         _jointPlants.ApplyData(output.JointPlants, setup.Materials);
                     }
                     else _jointPlants?.Clear();
