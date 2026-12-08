@@ -36,6 +36,7 @@ pub mod gamedata;
 pub mod ids;
 pub mod maps;
 pub mod morph;
+pub mod rig;
 pub mod setup;
 pub mod sounds;
 pub mod texanim;
@@ -310,6 +311,8 @@ pub struct Importer {
     flash: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<flash::Movie>>>>,
     /// The map catalogue's table ([`Importer::map_table`]), read once.
     maps: std::sync::OnceLock<std::sync::Arc<maps::Table>>,
+    /// The archive-wide canonical rig maps ([`Importer::rig_catalog`]), built once.
+    rigs: std::sync::OnceLock<rig::RigCatalog>,
 }
 
 impl std::fmt::Debug for Importer {
@@ -349,6 +352,7 @@ impl Importer {
             events: std::sync::OnceLock::new(),
             flash: std::sync::Mutex::default(),
             maps: std::sync::OnceLock::new(),
+            rigs: std::sync::OnceLock::new(),
         })
     }
 
@@ -1250,10 +1254,17 @@ impl Importer {
     pub fn import_character(&self, model: &str, cache: &Path) -> Result<PathBuf> {
         let path = character_model_path(model).ok_or_else(|| Error::Missing(model.to_string()))?;
         let name = file_stem(&path);
-        none_without_meshes(
+        match none_without_meshes(
             self.import(&path, &cache.join("chr").join(format!("{name}.glb"))),
             || format!("{model} has no drawable meshes"),
-        )
+        ) {
+            Ok(glb) => {
+                // lane B156: canonical rig map, beside the classic character model
+                self.write_rig_map(&name, &glb);
+                Ok(glb)
+            }
+            r => r,
+        }
     }
 }
 
