@@ -97,6 +97,27 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SilhouetteNormalIsNotTurnedIntoTheBody()
+        {
+            // lane B165 (shadows-outlines): a smooth normal on a character's silhouette leans away from the camera on the
+            // side that is seen; turning it round by the view (dot(n, viewDir) < 0 -> -n) pointed it into the body and
+            // SSAO drew a dark outline round every character. Only a normal on the far side of the drawn triangle turns.
+            string path = Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders", "ClassicSurface.hlsl");
+            string text = File.ReadAllText(path);
+            int start = text.IndexOf("float4 FfxuEncodeDepthNormal", StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThanOrEqualTo(0), "FfxuEncodeDepthNormal must exist in ClassicSurface.hlsl");
+            int open = text.IndexOf("#else", text.IndexOf("#if FFX_LAYER", start, StringComparison.Ordinal),
+                StringComparison.Ordinal);
+            int close = text.IndexOf("#endif", open, StringComparison.Ordinal);
+            string body = Regex.Replace(text.Substring(open, close - open), @"//[^\n]*", "");
+            Assert.That(Regex.IsMatch(body, @"dot\(\s*n\s*,\s*viewDir\s*\)\s*<\s*0\s*\)\s*n\s*=\s*-\s*n"), Is.False,
+                "a normal must not be negated because it leans away from the view");
+            Assert.That(Regex.IsMatch(body, @"dot\(\s*n\s*,\s*gn\s*\)\s*<\s*0\s*\)\s*n\s*=\s*-\s*n"), Is.True,
+                "a normal on the far side of the drawn triangle (gn) turns to the seen side");
+            Assert.That(body, Does.Contain("cross(ddy(world), ddx(world))"), "gn is the drawn triangle's plane");
+        }
+
+        [Test]
         public void ClassicAndRemasteredShadersHaveDepthNormalsPassLoaded()
         {
             string[] required =
