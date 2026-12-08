@@ -156,12 +156,40 @@ namespace FFXU.Tests
                 Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, white), Is.EqualTo(white));
                 Assert.That(ScreenFilterView.Drawn(2, fadingIn), Is.EqualTo(fadingIn));
                 Assert.That(ScreenFilterView.Drawn(2, Color.clear), Is.EqualTo(Color.clear));
+                // a subtractive filter (mode 8) in slot 4 is never turned into a black fade
+                Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, fadingIn, subtract: true), Is.EqualTo(fadingIn));
                 // the fade already ended (StateView3D kept the last room up meanwhile): the slot still draws black
                 Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, Color.clear), Is.EqualTo(new Color(0, 0, 0, 1)));
                 ScreenFilterView.HoldBlack = false;
                 Assert.That(ScreenFilterView.Drawn(ScreenFilterView.FadeSlot, Color.clear), Is.EqualTo(Color.clear));
             }
             finally { ScreenFilterView.HoldBlack = false; }
+        }
+
+        [Test]
+        public void NonBlackFadesAndAdditiveFlashesAreNotTurnedBlack()
+        {
+            // additive or subtractive ScreenFadeView passes never count as opaque covers
+            Assert.That(FoliageRuntime.ScreenFadeCoverAlpha(0f, fadeVisible: true, fadeBlend: 1, fadeAlpha: 1f), Is.EqualTo(0f));
+            Assert.That(FoliageRuntime.ScreenFadeCoverAlpha(0f, fadeVisible: true, fadeBlend: 2, fadeAlpha: 1f), Is.EqualTo(0f));
+            Assert.That(FoliageRuntime.ScreenFadeCoverAlpha(0f, fadeVisible: true, fadeBlend: 0, fadeAlpha: 1f), Is.EqualTo(1f));
+            Assert.That(FoliageRuntime.ScreenFadeCoverAlpha(1f, fadeVisible: true, fadeBlend: 1, fadeAlpha: 1f), Is.EqualTo(1f));
+
+            // a white story fade (mode 4 or 5) counts as covered, never as a black cover
+            var whiteFade = new FFXU.Api.Snapshot();
+            whiteFade.Effects.Filters.Add(new FFXU.Api.ScreenFilter { Slot = 4, Active = true, Drawn = true, Mode = 4, Alpha = 1f });
+            Assert.That(FoliageRuntime.FadeFilterAlpha(whiteFade), Is.EqualTo(1f));
+            Assert.That(FoliageRuntime.CoverIsBlack(whiteFade), Is.False);
+            Assert.That(FoliageRuntime.BlackFadeDrawn(whiteFade), Is.False);
+
+            // a partial fade-in from black (mode 2) counts as BlackFadeDrawn; a partial fade-out to black (mode 3) does not
+            var fadeIn = new FFXU.Api.Snapshot();
+            fadeIn.Effects.Filters.Add(new FFXU.Api.ScreenFilter { Slot = 4, Active = true, Drawn = true, Mode = 2, Alpha = .5f });
+            Assert.That(FoliageRuntime.BlackFadeDrawn(fadeIn), Is.True);
+
+            var fadeOut = new FFXU.Api.Snapshot();
+            fadeOut.Effects.Filters.Add(new FFXU.Api.ScreenFilter { Slot = 4, Active = true, Drawn = true, Mode = 3, Alpha = .1f });
+            Assert.That(FoliageRuntime.BlackFadeDrawn(fadeOut), Is.False);
         }
 
         [Test]
