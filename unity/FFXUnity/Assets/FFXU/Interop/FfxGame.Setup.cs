@@ -18,6 +18,9 @@ namespace FFXU.Interop
             public long availableBytes, fullBytes, onDemandBytes;
             public int archiveEntries, cacheFormat;
             public bool onDemand, full;
+            /// <summary>Lane B166: one line on the cache's rig maps (stale/missing ones and how to rebuild).</summary>
+            public string rigMaps = "";
+            public bool rigMapsOk = true;
         }
 
         [Serializable]
