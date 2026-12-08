@@ -1489,7 +1489,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   control or the title today (`abi/saves.rs` `load_eligibility`, `SaveRules.LoadReason`). Known routes back to the
   title: `AtelJumpGameOver` (used by the saves self-test) and the soft reset `g_AtelResetRequest = 1` (found by B66
   room-warp, room 399). Load through the cleanest route from each state behind the loading cover. Lane B148
-  `load-anywhere`.
+  `load-anywhere`. Landed 41fe84b5 (owner check 142; agy Neon review: land, 4 fix rounds: refusals on save screens,
+  name entry, blitzball and game over, a battle-leave deadlock, load validated before leaving a battle, the cover
+  snaps on with no flash; full EditMode 2094/2084/0/10, 6 states ×2 + 10 repeats PASS, sweep 3/3). Follow-ups: a
+  close path for menus that confirm on exit (Sphere Grid, now a clean 30 s time-out); hold the map-entry autosave
+  while a post-battle load is queued, if ever seen.
 
 - **Thunder Plains shadow bugs** (owner, 2026-12-08 17:2x, devsave 52 in `kami01`: "there are some shadow bugs, but
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,

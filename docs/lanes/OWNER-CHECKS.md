@@ -1033,6 +1033,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Known: mods that read `ffxu.state.battlers[i].x/y` now get the drawn, blended head point (see docs/modding.md).
      Result:
 
+142. **Load a save from anywhere: a cutscene, a movie, the Triangle menu or a battle** (lane B148 `load-anywhere`;
+     landed 41fe84b5; next build). Your ask: no more restarting the game to load when stuck in a cutscene. Try: Esc
+     → Saves in a cutscene, a movie, the Triangle menu and a battle, then Load (or Load the latest quick save).
+     Does the prompt say what it leaves ("progress since your last save is lost", no quick save offered)? Does the
+     loading screen cover at once with no flash of the old room, and does the save load cleanly, with the right
+     music? F12 developer saves take the same route.
+     Expected: loading is refused, with the reason, on the game's own save screen, during name entry, in a blitzball
+     match and during a battle's game over.
+     Known: a menu that asks "Leave?" on exit (the Sphere Grid) can time out after 30 s; nothing loads then.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
