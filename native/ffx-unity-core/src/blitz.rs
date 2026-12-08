@@ -17,6 +17,10 @@
 //! `bltz0000`'s; `bltz0002` has the same table without `v40` and `v106`
 //! (ff33 `notes/mp-blitz/l4-results.md`), so its numbers are shifted.
 //!
+//! The Luca tutorial (`bltz0005`, room 355 `lchb08`) is a smaller script with its own table: the
+//! holder is `v69`, the worker of slot 0 is `v80`, six swimmers (workers 2-7, slot 5 the keeper)
+//! and the ball is worker 8 (`ChrAttach(v69 + v80, 14)`); it keeps no score, clock or menu.
+//!
 //! Workers 2.. are the swimmers by slot (`v175` = worker of slot 0; slots 0-7
 //! the player's team, 8-15 the opponents), worker 18 the ball. Positions are the
 //! workers' position blocks (`AtelGetPosWorkAdrs`: `+0x558`, `+0x284` for types
@@ -41,8 +45,6 @@ const CTRL_WORKS: u32 = 0x0132_5ba0;
 /// `g_EventName`: the running event's name (NUL-terminated ASCII, e.g. `bl/bltz0000`).
 const EVENT_NAME: u32 = 0x023c_bc60;
 const EVENT_NAME_BYTES: usize = 32;
-/// The ball's worker.
-const BALL_WORKER: u32 = 18;
 /// Upper bound on a variable number (both match scripts have about 607).
 const MAX_VARS: u32 = 2048;
 
@@ -59,6 +61,7 @@ pub const FLAG_MENU: u16 = 0x02;
 pub const FLAG_HALF_END: u16 = 0x04;
 pub const FLAG_LATER_MATCH: u16 = 0x08;
 pub const FLAG_BALL: u16 = 0x10;
+pub const FLAG_TUTORIAL: u16 = 0x20;
 
 /// The match variables, by `bltz0000` number (findings §1.1, l4-results).
 mod v {
@@ -89,6 +92,8 @@ pub enum Layout {
     First,
     /// `bltz0002`: the later matches (`v40` and `v106` removed).
     Later,
+    /// `bltz0005`: the Luca tutorial (its own table: only the holder and the slot base).
+    Tutorial,
 }
 
 impl Layout {
@@ -103,6 +108,29 @@ impl Layout {
                 n if n > 40 => Some(n - 1),
                 n => Some(n),
             },
+            Layout::Tutorial => match n {
+                v::HOLDER => Some(69),
+                v::SLOT_BASE => Some(80),
+                _ => None,
+            },
+        }
+    }
+
+    /// How many slots the script has swimmers in.
+    #[must_use]
+    pub fn slots(self) -> usize {
+        match self {
+            Layout::Tutorial => 6,
+            _ => SLOTS,
+        }
+    }
+
+    /// The ball's worker.
+    #[must_use]
+    pub fn ball_worker(self) -> u32 {
+        match self {
+            Layout::Tutorial => 8,
+            _ => 18,
         }
     }
 
@@ -115,6 +143,7 @@ impl Layout {
         match base {
             b"bltz0000" => Some(Layout::First),
             b"bltz0002" => Some(Layout::Later),
+            b"bltz0005" => Some(Layout::Tutorial),
             _ => None,
         }
     }
@@ -335,8 +364,10 @@ pub fn read<S: Source>(src: &S, update: u32) -> BlitzState {
     let get = |n: u32| vars.get(src, n, 0);
 
     s.flags = FLAG_ACTIVE;
-    if layout == Layout::Later {
-        s.flags |= FLAG_LATER_MATCH;
+    match layout {
+        Layout::Later => s.flags |= FLAG_LATER_MATCH,
+        Layout::Tutorial => s.flags |= FLAG_TUTORIAL,
+        Layout::First => {}
     }
     if get(v::MENU).unwrap_or(0) != 0 {
         s.flags |= FLAG_MENU;
@@ -346,7 +377,7 @@ pub fn read<S: Source>(src: &S, update: u32) -> BlitzState {
     }
     s.holder = match get(v::HOLDER) {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // in 0..16
-        Some(h) if (0..SLOTS as i32).contains(&h) => h as u8,
+        Some(h) if (0..layout.slots() as i32).contains(&h) => h as u8,
         _ => 0xff,
     };
     s.slot_base = byte(get(v::SLOT_BASE), 0);
@@ -370,14 +401,14 @@ pub fn read<S: Source>(src: &S, update: u32) -> BlitzState {
         }
     }
     if s.slot_base != 0 {
-        for slot in 0..SLOTS {
+        for slot in 0..layout.slots() {
             if let Some(p) = worker_position(src, u32::from(s.slot_base) + slot as u32) {
                 s.slots[slot] = p;
                 s.slot_mask |= 1 << slot;
             }
         }
     }
-    if let Some(p) = worker_position(src, BALL_WORKER) {
+    if let Some(p) = worker_position(src, layout.ball_worker()) {
         s.ball = p;
         s.flags |= FLAG_BALL;
     }
@@ -638,6 +669,28 @@ mod tests {
         assert_eq!(s.holder, 9);
         assert_eq!(s.clock, 1234);
         assert_eq!(s.stats[0][1], 5901);
+    }
+
+    #[test]
+    fn reads_the_tutorial_through_its_own_table() {
+        assert_eq!(Layout::of_event(b"bl/bltz0005\0junk"), Some(Layout::Tutorial));
+        assert_eq!(Layout::Tutorial.number(166), Some(69));
+        assert_eq!(Layout::Tutorial.number(175), Some(80));
+        assert_eq!(Layout::Tutorial.number(52), None);
+        assert_eq!(Layout::Tutorial.number(11), None);
+        let f = fake(Layout::Tutorial, b"bl/bltz0005");
+        f.put(BLOCK + ST6_OFF + 0x10 * 166, &[3]); // Tidus's partner holds it
+        let s = read(&f, 5);
+        assert_eq!(s.flags & (FLAG_ACTIVE | FLAG_TUTORIAL | FLAG_MENU | FLAG_BALL), FLAG_ACTIVE | FLAG_TUTORIAL | FLAG_BALL);
+        assert_eq!(s.holder, 3);
+        assert_eq!((s.score_a, s.score_b, s.clock, s.half_length), (0, 0, 0, 0), "no score or clock");
+        // six swimmers, workers 2-7 (worker 4 has no position); the ball is worker 8
+        assert_eq!(s.slot_mask, 0b11_1011);
+        assert_eq!(s.slots[5], [7.0, -1.0, 70.0]);
+        assert_eq!(s.ball, [8.0, -1.0, 80.0]);
+        // the script parks v69 at 100 and 11 between drills: no holder
+        f.put(BLOCK + ST6_OFF + 0x10 * 166, &[11]);
+        assert_eq!(read(&f, 6).holder, 0xff);
     }
 
     #[test]

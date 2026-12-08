@@ -158,13 +158,15 @@ namespace FFXU.Runtime.UI.Blitz
 
         private void UpdateLabels()
         {
-            int scoreKey = State.ScoreA << 8 | State.ScoreB;
+            // the tutorial keeps no score or clock: the radar shows only the pool
+            int scoreKey = State.Tutorial ? -1 : State.ScoreA << 8 | State.ScoreB;
             if (scoreKey != _scoreKey)
             {
                 _scoreKey = scoreKey;
-                _score.text = ScoreText(State.ScoreA, State.ScoreB);
+                _score.text = scoreKey < 0 ? "" : ScoreText(State.ScoreA, State.ScoreB);
+                Ui.Show(_score, scoreKey >= 0);
             }
-            int left = State.SecondsLeft;
+            int left = State.Tutorial ? -1 : State.SecondsLeft;
             if (left != _clockKey)
             {
                 _clockKey = left;
