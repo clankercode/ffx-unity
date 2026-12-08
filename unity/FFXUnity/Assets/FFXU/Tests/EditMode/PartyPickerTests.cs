@@ -301,10 +301,11 @@ namespace FFXU.Tests
             Assert.That(d.Busy, Is.False);
 
             // clicking the same card again mid-walk keeps the walk intact without resetting attempts or double-tapping
-            Assert.That(d.Click(2, sel, 3.0), Is.True);
-            Assert.That(d.NextScan(sel, true, false, false, 3.0), Is.EqualTo(PartyPickerDriver.ScanDown));
-            Assert.That(d.Click(2, sel, 3.05), Is.True);
-            Assert.That(d.NextScan(sel, true, false, false, 3.05), Is.EqualTo(0));
+            var sel2 = State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2, 3 }, 4, 0, option: 4, update: 220));
+            Assert.That(d.Click(2, sel2, 3.0), Is.True);
+            Assert.That(d.NextScan(sel2, true, false, false, 3.0), Is.EqualTo(PartyPickerDriver.ScanDown));
+            Assert.That(d.Click(2, sel2, 3.05), Is.True);
+            Assert.That(d.NextScan(sel2, true, false, false, 3.05), Is.EqualTo(0));
         }
             [Test]
         public void TheStripListsTheMembersAPageStepsThroughAndClicksOthers()
