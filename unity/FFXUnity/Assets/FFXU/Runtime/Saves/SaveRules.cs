@@ -10,16 +10,10 @@ namespace FFXU.Runtime.Saves
     /// </summary>
     internal static class SaveRules
     {
-        /// <summary>Loading: free control in the field or on the world map, or the title (code 1).</summary>
-        internal static string LoadReason(int loadAvailability) => loadAvailability switch
-        {
-            1 => "",
-            3 => "Not in battle",
-            5 => "Not while the map is changing",
-            6 => "The title is not ready yet",
-            0 => "Not available yet",
-            _ => "Not during a cutscene",
-        };
+        /// <summary>Loading (lane B148, load anywhere): allowed everywhere a load can be made safely: free control, the
+        /// title, a cutscene, dialogue, a movie or a menu (the load takes control), a battle (left first) and a map
+        /// change (waited out). Refused only while the game's own save screen is open, or before the game runs.</summary>
+        internal static string LoadReason(int loadAvailability) => LoadRoute.Refusal(loadAvailability);
 
         /// <summary>Saving: free control in the field or on the world map only (code 1).</summary>
         internal static string SaveReason(int saveAvailability) => saveAvailability switch
@@ -152,8 +146,16 @@ namespace FFXU.Runtime.Saves
             return BeforeLoadingLabel(target);
         }
 
-        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved) =>
-            keepsProgress ? $"Load {name}? Your current progress is kept as a quick save first."
+        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved) => LoadPrompt(name, keepsProgress, unsaved, "");
+
+        /// <summary>
+        /// The load's question. <paramref name="leaves"/> (lane B148, <see cref="LoadRoute.Leaves"/>): what the load ends
+        /// ("this cutscene", "this battle"); there no quick save can be made, so none is promised, and the progress since
+        /// the last save is lost.
+        /// </summary>
+        internal static string LoadPrompt(string name, bool keepsProgress, bool unsaved, string leaves) =>
+            leaves.Length != 0 ? $"Load {name}? Leaves {leaves}; progress since your last save is lost."
+            : keepsProgress ? $"Load {name}? Your current progress is kept as a quick save first."
             : unsaved ? $"Load {name}? Unsaved progress will be lost."
             : $"Load {name}? Nothing has changed since your last save.";
 

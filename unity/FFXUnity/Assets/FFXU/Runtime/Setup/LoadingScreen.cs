@@ -41,6 +41,8 @@ namespace FFXU.Runtime.Setup
         internal static readonly string[] PictureFlags = { "--map-shots", "--map-bench", "--look-shot", "--look-bench", "--battle-ui-shots", "--firstrun-shot-dir", "--movie-screenshot" };
         /// <summary>True while the screen is up (or fading); the check and the timing read it.</summary>
         internal bool Shown { get; private set; }
+        /// <summary>The screen is off for this run (<c>--no-loading-screen</c>, picture and timing runs).</summary>
+        internal bool Off => _off;
         /// <summary>True on frames where LateUpdate passed waiting=true to LoadingView.</summary>
         internal bool Waiting => _view?.Waiting ?? false;
         /// <summary>Current opacity of LoadingView (0..1).</summary>
@@ -69,7 +71,7 @@ namespace FFXU.Runtime.Setup
             _off = GameSettings.Flag("no-loading-screen")
                 || IsAutomated(Environment.GetCommandLineArgs(), GameSettings.Int("devsave", 0)) && !check
                     && !GameSettings.Flag("selftest-popin") && !GameSettings.Flag("selftest-load-hold")
-                    && !GameSettings.Flag("selftest-results-load-flash");
+                    && !GameSettings.Flag("selftest-results-load-flash") && !GameSettings.Flag("selftest-load-anywhere");
             if (check) StartCoroutine(Check(GameSettings.Arg("loading-check")!));
         }
 
@@ -108,6 +110,8 @@ namespace FFXU.Runtime.Setup
 
         private void LateUpdate()
         {
+            // lane B148: the game's mix is ducked only while a load's cover holds (never left on by a skipped frame)
+            if (GameAudio.LoadDucked && !Saves.LoadCover.Rule.Active) GameAudio.LoadDucked = false;
             if (_off || GameHost.Instance is not { Started: true } host || host.View.Current is not { } snapshot) return;
             var world = StateView3D.Instance;
             if (world == null) return;
@@ -130,9 +134,17 @@ namespace FFXU.Runtime.Setup
                 SetupFlow.Instance is { Covering: true },
                 MovieView.Instance is { PictureVisible: true },
                 Time.realtimeSinceStartupAsDouble);
+            // Lane B148: a load holds the cover from its press until the loaded room is shown (B95's rule), through a
+            // battle being left or a scene the load takes over; one that leaves a scene shows it at once.
+            var cover = Saves.LoadCover.Rule;
+            bool loadCover = cover.Active && cover.Holding(Time.realtimeSinceStartupAsDouble, level, world.MapLevel ?? "",
+                snapshot.World.MapChange, world.LoadHeld, snapshot.World.EventFrame);
+            bool immediate = loadCover && cover.Immediate;
+            GameAudio.LoadDucked = immediate;
+            waiting |= loadCover;
             // Build during play too, so the next showcase can be instantiated before a wait begins.
             if (_view == null) { if (!waiting && !shown) return; Build(); }
-            _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory);
+            _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory, immediate);
             // While it shows, the screen holds the input: Escape opens no PC menu behind it (the menu draws below,
             // at sort order 10) and held keys are let go, so nothing moves unseen (PcMenuRouting: screenCaptured).
             if (_view.Visible != Shown) host.Capture(this, _view.Visible);

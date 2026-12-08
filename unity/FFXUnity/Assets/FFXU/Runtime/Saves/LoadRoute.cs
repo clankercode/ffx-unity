@@ -1,0 +1,98 @@
+#nullable enable
+
+namespace FFXU.Runtime.Saves
+{
+    /// <summary>What a load does from where the game is (lane B148, load anywhere).</summary>
+    internal enum LoadStep
+    {
+        /// <summary>Load now: free control, the title, or a scene the native load takes control from (codes 1, 7).</summary>
+        Load,
+        /// <summary>A battle runs: end it as an escape through the game's own end-of-battle path, then load (code 3).</summary>
+        LeaveBattle,
+        /// <summary>A map jump is queued or the title is not ready yet: wait a moment, then load (codes 5, 6).</summary>
+        Wait,
+        /// <summary>Unsafe or impossible: the game's own save screen is open, or no event runs yet (codes 8, 2, 0).</summary>
+        Refuse,
+    }
+
+    /// <summary>
+    /// The route a load takes from each place (lane B148), from the native <c>ffxu_load_availability</c> code
+    /// (<c>FfxGame.LoadAvailability</c>). No Unity types: testable.
+    /// </summary>
+    internal static class LoadRoute
+    {
+        internal static LoadStep Step(int loadAvailability) => loadAvailability switch
+        {
+            1 or 7 => LoadStep.Load,
+            3 => LoadStep.LeaveBattle,
+            5 or 6 => LoadStep.Wait,
+            _ => LoadStep.Refuse,
+        };
+
+        /// <summary>Why a load is refused here (empty: it is not).</summary>
+        internal static string Refusal(int loadAvailability) => Step(loadAvailability) != LoadStep.Refuse ? ""
+            : loadAvailability == 8 ? "Not while the game's save screen is open" : "Not available yet";
+
+        /// <summary>
+        /// What the load leaves, for its prompt ("Leaves this battle"): empty where nothing is left (free control, the
+        /// title). <paramref name="movie"/>: a movie is on screen; <paramref name="menu"/>: one of the game's menus is
+        /// open (the field menu, a shop).
+        /// </summary>
+        internal static string Leaves(int loadAvailability, bool movie, bool menu) => loadAvailability switch
+        {
+            3 => "this battle",
+            7 when movie => "this movie",
+            7 when menu => "this menu",
+            7 => "this cutscene",
+            5 => "this scene",
+            _ => "",
+        };
+    }
+
+    /// <summary>
+    /// One load waiting for its moment (lane B148): asks once for a battle to be left, waits out map changes, and fires
+    /// once the game allows the load, or gives up with the reason. After a battle was left, the load waits until the
+    /// game has allowed it for <see cref="SettleSeconds"/> (the field it returns to restarts its event first).
+    /// </summary>
+    internal sealed class LoadWait
+    {
+        internal const double SettleSeconds = 0.3, LimitSeconds = 30;
+        internal enum Act { None, Leave, Fire, Fail }
+        private double _since = -1, _allowedSince = -1;
+        private int _lastCode = -1;
+        internal bool Left { get; private set; }
+        internal string Reason { get; private set; } = "";
+
+        internal Act Tick(int code, double now)
+        {
+            if (_since < 0) _since = now;
+            if (code != _lastCode) _lastCode = code;
+            if (now - _since > LimitSeconds)
+            {
+                Reason = Left ? "The battle did not end, so nothing was loaded." : "The game did not allow the load in time.";
+                return Act.Fail;
+            }
+            var step = LoadRoute.Step(code);
+            // between a battle's end and the field it returns to, the game briefly has no event: wait it out
+            if (step == LoadStep.Refuse && Left && code != 8) step = LoadStep.Wait;
+            switch (step)
+            {
+                case LoadStep.Load:
+                    if (!Left) return Act.Fire;
+                    if (_allowedSince < 0) _allowedSince = now;
+                    return now - _allowedSince >= SettleSeconds ? Act.Fire : Act.None;
+                case LoadStep.LeaveBattle:
+                    _allowedSince = -1;
+                    if (Left) return Act.None;
+                    Left = true;
+                    return Act.Leave;
+                case LoadStep.Wait:
+                    _allowedSince = -1;
+                    return Act.None;
+                default:
+                    Reason = SaveRules.Refusal("Loading", LoadRoute.Refusal(code));
+                    return Act.Fail;
+            }
+        }
+    }
+}
