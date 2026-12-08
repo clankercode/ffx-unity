@@ -1451,10 +1451,16 @@ pub fn win_battle(mem: &mut impl Mem) -> Result<String, String> {
 /// `battle_end`) is left to end; a battle still opening (its read and start
 /// steps 3..=0x16 and 0x22, ffx-battle's `read`, which reach 1 once the opening
 /// message, transition and reads are done) is left alone and reported "not
-/// started yet", so the caller asks again.
+/// started yet", so the caller asks again. An active battle with a command
+/// queued or damage numbers up is also left for now ("busy"): the game's end
+/// step 2 waits for both to clear, but only step 1 runs the command queue
+/// (`MsBattleProcess_Order`), so ending then would hold the battle at 2.
 pub fn leave_battle(mem: &mut impl Mem) -> Result<String, String> {
     match STATUS.get(mem) {
         0 => Err("battle leave refused: not in a battle".into()),
+        1 if COMMAND_CUE_COUNT.get(mem) != 0 || ffx_battle::minor::bridge::NUMBERS_SHOWN.get(mem) != 0 => {
+            Ok("battle leave: the battle is busy (a command or its numbers); ask again".into())
+        }
         1 => {
             ffx_battle::menu::bridge::END_FORCED.set(mem, 3);
             STATUS.set(mem, 2);
@@ -2317,6 +2323,16 @@ mod tests {
         assert!(leave_battle(&mut mem).unwrap().contains("END_FORCED=3"));
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 3);
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);
+        m.put(0x0112_a8e0, &[1]);
+        m.put(0x0112_c9f1, &[0]);
+        for (addr, what) in [(0x0112_bde1u32, "a queued command"), (0x0112_c9d5, "damage numbers")] {
+            m.put(addr, &[1]);
+            let mut mem = Overlay::new(&m);
+            assert!(leave_battle(&mut mem).unwrap().contains("busy"), "{what}");
+            assert_eq!(mem.read::<u8>(0x0112_a8e0), 1, "{what}: step 1 runs on, so the queue drains");
+            assert_eq!(mem.read::<u8>(0x0112_c9f1), 0);
+            m.put(addr, &[0]);
+        }
         for ending in [0x17u8, 0x21] {
             m.put(0x0112_a8e0, &[ending]);
             assert!(leave_battle(&mut Overlay::new(&m)).unwrap().contains("already ending"));
