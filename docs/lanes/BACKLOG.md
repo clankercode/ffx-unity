@@ -1370,7 +1370,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 - **Thunder Plains shadow bugs** (owner, 2026-12-08 17:2x, devsave 52 in `kami01`: "there are some shadow bugs, but
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,
-  where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms.
+  where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms. Lane B149 `room-shadows`
+  (agy, 2026-12-08 18:2x, brief `docs/lanes/briefs/B149-room-shadows.md`) finds and fixes them without waiting.
 
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
