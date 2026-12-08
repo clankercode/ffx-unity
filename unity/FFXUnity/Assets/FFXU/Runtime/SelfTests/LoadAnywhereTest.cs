@@ -220,8 +220,8 @@ namespace FFXU.Runtime
                     if (now - _at > 1 && now - _lastTap > 1.5) { _host!.TapUpdates(Triangle); _lastTap = now; }
                     return false;
                 case Place.Battle:
-                    return w.Battle && StateView3D.Instance?.MapLevel == w.Level && s.Menus.BattleIds.Length >= 2
-                        && ui.Battle.Commands.Cursor >= 0 && game.LoadAvailability == 3;
+                    // the battle shown and the game saying so (its intro messages may still run: the route is the same)
+                    return w.Battle && StateView3D.Instance?.MapLevel == w.Level && game.LoadAvailability == 3 && now - _at > 3;
                 case Place.MapChange:
                     // the developer save's jump is queued (or its new map not started): code 5 is the place
                     return game.LoadAvailability == 5 || w.MapChange;
