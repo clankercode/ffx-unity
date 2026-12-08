@@ -490,6 +490,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
             if (_disposed || !_renderRequested || _drawnFrame == Time.frameCount || cameras.Count == 0) return;
+            // review (B160): never inside the water mirror's inverted render (members inside out), only the world's
+            if (!OffscreenStage.Allow(cameras)) return;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             _rpFrame = Time.frameCount;
             EnsureTargets();
