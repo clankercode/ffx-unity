@@ -130,3 +130,25 @@
 .name-entry-confirm:hover { background-color: #2c5b63; border-color: #f3c787; color: #ffe1aa; }
 .name-entry-confirm:disabled, .name-entry-confirm:disabled:hover, .name-entry-confirm:disabled.save-button-selected, .name-entry-confirm:disabled.save-button-selected:hover, .name-entry-confirm-disabled, .name-entry-confirm-disabled:hover, .name-entry-confirm-disabled.save-button-selected, .name-entry-confirm-disabled.save-button-selected:hover { background-color: #243034; border-color: #56676b; color: #879497; opacity: 0.6; }
 .name-entry-help { color: #ace0d4; font-size: 14px; margin: 2px 0 0 2px; white-space: normal; }
+
+/* Lane B144 (text-wrap): every multiline text field wraps at word boundaries (and breaks long words without spaces)
+   and styles its vertical scrollbar to match the panel palette. Unity uses --multiline when verticalScrollerVisibility
+   is Hidden and --multiline--scroll-view when Auto or AlwaysVisible, so both selectors are covered. */
+.unity-base-text-field__input--multiline,
+.unity-base-text-field__input--multiline--scroll-view {
+    white-space: normal;
+    overflow: hidden;
+    min-width: 0;
+}
+.unity-base-text-field__input--multiline .unity-text-element--inner-input-field-component,
+.unity-base-text-field__input--multiline--scroll-view .unity-text-element--inner-input-field-component--scroll-view {
+    white-space: normal;
+    min-width: 0;
+}
+.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical { width: 10px; border-width: 0; background-color: rgba(0,0,0,0); }
+.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical > .unity-repeat-button { display: none; }
+.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical > .unity-slider { margin-top: 0; margin-bottom: 0; width: 10px; }
+.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__tracker { background-color: #0d2730; border-width: 0; }
+.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; background-color: #4c777a; border-width: 0; border-radius: 3px; }
+.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: #84c8ba; }
+.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
