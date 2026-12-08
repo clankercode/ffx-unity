@@ -396,6 +396,10 @@ public sealed class GameStateView
     private float _cachedAlpha = float.NaN;
     private bool _cachedOwnCamera;
     private bool _cachedCut;
+    private float _cachedViewAspect = float.NaN;
+    private float _cachedViewScaleY = float.NaN;
+    private bool _cachedWiderCull;
+    private readonly Plane[] _frustumPlanes = new Plane[6];
 
     /// <summary>Test seam: overrides <see cref="Time.frameCount"/> in EditMode when non-negative.</summary>
     internal int FrameOverride = -1;
@@ -517,7 +521,11 @@ public sealed class GameStateView
     /// only these bits says "hidden for the game's camera, for nothing else". A culled character still moves and
     /// animates (<c>Ch_CalcMain</c> runs it after that mask), so its snapshot matrix and bones are live.
     /// </summary>
-    public const byte CameraHideBits = 0x28;
+    /// <summary><c>+0x180</c> bit 3: render instance outside the game camera's 16:9/4:3 frustum (<c>graphicCharacterInstanceIsVisible</c>).</summary>
+    public const byte FrustumHideBit = 0x08;
+    /// <summary><c>+0x180</c> bit 5: farther from the game camera than the character's clip distance (<c>ChrSetClipZ</c>, <c>+0x174</c>).</summary>
+    public const byte DistanceHideBit = 0x20;
+    public const byte CameraHideBits = FrustumHideBit | DistanceHideBit;
     /// <summary><c>+0x194</c> bit 11 (<c>F_CLIP</c>): <c>Ch_CullByDistance</c> may cull the character.</summary>
     public const uint CullApplies = 0x800;
     /// <summary><c>+0x194</c> bit 13 (<c>F_DRAW_EFFECT</c>): hidden while magic 0x280 or 0x245 plays.</summary>
@@ -534,10 +542,20 @@ public sealed class GameStateView
     /// from a table the snapshot does not carry, so it keeps the game's choice). A character with no bones has no
     /// model read yet and is left as the game has it.
     /// </summary>
-    public static bool CulledByGameCamera(Actor a, int magic)
+    public static bool CulledByGameCamera(Actor a, int magic) => CulledByGameCameraBits(a, magic, CameraHideBits);
+
+    /// <summary>
+    /// Lane B159: the game hid the character solely because its render instance fell outside the game camera's narrow
+    /// 16:9/4:3 frustum (<see cref="FrustumHideBit"/> alone, never <see cref="DistanceHideBit"/> <c>ChrSetClipZ</c> and
+    /// never script/event/battle hides). On widescreen or Vert- viewports, Unity's camera sees wider/taller than the
+    /// game's frustum, so these actors must be drawn when they intersect Unity's padded camera frustum.
+    /// </summary>
+    public static bool CulledByGameFrustum(Actor a, int magic) => CulledByGameCameraBits(a, magic, FrustumHideBit);
+
+    private static bool CulledByGameCameraBits(Actor a, int magic, byte allowedBits)
     {
         if (a.Drawn || (a.Flags & CullApplies) == 0) return false;
-        if (a.Hidden == 0 || (a.Hidden & ~CameraHideBits) != 0) return false;
+        if (a.Hidden == 0 || (a.Hidden & ~allowedBits) != 0) return false;
         if ((a.Flags2 & Purged) != 0 || !(a.Alpha > 0) || ZeroSize(a.World) || a.Bones.Count == 0) return false;
         int kind = a.Id >> 12;
         if (magic == 0x13c && (kind == 0 || kind == 3)) return false;
@@ -578,12 +596,56 @@ public sealed class GameStateView
 
     /// <summary>
     /// Whether to show the character. With the game's camera (<paramref name="ownCamera"/> false) it is
-    /// <see cref="Drawn(Actor)"/>, exactly as before. With FFXU's own camera (Third, First, Free) a character the game hid
-    /// only for its camera is shown too (<see cref="CulledByGameCamera"/>), and Unity's own frustum culling decides the
-    /// view. Distance: everything the game keeps loaded is shown (the game's clip distance is not applied from our
-    /// camera): the rooms' clip distances are set for the game's fixed views, and the owner's goal is no pop-in.
+    /// <see cref="Drawn(Actor)"/>, plus (via the wider-frustum overload) actors culled solely by the game's narrow
+    /// 16:9/4:3 frustum when Unity's viewport sees wider/taller. With FFXU's own camera (Third, First, Free) a character
+    /// the game hid only for its camera is shown too (<see cref="CulledByGameCamera"/>), and Unity's own frustum culling
+    /// decides the view.
     /// </summary>
     public static bool Shows(Actor a, int magic, bool ownCamera) => Drawn(a) || ownCamera && CulledByGameCamera(a, magic);
+
+    /// <summary>
+    /// Lane B159: Game-camera overload that also shows characters culled solely by the game's narrow frustum
+    /// (<see cref="CulledByGameFrustum"/>) when Unity's viewport extends past the game's aspect and the actor falls inside
+    /// Unity's padded camera frustum (<paramref name="widerInFrustum"/>). Preserves <c>ChrSetClipZ</c> (<c>0x20</c>) and
+    /// all script/event/battle hides.
+    /// </summary>
+    public static bool Shows(Actor a, int magic, bool ownCamera, bool widerInFrustum) =>
+        Drawn(a) || (ownCamera ? CulledByGameCamera(a, magic) : widerInFrustum && CulledByGameFrustum(a, magic));
+
+    /// <summary>Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> disables wider-viewport frustum un-culling.</summary>
+    internal static bool LegacyGameFrustumCull = GameSettings.Flag("missing-geo-legacy");
+
+    /// <summary>Half-extent (world units) of the padded bounding box tested around a frustum-culled actor's root.</summary>
+    internal const float FrustumActorHalfExtent = 35f;
+
+    /// <summary>
+    /// Lane B159: true when Unity's viewport sees wider or taller than the game camera's own frustum
+    /// (e.g. 21:9 widescreen over 16:9, 16:9 over a 4:3 room, or Vert- portrait).
+    /// </summary>
+    internal static bool ViewWiderThanGame(Viewport.Frame frame, float gameAspect)
+    {
+        float baseAspect = float.IsFinite(gameAspect) && gameAspect > 0.5f ? gameAspect : Viewport.GameAspect;
+        return frame.WindowAspect > baseAspect + 0.01f || frame.VertMinus;
+    }
+
+    /// <summary>Computes the 6 frustum planes of Unity's game camera for <paramref name="c"/> and <paramref name="frame"/>.</summary>
+    internal static void GameFrustumPlanes(in CameraFrame c, in Viewport.Frame frame, Plane[] into)
+    {
+        float squeeze = c.Squeezed ? 4f / 3f : 1f;
+        float far = StateView3D.CameraFarClip(c.Far);
+        var proj = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0f, 0.5f, far);
+        var worldToCam = Matrix4x4.Scale(new Vector3(1f, 1f, -1f))
+            * Matrix4x4.TRS(c.Transform.Origin, c.Transform.Rotation, Vector3.one).inverse;
+        GeometryUtility.CalculateFrustumPlanes(proj * worldToCam, into);
+    }
+
+    /// <summary>True when a generous box around <paramref name="rootOrigin"/> intersects <paramref name="planes"/>.</summary>
+    internal static bool InPaddedFrustum(Plane[] planes, Vector3 rootOrigin)
+    {
+        var box = new Bounds(rootOrigin + Vector3.up * 12f,
+            new Vector3(FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f));
+        return GeometryUtility.TestPlanesAABB(planes, box);
+    }
 
     /// <summary>
     /// FFXU's own camera draws this frame (Third, First or Free: <see cref="Cameras.CameraModes.Drawn"/>, decided in its
@@ -610,6 +672,9 @@ public sealed class GameStateView
             return ActorFrameList.Empty;
         int frame = FrameOverride >= 0 ? FrameOverride : Time.frameCount;
         bool own = OwnCamera;
+        var vpFrame = Viewport.Current;
+        bool widerCull = !own && !GameCameraCull && !LegacyGameFrustumCull
+            && Current.Camera.Valid && ViewWiderThanGame(vpFrame, Current.Camera.Aspect);
         if (_cachedActors != null
             && _cachedFrame == frame
             && _cachedDecoded == Decoded
@@ -617,9 +682,17 @@ public sealed class GameStateView
             && ReferenceEquals(_cachedPrevious, Previous)
             && _cachedAlpha == Alpha
             && _cachedOwnCamera == own
-            && _cachedCut == Cut)
+            && _cachedCut == Cut
+            && _cachedWiderCull == widerCull
+            && (!widerCull || (_cachedViewAspect == vpFrame.WindowAspect && _cachedViewScaleY == vpFrame.ScaleY)))
         {
             return _cachedActors;
+        }
+        bool hasFrustum = false;
+        if (widerCull && Camera() is { } camFrame)
+        {
+            GameFrustumPlanes(camFrame, vpFrame, _frustumPlanes);
+            hasFrustum = true;
         }
         var prev = PreviousOf();
         var cur = Current.Actors;
@@ -643,7 +716,8 @@ public sealed class GameStateView
                 root = new Transform3D(
                     new Basis(Quaternion.Slerp(_prevRots[i], _curRots[i], alpha)),
                     Vector3.Lerp(_prevRoots[i].Origin, _curRoots[i].Origin, alpha));
-            list.Add(new ActorFrame(a, p, root, Shows(a, magic, own), alpha));
+            bool widerInFrustum = hasFrustum && CulledByGameFrustum(a, magic) && InPaddedFrustum(_frustumPlanes, root.Origin);
+            list.Add(new ActorFrame(a, p, root, Shows(a, magic, own, widerInFrustum), alpha));
         }
         _cachedActors = view;
         _cachedFrame = frame;
@@ -653,6 +727,9 @@ public sealed class GameStateView
         _cachedAlpha = alpha;
         _cachedOwnCamera = own;
         _cachedCut = Cut;
+        _cachedWiderCull = widerCull;
+        _cachedViewAspect = vpFrame.WindowAspect;
+        _cachedViewScaleY = vpFrame.ScaleY;
         ActorsRebuildCount++;
         return view;
     }
