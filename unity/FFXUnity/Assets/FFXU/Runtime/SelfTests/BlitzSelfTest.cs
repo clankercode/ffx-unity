@@ -1,0 +1,298 @@
+// FFXU (lane B154, blitz-ui): the blitzball match self-test. Gets into room 62's match (a warp, or the story's own
+// way in), then plays it: each update it logs what the game shows (its message windows and their choices, the menu
+// mask, the event) and takes pictures; choice windows are answered with Confirm, so the game decides every play.
+#nullable enable
+using System;
+using System.Collections;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.UI;
+using UnityEngine;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// <c>--selftest-blitz --devsave=N --assume-focus [--blitz-warp=MAP,ENT] [--blitz-shots=DIR]
+    /// [--blitz-seconds=S] [--blitz-shot-every=S]</c>: waits for field control, warps when asked (room 62 entrance 0 is
+    /// the story match), then for <c>--blitz-seconds</c> logs one line per second of game state and every change of
+    /// message window, answering the game's choice windows with Confirm and plain waiting windows with Confirm too.
+    /// Pictures every <c>--blitz-shot-every</c> seconds and at each new choice window. Passes when room 62 ran a
+    /// <c>bltz</c> event and the game left it for room 124 (the story's return), or when the time ran out with the
+    /// match still running (probe mode, <c>--blitz-probe</c>). Fails when nothing changes for 20 s.
+    /// </summary>
+    internal sealed class BlitzSelfTest : MonoBehaviour
+    {
+        private const int ConfirmScan = 0x1c;
+        private const ushort MatchRoom = 62;
+        private const ushort StoryReturnRoom = 124;
+        internal const double StallSeconds = 20.0;
+
+        /// <summary>Parses <c>--blitz-warp=MAP[,ENT]</c>; true only when an explicit non-negative map id is given.</summary>
+        internal static bool ParseWarp(string? warp, out int map, out int entrance)
+        {
+            map = -1; entrance = 0;
+            if (string.IsNullOrWhiteSpace(warp)) return false;
+            var parts = warp.Split(',');
+            if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m) || m < 0) return false;
+            map = m;
+            if (parts.Length >= 2 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int e) && e >= 0)
+                entrance = e;
+            return true;
+        }
+
+        /// <summary>Whether the self-test has gone past <see cref="StallSeconds"/> without any observed change.</summary>
+        internal static bool HasStalled(double now, double lastChange) => now - lastChange > StallSeconds;
+
+        /// <summary>Whether the game is actually inside the blitzball match room (room 62, not the map 355 tutorial).</summary>
+        internal static bool IsInMatchRoom(int map, string? ev) =>
+            map == MatchRoom && ev != null && ev.IndexOf("bltz", StringComparison.Ordinal) >= 0;
+
+        private string? _shots;
+        private bool _done, _probe;
+        private int _warpMap = -1, _warpEntrance, _warpStory;
+        private double _seconds = 600, _shotEvery = 5;
+        private int _shot;
+        private double _speed = 1;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-blitz"))
+                new GameObject("Blitz self-test").AddComponent<BlitzSelfTest>();
+        }
+
+        private void Start()
+        {
+            _shots = GameSettings.Arg("blitz-shots");
+            if (_shots != null)
+            {
+                _shots = Path.GetFullPath(Path.IsPathRooted(_shots) ? _shots : Path.Combine(Paths.Data, _shots));
+                Directory.CreateDirectory(_shots);
+            }
+            _probe = GameSettings.Flag("blitz-probe");
+            if (ParseWarp(GameSettings.Arg("blitz-warp"), out int warpMap, out int warpEnt))
+            {
+                _warpMap = warpMap;
+                _warpEntrance = warpEnt;
+            }
+            _warpStory = GameSettings.Int("blitz-warp-story", 0);
+            _seconds = Math.Max(10, GameSettings.Int("blitz-seconds", 600));
+            _shotEvery = Math.Max(1, GameSettings.Int("blitz-shot-every", 5));
+            _speed = Math.Clamp(GameSettings.Int("blitz-speed", 1), 1, 8);
+            StartCoroutine(Run());
+        }
+
+        private IEnumerator Run()
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 150;
+            GameHost? host = null;
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                host = GameHost.Instance;
+                if (host is { Error: { Length: > 0 } err }) { Finish(false, $"host error: {err}"); yield break; }
+                if (host is { Started: true } && host.View.Current is { } s && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)) break;
+                yield return null;
+            }
+            if (host?.View.Current is not { } first) { Finish(false, "no field room within 150 s"); yield break; }
+            Log($"start: map {first.World.Map} event {first.World.Event} story {first.World.Story} ctl {first.World.PlayerControl}");
+            bool warped = _warpMap < 0;
+            double nextWarp = 0;
+
+            bool sawMatch = false, sawBltz = false;
+            double end = Time.realtimeSinceStartupAsDouble + _seconds;
+            double nextLine = 0, nextShot = 0, lastChange = Time.realtimeSinceStartupAsDouble;
+            string lastKey = "";
+            uint lastTapUpdate = 0;
+            var ui = Ui.Instance;
+            while (Time.realtimeSinceStartupAsDouble < end)
+            {
+                yield return null;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (host.Error.Length != 0) { Finish(false, $"host error: {host.Error}"); yield break; }
+                if (HasStalled(now, lastChange))
+                { Finish(false, $"no state change for {StallSeconds:F0} s: {lastKey}"); yield break; }
+                if (host.View.Current is not { } s) continue;
+                if (!warped && now >= nextWarp && s.World.PlayerControl && s.World.Story >= _warpStory)
+                {
+                    nextWarp = now + 2;
+                    if (host.Game!.RequestMapJump(_warpMap, _warpEntrance)) { warped = true; Log($"warp accepted to {_warpMap},{_warpEntrance}"); }
+                    else Log($"warp refused: {host.Game.LastError}");
+                }
+                bool inMatch = IsInMatchRoom(s.World.Map, s.World.Event);
+                if (s.World.Map == MatchRoom && !sawMatch)
+                {
+                    sawMatch = true;
+                    if (_speed != 1) host.Game!.SetSpeed(1);
+                }
+                else if (!sawMatch && _speed != 1 && Math.Abs(host.Game!.Speed - _speed) > 0.01) host.Game.SetSpeed(_speed);
+                if (inMatch) sawBltz = true;
+                if (sawBltz && s.World.Map == StoryReturnRoom && !_probe)
+                {
+                    yield return Capture("zz-returned");
+                    Finish(true, $"match ran in room {MatchRoom} and the story returned to room {StoryReturnRoom}");
+                    yield break;
+                }
+                bool frames = host.Game!.ReadMessageWindows(s.Update, _frames);
+                string key = Describe(s, ui, frames ? _frames : null);
+                if (key != lastKey)
+                {
+                    Log($"u{s.Update} {key}");
+                    lastKey = key;
+                    lastChange = now;
+                }
+                // a choice window open (state 2) for ChoiceHoldUpdates: its picture, fully drawn, then the answer
+                int openFor = ChoiceOpenFor(s, ref _choiceSince, ref _choiceText, ui);
+                if (openFor >= ChoiceHoldUpdates / 2 && !_choiceShot && sawMatch)
+                {
+                    _choiceShot = true;
+                    yield return Capture("choice");
+                }
+                if (openFor < 0) _choiceShot = false;
+                if (now >= nextLine)
+                {
+                    nextLine = now + 1;
+                    Log($"tick u{s.Update} map {s.World.Map} ev {s.World.Event} story {s.World.Story} ctl {s.World.PlayerControl}"
+                        + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}");
+                }
+                if (now >= nextShot && sawMatch)
+                {
+                    nextShot = now + _shotEvery;
+                    yield return Capture("t");
+                }
+                // answer the game's windows: a choice or a plain waiting window, one Confirm tap at a time
+                if (unchecked(s.Update - lastTapUpdate) >= 20 && (openFor < 0 || openFor >= ChoiceHoldUpdates))
+                {
+                    int scan = KeyFor(s, ui);
+                    if (scan != 0)
+                    {
+                        lastTapUpdate = s.Update;
+                        host.TapUpdates(scan, 2);
+                    }
+                }
+            }
+            if (_probe && sawMatch && sawBltz) { Finish(true, $"probe: room {MatchRoom} seen (bltz event {sawBltz})"); yield break; }
+            Finish(false, $"time out: match room seen {sawMatch}, bltz event {sawBltz}, last {lastKey}");
+        }
+
+        private const int ChoiceHoldUpdates = 15;
+        private readonly FFXU.Interop.MessageWindows _frames = new();
+        private uint _choiceSince;
+        private string? _choiceText;
+        private bool _choiceShot;
+
+        /// <summary>Updates the open choice window (state 2) has been open with its text, -1 none.</summary>
+        private static int ChoiceOpenFor(Snapshot s, ref uint since, ref string? text, Ui? ui)
+        {
+            foreach (var m in s.Messages)
+            {
+                if (m.State != 2 || m.Choice < 0 || (m.Flags >> 8) == 0) continue;
+                string t = ui?.GameText is { } g ? g.Message(s, m) : m.Window.ToString(CultureInfo.InvariantCulture);
+                if (t != text) { text = t; since = s.Update; }
+                return (int)unchecked(s.Update - since);
+            }
+            text = null;
+            return -1;
+        }
+
+        // the effect capture's draws by pass (Main, Dtt, AfterPost, Ui2d, Undrawn): where the game's 2D sprites go
+        private static string PassCounts()
+        {
+            var frame = FFXU.Runtime.Effects.EffectsRuntime.Instance?.Draw?.Capture;
+            if (frame == null) return "-";
+            Span<int> n = stackalloc int[5];
+            foreach (var d in frame.Draws)
+                if (d.Pass >= 0 && d.Pass < 5) n[d.Pass]++;
+            return $"{n[0]}/{n[1]}/{n[2]}/{n[3]}/{n[4]}";
+        }
+
+        private const int DownScan = 0xd0, TriangleScan = 0x2f;
+
+        // The key the game waits for: in the tutorial's topic list (bltz0005, the last row ends it) Down to the last
+        // row, then Confirm; a "press [V]" prompt gets Triangle (V); any other choice or waiting window Confirm.
+        private static int KeyFor(Snapshot s, Ui? ui)
+        {
+            bool tutorial = s.World.Event.IndexOf("bltz0005", StringComparison.Ordinal) >= 0;
+            foreach (var m in s.Messages)
+            {
+                if (m.State != 2) continue;
+                int rows = (int)(m.Flags >> 8);
+                if (tutorial && m.Choice >= 0 && rows > 4 && m.Choice < rows - 1) return DownScan;
+                string text = ui?.GameText is { } t ? MessageView.Clean(t.Message(s, m)) : "";
+                if (text.IndexOf("[V]", StringComparison.Ordinal) >= 0) return TriangleScan;
+            }
+            return WantsConfirm(s) ? ConfirmScan : 0;
+        }
+
+        private static bool WantsConfirm(Snapshot s)
+        {
+            foreach (var m in s.Messages)
+            {
+                if (m.State != 2) continue;
+                if (m.Choice >= 0 && (m.Flags >> 8) > 0) return true;
+                if ((m.Mode & 0x10) != 0) return true;
+            }
+            return false;
+        }
+
+        private static string Describe(Snapshot s, Ui? ui, FFXU.Interop.MessageWindows? frames)
+        {
+            var b = new StringBuilder();
+            b.Append("map ").Append(s.World.Map).Append(" ev ").Append(s.World.Event);
+            foreach (var m in s.Messages)
+            {
+                if (m.State == 0) continue;
+                b.Append(" | w").Append(m.Window).Append(" st").Append(m.State).Append(" mode 0x").Append(m.Mode.ToString("x"))
+                    .Append(" at ").Append(m.X).Append(',').Append(m.Y);
+                if (frames != null && m.Window < FFXU.Interop.MessageWindows.Count && frames.Frames[m.Window].Known)
+                    b.Append(" a").Append(frames.Frames[m.Window].Anchor).Append(" k").Append(frames.Frames[m.Window].Kind);
+                if (m.Choice >= 0 && (m.Flags >> 8) > 0)
+                    b.Append(" choice ").Append(m.Choice).Append('/').Append(m.Flags >> 8);
+                string text = ui?.GameText is { } t ? MessageView.Clean(t.Message(s, m)) : "";
+                text = text.Replace('\n', ' ');
+                if (text.Length > 90) text = text.Substring(0, 90);
+                b.Append(" \"").Append(text).Append('"');
+            }
+            return b.ToString();
+        }
+
+        private IEnumerator Capture(string tag)
+        {
+            if (_shots == null) yield break;
+            string path = Path.Combine(_shots, $"{_shot++:D3}-{tag}.png");
+            yield return new WaitForEndOfFrame();
+            Texture2D? tex = null, rgb = null;
+            try
+            {
+                tex = ScreenCapture.CaptureScreenshotAsTexture();
+                rgb = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+                rgb.SetPixels32(tex.GetPixels32());
+                rgb.Apply();
+                File.WriteAllBytes(path, rgb.EncodeToPNG());
+                Log($"picture {path}");
+            }
+            finally
+            {
+                if (tex != null) Destroy(tex);
+                if (rgb != null) Destroy(rgb);
+            }
+        }
+
+        private static void Log(string line) => Debug.Log("ffx selftest blitz: " + line);
+
+        private void Finish(bool pass, string why)
+        {
+            if (_done) return;
+            _done = true;
+            Log($"{(pass ? "PASS" : "FAIL")} ({why})");
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return null;
+            Application.Quit(pass ? 0 : 1);
+        }
+    }
+}
