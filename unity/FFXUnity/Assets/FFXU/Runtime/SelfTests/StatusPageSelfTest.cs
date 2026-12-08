@@ -156,9 +156,10 @@ namespace FFXU.Runtime.SelfTests
             // Switch member via R1 if > 1 member.
             if (statusPage.State.MemberCount > 1)
             {
+                yield return WaitUntil("status input ready", () => statusPage.State.InputReady, StallSeconds);
+                if (_done) yield break;
                 byte beforeChr = statusPage.State.ChrId;
-                host.TapUpdates(R1Scan);
-                yield return WaitUntil("status R1 switch", () => statusPage.State.ChrId != beforeChr, StallSeconds);
+                yield return TapUntil(host, R1Scan, "status R1 switch", () => statusPage.State.ChrId != beforeChr);
                 if (_done) yield break;
                 Debug.Log($"ffx selftest status-page: Status switched member {beforeChr} -> {statusPage.State.ChrId} ({statusPage.Model.MemberName})");
                 CheckBounds("Status-Member2", statusPage.PanelBounds, statusPage.BackButton.panel);
@@ -166,15 +167,13 @@ namespace FFXU.Runtime.SelfTests
             }
 
             // Open Status sub-page via Confirm (Auto-Abilities), verify InSubPage, then Back to main Status.
-            host.TapUpdates(ConfirmScan);
-            yield return WaitUntil("status sub-page open", () => statusPage.State.InSubPage, StallSeconds);
+            yield return TapUntil(host, ConfirmScan, "status sub-page open", () => statusPage.State.InSubPage);
             if (_done) yield break;
             Debug.Log($"ffx selftest status-page: Status sub-page {statusPage.State.SubPage} '{statusPage.Model.SubPageTitle}' cmds={statusPage.Model.SubCommands.Count}");
-            yield return WaitSeconds(0.2);
+            yield return WaitSeconds(0.25);
             yield return Capture("03-status-subpage.png");
 
-            host.TapUpdates(CancelScan);
-            yield return WaitUntil("status sub-page back", () => statusPage.Open && !statusPage.State.InSubPage, StallSeconds);
+            yield return TapUntil(host, CancelScan, "status sub-page back", () => statusPage.Open && !statusPage.State.InSubPage && statusPage.State.InputReady);
             if (_done) yield break;
 
             // Measure open cost on Status.
@@ -185,10 +184,9 @@ namespace FFXU.Runtime.SelfTests
             }
 
             // Close Status back to Triangle main menu.
-            host.TapUpdates(CancelScan);
-            yield return WaitUntil("status close", () => !statusPage.Open && ((host.View.Current?.Menus.MainMask ?? 0) & (1u << 6)) == 0, StallSeconds);
+            yield return TapUntil(host, CancelScan, "status close", () => !statusPage.Open && ((host.View.Current?.Menus.MainMask ?? 0) & (1u << 6)) == 0);
             if (_done) yield break;
-            yield return WaitSeconds(0.25);
+            yield return WaitSeconds(0.35);
 
             // ---- 2. Open Triangle › Overdrive ----
             yield return OpenMainOption(host, ui!, OverdriveId, "Overdrive", 21);
@@ -289,8 +287,7 @@ namespace FFXU.Runtime.SelfTests
                 if (m + 1 < memberChecks)
                 {
                     byte prev = overdrivePage.State.ChrId;
-                    host.TapUpdates(R1Scan);
-                    yield return WaitUntil("overdrive R1 switch", () => overdrivePage.State.ChrId != prev, StallSeconds);
+                    yield return TapUntil(host, R1Scan, "overdrive R1 switch", () => overdrivePage.State.ChrId != prev);
                     if (_done) yield break;
                     yield return WaitSeconds(0.15);
                 }
@@ -306,27 +303,18 @@ namespace FFXU.Runtime.SelfTests
             }
 
             // Close Overdrive (back to bar if in list, then close to main menu).
-            for (int step = 0; step < 3 && overdrivePage.Open; step++)
-            {
-                host.TapUpdates(CancelScan);
-                yield return WaitSeconds(0.35);
-            }
-            yield return WaitUntil("overdrive close", () => !overdrivePage.Open && ((host.View.Current?.Menus.MainMask ?? 0) & (1u << 21)) == 0, StallSeconds);
+            yield return TapUntil(host, CancelScan, "overdrive close", () => !overdrivePage.Open && ((host.View.Current?.Menus.MainMask ?? 0) & (1u << 21)) == 0);
             if (_done) yield break;
 
             // ---- 3. Verify another Triangle page (Items) still opens unaffected ----
-            yield return WaitSeconds(0.2);
+            yield return WaitSeconds(0.25);
             yield return OpenMainOption(host, ui!, ItemsId, "Items", 3);
             if (_done) yield break;
             Debug.Log("ffx selftest status-page: verified Items page still opens cleanly");
-            for (int step = 0; step < 3 && ((host.View.Current?.Menus.MainMask ?? 0) & (1u << 3)) != 0; step++)
-            {
-                host.TapUpdates(CancelScan);
-                yield return WaitSeconds(0.35);
-            }
+            yield return TapUntil(host, CancelScan, "items close", () => ((host.View.Current?.Menus.MainMask ?? 0) & (1u << 3)) == 0);
+            if (_done) yield break;
             // Close Triangle main menu back to field.
-            host.TapUpdates(CancelScan);
-            yield return WaitUntil("field return", () => (host.View.Current?.Menus.MainMask ?? 0) == 0, StallSeconds);
+            yield return TapUntil(host, CancelScan, "field return", () => (host.View.Current?.Menus.MainMask ?? 0) == 0);
             if (_done) yield break;
 
             Finish(true, $"PASS status+overdrive modeSwitch={testedModeSwitch}");
@@ -356,20 +344,31 @@ namespace FFXU.Runtime.SelfTests
                 yield break;
             }
 
-            for (int guard = 0; guard < 24; guard++)
+            double walkStart = Time.realtimeSinceStartupAsDouble;
+            while (!_done)
             {
-                int cur = host.View.Current!.Menus.MainCursor;
+                var curSnap = host.View.Current;
+                if (curSnap == null || (curSnap.Menus.MainMask & 2u) == 0)
+                {
+                    Finish(false, $"main menu closed while walking to {label}");
+                    yield break;
+                }
+                int cur = curSnap.Menus.MainCursor;
                 if (cur == targetRow) break;
-                int count = host.View.Current!.Menus.MainOptionList.Count;
-                int down = (targetRow - cur + count) % count;
-                int up = (cur - targetRow + count) % count;
-                host.TapUpdates(down <= up ? DownScan : UpScan);
-                int prev = cur;
-                yield return WaitUntil($"main cursor {label}", () => host.View.Current!.Menus.MainCursor != prev, StallSeconds);
-                if (_done) yield break;
+                if (Time.realtimeSinceStartupAsDouble - walkStart > StallSeconds)
+                {
+                    Finish(false, $"stalled walking main cursor from {cur} to {targetRow} ({label})");
+                    yield break;
+                }
+                int count = curSnap.Menus.MainOptionList.Count;
+                int scan = ItemsDriver.StepVerticalWrap(cur, targetRow, count);
+                if (scan == 0) scan = DownScan;
+                host.TapUpdates(scan);
+                yield return WaitUpdates(host, 6);
             }
+            if (_done) yield break;
 
-            yield return WaitSeconds(0.2);
+            yield return WaitUpdates(host, 6);
             host.TapUpdates(ConfirmScan);
             double openStart = Time.realtimeSinceStartupAsDouble;
             double lastConfirm = openStart;
@@ -382,7 +381,7 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"timed out opening {label} (mask=0x{host.View.Current?.Menus.MainMask:X} pickerOpen={ui.Field.PickerOpen})");
                     yield break;
                 }
-                if (ui.Field.PickerOpen && ui.Field.Picker.State.InputReady && now - lastConfirm > 0.65)
+                if (now - lastConfirm > 0.65 && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady))
                 {
                     host.TapUpdates(ConfirmScan);
                     lastConfirm = now;
@@ -391,6 +390,30 @@ namespace FFXU.Runtime.SelfTests
             }
             if (_done) yield break;
             yield return WaitSeconds(0.35);
+        }
+
+        private IEnumerator TapUntil(GameHost host, int scan, string label, Func<bool> done)
+        {
+            double start = Time.realtimeSinceStartupAsDouble;
+            while (!_done && !done())
+            {
+                if (Time.realtimeSinceStartupAsDouble - start > StallSeconds)
+                {
+                    Finish(false, $"stalled waiting for {label} after {StallSeconds:F1}s");
+                    yield break;
+                }
+                host.TapUpdates(scan);
+                yield return WaitUpdates(host, 8);
+            }
+        }
+
+        private static IEnumerator WaitUpdates(GameHost host, uint delta)
+        {
+            uint start = host.View.Current?.Update ?? 0;
+            double deadline = Time.realtimeSinceStartupAsDouble + StallSeconds;
+            while (unchecked((host.View.Current?.Update ?? start) - start) < delta
+                && Time.realtimeSinceStartupAsDouble < deadline)
+                yield return null;
         }
 
         private void CheckBounds(string tag, Rect bounds, IPanel? panel)
@@ -406,6 +429,12 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator MeasureCost(string label, StatusPage st, OverdrivePage od, double seconds, bool expectStOpen, bool expectOdOpen)
         {
+            int savedCap = Application.targetFrameRate;
+            int savedVsync = QualitySettings.vSyncCount;
+            Application.targetFrameRate = -1;
+            QualitySettings.vSyncCount = 0;
+            yield return WaitSeconds(0.35);
+
             var samples = new List<double>(512);
             long pageTicks = 0;
             StatusPage.RenderCost = t => pageTicks += t;
@@ -428,6 +457,8 @@ namespace FFXU.Runtime.SelfTests
             StatusPage.PumpCost = null;
             OverdrivePage.RenderCost = null;
             OverdrivePage.PumpCost = null;
+            Application.targetFrameRate = savedCap;
+            QualitySettings.vSyncCount = savedVsync;
 
             samples.Sort();
             double sum = 0;

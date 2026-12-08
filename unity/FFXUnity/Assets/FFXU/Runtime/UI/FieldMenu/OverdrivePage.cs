@@ -43,12 +43,19 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly StatusPage.UiTextBridge _textBridge = new();
         private byte[] _buffer = new byte[4096];
 
+        private const byte TapUp = 1 << 0, TapDown = 1 << 1, TapLeft = 1 << 2, TapRight = 1 << 3;
+        private const byte TapConfirm = 1 << 4, TapCancel = 1 << 5;
+        private const byte TapNav = TapUp | TapDown | TapLeft | TapRight;
+        private const byte TapAll = TapNav | TapConfirm | TapCancel;
+
         private bool _sectionOpen;
         private bool _visible;
         private int _inspectedModeId = -1;
+        private int _lastScrolledFocus = -1;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
         private GameHost? _lastHost;
+        private byte _ownedTapMask;
 
         /// <summary>Main-thread cost hooks for self-checks (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost;
@@ -208,7 +215,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _visible = false;
                 _hasChangeKey = false;
                 _inspectedModeId = -1;
+                _lastScrolledFocus = -1;
                 _driver.Reset();
+                ClearOwnedTaps(_lastHost, TapAll);
                 _state.Clear();
                 Ui.Show(_layer, false);
             }
@@ -224,6 +233,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public void Render(Snapshot s, FfxGame? game, UiText text)
         {
+            if (!_sectionOpen && !_visible) return;
             if (RenderCost == null) { RenderCore(s, game, text); return; }
             long t0 = Stopwatch.GetTimestamp();
             RenderCore(s, game, text);
@@ -317,12 +327,23 @@ namespace FFXU.Runtime.UI.FieldMenu
                 bool empty = _model.Modes.Count == 0;
                 Ui.Show(_emptyNote, empty);
                 if (empty) Ui.Text(_emptyNote, _model.IsAeon ? "Aeons do not use Overdrive Modes." : "No Overdrive Modes available.");
+                int focusedIdx = -1;
                 for (int i = 0; i < _modeCards.Length; i++)
                 {
                     if (i < _model.Modes.Count)
-                        _modeCards[i].Present(_model.Modes[i]);
+                    {
+                        var item = _model.Modes[i];
+                        _modeCards[i].Present(item);
+                        if (item.Focused) focusedIdx = i;
+                    }
                     else
                         _modeCards[i].Hide();
+                }
+                int scrollKey = focusedIdx >= 0 ? (1000 + focusedIdx) : -1;
+                if (scrollKey >= 0 && scrollKey != _lastScrolledFocus && _bodyScroll.panel != null)
+                {
+                    _lastScrolledFocus = scrollKey;
+                    _bodyScroll.ScrollTo(_modeCards[focusedIdx].Root);
                 }
             }
             else
@@ -330,12 +351,23 @@ namespace FFXU.Runtime.UI.FieldMenu
                 bool empty = _model.Techs.Count == 0;
                 Ui.Show(_emptyNote, empty);
                 if (empty) Ui.Text(_emptyNote, _model.IsYunaAeons ? "No Aeons unlocked." : "No Overdrives learned.");
+                int focusedIdx = -1;
                 for (int i = 0; i < _techCells.Length; i++)
                 {
                     if (i < _model.Techs.Count)
-                        _techCells[i].Present(_model.Techs[i]);
+                    {
+                        var item = _model.Techs[i];
+                        _techCells[i].Present(item);
+                        if (item.Focused) focusedIdx = i;
+                    }
                     else
                         _techCells[i].Hide();
+                }
+                int scrollKey = focusedIdx >= 0 ? focusedIdx : -1;
+                if (scrollKey >= 0 && scrollKey != _lastScrolledFocus && _bodyScroll.panel != null)
+                {
+                    _lastScrolledFocus = scrollKey;
+                    _bodyScroll.ScrollTo(_techCells[focusedIdx].Root);
                 }
             }
 
@@ -346,6 +378,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
+            if (!_sectionOpen && !_visible && !_driver.Busy && _ownedTapMask == 0) return;
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
             long t0 = Stopwatch.GetTimestamp();
             PumpCore(host, s, blocked, now);
@@ -354,21 +387,54 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
-            _ = s;
             _lastHost = host;
-            if (!_visible || !_sectionOpen || !_state.Open || _state.IsFallback)
-            {
-                _driver.Clear();
-                return;
-            }
-            bool playerActed = PlayerPressedNavKey();
+            bool menuOpen = _visible && _sectionOpen && s.Save.Valid && !s.World.Battle && !s.World.MapLoading
+                && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+                && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open && !_state.IsFallback;
+            bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+            bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0 || _inspectedModeId >= 0) && PlayerPressedNavKey();
             if (playerActed && _inspectedModeId >= 0)
             {
                 _inspectedModeId = -1;
                 _hasChangeKey = false;
             }
-            int scan = _driver.NextScan(_state, _visible, blocked, playerActed, now);
-            if (scan != 0) host.TapUpdates(scan);
+            if (!menuOpen || effectiveBlocked)
+                ClearOwnedTaps(host, TapAll);
+            else if (playerActed)
+                ClearOwnedTaps(host, TapNav);
+
+            int scan = _driver.NextScan(_state, menuOpen, effectiveBlocked, playerActed, now);
+            if (scan != 0)
+            {
+                RecordOwnedTap(host, scan);
+                host.TapUpdates(scan);
+            }
+        }
+
+        private void RecordOwnedTap(GameHost host, int scan)
+        {
+            _lastHost = host;
+            if (scan == OverdriveDriver.ScanUp) _ownedTapMask |= TapUp;
+            else if (scan == OverdriveDriver.ScanDown) _ownedTapMask |= TapDown;
+            else if (scan == OverdriveDriver.ScanLeft) _ownedTapMask |= TapLeft;
+            else if (scan == OverdriveDriver.ScanRight) _ownedTapMask |= TapRight;
+            else if (scan == OverdriveDriver.ScanConfirm) _ownedTapMask |= TapConfirm;
+            else if (scan == OverdriveDriver.ScanCancel) _ownedTapMask |= TapCancel;
+        }
+
+        private void ClearOwnedTaps(GameHost? host, byte clearMask)
+        {
+            byte toClear = (byte)(_ownedTapMask & clearMask);
+            if (toClear == 0) return;
+            _ownedTapMask = (byte)(_ownedTapMask & ~toClear);
+            var h = host ?? _lastHost;
+            if (h == null) return;
+            if ((toClear & TapUp) != 0) h.ClearTap(OverdriveDriver.ScanUp);
+            if ((toClear & TapDown) != 0) h.ClearTap(OverdriveDriver.ScanDown);
+            if ((toClear & TapLeft) != 0) h.ClearTap(OverdriveDriver.ScanLeft);
+            if ((toClear & TapRight) != 0) h.ClearTap(OverdriveDriver.ScanRight);
+            if ((toClear & TapConfirm) != 0) h.ClearTap(OverdriveDriver.ScanConfirm);
+            if ((toClear & TapCancel) != 0) h.ClearTap(OverdriveDriver.ScanCancel);
         }
 
         private void OnTabClick(int tab)
@@ -377,7 +443,6 @@ namespace FFXU.Runtime.UI.FieldMenu
             _inspectedModeId = -1;
             _hasChangeKey = false;
             _driver.ClickTab(tab, _state, Time.realtimeSinceStartupAsDouble);
-            PumpNowIfReady();
         }
 
         private void OnModeClick(int cardIndex)
@@ -389,7 +454,6 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _inspectedModeId = -1;
                 _hasChangeKey = false;
                 _driver.ClickMode(item.GameListIndex, item.ModeId, _state, Time.realtimeSinceStartupAsDouble);
-                PumpNowIfReady();
             }
             else
             {
@@ -404,7 +468,6 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (!_visible || _state.IsFallback || (uint)techIndex >= (uint)_model.Techs.Count) return;
             _inspectedModeId = -1;
             _driver.ClickTech(techIndex, _state, Time.realtimeSinceStartupAsDouble);
-            PumpNowIfReady();
         }
 
         private void OnBackClick()
@@ -412,56 +475,60 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (!_visible || _state.IsFallback) return;
             _inspectedModeId = -1;
             _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
-            PumpNowIfReady();
-        }
-
-        private void PumpNowIfReady()
-        {
-            if (_lastHost == null || !_state.InputReady) return;
-            int scan = _driver.NextScan(_state, _visible, false, false, Time.realtimeSinceStartupAsDouble);
-            if (scan != 0) _lastHost.TapUpdates(scan);
         }
 
         private bool IsCompactViewport()
         {
-            float h = _panel.panel != null ? _panel.panel.visualTree.worldBound.height : 0f;
-            if (h <= 0f) h = Screen.height;
-            return h > 0f && h <= StatusOverdriveTheme.CompactViewportHeight;
+            Rect tree = _panel.panel != null ? _panel.panel.visualTree.worldBound : default;
+            float h = tree.height > 0f ? tree.height : Screen.height;
+            float w = tree.width > 0f ? tree.width : Screen.width;
+            return (h > 0f && h <= StatusOverdriveTheme.CompactViewportHeight)
+                || (w > 0f && w <= StatusOverdriveTheme.CompactViewportWidth);
         }
 
         private static bool PlayerPressedNavKey()
         {
+            if (PcMenuRouting.MouseBack) return true;
             var kb = Keyboard.current;
             if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame
                 || kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame
-                || kb.enterKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame
-                || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame))
+                || kb.wKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame
+                || kb.sKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame
+                || kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
+                || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame))
                 return true;
             var pad = Gamepad.current;
             if (pad != null && (pad.dpad.up.wasPressedThisFrame || pad.dpad.down.wasPressedThisFrame
                 || pad.dpad.left.wasPressedThisFrame || pad.dpad.right.wasPressedThisFrame
                 || pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
-                || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame))
+                || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame
+                || pad.leftStick.ReadValue().sqrMagnitude > 0.25f))
                 return true;
             return false;
         }
 
         private sealed class ModeCard
         {
-            private readonly VisualElement _root, _fill;
+            internal readonly VisualElement Root;
+            private readonly VisualElement _fill;
             private readonly Label _mark, _name, _prog;
 
             internal ModeCard(VisualElement parent, int index, Action<int> onClick)
             {
-                _root = new VisualElement { name = "overdrive-mode-" + index };
-                _root.AddToClassList("so-mode-card");
+                Root = new VisualElement { name = "overdrive-mode-" + index };
+                Root.AddToClassList("so-mode-card");
                 int idx = index;
-                _root.RegisterCallback<ClickEvent>(_ => onClick(idx));
-                parent.Add(_root);
+                Root.RegisterCallback<ClickEvent>(e =>
+                {
+                    if (e.button != 0 || e.clickCount > 1) return;
+                    e.StopPropagation();
+                    onClick(idx);
+                });
+                parent.Add(Root);
 
                 var top = new VisualElement();
                 top.AddToClassList("so-mode-top");
-                _root.Add(top);
+                Root.Add(top);
 
                 var left = new VisualElement();
                 left.AddToClassList("so-mode-left");
@@ -472,24 +539,24 @@ namespace FFXU.Runtime.UI.FieldMenu
 
                 var track = new VisualElement();
                 track.AddToClassList("so-bar-track");
-                _root.Add(track);
+                Root.Add(track);
                 _fill = new VisualElement();
                 _fill.AddToClassList("so-bar-fill");
                 track.Add(_fill);
-                Ui.Show(_root, false);
+                Ui.Show(Root, false);
             }
 
             internal void Present(OverdriveModeItem item)
             {
-                Ui.Show(_root, true);
+                Ui.Show(Root, true);
                 Ui.Text(_mark, item.Focused ? "▸" : (item.Selected ? "★" : ""));
                 Ui.Text(_name, item.Name);
                 Ui.Text(_prog, item.ProgressText);
 
-                _root.EnableInClassList("so-mode-learned", item.Learned);
-                _root.EnableInClassList("so-mode-selected", item.Selected);
-                _root.EnableInClassList("so-mode-focused", item.Focused);
-                _root.EnableInClassList("so-mode-unlearned", !item.Learned);
+                Root.EnableInClassList("so-mode-learned", item.Learned);
+                Root.EnableInClassList("so-mode-selected", item.Selected);
+                Root.EnableInClassList("so-mode-focused", item.Focused);
+                Root.EnableInClassList("so-mode-unlearned", !item.Learned);
 
                 _fill.style.width = Length.Percent(item.ProgressRatio * 100f);
                 _fill.EnableInClassList("so-bar-mode-selected", item.Selected);
@@ -497,36 +564,41 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _fill.EnableInClassList("so-bar-mode-progress", !item.Learned);
             }
 
-            internal void Hide() => Ui.Show(_root, false);
+            internal void Hide() => Ui.Show(Root, false);
         }
 
         private sealed class TechCell
         {
-            private readonly VisualElement _root;
+            internal readonly VisualElement Root;
             private readonly Label _mark, _name;
 
             internal TechCell(VisualElement parent, int index, Action<int> onClick)
             {
-                _root = new VisualElement { name = "overdrive-tech-" + index };
-                _root.AddToClassList("so-tech-cell");
+                Root = new VisualElement { name = "overdrive-tech-" + index };
+                Root.AddToClassList("so-tech-cell");
                 int idx = index;
-                _root.RegisterCallback<ClickEvent>(_ => onClick(idx));
-                parent.Add(_root);
-                _mark = Ui.Label(_root, "so-mode-mark", "");
-                _name = Ui.Label(_root, "so-tech-name", "");
-                Ui.Show(_root, false);
+                Root.RegisterCallback<ClickEvent>(e =>
+                {
+                    if (e.button != 0 || e.clickCount > 1) return;
+                    e.StopPropagation();
+                    onClick(idx);
+                });
+                parent.Add(Root);
+                _mark = Ui.Label(Root, "so-mode-mark", "");
+                _name = Ui.Label(Root, "so-tech-name", "");
+                Ui.Show(Root, false);
             }
 
             internal void Present(OverdriveTechItem item)
             {
-                Ui.Show(_root, true);
+                Ui.Show(Root, true);
                 Ui.Text(_mark, item.Focused ? "▸" : "");
                 Ui.Text(_name, item.Name);
-                _root.EnableInClassList("so-tech-focused", item.Focused);
-                _root.EnableInClassList("so-tech-gap", !item.Learned);
+                Root.EnableInClassList("so-tech-focused", item.Focused);
+                Root.EnableInClassList("so-tech-gap", !item.Learned);
             }
 
-            internal void Hide() => Ui.Show(_root, false);
+            internal void Hide() => Ui.Show(Root, false);
         }
     }
 }

@@ -64,7 +64,7 @@ namespace FFXU.Tests
                 AutoStatusTemp = 1 << 11, // Auto-Haste
                 SosStatusTemp = 1 << 4,   // SOS Protect
                 ActiveStatusPerm = 0x0008, // Poison active
-                StatusResistExtra = 1 << 9, // Curse immune (0x1029)
+                StatusResistExtra = 1 << 10, // Curse immune (0x102a)
                 SkillLearned = 3, SkillTotal = 12,
                 SpecialLearned = 2, SpecialTotal = 16,
                 WhiteLearned = 1, WhiteTotal = 20,
@@ -251,8 +251,12 @@ namespace FFXU.Tests
             Assert.That(model.Elements[2].Affinity, Is.EqualTo(ElementAffinity.Resist));
             Assert.That(model.Elements[3].Affinity, Is.EqualTo(ElementAffinity.Weak));
 
-            // Precedence check: Weak beats Absorb
+            // Precedence check (ffx-battle/src/damage.rs): Weak > Absorb > Immune > Resist > Neutral
             Assert.That(StatusPageModel.ResolveElementAffinity(0x01, 0x01, 0x01, 0x01, 0), Is.EqualTo(ElementAffinity.Weak));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x01, 0x01, 0x01, 0), Is.EqualTo(ElementAffinity.Absorb));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x01, 0x01, 0x00, 0), Is.EqualTo(ElementAffinity.Immune));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x01, 0x00, 0x00, 0), Is.EqualTo(ElementAffinity.Resist));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x00, 0x00, 0x00, 0), Is.EqualTo(ElementAffinity.Neutral));
 
             // Statuses: Poison Active, Haste Auto, Protect SOS
             Assert.That(model.CurrentStatuses.Count, Is.EqualTo(3));
@@ -392,6 +396,13 @@ namespace FFXU.Tests
             Assert.That(odDriver.ClickMode(2, 2, od, 1.0), Is.True);
             Assert.That(odDriver.Busy, Is.True);
             Assert.That(odDriver.NextScan(od, true, false, playerActed: true, 1.1), Is.EqualTo(0));
+            Assert.That(odDriver.Busy, Is.False);
+
+            // Clicking the already-equipped mode at the cursor finishes cleanly without buzzer/confirm
+            od.ListCursor = 1;
+            od.SelectedMode = 1;
+            Assert.That(odDriver.ClickMode(1, 1, od, 2.0), Is.True);
+            Assert.That(odDriver.NextScan(od, true, false, false, 2.0), Is.EqualTo(0));
             Assert.That(odDriver.Busy, Is.False);
 
             // StatusDriver refuses fallback

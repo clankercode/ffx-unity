@@ -192,7 +192,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             if (_waiting)
             {
-                if (state.Update < _sentAt + SettleUpdates) return 0;
+                if (unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
                 _waiting = false;
             }
 
@@ -317,8 +317,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                             distance = DistanceTwoColGrid(s.ListCursor, _target, total) + 1;
                             return step;
                         }
-                        // Cursor is on target mode: confirm to equip!
-                        if (s.SelectedMode == _targetModeId && _sentAny && _lastSentUpdate == s.Update)
+                        // Cursor is on target mode: if already equipped, stop cleanly without triggering FFX's buzzer.
+                        if (s.SelectedMode == _targetModeId)
                             return 0;
                         isCommit = true;
                         distance = 1;
@@ -380,7 +380,6 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             if (state == null || !state.Open || state.IsFallback) return false;
             _pendingScan = ScanConfirm;
-            _waiting = false;
             return true;
         }
 
@@ -388,7 +387,6 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             if (state == null || !state.Open || state.IsFallback) return false;
             _pendingScan = ScanCancel;
-            _waiting = false;
             return true;
         }
 
@@ -402,7 +400,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_pendingScan == 0) return 0;
             if (_waiting)
             {
-                if (state.Update < _sentAt + SettleUpdates) return 0;
+                if (unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
                 _waiting = false;
                 return 0;
             }
