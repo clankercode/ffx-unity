@@ -291,8 +291,10 @@ namespace FFXU.Runtime.SelfTests
                     _bareShots++;
                     yield return Capture("bare");
                 }
-                // the match's cost, measured once beside the play (the radar up, choices still answered)
-                if (_costSeconds > 0 && !_costInDone && inBltz && ui?.Blitz is { Shown: true } && openFor < 0)
+                // the match's cost, measured once beside the play (the radar up, choices still answered); in the match
+                // room itself (62), not the tutorial (355), whose event is a bltz one too
+                if (_costSeconds > 0 && !_costInDone && IsInMatchRoom(s.World.Map, s.World.Event)
+                    && ui?.Blitz is { Shown: true } && openFor < 0)
                 {
                     _costInDone = true;
                     StartCoroutine(MeasureCost("match", host, _costSeconds));
