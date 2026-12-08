@@ -153,10 +153,14 @@ impl MotionClip {
     /// Floats per bone per frame.
     pub const STRIDE: usize = 10;
 
-    fn from_clip(clip: &ffx_motion::Clip) -> Self {
+    fn from_clip(clip: &ffx_motion::Clip) -> Option<Self> {
         let frames = usize::from(clip.frames);
         let bones = clip.bones();
-        let mut values = Vec::with_capacity(frames * bones * Self::STRIDE);
+        if frames == 0 || bones == 0 || clip.rate == 0 {
+            return None;
+        }
+        let count = frames.checked_mul(bones)?.checked_mul(Self::STRIDE)?;
+        let mut values = Vec::with_capacity(count);
         for f in 0..frames {
             for b in 0..bones {
                 let (t, r, s) = ffx_motion::trs(clip.bone_at(b, f));
@@ -165,7 +169,7 @@ impl MotionClip {
                 values.extend_from_slice(&s);
             }
         }
-        Self { fps: f32::from(clip.rate) / 256.0, frames, bones, values }
+        Some(Self { fps: f32::from(clip.rate) / 256.0, frames, bones, values })
     }
 
     /// Little-endian bytes: `u32` frames, `u32` bones, `f32` fps, then the
@@ -367,7 +371,7 @@ impl Importer {
                     continue;
                 };
                 let Some(entry) = seq.clips.get(k) else { continue };
-                return Some(MotionClip::from_clip(&entry.clip));
+                return MotionClip::from_clip(&entry.clip);
             }
         }
         None
@@ -542,7 +546,7 @@ mod tests {
         };
         let imp = Importer::open(std::path::Path::new(&dir)).unwrap();
         for (name, motion) in [("c001", 0x109e), ("c002", 0x1047), ("c003", 0x1000), ("c004", 0x1006),
-            ("c005", 0x1011), ("c006", 0x1003), ("c007", 0x1000)]
+            ("c005", 0x1011), ("c006", 0x1003), ("c007", 0x1000), ("c008", 0x1000)]
         {
             let c = imp.motion_clip(name, motion).unwrap_or_else(|| panic!("{name} {motion:#x}"));
             assert!(c.frames > 4 && c.bones > 30, "{name}: {} frames, {} bones", c.frames, c.bones);
