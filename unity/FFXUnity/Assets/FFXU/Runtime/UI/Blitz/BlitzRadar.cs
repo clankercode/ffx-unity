@@ -218,18 +218,22 @@ namespace FFXU.Runtime.UI.Blitz
             /// <summary>
             /// Where (<paramref name="x"/>, <paramref name="z"/>) falls in a square plot of side <paramref name="size"/>:
             /// the bounds' centre in the middle, the larger half-extent (plus a tenth) at the circle's edge, clamped onto
-            /// the circle.
+            /// the circle. Seen from above, as the 3D view is (<c>GameStateView.FieldPoint</c>: Unity x = game x, Unity
+            /// z = game z, y up): game +x to the right, game +z up the screen (UI y grows down, hence the minus).
             /// </summary>
             internal Vector2 Map(float x, float z, float size)
             {
                 float cx = (MinX + MaxX) * 0.5f, cz = (MinZ + MaxZ) * 0.5f;
                 float half = Math.Max(Math.Max(MaxX - MinX, MaxZ - MinZ) * 0.525f, 1f);
-                var p = new Vector2((x - cx) / half, (z - cz) / half);
+                var p = new Vector2((x - cx) / half, -(z - cz) / half);
                 if (p.sqrMagnitude > 1f) p.Normalize();
                 float r = size * 0.5f;
                 return new Vector2(r + p.x * (r - 4f), r + p.y * (r - 4f));
             }
         }
+
+        /// <summary>A ground-plane heading (game x, z) as a direction on the plot, the same view from above as <see cref="PoolBounds.Map"/>.</summary>
+        internal static Vector2 ScreenHeading(float dx, float dz) => new Vector2(dx, -dz);
 
         private void Draw(MeshGenerationContext context)
         {
@@ -270,10 +274,10 @@ namespace FFXU.Runtime.UI.Blitz
                 }
                 else p.Arc(at, dot, 0f, 360f);
                 p.Fill();
-                // which way it is going: a small arrowhead just beyond the dot (screen y follows the pool's z)
+                // which way it is going: a small arrowhead just beyond the dot (screen y follows the pool's -z, as Map)
                 if (!Keeper(i) && Headings.Heading(i, out float hx, out float hz))
                 {
-                    var d = new Vector2(hx, hz);
+                    var d = ScreenHeading(hx, hz);
                     var n = new Vector2(-d.y, d.x);
                     var tip = at + d * (dot * 2.4f);
                     var root = at + d * (dot * 1.15f);
