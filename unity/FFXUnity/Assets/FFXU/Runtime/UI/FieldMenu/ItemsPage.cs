@@ -314,7 +314,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             if (!parsed)
             {
+                // Lane B29: a made-up state never drives the game. Drop any walk planned on the last real state.
                 PopulateFallback(s, _state);
+                if (_driver.Busy) _driver.Clear();
             }
 
             _driver.Observe(_state);
@@ -780,16 +782,20 @@ namespace FFXU.Runtime.UI.FieldMenu
             return false;
         }
 
-        /// <summary>Fallback snapshot builder if native <c>ffxu_items_state</c> is unavailable.</summary>
-        private static void PopulateFallback(Snapshot s, ItemsState dst)
+        /// <summary>
+        /// Fallback snapshot builder if native <c>ffxu_items_state</c> is unavailable or its record failed to parse.
+        /// Display only (lane B29): it knows neither the game's focus, cursor nor usability, so it is never input-ready
+        /// and has no focused list, and the driver and the click handlers refuse it.
+        /// </summary>
+        internal static void PopulateFallback(Snapshot s, ItemsState dst)
         {
             dst.Clear();
             dst.Update = s.Update;
-            dst.Flags = ItemsState.FlagOpen | ItemsState.FlagInputReady;
-            dst.Focus = ItemsFocus.ItemListUse;
+            dst.Flags = ItemsState.FlagOpen;
+            dst.Focus = ItemsFocus.Transition;
             dst.ListView = ItemsListView.Items;
             dst.BarCount = 4;
-            dst.BarCursor = 0;
+            dst.BarCursor = -1;
             dst.ListColumns = 2;
             dst.ListVisibleRows = ItemsModel.MaxVisibleTwoColRows;
             int maxSlot = 0;
@@ -801,7 +807,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             dst.ListTotal = maxSlot;
             dst.ListRows = (maxSlot + 1) / 2;
-            dst.ListCursor = maxSlot > 0 ? 0 : -1;
+            dst.ListCursor = -1;
         }
 
         private sealed class GridSlot
