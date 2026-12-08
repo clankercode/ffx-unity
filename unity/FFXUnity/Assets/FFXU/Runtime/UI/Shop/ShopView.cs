@@ -270,11 +270,14 @@ namespace FFXU.Runtime.UI.Shop
             _dialogPrompt = Ui.Label(_dialogCard, "shop-modal-title", "");
             _dialogSummary = Ui.Label(_dialogCard, "shop-modal-sub", "");
 
-            var dlgButtons = new VisualElement();
+            // The game's yes/no window (TOMenuDrawYesNoWindow) stacks its two choices, Yes over No, and the
+            // cursor moves up/down between them (B163): the same order here, on the right of the card.
+            var dlgButtons = new VisualElement { name = "shop-dialog-choices" };
             dlgButtons.AddToClassList("shop-modal-buttons");
             _dialogCard.Add(dlgButtons);
-            _dialogNo = MakeModalButton(dlgButtons, "shop-dialog-no", "No", () => OnDialogClick(false));
             _dialogYes = MakeModalButton(dlgButtons, "shop-dialog-yes", "Yes", () => OnDialogClick(true));
+            _dialogNo = MakeModalButton(dlgButtons, "shop-dialog-no", "No", () => OnDialogClick(false));
+            GameYesNo.Stack(dlgButtons);
             _dialogHint = Ui.Label(_dialogCard, "shop-modal-hint", "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
 
             Ui.Show(_qtyCard, false);
@@ -541,8 +544,8 @@ namespace FFXU.Runtime.UI.Shop
                     Ui.Show(_dialogNo, true);
                     if (_dialogYes.text != _model.DialogYesLabel) _dialogYes.text = _model.DialogYesLabel;
                     if (_dialogNo.text != _model.DialogNoLabel) _dialogNo.text = _model.DialogNoLabel;
-                    _dialogYes.EnableInClassList("shop-modal-btn-selected", _model.DialogCursor == 0);
-                    _dialogNo.EnableInClassList("shop-modal-btn-selected", _model.DialogCursor != 0);
+                    _dialogYes.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(true, _model.DialogCursor));
+                    _dialogNo.EnableInClassList("shop-modal-btn-selected", GameYesNo.Selected(false, _model.DialogCursor));
                     Ui.Text(_dialogHint, "↑/↓ Select  ·  Enter Confirm  ·  Esc Cancel");
                 }
                 else

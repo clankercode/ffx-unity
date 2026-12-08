@@ -29,6 +29,7 @@ mod fx;
 mod import_recent; // lane B8 (loading screens)
 mod map; // lane B12 (map)
 mod media;
+mod minigame; // lane B163 (small-fixes)
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod sensor; // lane B48 (sensor)
