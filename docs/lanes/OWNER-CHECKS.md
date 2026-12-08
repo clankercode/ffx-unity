@@ -1163,6 +1163,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      member's ragdoll and a held weapon, shadows under feet, and blinking, in both looks (F7). Say if anything moved.
      Result:
 
+155. **Blitzball, part 3: the halftime and results screens line up, and the dock walk works** (lane B167
+     `blitz-fixes`; landed 37b6970b; next build). The leftovers from check 153. Try the Luca match (devsave 24 or
+     your save).
+     - On the halftime set-up menu, every row of every column sits on the Lv column's row.
+     - On the results screen, the score digits sit clear of the team names.
+     - The scout list stays on one line.
+     - In Remastered a bare Japanese name has a small gap before the first HP digit. Classic draws it as the game does.
+     - Try 16:9, 4:3 and 21:9, and both looks (F7).
+
+     Outside blitzball, game text columns now sit where the game puts them. For example, the save prompt's Yes/No is
+     indented further. Say if any window looks off: save spheres, place lists, synthesis lists and button legends.
+     The dialogue choice window doesn't move.
+
+     Click-to-move now respects doors and gates the story closes. At the Luca dock (lchb13), clicking past the closed
+     gate is refused, and talking to the attendant starts the match.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

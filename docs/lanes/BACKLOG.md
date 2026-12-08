@@ -333,6 +333,25 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   ms). Follow-ups: the dev-tools.md blitz recipe needs `--blitz-match-speed=4` (B163 runs the match at ×1); a native
   `size_of` assert in `abi/blitz.rs`; room 347 Lv-column row pitch; results digits over the team names; the
   devsave 28 walk stops ~20 units short of the lchb13 trigger; a small gap after bare JP names in Remastered.
+  **B167 `blitz-fixes` landed 37b6970b**. Owner check 155. Opus lane, then an Opus-high review: land with
+  follow-ups, with 1 fix: column windows may be as wide as the game's frame, so the scout list no longer wraps.
+  - **Text layout:** pen columns are now PS2 units for all game text, which fixed both the room 347 rows and the
+    room 212 digits.
+    - Outside blitzball, the columns moved ×2.5 onto the game's place (save prompt Yes/No 36 → 90 pt, place and
+      synthesis lists, legends).
+    - The game's line pitch applies only to blitz windows. The JP name gap is 6 pt, Remastered only.
+    - The choice window and the shop are unchanged.
+  - **Click-to-move:** walk-mesh switch kinds 0x30-0x3f are read from `g_ChrIdMapTable` (native
+    `ffxu_walk_kind_map`, 0x013019d8) in every room. The table is re-read on each click or path and dropped on room
+    change.
+  - **lchb13:** the type-3 trigger is its talk entry 2.
+  - **Recipes and the ABI:** the recipe now has `--blitz-match-speed=4`. FXBZ is asserted at 384 B in native and C#.
+  - **Checks:** native 386/0/2 + clippy; EditMode filter 225/0/1; sweep 3/3; devsave 24 both looks PASS; devsave 28
+    PASS.
+  - **Follow-ups:**
+    - The click-move self-test fails its idle 0 B check (1920 B on ffxu-dev, so it is older than this lane).
+    - A kind-map change mid-walk is seen only on the next click.
+    - The shop and a multi-line tutorial were not pictured live.
 - **F11 toggles fullscreen; a soft movie side fill** (owner, 2026-12-08 20:1x: "f11 should toggle full screen";
   "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
   / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane
