@@ -421,15 +421,34 @@ namespace FFXU.Runtime.UI
         /// </summary>
         public static Vector2 AnchorPoint(Vector2 view, Vector2 size, int x, int y, int anchor)
         {
-            if (IsCornerAnchor(anchor)) return AnchorCorner(view, size, x, y, anchor);
-            if (anchor == 4)
+            if (!IsBlitzAnchor(anchor)) return Anchor(view, size, x, y);
+            // the game's 512x416 screen maps onto the centred 16:9 frame its 2D layer (the stat strips) is drawn in
+            // (Ui2dOverlay.Projection), not onto the whole view: names stay beside their rows at 4:3 and 21:9
+            var frame = DesignFrame(view);
+            float px = frame.x + x * frame.width / 512f, py = frame.y + y * frame.height / 416f;
+            float left = anchor == 4 ? px - size.x * 0.5f : anchor == 2 || anchor == 3 ? px - size.x : px;
+            float top = anchor == 4 ? py - size.y * 0.5f : anchor == 1 || anchor == 3 ? py - size.y : py;
+            return new Vector2(
+                Mathf.Clamp(left, EdgeMargin, Mathf.Max(EdgeMargin, view.x - size.x - EdgeMargin)),
+                Mathf.Clamp(top, EdgeMargin, Mathf.Max(EdgeMargin, view.y - size.y - EdgeMargin)));
+        }
+
+        /// <summary>
+        /// The centred 16:9 frame inside <paramref name="view"/> that the game's 2D layer fills (pillarboxed when wider,
+        /// letterboxed when narrower), as <c>Ui2dOverlay.Projection</c> draws it.
+        /// </summary>
+        public static Rect DesignFrame(Vector2 view)
+        {
+            const float design = 16f / 9f;
+            if (view.y <= 0 || view.x <= 0) return new Rect(Vector2.zero, view);
+            float aspect = view.x / view.y;
+            if (aspect >= design)
             {
-                float sx = view.x / 512f, sy = view.y / 416f;
-                return new Vector2(
-                    Mathf.Clamp(x * sx - size.x * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, view.x - size.x - EdgeMargin)),
-                    Mathf.Clamp(y * sy - size.y * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, view.y - size.y - EdgeMargin)));
+                float w = view.y * design;
+                return new Rect((view.x - w) * 0.5f, 0, w, view.y);
             }
-            return Anchor(view, size, x, y);
+            float h = view.x / design;
+            return new Rect(0, (view.y - h) * 0.5f, view.x, h);
         }
 
         /// <summary>Whether a field window's anchor is a corner (<see cref="AnchorCorner"/>), not the centre rule.</summary>

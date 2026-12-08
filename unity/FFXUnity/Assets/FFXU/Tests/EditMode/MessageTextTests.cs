@@ -395,12 +395,33 @@ namespace FFXU.Tests
                 $"choice bottom ({choiceAt.y + choiceSize.y:F1}) must sit cleanly above encounter log top ({logAt.y:F1})");
             Assert.That(logAt.y + logSize.y, Is.LessThanOrEqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin + 0.01f),
                 "encounter log stays inside bottom edge");
-            // Blitz dialogue at (256, 448) anchor 4 stays clamped at the bottom centre; unknown anchor falls back to Anchor
+            // Blitz dialogue at (256, 448) anchor 4 stays centred, at the bottom of the 16:9 frame and on screen; unknown
+            // anchor falls back to Anchor
             var dlg = FFXU.Runtime.UI.MessageView.AnchorPoint(view, new UnityEngine.Vector2(420, 110), 256, 448, 4);
+            var frame = FFXU.Runtime.UI.MessageView.DesignFrame(view);
             Assert.That(dlg.x + 210f, Is.EqualTo(view.x * 0.5f).Within(0.5f));
-            Assert.That(dlg.y + 110f, Is.EqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin).Within(0.5f));
+            Assert.That(dlg.y + 110f, Is.LessThanOrEqualTo(view.y - FFXU.Runtime.UI.MessageView.EdgeMargin + 0.5f));
+            Assert.That(dlg.y + 110f, Is.GreaterThan(frame.yMax - 60f), "the dialogue sits at the frame's bottom");
             Assert.That(FFXU.Runtime.UI.MessageView.AnchorPoint(view, choiceSize, 256, 448, 99),
                 Is.EqualTo(FFXU.Runtime.UI.MessageView.Anchor(view, choiceSize, 256, 448)));
+        }
+
+        [TestCase(1280, 960)]  // 4:3: the 2D layer is letterboxed, 120 px above and below
+        [TestCase(1280, 720)]  // 16:9: the frame is the view
+        [TestCase(1707, 720)]  // 21:9: the 2D layer is pillarboxed, ~213 px each side
+        public void BlitzNameTagsFollowTheStatStripsInTheSixteenByNineFrame(int width, int height)
+        {
+            // lane B154: the holder tags sit left of the game's stat strips at (390, 85) anchor 3; the strips are drawn in
+            // the centred 16:9 frame (Ui2dOverlay), so the tag's corner is that frame's point, at every aspect
+            var view = new UnityEngine.Vector2(width, height);
+            var frame = FFXU.Runtime.UI.MessageView.DesignFrame(view);
+            Assert.That(frame.width / frame.height, Is.EqualTo(16f / 9f).Within(0.01f));
+            Assert.That(frame.center.x, Is.EqualTo(width * 0.5f).Within(0.01f));
+            Assert.That(frame.center.y, Is.EqualTo(height * 0.5f).Within(0.01f));
+            var size = new UnityEngine.Vector2(120, 40);
+            var tag = FFXU.Runtime.UI.MessageView.AnchorPoint(view, size, 390, 85, 3);
+            Assert.That(tag.x + size.x, Is.EqualTo(frame.x + 390f * frame.width / 512f).Within(0.01f));
+            Assert.That(tag.y + size.y, Is.EqualTo(frame.y + 85f * frame.height / 416f).Within(0.01f));
         }
 
         [Test]
