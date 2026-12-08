@@ -40,8 +40,14 @@ so Classic draws exactly what it drew before.
   term (`_ffx_light_colours[0]`), so a character in shade keeps the ambient and the two fill lights and never goes
   darker than the game's own unlit side.
 - Water, screen-aligned 2D layers, blended map films and effects receive nothing.
-- A painted 2D room rebuilt in 3D (lane R13, `Runtime/Rooms3D`) receives on its walk-mesh floor
-  (`FfxuRoomFloor`, multiplied into the painting); the room then counts as 3D, not 2D-layer-only.
+- A painted 2D room rebuilt in 3D (lane R13, `Runtime/Rooms3D`; lane B149, `room-shadows`) receives on its walk-mesh
+  floor (`FfxuRoomFloor`, multiplied into the painting with stencil deduplication across a soft-faded boundary skirt
+  and `Offset 1, 1` / `_FloorPull = 0` so boots and foreground planes win depth). Because painted 2D rooms often use
+  near-horizontal character fill lights and already carry diffuse indoor shading, rebuilt rooms clamp key-light
+  elevation to `58°–72°` (`ShadowRule.RebuiltMinElevation`/`RebuiltMaxElevation`) and cap shadow strength at `0.42`
+  (`ShadowRule.RebuiltMaxStrength`) in both real-time and B57 ground-shadow modes. Hybrid 3D+2D rooms whose 3D model
+  contains only small props (`slik04`, `swin04`) are detected by `ShadowSettings.Has3DFloorReceiver` (`StateView3D.HasShadowFloor`)
+  so they receive real-time shadows on the rebuilt floor and fall back cleanly to B57 whenever drawn flat.
 
 ### Casters
 
