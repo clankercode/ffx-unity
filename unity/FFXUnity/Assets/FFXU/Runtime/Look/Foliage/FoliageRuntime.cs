@@ -367,9 +367,13 @@ namespace FFXU.Runtime.Looks.Foliage
         {
             float fade = FadeFilterAlpha(s);
             if (Effects.EffectsRuntime.Instance is { } fx)
-                fade = Mathf.Max(fade, Mathf.Max(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible ? fx.Fade.Colour.a : 0f));
+                fade = Mathf.Max(fade, ScreenFadeCoverAlpha(fx.Fade.OverlayBlackAlpha, fx.Fade.Visible, fx.Fade.Blend, fx.Fade.Colour.a));
             return FoliageRevealHold.Covered(fade, Setup.LoadingScreen.Instance is { FullyShown: true });
         }
+
+        /// <summary>Cover strength from <c>ScreenFadeView</c>: PassUi2d black cover or an opaque Mix fade (never additive/subtractive flashes).</summary>
+        internal static float ScreenFadeCoverAlpha(float overlayBlackAlpha, bool fadeVisible, int fadeBlend, float fadeAlpha) =>
+            Mathf.Max(overlayBlackAlpha, fadeVisible && fadeBlend == 0 ? fadeAlpha : 0f);
 
         /// <summary>The cover is black (a fade from/to black, the effects' black, or the loading screen), not a white-out.</summary>
         internal static bool CoverIsBlack(Snapshot? s)
@@ -385,14 +389,14 @@ namespace FFXU.Runtime.Looks.Foliage
             return false;
         }
 
-        /// <summary>The game's fade from or to black is drawn this update, at any strength.</summary>
+        /// <summary>The game's fade-in from black (mode 2) is drawn this update, at any strength.</summary>
         internal static bool BlackFadeDrawn(Snapshot? s)
         {
             if (s?.Effects?.Filters is not { } filters) return false;
             for (int i = 0; i < filters.Count; i++)
             {
                 var f = filters[i];
-                if (f.Drawn && (f.Mode == 2 || f.Mode == 3) && f.Alpha > .02f) return true;
+                if (f.Drawn && f.Mode == 2 && f.Alpha > .02f) return true;
             }
             return false;
         }
@@ -447,13 +451,16 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             else if (gameRoom != _pendingRoom || room != gameRoom) { _pendingRoom = ""; _pendingCovered = false; }
             // the room just shown arrives covered by the black kept for it
-            if (!pending && _pendingCovered && room == _pendingRoom) covered = true;
-            // a room whose first look comes while the game's black fade is still drawn at any strength (a save loaded
+            bool pendingBlack = !pending && _pendingCovered && room == _pendingRoom;
+            if (pendingBlack) covered = true;
+            // a room whose first look comes while the game's black fade-in is still drawn at any strength (a save loaded
             // from the title: the fade-in ran on during the load) is held under full black too: its first picture is ours
-            if (!covered && allowed && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot)) covered = true;
+            bool fadeInBlack = !covered && allowed && settingUp && room != _revealHold.Room && BlackFadeDrawn(snapshot);
+            if (fadeInBlack) covered = true;
+            bool blackCover = pendingBlack || fadeInBlack || (covered && CoverIsBlack(snapshot));
             // the measure behind the check: frames the room is drawn, uncovered, before its foliage is revealed
             if (room != _uncoveredRoom) { _uncoveredRoom = room; UncoveredFramesBeforeReveal = 0; }
-            // a held room is drawn under the game's black (ScreenFilterView.HoldBlack), so it counts as covered
+            // a held room is drawn under the game's cover, so it counts as covered
             if (settingUp && foliageShown && !covered && !_revealHold.Holding && world != null && world.MapLevel == room) UncoveredFramesBeforeReveal++;
             bool firstLook = settingUp && room != _revealHold.Room;
             var decision = _revealHold.Step(room, settingUp, covered, allowed, now);
@@ -467,26 +474,30 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     host.HoldPause(_revealPauseOwner, false);
                     _revealHold.ForceRelease(now);
+                    _holdBlack = false;
                     Debug.LogWarning($"ffx foliage: reveal hold for {room} refused: {host.Game?.LastError}");
                     return;
                 }
                 AudioPause.Hold(_revealAudioOwner, true);
                 _revealHost = host;
+                _holdBlack = blackCover;
                 Debug.Log($"ffx foliage: holding {room} under its cover until the foliage is revealed");
             }
             else
             {
                 ReleaseRevealHold(decision);
-                if (_revealHold.Holding) AudioPause.SyncNative();
+                if (!_revealHold.Holding) _holdBlack = false;
+                else AudioPause.SyncNative();
             }
             // the shown room's black is kept only for its first look; after that the hold (or nothing) decides
             if (!pending && room == _pendingRoom) { _pendingRoom = ""; _pendingCovered = false; }
-            Effects.ScreenFilterView.HoldBlack = _revealHold.Holding || pending && _pendingCovered;
+            Effects.ScreenFilterView.HoldBlack = (_revealHold.Holding && _holdBlack) || (pending && _pendingCovered);
         }
 
         private string _pendingRoom = "";
         private bool _pendingCovered;
         private double _pendingSince;
+        private bool _holdBlack;
 
         private void ReleaseRevealHold(FoliageRevealHold.Decision decision)
         {

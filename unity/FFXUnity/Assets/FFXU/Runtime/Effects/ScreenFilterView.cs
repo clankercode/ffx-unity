@@ -20,9 +20,12 @@ public sealed class ScreenFilterView
     /// </summary>
     internal static bool HoldBlack;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetOnReload() => HoldBlack = false;
+
     /// <summary>The colour the pass draws for slot <paramref name="slot"/> (<see cref="HoldBlack"/> applied).</summary>
-    internal static Color Drawn(int slot, Color colour) =>
-        HoldBlack && slot == FadeSlot && (colour.a <= 0 || colour.r == 0 && colour.g == 0 && colour.b == 0)
+    internal static Color Drawn(int slot, Color colour, bool subtract = false) =>
+        HoldBlack && slot == FadeSlot && !subtract && (colour.a <= 0 || colour.r == 0 && colour.g == 0 && colour.b == 0)
             ? new Color(0, 0, 0, 1) : colour;
     /// <summary>
     /// The alpha <c>Sg_DrawFilter</c> draws a slot with, from the slot as the snapshot holds it
