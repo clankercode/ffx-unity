@@ -226,6 +226,38 @@ namespace FFXU.Runtime.UI
             return new Vector2(Mathf.Max(0f, top), Mathf.Max(0f, bottom));
         }
 
+        /// <summary>
+        /// Review of lane B167: the farthest pen column (<c>{07:40..bf}</c>, x = <c>4 × arg - 0x100</c>) in a game
+        /// text, in PS2 units; -1 when it has none.
+        /// </summary>
+        internal static int PenReach(string text)
+        {
+            int reach = -1;
+            if (string.IsNullOrEmpty(text)) return reach;
+            for (int i = text.IndexOf("{07:", StringComparison.Ordinal); i >= 0 && i + 6 < text.Length;
+                 i = text.IndexOf("{07:", i + 4, StringComparison.Ordinal))
+            {
+                if (text[i + 6] != '}' || !HexByte(text.AsSpan(i + 4, 2), out byte arg)) continue;
+                if (arg >= 0x40 && arg < 0xc0) reach = Math.Max(reach, (arg - 0x40) * 4);
+            }
+            return reach;
+        }
+
+        /// <summary>
+        /// Review of lane B167: the widest a message panel may be, in UI points. A text with pen columns lays them out
+        /// in the game's 512-unit frame (<see cref="PenScale"/>), so it may be as wide as that frame (the scout list's
+        /// last column is at 288 units, its window 400 wide, 1000 pt at 1280x720): the 68% of the view every other
+        /// window keeps wrapped its last name onto a line of its own. NaN: no columns, the 68%.
+        /// </summary>
+        internal static float ColumnMaxWidth(int penReach, Vector2 view)
+        {
+            if (penReach < 0 || !(view.x > 0) || !(view.y > 0) || !float.IsFinite(view.x + view.y)) return float.NaN;
+            var frame = DesignFrame(view);
+            return Mathf.Max(view.x * DefaultMaxShare, Mathf.Min(view.x, frame.width) - 2f * EdgeMargin);
+        }
+
+        internal const float DefaultMaxShare = 0.68f;
+
         /// <summary>Lane B167: the rich-text tag that puts a label's lines <paramref name="pitch"/> points apart.</summary>
         internal static string PitchLineTag(float pitch) =>
             "<line-height=" + (Mathf.Round(pitch * 10f) / 10f).ToString("0.#", CultureInfo.InvariantCulture) + "px>";
@@ -828,6 +860,7 @@ namespace FFXU.Runtime.UI
                 var view = _root.layout.size;
                 bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
                 var layout = Layout(decoded, m.Flags >> 8, m.Choice, viewKnown ? PenScale(view) : ReferencePenScale);
+                w.PenReach = PenReach(decoded);
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 bool blitz = IsBlitzEvent(snap.World.Event);
                 // Lane B167: a blitzball window of several lines at the game's line pitch, beside the game's own rows
@@ -948,7 +981,11 @@ namespace FFXU.Runtime.UI
             if (_testLine == null && !_windows.ContainsKey(15)) return;
             if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15, _partyRect);
             if (_testLine == null) { w.HideNow(); w.Seen = false; return; }
-            var layout = Layout(_testLine, 0, -1);
+            // the live window's pen scale and width rule, so a test line's columns are drawn as a game window's are
+            var view = _root.layout.size;
+            bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
+            var layout = Layout(_testLine, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
+            w.PenReach = PenReach(_testLine);
             Ui.Text(w.Body, layout.Body);
             Ui.Show(w.Body, true);
             Ui.Show(w.Rows.Root, false);
@@ -1002,6 +1039,8 @@ namespace FFXU.Runtime.UI
             private float _drawn = -1;
             private float _maxWidth = -1;
             private bool _tight;
+            /// <summary>Review of lane B167: the farthest pen column of the text (<see cref="PenReach"/>), -1 none.</summary>
+            internal int PenReach = -1;
             /// <summary>Lane B154: drawn as bare outlined text, no plate (<see cref="IsBare"/>).</summary>
             internal bool Bare { get; private set; }
             /// <summary>Where <see cref="Place"/> put the panel before <see cref="SetTop"/> moved it.</summary>
@@ -1092,7 +1131,7 @@ namespace FFXU.Runtime.UI
                 bool tight = !UseFrameRect && (IsCornerAnchor(PointAnchor) || Bare);
                 if (tight == _tight) return;
                 _tight = tight;
-                if (_maxWidth < 0) Panel.style.minWidth = tight ? 0f : DefaultMinWidth;
+                Panel.style.minWidth = tight ? 0f : _maxWidth < 0 ? DefaultMinWidth : Mathf.Min(DefaultMinWidth, _maxWidth);
             }
             internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
@@ -1148,6 +1187,7 @@ namespace FFXU.Runtime.UI
                 Openness = -1;
                 _drawn = -1;
                 _shift = float.NaN;
+                PenReach = -1;
                 ResetWidthLimit();
                 Panel.style.minWidth = DefaultMinWidth;
                 SetGamePitch(float.NaN, 0, default);
@@ -1163,17 +1203,18 @@ namespace FFXU.Runtime.UI
 
             private void ApplyWidthLimit(Vector2 view, float maxWidth)
             {
-                float defaultMax = view.x * 0.68f;
-                if (float.IsFinite(maxWidth) && maxWidth < defaultMax)
+                // review of lane B167: a text with pen columns may be as wide as the game's frame (its columns' room)
+                float columns = ColumnMaxWidth(PenReach, view);
+                bool wide = float.IsFinite(columns);
+                float defaultMax = wide ? columns : view.x * DefaultMaxShare;
+                float want = float.IsFinite(maxWidth) && maxWidth < defaultMax ? maxWidth : wide ? columns : -1f;
+                if (want < 0) { ResetWidthLimit(); return; }
+                if (_maxWidth < 0 || Mathf.Abs(want - _maxWidth) > 0.5f)
                 {
-                    if (_maxWidth < 0 || Mathf.Abs(maxWidth - _maxWidth) > 0.5f)
-                    {
-                        _maxWidth = maxWidth;
-                        Panel.style.maxWidth = maxWidth;
-                        Panel.style.minWidth = Mathf.Min(DefaultMinWidth, maxWidth);
-                    }
+                    _maxWidth = want;
+                    Panel.style.maxWidth = want;
+                    Panel.style.minWidth = _tight ? 0f : Mathf.Min(DefaultMinWidth, want);
                 }
-                else ResetWidthLimit();
             }
 
             internal void Place()

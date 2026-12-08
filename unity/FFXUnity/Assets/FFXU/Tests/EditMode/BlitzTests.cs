@@ -396,6 +396,30 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.MessageView.Layout(text, 0, -1).Body, Does.Contain("<pos=400px>"));
         }
 
+        [Test]
+        public void AColumnWindowMayBeAsWideAsTheGamesFrame()
+        {
+            // review of lane B167: the scout list (36 ordinary rooms and bltz0200 #13) puts its last name at {07:88},
+            // 288 units, and its window ends at {07:a4}, 400 units: 1000 points at 1280x720 in the game's units. The
+            // 68% every window kept (870 points) wrapped a long last name ("Ronso Fangs") onto a line of its own.
+            string scout = "{09:30}{12:31}{07:64}{12:3b}{07:88}{12:45}\n{12:3a}{07:64}{12:44}{07:88}{12:4e}{07:a4}";
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach(scout), Is.EqualTo(400));
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach("Save current game?{07:49}{10:30}Yes"), Is.EqualTo(36));
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach("a{07:e4}b {07:31}{07:32}"), Is.EqualTo(-1), "steps, not columns");
+            Assert.That(FFXU.Runtime.UI.MessageView.PenReach(""), Is.EqualTo(-1));
+            foreach (var view in Views)
+            {
+                float max = FFXU.Runtime.UI.MessageView.ColumnMaxWidth(400, view);
+                float need = 400 * FFXU.Runtime.UI.MessageView.PenScale(view);
+                Assert.That(max, Is.GreaterThanOrEqualTo(need), $"{view}: the window's 400 units fit");
+                Assert.That(max, Is.GreaterThanOrEqualTo(view.x * FFXU.Runtime.UI.MessageView.DefaultMaxShare - 0.01f));
+                Assert.That(max, Is.LessThanOrEqualTo(view.x - 2 * FFXU.Runtime.UI.MessageView.EdgeMargin + 0.01f),
+                    $"{view}: inside the view");
+            }
+            Assert.That(float.IsNaN(FFXU.Runtime.UI.MessageView.ColumnMaxWidth(-1, new UnityEngine.Vector2(1280, 720))),
+                "a window without columns keeps the 68%");
+        }
+
         private static float Pos(string body, int n)
         {
             int at = -1;
