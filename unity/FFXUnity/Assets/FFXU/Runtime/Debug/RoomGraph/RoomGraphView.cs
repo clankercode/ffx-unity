@@ -44,6 +44,8 @@ namespace FFXU.Runtime.DebugTools
         private const float RightStickPanSpeedPx = 680f;
         private const float RightStickOrbitSpeedDeg = 95f;
         private const float KeyOrbitSpeedDeg = 75f;
+        private const float MouseOrbitYawDegPerPx = 0.28f;
+        private const float MouseOrbitPitchDegPerPx = 0.24f;
         private const float TopBarHeightPx = 46f;
         private const float StickNavThreshold = 0.55f;
         private const float StickPanDeadzone = 0.15f;
@@ -145,7 +147,7 @@ namespace FFXU.Runtime.DebugTools
         private Vector2 _hoverPointer;
         private bool _dragging;
         private bool _dragMoved;
-        private bool _dragPan3D;
+        private bool _dragOrbit3D;
         private Vector2 _dragStartPointer;
         private Vector2 _dragPrevPointer;
         private Vector2 _dragStartPan;
@@ -368,7 +370,7 @@ namespace FFXU.Runtime.DebugTools
             _open = false;
             if (_dragPointerId >= 0) _canvas?.ReleasePointer(_dragPointerId);
             _dragging = false;
-            _dragPan3D = false;
+            _dragOrbit3D = false;
             _dragPointerId = -1;
             _hoveredMap = -1;
             _navRepeatBucket = 0;
@@ -414,7 +416,7 @@ namespace FFXU.Runtime.DebugTools
             _is3D = is3D;
             if (_dragPointerId >= 0) _canvas?.ReleasePointer(_dragPointerId);
             _dragging = false;
-            _dragPan3D = false;
+            _dragOrbit3D = false;
             _dragPointerId = -1;
             _hoverByMouse = false;
             _hoveredMap = -1;
@@ -913,20 +915,18 @@ namespace FFXU.Runtime.DebugTools
                 MoveSelectionInDirection(selDir);
             }
 
-            // Keyboard Q/E horizontal orbit in 3D mode.
+            // Keyboard Q/E horizontal orbit in 3D mode (same "grab the world" sense as right-drag:
+            // E turns the world right / camera orbits left, Q turns the world left / camera orbits right).
             if (_is3D && kb != null && _layout3D != null)
             {
                 float orbitDir = (kb.eKey.isPressed ? 1f : 0f) - (kb.qKey.isPressed ? 1f : 0f);
                 if (Mathf.Abs(orbitDir) > 0.1f)
                 {
-                    float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
-                    _orbit.OrbitBy(orbitDir * KeyOrbitSpeedDeg * dt, 0f);
-                    _hasCamera = true;
-                    _labelsDirty = true;
+                    ApplyKeyboardOrbit3D(orbitDir, Mathf.Min(Time.unscaledDeltaTime, 0.1f));
                 }
             }
 
-            // Right stick continuous orbit (3D) or pan (2D).
+            // Right stick continuous orbit (3D, same "grab the world" sense as right-drag) or pan (2D).
             if (gp != null && _layout != null)
             {
                 Vector2 rs = gp.rightStick.ReadValue();
@@ -935,10 +935,7 @@ namespace FFXU.Runtime.DebugTools
                     float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
                     if (_is3D)
                     {
-                        _orbit.OrbitBy(rs.x * RightStickOrbitSpeedDeg * dt, -rs.y * RightStickOrbitSpeedDeg * 0.65f * dt);
-                        _hasCamera = true;
-                        SyncCursorHoverCard();
-                        _labelsDirty = true;
+                        ApplyRightStickOrbit3D(rs, dt);
                     }
                     else
                     {
@@ -1339,7 +1336,8 @@ namespace FFXU.Runtime.DebugTools
         {
             if (_is3D && _layout3D != null)
             {
-                _orbit.ZoomByFactor(factor);
+                _orbit.ZoomTowardCanvasPos(screenPos, CanvasSize(), factor);
+                _orbit.ClampTarget(_layout3D.WorldBounds);
                 _hasCamera = true;
                 MarkDirty(labels: true);
                 return;
@@ -1360,7 +1358,10 @@ namespace FFXU.Runtime.DebugTools
             if (_is3D && _layout3D != null)
             {
                 Vector2 size = CanvasSize();
-                _orbit.PanGround(screenDelta.x / Mathf.Max(size.x, 1f), screenDelta.y / Mathf.Max(size.y, 1f));
+                _orbit.PanGround(
+                    screenDelta.x / Mathf.Max(size.x, 1f),
+                    screenDelta.y / Mathf.Max(size.y, 1f),
+                    size.x / Mathf.Max(size.y, 1f));
                 _orbit.ClampTarget(_layout3D.WorldBounds);
                 _hasCamera = true;
                 MarkDirty(labels: true);
@@ -1369,6 +1370,31 @@ namespace FFXU.Runtime.DebugTools
             _pan -= screenDelta / Mathf.Max(_zoom, 0.01f);
             _hasCamera = true;
             MarkDirty(labels: true);
+        }
+
+        /// <summary>
+        /// Applies keyboard Q/E horizontal orbit in 3D using the map-viewer "grab the world" convention:
+        /// positive <paramref name="rightMinusLeft"/> (E) turns the world right (camera orbits left, negative yaw).
+        /// </summary>
+        internal void ApplyKeyboardOrbit3D(float rightMinusLeft, float dt)
+        {
+            if (!_is3D || _layout3D == null || dt <= 0f) return;
+            _orbit.OrbitBy(-rightMinusLeft * KeyOrbitSpeedDeg * dt, 0f);
+            _hasCamera = true;
+            _labelsDirty = true;
+        }
+
+        /// <summary>
+        /// Applies gamepad right-stick orbit in 3D using the map-viewer "grab the world" convention:
+        /// stick right (+X) turns the world right (negative yaw); stick up (+Y) tilts camera more downward (positive pitch).
+        /// </summary>
+        internal void ApplyRightStickOrbit3D(Vector2 rightStick, float dt)
+        {
+            if (!_is3D || _layout3D == null || dt <= 0f) return;
+            _orbit.OrbitBy(-rightStick.x * RightStickOrbitSpeedDeg * dt, rightStick.y * RightStickOrbitSpeedDeg * 0.65f * dt);
+            _hasCamera = true;
+            SyncCursorHoverCard();
+            _labelsDirty = true;
         }
 
         /// <summary>Selects a room and opens its details card (-1 clears selection).</summary>
@@ -1672,6 +1698,7 @@ namespace FFXU.Runtime.DebugTools
             _canvas.RegisterCallback<WheelEvent>(OnCanvasWheel);
             _canvas.RegisterCallback<PointerDownEvent>(OnCanvasPointerDown);
             _canvas.RegisterCallback<PointerMoveEvent>(OnCanvasPointerMove);
+            _canvas.RegisterCallback<PointerCaptureOutEvent>(OnCanvasPointerCaptureOut);
             _canvas.RegisterCallback<PointerUpEvent>(OnCanvasPointerUp);
             _canvas.RegisterCallback<PointerLeaveEvent>(_ =>
             {
@@ -2155,7 +2182,37 @@ namespace FFXU.Runtime.DebugTools
 
         private void OnCanvasPointerDown(PointerDownEvent e)
         {
-            if (e.button != 0 && e.button != 1 && e.button != 2) return;
+            if (!HandleCanvasPointerDown(e.button, e.localPosition, e.pointerId)) return;
+            _canvas?.CapturePointer(e.pointerId);
+            e.StopPropagation();
+        }
+
+        private void OnCanvasPointerMove(PointerMoveEvent e)
+        {
+            if (HandleCanvasPointerMove(e.localPosition, e.pointerId, e.deltaPosition, e.pressedButtons))
+                e.StopPropagation();
+        }
+
+        private void OnCanvasPointerCaptureOut(PointerCaptureOutEvent e)
+        {
+            if (_dragging && e.pointerId == _dragPointerId) CancelCanvasDrag();
+        }
+
+        private void OnCanvasPointerUp(PointerUpEvent e)
+        {
+            if (!HandleCanvasPointerUp(e.button, e.localPosition, e.pointerId)) return;
+            _canvas?.ReleasePointer(e.pointerId);
+            e.StopPropagation();
+        }
+
+        /// <summary>
+        /// Begins a canvas pointer interaction (map-viewer convention, lane B147):
+        /// in 3D, left-drag (0) and middle-drag (2) pan on the ground plane, right-drag (1) orbits;
+        /// in 2D, left-drag (0) and middle-drag (2) pan, right-drag (1) is ignored.
+        /// </summary>
+        internal bool HandleCanvasPointerDown(int button, Vector2 localPos, int pointerId = 0)
+        {
+            if (button != 0 && button != 2 && !(button == 1 && _is3D)) return false;
             _searchActive = false;
             _searchField?.Blur();
             SetSearchFocusable(false);
@@ -2167,39 +2224,50 @@ namespace FFXU.Runtime.DebugTools
             }
             _dragging = true;
             _dragMoved = false;
-            // In 3D: right/middle-drag or Shift+left-drag pans on the Spira ground plane; plain left-drag orbits.
-            _dragPan3D = _is3D && (e.button == 1 || e.button == 2 || e.shiftKey);
-            _dragStartPointer = e.localPosition;
-            _dragPrevPointer = e.localPosition;
+            _dragOrbit3D = _is3D && button == 1;
+            _dragStartPointer = localPos;
+            _dragPrevPointer = localPos;
             _dragStartPan = _pan;
-            _dragPointerId = e.pointerId;
-            _canvas?.CapturePointer(e.pointerId);
-            e.StopPropagation();
+            _dragPointerId = pointerId;
+            return true;
         }
 
-        private void OnCanvasPointerMove(PointerMoveEvent e)
+        /// <summary>
+        /// Continues a canvas drag or updates hover. Returns true when an active drag consumed the move.
+        /// Map-viewer "grab the world" directions in 3D:
+        /// - pan (left/middle drag): keeps the ground point under the pointer pinned while dragging;
+        /// - orbit (right drag): drag right (+X) turns the world right (camera goes left, negative yaw);
+        ///   drag up (-Y in canvas coords) tilts the far side away (camera looks more downward, positive pitch).
+        /// </summary>
+        internal bool HandleCanvasPointerMove(
+            Vector2 localPos, int pointerId = 0, Vector2 deltaPosition = default, int pressedButtons = -1)
         {
-            if (_layout == null) return;
-            Vector2 local = e.localPosition;
-            if (_dragging && e.pointerId == _dragPointerId)
+            if (_layout == null) return false;
+            // A move with no button held means the release never reached us (focus lost mid-drag, or the
+            // capture was taken away): end the drag instead of panning or orbiting on a plain hover.
+            if (_dragging && pointerId == _dragPointerId && pressedButtons == 0) CancelCanvasDrag();
+            if (_dragging && pointerId == _dragPointerId)
             {
-                Vector2 totalDelta = local - _dragStartPointer;
-                Vector2 stepDelta = local - _dragPrevPointer;
-                _dragPrevPointer = local;
+                bool wasMoved = _dragMoved;
+                Vector2 prevPointer = _dragPrevPointer;
+                Vector2 totalDelta = localPos - _dragStartPointer;
+                Vector2 stepDelta = localPos - prevPointer;
+                _dragPrevPointer = localPos;
                 if (!_dragMoved && totalDelta.sqrMagnitude >= DragThresholdPx * DragThresholdPx) _dragMoved = true;
                 if (_dragMoved)
                 {
                     if (_is3D && _layout3D != null)
                     {
-                        if (_dragPan3D)
+                        if (_dragOrbit3D)
                         {
-                            Vector2 cSize = CanvasSize();
-                            _orbit.PanGround(stepDelta.x / Mathf.Max(cSize.x, 1f), stepDelta.y / Mathf.Max(cSize.y, 1f));
-                            _orbit.ClampTarget(_layout3D.WorldBounds);
+                            _orbit.OrbitBy(-stepDelta.x * MouseOrbitYawDegPerPx, -stepDelta.y * MouseOrbitPitchDegPerPx);
                         }
                         else
                         {
-                            _orbit.OrbitBy(stepDelta.x * 0.28f, stepDelta.y * 0.24f);
+                            // On the frame we cross the drag threshold, anchor from _dragStartPointer so the grabbed
+                            // ground point does not slip during the initial DragThresholdPx movement.
+                            _orbit.PanGroundDrag(wasMoved ? prevPointer : _dragStartPointer, localPos, CanvasSize());
+                            _orbit.ClampTarget(_layout3D.WorldBounds);
                         }
                         _hasCamera = true;
                         if (_hoveredMap >= 0) { _hoveredMap = -1; UpdateHoverCard(); MarkDirty(labels: true, scene3D: true); }
@@ -2213,12 +2281,11 @@ namespace FFXU.Runtime.DebugTools
                         MarkDirty(labels: true);
                     }
                 }
-                e.StopPropagation();
-                return;
+                return true;
             }
 
             // Mouse move hands selection back to hover (ignore zero-delta layout events).
-            if (!_hoverByMouse && e.deltaPosition.sqrMagnitude < 0.01f) return;
+            if (!_hoverByMouse && deltaPosition.sqrMagnitude < 0.01f) return false;
             _hoverByMouse = true;
             if (_promptDevice != PromptDevice.Keyboard)
             {
@@ -2230,15 +2297,15 @@ namespace FFXU.Runtime.DebugTools
             int hit;
             if (_is3D && _layout3D != null)
             {
-                hit = _orbit.FindRoomAtCanvasPos(_layout3D, local, size, maxScreenRadiusPx: 18f);
+                hit = _orbit.FindRoomAtCanvasPos(_layout3D, localPos, size, maxScreenRadiusPx: 18f);
             }
             else
             {
-                Vector2 world = ScreenToWorld(local, _pan, _zoom, size);
+                Vector2 world = ScreenToWorld(localPos, _pan, _zoom, size);
                 float hitRadiusWorld = Mathf.Max(14f / Mathf.Max(_zoom, 0.1f), 10f);
                 hit = _layout.FindRoomAt(world, hitRadiusWorld);
             }
-            _hoverPointer = local;
+            _hoverPointer = localPos;
             if (hit >= 0) _cursorMap = hit;
             if (hit != _hoveredMap)
             {
@@ -2250,31 +2317,43 @@ namespace FFXU.Runtime.DebugTools
             {
                 PositionHoverCard();
             }
+            return false;
         }
 
-        private void OnCanvasPointerUp(PointerUpEvent e)
+        /// <summary>Ends a canvas drag without a click (lost release or capture), releasing the pointer capture.</summary>
+        internal void CancelCanvasDrag()
         {
-            if (!_dragging || e.pointerId != _dragPointerId) return;
+            if (!_dragging) return;
+            int id = _dragPointerId;
             _dragging = false;
-            _dragPan3D = false;
-            _canvas?.ReleasePointer(e.pointerId);
+            _dragOrbit3D = false;
             _dragPointerId = -1;
-            if (!_dragMoved && e.button == 0 && _layout != null)
+            if (id >= 0 && _canvas != null && _canvas.HasPointerCapture(id)) _canvas.ReleasePointer(id);
+        }
+
+        /// <summary>Finishes a canvas pointer interaction; a left click without movement selects the room under the pointer.</summary>
+        internal bool HandleCanvasPointerUp(int button, Vector2 localPos, int pointerId = 0)
+        {
+            if (!_dragging || pointerId != _dragPointerId) return false;
+            _dragging = false;
+            _dragOrbit3D = false;
+            _dragPointerId = -1;
+            if (!_dragMoved && button == 0 && _layout != null)
             {
                 int hit;
                 if (_is3D && _layout3D != null)
                 {
-                    hit = _orbit.FindRoomAtCanvasPos(_layout3D, e.localPosition, CanvasSize(), maxScreenRadiusPx: 20f);
+                    hit = _orbit.FindRoomAtCanvasPos(_layout3D, localPos, CanvasSize(), maxScreenRadiusPx: 20f);
                 }
                 else
                 {
-                    Vector2 world = ScreenToWorld(e.localPosition, _pan, _zoom, CanvasSize());
+                    Vector2 world = ScreenToWorld(localPos, _pan, _zoom, CanvasSize());
                     float hitRadiusWorld = Mathf.Max(15f / Mathf.Max(_zoom, 0.1f), 11f);
                     hit = _layout.FindRoomAt(world, hitRadiusWorld);
                 }
                 SelectRoom(hit);
             }
-            e.StopPropagation();
+            return true;
         }
 
         // ---- Hover & Details Cards --------------------------------------------------------------------------------------
