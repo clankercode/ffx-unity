@@ -689,11 +689,12 @@ and room). Grouped by cause; started lanes first.
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
   back faces on first load, also once in the encounter editor (klyt00); the results screen's equipment flips faces
   between looks (cdsp02); "ice moomba won" but it looks like a fire moomba (lchb04: check the game's own text first).
-- **Shadows and outlines** (queued): Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
+- **Shadows and outlines**: Tidus's shadow wrong and a shadow at an NPC's feet (ptkl18); doors and similar
   objects shouldn't cast (lchb13: "a way to identify classes of objects that shouldn't cast"); line-art halos around
-  characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). Check B149 room-shadows first.
+  characters and the Guado (swin02, lchb07: likely SSAO or the outline pass). B149 room-shadows landed first.
 - **Polygonal NPCs** (kami04, ptkl18, lchb08 in both looks): normal smoothing on NPCs and crowd models. B143
-  (faceted-models, in 091) fixed SSAO's normals; the 090 reports predate it. Recheck on 092+ before a lane.
+  (faceted-models, in 091) fixed SSAO's normals, but two lchb08 reports are 091 Classic.
+  Both bullets: **lane B165 `shadows-outlines`** (Opus, brief `docs/lanes/briefs/B165-shadows-outlines.md`).
 - **Fire**: Kilika cloister flames almost missing in Remastered (klyt10, Classic picture); the remastered
   flames a little brighter (klyt01); fire on weapons and gear remastered (klyt00, Lulu's moogle). **Lane B161
   `fire-fixes`** (agy; brief `docs/lanes/briefs/B161-fire-fixes.md`).
@@ -1176,6 +1177,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   carried ffx-state patch is approved. Q8 yes, but lane 6 (B90 `c10x` onto the layer) starts only once lip sync,
   animations and fingers on the high-detail models are fixed ("once we've figured out lip sync, animations, fingers,
   etc."). The 10 lanes are approved; lanes 1 (B156 anim-rig-maps) and 2 (B157 anim-snapshot) start now.
+  **B156 `anim-rig-maps` landed e5275b28** (agy lane; Opus-high review: land with follow-ups, 4 fixes: inherited
+  maps follow the child's own sides (5 mirrored models), toes keep a bone that moves (337/506 frozen → 0), eyes only
+  under the head, chain JSON readable by JsonUtility + mirror-X stated, FORMAT 2; 16 models pass the bind-pose check,
+  output byte-identical over 856 files; ffx-import tests 58+4/0, native 366/0/3). Follow-ups: doctor and first-run
+  don't notice missing or stale rig maps; Lulu's skirt and hair aren't chains; 31 creature limb tips on the far side;
+  lane 3 retargets with global rotations (static Chest/Neck helpers); `clippy -p ffx-import --all-targets` has 5 test
+  lints (2 in rig.rs, 3 older in chars.rs/lib.rs) outside the `--lib --bins` gate.
 
 ## Remaster look
 
@@ -1518,6 +1526,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   otherwise looks the same on load"; owner check 133, R13 rooms-3d). Waiting for the owner's details (which shadows,
   where); R13 follow-up "shadow recheck" (slik04, swin04, hiku00) covers the same rooms. Lane B149 `room-shadows`
   (agy, 2026-12-08 18:2x, brief `docs/lanes/briefs/B149-room-shadows.md`) finds and fixes them without waiting.
+  **Landed d1dcd06b** (owner check 146; Opus-high review: land with follow-ups, no fixes; 6 fault classes over 78
+  rebuilt rooms: collision-inset walk meshes clipped shadows, the floor pulled ahead of boots, flat cards wrote
+  SSAO grime, low fill lights threw long shadows (clamped 58°-72°, ≤0.42), blob spray, prop-only 3D rooms; census
+  78/78, full EditMode 2169/0/10, rooms-3d self-test 10/10, sweep 3/3; GPU kami01 2.62 → 1.80 ms). Follow-ups:
+  owner's call on AO for characters in rebuilt rooms (SSAO off there now); the light snaps when the rebuild stops
+  mid-room; the R13 self-test's plain pass keeps blob shadows (kami01 diff 0.0001 → 0.24); census skirt bounds.
 
 - **SSAO likely draws nothing: no FFXU shader has a DepthNormals pass** (found by R11 `water`'s review, 2026-12-06
   23:30). `Settings/PC_Renderer.asset` runs URP's `ScreenSpaceAmbientOcclusion` with `AfterOpaque: 0` and
