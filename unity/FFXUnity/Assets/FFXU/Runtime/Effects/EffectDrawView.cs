@@ -15,6 +15,11 @@ namespace FFXU.Runtime.Effects
     {
         public const int PassMain = 0, PassDtt = 1, PassAfterPost = 2;
         public const string FrameBufferName = "FrameBuffer";
+        /// <summary>Lane B163: the texture the game's texture-video draws sample (flags 0x40000): the open
+        /// <c>*_480</c> movie's picture (<see cref="Media.TextureVideo"/>), not a file texture.</summary>
+        public const string VideoTextureName = "VideoTexture";
+        /// <summary>Lane B163: the colour form of a texture-video draw: the picture times the vertex colour, opaque.</summary>
+        public const int VideoForm = 4;
 
         public struct Draw
         {
@@ -313,7 +318,9 @@ namespace FFXU.Runtime.Effects
         public static Look LookOf(Draw d, byte[] blends = null)
         {
             uint flags = ShaderFlags.Contains(d.Flags) ? d.Flags : d.Flags & 8;
-            bool textured = (flags & 8) != 0, framebuffer = d.Texture == FrameBufferName;
+            bool video = d.Texture == VideoTextureName;
+            // lane B163: a texture-video draw's flags carry no texture bit (0x40000), yet its shader samples the movie
+            bool textured = (flags & 8) != 0 || video, framebuffer = d.Texture == FrameBufferName;
             var result = new Look { Textured = textured || framebuffer, Test = (flags & 0x800) != 0 ? CompareFunction.Always : CompareFunction.LessEqual,
                 Write = (flags & 0x40) != 0, Mask = 15, U = d.AddressU, V = d.AddressV,
                 Src = BlendMode.SrcAlpha, Dst = BlendMode.OneMinusSrcAlpha, SrcAlpha = BlendMode.One, DstAlpha = BlendMode.OneMinusSrcAlpha };
@@ -322,7 +329,7 @@ namespace FFXU.Runtime.Effects
             if (fallback != 0) { result.Dst = BlendMode.One; result.Op = fallback == 2 ? BlendOp.ReverseSubtract : BlendOp.Add; }
             if (blends == null || d.BlendAt < 0) return result;
             int at = d.BlendAt;
-            result.Form = textured ? ((flags & 16) != 0 || d.Technique == 1 ? 1 : 0) : ((flags & 2) != 0 ? 2 : 3);
+            result.Form = video ? VideoForm : textured ? ((flags & 16) != 0 || d.Technique == 1 ? 1 : 0) : ((flags & 2) != 0 ? 2 : 3);
             int mask = blends[at + 7]; // D3D uses R=1, B=4; Unity uses R=8, B=2.
             result.Mask = ((mask & 1) << 3) | ((mask & 2) << 1) | ((mask & 4) >> 1) | ((mask & 8) >> 3);
             if (blends[at] == 0)
