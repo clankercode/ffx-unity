@@ -15,9 +15,10 @@ TEXTURECUBE(_Cube); SAMPLER(sampler_Cube);
 CBUFFER_START(UnityPerMaterial)
 float4 _MaterialColour, _VertexColour, _Emissiveness, _Scroll, _UvOffset;
 float4 _UVSets, _ScrollTex0, _ScrollTex1, _ScrollN1, _ScrollN2, _SpecularColour;
-float4 _SceneTan, _LayerRect, _LayerUV;
+float4 _SceneTan, _LayerRect, _LayerUV, _LayerTransform;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
+float _LayerAlpha, _LayerOverlay; // lane B164: runtime 2D layer alpha (0..1) and UI prerender overlay flag
 float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
 float _ActorAlpha; // the game's actor fade (1: opaque; set on a character's own fade material)
 // lane R11 (water, Remastered only, FFXU_WATER_CLEAR): x 1/clear length (per world unit), y most of the scene behind shown,
@@ -81,10 +82,17 @@ Varyings Vert(Attributes i) {
     o.uv=float4(i.uv,i.uv1); o.colour=i.colour;
 #if FFX_LAYER
     float scaleX=_ffx_layer_scale_x>0 ? _ffx_layer_scale_x : 1;
-    float x=(-i.p.x-256)/256*scaleX+_ffx_layer_window.z;
-    float y=(-(i.p.y-224)/224+_ffx_layer_window.w)*_ffx_layer_window.y+_ffx_layer_window.x;
-    float4 d=mul(UNITY_MATRIX_P,float4(0,0,-min(10*i.p.z,_ffx_layer_far),1));
-    o.clip=float4(x*sign(UNITY_MATRIX_P[0][0]),y*sign(UNITY_MATRIX_P[1][1]),d.z/d.w,1);
+    float px=-i.p.x, py=i.p.y;
+    if (_LayerTransform.x>1e-4 && _LayerTransform.y>1e-4) {
+        px=px*_LayerTransform.x+_LayerTransform.z;
+        py=py*_LayerTransform.y+_LayerTransform.w;
+    }
+    float x=(px-256)/256*scaleX+_ffx_layer_window.z;
+    float y=(-(py-224)/224+_ffx_layer_window.w)*_ffx_layer_window.y+_ffx_layer_window.x;
+    float zClip;
+    if (_LayerOverlay>.5) zClip=.5;
+    else { float4 d=mul(UNITY_MATRIX_P,float4(0,0,-min(10*i.p.z,_ffx_layer_far),1)); zClip=d.z/d.w; }
+    o.clip=float4(x*sign(UNITY_MATRIX_P[0][0]),y*sign(UNITY_MATRIX_P[1][1]),zClip,1);
 #endif
 #if FFX_UV1
     o.uv.xy=i.uv1;
@@ -237,6 +245,7 @@ float4 Frag(Varyings i):SV_Target {
     c*=_MaterialColour;
     #if FFX_LAYER
     c*=i.colour;
+    c.a*=_LayerAlpha;
     #else
     c*=_VertexColour;
     if (_ShadowReceive>.5) c.rgb*=FfxuMapShadow(c.rgb,i.world,i.normal); // lane R13: only where asked (not on backdrops)
