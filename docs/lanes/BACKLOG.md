@@ -320,6 +320,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   VM; its HUD, minimap and play menus are the game's 2D layer and windows, which FFXU doesn't fully draw. **Lane
   B154 `blitz-ui`** (Opus high, brief `docs/lanes/briefs/B154-blitz-ui.md`, started 20:2x, top priority): diagnose
   what's missing, read the match state, draw the HUD and play menu, play a whole match.
+  **Slice 1 landed 044a415d** (owner check 147; agy Gemini 4 Neon review: land with follow-ups, 5 fixes: holder
+  names as free text, blitzball-only anchors with the a4 centre, one pick reset on close and no stale row after an
+  in-place menu swap, the self-test's stall check fires, the match pass needs room 62; touched EditMode 53/53, full
+  2173/0/10, x-boss blitz PASS at 16:9 both looks, 4:3 and 21:9, sweep 3/3). Follow-ups for slice 2: names line up
+  with the 2D stat rows at 4:3 and 21:9 (SafeArea vs the 16:9 frame); halftime (map 212, `bltz0201`), second half,
+  results and the return to room 124; a 1440p still.
 - **F11 toggles fullscreen; a soft movie side fill** (owner, 2026-12-08 20:1x: "f11 should toggle full screen";
   "when fmvs play on widescreen, the sidebars have like a pixellated blurry version, it should appear less pixelated
   / be a higher quality blur. with FSR 3 we shouldn't have any FPS issues when high fps fmvs are enabled."). **Lane
@@ -1646,6 +1652,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **BattleSmall kind 15 "After"** (ffx-multiplayer, 2026-12-08, batch 23; spec
+  `/data/ff33-wt/notes/mp-common/notices/2026-12-08-spec-after-hash-v1.md`, digest and skip list still in review, a
+  delta notice follows at merge). Channel 3, 13 bytes little-endian: `u8 15, u32 battle id, u32 A, u32 B`, host to
+  others. A future FFXU client need not implement it; its channel-3 reader must ignore an unknown Small kind with no
+  error and keep the link up (told them FFXU has no reader yet).
 - **Rejoin after a failed resume** (ffx-multiplayer, 2026-12-07, mod main d349770; spec `docs/design.md` §3.11; no
   wire change, vectors byte-equal, relay unchanged). After a cut longer than the relay's resume grace, the desktop
   client redials for up to 120 s with backoff and jitter, on network failures only, and rejoins its room on the

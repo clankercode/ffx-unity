@@ -175,16 +175,30 @@ if [[ \$link_cache == 1 ]]; then mkdir -p "\$run/data"; ln -sfn "\$PWD/classic" 
 export XDG_RUNTIME_DIR=/run/user/\$(id -u) FFX_NO_STEAM=1 FFX_GAME_DIR="\$game"
 status=0
 tmc=\$HOME/src/tm-ci-lease/tmc
+# Retries two refusals that only mean "not yet": exit 75, another launch in progress (5 s, 24 times), and exit 1 with
+# "every instance number in 40-49 is in use", all ten FFXU instances taken by runs queued for the GPU (15 s, up to an
+# hour; build 093's x-left checks failed at once on it). tmc's run limit starts only when the game starts.
 tmc_launch_retry() {
-    local tmc=\$1 tries=0 status=0
+    local tmc=\$1 tries=0 full=0 status=0 err
     shift
+    err=\$(mktemp)
     while :; do
         status=0
-        "\$tmc" "\$@" || status=\$?
-        if [[ \$status != 75 ]] || (( tries >= 24 )); then return \$status; fi
-        tries=\$((tries + 1))
-        echo "tmc is launching another FFX Unity run; retry \$tries/24 in 5 s..." >&2
-        sleep 5
+        # tmc's stderr reaches the caller and \$err through a pipeline, so \$err is complete once tee exits (a
+        # process substitution on an external command runs in the child, which leaves \$! unset here)
+        { "\$tmc" "\$@" 2>&1 1>&3 3>&- | tee "\$err" >&2; status=\${PIPESTATUS[0]}; } 3>&1 || true
+        if [[ \$status == 75 ]] && (( tries < 24 )); then
+            tries=\$((tries + 1))
+            echo "tmc is launching another FFX Unity run; retry \$tries/24 in 5 s..." >&2
+            sleep 5
+        elif [[ \$status == 1 ]] && grep -q 'every instance number in .* is in use' "\$err" && (( full < 240 )); then
+            full=\$((full + 1))
+            echo "every FFX Unity instance on this box is taken (runs queued for the GPU); retry \$full/240 in 15 s..." >&2
+            sleep 15
+        else
+            rm -f "\$err"
+            return \$status
+        fi
     done
 }
 if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
