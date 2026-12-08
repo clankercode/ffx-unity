@@ -693,6 +693,33 @@ namespace FFXU.Runtime.SelfTests
                 Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
                 host.HoldPause(this, false);
             }
+            // the same sizes with the game running (lead 02:4x): a resize between game updates, then a picture once the
+            // game has drawn a few updates at the new size, in the look the run is in (the tags must follow live too)
+            foreach (var size in _sizes)
+            {
+                Screen.SetResolution(size.x, size.y, FullScreenMode.Windowed);
+                double since = Time.realtimeSinceStartupAsDouble;
+                bool asked = false;
+                while (Screen.width != size.x || Screen.height != size.y)
+                {
+                    double t = Time.realtimeSinceStartupAsDouble - since;
+                    if (!asked && t > 1)
+                    {
+                        asked = true;
+                        using var x = WindowX11.Open();
+                        x?.ManagerResize(size.x, size.y);
+                    }
+                    if (t > 3) break;
+                    yield return null;
+                }
+                uint u0 = host.View.Current?.Update ?? 0;
+                double wait = Time.realtimeSinceStartupAsDouble;
+                while ((host.View.Current?.Update ?? 0) < u0 + 4 && Time.realtimeSinceStartupAsDouble - wait < 3) yield return null;
+                string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
+                Log($"size {Screen.width}x{Screen.height} (asked {size.x}x{size.y}) running look {look}");
+                yield return Capture($"size-{Screen.width}x{Screen.height}-{look}-running");
+            }
+            Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
         }
 
         /// <summary>
