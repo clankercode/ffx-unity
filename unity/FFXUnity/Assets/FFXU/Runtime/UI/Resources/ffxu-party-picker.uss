@@ -95,6 +95,12 @@
     border-color: rgba(80, 96, 100, 0.45);
 }
 
+.picker-card-cursor.picker-card-greyed,
+.picker-card-cursor.picker-card-greyed:hover {
+    border-color: #ff9e47;
+    border-bottom-color: #ff9e47;
+}
+
 .picker-model {
     width: 100%;
     height: 220px;
@@ -300,7 +306,8 @@
     background-color: rgb(10, 14, 42);
 }
 
-.picker-classic .picker-strip {
+.picker-classic .picker-strip,
+.picker-strip.picker-classic {
     border-bottom-color: #5a5f88;
 }
 
