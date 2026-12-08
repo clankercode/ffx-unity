@@ -26,19 +26,32 @@ schema block in `docs/state-api.md`, and appends eight fields to `Actor` (22 byt
 
 | Field (`Actor`) | C# (`GameStateApi.g.cs`) | Type | Offset / constant | Meaning |
 | --- | --- | --- | --- | --- |
-| `motion_hokan` | `MotionHokan` | `u16` | `+0x73a` (`l::HOKAN`) | Blend (interpolation) frames into the next clip (`Ch_MotionSetHokan`; default 4 on a sequence). |
-| `motion_next_hokan` | `MotionNextHokan` | `u16` | `+0x73c` (`l::NEXT_HOKAN`) | Pending blend frames for the next motion (`Ch_MotionSetNextHokan`; 0 none, consumed into `HOKAN` when the next sequence starts). |
-| `motion_hokan_left` | `MotionHokanLeft` | `u16` | `+0x752` | Remaining blend countdown frames (`Ch_SetMotionSeq` loads `HOKAN.max(1)` and each update steps by `1 / left` and decrements it down to `1`, which is steady state / 100% target pose; `> 1` while actively blending). |
+| `motion_hokan` | `MotionHokan` | `u16` | `+0x73a` (`l::HOKAN`) | Blend (interpolation) frames into the next clip (`Ch_MotionSetHokan`; `Ch_MotionSet` sets 4 or the pending `NEXT_HOKAN`). |
+| `motion_next_hokan` | `MotionNextHokan` | `u16` | `+0x73c` (`l::NEXT_HOKAN`) | Pending blend frames for the next motion (`Ch_MotionSetNextHokan`; 0 none, a request for 0 is stored as 1; taken into `HOKAN` and cleared by the next `Ch_MotionSet`). |
+| `motion_hokan_left` | `MotionHokanLeft` | `u16` | `+0x752` | Blend steps left (`Ch_SetMotionSeq` loads `HOKAN`, 0 as 1). Each applied update moves every bone `1/left` of the way to the new clip (`SG_BlendToTarget`), then counts it down while above 1. With hokan 4 the snapshots read 3, 2, 1 (3/4, 2/4, 1/4 of the old pose left); the first 1 is still 1/4 short. The next update lands and sets `flags` bit 16 (`0x10000`): `left == 1` with that bit is steady, without it the last step is still to come. |
 | `motion_start` | `MotionStart` | `f32` | `+0x718` | Active clip's live start frame (8.8 fixed `i32 / 256.0`, frames of 1/30 s; `Ch_SetMotionSeq`). |
 | `motion_end` | `MotionEnd` | `f32` | `+0x71c` | Active clip's live end frame (8.8 fixed `i32 / 256.0`; `Ch_SetMotionSeq` stores `end - 1`, i.e. 1/256 below the exclusive end, and `Ch_MotionLoopFrame` wraps past it). |
 | `motion_length` | `MotionLength` | `f32` | `+0x720` | Active clip's live loop length (8.8 fixed `i32 / 256.0`, `end - start`; `Ch_SetMotionSeq` / `Ch_MotionLoopFrame`). |
-| `motion_loops_left` | `MotionLoopsLeft` | `i16` | `+0x724` (`l::MOTION_LOOPS_LEFT`) | Loops left of the active motion (`Ch_MotionGetLoop`; 0 loops forever, decremented on wrap in `Ch_MotionLoopFrame`). |
-| `motion_loop` | `MotionLoop` | `u16` | `+0x726` (`l::MOTION_LOOP`) | Pending loop count for the next motion (`Ch_MotionSetLoop`; `0xffff` when none is pending). |
+| `motion_loops_left` | `MotionLoopsLeft` | `i16` | `+0x724` (`l::MOTION_LOOPS_LEFT`) | Loops left of the active motion (`Ch_MotionGetLoop`; `Ch_MotionLoopFrame` takes one off at each wrap). 0 loops forever, but the game also writes 0 when the last loop of a finite count ends (frame parked on the last whole frame, step `+0x754` zeroed). |
+| `motion_loop` | `MotionLoop` | `u16` | `+0x726` (`l::MOTION_LOOP`) | Pending loop count for the next motion (`Ch_MotionSetLoop`; `0xffff` none, written by `Ch_MotionSet` and once `Ch_SetMotionSeq` has taken it). |
 
 All eight reads are pure read-only `Mem` reads using `ffx_chara::layout` constants where present (`HOKAN`,
 `NEXT_HOKAN`, `MOTION_LOOPS_LEFT`, `MOTION_LOOP`) and local constants in `crates/ffx-state/src/read.rs` for the four
 offsets not yet in `ffx_chara::layout`. Signed `i32` decoding for `+0x718`/`+0x71c`/`+0x720` matches `u32` for every
 positive frame count and avoids wrapping `end - 1 == -1` (a zero-length clip) to `16777216.0`.
+
+## For the animation layer (lanes 4-7)
+
+- **Blend weight.** The game's blend is linear over `motion_hokan` applied updates. The weight toward the new clip at a
+  snapshot is `1 - motion_hokan_left / motion_hokan` while `(flags & 0x10000) == 0`, and exactly 1 once the bit is set
+  (the bit is cleared again by the next `Ch_SetMotionSeq`). Don't treat `motion_hokan_left <= 1` as finished: that
+  ends the blend one update early.
+- **Clip span.** `motion_length` is the clip's playing span in frames (`end_exclusive - start`); use it directly.
+  `motion_end` is the game's stored `end_exclusive - 1/256`; `motion_start + motion_length` is the exclusive end.
+- **Loops.** `motion_loops_left` is the game's `i16` (0 endless). A 0 that appears after a count of 1, with the frame
+  no longer advancing, is a finished clip, not an endless one.
+- **When the countdown holds.** `+0x752` only moves on an update that applies the character's motion
+  (`SG_UpdateMotion(chr, apply)` with `apply` non-zero); otherwise it keeps its value.
 
 ## Tests
 
