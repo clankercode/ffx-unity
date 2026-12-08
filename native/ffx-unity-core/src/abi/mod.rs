@@ -20,6 +20,7 @@ pub(crate) use fx::{
 };
 mod flash;
 mod formation; // lane B117 (formation)
+mod equipment; // lane B153 (equipment-page)
 mod party_picker; // lane B150 (party-picker)
 mod heading; // lane B39 (first-person-turn)
 mod items; // lane B151 (items-page)
