@@ -1176,6 +1176,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   carried ffx-state patch is approved. Q8 yes, but lane 6 (B90 `c10x` onto the layer) starts only once lip sync,
   animations and fingers on the high-detail models are fixed ("once we've figured out lip sync, animations, fingers,
   etc."). The 10 lanes are approved; lanes 1 (B156 anim-rig-maps) and 2 (B157 anim-snapshot) start now.
+  **B156 `anim-rig-maps` landed e5275b28** (agy lane; Opus-high review: land with follow-ups, 4 fixes: inherited
+  maps follow the child's own sides (5 mirrored models), toes keep a bone that moves (337/506 frozen → 0), eyes only
+  under the head, chain JSON readable by JsonUtility + mirror-X stated, FORMAT 2; 16 models pass the bind-pose check,
+  output byte-identical over 856 files; ffx-import tests 58+4/0, native 366/0/3). Follow-ups: doctor and first-run
+  don't notice missing or stale rig maps; Lulu's skirt and hair aren't chains; 31 creature limb tips on the far side;
+  lane 3 retargets with global rotations (static Chest/Neck helpers); `clippy -p ffx-import --all-targets` has 5 test
+  lints (2 in rig.rs, 3 older in chars.rs/lib.rs) outside the `--lib --bins` gate.
 
 ## Remaster look
 
