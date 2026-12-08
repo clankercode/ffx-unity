@@ -588,20 +588,25 @@ public sealed partial class Actor
     public List<ActorModel> Models = new();
     /// <summary>
     /// Blend (interpolation) frames into the next clip (`Ch_MotionSetHokan`,
-    /// `+0x73a`; default 4 on a sequence).
+    /// `+0x73a`; `Ch_MotionSet` sets 4, or the pending `motion_next_hokan`).
     /// </summary>
     public ushort MotionHokan;
     /// <summary>
     /// Pending blend frames for the next motion (`Ch_MotionSetNextHokan`,
-    /// `+0x73c`; 0 none, consumed into `motion_hokan` when the next
-    /// sequence starts).
+    /// `+0x73c`; 0 none, a request for 0 frames is stored as 1; taken
+    /// into `motion_hokan` and cleared by the next `Ch_MotionSet`).
     /// </summary>
     public ushort MotionNextHokan;
     /// <summary>
-    /// Remaining blend countdown frames (`+0x752`; `Ch_SetMotionSeq` loads
-    /// `motion_hokan.max(1)` and each update counts it down to 1, where 1
-    /// is steady state / 100% target pose and values &gt; 1 are actively
-    /// blending).
+    /// Blend steps left (`+0x752`): `Ch_SetMotionSeq` loads `motion_hokan`
+    /// (0 as 1); each applied update (`SG_UpdateMotion`) moves every bone
+    /// 1/n of the way to the new clip (`SG_BlendToTarget`, n this value),
+    /// then counts it down while above 1. After a change with hokan 4 the
+    /// snapshots read 3, 2, 1 with 3/4, 2/4, 1/4 of the old pose left; at
+    /// the first 1 the pose is still 1/4 short. The next update's step of
+    /// 1/1 lands on the clip and sets `flags` bit 16 (`0x1_0000`, cleared
+    /// by `Ch_SetMotionSeq` and `Ch_MotionSetHokan`): 1 with that bit set
+    /// is steady. 0 before any sequence started.
     /// </summary>
     public ushort MotionHokanLeft;
     /// <summary>
@@ -621,13 +626,17 @@ public sealed partial class Actor
     /// </summary>
     public float MotionLength;
     /// <summary>
-    /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`; 0
-    /// loops forever, decremented on each wrap in `Ch_MotionLoopFrame`).
+    /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`;
+    /// `Ch_MotionLoopFrame` takes one off at each wrap). 0 loops forever,
+    /// but the game also writes 0 when the last loop of a finite count
+    /// ends, with the frame parked on the clip's last whole frame and the
+    /// step (`+0x754`) zeroed: a 0 whose frame no longer moves has ended.
     /// </summary>
     public short MotionLoopsLeft;
     /// <summary>
     /// Pending loop count for the next motion (`+0x726`, `Ch_MotionSetLoop`;
-    /// `0xffff` when none is pending).
+    /// `0xffff` none, written by `Ch_MotionSet` and once `Ch_SetMotionSeq`
+    /// has taken it into `motion_loops_left`).
     /// </summary>
     public ushort MotionLoop;
 

@@ -1,5 +1,5 @@
 diff --git a/crates/ffx-state/src/lib.rs b/crates/ffx-state/src/lib.rs
-index b1514d1..ded42d1 100644
+index b1514d1..2f993e5 100644
 --- a/crates/ffx-state/src/lib.rs
 +++ b/crates/ffx-state/src/lib.rs
 @@ -23,7 +23,7 @@ pub use read::{LANGUAGE_UNKNOWN, Reader, read};
@@ -11,21 +11,26 @@ index b1514d1..ded42d1 100644
  
  /// The first four bytes of an encoded snapshot (`FFXS`).
  pub const MAGIC: u32 = u32::from_le_bytes(*b"FFXS");
-@@ -1295,6 +1295,34 @@ api_struct! {
+@@ -1295,6 +1295,43 @@ api_struct! {
          /// The models (`+0x1bc`, `0x38` bytes each; the count `u16` at the
          /// header's `+6`): how `Ch_DrawMain` places each (walk 1).
          models: Vec<ActorModel>,
 +        /// Blend (interpolation) frames into the next clip (`Ch_MotionSetHokan`,
-+        /// `+0x73a`; default 4 on a sequence).
++        /// `+0x73a`; `Ch_MotionSet` sets 4, or the pending `motion_next_hokan`).
 +        motion_hokan: u16,
 +        /// Pending blend frames for the next motion (`Ch_MotionSetNextHokan`,
-+        /// `+0x73c`; 0 none, consumed into `motion_hokan` when the next
-+        /// sequence starts).
++        /// `+0x73c`; 0 none, a request for 0 frames is stored as 1; taken
++        /// into `motion_hokan` and cleared by the next `Ch_MotionSet`).
 +        motion_next_hokan: u16,
-+        /// Remaining blend countdown frames (`+0x752`; `Ch_SetMotionSeq` loads
-+        /// `motion_hokan.max(1)` and each update counts it down to 1, where 1
-+        /// is steady state / 100% target pose and values > 1 are actively
-+        /// blending).
++        /// Blend steps left (`+0x752`): `Ch_SetMotionSeq` loads `motion_hokan`
++        /// (0 as 1); each applied update (`SG_UpdateMotion`) moves every bone
++        /// 1/n of the way to the new clip (`SG_BlendToTarget`, n this value),
++        /// then counts it down while above 1. After a change with hokan 4 the
++        /// snapshots read 3, 2, 1 with 3/4, 2/4, 1/4 of the old pose left; at
++        /// the first 1 the pose is still 1/4 short. The next update's step of
++        /// 1/1 lands on the clip and sets `flags` bit 16 (`0x1_0000`, cleared
++        /// by `Ch_SetMotionSeq` and `Ch_MotionSetHokan`): 1 with that bit set
++        /// is steady. 0 before any sequence started.
 +        motion_hokan_left: u16,
 +        /// Active clip's live start frame (`+0x718`, 8.8 fixed, frames of
 +        /// 1/30 s; `Ch_SetMotionSeq`).
@@ -37,16 +42,20 @@ index b1514d1..ded42d1 100644
 +        /// Active clip's live loop length (`+0x720`, 8.8 fixed, `end - start`;
 +        /// `Ch_SetMotionSeq` and `Ch_MotionLoopFrame`).
 +        motion_length: f32,
-+        /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`; 0
-+        /// loops forever, decremented on each wrap in `Ch_MotionLoopFrame`).
++        /// Loops left of the active motion (`+0x724`, `Ch_MotionGetLoop`;
++        /// `Ch_MotionLoopFrame` takes one off at each wrap). 0 loops forever,
++        /// but the game also writes 0 when the last loop of a finite count
++        /// ends, with the frame parked on the clip's last whole frame and the
++        /// step (`+0x754`) zeroed: a 0 whose frame no longer moves has ended.
 +        motion_loops_left: i16,
 +        /// Pending loop count for the next motion (`+0x726`, `Ch_MotionSetLoop`;
-+        /// `0xffff` when none is pending).
++        /// `0xffff` none, written by `Ch_MotionSet` and once `Ch_SetMotionSeq`
++        /// has taken it into `motion_loops_left`).
 +        motion_loop: u16,
      }
  }
  
-@@ -1409,7 +1437,8 @@ mod tests {
+@@ -1409,7 +1446,8 @@ mod tests {
          // (API 11: shift, pan, the map's pan, squeezed, 3D, the offset)
          let camera = 1 + 48 + 4 + 4 + 4 + 12 + 12 + (4 + 4 + 4 + 4 + 1 + 1 + 4);
          let input = 4 + 2 + 1 + 1;
@@ -56,7 +65,7 @@ index b1514d1..ded42d1 100644
          let actor = 2
              + 2
              + 1
-@@ -1430,7 +1459,8 @@ mod tests {
+@@ -1430,7 +1468,8 @@ mod tests {
              + 1
              + 4
              + 4
@@ -66,7 +75,7 @@ index b1514d1..ded42d1 100644
          // the config menu (closed: open, cursor, the PC row, no rows) and
          // the battle end (closed: its scalars and four empty lists)
          let config = 1 + 2 + 4 + 2;
-@@ -1501,7 +1531,7 @@ mod tests {
+@@ -1501,7 +1540,7 @@ mod tests {
      }
  
      /// FNV-1a of `schema::text()` at [`API_VERSION`].
@@ -75,7 +84,7 @@ index b1514d1..ded42d1 100644
  
      /// A field change must raise [`API_VERSION`]: the schema's text is
      /// pinned to the version here.
-@@ -1513,7 +1543,7 @@ mod tests {
+@@ -1513,7 +1552,7 @@ mod tests {
          });
          assert_eq!(
              (API_VERSION, hash),
