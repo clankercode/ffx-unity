@@ -995,3 +995,12 @@ Every character, monster, aeon, skeleton family, weapon and object with a PS2 `.
   - CLI: `ffx-import --game-dir DIR --out CACHE rig-maps` writes/updates `<CACHE>/chr/<model>.rig.json` for every model with a skeleton and prints the JSON report (counts per `person`/`creature`/`prop`, `people_before_overrides`, `people_after_overrides`, `no_skeleton`, `failures`).
   - Library: `ffx_import::setup::import_rig_maps(game, cache)` or `Importer::import_rig_maps(cache)`.
   - Read-only inspection: `ffx-import --game-dir DIR rig [report | <model>...]` prints the archive-wide rig report or a single model's rig JSON without writing files.
+- **File shape (`format: 2`):** `model`, `kind`, `source`, `bone_count`, `bones` (one object per HumanBodyBone:
+  `name`, `element`, `rest_position`, `rest_rotation`), `chains` (`name`, `elements`, and `joints`: one object per
+  joint with `element`, `rest_position`, `rest_rotation`), `sockets` and `alignment`. Every array holds numbers,
+  strings or objects, never arrays, so Unity's `JsonUtility` reads it into plain `[Serializable]` classes. A cached
+  map of another format is rewritten on the next import or `rig-maps` step.
+- **Space:** positions and rotations are the game's global bind pose with scale stripped: right-handed, y down,
+  -z forward, +x the character's left; rotations are `[x, y, z, w]`. To reach Unity a position is `K · S · p` and a
+  rotation `K · S · R · S`, with `S = diag(-1, 1, 1)` (`StateView3D.RowMajor`) and `K` the `alignment.rotation`
+  (`StateView3D.GameBone`); `alignment.mirror_x` and `alignment.space` say so in each file.

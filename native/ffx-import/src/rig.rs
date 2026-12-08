@@ -17,7 +17,22 @@ use crate::{Error, Importer, Result};
 
 /// The version of `<model>.rig.json`: a cached rig map of another version is
 /// regenerated on the next import without re-importing the `.glb`.
-pub const FORMAT: u64 = 1;
+///
+/// 2 (B156 review): chains carry `joints: [{element, rest_position,
+/// rest_rotation}]` instead of parallel arrays of arrays (Unity's
+/// `JsonUtility` reads no nested arrays), `alignment` states the space, and
+/// maps made by the first labeller (swapped inherited legs, frozen toes,
+/// eyes off the head) are rewritten.
+pub const FORMAT: u64 = 2;
+
+/// How game character space becomes Unity's, written into every map so a
+/// reader converts once: Unity = `K · S · v` for a position and
+/// `K · S · R · S` for a rotation, where `S = diag(-1, 1, 1)` (the game's
+/// right-handed space mirrored in X, as `StateView3D.RowMajor` does) and `K`
+/// is [`ALIGNMENT_ROTATION`] (as `StateView3D.GameBone`).
+pub const ALIGNMENT_SPACE: &str = "game: right-handed, y down, -z forward, +x the character's left; \
+unity = K * S * game with S = diag(-1, 1, 1) (StateView3D.RowMajor) and K = rotation (StateView3D.GameBone); \
+rest_rotation is [x, y, z, w] of the game-space global rotation, so a Unity rotation is K * S * R * S";
 
 /// Half a turn about Z (`Quaternion.Euler(0, 0, 180)` = `[x, y, z, w]`),
 /// matching `StateView3D.GameBone` to turn the game's y-down character space
@@ -161,15 +176,24 @@ impl RigMap {
             .chains
             .iter()
             .map(|c| {
-                let positions: Vec<[f64; 3]> =
-                    c.rest_positions.iter().copied().map(round3).collect();
-                let rotations: Vec<[f64; 4]> =
-                    c.rest_rotations.iter().copied().map(round4).collect();
+                // One object per joint: JsonUtility (IL2CPP) reads arrays of
+                // objects and flat arrays, never arrays of arrays.
+                let joints: Vec<Value> = c
+                    .elements
+                    .iter()
+                    .zip(c.rest_positions.iter().zip(&c.rest_rotations))
+                    .map(|(e, (p, r))| {
+                        json!({
+                            "element": e,
+                            "rest_position": round3(*p),
+                            "rest_rotation": round4(*r),
+                        })
+                    })
+                    .collect();
                 json!({
                     "name": c.name,
                     "elements": c.elements,
-                    "rest_positions": positions,
-                    "rest_rotations": rotations,
+                    "joints": joints,
                 })
             })
             .collect();
@@ -196,6 +220,8 @@ impl RigMap {
             "alignment": {
                 "rotation": round4(self.alignment.rotation),
                 "y_down": self.alignment.y_down,
+                "mirror_x": true,
+                "space": ALIGNMENT_SPACE,
                 "height": round1(self.alignment.height),
                 "feet_y": round1(self.alignment.feet_y),
                 "hips_height": round1(self.alignment.hips_height),
@@ -251,17 +277,17 @@ impl RigMap {
                     .iter()
                     .map(|e| u16::try_from(e.as_u64()?).ok())
                     .collect::<Option<Vec<_>>>()?;
-                let rest_positions = c
-                    .get("rest_positions")?
-                    .as_array()?
+                let joints = c.get("joints")?.as_array()?;
+                if joints.len() != elements.len() {
+                    return None;
+                }
+                let rest_positions = joints
                     .iter()
-                    .map(parse_f32_3)
+                    .map(|j| parse_f32_3(j.get("rest_position")?))
                     .collect::<Option<Vec<_>>>()?;
-                let rest_rotations = c
-                    .get("rest_rotations")?
-                    .as_array()?
+                let rest_rotations = joints
                     .iter()
-                    .map(parse_f32_4)
+                    .map(|j| parse_f32_4(j.get("rest_rotation")?))
                     .collect::<Option<Vec<_>>>()?;
                 Some(ChainEntry {
                     name: c.get("name")?.as_str()?.to_string(),
@@ -3044,6 +3070,11 @@ mod tests {
             assert_eq!(a.element, b.element);
             assert!(dist3(a.rest_position, b.rest_position) < 1e-4);
         }
+        for (a, b) in parsed.chains.iter().zip(&rig.chains) {
+            assert_eq!(a.elements, b.elements);
+            assert_eq!(a.rest_positions.len(), b.rest_positions.len());
+            assert_eq!(a.rest_rotations.len(), b.rest_rotations.len());
+        }
 
         let dir = std::env::temp_dir().join(format!(
             "ffxu-rig-test-{}-{}",
@@ -3061,6 +3092,47 @@ mod tests {
         write_rig_file(&side, &rig).unwrap();
         assert!(is_current_rig_file(&side));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Unity's `JsonUtility` reads no dictionaries keyed by data and no arrays
+    /// of arrays: every array in a rig map holds only numbers, strings or
+    /// objects, and the alignment states the mirror so lane 3 converts once.
+    #[test]
+    fn rig_json_has_no_nested_arrays_and_states_its_space() {
+        fn walk(v: &Value, path: &str) {
+            match v {
+                Value::Array(items) => {
+                    for (i, item) in items.iter().enumerate() {
+                        assert!(!item.is_array(), "array of arrays at {path}[{i}]");
+                        walk(item, &format!("{path}[{i}]"));
+                    }
+                }
+                Value::Object(map) => {
+                    for (k, item) in map {
+                        walk(item, &format!("{path}.{k}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (bones, points) = synthetic_person(false, true);
+        let mut rig = label_person("c_js", &bones, &points).unwrap();
+        rig.chains.push(ChainEntry {
+            name: "Tail".into(),
+            elements: vec![1, 2],
+            rest_positions: vec![[0.0, 1.0, 2.0], [0.0, 1.5, 2.5]],
+            rest_rotations: vec![[0.0, 0.0, 0.0, 1.0]; 2],
+        });
+        let json = rig.to_json();
+        walk(&json, "$");
+        assert_eq!(json["format"], FORMAT);
+        assert_eq!(json["alignment"]["mirror_x"], true);
+        assert!(json["alignment"]["space"].as_str().unwrap().contains("diag(-1, 1, 1)"));
+        let chain = json["chains"].as_array().unwrap().last().unwrap();
+        assert_eq!(chain["joints"][1]["element"], 2);
+        assert_eq!(chain["joints"][1]["rest_position"][2], 2.5);
+        let parsed = RigMap::from_json(&json).unwrap();
+        assert_eq!(parsed.chains.last().unwrap().rest_positions[1], [0.0, 1.5, 2.5]);
     }
 
     /// Game-gated census test on the player's archive (skips cleanly without `FFX_GAME_DIR`):
