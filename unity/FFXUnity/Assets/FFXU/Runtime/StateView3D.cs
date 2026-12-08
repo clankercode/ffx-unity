@@ -1527,6 +1527,7 @@ namespace FFXU.Runtime
                 }
             }
             posed += _poseBatch.Execute();
+            _posedFrame = Time.frameCount;
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
@@ -1805,10 +1806,36 @@ namespace FFXU.Runtime
             return into.Count > before;
         }
 
-        /// <summary>Where a character is drawn: its body's place while someone else poses it, else the game's position.</summary>
+        /// <summary>
+        /// Where a character is drawn: its body's place while someone else poses it, else the game's position blended
+        /// between the last two updates as its model is (lane B146; it was the newest update's alone, so whatever was
+        /// put over the body stepped at the game's rate while the body moved smoothly). <paramref name="a"/> is one of
+        /// the drawn snapshot's characters.
+        /// </summary>
         internal static Vector3 BodyPoint(Actor a) =>
             Instance is { } world && world._actors.TryGetValue(a.Slot, out var n) && n.Override is { OwnsRoot: true } over
-                ? over.Anchor : GameStateView.FieldPoint(a.Position);
+                ? over.Anchor
+                : GameStateView.FieldPoint(GameHost.Instance?.View is { } view ? view.DrawnPosition(a) : a.Position);
+
+        /// <summary>
+        /// Lane B146: where element <paramref name="element"/> of the model in <paramref name="slot"/> is drawn this
+        /// frame (its skeleton node's world place, as posed in this frame's LateUpdate: blended at the models' alpha,
+        /// or a ragdoll's own). False when no shown model is there, it has no such node, or it was not posed this frame.
+        /// </summary>
+        internal static bool DrawnBone(ushort slot, int element, out Vector3 at)
+        {
+            at = default;
+            if (element < 0 || Instance is not { } world || world._posedFrame != Time.frameCount
+                || !world._actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null
+                || n.Root == null || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var t = n.Bones.ElementTransform(element);
+            if (t == null) return false;
+            at = t.position;
+            return true;
+        }
+
+        /// <summary>Lane B146: the frame whose characters this view last posed (<see cref="DrawnBone"/> reads only those).</summary>
+        private int _posedFrame = -1;
         /// <summary>
         /// For the checks (<c>--selftest-pose</c>): how the model of the character in <paramref name="a"/>'s slot
         /// takes its bones from the snapshot. False when no model is attached.
@@ -1945,6 +1972,13 @@ namespace FFXU.Runtime
                 return true;
             }
             internal Transform BoneTransform(int i) => _bones[i].Target;
+            /// <summary>Lane B146: the node posed from game element <paramref name="element"/> (null: none).</summary>
+            internal Transform? ElementTransform(int element)
+            {
+                for (int i = 0; i < _bones.Length; i++)
+                    if (_bones[i].Element == element) return _bones[i].Target;
+                return null;
+            }
             internal NativeBoneDesc[] Descs => _descs;
             internal NativePose[] SavedPresent => _savedPresent;
             internal NativePose[] SavedPast => _savedPast;
