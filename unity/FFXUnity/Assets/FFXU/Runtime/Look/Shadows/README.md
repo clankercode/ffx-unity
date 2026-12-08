@@ -64,8 +64,12 @@ so Classic draws exactly what it drew before.
 - **No: flat cards** (lane B165). A prop-sized map part whose thinnest side, along its own axes once placed, is at
   most 2 units and at most a tenth of its longest (`ShadowSettings.IsFlatCard`): door leaves, posters, banners,
   flags, signs, rugs and floor decals. The painting already shades them, and a sheet with no depth throws a long hard
-  blade across the floor (owner report, `lchb13`'s door) or a copy of itself onto the floor it lies on. The rule
-  reads only the mesh's shape, so it holds in every room; `--shadows-keep-cards` (dev builds) lets them cast again
+  blade across the floor (owner report, `lchb13`'s door) or a copy of itself onto the floor it lies on. A thin part
+  is a card only if it is also a low-detail sheet: at least 70% of its triangle area faces along the thin axis
+  (`SheetShare`, `CardSheetShare`) and it has at most one triangle per unit² of face (`CardDensity`), so gates of
+  bars, wheels and carved reliefs keep casting (`bvyt10`, `slik03`, `swin03`, `swin09`). An unreadable mesh is
+  judged by its bounds alone. The rule reads only the mesh, so it holds in every room (census over 224 maps: 384
+  casters off in 82 maps); `--shadows-keep-cards` (dev builds) lets them cast again
   for a before picture. The log line counts them: `N map props cast, M map parts too big to cast, K flat cards`.
 - **Not the map's own fixed geometry, at first** (trees, walls, roofs). Its shading is already baked into the
   vertex colours, by the artists, for the game's own sun: a second, real shadow from the same walls would double
