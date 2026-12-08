@@ -164,7 +164,7 @@ namespace FFXU.Runtime
             for (int i = 0; i < slots.Count; i++)
                 if (slots[i] >= 0 && slots[i] <= ushort.MaxValue) _portraitReserveSlots.Add((ushort)slots[i]);
             _reserveRestApplied.IntersectWith(_portraitReserveSlots);
-            if (_reserveClips.Count > _portraitReserveSlots.Count)
+            if (_reserveClips.Count > 0)
             {
                 _reserveClipDrop.Clear();
                 foreach (var k in _reserveClips.Keys) if (!_portraitReserveSlots.Contains(k)) _reserveClipDrop.Add(k);
@@ -1331,7 +1331,17 @@ namespace FFXU.Runtime
             int magic = view.Current?.Effects.Magic ?? 0;
             var snapActors = view.Current?.Actors;
             var battleView = UI.Battle.BattleData.Shared.View;
-            if (view.Current is { World: { Battle: false } } && _portraitSlots.Count > 0) _portraitSlots.Clear();
+            if (view.Current is { World: { Battle: false } })
+            {
+                if (_portraitSlots.Count > 0) _portraitSlots.Clear();
+                if (_portraitReserveSlots.Count > 0 || _reserveClips.Count > 0)
+                {
+                    _portraitReserveSlots.Clear();
+                    _reserveRestApplied.Clear();
+                    _reserveClips.Clear();
+                    _reserveClock.Detach();
+                }
+            }
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
@@ -1349,6 +1359,8 @@ namespace FFXU.Runtime
                 else if (n == null || n.Id != a.Id || n.PoolKey != key)
                 {
                     _deathFades.Remove(a.Slot);
+                    _reserveRestApplied.Remove(a.Slot);
+                    _reserveClips.Remove(a.Slot);
                     if (n != null) ReleaseNode(n);
                     n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
@@ -2332,6 +2344,7 @@ namespace FFXU.Runtime
         {
             _portraitReserveSlots.Clear();
             _reserveRestApplied.Clear();
+            _reserveClips.Clear();
             if (_loadHold.Holding)
             {
                 _loadHold.ForceRelease(Time.realtimeSinceStartupAsDouble);

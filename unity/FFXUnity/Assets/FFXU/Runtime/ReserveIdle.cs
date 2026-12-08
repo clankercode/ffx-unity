@@ -17,18 +17,19 @@ namespace FFXU.Runtime
     {
         /// <summary>
         /// Each party model's battle idle: the motion it plays from the battle's start and goes back to after its
-        /// turn (<c>Actor.Motion</c> logged live, devsave 52 battle 34,0,0; the first clip of its battle group
-        /// <c>resident1</c>). 0x1011 for Kimahri (c005) is that group's first motion; c008 (Seymour) has none.
+        /// turn (<c>.chr</c> slot 1 system motion <c>0x10</c>, in <c>resident1.mgrp</c>, verified live against
+        /// active battle actors).
         /// </summary>
         internal static int BattleIdle(string model) => model switch
         {
             "c001" => 0x109e, // Tidus
             "c002" => 0x1047, // Yuna
             "c003" => 0x1000, // Auron
-            "c004" => 0x1006, // Wakka
-            "c005" => 0x1011, // Kimahri
+            "c004" => 0x1006, // Kimahri
+            "c005" => 0x1011, // Wakka
             "c006" => 0x1003, // Lulu
             "c007" => 0x1000, // Rikku
+            "c008" => 0x1000, // Seymour
             _ => -1,
         };
 
