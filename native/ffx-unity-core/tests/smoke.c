@@ -39,5 +39,12 @@ int ffxu_c_smoke(void) {
     ffxu_buf items = { (const uint8_t *)buf, 1 };
     if (ffxu_items_state(NULL, &items) != 0 || items.ptr != NULL || items.len != 0) return 16;
     if (ffxu_items_state(NULL, NULL) != 0) return 17;
+    /* lane B162: no status or overdrive page state without a game */
+    ffxu_buf st = { (const uint8_t *)buf, 1 };
+    if (ffxu_status_state(NULL, &st) != 0 || st.ptr != NULL || st.len != 0) return 18;
+    if (ffxu_status_state(NULL, NULL) != 0) return 19;
+    ffxu_buf od = { (const uint8_t *)buf, 1 };
+    if (ffxu_overdrive_menu_state(NULL, &od) != 0 || od.ptr != NULL || od.len != 0) return 20;
+    if (ffxu_overdrive_menu_state(NULL, NULL) != 0) return 21;
     return 0;
 }
