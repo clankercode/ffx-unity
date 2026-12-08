@@ -360,6 +360,7 @@ namespace FFXU.Runtime.UI
             if (NameEntry is { Open: true }) why.Append("name entry; ");
             if (Shop is { Open: true }) why.Append("shop; ");
             if (_field is { FormationOpen: true }) why.Append("formation; ");
+            if (_field is { AnyPageOpen: true }) why.Append("field-page; ");
             if (_saveScreen != 0) why.Append($"save screen {_saveScreen}; ");
             if (_menuSaves) why.Append("Saves page; ");
             if (RoomMap.MapView.Active) why.Append("map; ");
@@ -374,7 +375,7 @@ namespace FFXU.Runtime.UI
         }
         private bool MenuUp()
         {
-            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _field is { FormationOpen: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _field is { FormationOpen: true } || _field is { AnyPageOpen: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
             if (Battle?.End is { Open: true } || Battle is { ReserveOpen: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
@@ -1043,7 +1044,7 @@ namespace FFXU.Runtime.UI
         internal string Language { get; private set; }
         private readonly Dictionary<string, string> _raw = new(), _decoded = new();
         private readonly Dictionary<(int, bool), string> _loc = new();
-        private readonly Dictionary<int, string> _kernel = new(), _grid = new();
+        private readonly Dictionary<int, string> _kernel = new(), _kernelHelp = new(), _grid = new();
         private readonly Dictionary<long, string> _gear = new();
         private int _glyphs;
 
@@ -1055,7 +1056,7 @@ namespace FFXU.Runtime.UI
             int glyphs = FFXU.Runtime.UI.Text.ButtonGlyphs.Version;
             if (ReferenceEquals(Game, game) && Language == code && _glyphs == glyphs) return;
             Game = game; Language = code; _glyphs = glyphs;
-            _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
+            _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _kernelHelp.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
             _help = default; _status = default;
         }
 
@@ -1089,6 +1090,13 @@ namespace FFXU.Runtime.UI
             if (Empty(id)) return "";
             if (!_kernel.TryGetValue(id, out var value)) _kernel[id] = value = MessageView.Clean(Game.KernelName(id, Language));
             return value.Length == 0 && hex ? $"0x{id:x4}" : value;
+        }
+
+        internal string KernelHelp(int id)
+        {
+            if (Empty(id)) return "";
+            if (!_kernelHelp.TryGetValue(id, out var value)) _kernelHelp[id] = value = MessageView.Clean(Game.KernelHelp(id, Language));
+            return value;
         }
 
         internal string Message(Snapshot snapshot, Message message)
