@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Cameras;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -319,8 +320,9 @@ namespace FFXU.Runtime.UI.Battle
         private void BeforeRendering(ScriptableRenderContext context, List<UnityEngine.Camera> cameras)
         {
             if (_request is not { } s || _requestView is not { } v) return;
-            // another view's own render (a map, a preview) may come first: wait for the frame's
-            if (StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
+            // another view's own render (a map, a preview, the water mirror) may come first: wait for the frame's
+            // (lane B160: and never inside an inverted one, where the avatars would be drawn inside out)
+            if (!OffscreenStage.Allow(cameras) || StateView3D.ClassicCamera is { } main && !cameras.Contains(main)) return;
             _request = null;
             if (SkipRender) { ClearForcedSkins(); return; }
             long ticks = 0, bytes = 0;
@@ -1509,7 +1511,7 @@ namespace FFXU.Runtime.UI.Battle
                 _headIn = new Vector3((hp.x - min.x) / Mathf.Max(size.x, 1e-3f), (hp.y - min.y) / Mathf.Max(size.y, 1e-3f), (hp.z - min.z) / Mathf.Max(size.z, 1e-3f));
             }
 
-            direction = Facing(b, root);
+            direction = person ? PersonFacing(a.Yaw, Facing(b, root)) : Facing(b, root);
             return true;
         }
 
@@ -1518,10 +1520,29 @@ namespace FFXU.Runtime.UI.Battle
         {
             int others = b.Monster ? _partyCount : _foeCount;
             Vector3 flat = others > 0 ? (b.Monster ? _partyAt : _foesAt) / others - root : Ui.Camera != null ? Ui.Camera.transform.position - root : Vector3.forward;
+            return FromSide(flat);
+        }
+
+        /// <summary>A flat direction turned a little to one side and raised a little (the portrait camera's offset).</summary>
+        internal static Vector3 FromSide(Vector3 flat)
+        {
             flat.y = 0;
-            flat = flat.sqrMagnitude < 1e-6f ? Vector3.forward : flat.normalized;
+            flat = flat.sqrMagnitude < 1e-6f || float.IsNaN(flat.x + flat.z) ? Vector3.forward : flat.normalized;
             flat = Quaternion.AngleAxis(24, Vector3.up) * flat;
             return flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
+        }
+
+        /// <summary>
+        /// Lane B160: a party member is seen from the way it faces (the game's heading, as <c>Ch_SetDir</c> keeps it), not
+        /// from the foes' side: a member turned away from the middle of the foes (a cast, a run back to its place, a
+        /// fiend at its back, a back attack) showed the back of its head (the owner's Lulu at Luca). Without a heading
+        /// (not finite) the foes' side, <paramref name="fallback"/>.
+        /// </summary>
+        internal static Vector3 PersonFacing(float heading, Vector3 fallback)
+        {
+            if (!float.IsFinite(heading)) return fallback;
+            var h = CameraMath.HeadingDirection(heading);
+            return FromSide(new Vector3(h.x, 0, h.y));
         }
 
         /// <summary>For the checks: every fiend and aeon framed in one mode (<c>--portrait-mode=humanoid|quadruped|midpoint|frame-all|legacy</c>).</summary>
