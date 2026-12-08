@@ -44,5 +44,22 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(SpikeCensus.IsSpike(before, spun, before, 1f), "spun for one frame");
             Assert.IsFalse(SpikeCensus.IsSpike(place, place, place, 1f), "the bone's own place never moved");
         }
+
+        // review (B160): a sample reuses its working arrays (grown only), so the census allocates nothing per frame
+        [Test]
+        public void TheWorkingArraysAreReusedNotMadeEachSample()
+        {
+            var census = new SpikeCensus();
+            census.Scratch(40);
+            var first = census.ScratchArray;
+            census.Scratch(40);
+            census.Scratch(12);
+            Assert.AreSame(first, census.ScratchArray, "the same arrays for the same or a smaller skeleton");
+            census.Scratch(64);
+            Assert.AreEqual(64, census.ScratchArray.Length, "grown for a larger one");
+            var grown = census.ScratchArray;
+            census.Scratch(40);
+            Assert.AreSame(grown, census.ScratchArray, "and never shrunk again");
+        }
     }
 }
