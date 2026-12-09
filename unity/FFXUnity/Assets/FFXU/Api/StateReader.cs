@@ -6,6 +6,8 @@
 #nullable enable
 using System;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
 
@@ -29,25 +31,41 @@ public ref struct StateReader
         _at = 0;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ReadOnlySpan<byte> Take(int n)
     {
-        if (_at + n > _b.Length)
+        if ((uint)n > (uint)(_b.Length - _at))
             throw new FormatException("game-state snapshot cut short");
         var s = _b.Slice(_at, n);
         _at += n;
         return s;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public byte U8() => Take(1)[0];
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ushort U16() => BinaryPrimitives.ReadUInt16LittleEndian(Take(2));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public short I16() => BinaryPrimitives.ReadInt16LittleEndian(Take(2));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
-    public float F32() => BitConverter.Int32BitsToSingle(I32());
-    public double F64() => BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(Take(8)));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public float F32() => BitConverter.IsLittleEndian
+        ? MemoryMarshal.Read<float>(Take(4))
+        : BitConverter.Int32BitsToSingle(I32());
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public double F64() => BitConverter.IsLittleEndian
+        ? MemoryMarshal.Read<double>(Take(8))
+        : BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(Take(8)));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Bool() => U8() != 0;
     public string Str() => Encoding.UTF8.GetString(Take(U16()));
-    public Vector3 Vec3() => new Vector3(F32(), F32(), F32());
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Vector3 Vec3() => BitConverter.IsLittleEndian
+        ? MemoryMarshal.Read<Vector3>(Take(12))
+        : new Vector3(F32(), F32(), F32());
     public byte[] Bytes() => Take(U16()).ToArray();
     public byte[] Rgb() => Take(3).ToArray();
 
@@ -89,6 +107,13 @@ public ref struct StateReader
     public float[] Floats(float[]? was, int n)
     {
         var f = was != null && was.Length == n ? was : new float[n];
+        if (n == 0) return f;
+        if (BitConverter.IsLittleEndian)
+        {
+            var bytes = Take(checked(n * 4));
+            MemoryMarshal.Cast<byte, float>(bytes).CopyTo(f);
+            return f;
+        }
         for (int i = 0; i < n; i++)
             f[i] = F32();
         return f;

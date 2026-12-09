@@ -65,6 +65,32 @@ namespace FFXU.Runtime.Effects
             }
             public Vector3 Position(Segment seg, int index) => Gd.Space.Point(MemoryMarshal.Read<Vector3>(Bytes.AsSpan(seg.PosAt + 12 * index, 12)));
             public float Weight(Segment seg, int index) => BitConverter.ToSingle(Bytes, seg.WeightAt + 4 * index);
+            /// <summary>Lane B201: bulk-decodes a segment's Unity-space positions and weights once into scratch buffers.</summary>
+            internal void DecodeSegment(Segment seg, ref Vector3[] positions, ref float[] weights)
+            {
+                int n = seg.Count;
+                if (positions.Length < n) positions = new Vector3[Math.Max(n, positions.Length * 2)];
+                if (weights.Length < n) weights = new float[Math.Max(n, weights.Length * 2)];
+                if (n <= 0) return;
+                if (BitConverter.IsLittleEndian)
+                {
+                    var rawPos = MemoryMarshal.Cast<byte, Vector3>(Bytes.AsSpan(seg.PosAt, 12 * n));
+                    for (int i = 0; i < n; i++)
+                    {
+                        var g = rawPos[i];
+                        positions[i] = new Vector3(-g.x, g.y, g.z);
+                    }
+                    MemoryMarshal.Cast<byte, float>(Bytes.AsSpan(seg.WeightAt, 4 * n)).CopyTo(weights);
+                }
+                else
+                {
+                    for (int i = 0; i < n; i++)
+                    {
+                        positions[i] = Position(seg, i);
+                        weights[i] = Weight(seg, i);
+                    }
+                }
+            }
             internal int Find(int slot, int instance, Surface s)
             {
                 for (int i = 0; i < Segments.Count; i++)
@@ -106,6 +132,14 @@ namespace FFXU.Runtime.Effects
             public Material Material;
             /// <summary>Lane B158: non-null for swapped high-detail non-cloth hair driven by c00x cloth displacement.</summary>
             public Looks.ModelDetail.ClothRetargetMap.DisplacementGroup DisplacementGroup;
+            // Lane B201: double-buffered evaluated high-detail texels for previous-update reuse (avoids re-evaluating
+            // prev triangles on every update frame under Mono).
+            internal uint CacheUpdate0 = uint.MaxValue, CacheUpdate1 = uint.MaxValue;
+            internal int CacheActor0 = -1, CacheActor1 = -1;
+            internal int CacheRoom0 = -1, CacheRoom1 = -1;
+            internal int CacheWeighted0, CacheWeighted1;
+            internal Vector4[] CacheTexels0, CacheTexels1;
+            internal void InvalidateCache() { CacheUpdate0 = uint.MaxValue; CacheUpdate1 = uint.MaxValue; CacheWeighted0 = 0; CacheWeighted1 = 0; }
         }
 
         internal static void Bind(ClassicLibrary.Instance model, Renderer renderer, MeshExtras meta, Material[] materials, Surface[] surfaces, int[] primitives)
@@ -203,6 +237,7 @@ namespace FFXU.Runtime.Effects
             {
                 item.Base = int.MinValue;
                 item.Mode = 0;
+                item.InvalidateCache();
                 if (item.Renderer == null) continue;
                 item.Renderer.GetPropertyBlock(block, item.Submesh);
                 block.SetVector(BaseId, Vector4.zero);
@@ -233,6 +268,9 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<(int Slot, int Bone, int Cluster), ClusterFilterState> _clusterFilters = new();
         private Texture2D _texture;
         private Vector4[] _texels = new Vector4[Width * 8];
+        private Vector3[] _segPosCur = new Vector3[256], _segPosPrev = new Vector3[256];
+        private float[] _segWtCur = new float[256], _segWtPrev = new float[256];
+        private int _roomGeneration;
         private int _lastNext;
         private bool[] _matched = new bool[64];
         private long _decoded = -1;
@@ -273,6 +311,7 @@ namespace FFXU.Runtime.Effects
             {
                 foreach (var f in _frames) f.Valid = false;
                 _clusterFilters.Clear();
+                _roomGeneration++;
                 _level = world.MapLevel;
             }
             uint priorUpdate = !view.Cut ? view.Previous?.Update ?? now.Update : now.Update;
@@ -334,10 +373,21 @@ namespace FFXU.Runtime.Effects
                         var p = pi >= 0 ? prev.Segments[pi] : c;
                         offset = next - s.First;
                         Grow(ref _texels, 2 * (next + c.Count));
+                        cur.DecodeSegment(c, ref _segPosCur, ref _segWtCur);
+                        Vector3[] prevPos = _segPosCur;
+                        float[] prevWt = _segWtCur;
+                        if (pi >= 0)
+                        {
+                            prev.DecodeSegment(p, ref _segPosPrev, ref _segWtPrev);
+                            prevPos = _segPosPrev;
+                            prevWt = _segWtPrev;
+                        }
+                        var curPos = _segPosCur;
+                        var curWt = _segWtCur;
                         for (int i = 0; i < c.Count; i++, next++)
                         {
-                            Vector3 q = cur.Position(c, i), old = (pi >= 0 ? prev : cur).Position(p, i);
-                            float w = cur.Weight(c, i), wb = (pi >= 0 ? prev : cur).Weight(p, i);
+                            Vector3 q = curPos[i], old = prevPos[i];
+                            float w = curWt[i], wb = prevWt[i];
                             _texels[2 * next] = Texel(old, wb);
                             _texels[2 * next + 1] = Texel(q, w);
                             if (w <= 0 || !Finite(q)) continue;
@@ -411,6 +461,7 @@ namespace FFXU.Runtime.Effects
                 if (item.Base == int.MinValue && item.Mode == 0) continue;
                 item.Base = int.MinValue;
                 item.Mode = 0;
+                item.InvalidateCache();
                 if (item.Renderer == null) continue;
                 item.Renderer.GetPropertyBlock(_block, item.Submesh);
                 _block.SetVector(BaseId, Vector4.zero);
@@ -483,32 +534,42 @@ namespace FFXU.Runtime.Effects
                     var p = pi >= 0 ? prev.Segments[pi] : c;
                     var pFrame = pi >= 0 ? prev : cur;
                     var binds = xfer.Binds;
+                    int bindCount = binds.Length;
                     dirOffset = next - item.Surface.First;
-                    Grow(ref _texels, 2 * (next + binds.Length));
-                    for (int k = 0; k < binds.Length; k++, next++)
+                    Grow(ref _texels, 2 * (next + bindCount));
+                    Vector4[] curOut = EnsureSwappedTexels(item, a.Slot, cur.Update, cur, c, binds, out int curWeighted);
+                    Vector4[] prevOut;
+                    if (pi >= 0)
                     {
-                        var b = binds[k];
-                        int ca = Math.Min(b.A, c.Count - 1), cb = Math.Min(b.B, c.Count - 1), cc = Math.Min(b.C, c.Count - 1);
-                        Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle(
-                            cur.Position(c, ca), cur.Position(c, cb), cur.Position(c, cc),
-                            cur.Weight(c, ca), cur.Weight(c, cb), cur.Weight(c, cc),
-                            b, out var q, out float w);
-
-                        int pa = Math.Min(b.A, p.Count - 1), pb = Math.Min(b.B, p.Count - 1), pc = Math.Min(b.C, p.Count - 1);
-                        Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle(
-                            pFrame.Position(p, pa), pFrame.Position(p, pb), pFrame.Position(p, pc),
-                            pFrame.Weight(p, pa), pFrame.Weight(p, pb), pFrame.Weight(p, pc),
-                            b, out var old, out float wb);
-
-                        if (!Finite(q)) { q = Vector3.zero; w = 0f; }
-                        if (!Finite(old)) { old = q; wb = w; }
-                        _texels[2 * next] = Texel(old, wb);
-                        _texels[2 * next + 1] = Texel(q, w);
-                        if (w > 0f) weighted++;
+                        prevOut = EnsureSwappedTexels(item, a.Slot, prev.Update, prev, p, binds, out _);
                     }
+                    else
+                    {
+                        prevOut = curOut;
+                    }
+                    var texels = _texels;
+                    int dst = 2 * next;
+                    for (int k = 0; k < bindCount; k++, dst += 2)
+                    {
+                        var ct = curOut[k];
+                        if (ct.w < 0f)
+                        {
+                            texels[dst] = Vector4.zero;
+                            texels[dst + 1] = Vector4.zero;
+                        }
+                        else
+                        {
+                            var pt = prevOut[k];
+                            // Match legacy behavior: if prev evaluated non-finite (w == -1 sentinel), fall back to cur.
+                            texels[dst] = pt.w < 0f ? ct : pt;
+                            texels[dst + 1] = ct;
+                        }
+                    }
+                    next += bindCount;
+                    weighted += curWeighted;
                     any = true;
                     segments++;
-                    vertices += binds.Length;
+                    vertices += bindCount;
                 }
 
                 if (item.Base != dirOffset || item.Mode != 0)
@@ -522,6 +583,123 @@ namespace FFXU.Runtime.Effects
             }
 
             return any;
+        }
+
+        /// <summary>
+        /// Lane B201: evaluates (or reuses cached) high-detail cloth texels for one update and one swapped surface.
+        /// Pre-decodes the low-poly segment once and inlines barycentric evaluation, matching
+        /// <see cref="Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle"/> bit-for-bit.
+        /// </summary>
+        private Vector4[] EnsureSwappedTexels(
+            Binding item,
+            int actorSlot,
+            uint update,
+            Frame frame,
+            Segment seg,
+            Looks.ModelDetail.ClothRetargetMap.TriBind[] binds,
+            out int weightedCount)
+        {
+            int bindCount = binds.Length;
+            int room = _roomGeneration;
+            if (item.CacheUpdate0 == update && item.CacheActor0 == actorSlot && item.CacheRoom0 == room && item.CacheTexels0 != null && item.CacheTexels0.Length >= bindCount)
+            {
+                weightedCount = item.CacheWeighted0;
+                return item.CacheTexels0;
+            }
+            if (item.CacheUpdate1 == update && item.CacheActor1 == actorSlot && item.CacheRoom1 == room && item.CacheTexels1 != null && item.CacheTexels1.Length >= bindCount)
+            {
+                weightedCount = item.CacheWeighted1;
+                return item.CacheTexels1;
+            }
+            // Pick an empty or stale (other actor/room) slot first, otherwise evict the older update so prev stays warm.
+            bool slot0Stale = item.CacheUpdate0 == uint.MaxValue || item.CacheActor0 != actorSlot || item.CacheRoom0 != room;
+            bool slot1Stale = item.CacheUpdate1 == uint.MaxValue || item.CacheActor1 != actorSlot || item.CacheRoom1 != room;
+            bool use0 = slot0Stale || (!slot1Stale && item.CacheUpdate0 < item.CacheUpdate1);
+            frame.DecodeSegment(seg, ref _segPosCur, ref _segWtCur);
+            Vector4[] dst;
+            if (use0)
+            {
+                if (item.CacheTexels0 == null || item.CacheTexels0.Length < bindCount)
+                    item.CacheTexels0 = new Vector4[bindCount];
+                dst = item.CacheTexels0;
+                weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst);
+                item.CacheUpdate0 = update;
+                item.CacheActor0 = actorSlot;
+                item.CacheRoom0 = room;
+                item.CacheWeighted0 = weightedCount;
+            }
+            else
+            {
+                if (item.CacheTexels1 == null || item.CacheTexels1.Length < bindCount)
+                    item.CacheTexels1 = new Vector4[bindCount];
+                dst = item.CacheTexels1;
+                weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst);
+                item.CacheUpdate1 = update;
+                item.CacheActor1 = actorSlot;
+                item.CacheRoom1 = room;
+                item.CacheWeighted1 = weightedCount;
+            }
+            return dst;
+        }
+
+        /// <summary>
+        /// Pure barycentric transfer for a swapped high-detail cloth surface (testable in EditMode against
+        /// <see cref="Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle"/>). Stores <c>w = -1</c> sentinel when
+        /// the evaluated point is non-finite so callers can distinguish prev fallback from genuine zero weight.
+        /// </summary>
+        internal static int EvalSwappedSurface(
+            Vector3[] positions,
+            float[] weights,
+            int segCount,
+            Looks.ModelDetail.ClothRetargetMap.TriBind[] binds,
+            Vector4[] dst)
+        {
+            int last = segCount - 1;
+            int bindCount = binds.Length;
+            int weighted = 0;
+            for (int k = 0; k < bindCount; k++)
+            {
+                var b = binds[k];
+                int ia = b.A < last ? b.A : last;
+                int ib = b.B < last ? b.B : last;
+                int ic = b.C < last ? b.C : last;
+                var qa = positions[ia];
+                var qb = positions[ib];
+                var qc = positions[ic];
+                float w = b.U * weights[ia] + b.V * weights[ib] + b.W * weights[ic];
+                if (w < 0f) w = 0f;
+                else if (w > 1f) w = 1f;
+                float qx = b.U * qa.x + b.V * qb.x + b.W * qc.x;
+                float qy = b.U * qa.y + b.V * qb.y + b.W * qc.y;
+                float qz = b.U * qa.z + b.V * qb.z + b.W * qc.z;
+                float h = b.H;
+                if (h > 1e-5f || h < -1e-5f)
+                {
+                    float e1x = qb.x - qa.x, e1y = qb.y - qa.y, e1z = qb.z - qa.z;
+                    float e2x = qc.x - qa.x, e2y = qc.y - qa.y, e2z = qc.z - qa.z;
+                    float cx = e1y * e2z - e1z * e2y;
+                    float cy = e1z * e2x - e1x * e2z;
+                    float cz = e1x * e2y - e1y * e2x;
+                    float lenSq = cx * cx + cy * cy + cz * cz;
+                    if (lenSq > 1e-6f)
+                    {
+                        float s = h / MathF.Sqrt(lenSq);
+                        qx += cx * s;
+                        qy += cy * s;
+                        qz += cz * s;
+                    }
+                }
+                if (float.IsFinite(qx) && float.IsFinite(qy) && float.IsFinite(qz))
+                {
+                    if (w > 0f) weighted++;
+                    dst[k] = new Vector4(qx, qy, qz, w);
+                }
+                else
+                {
+                    dst[k] = new Vector4(0f, 0f, 0f, -1f);
+                }
+            }
+            return weighted;
         }
 
         private int UploadDisplacementGroup(
