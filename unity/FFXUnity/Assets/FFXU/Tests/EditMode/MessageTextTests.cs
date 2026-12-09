@@ -443,7 +443,8 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, plate, 2), Is.False, "choice menu keeps its box");
             Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, plate, 0), Is.False, "kind 0 plate keeps its box");
             Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, pop, 2), Is.False, "options keep a box");
-            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, pop, 0), Is.False, "battle windows keep theirs");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, pop, 0), Is.True, "lane B184: battle subtitles are bare too");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, plate, 0), Is.False, "battle kind 0 boxes keep theirs");
         }
 
         [Test]
