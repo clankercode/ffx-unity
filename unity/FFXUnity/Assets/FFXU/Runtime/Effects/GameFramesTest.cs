@@ -277,6 +277,7 @@ namespace FFXU.Runtime.Effects
             // lane B36: --frames-movers records every drawn thing's place (GameFramesMovers); --frames-forward=MS holds
             // the up arrow for that long while the player has the control (save 30's short walk to the falling rocks)
             var movers = GameSettings.Flag("frames-movers") ? new GameFramesMovers() : null;
+            var retargetSmooth = new Animation.RetargetSmoothness();
             double forward = GameSettings.Int("frames-forward", 0) / 1000.0;
             bool held = false;
             while (Time.realtimeSinceStartupAsDouble - start < seconds)
@@ -286,6 +287,7 @@ namespace FFXU.Runtime.Effects
                 if (hold != held) { held = hold; host.Game?.ScanInput(0xc8, hold); }
                 yield return new WaitForEndOfFrame();
                 movers?.Frame(host.View, StateView3D.Instance, EffectsRuntime.Instance?.Draw);
+                StateView3D.Instance?.SampleRetargetSmoothness(retargetSmooth, host.View, frames);
                 // lane B36: this frame's own window of the host's timing, for the cadence of a stretch of the CSV
                 double frameUpdates = 0, frameUpdateMs = -1;
                 if (host.Game?.Timing() is { } window && Field(window, "updates") is double n && n > 0)
@@ -425,6 +427,7 @@ namespace FFXU.Runtime.Effects
             foreach (var t in tracks) line.Append(' ').Append(Still(t.Name, t.Values));
             line.Append(' ').Append(StillCount("map objects", objectsMoved)).Append(' ').Append(Changes("texture animation frames", shownTex));
             if (movers != null) line.Append(movers.Write(_dir, name));
+            if (retargetSmooth.ActorFrames > 0) line.Append(retargetSmooth.Summary());
             // the host's own view of the same seconds: logic ticks (Sg_MainLoop calls) per update, the update's cost
             double logicTicks = LastTicks(host) - ticksFrom;
             updateMs.Sort();
