@@ -174,12 +174,17 @@ namespace FFXU.Runtime.Animation
                 float3 pos, scale;
                 bool boneSnapOnly = parentSnapOnly;
                 bool boneTransSnap = parentTransSnap;
-                if (b.Slot >= 0
-                    && Element(task, b.Slot, parentTransSnap, out var e, out bool hidden, out bool elemSnapped, out bool elemSnapOnly, out bool elemTransSnap)
-                    && (!hidden || task.ShrinkHidden != 0))
+                RetargetElement e = default;
+                bool hidden = false, elemSnapped = false, elemSnapOnly = false, elemTransSnap = false;
+                bool hasElem = b.Slot >= 0
+                    && Element(task, b.Slot, parentTransSnap, out e, out hidden, out elemSnapped, out elemSnapOnly, out elemTransSnap);
+                if (hasElem)
                 {
                     boneSnapOnly |= elemSnapOnly;
                     boneTransSnap |= elemTransSnap;
+                }
+                if (hasElem && (!hidden || task.ShrinkHidden != 0))
+                {
                     if (hidden)
                     {
                         // the classic look of a part the game hides: a point at its place (the identity check only)
