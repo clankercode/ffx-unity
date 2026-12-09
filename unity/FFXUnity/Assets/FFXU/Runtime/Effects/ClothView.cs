@@ -106,6 +106,10 @@ namespace FFXU.Runtime.Effects
             public Material Material;
             /// <summary>Lane B158: non-null for swapped high-detail non-cloth hair driven by c00x cloth displacement.</summary>
             public Looks.ModelDetail.ClothRetargetMap.DisplacementGroup DisplacementGroup;
+            /// <summary>Lane B194: the C# cloth that drives this surface while the game's cloth frame has none for it.</summary>
+            internal ClothFallback.State Fallback;
+            /// <summary>Lane B194: game updates left in the blend from the C# cloth back to the game's.</summary>
+            internal int Handoff;
         }
 
         internal static void Bind(ClassicLibrary.Instance model, Renderer renderer, MeshExtras meta, Material[] materials, Surface[] surfaces, int[] primitives)
@@ -203,6 +207,8 @@ namespace FFXU.Runtime.Effects
             {
                 item.Base = int.MinValue;
                 item.Mode = 0;
+                item.Handoff = 0;
+                item.Fallback = null; // lane B194: a re-rented instance starts its C# cloth afresh
                 if (item.Renderer == null) continue;
                 item.Renderer.GetPropertyBlock(block, item.Submesh);
                 block.SetVector(BaseId, Vector4.zero);
@@ -239,6 +245,18 @@ namespace FFXU.Runtime.Effects
         private string _level;
         private bool _retry;
         private uint _lastTidus = uint.MaxValue;
+        // lane B194: the surfaces the C# cloth drives this update, and where their slots are in the atlas
+        private readonly List<(Binding Item, int At)> _fallback = new();
+        private uint _update;
+        private int _handoffs;
+        private double _clockLast;
+        private bool _clockSet;
+        private long _clockDecoded = -1;
+        private string _clockLevel;
+        /// <summary>Lane B194: the C# cloth (<see cref="ClothFallback"/>) this frame, for the self-tests.</summary>
+        public (int Surfaces, int Slots, float MaxStretch, float MaxSpeed, int Snaps, int Handoffs) FallbackShown { get; private set; }
+        /// <summary>Lane B194: highest edge stretch and slot speed (bind units/s) the C# cloth reached since the last reset.</summary>
+        public float FallbackPeakStretch, FallbackPeakSpeed;
         public int Updates { get; private set; }
         public int Late { get; private set; }
         public int MovingUpdates { get; private set; }
@@ -266,9 +284,22 @@ namespace FFXU.Runtime.Effects
             var now = view.Current;
             if (now == null || world.MapLevel != now.World.Level) return false;
             Shader.SetGlobalFloat(AlphaId, view.Cut ? 1 : view.Alpha);
+            float clothDt = FallbackClock(view, now, world.MapLevel, out bool clothCut);
             bool fresh = view.Decoded != _decoded;
-            if (!fresh && !rebuild && !_retry) return true;
+            if (!fresh && !rebuild && !_retry)
+            {
+                // lane B194: the C# cloth steps every drawn frame (the game's cloth only on updates, interpolated)
+                if (_fallback.Count != 0)
+                {
+                    StepFallbacks(clothDt, clothCut);
+                    Upload(_lastNext, _lastNext);
+                }
+                return true;
+            }
             _decoded = view.Decoded;
+            _update = now.Update;
+            _fallback.Clear();
+            _handoffs = 0;
             if (_level != world.MapLevel)
             {
                 foreach (var f in _frames) f.Valid = false;
@@ -319,10 +350,11 @@ namespace FFXU.Runtime.Effects
                 Matrix4x4 inverse = measure ? GameStateView.FieldTransform(a.World).Matrix.inverse : Matrix4x4.identity;
                 Matrix4x4 beforeInverse = measure && f.Previous != null ? GameStateView.FieldTransform(f.Previous.World).Matrix.inverse : inverse;
                 if (f.Previous == null || !view.Interpolates(f.Previous, a)) beforeInverse = inverse;
+                bool forced = ClothFallback.Forced.Count != 0 && ClothFallback.Forced.Contains(a.Model);
                 foreach (var item in model.Cloth)
                 {
                     var s = item.Surface;
-                    int ci = cur?.Find(a.Slot, item.Instance, s) ?? -1;
+                    int ci = forced ? -1 : cur?.Find(a.Slot, item.Instance, s) ?? -1;
                     // Capture and exporter use the same model and piece. When an instance was not
                     // preserved by the export, match those keys and the vertex count alone.
                     int offset = int.MinValue;
@@ -348,14 +380,21 @@ namespace FFXU.Runtime.Effects
                             if (distance > .0001f) { moving++; tidus |= a.Model == "c001"; }
                         }
                         any = true; segments++; vertices += c.Count;
+                        AfterGame(item, offset + s.First, c.Count);
                     }
+                    // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
+                    else if ((forced || !a.Drawn) && TryFallback(item, model, ref next, out offset))
+                        any = true;
+                    else
+                        ClothFallback.Stop(item);
                     if (item.Base != offset || item.Mode != 0)
                     {
                         item.Base = offset;
                         item.Mode = 0;
                         item.Renderer.GetPropertyBlock(_block, item.Submesh);
                         // One extra flag distinguishes a disabled surface from a negative base (First > next).
-                        _block.SetVector(BaseId, new Vector4(ci >= 0 ? offset : 0, ci >= 0 ? 1 : 0, 0, 0));
+                        bool on = offset != int.MinValue;
+                        _block.SetVector(BaseId, new Vector4(on ? offset : 0, on ? 1 : 0, 0, 0));
                         item.Renderer.SetPropertyBlock(_block, item.Submesh);
                     }
                 }
@@ -370,8 +409,18 @@ namespace FFXU.Runtime.Effects
                         UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
                 }
             }
+            StepFallbacks(clothDt, clothCut);
             int prevNext = _lastNext;
             _lastNext = next;
+            Upload(next, prevNext);
+            if (fresh && moving > 0) MovingUpdates++;
+            if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
+            Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
+            return true;
+        }
+
+        private void Upload(int next, int prevNext)
+        {
             if (next < prevNext)
             {
                 int clearFrom = 2 * next;
@@ -398,16 +447,126 @@ namespace FFXU.Runtime.Effects
                 _texture.SetPixelData(_texels, 0);
                 _texture.Apply(false, false);
             }
-            if (fresh && moving > 0) MovingUpdates++;
-            if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
-            Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
+        }
+
+        /// <summary>
+        /// Lane B194: seconds of drawn game time since the last frame (PartyHairRuntime's clock: the snapshot's game time
+        /// blended by the view's alpha, so ×1/×2/×4 and any frame rate alike; 0 while paused). A cut, a room change or a
+        /// step beyond <see cref="ClothFallback.CutSeconds"/> sets <paramref name="cut"/>.
+        /// </summary>
+        private float FallbackClock(GameStateView view, Api.Snapshot now, string level, out bool cut)
+        {
+            bool paused = now.World.Paused || now.Menus.EscMenu || GameStateView.Frozen;
+            bool roomChanged = _clockLevel != level;
+            _clockLevel = level;
+            // a cut snaps once, on the first frame that draws it (view.Cut holds until the next update)
+            cut = view.Cut && view.Decoded != _clockDecoded || roomChanged;
+            _clockDecoded = view.Decoded;
+            double gameTime = !cut && view.Previous is { } p && p.World.Level == now.World.Level
+                ? p.GameTime + (now.GameTime - p.GameTime) * Mathf.Clamp01(view.Alpha)
+                : now.GameTime;
+            float dt = 0f;
+            if (!_clockSet || cut) { }
+            else if (!paused)
+            {
+                double delta = gameTime - _clockLast;
+                if (delta < -0.001 || delta > ClothFallback.CutSeconds) cut = true;
+                else dt = (float)Math.Max(0.0, delta);
+            }
+            _clockLast = gameTime;
+            _clockSet = true;
+            return dt;
+        }
+
+        /// <summary>
+        /// Lane B194: gives <paramref name="item"/> atlas slots driven by <see cref="ClothFallback"/> this update.
+        /// False (and <paramref name="offset"/> unset) when the fallback is off or cannot drive the surface.
+        /// </summary>
+        private bool TryFallback(Binding item, ClassicLibrary.Instance model, ref int next, out int offset)
+        {
+            offset = int.MinValue;
+            if (!ClothFallback.Enabled || item.Renderer == null) return false;
+            var st = ClothFallback.Prepare(item, model.Cloth);
+            if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
+            item.Handoff = 0;
+            Grow(ref _texels, 2 * (next + st.Topo.Count));
+            _fallback.Add((item, next));
+            offset = next - item.Surface.First;
+            next += st.Topo.Count;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B194: after the game's texels of a surface were written at <paramref name="at"/>: keeps them (a later
+        /// cull starts the C# cloth from them) and, when the C# cloth drove the surface until now, blends from its
+        /// place into the game's over <see cref="ClothFallback.HandoffUpdates"/> updates (the game restarts its cloth
+        /// from the bind pose when it draws a character again).
+        /// </summary>
+        private void AfterGame(Binding item, int at, int count)
+        {
+            ClothFallback.RecordGame(item, _update, _texels, at, count);
+            var st = item.Fallback;
+            if (st == null || !ClothFallback.Enabled) { item.Handoff = 0; return; }
+            if (st.Running && st.Topo != null && st.LastFrame >= Time.frameCount - 1)
+            {
+                if (ClothFallback.SkinNow(st) && ClothFallback.BeginHandoff(st, count))
+                {
+                    item.Handoff = ClothFallback.HandoffUpdates;
+                    st.HandoffUpdate = _update;
+                }
+                else { st.Running = false; item.Handoff = 0; }
+            }
+            else if (item.Handoff > 0 && st.HandoffUpdate != _update)
+            {
+                item.Handoff--;
+                st.HandoffUpdate = _update;
+            }
+            if (item.Handoff > 0 && st.Topo != null && st.Topo.Count == count && ClothFallback.SkinNow(st))
+            {
+                ClothFallback.BlendInto(st, _texels, at, item.Handoff);
+                _handoffs++;
+            }
+        }
+
+        /// <summary>Lane B194: steps every surface the C# cloth drives and writes its slots into the atlas.</summary>
+        private void StepFallbacks(float dt, bool cut)
+        {
+            int frame = Time.frameCount;
+            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs;
+            float stretch = 0f, speed = 0f;
+            for (int k = 0; k < _fallback.Count; k++)
+            {
+                var (item, at) = _fallback[k];
+                var st = item.Fallback;
+                if (st?.Topo == null) continue;
+                int n = st.Topo.Count;
+                if (item.Renderer == null || !ClothFallback.SkinNow(st))
+                {
+                    // the skin is unusable this frame: the surface draws skinned (weight 0)
+                    Array.Clear(_texels, 2 * at, 2 * n);
+                    st.Running = false;
+                    continue;
+                }
+                bool snap = cut || st.LastFrame < frame - 1;
+                ClothFallback.Advance(st, dt, snap, _update);
+                st.LastFrame = frame;
+                ClothFallback.Write(st, _texels, at);
+                surfaces++;
+                slots += st.Topo.Free;
+                if (st.Snapped) snaps++;
+                stretch = Mathf.Max(stretch, st.MaxStretch);
+                speed = Mathf.Max(speed, st.MaxSpeed);
+            }
+            FallbackPeakStretch = Mathf.Max(FallbackPeakStretch, stretch);
+            FallbackPeakSpeed = Mathf.Max(FallbackPeakSpeed, speed);
+            FallbackShown = (surfaces, slots, stretch, speed, snaps, handoffs);
         }
 
         private void DisableActorCloth(ClassicLibrary.Instance model)
         {
             foreach (var item in model.Cloth)
             {
+                ClothFallback.Stop(item);
                 if (item.Base == int.MinValue && item.Mode == 0) continue;
                 item.Base = int.MinValue;
                 item.Mode = 0;
@@ -435,11 +594,11 @@ namespace FFXU.Runtime.Effects
             ref int weighted)
         {
             var cr = model.ClothRetarget;
-            if (cr == null || cur == null || model.Cloth.Count == 0)
-            {
-                DisableActorCloth(model);
-                return false;
-            }
+            if (model.Cloth.Count == 0) return false;
+            // lane B194: the game's cloth drives a high-detail surface through its c00x counterpart; a part with none
+            // (cr has no transfer for it), and every part of a character the game did not draw, is driven by the C# cloth
+            bool forced = ClothFallback.Forced.Count != 0 && ClothFallback.Forced.Contains(a.Model);
+            bool gameRuns = !forced && cur != null && cr != null;
 
             bool interp = prevActor != null && prev != null && view.Interpolates(prevActor, a);
             bool any = false;
@@ -450,6 +609,18 @@ namespace FFXU.Runtime.Effects
                 if (item.DisplacementGroup != null)
                 {
                     var group = item.DisplacementGroup;
+                    if (!gameRuns)
+                    {
+                        if (item.Base != int.MinValue || item.Mode != 0)
+                        {
+                            item.Base = int.MinValue;
+                            item.Mode = 0;
+                            item.Renderer.GetPropertyBlock(_block, item.Submesh);
+                            _block.SetVector(BaseId, Vector4.zero);
+                            item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                        }
+                        continue;
+                    }
                     if (!_dispOffsets.TryGetValue(group, out int dispOffset))
                     {
                         dispOffset = UploadDisplacementGroup(a, model, interp, cur, prev, group, ref next, ref segments, ref vertices, ref weighted);
@@ -471,7 +642,8 @@ namespace FFXU.Runtime.Effects
 
                 int ci = -1;
                 Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer xfer = null;
-                if (cr.TryGetSurface(item.Surface, out xfer))
+                bool transfers = cr != null && cr.TryGetSurface(item.Surface, out xfer);
+                if (gameRuns && transfers)
                     ci = cur.Find(a.Slot, -1, xfer.LowSurface);
 
                 int dirOffset = int.MinValue;
@@ -509,14 +681,20 @@ namespace FFXU.Runtime.Effects
                     any = true;
                     segments++;
                     vertices += binds.Length;
+                    AfterGame(item, dirOffset + item.Surface.First, binds.Length);
                 }
+                else if ((forced || !a.Drawn || !transfers) && TryFallback(item, model, ref next, out dirOffset))
+                    any = true;
+                else
+                    ClothFallback.Stop(item);
 
                 if (item.Base != dirOffset || item.Mode != 0)
                 {
                     item.Base = dirOffset;
                     item.Mode = 0;
                     item.Renderer.GetPropertyBlock(_block, item.Submesh);
-                    _block.SetVector(BaseId, ci >= 0 ? new Vector4(dirOffset, 1, 0, 0) : Vector4.zero);
+                    bool on = dirOffset != int.MinValue;
+                    _block.SetVector(BaseId, on ? new Vector4(dirOffset, 1, 0, 0) : Vector4.zero);
                     item.Renderer.SetPropertyBlock(_block, item.Submesh);
                 }
             }
