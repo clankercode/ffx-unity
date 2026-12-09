@@ -18,13 +18,13 @@ extern "C" {
 
 typedef struct ffxu_game ffxu_game;
 
-/* ffxu_blitz_state (lane B154): copies the newest update's match record
- * ("FXBZ", version 1, 384 bytes, little-endian) into out (cap >= 384) while a
- * match runs, returning 384; returns 0 without a game, without enough room, or
- * while no match runs.
+/* ffxu_blitz_state (lane B154; v2 lane B180): copies the newest update's
+ * record ("FXBZ", version 2, 800 bytes, little-endian) into out (cap >= 800)
+ * while a match or the team menus (bltz0200, room 347) run, returning 800;
+ * returns 0 without a game, without enough room, or otherwise.
  *
- * Layout (384 bytes, little-endian; variable numbers are bltz0000's):
- *    0 u32 magic "FXBZ"        4 u16 version (1)        6 u16 bytes (384)
+ * Layout (800 bytes, little-endian; variable numbers are bltz0000's):
+ *    0 u32 magic "FXBZ"        4 u16 version (2)        6 u16 bytes (800)
  *    8 u32 update             12 u16 flags:
  *                                0x01 active (a match script runs)
  *                                0x02 menu (v203: a decision window is up, the clock waits)
@@ -34,6 +34,13 @@ typedef struct ffxu_game ffxu_game;
  *                                0x20 tutorial (bltz0005: holder v69, slot base
  *                                     v80, slots 0-5, ball worker 8; no score,
  *                                     clock or menu)
+ *                                0x40 setup (bltz0200, the team menus: only the
+ *                                     window messages and bytes 488-779 are set)
+ *                                0x80 action_menu (window 0 shows bltz0000's
+ *                                     Action Commands or technique pick for a
+ *                                     holder of ours; not set in bltz0002)
+ *                               0x100 pass_menu (window 0 shows "Pass to:";
+ *                                     pass_target is its cursor's swimmer)
  *   14 u8  holder (v166: slot 0-7 the player's team, 8-15 the opponents; 0xff unknown)
  *   15 u8  slot_base (v175: worker of slot 0)
  *   16 u8  score_a (v11, the player's team)   17 u8 score_b (v12)
@@ -50,8 +57,40 @@ typedef struct ffxu_game ffxu_game;
  *   60 f32[16][3] slots (worker slot_base + s's position, game units)
  *  252 u32 reserved (0)
  *  256 i16[4][16] stats (per slot: v59, v61, v63, v69)
+ * v2 (lane B180):
+ *  384 u8  pass_target (v169[pass_cursor] while "Pass to:" is up; 0xff none)
+ *  385 i8  pass_cursor (window 0's row, -1 none)
+ *  386 u8[4] pass_candidates (v169: the slots "Pass to:" lists; 0xff unknown)
+ *  390 u8  tech_count (0-5)    391 u8 barred (v281[holder], clamped to 255)
+ *  392 u16 yaw_mask (bit s: yaw[s] is the game's)   394 u16 reserved (0)
+ *  396 f32[16] yaw (each swimmer's facing, radians: its character's +0x158
+ *              through the worker's handle +0x9c; heading (cos, sin) on (x, z))
+ *  460 i16 holder_hp (v42)  462 i16 pass_base (v62)  464 i16 shoot_base (v64)
+ *  466 u16 reserved (0)
+ *  468 {u8 id, u8 flags, i16 cost}[5] techs: the holder's equipped techniques
+ *      (v6[v173[holder]*5 + k], k < v7[...]); cost = v310[id] (storage 4) plus
+ *      the plain pass or shot's; flags 0x01 affordable (HP >= cost and v281
+ *      below 64 to pass, 4 to shoot: what the game's menu lists), 0x02 shoot
+ *      (ids 1-13, 60), 0x04 pass (ids 14-22)
+ *  488 u8  marker (bltz0200 v74: the slot "Mark:" is set for; 0xff none)
+ *  489 u8[3] reserved (0)
+ *  492 u8[16] players (bltz0200 v85: player id per slot; names are macro
+ *             dictionary 26)
+ *  508 u8[16] marks (bltz0200 v23: the opponent slot each of ours marks; 255 none)
+ *  524 i16[8][16] setup_stats (bltz0200 per slot: HP v62, SP v71, EN v65,
+ *                 AT v63, PA v66, BL v68, SH v67, CA v69)
+ *  780 u8[8] window_msg (the message each window shows; 0xff none)
+ *  788 u8[12] reserved (0)
  */
 int32_t ffxu_blitz_state(ffxu_game *g, uint8_t *out, uint32_t cap);
+
+/* ffxu_blitz_name (lane B180): entry `entry` of the game's macro dictionary
+ * `dict` (26 the blitzball players, 27 the techniques), read once at an update
+ * boundary of a match or the team menus (again when the game loads another
+ * dictionary), as the game's encoded text: copied with a closing 0 into buf
+ * when cap exceeds its length. Returns the length; 0 when not read or out of
+ * range; -1 without a game. */
+int32_t ffxu_blitz_name(ffxu_game *g, uint32_t dict, uint32_t entry, uint8_t *buf, uint32_t cap);
 
 #ifdef __cplusplus
 }
