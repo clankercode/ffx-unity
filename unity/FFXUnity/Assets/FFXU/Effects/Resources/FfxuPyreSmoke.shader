@@ -30,6 +30,7 @@ Shader "FFXU/Remaster/PyreSmoke"
             #pragma fragment Frag
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/FFXU/Runtime/Shaders/RoomSceneryClip.hlsl"
 
             float _PyreGamma, _PyreTime;
 
@@ -283,6 +284,7 @@ Shader "FFXU/Remaster/PyreSmoke"
 
             float4 Frag(VOut i) : SV_Target
             {
+                RoomSceneryClip(i.cs);
                 float kind = i.a.w;
                 float3 col = kind < 0.5 ? Smoke(i.a, i.b, i.fp) : kind < 1.5 ? Light(i.a, i.b) : Flash(i.a, i.b);
                 // soft-clipped per primitive, so piled light adds up without a hard clip in the 8-bit classic target

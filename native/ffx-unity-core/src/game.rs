@@ -193,6 +193,8 @@ pub(crate) struct Game {
     /// Lane B19: `ffxu_texture_animations`' result (asked for every update,
     /// so it keeps its own storage).
     pub(crate) texanim: Vec<u8>,
+    /// Lane B164: `ffxu_layer_states`' result (2D layer alpha, offset/scale, UI prerender flags).
+    pub(crate) layer_state: Vec<u8>,
     /// Lane B23: `ffxu_dream_filter`'s result (its own storage, as `texanim`).
     pub(crate) dream: Vec<u8>,
     /// Lane B23: `ffxu_battle_shatter`'s result.
@@ -206,6 +208,9 @@ pub(crate) struct Game {
     pub(crate) equipment: Vec<u8>,
     /// Lane B151: `ffxu_items_state`'s held binary buffer (only filled while Items is open).
     pub(crate) items: Vec<u8>,
+    /// Lane B162: `ffxu_status_state` and `ffxu_overdrive_menu_state` held buffers.
+    pub(crate) status_page: Vec<u8>,
+    pub(crate) overdrive_menu: Vec<u8>,
     pub(crate) fx: Vec<u8>,
     pub(crate) fx_topologies: Arc<[u8]>,
     pub(crate) cloth: Vec<u8>,
@@ -361,6 +366,7 @@ impl Game {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
@@ -368,6 +374,8 @@ impl Game {
             shop: Vec::new(),
             equipment: Vec::new(),
             items: Vec::new(),
+            status_page: Vec::new(),
+            overdrive_menu: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),
@@ -438,6 +446,7 @@ impl Game {
         crate::party_picker::reset();
         crate::items::reset();
         crate::abilities::reset();
+        crate::status_overdrive::reset();
         true
     }
 
@@ -957,9 +966,12 @@ fn run_game(
     crate::items::observe(s);
     // lane B152: the Abilities page, likewise
     crate::abilities::observe(s);
+    // lane B162: Triangle › Status & Overdrive page state, stored before the snapshot is published
+    crate::status_overdrive::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
+    crate::layer_state::observe(s); // lane B164: 2D layer alpha, offset/scale and UI prerender flags
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
@@ -1021,6 +1033,7 @@ mod tests {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
@@ -1028,6 +1041,8 @@ mod tests {
             shop: Vec::new(),
             equipment: Vec::new(),
             items: Vec::new(),
+            status_page: Vec::new(),
+            overdrive_menu: Vec::new(),
             fx: Vec::new(),
             fx_topologies: Arc::default(),
             cloth: Vec::new(),

@@ -68,9 +68,13 @@ water path. With the keyword off the classic path is the same code as before, by
    ocean colour while crests catch reflections, capped below 1 at grazing angles. The game's two normal maps ripple it in
    view space (camera-yaw invariant), stretched vertically over open-sea distances so clouds break up into shimmering wave
    bands instead of flat smears. Reflections fade cleanly with room fog (`WaterRules.FogFactor`), with distance
-   (`WaterRules.DistanceFade`, full strength on nearby docks/cliffs), with vertex alpha on alpha-blended sheets, and along
-   distant outer edges of a level sheet surrounded by non-level sea (`WaterRules.FeatheredBounds`,
-   `WaterRules.SheetEdgeFade`, eliminating the Besaid lagoon horizon seam).
+   (`WaterRules.DistanceFade`, full strength on nearby docks/cliffs), and with vertex alpha on alpha-blended sheets.
+   On open-sea rooms whose ocean splits into a level inner disk and a non-level outer sea cylinder (`swin02`, `slik00`,
+   `bsil00`, `lchb01/02`, `ptkl02/06/13/16`, `cdsp02`, `bsil05_a`; lane B164), `WaterRules.IsOuterSea` tags the outer
+   surround (`_WaterOuterSea`) and includes its footprint in mirror culling and visibility; `Water.hlsl` evaluates its
+   Fresnel, wave ripple and distance fade on the virtual horizontal sea plane (`OuterSeaPlaneDepth`,
+   `OuterSeaHorizonFade`) and keeps `SrcAlpha` output alpha equal to `c.a` so inner and outer sheets blend to the horizon
+   with no visible ring or halo. Any other non-level outer water keeps `FeatheredBounds`/`SheetEdgeFade`.
 3. **The floor by depth.** The camera's depth behind the water gives the length of water the view ray crosses. That
    length is measured at the refracted pixel, or at the straight one if the bent sample lands in front of the water.
    - The floor shows through by Beer-Lambert, `Most × exp(−path / Length) × (1 − Fresnel)`, with Length 30 units

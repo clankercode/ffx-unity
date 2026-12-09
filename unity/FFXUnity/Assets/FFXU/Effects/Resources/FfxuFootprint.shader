@@ -32,6 +32,7 @@ Shader "FFXU/Remaster/Footprint"
             #pragma fragment Frag
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/FFXU/Runtime/Shaders/RoomSceneryClip.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
             half4 _Shade;
@@ -107,6 +108,7 @@ Shader "FFXU/Remaster/Footprint"
 
             half4 Frag(Varyings i) : SV_Target
             {
+                RoomSceneryClip(i.positionCS);
                 if (_FfxuFootDebug > 0.5 && _FfxuFootDebug < 1.5) return half4(1, 0, 1, 1);
                 float3 positionWS = ScenePoint(i);
                 float3 positionDS = mul(_FfxuWorldToPrint, float4(positionWS, 1.0)).xyz;

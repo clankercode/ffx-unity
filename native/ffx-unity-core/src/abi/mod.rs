@@ -26,6 +26,7 @@ mod equipment; // lane B153 (equipment-page)
 mod party_picker; // lane B150 (party-picker)
 mod heading; // lane B39 (first-person-turn)
 mod items; // lane B151 (items-page)
+mod status_overdrive; // lane B162 (status-page)
 mod fx;
 mod import_recent; // lane B8 (loading screens)
 mod map; // lane B12 (map)
@@ -43,6 +44,7 @@ pub(crate) mod saves;
 mod setup;
 mod sphere_grid; // lane B32 (sphere-grid)
 mod talk; // lane B70 (click-to-move)
+mod layer_state; // lane B164 (water-edges)
 mod texanim; // lane B19 (room-animations)
 
 use std::ffi::{CStr, c_char};

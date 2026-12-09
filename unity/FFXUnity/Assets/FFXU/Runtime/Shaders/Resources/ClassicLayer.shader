@@ -32,6 +32,9 @@ Shader "FFXU/Classic/Layer"
         _LayerRect("Layer pixel rectangle", Vector) = (0,0,512,448)
         _LayerUV("Layer UV rectangle", Vector) = (0,0,1,1)
         _MapPanY("Layer camera pan", Float) = 0
+        [HideInInspector] _LayerTransform("Layer pixel transform (lane B164)", Vector) = (1,1,0,0)
+        [HideInInspector] _LayerAlpha("Layer runtime alpha (lane B164)", Float) = 1
+        [HideInInspector] _LayerOverlay("UI prerender overlay (lane B164)", Float) = 0
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1

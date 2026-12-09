@@ -141,5 +141,66 @@ namespace FFXU.Tests
             Assert.That(shader, Is.Not.Null);
             Assert.That(shader.name, Is.EqualTo("Hidden/FFXU/RoomSideFill"));
         }
+
+        [Test]
+        public void SceneryClipBoundsMatchSideFillAndExcludeUiOverlaysAndInactiveRooms()
+        {
+            var window16 = new Vector4(0f, 1f, 0f, 0f);
+            float aspect21 = 2560f / 1080f;
+            float scale21 = MapLayers.HorizontalScale(aspect21);
+
+            // 21:9 2D painted room: side fill active and scenery clipped to exact painting horizontal bounds
+            Assert.That(MapLayers.ShouldShowSideFill(1, uiOverlay: false, aspect21, window16), Is.True);
+            var b21 = MapLayers.SceneryClipBounds(active: true, uiOverlay: false, aspect21, window16);
+            Assert.That(b21.x, Is.EqualTo(-scale21).Within(1e-6f));
+            Assert.That(b21.y, Is.EqualTo(scale21).Within(1e-6f));
+            Assert.That(b21.z, Is.EqualTo(-2f));
+            Assert.That(b21.w, Is.EqualTo(2f));
+
+            // 16:9 without shift: no side fill, scenery clip disabled (rightX <= leftX)
+            Assert.That(MapLayers.ShouldShowSideFill(1, uiOverlay: false, 16f / 9f, window16), Is.False);
+            Assert.That(MapLayers.SceneryClipBounds(active: true, uiOverlay: false, 16f / 9f, window16), Is.EqualTo(Vector4.zero));
+
+            // 3D room with UI prerender overlay (swin02/slik00 travel map): never shows side fill or clips 3D world
+            Assert.That(MapLayers.ShouldShowSideFill(4, uiOverlay: true, aspect21, window16), Is.False);
+            Assert.That(MapLayers.SceneryClipBounds(active: true, uiOverlay: true, aspect21, window16), Is.EqualTo(Vector4.zero));
+
+            // No visible layers: disabled
+            Assert.That(MapLayers.ShouldShowSideFill(0, uiOverlay: false, aspect21, window16), Is.False);
+            Assert.That(MapLayers.SceneryClipBounds(active: false, uiOverlay: false, aspect21, window16), Is.EqualTo(Vector4.zero));
+
+            // Narrow portrait (1:2, Vert-): vertical bounds clipped to painting, horizontal stays open
+            float aspectPortrait = 0.5f;
+            var cam = new GameStateView.CameraFrame(
+                IdentityTransform, fovY: 0.72f, far: 65536f, aspect: MapLayers.PaintingAspect,
+                squeezed: false, shift: Vector2.zero, pan: 0f, offsetY: 0f);
+            var wPort = MapLayers.LayerWindow(cam, aspectPortrait);
+            var (botY, topY) = MapLayers.PaintingVerticalBoundsNdc(wPort);
+            Assert.That(MapLayers.ShouldShowSideFill(1, uiOverlay: false, aspectPortrait, wPort), Is.True);
+            var bPort = MapLayers.SceneryClipBounds(active: true, uiOverlay: false, aspectPortrait, wPort);
+            Assert.That(bPort.x, Is.EqualTo(-2f));
+            Assert.That(bPort.y, Is.EqualTo(2f));
+            Assert.That(bPort.z, Is.EqualTo(botY).Within(1e-6f));
+            Assert.That(bPort.w, Is.EqualTo(topY).Within(1e-6f));
+        }
+
+        [Test]
+        public void FillVsSceneryShaderRuleClipsSceneryAndEffectsWhilePreservingCharacters()
+        {
+            // Every 3D scenery, water and FXDR effect shader must clip outside _FfxuSceneryBounds while characters
+            // (FFX_CHARACTER) stay excluded so actors can still walk over the side fill.
+            string root = System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders");
+            string clip = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "RoomSceneryClip.hlsl"));
+            string seeThrough = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "SeeThrough.hlsl"));
+            string surface = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "ClassicSurface.hlsl"));
+            string effect = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "Resources", "ClassicEffect.shader"));
+
+            Assert.That(clip, Does.Contain("_FfxuSceneryBounds"));
+            Assert.That(clip, Does.Contain("_FfxuWaterMirror"));
+            Assert.That(seeThrough, Does.Contain("RoomSceneryClip(positionCS)"));
+            Assert.That(surface, Does.Contain("!FFX_CHARACTER"));
+            Assert.That(surface, Does.Contain("SeeThroughClip(i.world,i.normal,i.clip)"));
+            Assert.That(effect, Does.Contain("RoomSceneryClip(i.p)"));
+        }
     }
 }
