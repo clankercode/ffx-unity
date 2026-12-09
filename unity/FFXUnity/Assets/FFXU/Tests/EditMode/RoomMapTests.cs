@@ -1409,5 +1409,80 @@ namespace FFXU.Tests.EditMode
             }
             finally { menuBackdrop.Dispose(); }
         }
+
+        // ---- destination arrow and complete legend (lane B183) ----------------------------------------------------
+
+        [Test]
+        public void DestinationMarkerUsesRedDartPinnedAboveExits()
+        {
+            var col = MapMarkers.Colour(MarkerKind.Destination);
+            Assert.That(col.r, Is.GreaterThan(220), "red destination arrow");
+            Assert.That(col.g, Is.LessThan(100));
+            Assert.That(col.b, Is.LessThan(100));
+            Assert.That(MapMarkers.Shape(MarkerKind.Destination), Is.EqualTo(MapMarkers.Shape(MarkerKind.Player)), "directional dart SDF");
+            Assert.That(MapMarkers.Reach(MarkerKind.Destination), Is.EqualTo(MapMarkers.Reach(MarkerKind.Player)));
+            var m = MapMarker.Of(MarkerKind.Destination, Vector3.zero);
+            Assert.That(m.Pinned, Is.True, "story destination stays pinned on the minimap rim");
+            Assert.That(m.Layer, Is.EqualTo(3), "drawn above exits, people, save spheres and chests, under the player");
+        }
+
+        [Test]
+        public void DestinationDirectionPointsTowardTargetAndSmoothsNearDoorwayLine()
+        {
+            // Point target: points straight from player toward destination.
+            var east = MapMarkers.DestinationDirection(Vector2.zero, new Vector2(100, 0), default, default, false, 100);
+            Assert.That(east.x, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(east.y, Is.EqualTo(0f).Within(1e-4f));
+
+            var southWest = MapMarkers.DestinationDirection(new Vector2(20, 20), new Vector2(10, 10), default, default, false, 100);
+            Assert.That(southWest.x, Is.EqualTo(-Mathf.Sqrt(0.5f)).Within(1e-4f));
+            Assert.That(southWest.y, Is.EqualTo(-Mathf.Sqrt(0.5f)).Within(1e-4f));
+
+            // Coincident point falls back cleanly to up.
+            var same = MapMarkers.DestinationDirection(new Vector2(5, 5), new Vector2(5, 5), default, default, false, 100);
+            Assert.That(same, Is.EqualTo(Vector2.up));
+
+            // Two-point doorway line along y = 10 from x = -40..40 (midpoint (0, 10)):
+            // player standing at (30, 0) is distance 10 from the segment (< 0.15 * 100 = 15),
+            // so the arrow points straight perpendicular (+y) into the doorway rather than diagonally left to (0, 10).
+            var lineA = new Vector2(-40, 10);
+            var lineB = new Vector2(40, 10);
+            var mid = (lineA + lineB) * 0.5f;
+            var near = MapMarkers.DestinationDirection(new Vector2(30, 0), mid, lineA, lineB, true, 100);
+            Assert.That(near.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(near.y, Is.EqualTo(1f).Within(1e-4f));
+
+            // Farther than 0.20 * 100 = 20 from the segment (player at (30, -30), dist 40):
+            // points directly from player toward midpoint (0, 10).
+            var far = MapMarkers.DestinationDirection(new Vector2(30, -30), mid, lineA, lineB, true, 100);
+            var expectedFar = (mid - new Vector2(30, -30)).normalized;
+            Assert.That(far.x, Is.EqualTo(expectedFar.x).Within(1e-4f));
+            Assert.That(far.y, Is.EqualTo(expectedFar.y).Within(1e-4f));
+        }
+
+        [Test]
+        public void LegendCoversEveryDrawnMarkerKind()
+        {
+            Assert.That(MapView.LegendKinds.Length, Is.EqualTo(MapView.LegendNames.Length));
+            Assert.That(MapView.LegendKinds.Length, Is.EqualTo(MapView.LegendAlways.Length));
+            var seen = new System.Collections.Generic.HashSet<MarkerKind>();
+            for (int i = 0; i < MapView.LegendKinds.Length; i++)
+            {
+                Assert.That(seen.Add(MapView.LegendKinds[i]), Is.True, $"duplicate legend kind {MapView.LegendKinds[i]}");
+                Assert.That(string.IsNullOrWhiteSpace(MapView.LegendNames[i]), Is.False, $"empty legend name for {MapView.LegendKinds[i]}");
+            }
+            foreach (MarkerKind kind in System.Enum.GetValues(typeof(MarkerKind)))
+            {
+                if (kind == MarkerKind.None) continue;
+                Assert.That(seen.Contains(kind), Is.True, $"MarkerKind.{kind} is missing from MapView.LegendKinds");
+            }
+            // Creature (red dots), OpenedChest, and Destination must always be visible in the legend.
+            foreach (var always in new[] { MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.Creature, MarkerKind.Destination, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.OpenedChest, MarkerKind.Exit })
+            {
+                int idx = System.Array.IndexOf(MapView.LegendKinds, always);
+                Assert.That(idx, Is.GreaterThanOrEqualTo(0), $"missing {always}");
+                Assert.That(MapView.LegendAlways[idx], Is.True, $"MarkerKind.{always} should always appear in the legend");
+            }
+        }
     }
 }

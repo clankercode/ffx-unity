@@ -759,6 +759,18 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>Lane B172: samples every clip-layered character into <paramref name="tracker"/> for <c>--selftest-game-frames</c>.</summary>
+        internal void SampleClipStep(Animation.ClipStep tracker, GameStateView view, int frameIndex)
+        {
+            if (_poseBatch.LastClipLayered <= 0 || view.Current is not { } cur) return;
+            foreach (var kv in _actors)
+            {
+                var n = kv.Value;
+                if (n.Bones is not { RetargetActive: true } b || n.Frame is not { } a || n.Root == null || !n.Root.activeInHierarchy) continue;
+                tracker.Record(kv.Key, n.GameModel, b, a, cur.Update, frameIndex);
+            }
+        }
+
         /// <summary>Lane B169: static helper for <see cref="ReportRetarget"/> (zero closure allocation).</summary>
         private static Matrix4x4 RetargetGameC(Actor a, Actor? prev, float alpha, int e, out float stepDeg, out Quaternion slerpRot)
         {
@@ -1639,6 +1651,7 @@ namespace FFXU.Runtime
             }
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
+            bool clipsAllowed = !Looks.LiveLook.Classic || Animation.ClipOverrides.AllowInClassic;
             bool mappedSeam = WantsMappedView();
             bool standIns = Animation.StandInHumanoid.Active;
             bool highDetail = Looks.ModelDetail.ModelDetailSettings.HighDetailFieldEnabled;
@@ -1821,7 +1834,9 @@ namespace FFXU.Runtime
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
-                        bones.Retarget != null && (bones.RetargetAlways || !Looks.LiveLook.Classic));
+                        bones.Retarget != null && (bones.RetargetAlways || !Looks.LiveLook.Classic),
+                        // lane B172: pack clips never show in Classic
+                        clipsAllowed, view.Span);
                 if (n.ClothChains != null) _replacementClothCount++;
                 if (bones.RigidCount > 0)
                 {

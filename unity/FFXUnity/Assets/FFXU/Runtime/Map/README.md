@@ -13,8 +13,10 @@ own shader.
   game's camera looks is up. The walkable floor glows, with a bright rim along its edges and a gate on each exit.
   The room's real geometry sits under it, darkened and outlined, with everything above head height removed so
   interiors open up. The place's name hangs just under the circle.
-- **Markers:** the player (an arrow that shows facing), the party, people, creatures, save spheres, treasure chests
-  and exits. Save spheres, unopened chests and exits beyond the circle's edge are pinned to the rim with a pointer.
+- **Markers:** the player (gold arrow showing facing), the party, people, creatures (field monsters/aeons),
+  the red destination arrow (story objective from `AtelGetGuideMapActorInfo` flag `0x2000`), save spheres, treasure
+  chests (closed and opened) and exits. Save spheres, unopened chests, exits and the red destination arrow beyond the
+  circle's edge are pinned to the rim; every marker kind drawn on the map appears in the room map's legend.
 - **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
   of a second while its camera pulls out to frame the whole room in the part of the panel that the title and the
   legend leave free: the floor and the walls the map draws around it, but the floor never fills less than about
@@ -57,7 +59,7 @@ can also be set for one run:
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapBackdrop.cs` | Full-screen backdrop blur behind the room map (`CausticGlass` / `MaskedBlurPass` via `LookPasses`). |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
-| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. |
+| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. `ffxu_map_destinations` (B183): active field minimap destination markers (`AtelGetGuideMapActorInfo`, flag `0x2000`). |
 | `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
