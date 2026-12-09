@@ -320,7 +320,8 @@ namespace FFXU.Runtime.UI
             _saves.Save += entry => {
                 if (GameHost.Instance?.Game is not { } game) return;
                 _saves.Operation(true, "Saving game…");
-                _saveController.SaveNumbered(game, entry, _sphereThumbnail);
+                // lane B187: the book the screen shows, whatever the last load was (Classic saves drop the picture)
+                _saveController.SaveNumbered(game, entry, _sphereThumbnail, _saves.ClassicBook);
             };
         }
 
@@ -650,7 +651,8 @@ namespace FFXU.Runtime.UI
             int kind = game.SaveScreen;
             if (kind != 0 && _saveScreen == 0)
             {
-                _sphereThumbnail = kind == 2 && game.AnywhereActive ? _lastFieldThumbnail : null;
+                // the player can switch the save screen to the Anywhere book in any session (lane B187)
+                _sphereThumbnail = kind == 2 ? _lastFieldThumbnail : null;
                 _saveScreen = kind;
                 host.Capture(_saves, true);
                 _savePlaces.Clear();
@@ -1091,6 +1093,7 @@ namespace FFXU.Runtime.UI
             Pause?.Dispose();
             Battle?.End?.Dispose();
             _field?.Dispose();
+            _hud?.Dispose();
             Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
