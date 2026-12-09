@@ -2247,6 +2247,46 @@ namespace FFXU.Runtime
             return into.Count > before;
         }
 
+        private readonly List<Renderer> _weaponShownParts = new(8);
+
+        /// <summary>
+        /// Lane B178: whether actor <paramref name="slot"/> (a held weapon) is drawn in the world this frame: placed,
+        /// active, not on <see cref="HiddenLayer"/> (posed only for its CTB portrait) and with a shown part. Gives its
+        /// shown parts' world bounds and how elongated its largest mesh is (longest local extent over the middle one).
+        /// </summary>
+        internal bool WeaponShown(ushort slot, out Bounds worldBounds, out float elongation)
+        {
+            worldBounds = default;
+            elongation = 1f;
+            _weaponShownParts.Clear();
+            if (!Renderers(slot, _weaponShownParts)) return false;
+            float biggest = -1f;
+            for (int i = 0; i < _weaponShownParts.Count; i++)
+            {
+                var r = _weaponShownParts[i];
+                if (i == 0) worldBounds = r.bounds; else worldBounds.Encapsulate(r.bounds);
+                var mesh = r is SkinnedMeshRenderer skin ? skin.sharedMesh : r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+                if (mesh == null) continue;
+                Vector3 e = mesh.bounds.size;
+                float vol = e.x * e.y * e.z + e.sqrMagnitude;
+                if (vol <= biggest) continue;
+                biggest = vol;
+                elongation = Elongation(e);
+            }
+            _weaponShownParts.Clear();
+            return true;
+        }
+
+        /// <summary>Lane B178: a box's longest side over its middle one (1 for a cube; a sword is 5-15).</summary>
+        internal static float Elongation(Vector3 size)
+        {
+            float a = Mathf.Abs(size.x), b = Mathf.Abs(size.y), c = Mathf.Abs(size.z);
+            float max = Mathf.Max(a, Mathf.Max(b, c));
+            float min = Mathf.Min(a, Mathf.Min(b, c));
+            float mid = a + b + c - max - min;
+            return max / Mathf.Max(mid, 1e-3f);
+        }
+
         /// <summary>
         /// Lane B108: the enabled, shown renderers of <paramref name="slot"/> plus every actor bound to it in
         /// <paramref name="actors"/> (weapons and other held props, following <see cref="Actor.Parent"/> chains via

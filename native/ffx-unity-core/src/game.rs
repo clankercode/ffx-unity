@@ -29,6 +29,9 @@ enum Job {
     WinBattle,
     /// Lane B148: end the battle as an escape before a load.
     LeaveBattle,
+    /// Lane B178 (self-checks only): Firestrike on these characters' weapons
+    /// (`crate::battle::give_firestrike_for_self_check`), before a battle.
+    Firestrike(Vec<u32>),
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -749,6 +752,16 @@ impl Game {
     pub(crate) fn request_battle_leave(&mut self) -> bool {
         self.enqueue(Job::LeaveBattle)
     }
+
+    /// Lane B178: queues Firestrike on characters `chrs`' equipped weapons;
+    /// refused at once outside the weapon-fire self-check.
+    pub(crate) fn give_firestrike_for_self_check(&mut self, chrs: Vec<u32>) -> bool {
+        if !crate::battle::weapon_fire_check_running(std::env::args_os()) {
+            eprintln!("ffx: Firestrike refused: no weapon-fire self-check is running");
+            return self.fail("Firestrike refused: no weapon-fire self-check is running");
+        }
+        self.enqueue(Job::Firestrike(chrs))
+    }
 }
 
 /// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
@@ -834,6 +847,20 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                     eprintln!("ffx: {line}");
                     if let Ok(mut v) = results.lock() {
                         v.push(line);
+                    }
+                }
+                Job::Firestrike(chrs) => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let running = crate::battle::weapon_fire_check_running(std::env::args_os());
+                    for chr in chrs {
+                        let line = crate::battle::give_firestrike_for_self_check(&mut mem, running, chr)
+                            .unwrap_or_else(|e| e);
+                        eprintln!("ffx: {line}");
+                        if let Ok(mut v) = results.lock() {
+                            v.push(line);
+                        }
                     }
                 }
                 Job::Party(party) => {

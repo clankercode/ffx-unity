@@ -1555,6 +1555,68 @@ pub fn fill_gauge_for_self_check(
     Ok(format!("full Overdrive gauge for the self-check: actor {actor} gauge {gauge} -> {full} (full mark {full})"))
 }
 
+/// Whether lane B178's weapon-fire self-check runs: one of the process's
+/// arguments is `--selftest-torch-bob` or `--selftest-overdrive` (whole, or
+/// with `=`). Only they may give gear Firestrike (no developer save has a
+/// Firestrike weapon).
+#[must_use]
+pub fn weapon_fire_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|a| {
+        a.as_ref()
+            .to_str()
+            .is_some_and(|a| {
+                ["--selftest-torch-bob", "--selftest-overdrive"]
+                    .iter()
+                    .any(|f| a == *f || a.strip_prefix(f).is_some_and(|r| r.starts_with('=')))
+            })
+    })
+}
+
+// `PLY_SAVE` (above): `+0x2d` the equipped weapon's `g_Equipment` slot.
+/// `g_Equipment`: 200 records of `0x16` bytes, `+2` in use, `+0xe` four
+/// auto-ability words (0xff empty).
+const EQUIPMENT: u32 = 0x0113_0f2c;
+const EQUIPMENT_RECORD: u32 = 0x16;
+const EQUIPMENT_RECORDS: u32 = 200;
+/// `a_ability` record 0x1e: Firestrike, whose `+0x11` byte sets `+0x5d9` bit 0,
+/// so `MsSetWeaponEffectAttribute` starts the weapon's fire effect 0x3c.
+const FIRESTRIKE: u16 = 0x801e;
+
+/// Lane B178 (self-checks only): puts Firestrike on character `chr`'s equipped
+/// weapon in the save block, in its first empty ability word (or the last
+/// word when all four are used), before a battle starts, as a player with a
+/// Firestrike weapon would have it. The game then sets the weapon's fire
+/// itself (`MsSetRamChrParam` → `+0x5d9` → effect 0x3c). Refused outside a
+/// self-check, for a character beyond the 0x12 save records, with no weapon
+/// equipped or an unused record. A weapon that has Firestrike already is left
+/// alone. The line to log names the character, the record and the word.
+pub fn give_firestrike_for_self_check(mem: &mut impl Mem, self_check: bool, chr: u32) -> Result<String, String> {
+    if !self_check {
+        return Err("Firestrike refused: no weapon-fire self-check is running".into());
+    }
+    if chr >= 0x12 {
+        return Err(format!("Firestrike refused: character {chr} has no save record"));
+    }
+    let save = PLY_SAVE + chr * PLY_SAVE_SIZE;
+    let slot = u32::from(mem.read::<u8>(save + 0x2d));
+    if slot >= EQUIPMENT_RECORDS {
+        return Err(format!("Firestrike refused: character {chr} has no weapon equipped (slot {slot:#x})"));
+    }
+    let record = EQUIPMENT + slot * EQUIPMENT_RECORD;
+    if mem.read::<u8>(record + 2) == 0 {
+        return Err(format!("Firestrike refused: character {chr}'s weapon record {slot} is not in use"));
+    }
+    let words: [u16; 4] = std::array::from_fn(|k| mem.read::<u16>(record + 0xe + 2 * k as u32));
+    if let Some(k) = words.iter().position(|&w| w == FIRESTRIKE) {
+        return Ok(format!("Firestrike for the self-check: character {chr} weapon {slot} has it already (word {k})"));
+    }
+    let k = words.iter().position(|&w| w == 0 || w == 0xff).unwrap_or(3);
+    #[allow(clippy::cast_possible_truncation)] // k < 4
+    let at = record + 0xe + 2 * k as u32;
+    mem.write(at, FIRESTRIKE);
+    Ok(format!("Firestrike for the self-check: character {chr} weapon {slot} word {k} {:#06x} -> {FIRESTRIKE:#06x}", words[k]))
+}
+
 /// `FFXU_BATTLE_PROFILE=1`: the game-thread cost of [`read`] per update, as a whole and its two
 /// parts that call the game's checks (the open list's `TOCheckBtlCommandUse` per cell, the
 /// party's `MsCheckLeftWindow`), logged as means and maxima every 60 battle updates (lane B21).
@@ -2023,6 +2085,42 @@ mod tests {
         let quiet = Fake::default();
         assert!(fill_gauge_for_self_check(&mut Overlay::new(&quiet), true, 0).is_err());
         assert!(!first_turn_menu(&quiet));
+    }
+
+    #[test]
+    fn firestrike_goes_on_the_equipped_weapons_first_empty_word_only_in_a_self_check() {
+        assert!(!weapon_fire_check_running(["ffxu", "--devsave=52", "--battle=18,0,0"]));
+        assert!(!weapon_fire_check_running(["ffxu", "--selftest-torch-bobx"]));
+        assert!(weapon_fire_check_running(["ffxu", "--selftest-torch-bob=out"]));
+        assert!(weapon_fire_check_running(["ffxu", "--selftest-overdrive=auron"]));
+        assert!(!weapon_fire_check_running(["ffxu", "--selftest-overdrivex"]));
+        let m = Fake::default();
+        // Auron (3) wears weapon record 7: Strength +5% and two empty words
+        let auron = PLY_SAVE + 3 * PLY_SAVE_SIZE;
+        m.put(auron + 0x2d, &[7]);
+        let rec = EQUIPMENT + 7 * EQUIPMENT_RECORD;
+        m.put(rec + 2, &[1]);
+        for (k, w) in [0x8064u16, 0xff, 0xff, 0xff].iter().enumerate() {
+            m.put(rec + 0xe + 2 * k as u32, &w.to_le_bytes());
+        }
+        let mut mem = Overlay::new(&m);
+        assert!(give_firestrike_for_self_check(&mut mem, false, 3).is_err(), "no self-check");
+        assert_eq!(mem.read::<u16>(rec + 0xe + 2), 0xff, "nothing written outside a self-check");
+        let line = give_firestrike_for_self_check(&mut mem, true, 3).expect("in a self-check");
+        assert!(line.contains("word 1"), "{line}");
+        assert_eq!(mem.read::<u16>(rec + 0xe), 0x8064, "the ability it had is kept");
+        assert_eq!(mem.read::<u16>(rec + 0xe + 2), FIRESTRIKE);
+        let again = give_firestrike_for_self_check(&mut mem, true, 3).expect("twice");
+        assert!(again.contains("already"), "{again}");
+        assert_eq!(mem.read::<u16>(rec + 0xe + 4), 0xff, "a second call adds nothing");
+        // no weapon equipped, a free record, a character beyond the save
+        let wakka = PLY_SAVE + 4 * PLY_SAVE_SIZE;
+        m.put(wakka + 0x2d, &[0xff]);
+        assert!(give_firestrike_for_self_check(&mut mem, true, 4).is_err());
+        let lulu = PLY_SAVE + 5 * PLY_SAVE_SIZE;
+        m.put(lulu + 0x2d, &[9]);
+        assert!(give_firestrike_for_self_check(&mut mem, true, 5).is_err(), "record 9 not in use");
+        assert!(give_firestrike_for_self_check(&mut mem, true, 0x12).is_err());
     }
 
     #[test]
