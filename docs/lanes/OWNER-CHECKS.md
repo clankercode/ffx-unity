@@ -1448,6 +1448,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Tell me if the sword flames should be a denser sheet, or the game's own sprites, instead of four flames.
      Result:
 
+185. **Effects bend only what is behind them** (B186 fx-reflections, 2d75111c; build 110). Your report mihn00_a 2356
+     (Ifrit battle).
+     - Summon Ifrit or cast Fire on Mi'ihen: the heat shimmer bends the scene directly behind the flames, never sky or
+       sea pasted from another part of the screen.
+     - The same in a 21:9 or 4:3 window, at ×2 and ×4, and with Anti-aliasing MSAA 4×.
+     - Field fires and braziers (Kilika, the Al Bhed ship) and water look as before.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

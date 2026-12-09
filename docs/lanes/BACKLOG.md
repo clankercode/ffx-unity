@@ -731,7 +731,14 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/`.
 - **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
-  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
+  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`). **Landed 2d75111c** (owner check 185; Opus-high review:
+  land with follow-ups, no fixes). The Y flip from 0f7cc0e is gone; distortion samples project with the game's 16:9
+  view-projection, anchored at the fragment, so 21:9/4:3/portrait, FFXU cameras and ×2/×4 blending stay right; MSAA
+  resolved before the copy (no extra copy when MSAA is off). EditMode 237/0/4 skipped, self-test PASS 21:9, 4:3 ×4
+  MSAA 4×, portrait ×2; cost flat (azit03, summon). The lane's SSR double-flip and MSAA-depth worries are refuted.
+  Follow-ups: depth readers (fire, underwater, footprints, falling water) should prefer `cameraDepthTexture`; the
+  self-test needs `--language=en` and falls back to battle 3,0,0; `GameViewProjectionFor` uses the current camera for
+  captures more than one update old; OpenGL, FSR1 and FXAA not run by the reviewer.
 - **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
   `saves-anywhere-2`** (Opus medium). **Landed 59766c88** (owner check 177; agy Neon review: land, 4 fixes with
   tests). One order rule `SaveRules.NewestFirst` for every list (all kinds mixed, newest write first, stable ties);
