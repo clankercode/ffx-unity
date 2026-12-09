@@ -1351,6 +1351,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   stand-in battle PASS, stand-in work 2.361 ms vs Classic 2.912. Follow-ups (lanes 9-10): FindTip, aeon bounds and
   weapon part count still read `ActorModel`; Classic-equal fixtures should give the renderer a different mesh; x-boss
   hand-back 0.23 vs x-left 0.03; content packs need cloth-chain tables before Game cloth mode can follow PS2 points.
+  **B176 `anim-b90-onto-layer` landed 5b72a35f** (lane 6; agy lane; Opus-high review: land with follow-ups, no
+  fixes). `ModelRetarget.BuildRigMap` makes each c10x model a `RigMap`; `RetargetRig.BuildFromMatch` feeds
+  `PoseBatch`/`RetargetJob` (drawn-moment blending, sockets); unmapped helpers follow their nearest mapped bone unless
+  cloth drives them; the pairwise `RetargetOffset` path is gone from `ComputeLocalsJob`/`BoneDriver`. All B158 fixes
+  kept (census 3/3, counts identical). Live jaws PASS for all 8 (Yuna found by the review on devsave 30, luca01,
+  r 0.985); 0 repeats/backs/jumps at ×1/×4, 60/144 fps; sweep 3/3; +0.07 ms main vs the old path. Owner check 167
+  asks whether to drop "(experimental)". Follow-ups: `HdFacesSelfTest` should sample a blended low jaw (×4 r drop is
+  the test, not the models); a stand-in follower census; c10x cloth onto the layer's cloth hook; move
+  `RestRotationOverrides` into the rig; a live F7 round-trip check in the release checks.
 
 ## Remaster look
 
