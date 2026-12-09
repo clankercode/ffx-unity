@@ -29,6 +29,11 @@ float _WaterOuterSea; // lane B164: 1 on outer open-sea cylinders/bowls surround
 float4 _ClothBase;
 float _ClothUV;
 #endif
+#if FFX_CHARACTER
+// lane B185 (hair): per-actor remastered party hair secondary-motion chain displacements (Remastered only; 0 in Classic)
+float _FfxuHairActive;
+float4 _FfxuHairDisp0, _FfxuHairDisp1, _FfxuHairDisp2, _FfxuHairDisp3, _FfxuHairHead;
+#endif
 CBUFFER_END
 #if FFX_CLOTH
 TEXTURE2D(_ffx_cloth);
@@ -46,8 +51,11 @@ float4 _ffx_target_id_scale; // xy: full-res / id-res, zw: full-res - 1
 #endif
 // (_FfxuWaterMirror is declared in RoomSceneryClip.hlsl, included via SeeThrough.hlsl)
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
+#if FFX_CLOTH || FFX_CHARACTER
+    float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5;
+#endif
 #if FFX_CLOTH
-    float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5; float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
+    float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
 #endif
 };
 struct Varyings { float4 clip:SV_POSITION; float4 uv:TEXCOORD0; float3 world:TEXCOORD1; float3 normal:TEXCOORD2; float3 tangent:TEXCOORD3; float4 colour:COLOR;
@@ -74,13 +82,38 @@ Varyings Vert(Attributes i) {
         float4 b=LOAD_TEXTURE2D(_ffx_cloth,int2((n+1)%512,(n+1)/512));
         float4 c=lerp(a,b,_ffx_cloth_alpha);
         if (_ClothBase.z > .5) {
-            // lane B158: world-space displacement transfer (e.g. Wakka c005 hair cloth onto c105 hair)
+            // lane B158/B185: world-space displacement transfer (e.g. Wakka c005 hair cloth onto c105 hair)
             float w=saturate(c.w)*saturate(clothUv.y);
             o.cloth=float2(w,length(c.xyz)*w);
             o.world+=c.xyz*w;
         } else {
             o.cloth=float2(saturate(c.w),length(o.world-c.xyz)*saturate(c.w));
             o.world=lerp(o.world,c.xyz,o.cloth.x);
+        }
+    }
+#endif
+#if FFX_CHARACTER
+    // lane B185 (hair): Remastered party hair secondary motion (4 smooth per-vertex chain weights in UV4/UV5; Off in Classic)
+    if (_FfxuHairActive > .5) {
+        float4 hw = float4(i.uv4.x, i.uv4.y, i.uv5.x, i.uv5.y);
+        float wSum = hw.x + hw.y + hw.z + hw.w;
+        if (wSum > 1e-4) {
+            float3 hd = _FfxuHairDisp0.xyz * hw.x + _FfxuHairDisp1.xyz * hw.y
+                      + _FfxuHairDisp2.xyz * hw.z + _FfxuHairDisp3.xyz * hw.w;
+            #if FFX_CLOTH
+            hd *= (1.0 - saturate(o.cloth.x));
+            #endif
+            float3 baseWorld = o.world;
+            o.world += hd;
+            float headR = _FfxuHairHead.w;
+            if (headR > .01) {
+                float3 baseRel = baseWorld - _FfxuHairHead.xyz;
+                float minR = min(headR, length(baseRel));
+                float3 rel = o.world - _FfxuHairHead.xyz;
+                float d2 = dot(rel, rel);
+                if (d2 > 1e-6 && d2 < minR * minR)
+                    o.world = _FfxuHairHead.xyz + rel * (minR * rsqrt(d2));
+            }
         }
     }
 #endif
