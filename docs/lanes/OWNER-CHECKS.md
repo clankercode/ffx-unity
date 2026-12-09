@@ -1456,6 +1456,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Field fires and braziers (Kilika, the Al Bhed ship) and water look as before.
      Result:
 
+186. **KO bodies lie on the visible ground** (B192 ko-ragdoll, 40c05759; build 111). Your report kino02 (Sinspawn
+     Gui, bodies under the dirt).
+     - Mushroom Rock Ridge, Sinspawn Gui, Remastered at ×1 and ×2: let Tidus and Yuna be KO'd. They lie on top of the
+       dirt with no clipping, and get up cleanly after a Phoenix Down.
+     - The same on a raised arena (Luca dock, Ochu's forest floor) and a deck (the S.S. Liki).
+     - On the first KO of a battle there may be a short stutter (about 10-20 ms); it is a known follow-up.
+     - F7 to Classic during a KO: the game's own KO pose, no ragdoll.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
