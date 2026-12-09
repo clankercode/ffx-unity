@@ -1316,6 +1316,57 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - With it on, every party member, reserves too, gets AP as if they had taken part; with it off, as in the game.
      Result:
 
+171. **Subtitles without the black band** (B184 subtitle-look, 64ffe2c6; build 106). Your report 2026-12-09 luca01.
+     - Subtitles, examine prompts, blitzball and battle tutorial/boss lines are clear semibold text with a thin dark
+       outline and shadow. Try luca01 ("Datto…"), a dark room (Bevelle), Japanese text, the first Besaid tutorial.
+     - Is it readable on bright and dark scenes? Settings › Interface › "Subtitle background" brings the band back
+       (Remastered only).
+     - Classic now uses the semibold face too: keep it, or should Classic keep the regular weight?
+     Result:
+
+172. **Destination arrow and bug reports over the map** (B183 minimap-2, d1eb6f89; build 107). Your reports
+     2026-12-09 lchb18 and mihn00.
+     - Luca bridge or Mi'ihen Highroad with a story objective: a pulsing red arrow on the minimap rim and on the big
+       room map (M), pointing the way the game's own arrow does.
+     - With the big map open (M), press Insert, type a note, file with Ctrl+Enter; Esc cancels without closing the
+       map. Also try Insert over the Room graph and the Esc menu, and on the name-entry screen.
+     - Big map on Mi'ihen: the legend lists creature dots, the objective arrow and opened chests.
+     Result:
+
+173. **Animation clips from mods** (B172 anim-clip-overrides, 6d8b0336; build 107). Animation layer part 7.
+     - Copy `samples/mods/anim-wave` into your mods folder and stand still in Remastered: the leader's idle becomes
+       a wave (right arm raised, forearm waving). Try ×1, ×2 and ×4: the wave follows the game's speed, smooth.
+     - Try it with the high-detail field models on and off: the arm must wave upward, not hang upside down.
+     - Classic shows the game's own idle; removing the mod (or reloading mods) fades back to the game's pose.
+     Result:
+
+174. **More mini-games at ×1, the Bevelle conveyor too** (B177 minigames-1x-3, 8e5f43a6; build 107).
+     - At ×2, enter the icicles inside Sin, the Macalania Temple escape (the guards), Gagazet's ring throw, or the
+       Bevelle Cloister conveyor (confirm the start sign): the toast "Game speed ×1 for the mini-game" shows and the
+       game runs at ×1 while it is active.
+     - The conveyor returns to ×2 about 2 s after each station, after a restart at the sign and on the last floor
+       (not yet seen live: the test can't steer the ride).
+     - Other Bevelle cloister rooms, the cloister pedestals, shops and normal walking stay at ×2.
+     Result:
+
+175. **Field flora on Mi'ihen, and flora back after a battle** (B179 field-flora, b43e6822; build 108). Your reports
+     2026-12-09 mihn00 (1952, 1959, 2009).
+     - Mi'ihen Highroad in Remastered: meadow tufts, grass clumps and small wildflowers instead of ferns; Kilika and
+       Besaid jungle keep their ferns.
+     - After a battle or a cutscene the flora is still there (it waits for the room's parts to show, then builds).
+     - A rebuild may show one brief pop if the room's parts appear late (not yet seen live).
+     - Your call: three indoor rooms with ground textures (bjyt10, dome03, dome07) now get tufts instead of ferns.
+     Result:
+
+176. **Menus part 2** (B182 menus-2, 1dd82c2f; build 108). Your reports 2026-12-09.
+     - Triangle › Abilities: switch between a member with no abilities and one with many; the panel keeps one size.
+     - Settings › Audio: the mouse wheel over a volume slider steps it like the arrows (5 %), the page doesn't scroll.
+     - Settings reopens on the last page you used, from Esc and from the title, and after a restart.
+     - Win a battle at ×2 or ×4: AP, gil and S.Lv bars rise smoothly to the exact totals.
+     - Results: hover a won weapon or armour: a card shows its owner, Power/Crit and abilities.
+     - Triangle › Equipment, both looks: the highlighted piece turns in the lower-right tile and stops behind Esc.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

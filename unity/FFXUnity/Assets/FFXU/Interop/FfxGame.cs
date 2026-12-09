@@ -277,6 +277,17 @@ namespace FFXU.Interop
         public bool SetBattleParty(byte[] party) => ffxu_set_battle_party(_game, party, (uint)party.Length) != 0;
         /// <summary>Self-checks only: party actor <paramref name="actor"/>'s Overdrive gauge full at the first turn menu.</summary>
         public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_selfcheck_unlock_wakka_reels(IntPtr g);
+
+        /// <summary>Self-checks only: unlocks all four of Wakka's Slots Overdrives during a self-check.</summary>
+        public bool SelfCheckUnlockWakkaReels()
+        {
+            if (_game == IntPtr.Zero) return false;
+            try { return ffxu_selfcheck_unlock_wakka_reels(_game) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         /// <summary>
         /// Lane B178, weapon-fire self-check only: Firestrike on these characters' (save indices) equipped weapons,
         /// before a battle is asked for. The lines come back in <see cref="RequestResults"/>.

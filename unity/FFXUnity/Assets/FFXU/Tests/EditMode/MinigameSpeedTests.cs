@@ -101,6 +101,9 @@ namespace FFXU.Tests
             Assert.AreEqual("booster magic", MinigameSpeed.ReasonName(4));
             Assert.AreEqual("a game clock", MinigameSpeed.ReasonName(5));
             Assert.AreEqual("a blitzball match", MinigameSpeed.ReasonName(6));
+            Assert.AreEqual("a challenge loop", MinigameSpeed.ReasonName(7));
+            Assert.AreEqual("a patrol", MinigameSpeed.ReasonName(8));
+            Assert.AreEqual("the conveyor", MinigameSpeed.ReasonName(9));
             Assert.AreEqual("none", MinigameSpeed.ReasonName(0));
         }
     }
