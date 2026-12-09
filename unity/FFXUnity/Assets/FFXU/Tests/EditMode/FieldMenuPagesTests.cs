@@ -59,7 +59,7 @@ namespace FFXU.Tests
             public DummyMemberPage(VisualElement safe, Ui? ui) : base(safe, ui) { }
             public override int Bit => 0;
             public override string Title => "Member";
-            internal override void BuildMember(Snapshot s, PartyMember m, IFieldMenuText text, FieldMenuRows rows) => rows.Add("row");
+            internal override void BuildMember(Snapshot s, PartyMember m, IFieldMenuText text, FieldMenuRows rows) => rows.Values.Add("row");
         }
 
         [Test]
