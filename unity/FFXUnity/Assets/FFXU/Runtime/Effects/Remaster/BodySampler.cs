@@ -16,9 +16,17 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly List<BoneWeight> _weights = new(4096);
         private readonly List<Matrix4x4> _binds = new(128);
         private readonly List<SkinnedMeshRenderer> _skins = new(8);
-        /// <summary>The points' centre and the radius that holds them, from the last <see cref="Sample"/>.</summary>
+        private float[] _dists = new float[256];
+        /// <summary>The points' AABB centre and half-diagonal radius, from the last <see cref="Sample"/>.</summary>
         public Vector3 Centre { get; private set; }
         public float Radius { get; private set; }
+        /// <summary>
+        /// The sampled surface's vertex centroid and median distance from it. Unlike the AABB half-diagonal
+        /// (<see cref="Radius"/>), thin fins, tails, wings or weapons sticking out from a small torso do not
+        /// inflate <see cref="BulkRadius"/>.
+        /// </summary>
+        public Vector3 BulkCentre { get; private set; }
+        public float BulkRadius { get; private set; }
 
         /// <summary>
         /// Lane B173: samples points on the shown model through <see cref="Animation.IRigView"/> (its shown skinned
@@ -27,7 +35,7 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         public int Sample(Animation.IRigView rig, Vector3[] into, uint seed, ClassicLibrary.Instance? fallbackModel = null)
         {
-            Centre = Vector3.zero; Radius = 0;
+            Centre = Vector3.zero; Radius = 0; BulkCentre = Vector3.zero; BulkRadius = 0;
             if (rig == null || into.Length == 0) return 0;
             Animation.RigReadAudit.NoteBodySampler(rig.Mapped);
             if (!rig.Mapped && fallbackModel != null)
@@ -80,10 +88,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     }
                 }
                 if (written == 0) return 0;
-                var min = into[0]; var max = into[0];
-                for (int i = 1; i < written; i++) { min = Vector3.Min(min, into[i]); max = Vector3.Max(max, into[i]); }
-                Centre = (min + max) * 0.5f;
-                Radius = (max - min).magnitude * 0.5f;
+                FinishStats(into, written);
                 return written;
             }
             finally
@@ -101,7 +106,7 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         public int Sample(ClassicLibrary.Instance model, Vector3[] into, uint seed)
         {
-            Centre = Vector3.zero; Radius = 0;
+            Centre = Vector3.zero; Radius = 0; BulkCentre = Vector3.zero; BulkRadius = 0;
             if (model == null || into.Length == 0) return 0;
             long total = 0;
             foreach (var part in model.Parts)
@@ -148,11 +153,31 @@ namespace FFXU.Runtime.Effects.Remaster
                 }
             }
             if (written == 0) return 0;
-            var min = into[0]; var max = into[0];
-            for (int i = 1; i < written; i++) { min = Vector3.Min(min, into[i]); max = Vector3.Max(max, into[i]); }
+            FinishStats(into, written);
+            return written;
+        }
+
+        private void FinishStats(Vector3[] into, int written)
+        {
+            var min = into[0];
+            var max = into[0];
+            var sum = into[0];
+            for (int i = 1; i < written; i++)
+            {
+                var p = into[i];
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+                sum += p;
+            }
             Centre = (min + max) * 0.5f;
             Radius = (max - min).magnitude * 0.5f;
-            return written;
+            BulkCentre = sum * (1f / written);
+            if (_dists.Length < written) _dists = new float[written];
+            for (int i = 0; i < written; i++)
+                _dists[i] = Vector3.Distance(into[i], BulkCentre);
+            Array.Sort(_dists, 0, written);
+            int mid = written >> 1;
+            BulkRadius = (written & 1) == 1 ? _dists[mid] : 0.5f * (_dists[mid - 1] + _dists[mid]);
         }
 
         private Vector3 Skinned(Transform[] bones, int bone, Vector3 p)

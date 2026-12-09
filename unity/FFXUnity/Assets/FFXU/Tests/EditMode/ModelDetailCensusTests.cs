@@ -92,9 +92,23 @@ namespace FFXU.Tests.EditMode
                 foreach (var kv in cloth.DisplacementTargets)
                 {
                     var g = kv.Value;
+                    Assert.That(g.Clusters.Length, Is.GreaterThan(0), $"{low}->{high}: displacement clusters");
+                    Assert.AreEqual(g.Clusters.Length, g.TotalSlots, $"{low}->{high}: one coherent atlas slot per cluster");
                     int slots = 0;
-                    foreach (var s in g.Segments) { Assert.AreEqual(slots, s.SlotOffset); slots += s.RestInBoneUnity.Length; }
-                    Assert.AreEqual(g.TotalSlots, slots, $"{low}->{high}: displacement slots");
+                    foreach (var s in g.Segments)
+                    {
+                        Assert.AreEqual(slots, s.SlotOffset);
+                        Assert.That(s.ClusterIndex, Is.InRange(0, g.Clusters.Length - 1));
+                        Assert.AreEqual(s.LowSurface.Count, s.RestInBoneUnity.Length);
+                        slots += s.RestInBoneUnity.Length;
+                    }
+                    for (int ci = 0; ci < g.Clusters.Length; ci++)
+                    {
+                        var cl = g.Clusters[ci];
+                        Assert.AreEqual(ci, cl.SlotIndex);
+                        Assert.That(cl.SegmentIndices.Length, Is.GreaterThan(0));
+                        Assert.That(cl.MaxDisplacement, Is.GreaterThan(0f).And.LessThanOrEqualTo(0.55f));
+                    }
                 }
                 TestContext.WriteLine($"{low}->{high}: cloth surfaces={cloth.MatchedClothSurfaces} displacement={cloth.DisplacementTargetCount}");
             }

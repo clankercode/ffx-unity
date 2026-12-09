@@ -31,6 +31,7 @@ typedef struct ffxu_buf { const uint8_t *ptr; uint32_t len; } ffxu_buf;
 #include "ffx_unity_texanim.h"
 #include "ffx_unity_screen.h"
 #include "ffx_unity_parts.h"
+#include "ffx_unity_vfx_actors.h"
 #include "ffx_unity_pickups.h"
 #include "ffx_unity_msg_skip.h"
 #include "ffx_unity_ap_share.h"

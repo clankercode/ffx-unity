@@ -1393,6 +1393,26 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        flora stay whole, with no one-frame spikes.
      Result:
 
+180. **Battle visuals: outlines underwater, pyreflies, Scan, aeon KO** (B181 battle-visuals-2, 74f94a20; build 109).
+     Your reports 2026-12-09, and mihn00 2330.
+     - In an underwater battle, target outlines sit on the bodies as they wobble.
+     - A small fiend releases a few pyreflies, a big one many, from its body.
+     - The Scan window covers mod windows; pause, the bug report and toasts cover Scan.
+     - When your aeon is KO'd, it dissolves smoothly.
+     - When you beat Belgemine's aeon (Mi'ihen or later), the body stays through the game's own departure dissolve,
+       and the pyreflies start with that dissolve, not during your attack. Both looks. (Not run live here.)
+     Result:
+
+181. **Hair: Classic Tidus smooth, Wakka's hair steady, party hair moves** (B185 hair, 1cfbf5bb; build 109).
+     Your reports 2026-12-09 lchb08 1857, luca06 1929/1930.
+     - Classic, the Luca pool cutscene (lchb08): Tidus's and Wakka's skin and hair smooth, no flat polygons or
+       speckles; ground shadows still on the floor.
+     - Remastered, high-detail field models on, luca06 at ×1 and ×4: Wakka's pompadour stays pinned to the bandana
+       and moves softly, never like jelly.
+     - Walk Yuna around and turn: her hair trails a little and settles, never through her face or shoulders.
+     - F7 to Classic and back: hair motion stops in Classic and comes back in Remastered.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
