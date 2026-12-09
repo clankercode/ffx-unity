@@ -438,6 +438,11 @@ namespace FFXU.Runtime.Effects
             public Vector3[] Offset = Array.Empty<Vector3>();
             // diagnostics of the last step
             public float MaxStretch, MaxSpeed;
+            /// <summary>
+            /// Fastest free slot relative to its anchor pin's skin (bind units/s) at the end of the last simulated step: a
+            /// slot whipping round its pin. 0 after a start or a paused frame. Body motion (a run, a turn) is not slip.
+            /// </summary>
+            public float MaxSlip;
             /// <summary>Farthest a pin moved in the last frame (bind units; see <see cref="PinJumpBind"/>).</summary>
             public float PinMove;
             /// <summary>Edges measured in the last step and how many were over <see cref="StretchedRatio"/> (diagnostics).</summary>
@@ -455,6 +460,47 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < count; i++) { st.GamePrev[i] = texels[2 * (at + i)]; st.GameCur[i] = texels[2 * (at + i) + 1]; }
             st.GameUpdate = update;
             st.HasGame = true;
+        }
+
+        /// <summary>
+        /// The game wrote its texels of <paramref name="item"/>'s surface (at <paramref name="at"/>) this update. When the
+        /// C# cloth drove it until now (<paramref name="frame"/>: this frame), blends from where the C# cloth left it into
+        /// the game's over <see cref="HandoffUpdates"/> updates; the game restarts its cloth from the bind pose, so its
+        /// texels are kept for a later cull only once it has held the surface through the whole hand-off (a re-cull before
+        /// then settles from the skin, not from the game's bind-pose restart). True when it blended this update.
+        /// </summary>
+        internal static bool GameDrew(ClothView.Binding item, uint update, Vector4[] texels, int at, int count, int frame)
+        {
+            var st = item.Fallback;
+            if (st == null || !Enabled)
+            {
+                item.Handoff = 0;
+                RecordGame(item, update, texels, at, count);
+                return false;
+            }
+            if (st.Running && st.Topo != null && st.LastFrame >= frame - 1)
+            {
+                st.HasGame = false;
+                if (SkinNow(st) && BeginHandoff(st, count))
+                {
+                    item.Handoff = HandoffUpdates;
+                    st.HandoffUpdate = update;
+                }
+                else { st.Running = false; item.Handoff = 0; }
+            }
+            else if (item.Handoff > 0 && st.HandoffUpdate != update)
+            {
+                item.Handoff--;
+                st.HandoffUpdate = update;
+            }
+            bool blended = false;
+            if (item.Handoff > 0 && st.Topo != null && st.Topo.Count == count && SkinNow(st))
+            {
+                BlendInto(st, texels, at, item.Handoff);
+                blended = true;
+            }
+            if (item.Handoff == 0) RecordGame(item, update, texels, at, count);
+            return blended;
         }
 
         internal static void Stop(ClothView.Binding item)
@@ -748,6 +794,7 @@ namespace FFXU.Runtime.Effects
             st.Snapped = false;
             if (!st.HasSkinPrev) { Array.Copy(st.Skin, st.SkinPrev, t.Count); st.HasSkinPrev = true; }
             st.PinMove = 0f;
+            st.MaxSlip = 0f;
             if (!snap && st.Running)
             {
                 float pin2 = 0f;
@@ -783,6 +830,7 @@ namespace FFXU.Runtime.Effects
         {
             var t = st.Topo!;
             st.Snapped = false;
+            st.MaxSlip = 0f;
             if (start || (r.Status & (ClothFallbackJob.NeedsStart | ClothFallbackJob.NotFinite)) != 0)
             {
                 st.PinMove = r.PinMove;
@@ -796,7 +844,7 @@ namespace FFXU.Runtime.Effects
                 return;
             }
             Array.Copy(st.Skin, st.SkinPrev, t.Count);
-            st.MaxStretch = r.MaxStretch; st.MaxSpeed = r.MaxSpeed; st.Edges = r.Edges; st.Stretched = r.Stretched;
+            st.MaxStretch = r.MaxStretch; st.MaxSpeed = r.MaxSpeed; st.MaxSlip = r.MaxSlip; st.Edges = r.Edges; st.Stretched = r.Stretched;
             st.PinMove = r.PinMove;
         }
 
@@ -865,6 +913,17 @@ namespace FFXU.Runtime.Effects
                     st.X[i] = st.P[i];
                 }
             }
+            if (settle) return;
+            // slip: each free slot's velocity against its anchor pin's skin velocity (the same va the step follows)
+            float slip2 = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                int an = t.Anchor[i];
+                Vector3 va = an >= 0 ? (st.Skin[an] - st.SkinPrev[an]) * invDt : Vector3.zero;
+                slip2 = Mathf.Max(slip2, (st.V[i] - va).sqrMagnitude);
+            }
+            st.MaxSlip = scale > 0f ? Mathf.Sqrt(slip2) / scale : Mathf.Sqrt(slip2);
         }
 
         private static void Edges(State st)

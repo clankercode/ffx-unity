@@ -36,6 +36,8 @@ namespace FFXU.Runtime.Effects
         {
             public int Status, Edges, Stretched;
             public float MaxStretch, MaxSpeed;
+            /// <summary>Fastest free slot against its anchor pin's skin (bind units/s; <see cref="ClothFallback.State.MaxSlip"/>).</summary>
+            public float MaxSlip;
             /// <summary>Farthest a pin moved this frame (bind units).</summary>
             public float PinMove;
         }
@@ -233,7 +235,8 @@ namespace FFXU.Runtime.Effects
                 if (r.PinMove > ClothFallback.PinJumpBind(t.GameDt)) { r.Status = NeedsStart; Results[k] = r; return; }
                 if (t.Dt > 0f)
                 {
-                    Integrate(t);
+                    float slip = Integrate(t);
+                    r.MaxSlip = t.Scale > 0f ? slip / t.Scale : slip;
                     for (int i = 0; i < n; i++)
                         if ((Flags[o + i] & 1) != 0 && !Fin(X[o + i])) { r.Status = NotFinite; Results[k] = r; return; }
                 }
@@ -261,7 +264,8 @@ namespace FFXU.Runtime.Effects
                 Results[k] = r;
             }
 
-            private void Integrate(Task t)
+            /// <summary>Steps the surface; returns the fastest free slot against its anchor pin's skin (world units/s).</summary>
+            private float Integrate(Task t)
             {
                 int o = t.Slot, n = t.Count;
                 float dt = t.Dt, scale = t.Scale;
@@ -302,6 +306,15 @@ namespace FFXU.Runtime.Effects
                         X[o + i] = P[o + i];
                     }
                 }
+                float slip2 = 0f;
+                for (int i = 0; i < n; i++)
+                {
+                    if ((Flags[o + i] & 3) != 1) continue;
+                    int an = Anchor[o + i];
+                    float3 va = an >= 0 ? (Skin[o + an] - SkinPrev[o + an]) * invDt : float3.zero;
+                    slip2 = math.max(slip2, math.lengthsq(V[o + i] - va));
+                }
+                return math.sqrt(slip2);
             }
 
             private void Edges(Task t)

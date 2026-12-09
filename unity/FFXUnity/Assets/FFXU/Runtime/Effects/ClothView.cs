@@ -324,6 +324,11 @@ namespace FFXU.Runtime.Effects
         public int FallbackOffScreen { get; private set; }
         /// <summary>Lane B194: highest edge stretch and slot speed (bind units/s) the C# cloth reached since the last reset.</summary>
         public float FallbackPeakStretch, FallbackPeakSpeed;
+        /// <summary>
+        /// Lane B194: fastest slot against its anchor pin's skin (bind units/s) since the last reset: a wild slot. Unlike
+        /// <see cref="FallbackPeakSpeed"/> it leaves out the body's own motion (a run in a scene event reads ~550 units/s).
+        /// </summary>
+        public float FallbackPeakSlip;
         /// <summary>Edge-steps measured and how many were stretched (self-test diagnostics, reset by the test).</summary>
         public long FallbackEdges, FallbackStretched;
         public int Updates { get; private set; }
@@ -464,7 +469,9 @@ namespace FFXU.Runtime.Effects
                         AfterGame(item, offset + s.First, c.Count);
                     }
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
-                    else if ((forced || !a.Drawn) && TryFallback(item, model, a.Model, f.Root.Origin, ref next, out offset))
+                    // review B194 (2): only in FFXU's own cameras; in the game's camera an actor it does not draw (B159's
+                    // wide view) keeps the game's behaviour
+                    else if ((forced || !a.Drawn && GameStateView.OwnCamera) && TryFallback(item, model, a.Model, f.Root.Origin, ref next, out offset))
                     {
                         any = true;
                         // a forced surface the game still simulates is not an unmatched segment
@@ -604,28 +611,7 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         private void AfterGame(Binding item, int at, int count)
         {
-            ClothFallback.RecordGame(item, _update, _texels, at, count);
-            var st = item.Fallback;
-            if (st == null || !ClothFallback.Enabled) { item.Handoff = 0; return; }
-            if (st.Running && st.Topo != null && st.LastFrame >= Time.frameCount - 1)
-            {
-                if (ClothFallback.SkinNow(st) && ClothFallback.BeginHandoff(st, count))
-                {
-                    item.Handoff = ClothFallback.HandoffUpdates;
-                    st.HandoffUpdate = _update;
-                }
-                else { st.Running = false; item.Handoff = 0; }
-            }
-            else if (item.Handoff > 0 && st.HandoffUpdate != _update)
-            {
-                item.Handoff--;
-                st.HandoffUpdate = _update;
-            }
-            if (item.Handoff > 0 && st.Topo != null && st.Topo.Count == count && ClothFallback.SkinNow(st))
-            {
-                ClothFallback.BlendInto(st, _texels, at, item.Handoff);
-                _handoffs++;
-            }
+            if (ClothFallback.GameDrew(item, _update, _texels, at, count, Time.frameCount)) _handoffs++;
         }
 
         /// <summary>For the checks: the game's cloth of the surface just given to the C# cloth.</summary>
@@ -665,7 +651,7 @@ namespace FFXU.Runtime.Effects
         {
             int frame = Time.frameCount;
             int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0;
-            float stretch = 0f, speed = 0f;
+            float stretch = 0f, speed = 0f, slip = 0f;
             // pose every surface on the main thread (transforms), then skin + step them all in one Burst job
             var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
             bool cull = cam != null && cam.isActiveAndEnabled && CullOffScreen && !cut;
@@ -730,10 +716,10 @@ namespace FFXU.Runtime.Effects
                 st.LastFrame = frame;
                 if (entry.Reentry) FallbackReentryPeakStretch = Mathf.Max(FallbackReentryPeakStretch, st.MaxStretch);
                 if (!st.Snapped && dt > 0f) FallbackPeakPinSpeed = Mathf.Max(FallbackPeakPinSpeed, st.PinMove / dt);
-                if (TraceStretch > 0 && (st.MaxStretch > 1.5f && entry.Reentry || st.MaxStretch > 3f || st.MaxSpeed > 300f))
+                if (TraceStretch > 0 && (st.MaxStretch > 1.5f && entry.Reentry || st.MaxStretch > 3f || st.MaxSlip > 300f))
                 {
                     TraceStretch--;
-                    Debug.Log($"ffx cloth trace: {entry.Model} reentry {entry.Reentry} stretch {st.MaxStretch:F1} speed {st.MaxSpeed:F0} start {wasStart} " +
+                    Debug.Log($"ffx cloth trace: {entry.Model} reentry {entry.Reentry} stretch {st.MaxStretch:F1} speed {st.MaxSpeed:F0} slip {st.MaxSlip:F0} start {wasStart} " +
                         $"snapped {st.Snapped} status {r.Status} frame {frame} last {lastFrame} cut {cut} dt {dt:F3} " +
                         $"hasGame {st.HasGame} gameAge {_update - st.GameUpdate} pinMove {st.PinMove:F2} limit " +
                         $"{ClothFallback.PinJumpBind(dt):F1}; {ClothFallback.WorstEdge(st)}");
@@ -766,9 +752,11 @@ namespace FFXU.Runtime.Effects
                 stretch = Mathf.Max(stretch, st.MaxStretch);
                 FallbackEdges += st.Edges; FallbackStretched += st.Stretched;
                 speed = Mathf.Max(speed, st.MaxSpeed);
+                slip = Mathf.Max(slip, st.MaxSlip);
             }
             FallbackPeakStretch = Mathf.Max(FallbackPeakStretch, stretch);
             FallbackPeakSpeed = Mathf.Max(FallbackPeakSpeed, speed);
+            FallbackPeakSlip = Mathf.Max(FallbackPeakSlip, slip);
             FallbackShown = (surfaces, slots, stretch, speed, snaps, handoffs);
             FallbackOffScreen = skipped;
         }
@@ -925,7 +913,7 @@ namespace FFXU.Runtime.Effects
                     vertices += bindCount;
                     AfterGame(item, dirOffset + item.Surface.First, bindCount);
                 }
-                else if ((forced || !a.Drawn || !transfers) && TryFallback(item, model, a.Model, root, ref next, out dirOffset))
+                else if ((forced || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(item, model, a.Model, root, ref next, out dirOffset))
                 {
                     any = true;
                     if (forced && MeasureFallback && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0)

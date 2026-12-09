@@ -391,6 +391,89 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>
+        /// Review B194 (1): when the game takes a surface back it restarts its cloth from the bind pose, so its texels
+        /// during the hand-off are not where the cloth hangs. A re-cull within the hand-off settles from the skin; the
+        /// game's texels are kept for a later restart only once it held the surface through the whole hand-off.
+        /// </summary>
+        [Test]
+        public void ARecullDuringTheHandoffDoesNotStartFromTheGamesRestart()
+        {
+            var t = Sheet(3, 5);
+            // the game's restart: the bind pose, sticking straight out (y 0) where the C# cloth hangs
+            var bindPose = new Vector4[2 * t.Count];
+            for (int i = 0; i < t.Count; i++) bindPose[2 * i] = bindPose[2 * i + 1] = new Vector4(t.Rest[i].x, t.Rest[i].y, t.Rest[i].z, 1f);
+            ClothFallback.State Hanging(out ClothView.Binding item)
+            {
+                var st = Rig(t, out _);
+                for (int f = 0; f < 60; f++) Step(st, 1f / 60f);
+                st.LastFrame = 59;
+                item = new ClothView.Binding { Fallback = st };
+                return st;
+            }
+
+            var a = Hanging(out var itemA);
+            var texels = (Vector4[])bindPose.Clone();
+            Assert.IsTrue(ClothFallback.GameDrew(itemA, 100, texels, 0, t.Count, 60), "the hand-off blends");
+            Assert.AreEqual(ClothFallback.HandoffUpdates, itemA.Handoff);
+            Assert.IsFalse(a.Running);
+            Assert.IsFalse(a.HasGame, "the game's bind-pose restart is not kept");
+            texels = (Vector4[])bindPose.Clone();
+            ClothFallback.GameDrew(itemA, 101, texels, 0, t.Count, 61);
+            Assert.IsFalse(a.HasGame, "still in the hand-off");
+            // culled again 2 updates in: restarts within the usual 3-update grace, but has no game texels to start from
+            JobStep(a, 1f / 60f, update: 102);
+            Assert.IsTrue(a.Snapped);
+            Assert.IsFalse(a.StartedFromGame, "a re-cull in the hand-off settles from the skin");
+            for (int i = 0; i < t.Count; i++)
+            {
+                if (t.Pinned[i]) continue;
+                int row = i / 3;
+                Assert.That(a.X[i].y, Is.LessThan(-0.5f * row), $"slot {i} (row {row}) hangs, not the game's bind pose: {a.X[i]}");
+            }
+
+            // held through the whole hand-off: the game's texels are kept again
+            var b = Hanging(out var itemB);
+            for (uint u = 100; u <= 100 + ClothFallback.HandoffUpdates; u++)
+            {
+                texels = (Vector4[])bindPose.Clone();
+                bool blended = ClothFallback.GameDrew(itemB, u, texels, 0, t.Count, (int)(u - 40));
+                bool last = u == 100 + ClothFallback.HandoffUpdates;
+                Assert.AreEqual(!last, blended, $"update {u}");
+                Assert.AreEqual(last, b.HasGame, $"update {u}: kept only after the hand-off");
+            }
+            Assert.AreEqual(0, itemB.Handoff);
+            Assert.AreEqual(100u + ClothFallback.HandoffUpdates, b.GameUpdate);
+        }
+
+        /// <summary>
+        /// The wild-slot measure is slip: a slot's speed against its anchor pin's skin. A body carried at 500 units/s
+        /// (a run in a scene event read ~550) moves every slot that fast, but nothing slips; both solvers agree.
+        /// </summary>
+        [Test]
+        public void ABodyRunningFastIsNotAWildSlot()
+        {
+            var t = Sheet(3, 5);
+            var managed = Rig(t, out var boneA);
+            var burst = Rig(t, out var boneB);
+            float speed = 0f, slip = 0f;
+            for (int f = 0; f < 90; f++)
+            {
+                boneA.position = boneB.position = new Vector3(f * 500f / 60f, 0f, 0f);
+                Step(managed, 1f / 60f);
+                JobStep(burst, 1f / 60f);
+                Assert.IsFalse(f > 0 && (managed.Snapped || burst.Snapped), $"frame {f}: 500 units/s does not snap");
+                if (f < 1) continue;
+                Assert.That(burst.MaxSlip, Is.EqualTo(managed.MaxSlip).Within(0.05f * Mathf.Max(20f, managed.MaxSlip)), $"frame {f}");
+                if (f < 60) continue;
+                speed = Mathf.Max(speed, managed.MaxSpeed);
+                slip = Mathf.Max(slip, Mathf.Max(managed.MaxSlip, burst.MaxSlip));
+            }
+            TestContext.WriteLine($"carried at 500 units/s: slot speed {speed:F0}, slip {slip:F1} units/s");
+            Assert.That(speed, Is.GreaterThan(400f), "every slot moves with the body");
+            Assert.That(slip, Is.LessThan(100f), "but none slips against its pin (the wild-slot check is 400)");
+        }
+
+        /// <summary>
         /// A welded pair (two free slots at one point, a zero-length edge between them) steps 100 frames of swinging
         /// in both solvers and stays finite: no normalize of a zero vector, no divide by a zero length.
         /// </summary>

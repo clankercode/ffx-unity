@@ -228,7 +228,7 @@ namespace FFXU.Runtime
                 GameHost.Instance!.Game!.SetSpeed(speed);
                 yield return Seconds(1.5, $"accuracy ×{speed}: settling");
                 Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear(); Cloth.DeviationByModel.Clear();
-                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
                 // the same path at every speed: a longer walk at ×2/×4 runs into the room's events (kino07 ×4: 0 samples)
                 _input.Press(Key.LeftArrow);
                 yield return Seconds(1.2 / speed, $"accuracy ×{speed}: walking");
@@ -241,11 +241,11 @@ namespace FFXU.Runtime
                 float afterMean = Mean(Cloth.DeviationAfter), beforeMean = Mean(Cloth.DeviationBefore);
                 Log(string.Format(CultureInfo.InvariantCulture,
                     "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth mean {9:F2} median {2:F2} (p95 {3:F2}) bind units, " +
-                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s; {8} surfaces; " +
+                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s (against its pin {13:F0}); {8} surfaces; " +
                     "fastest pin {11:F0} units/s of game time (warp rule {12:F0})",
                     speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
                     Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean, Cloth.FallbackPeakPinSpeed,
-                    ClothFallback.MaxPinSpeedBind));
+                    ClothFallback.MaxPinSpeedBind, Cloth.FallbackPeakSlip));
                 foreach (var kv in Cloth.DeviationByModel)
                     Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} {1}: C# cloth mean {2:F2}, bind pose mean {3:F2} ({4} samples)",
                         speed, kv.Key, kv.Value.After / kv.Value.Count, kv.Value.Before / kv.Value.Count, kv.Value.Count));
@@ -256,7 +256,7 @@ namespace FFXU.Runtime
                 Check(afterMean < 1.1f * beforeMean && after95 < 0.8f * before95,
                     $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose (mean {afterMean:F2} vs {beforeMean:F2}, p95 {after95:F2} vs {before95:F2})");
                 Check(StretchedShare() < MaxStretchedShare, $"×{speed}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps (peak {Cloth.FallbackPeakStretch:F2})");
-                Check(Cloth.FallbackPeakSpeed < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSpeed:F0} units/s)");
+                Check(Cloth.FallbackPeakSlip < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSlip:F0} units/s against its pin)");
             }
             GameHost.Instance!.Game!.SetSpeed(1);
             ClothFallback.Forced.Clear();
@@ -379,7 +379,7 @@ namespace FFXU.Runtime
             var names = new HashSet<string>();
             int reentries = Cloth.FallbackReentries;
             Cloth.FallbackReentryPeakStretch = 0;
-            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
             for (int i = 0; i < 12 && !_finish; i++)
             {
                 modes.OrbitYaw = gameYaw + i * 30;
@@ -404,7 +404,7 @@ namespace FFXU.Runtime
             if (ClothFallback.Enabled)
             {
                 // turning away and back restarts the surface in the frame it is seen: settled, nothing flies or stretches
-                Check(Cloth.FallbackPeakSpeed < 400f, $"{tag}: no wild slot while orbiting ({Cloth.FallbackPeakSpeed:F0} units/s, {reentries} re-entries)");
+                Check(Cloth.FallbackPeakSlip < 400f, $"{tag}: no wild slot while orbiting ({Cloth.FallbackPeakSlip:F0} units/s against its pin, {reentries} re-entries)");
                 Check(StretchedShare() < MaxStretchedShare, $"{tag}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps while orbiting");
                 // a hard limit, not a share: one surface that pops back on screen is enough to see
                 Check(Cloth.FallbackReentryPeakStretch <= MaxReentryStretch,
@@ -456,7 +456,7 @@ namespace FFXU.Runtime
 
         private IEnumerator Switches()
         {
-            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
             foreach (var p in Party()) ClothFallback.Forced.Add(p.Actor.Model);
             bool startHigh = ModelDetailSettings.HighDetailPreference;
             for (int round = 0; round < 5 && !_finish; round++)
@@ -476,7 +476,7 @@ namespace FFXU.Runtime
             Log($"switches: peak stretch {Cloth.FallbackPeakStretch:F2}, peak speed {Cloth.FallbackPeakSpeed:F0} units/s, " +
                 $"{Cloth.FallbackShown.Surfaces} surfaces on the C# cloth, {skinned} skinned after");
             Check(StretchedShare() < MaxStretchedShare, $"switches: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps (peak {Cloth.FallbackPeakStretch:F2})");
-            Check(Cloth.FallbackPeakSpeed < 400f, $"switches: no wild slot ({Cloth.FallbackPeakSpeed:F0} units/s)");
+            Check(Cloth.FallbackPeakSlip < 400f, $"switches: no wild slot ({Cloth.FallbackPeakSlip:F0} units/s against its pin)");
             Check(skinned == 0, $"switches: every surface driven after ({skinned} skinned)");
             ClothFallback.Forced.Clear();
         }
