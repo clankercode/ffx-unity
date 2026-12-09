@@ -51,6 +51,7 @@ namespace FFXU.Runtime
         /// <summary>Lane B181, for before/after pictures: <c>--no-vfx-actors</c> hides VFX-drawn actors when <c>Actor.Drawn</c> is false.</summary>
         private readonly bool _noVfxActors = GameSettings.Flag("no-vfx-actors");
         private long _decoded = -1;
+        private bool _lookBlends;
         private float _globalTime = -1;
         private BesaidTest? _test;
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
@@ -308,18 +309,24 @@ namespace FFXU.Runtime
                     _camera.ResetProjectionMatrix();
                 }
             }
+            bool lookUpdate = false;
             if (_decoded != view.Decoded)
             {
                 _decoded = view.Decoded;
-                ClassicMaterials.SetLook(s.Look);
-                if (s.Look.Valid && _camera != null)
-                {
-                    _lookBackground = new Color(s.Look.Background.x, s.Look.Background.y, s.Look.Background.z).gamma;
-                    _camera.backgroundColor = SkyToggle.Background(_lookBackground);
-                }
+                _lookBlends = !view.Cut && view.Previous is { } pl && ClassicMaterials.LookDiffers(pl.Look, s.Look);
+                lookUpdate = true;
                 _previousObjects.Clear();
                 if (view.Previous is { } prev && prev.World.Level == s.World.Level)
                     foreach (var obj in prev.Objects) _previousObjects.TryAdd(obj.Id, obj);
+            }
+            if (lookUpdate || _lookBlends)
+            {
+                ClassicMaterials.SetLook(view.Previous?.Look, s.Look, view.Alpha, view.Cut, out var bg);
+                if (s.Look.Valid && _camera != null)
+                {
+                    _lookBackground = new Color(bg.x, bg.y, bg.z).gamma;
+                    _camera.backgroundColor = SkyToggle.Background(_lookBackground);
+                }
             }
             // lane B88: the sky toggle, live (F12 or --no-sky): the shown map's sky and the clear colour
             if (_skyApplied != SkyToggle.Version && _camera != null)

@@ -1314,3 +1314,21 @@ tools/test-box.sh (not published) run --headless --fresh --timeout 300 -- --devs
 
 - `tools/make-wave-clip.py [out]` writes the sample's clip (an original wave from sines).
 - Tests: `tools/unity.sh test EditMode "ClipOverride|Modding"`.
+
+## Cutscene smoothness check (`--selftest-cutscene-smooth`, lane B195)
+
+`--selftest-cutscene-smooth=DIR` (`Runtime/SelfTests/CutsceneSmoothSelfTest.cs`) measures per-frame smoothness,
+host cadence/cost (`--host-cost`), `Alpha` stability, and stepping (`GameFramesMovers`, camera pos/rot/fov, screen
+filters) across cutscene plans:
+
+- `--cutscene-probe=41,42,43`: loads each developer save, waits for the map to settle, and logs map, story, control,
+  actor/object/effect counts and nearby actors.
+- `--cutscene-plan=ENTRY,...`: each entry is `save[@speed[@fps[@secs]]]` with optional `:walk=SPEC` (`wMS`, `u/d/l/rMS`,
+  `c` confirm), `:reload`, `:wait=MS`, `:confirm`, `:battle=F-G-N`, `:win`, `:label=NAME`. Writes `DIR/LABEL.csv` plus
+  mover tracks and logs work (main minus `Gfx.WaitForPresentOnGfxThread`/`WaitForTargetFPS`), render, GPU (mean/p95/p99),
+  host update/render/frame times, and still shares.
+- `--cutscene-clip=N` (with `--cutscene-clip-scale=2`): captures the first `N` rendered frames of each entry to
+  `DIR/LABEL/NNNN.jpg` for 60 fps `ffmpeg -framerate 60` encoding.
+- Native A/B toggles: `FFXU_FAST_SKELETON_BOUNDS=0` disables the `0x004f96a0` fast path (`skeleton_bounds.rs`), and
+  `FFXU_FAST_CALC_ELEMENT=0` disables the `0x00832760` fast path (`calc_element.rs`).
+- Tests: `tools/unity.sh test EditMode "Cutscene|Smooth|Frame|Camera|Anim"`.
