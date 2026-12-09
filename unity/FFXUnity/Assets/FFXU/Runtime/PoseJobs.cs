@@ -313,11 +313,19 @@ namespace FFXU.Runtime
             public bool IsPresent;
         }
 
+        private struct PendingRetargetDecode
+        {
+            public Animation.RetargetState State;
+            public Actor Source;
+            public bool WriteToBuf1;
+        }
+
         private readonly List<FrameItem> _frame = new(32);
         private readonly List<StateView3D.BoneDriver> _roster = new(32);
         // lane B168: each roster driver's retarget when the roster was built (a change rebuilds it)
         private readonly List<Animation.RetargetState?> _rosterRetarget = new(32);
         private readonly List<PendingDecode> _pendingDecodes = new(64);
+        private readonly List<PendingRetargetDecode> _pendingRetargetDecodes = new(32);
 
         private TransformAccessArray _transforms;
         private NativeArray<NativeBoneDesc> _descs;
@@ -333,15 +341,21 @@ namespace FFXU.Runtime
         private NativeArray<int> _solidCounts;
         private NativeArray<NativePose> _overridePoses;
 
-        // Lane B168: the retarget pass, created only once a retargeted character is in the roster (never in Classic).
+        // Lane B168/B169: the retarget pass, created only once a retargeted character is in the roster (never in Classic).
         private NativeArray<Animation.RetargetBone> _retargetBones;
         private NativeArray<Animation.RetargetTask> _retargetTasks;
-        private NativeArray<Animation.RetargetElement> _retargetPresent, _retargetPast;
+        private NativeArray<Animation.RetargetElement> _retargetElemBuf0, _retargetElemBuf1;
+        private NativeArray<Animation.RetargetDecodeTask> _retargetDecodeTasks;
+        private NativeArray<float> _retargetRawMatrices;
+        private NativeArray<byte> _retargetHasElement;
         private NativeArray<quaternion> _retargetRot;
         private NativeArray<float3> _retargetPos, _retargetScale;
         private bool _rosterHasRetarget;
+        private int _totalRetargetElements;
         /// <summary>For the checks: characters the last frame retargeted.</summary>
         internal int LastRetargeted { get; private set; }
+        /// <summary>Lane B169 (for tests): element decode tasks scheduled by the last retarget frame (0 on between-update frames).</summary>
+        internal int LastRetargetDecodes { get; private set; }
 
         private int _totalBones;
         private bool _disposed;
@@ -369,6 +383,36 @@ namespace FFXU.Runtime
 
         public NativePose ReadPresent(int index, bool presentInBuf1) => presentInBuf1 ? _buf1[index] : _buf0[index];
 
+        /// <summary>Lane B169: reads the last retarget job's shown bone global pose (in instance-root space) without touching Transforms.</summary>
+        internal bool TryReadRetargetGlobal(int boneIndex, out float3 position, out quaternion rotation)
+        {
+            if (_rosterHasRetarget && _retargetPos.IsCreated && _retargetRot.IsCreated
+                && boneIndex >= 0 && boneIndex < _retargetPos.Length)
+            {
+                position = _retargetPos[boneIndex];
+                rotation = _retargetRot[boneIndex];
+                return true;
+            }
+            position = default;
+            rotation = quaternion.identity;
+            return false;
+        }
+
+        /// <summary>Lane B169: reads a retargeted character's already-decoded present and past game element from the batch buffers.</summary>
+        internal bool TryReadRetargetElement(int elemIndex, bool presentInBuf1, out Animation.RetargetElement present, out Animation.RetargetElement past)
+        {
+            if (_rosterHasRetarget && _retargetElemBuf0.IsCreated && _retargetElemBuf1.IsCreated
+                && elemIndex >= 0 && elemIndex < _retargetElemBuf0.Length)
+            {
+                present = presentInBuf1 ? _retargetElemBuf1[elemIndex] : _retargetElemBuf0[elemIndex];
+                past = presentInBuf1 ? _retargetElemBuf0[elemIndex] : _retargetElemBuf1[elemIndex];
+                return true;
+            }
+            present = default;
+            past = default;
+            return false;
+        }
+
         public int Execute()
         {
             if (_disposed) return 0;
@@ -377,6 +421,8 @@ namespace FFXU.Runtime
             if (_frame.Count == 0)
             {
                 if (_roster.Count > 0 || _transforms.isCreated) ClearRoster();
+                LastRetargeted = 0;
+                LastRetargetDecodes = 0;
                 return 0;
             }
 
@@ -384,7 +430,12 @@ namespace FFXU.Runtime
             long tTotal = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             if (!RosterMatches()) RebuildRoster();
-            if (_totalBones == 0) return 0;
+            if (_totalBones == 0)
+            {
+                LastRetargeted = 0;
+                LastRetargetDecodes = 0;
+                return 0;
+            }
 
             int actorCount = _frame.Count;
             EnsureCapacity(ref _actorParams, actorCount);
@@ -399,12 +450,13 @@ namespace FFXU.Runtime
                 var item = _frame[i];
                 var d = item.Driver;
                 bool blend = item.Previous != null && item.Previous.Bones.Count == item.Current.Bones.Count;
-                // lane B168: a switch between the retarget and the classic locals starts the classic decode afresh
+                // lane B168/B169: a switch between the retarget and the classic locals starts the decode afresh
                 if (item.Retarget != d.RetargetActive)
                 {
                     d.RetargetActive = item.Retarget;
                     d.Decoded = -1;
                     d.PresentOf = null;
+                    d.Retarget?.ResetDecoded();
                 }
                 if (item.Retarget)
                 {
@@ -528,6 +580,7 @@ namespace FFXU.Runtime
             }
 
             if (retargets > 0) RunRetarget(retargets, probe);
+            else LastRetargetDecodes = 0;
             LastRetargeted = retargets;
 
             EnsureCapacity(ref _overridePoses, Math.Max(1, overrideBonesNeeded));
@@ -603,69 +656,147 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Lane B168: poses this frame's retargeted characters (spec §4.2): the game's elements decoded per update on the
-        /// main thread (cheap: a rotation and a place per mapped element), then one Burst job over the characters, which
-        /// writes each bone's local into the present buffer for <see cref="ApplyBonesJob"/>.
+        /// Lane B168/B169: poses this frame's retargeted characters (spec §4.2, §4.4): on update frames the main thread
+        /// copies only the raw 16-float matrices for mapped elements and schedules <see cref="Animation.DecodeRetargetElementsJob"/>
+        /// under Burst into the persistent double-buffered element arrays (zero copies and zero decodes on between-update
+        /// frames); then <see cref="Animation.RetargetJob"/> chains directly after it and writes each bone's local into
+        /// <see cref="_buf0"/> for <see cref="ApplyBonesJob"/>.
         /// </summary>
         private void RunRetarget(int count, bool probe)
         {
             long t0 = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-            int elements = 0;
-            for (int i = 0; i < _frame.Count; i++)
-                if (_frame[i].Retarget) elements += _frame[i].Driver.Retarget!.Rig.Elements.Length;
             EnsureCapacity(ref _retargetTasks, count);
-            EnsureCapacity(ref _retargetPresent, Math.Max(1, elements));
-            EnsureCapacity(ref _retargetPast, Math.Max(1, elements));
-            int t = 0, cursor = 0;
+            _pendingRetargetDecodes.Clear();
+            int rawElemsNeeded = 0;
+            int t = 0;
             for (int i = 0; i < _frame.Count; i++)
             {
                 var item = _frame[i];
                 if (!item.Retarget) continue;
                 var d = item.Driver;
                 var st = d.Retarget!;
-                bool blend = Animation.RetargetState.Blends(item.Current, item.Previous);
-                st.Update(item.Current, item.Previous, item.Decoded, blend);
-                int n = st.Rig.Elements.Length;
-                if (n > 0)
-                {
-                    NativeArray<Animation.RetargetElement>.Copy(st.Present, 0, _retargetPresent, cursor, n);
-                    NativeArray<Animation.RetargetElement>.Copy(st.Past, 0, _retargetPast, cursor, n);
-                }
-                bool blendNow = blend && st.PastValid && item.Alpha < 1f;
-                st.LastAlpha = blendNow ? item.Alpha : 1f;
-                st.LastBlend = blendNow;
                 var rig = st.Rig;
+                int n = rig.Elements.Length;
+                bool blend = Animation.RetargetState.Blends(item.Current, item.Previous);
+                if (st.Decoded != item.Decoded || !ReferenceEquals(st.PresentOf, item.Current))
+                {
+                    bool reuse = blend && st.Decoded >= 0 && item.Decoded == st.Decoded + 1 && ReferenceEquals(item.Previous, st.PresentOf);
+                    st.LastReusedPast = reuse;
+                    st.Decoded = item.Decoded;
+                    if (reuse) st.PresentInBuf1 = !st.PresentInBuf1;
+                    if (n > 0)
+                    {
+                        _pendingRetargetDecodes.Add(new PendingRetargetDecode
+                        {
+                            State = st,
+                            Source = item.Current,
+                            WriteToBuf1 = st.PresentInBuf1,
+                        });
+                        rawElemsNeeded += n;
+                        if (blend && !reuse)
+                        {
+                            _pendingRetargetDecodes.Add(new PendingRetargetDecode
+                            {
+                                State = st,
+                                Source = item.Previous!,
+                                WriteToBuf1 = !st.PresentInBuf1,
+                            });
+                            rawElemsNeeded += n;
+                        }
+                    }
+                    st.PastValid = blend;
+                    st.PresentOf = item.Current;
+                }
+                bool canBlend = blend && st.PastValid;
+                bool blendNow = canBlend && item.Alpha < 1f;
+                st.LastAlpha = canBlend ? math.saturate(item.Alpha) : 1f;
+                st.LastBlend = canBlend;
                 _retargetTasks[t++] = new Animation.RetargetTask
                 {
                     BoneStart = d.BatchOffset,
                     BoneCount = d.BoneCount,
-                    ElementStart = cursor,
+                    ElementStart = st.BatchElementOffset,
                     ElementCount = n,
                     Alpha = item.Alpha,
+                    PresentInBuf1 = st.PresentInBuf1 ? (byte)1 : (byte)0,
                     Blend = blendNow ? (byte)1 : (byte)0,
                     ShrinkHidden = rig.Identity ? (byte)1 : (byte)0,
                     AlignRotation = rig.AlignRotation,
                     AlignScale = rig.AlignScale,
                     AlignOffset = rig.AlignOffset,
                 };
-                cursor += n;
                 d.PresentInBuf1 = false;
                 d.Decoded = item.Decoded;
                 d.PresentSolidCount = d.BoneCount;
             }
+
+            int decodeCount = _pendingRetargetDecodes.Count;
+            LastRetargetDecodes = decodeCount;
+            if (decodeCount > 0)
+            {
+                EnsureCapacity(ref _retargetDecodeTasks, decodeCount);
+                EnsureCapacity(ref _retargetRawMatrices, rawElemsNeeded * 16);
+                EnsureCapacity(ref _retargetHasElement, rawElemsNeeded);
+                int rawCursor = 0;
+                for (int k = 0; k < decodeCount; k++)
+                {
+                    var pd = _pendingRetargetDecodes[k];
+                    var st = pd.State;
+                    var elements = st.Rig.Elements;
+                    int n = elements.Length;
+                    var bones = pd.Source.Bones;
+                    int boneListCount = bones.Count;
+                    for (int eIdx = 0; eIdx < n; eIdx++)
+                    {
+                        int elem = elements[eIdx];
+                        int rawIdx = rawCursor + eIdx;
+                        if (elem >= 0 && elem < boneListCount && bones[elem].Matrix is { Length: >= 16 } mat)
+                        {
+                            _retargetHasElement[rawIdx] = 1;
+                            NativeArray<float>.Copy(mat, 0, _retargetRawMatrices, rawIdx * 16, 16);
+                        }
+                        else
+                        {
+                            _retargetHasElement[rawIdx] = 0;
+                        }
+                    }
+                    _retargetDecodeTasks[k] = new Animation.RetargetDecodeTask
+                    {
+                        ElementStart = st.BatchElementOffset,
+                        ElementCount = n,
+                        RawStart = rawCursor,
+                        WriteToBuf1 = pd.WriteToBuf1 ? (byte)1 : (byte)0,
+                    };
+                    rawCursor += n;
+                }
+            }
+
             long tPack = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            JobHandle dep = default;
+            if (decodeCount > 0)
+            {
+                var decodeJob = new Animation.DecodeRetargetElementsJob
+                {
+                    Tasks = _retargetDecodeTasks,
+                    RawMatrices = _retargetRawMatrices,
+                    HasElement = _retargetHasElement,
+                    Buf0 = _retargetElemBuf0,
+                    Buf1 = _retargetElemBuf1,
+                };
+                dep = decodeJob.Schedule(decodeCount, 1);
+            }
             var job = new Animation.RetargetJob
             {
                 Tasks = _retargetTasks,
                 Bones = _retargetBones,
-                Present = _retargetPresent,
-                Past = _retargetPast,
+                Buf0 = _retargetElemBuf0,
+                Buf1 = _retargetElemBuf1,
                 GlobalRotation = _retargetRot,
                 GlobalPosition = _retargetPos,
                 GlobalScale = _retargetScale,
                 Output = _buf0,
             };
-            job.Schedule(count, 1).Complete();
+            job.Schedule(count, 1, dep).Complete();
             if (probe)
             {
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -683,6 +814,7 @@ namespace FFXU.Runtime
             _rosterRetarget.Clear();
             _rosterHasRetarget = false;
             _totalBones = 0;
+            _totalRetargetElements = 0;
         }
 
         private void RebuildRoster()
@@ -690,6 +822,7 @@ namespace FFXU.Runtime
             ClearRoster();
 
             int total = 0;
+            int totalRetargetElems = 0;
             for (int i = 0; i < _frame.Count; )
             {
                 var d = _frame[i].Driver;
@@ -700,11 +833,16 @@ namespace FFXU.Runtime
                 }
                 _roster.Add(d);
                 _rosterRetarget.Add(d.Retarget);
-                if (d.Retarget != null) _rosterHasRetarget = true;
+                if (d.Retarget != null)
+                {
+                    _rosterHasRetarget = true;
+                    totalRetargetElems += d.Retarget.Rig.Elements.Length;
+                }
                 total += d.BoneCount;
                 i++;
             }
             _totalBones = total;
+            _totalRetargetElements = totalRetargetElems;
             if (total == 0) return;
 
             _transforms = new TransformAccessArray(total);
@@ -718,9 +856,13 @@ namespace FFXU.Runtime
                 EnsureExact(ref _retargetRot, total);
                 EnsureExact(ref _retargetPos, total);
                 EnsureExact(ref _retargetScale, total);
+                int elemCap = Math.Max(1, totalRetargetElems);
+                EnsureExact(ref _retargetElemBuf0, elemCap);
+                EnsureExact(ref _retargetElemBuf1, elemCap);
             }
 
             int offset = 0;
+            int elemOffset = 0;
             for (int a = 0; a < _roster.Count; a++)
             {
                 var d = _roster[a];
@@ -749,6 +891,25 @@ namespace FFXU.Runtime
                         _buf1[idx] = savedPast[b];
                     }
                 }
+                if (d.Retarget is { } st)
+                {
+                    st.BatchElementOffset = elemOffset;
+                    int en = st.Rig.Elements.Length;
+                    if (en > 0)
+                    {
+                        if (st.PresentInBuf1)
+                        {
+                            NativeArray<Animation.RetargetElement>.Copy(st.Present, 0, _retargetElemBuf1, elemOffset, en);
+                            NativeArray<Animation.RetargetElement>.Copy(st.Past, 0, _retargetElemBuf0, elemOffset, en);
+                        }
+                        else
+                        {
+                            NativeArray<Animation.RetargetElement>.Copy(st.Present, 0, _retargetElemBuf0, elemOffset, en);
+                            NativeArray<Animation.RetargetElement>.Copy(st.Past, 0, _retargetElemBuf1, elemOffset, en);
+                        }
+                    }
+                    elemOffset += en;
+                }
                 offset += count;
             }
         }
@@ -756,6 +917,7 @@ namespace FFXU.Runtime
         private void SaveRosterToDrivers()
         {
             if (!_buf0.IsCreated || !_buf1.IsCreated) return;
+            bool saveElems = _rosterHasRetarget && _retargetElemBuf0.IsCreated && _retargetElemBuf1.IsCreated;
             for (int a = 0; a < _roster.Count; a++)
             {
                 var d = _roster[a];
@@ -776,6 +938,23 @@ namespace FFXU.Runtime
                     {
                         savedPresent[b] = _buf0[idx];
                         savedPast[b] = _buf1[idx];
+                    }
+                }
+                if (saveElems && a < _rosterRetarget.Count && _rosterRetarget[a] is { } st)
+                {
+                    int en = st.Rig.Elements.Length;
+                    if (en > 0 && st.BatchElementOffset + en <= _retargetElemBuf0.Length)
+                    {
+                        if (st.PresentInBuf1)
+                        {
+                            NativeArray<Animation.RetargetElement>.Copy(_retargetElemBuf1, st.BatchElementOffset, st.Present, 0, en);
+                            NativeArray<Animation.RetargetElement>.Copy(_retargetElemBuf0, st.BatchElementOffset, st.Past, 0, en);
+                        }
+                        else
+                        {
+                            NativeArray<Animation.RetargetElement>.Copy(_retargetElemBuf0, st.BatchElementOffset, st.Present, 0, en);
+                            NativeArray<Animation.RetargetElement>.Copy(_retargetElemBuf1, st.BatchElementOffset, st.Past, 0, en);
+                        }
                     }
                 }
                 d.DetachBatch();
@@ -804,6 +983,7 @@ namespace FFXU.Runtime
             _disposed = true;
             SaveRosterToDrivers();
             _roster.Clear();
+            _rosterRetarget.Clear();
             _frame.Clear();
             if (_transforms.isCreated) _transforms.Dispose();
             if (_descs.IsCreated) _descs.Dispose();
@@ -819,8 +999,11 @@ namespace FFXU.Runtime
             if (_overridePoses.IsCreated) _overridePoses.Dispose();
             if (_retargetBones.IsCreated) _retargetBones.Dispose();
             if (_retargetTasks.IsCreated) _retargetTasks.Dispose();
-            if (_retargetPresent.IsCreated) _retargetPresent.Dispose();
-            if (_retargetPast.IsCreated) _retargetPast.Dispose();
+            if (_retargetElemBuf0.IsCreated) _retargetElemBuf0.Dispose();
+            if (_retargetElemBuf1.IsCreated) _retargetElemBuf1.Dispose();
+            if (_retargetDecodeTasks.IsCreated) _retargetDecodeTasks.Dispose();
+            if (_retargetRawMatrices.IsCreated) _retargetRawMatrices.Dispose();
+            if (_retargetHasElement.IsCreated) _retargetHasElement.Dispose();
             if (_retargetRot.IsCreated) _retargetRot.Dispose();
             if (_retargetPos.IsCreated) _retargetPos.Dispose();
             if (_retargetScale.IsCreated) _retargetScale.Dispose();

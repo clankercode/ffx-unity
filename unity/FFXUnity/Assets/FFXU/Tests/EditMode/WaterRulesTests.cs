@@ -430,5 +430,107 @@ namespace FFXU.Tests
             Assert.That(deep.MaxReflect, Is.LessThan(bal.MaxReflect));
             Assert.That(bal.MaxReflect, Is.LessThan(bright.MaxReflect));
         }
+
+        // ---- lane B159 (missing-geometry): baked reflection classification --------------------------------------------
+
+        [Test]
+        public void BakedReflectionNeverHidesAboveWaterBuildingsOrShips()
+        {
+            // ptkl02 hut (y=[-9.2, 85.3], water=5.3): extends 80 units above water with 1 mirrored seabed tri
+            var hut = new Bounds();
+            hut.SetMinMax(new Vector3(-104, -9.2f, -246), new Vector3(23, 85.3f, -124));
+            Assert.That(WaterRules.IsBakedReflection(hut, 5.3f, 1, 1), Is.False, "above-water building must never be hidden");
+
+            // ptkl02 ship (y=[-34.3, 146.8], water=5.7): 34 seabed tris total across submeshes, only 2 mirrored
+            var ship = new Bounds();
+            ship.SetMinMax(new Vector3(-487, -34.3f, -289), new Vector3(-73, 146.8f, 0));
+            Assert.That(WaterRules.IsBakedReflection(ship, 5.7f, 34, 2), Is.False, "above-water ship must never be hidden");
+
+            // znkd03 combined bridge + reflection (y=[-87, 86.8], water=0): 100% mirrored below water, but above-water half is real scenery
+            var bridge = new Bounds();
+            bridge.SetMinMax(new Vector3(-100, -87f, -100), new Vector3(100, 86.8f, 100));
+            Assert.That(WaterRules.IsBakedReflection(bridge, 0f, 76, 76), Is.False, "combined above/below mesh must never hide its above-water geometry");
+
+            // tiny underwater coincidence (bika00: 3 seabed tris total)
+            var tiny = new Bounds();
+            tiny.SetMinMax(new Vector3(-10, -20f, -10), new Vector3(10, -6f, 10));
+            Assert.That(WaterRules.IsBakedReflection(tiny, -3.2f, 3, 3), Is.False, "below minimum triangle count");
+
+            // triangle-weighted share below threshold (even if one submesh was 100%)
+            var mixedUnderwater = new Bounds();
+            mixedUnderwater.SetMinMax(new Vector3(-100, -50f, -100), new Vector3(100, 0f, 100));
+            Assert.That(WaterRules.IsBakedReflection(mixedUnderwater, 5f, 34, 2), Is.False, "low overall mirrored ratio");
+
+            // klyt00 genuine upside-down reflection (y=[-199.8, 11.2], water=11.5, 196/200 mirrored)
+            var klytReflection = new Bounds();
+            klytReflection.SetMinMax(new Vector3(-200, -199.8f, -200), new Vector3(200, 11.2f, 200));
+            Assert.That(WaterRules.IsBakedReflection(klytReflection, 11.5f, 200, 196), Is.True, "genuine klyt00 baked reflection stays hidden");
+
+            // znkd10 genuine upside-down reflection (y=[-448.4, 0.0], water=0.0, 21/21 mirrored)
+            var znkdReflection = new Bounds();
+            znkdReflection.SetMinMax(new Vector3(-300, -448.4f, -300), new Vector3(300, 0f, 300));
+            Assert.That(WaterRules.IsBakedReflection(znkdReflection, 0f, 21, 21), Is.True, "genuine znkd10 baked reflection stays hidden");
+        }
+
+        // ---- lane B164 (water-edges): outer sea surrounds & seamless horizon blend ------------------------------------
+
+        [Test]
+        public void OuterSeaSurroundClassificationMatchesOpenSeaRoomsAndExcludesPoolsAndDomes()
+        {
+            // S.S. Winno (swin02): level disk y=0 R=1258 + outer cylinder R=2010 y=-590..+40
+            var swinDisk = Sheet(-1258, -1258, 2516, 2516, 0f, 0f);
+            var swinCyl = Sheet(-2010, -2010, 4020, 4020, 40.4f, 631f);
+            var swinPlane = WaterRules.FindPlane(new[] { swinDisk, swinCyl })!.Value;
+            Assert.That(WaterRules.IsOuterSea(swinDisk, swinPlane), Is.False, "inner level disk is not an outer surround");
+            Assert.That(WaterRules.IsOuterSea(swinCyl, swinPlane), Is.True, "swin02 outer sea cylinder is recognized");
+
+            // FeatheredBounds with plane leaves all sides open when the only non-level water is an outer sea surround
+            var swinBounds = WaterRules.FeatheredBounds(swinPlane, new[] { swinDisk, swinCyl });
+            Assert.That(WaterRules.SheetEdgeFade(new Vector2(1257f, 0f), swinBounds, 450f), Is.EqualTo(1f),
+                "no artificial fade ring around the boat once the outer cylinder carries continuous reflections");
+
+            // cdsp02: wide outer bowl horizontally inside the huge inner sheet's AABB
+            var cdspDisk = Sheet(-4439, -4439, 8878, 8878, -56.1f, 0f);
+            var cdspBowl = Sheet(-3080, -3080, 6160, 6160, -60.4f, 439f);
+            var cdspPlane = WaterRules.FindPlane(new[] { cdspDisk, cdspBowl })!.Value;
+            Assert.That(WaterRules.IsOuterSea(cdspBowl, cdspPlane), Is.True, "wide outer sea bowl inside sheet AABB");
+
+            // Counterexamples: elevated pool, tall waterfall, sky dome
+            var upperPool = Sheet(-100, -100, 200, 200, 42.8f, 0f);
+            var waterfall = Sheet(-50, -50, 100, 100, 300f, 300f);
+            var skyDome = Sheet(-4000, -4000, 8000, 8000, 2000f, 2500f);
+            Assert.That(WaterRules.IsOuterSea(upperPool, swinPlane), Is.False, "elevated level pool is excluded");
+            Assert.That(WaterRules.IsOuterSea(waterfall, swinPlane), Is.False, "tall waterfall is excluded");
+            Assert.That(WaterRules.IsOuterSea(skyDome, swinPlane), Is.False, "sky dome is excluded");
+        }
+
+        [Test]
+        public void OuterSeaPlaneDepthAndAlphaBlendAreContinuousAcrossInnerDiskAndOuterCylinder()
+        {
+            // Ray from swin02 Shot 1 eye (65.9, 65.8, 89.6) hitting inner disk at (862, 0, 394)
+            var eye = new Vector3(65.9f, 65.8f, 89.6f);
+            var hitDisk = new Vector3(862f, 0f, 394f);
+            var viewDir = (hitDisk - eye).normalized;
+            var camFwd = new Vector3(5.7f, -0.6f, 2.2f).normalized;
+            float diskEyeDepth = Vector3.Dot(hitDisk - eye, camFwd);
+            float outerEyeDepth = WaterRules.OuterSeaPlaneDepth(eye.y, 0f, viewDir, camFwd);
+            Assert.That(outerEyeDepth, Is.EqualTo(diskEyeDepth).Within(1e-2f),
+                "virtual plane depth on the outer cylinder matches the inner disk on the same view ray");
+
+            // Horizon fade is 1 below the horizon and 0 at/above eye level
+            Assert.That(WaterRules.OuterSeaHorizonFade(eye.y, 0f, viewDir.y), Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(WaterRules.OuterSeaHorizonFade(eye.y, 0f, 0f), Is.EqualTo(0f));
+            Assert.That(WaterRules.OuterSeaHorizonFade(eye.y, 0f, 0.05f), Is.EqualTo(0f));
+            Assert.That(WaterRules.OuterSeaHorizonFade(-5f, 0f, -0.2f), Is.EqualTo(0f), "eye below water plane");
+
+            // Mode 1 (SrcAlpha/OneMinusSrcAlpha) overlapping inner disk over identical outer sea: zero seam at any alpha
+            const float classicRgb = 0.42f, mirrorRgb = 0.08f, baseR = 0.45f;
+            float outerOut = WaterRules.BlendAlphaWater(classicRgb, mirrorRgb, baseR, 1f, 0f);
+            foreach (float alpha in new[] { 0f, 0.1f, 0.25f, 0.5f, 0.75f, 1f })
+            {
+                float blended = WaterRules.BlendAlphaWater(classicRgb, mirrorRgb, baseR, alpha, outerOut);
+                Assert.That(blended, Is.EqualTo(outerOut).Within(1e-5f), $"alpha={alpha} must leave no seam or halo");
+            }
+        }
     }
 }
