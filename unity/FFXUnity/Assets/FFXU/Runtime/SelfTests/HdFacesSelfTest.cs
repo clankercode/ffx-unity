@@ -27,6 +27,8 @@ namespace FFXU.Runtime
     /// <item><c>--hd-faces-expect-cloth=c006,...</c>: swapped models required to have active live cloth or hair displacement.</item>
     /// <item><c>--hd-faces-shots=DIR</c>: output directory for hero/closed/open PNGs and optional 60 fps clip JPEGs.</item>
     /// <item><c>--hd-faces-clip=S</c>: capture every frame for S seconds at 60 fps cap into <c>DIR/clip/</c>.</item>
+    /// <item><c>--hd-faces-warp=MAP,ENTRANCE</c>: after the start room settles, jump there (the room's own event runs),
+    /// so a developer save can reach the reported rooms (klyt11 is 45,0; lchb03 is 87,0).</item>
     /// <item><c>--hd-faces-allow-unswapped</c>: permit runs with High-detail Off (for reference captures).</item>
     /// </list>
     /// </summary>
@@ -72,6 +74,7 @@ namespace FFXU.Runtime
         private double _clipDelay;
         private string _entryKeys = "";
         private bool _allowUnswapped;
+        private int _warpMap = -1, _warpEntrance;
         private bool _finished;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -91,6 +94,12 @@ namespace FFXU.Runtime
             _clipDelay = ParseDouble(GameSettings.Arg("hd-faces-clip-delay"), 0.0);
             _entryKeys = GameSettings.Arg("hd-faces-entry-keys") ?? "";
             _allowUnswapped = GameSettings.Flag("hd-faces-allow-unswapped");
+            if (GameSettings.Arg("hd-faces-warp") is { Length: > 0 } warp)
+            {
+                var wp = warp.Split(',');
+                if (wp.Length != 2 || !int.TryParse(wp[0], out _warpMap) || !int.TryParse(wp[1], out _warpEntrance))
+                    _warpMap = -2;
+            }
             ParseList(GameSettings.Arg("hd-faces-expect-mouth"), _expectMouth);
             ParseList(GameSettings.Arg("hd-faces-expect-cloth"), _expectCloth);
             string shotArg = GameSettings.Arg("hd-faces-shots") ?? "";
@@ -148,6 +157,34 @@ namespace FFXU.Runtime
                         break;
                 }
                 yield return null;
+            }
+
+            if (_warpMap == -2) { Finish(false, "--hd-faces-warp takes MAP,ENTRANCE"); yield break; }
+            if (_warpMap >= 0)
+            {
+                var game = GameHost.Instance!.Game!;
+                if (!game.RequestMapJump(_warpMap, _warpEntrance))
+                {
+                    Finish(false, $"the game refused the jump to map {_warpMap}: {game.LastError}");
+                    yield break;
+                }
+                Log($"warp to map {_warpMap},{_warpEntrance}");
+                // The room's own event may take control at once, so only the room and its models are waited for.
+                while (true)
+                {
+                    if (Time.realtimeSinceStartupAsDouble >= deadline)
+                    {
+                        Finish(false, $"timed out waiting for map {_warpMap}");
+                        yield break;
+                    }
+                    var cur = GameHost.Instance?.View.Current;
+                    var w = StateView3D.Instance;
+                    if (cur != null && w != null && cur.World.Map == _warpMap && !cur.World.MapChange
+                        && !cur.World.SceneLoading && !cur.World.MapLoading && !cur.World.AssetsLoading
+                        && w.MapLevel == cur.World.Level && w.ModelsPending == 0 && !w.LoadHolding)
+                        break;
+                    yield return null;
+                }
             }
 
             if (_entryKeys.Length > 0)
