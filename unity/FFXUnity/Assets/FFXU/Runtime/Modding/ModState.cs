@@ -11,6 +11,23 @@ namespace FFXU.Modding
         public string Name;
     }
 
+    /// <summary>Lane B172 (API 6): what a character plays, as <c>.motion</c>, <c>.motion_frame</c>, <c>.motion_speed</c>
+    /// and <c>.motion_done</c> show it on <c>ffxu.state.party[i]</c> and <c>ffxu.state.battlers[i]</c>.</summary>
+    public struct ModMotion
+    {
+        /// <summary>A drawn character stands for it (else the fields read nil).</summary>
+        public bool Has;
+        public int Slot;
+        /// <summary>The game's whole motion id: <c>character &lt;&lt; 16 | number</c>.</summary>
+        public uint Motion;
+        public float Frame, Speed;
+        /// <summary>The game's blend into this motion is done (flags bit 0x10000).</summary>
+        public bool Done;
+
+        public bool Same(in ModMotion o) =>
+            Has == o.Has && Slot == o.Slot && Motion == o.Motion && Frame == o.Frame && Speed == o.Speed && Done == o.Done;
+    }
+
     /// <summary>One battler as <c>ffxu.state.battlers[i]</c> shows it (lanes B91 and B92).</summary>
     public struct ModBattler
     {
@@ -72,6 +89,11 @@ namespace FFXU.Modding
         public readonly List<ModBattler> Battlers = new List<ModBattler>();
         /// <summary>Whose turn it is (a battler index), or -1.</summary>
         public int Turn = -1;
+
+        // ---- API 6 (lane B172) ----
+        /// <summary>Each <see cref="Party"/> member's and each <see cref="Battlers"/> entry's motion, by the same index.</summary>
+        public readonly List<ModMotion> PartyMotion = new List<ModMotion>();
+        public readonly List<ModMotion> BattlerMotion = new List<ModMotion>();
     }
 }
 
