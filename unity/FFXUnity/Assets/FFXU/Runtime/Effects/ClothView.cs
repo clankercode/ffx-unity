@@ -576,9 +576,8 @@ namespace FFXU.Runtime.Effects
             if (!_clockSet || cut) { }
             else if (!paused)
             {
-                double delta = gameTime - _clockLast;
-                if (delta < -0.001 || delta > ClothFallback.CutSeconds) cut = true;
-                else dt = (float)Math.Max(0.0, delta);
+                dt = ClothFallback.ClockStep(gameTime - _clockLast, out bool stall);
+                cut |= stall;
             }
             _clockLast = gameTime;
             _clockSet = true;

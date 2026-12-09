@@ -474,6 +474,71 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>
+        /// The slip measure still catches a real wild slot: the pins hold still and one free slot is flung 20 units off
+        /// (a solver fault's signature). Both solvers read it far over the 400 check; a 0.2-unit nudge reads under it.
+        /// </summary>
+        [Test]
+        public void AFlungSlotWithStillPinsIsAWildSlot()
+        {
+            var t = Sheet(3, 5);
+            int flung = t.Count - 2; // a hem slot
+            Assert.IsFalse(t.Pinned[flung]);
+            float Slip(bool burst, float push)
+            {
+                var st = Rig(t, out _);
+                for (int f = 0; f < 90; f++) { if (burst) JobStep(st, 1f / 60f); else Step(st, 1f / 60f); }
+                Assert.That(st.MaxSlip, Is.LessThan(5f), "at rest");
+                st.X[flung] += new Vector3(push, 0f, 0f);
+                if (burst) JobStep(st, 1f / 60f); else Step(st, 1f / 60f);
+                Assert.IsFalse(st.Snapped, "the pins did not move: no warp, the step runs");
+                Assert.That(st.PinMove, Is.LessThan(1e-4f));
+                return st.MaxSlip;
+            }
+            float managed = Slip(false, 20f), burstSlip = Slip(true, 20f);
+            float nudgeM = Slip(false, 0.2f), nudgeB = Slip(true, 0.2f);
+            TestContext.WriteLine($"flung 20 units: slip managed {managed:F0}, Burst {burstSlip:F0}; nudged 0.2: {nudgeM:F0} / {nudgeB:F0} units/s");
+            Assert.That(managed, Is.GreaterThan(400f), "managed: the wild slot is caught");
+            Assert.That(burstSlip, Is.GreaterThan(400f), "Burst: the wild slot is caught");
+            Assert.That(nudgeM, Is.LessThan(400f));
+            Assert.That(nudgeB, Is.LessThan(400f));
+        }
+
+        /// <summary>
+        /// A stall over <see cref="ClothFallback.CutSeconds"/> with a big pin jump (bvyt09's 2.2 s CdReadSync, the body
+        /// moved 1,000 units): the warp rule alone would allow 1,320 units there, so the stall rule must fire first.
+        /// ClothView's clock (<see cref="ClothFallback.ClockStep"/>) turns the step into a cut with dt 0 before either
+        /// solver runs, and both restart clean at the body.
+        /// </summary>
+        [Test]
+        public void AStallOverTheCutLimitRestartsBeforeTheWarpRule()
+        {
+            Assert.That(ClothFallback.PinJumpBind(2.2f), Is.EqualTo(1320f).Within(0.1f), "the warp rule alone would let it through");
+            float dt = ClothFallback.ClockStep(2.2, out bool cut);
+            Assert.IsTrue(cut, "2.2 s is over the 0.35 s cut");
+            Assert.AreEqual(0f, dt);
+            Assert.AreEqual(0.34f, ClothFallback.ClockStep(0.34, out bool under), 1e-6f);
+            Assert.IsFalse(under, "0.34 s is simulated (the warp rule then applies)");
+            ClothFallback.ClockStep(-0.01, out bool back);
+            Assert.IsTrue(back, "game time going backwards is a cut");
+
+            var t = Sheet(3, 5);
+            var managed = Rig(t, out var boneA);
+            var burst = Rig(t, out var boneB);
+            for (int f = 0; f < 60; f++) { Step(managed, 1f / 60f); JobStep(burst, 1f / 60f); }
+            boneA.position = boneB.position = new Vector3(1000f, 0f, 0f);
+            // as ClothView: the cut snaps the managed step and starts the Burst task
+            Step(managed, dt, snap: cut);
+            JobStep(burst, dt, snap: cut);
+            foreach (var st in new[] { managed, burst })
+            {
+                Assert.IsTrue(st.Snapped, "restarted by the stall rule");
+                Assert.That(MaxEdgeStretch(st), Is.LessThan(1.1f));
+                Assert.That(st.MaxSpeed, Is.LessThan(1f), "a restart has no velocity");
+                for (int i = 0; i < t.Count; i++) Assert.That(Vector3.Distance(st.X[i], boneA.position), Is.LessThan(10f), $"slot {i} at the body");
+            }
+        }
+
+        /// <summary>
         /// A welded pair (two free slots at one point, a zero-length edge between them) steps 100 frames of swinging
         /// in both solvers and stays finite: no normalize of a zero vector, no divide by a zero length.
         /// </summary>
