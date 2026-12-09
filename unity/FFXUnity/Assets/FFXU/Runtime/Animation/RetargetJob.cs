@@ -1,4 +1,5 @@
-// FFXU (lane B168, anim-retarget): the per-frame retarget (spec 2026-12-07 §4.2, §4.4) as a Burst job over characters.
+// FFXU (lanes B168 anim-retarget, B169 anim-drawn-moment): the per-update element decode and per-frame retarget
+// (spec 2026-12-07 §4.2, §4.4) as Burst jobs over characters.
 // The method is gd-ffx R6's (upstream/gd-ffx/godot/src/Characters/Retargeter.cs, MIT OR Apache-2.0).
 #nullable enable
 using Unity.Burst;
@@ -8,6 +9,91 @@ using Unity.Mathematics;
 
 namespace FFXU.Runtime.Animation
 {
+    /// <summary>Lane B169: one element-buffer decode for a retargeted character on an update frame.</summary>
+    internal struct RetargetDecodeTask
+    {
+        public int ElementStart;
+        public int ElementCount;
+        public int RawStart;
+        public byte WriteToBuf1;
+    }
+
+    /// <summary>
+    /// Lane B169: decodes each updated retargeted character's mapped game element matrices (row-major 4×4, y-down)
+    /// into character-space rotation, position and scale in parallel under Burst, writing into the pose batch's
+    /// persistent double-buffered element arrays (<see cref="Buf0"/> / <see cref="Buf1"/>). The main thread only
+    /// copies the raw 16-float matrices on update frames (zero work on between-update frames).
+    /// </summary>
+    [BurstCompile(FloatMode = FloatMode.Default, FloatPrecision = FloatPrecision.Standard)]
+    internal struct DecodeRetargetElementsJob : IJobParallelFor
+    {
+        [ReadOnly] public NativeArray<RetargetDecodeTask> Tasks;
+        [ReadOnly] public NativeArray<float> RawMatrices;
+        [ReadOnly] public NativeArray<byte> HasElement;
+        [NativeDisableParallelForRestriction] public NativeArray<RetargetElement> Buf0;
+        [NativeDisableParallelForRestriction] public NativeArray<RetargetElement> Buf1;
+
+        // Matches UnityEngine.Matrix4x4.operator== (per column sqrMagnitude < 9.99999944e-11f), as the classic path tests it.
+        private const float IdentityEpsSq = 9.99999944e-11f;
+
+        public void Execute(int index)
+        {
+            var task = Tasks[index];
+            bool toBuf1 = task.WriteToBuf1 != 0;
+            for (int k = 0; k < task.ElementCount; k++)
+            {
+                int rawIdx = task.RawStart + k;
+                RetargetElement elem = default;
+                if (HasElement[rawIdx] != 0)
+                {
+                    int r = rawIdx * 16;
+                    elem = DecodeMatrix(
+                        RawMatrices[r + 0], RawMatrices[r + 1], RawMatrices[r + 2],
+                        RawMatrices[r + 4], RawMatrices[r + 5], RawMatrices[r + 6],
+                        RawMatrices[r + 8], RawMatrices[r + 9], RawMatrices[r + 10],
+                        RawMatrices[r + 12], RawMatrices[r + 13], RawMatrices[r + 14], RawMatrices[r + 15]);
+                }
+                int dst = task.ElementStart + k;
+                if (toBuf1) Buf1[dst] = elem;
+                else Buf0[dst] = elem;
+            }
+        }
+
+        /// <summary>Decodes one game element's row-major 4×4 matrix into character space (the "B update").</summary>
+        public static RetargetElement DecodeMatrix(
+            float m0, float m1, float m2,
+            float m4, float m5, float m6,
+            float m8, float m9, float m10,
+            float m12, float m13, float m14, float m15)
+        {
+            // StateView3D.RowMajor: Mirror * G * Mirror, columns
+            float3 c0 = new float3(m0, -m1, -m2);
+            float3 c1 = new float3(-m4, m5, m6);
+            float3 c2 = new float3(-m8, m9, m10);
+            float3 c3 = new float3(-m12, m13, m14);
+            if (math.lengthsq(c0 - new float3(1f, 0f, 0f)) < IdentityEpsSq
+                && math.lengthsq(c1 - new float3(0f, 1f, 0f)) < IdentityEpsSq
+                && math.lengthsq(c2 - new float3(0f, 0f, 1f)) < IdentityEpsSq
+                && math.lengthsq(c3) < IdentityEpsSq
+                && (m15 - 1f) * (m15 - 1f) < IdentityEpsSq)
+                return default;
+            if (!math.all(math.isfinite(c3))) return default;
+            quaternion halfTurnZ = new quaternion(0f, 0f, 1f, 0f);
+            float det = math.dot(math.cross(c0, c1), c2);
+            if (!math.isfinite(det) || math.abs(det) <= 1e-10f)
+                return new RetargetElement { Rotation = halfTurnZ, Position = math.rotate(halfTurnZ, c3), Scale = new float3(1f), Has = 1, Hidden = 1 };
+            float sign = det < 0f ? -1f : 1f;
+            quaternion r = quaternion.LookRotationSafe(c2 * sign, c1 * sign);
+            return new RetargetElement
+            {
+                Rotation = math.normalize(math.mul(halfTurnZ, r)),
+                Position = math.rotate(halfTurnZ, c3),
+                Scale = new float3(math.length(c0), math.length(c1), math.length(c2)) * sign,
+                Has = 1,
+            };
+        }
+    }
+
     /// <summary>One retargeted character this frame: its bones' slice of the batch and its elements' slice.</summary>
     internal struct RetargetTask
     {
@@ -16,6 +102,7 @@ namespace FFXU.Runtime.Animation
         public int ElementStart;
         public int ElementCount;
         public float Alpha;
+        public byte PresentInBuf1;
         public byte Blend;
         public byte ShrinkHidden;
         public quaternion AlignRotation;
@@ -35,8 +122,8 @@ namespace FFXU.Runtime.Animation
     {
         [ReadOnly] public NativeArray<RetargetTask> Tasks;
         [ReadOnly] public NativeArray<RetargetBone> Bones;
-        [ReadOnly] public NativeArray<RetargetElement> Present;
-        [ReadOnly] public NativeArray<RetargetElement> Past;
+        [ReadOnly] public NativeArray<RetargetElement> Buf0;
+        [ReadOnly] public NativeArray<RetargetElement> Buf1;
         [NativeDisableParallelForRestriction] public NativeArray<quaternion> GlobalRotation;
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalPosition;
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalScale;
@@ -108,12 +195,13 @@ namespace FFXU.Runtime.Animation
         /// have it, else the newest.</summary>
         private bool Element(in RetargetTask task, int slot, out RetargetElement e, out bool hidden)
         {
-            e = Present[task.ElementStart + slot];
+            int idx = task.ElementStart + slot;
+            e = task.PresentInBuf1 != 0 ? Buf1[idx] : Buf0[idx];
             hidden = e.Hidden != 0;
             if (e.Has == 0) return false;
             if (task.Blend != 0 && !hidden)
             {
-                var past = Past[task.ElementStart + slot];
+                var past = task.PresentInBuf1 != 0 ? Buf0[idx] : Buf1[idx];
                 if (past.Has != 0 && past.Hidden == 0) e = Blend(past, e, task.Alpha);
             }
             return true;

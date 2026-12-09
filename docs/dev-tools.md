@@ -1143,16 +1143,21 @@ spec §4.5, §4.7), so a replacement model can be shown later without the reader
 - A model without a usable map keeps its classic path and logs once:
   `ffx rig: <model> keeps its classic path: <why>. Rebuild the rig maps with ...`.
 
-## The retarget (lane B168)
+## The retarget (lanes B168, B169)
 
 The animation layer's retarget (spec 2026-12-07 §4.2, §4.4): any skeleton posed from the game's element globals.
-`Runtime/Animation/RetargetJob.cs` is one Burst job over the retargeted characters inside the pose batch
-(`PoseJobs.cs`): per update it decodes each mapped element (rotation and place), per drawn frame it blends them at the
-drawn moment (rotation nlerp, place lerp; a cut or a motion change without the game's own blend snaps) and poses the
-shown bones parents first. A mapped bone turns as the game's element turns, swung so its mapped child points where
-the game has that child; the Hips stand on the game's joint scaled by the legs; an unmapped bone keeps its rest under
-its parent. It writes the same buffer `ApplyBonesJob` writes, so the change-only transform writes are shared.
-Classic builds and allocates nothing for it.
+`Runtime/Animation/RetargetJob.cs` runs inside the pose batch (`PoseJobs.cs`): on update frames the main thread copies
+only the raw 16-float matrices for mapped elements and `DecodeRetargetElementsJob` (Burst) decodes them into persistent
+double-buffered native arrays (zero copies and zero decodes on between-update frames, flipping Past/Present on
+consecutive updates); `RetargetJob` (Burst) then blends them at the drawn moment (`Alpha`, rotation nlerp, place lerp)
+and poses the shown bones parents first. A cut (`GameStateView.Cut`, battle transition, warp beyond `Span`), a hidden
+element, or an unblended motion/clip-span change (`MotionHokan <= 1`) snaps, while a blended motion change
+(`MotionHokan > 1`) blends smoothly at every speed. A mapped bone turns as the game's element turns, swung so its mapped
+child points where the game has that child; the Hips stand on the game's joint scaled by the legs; an unmapped bone
+keeps its rest under its parent. Held props on a retargeted character read the shown bone directly from the Burst job
+output and cache unmapped attach-point relations per update, locked to the retarget's own blend state. It writes the
+same buffer `ApplyBonesJob` writes, so the change-only transform writes are shared. Classic builds and allocates nothing
+for it.
 
 - **`--rig-seam=identity`** also retargets each character onto its own skeleton (Remastered only), the spec's
   identity check: the drawn pose must match the classic one within 0.05°.
@@ -1165,4 +1170,8 @@ Classic builds and allocates nothing for it.
   angle and distance between a drawn bone and the game's element, in the character's space) or `... standin ...`
   (the drawn feet's slide along the ground while the game's feet are planted, per planted second and as a share of
   the height). Off, nothing is measured.
+- **`--selftest-game-frames`** (when retargeted characters are active) appends a `retarget:` smoothness summary per
+  case: repeated poses while the game moved, backward steps, jumps exceeding the game's motion, cuts, blended motion
+  changes (`hokanBlends`), unblended motion snaps (`unblendedSnaps`), and the worst frame's bone step vs the game's
+  motion.
 - Tests: `tools/unity.sh test EditMode Retarget`.
