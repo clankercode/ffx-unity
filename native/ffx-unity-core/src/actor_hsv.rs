@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B193, petrify-look).
+
+//! Per-character HSV pass state and Petrify (stone) status.
+//!
+//! The HD game colours petrified (and other HSV-effect) characters through
+//! PhyreEngine's `HSVPass`: `op_chara_hsv_make` / `op_chara_hsv` call
+//! `graphicEnableHSV(inst, 1)` (`0x0064_0100`) and
+//! `graphicSetHSVParam(inst, h, s, v, w)` (`0x0064_3340`) on the character's
+//! render instance (`Ch + 0x830`), and `Ch_ClutDispose` / `graphicResetHSV`
+//! clears them (`w = -1`, `on = 0`) when the status ends.
+//!
+//! Both hooks are strictly read-only observers that forward straight to
+//! `next.call`. At each update boundary we combine the observed HSV state with
+//! live read-only battle stone flags (`BtlChr +0xdce` / `+0x606` bit 2) and
+//! VFX stone lock (`g_EtChr +0x17` bit 0) into a 4-update ring buffer keyed by
+//! `g_ChrArray` slot.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use ffx_host::arena::Arena;
+use ffx_host::exec::{Exec, Next, Shared};
+use ffx_host::table::{Args, Link, Ret, Table};
+
+/// `graphicEnableHSV(model, on)` (cdecl).
+pub const ENABLE_HSV: u32 = 0x0064_0100;
+/// `graphicSetHSVParam(model, h, s, v, w)` (cdecl).
+pub const SET_HSV_PARAM: u32 = 0x0064_3340;
+
+/// `g_ChrArray`: the first `Ch` record (`ffx-state/src/read.rs`).
+const CHR_ARRAY: u32 = 0x023c_44e4;
+/// `g_ChrCount`: how many records the array holds.
+const CHR_COUNT: u32 = 0x023c_44e0;
+const MAX_SLOTS: u32 = 256;
+/// A `Ch` record's size and fields (`ffx-chara/src/layout.rs`).
+const CHR_SIZE: u32 = 0x880;
+const ACTIVE: u32 = 0x002;
+const RENDER_INSTANCE: u32 = 0x830;
+
+/// Battle status (`g_BtlStatus`, nonzero in battle) and battle actor array.
+const BTL_STATUS: u32 = 0x0112_a8e0;
+const BTL_CHR_TOP: u32 = 0x0113_34d4;
+const BTL_ACTORS: u32 = 0x1f;
+const BTL_ACTOR_SIZE: u32 = 0xf90;
+const BTL_STATUS1: u32 = 0x606;
+const BTL_IN_BATTLE: u32 = 0xdc8;
+const BTL_STONE: u32 = 0xdce;
+
+/// `g_EtChr`: 240 records of 0x20 bytes (`+0` character handle, `+0x17` bit 0 stone).
+const ET_CHR: u32 = 0x012a_22c0;
+const ET_CHRS: u32 = 240;
+const ET_CHR_SIZE: u32 = 0x20;
+const ET_CHR_STONE: u32 = 0x17;
+
+/// Entry flag: `graphicEnableHSV(inst, 1)` is active on this slot's render instance.
+pub const FLAG_HSV_ENABLED: u16 = 1;
+/// Entry flag: the battle actor (`BtlChr`) is petrified (`+0xdce != 0` or `+0x606 & 4 != 0`).
+pub const FLAG_STONE_BATTLE: u16 = 2;
+/// Entry flag: the VFX table (`g_EtChr +0x17` bit 0) holds the stone lock.
+pub const FLAG_STONE_ET: u16 = 4;
+/// Entry flag: `hsv_scale.w >= 0.0` (active HSV transform in `PhyreChrLitShader`).
+pub const FLAG_HSV_VALID: u16 = 8;
+
+/// The encoding's first four bytes.
+pub const MAGIC: [u8; 4] = *b"AHSV";
+
+/// Maximum tracked render instances before refusing new entries (defensive bound).
+const MAX_TRACKED: usize = 256;
+
+/// Game memory, read-only: false when `at` is not mapped for `out`.
+type Read<'a> = &'a dyn Fn(u32, &mut [u8]) -> bool;
+
+fn u32_at(read: Read, at: u32) -> Option<u32> {
+    let mut b = [0; 4];
+    read(at, &mut b).then(|| u32::from_le_bytes(b))
+}
+
+fn u16_at(read: Read, at: u32) -> Option<u16> {
+    let mut b = [0; 2];
+    read(at, &mut b).then(|| u16::from_le_bytes(b))
+}
+
+fn u8_at(read: Read, at: u32) -> Option<u8> {
+    let mut b = [0; 1];
+    read(at, &mut b).then_some(b[0])
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HsvRecord {
+    pub enabled: bool,
+    pub param: [f32; 4],
+}
+
+impl Default for HsvRecord {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            param: [0.0, 0.0, 0.0, -1.0],
+        }
+    }
+}
+
+fn live_map() -> MutexGuard<'static, HashMap<u32, HsvRecord>> {
+    static M: OnceLock<Mutex<HashMap<u32, HsvRecord>>> = OnceLock::new();
+    M.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn note_enable(map: &mut HashMap<u32, HsvRecord>, instance: u32, enabled: bool) {
+    if instance == 0 {
+        return;
+    }
+    if let Some(rec) = map.get_mut(&instance) {
+        rec.enabled = enabled;
+        if !enabled {
+            rec.param = [0.0, 0.0, 0.0, -1.0];
+        }
+        return;
+    }
+    if enabled && map.len() < MAX_TRACKED {
+        map.insert(
+            instance,
+            HsvRecord {
+                enabled: true,
+                param: [0.0, 0.0, 0.0, -1.0],
+            },
+        );
+    }
+}
+
+fn note_param(map: &mut HashMap<u32, HsvRecord>, instance: u32, param: [f32; 4]) {
+    if instance == 0 || !param.iter().all(|v| v.is_finite()) {
+        return;
+    }
+    if let Some(rec) = map.get_mut(&instance) {
+        rec.param = param;
+        return;
+    }
+    if map.len() < MAX_TRACKED {
+        map.insert(
+            instance,
+            HsvRecord {
+                enabled: false,
+                param,
+            },
+        );
+    }
+}
+
+/// Hooks `graphicEnableHSV` and `graphicSetHSVParam` as read-only observers
+/// before boot. Both run on whichever thread invokes them (main or render
+/// delegation for `graphicResetHSV`) and forward directly to `next.call`.
+pub fn register(table: &mut Table) {
+    assert!(table.chain(ENABLE_HSV, Link::Rust(on_enable_hsv)));
+    assert!(table.chain(SET_HSV_PARAM, Link::Rust(on_set_hsv_param)));
+}
+
+fn on_enable_hsv(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let instance = args.stack.first().copied().unwrap_or(0);
+    let on = (args.stack.get(1).copied().unwrap_or(0) & 0xff) != 0;
+    if instance != 0 {
+        note_enable(&mut live_map(), instance, on);
+    }
+    next.call(e, args)
+}
+
+fn on_set_hsv_param(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let instance = args.stack.first().copied().unwrap_or(0);
+    if instance != 0 && args.stack.len() >= 5 {
+        let param = [
+            f32::from_bits(args.stack[1]),
+            f32::from_bits(args.stack[2]),
+            f32::from_bits(args.stack[3]),
+            f32::from_bits(args.stack[4]),
+        ];
+        note_param(&mut live_map(), instance, param);
+    }
+    next.call(e, args)
+}
+
+fn slot_of(base: u32, count: u32, chr: u32) -> Option<usize> {
+    if chr < base {
+        return None;
+    }
+    let delta = chr - base;
+    if !delta.is_multiple_of(CHR_SIZE) {
+        return None;
+    }
+    let slot = delta / CHR_SIZE;
+    (slot < count).then_some(slot as usize)
+}
+
+/// Combines observed HSV state with live battle/VFX stone flags for active
+/// `g_ChrArray` slots, prunes stale render instances from `hsv`, and encodes
+/// non-empty slots into `out` (cleared first): [`MAGIC`], `update`, `count`
+/// (`u32` LE), then 20 bytes per slot (`u16 slot`, `u16 flags`, 4 × `f32`).
+pub fn encode_into(
+    read: Read,
+    update: u32,
+    hsv: &mut HashMap<u32, HsvRecord>,
+    out: &mut Vec<u8>,
+) -> bool {
+    out.clear();
+    let (Some(base), Some(raw_count)) = (u32_at(read, CHR_ARRAY), u32_at(read, CHR_COUNT)) else {
+        hsv.clear();
+        return false;
+    };
+    let count = raw_count.min(MAX_SLOTS);
+    if base == 0 || count == 0 {
+        hsv.clear();
+        return false;
+    }
+
+    let n = count as usize;
+    let mut stone_flags = [0u16; MAX_SLOTS as usize];
+    let mut active_inst = [0u32; MAX_SLOTS as usize];
+
+    for slot in 0..n {
+        let at = base.wrapping_add((slot as u32) * CHR_SIZE);
+        if u8_at(read, at.wrapping_add(ACTIVE)).unwrap_or(0) == 0 {
+            continue;
+        }
+        active_inst[slot] = u32_at(read, at.wrapping_add(RENDER_INSTANCE)).unwrap_or(0);
+    }
+
+    // Prune tracked render instances that no active character currently owns.
+    if !hsv.is_empty() {
+        hsv.retain(|&inst, _| active_inst[..n].contains(&inst));
+    }
+
+    // Battle stone status (`BtlChr +0xdce` / `+0x606` bit 2), only while a battle runs.
+    let in_battle = u8_at(read, BTL_STATUS).unwrap_or(0) != 0;
+    if in_battle {
+        if let Some(top) = u32_at(read, BTL_CHR_TOP)
+            && top != 0
+        {
+            for i in 0..BTL_ACTORS {
+                let a = top.wrapping_add(i * BTL_ACTOR_SIZE);
+                if u8_at(read, a.wrapping_add(BTL_IN_BATTLE)).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let stone_byte = u8_at(read, a.wrapping_add(BTL_STONE)).unwrap_or(0) != 0;
+                let stone_bit = (u16_at(read, a.wrapping_add(BTL_STATUS1)).unwrap_or(0) & 4) != 0;
+                if !stone_byte && !stone_bit {
+                    continue;
+                }
+                if let Some(chr) = u32_at(read, a)
+                    && let Some(slot) = slot_of(base, count, chr)
+                {
+                    stone_flags[slot] |= FLAG_STONE_BATTLE;
+                }
+            }
+        }
+    }
+
+    // VFX stone lock (`g_EtChr +0x17` bit 0).
+    for k in 0..ET_CHRS {
+        let rec = ET_CHR.wrapping_add(k * ET_CHR_SIZE);
+        let Some(chr) = u32_at(read, rec) else {
+            break;
+        };
+        if chr == 0 {
+            continue;
+        }
+        if (u8_at(read, rec.wrapping_add(ET_CHR_STONE)).unwrap_or(0) & 1) != 0
+            && let Some(slot) = slot_of(base, count, chr)
+        {
+            stone_flags[slot] |= FLAG_STONE_ET;
+        }
+    }
+
+    let mut kept = 0u32;
+    for slot in 0..n {
+        let inst = active_inst[slot];
+        let rec = if inst != 0 {
+            hsv.get(&inst).copied()
+        } else {
+            None
+        };
+        let mut flags = stone_flags[slot];
+        let param = if let Some(r) = rec {
+            if r.enabled {
+                flags |= FLAG_HSV_ENABLED;
+                if r.param[3] >= 0.0 {
+                    flags |= FLAG_HSV_VALID;
+                }
+            }
+            r.param
+        } else {
+            [0.0, 0.0, 0.0, -1.0]
+        };
+        if flags == 0 {
+            continue;
+        }
+        if kept == 0 {
+            out.extend_from_slice(&MAGIC);
+            out.extend_from_slice(&update.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        #[allow(clippy::cast_possible_truncation)] // slot < MAX_SLOTS <= u16::MAX
+        out.extend_from_slice(&(slot as u16).to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        for f in param {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        kept += 1;
+    }
+
+    if kept == 0 {
+        return false;
+    }
+    out[8..12].copy_from_slice(&kept.to_le_bytes());
+    true
+}
+
+/// How many updates' records are kept (matches `vfx_actors.rs` and `parts.rs`).
+const KEPT: usize = 4;
+
+#[derive(Default)]
+struct Slot {
+    update: u32,
+    filled: bool,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Kept {
+    slots: [Slot; KEPT],
+    next: usize,
+    last: Option<u32>,
+}
+
+impl Kept {
+    fn record(&mut self, read: Read, update: u32, hsv: &mut HashMap<u32, HsvRecord>) {
+        if self.last.is_some_and(|l| update < l) {
+            for s in &mut self.slots {
+                s.filled = false;
+                s.bytes.clear();
+            }
+            hsv.clear();
+        }
+        self.last = Some(update);
+        let slot = &mut self.slots[self.next];
+        self.next = (self.next + 1) % KEPT;
+        slot.update = update;
+        slot.filled = true;
+        encode_into(read, update, hsv, &mut slot.bytes);
+    }
+
+    fn copy_into(&self, update: Option<u32>, out: &mut Vec<u8>) -> bool {
+        out.clear();
+        let filled = || self.slots.iter().filter(|s| s.filled);
+        let pick = match update {
+            Some(u) => filled()
+                .filter(|s| s.update <= u)
+                .max_by_key(|s| s.update)
+                .or_else(|| filled().min_by_key(|s| s.update)),
+            None => filled().max_by_key(|s| s.update),
+        };
+        let Some(slot) = pick else { return false };
+        out.extend_from_slice(&slot.bytes);
+        true
+    }
+}
+
+fn kept() -> MutexGuard<'static, Kept> {
+    static K: OnceLock<Mutex<Kept>> = OnceLock::new();
+    K.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Copies the actor HSV and stone state as of `update` (the snapshot drawn;
+/// `None`: the newest) into `out`. Empty when no character had HSV or stone
+/// state on that update.
+pub fn copy_into(update: Option<u32>, out: &mut Vec<u8>) {
+    kept().copy_into(update, out);
+}
+
+fn reader(arena: &Arena) -> impl Fn(u32, &mut [u8]) -> bool + '_ {
+    move |at, out| {
+        if !arena.is_mapped(at, out.len()) {
+            return false;
+        }
+        arena.read_bytes(at, out);
+        true
+    }
+}
+
+/// Registers the update-boundary observer before `snapshots::observe` so every
+/// decoded snapshot sees its matching actor HSV / stone state.
+pub fn observe(shared: &Arc<Shared>) {
+    let weak = Arc::downgrade(shared.arena());
+    shared.observers.add(Arc::new(move |snap| {
+        let Some(arena) = weak.upgrade() else { return };
+        let mut hsv = live_map();
+        kept().record(&reader(&arena), snap.update, &mut hsv);
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake(HashMap<u32, u8>);
+
+    impl Fake {
+        fn put(&mut self, at: u32, bytes: &[u8]) {
+            for (i, b) in (0u32..).zip(bytes) {
+                self.0.insert(at + i, *b);
+            }
+        }
+        fn u32(&mut self, at: u32, v: u32) {
+            self.put(at, &v.to_le_bytes());
+        }
+        fn u16(&mut self, at: u32, v: u16) {
+            self.put(at, &v.to_le_bytes());
+        }
+        fn read(&self, at: u32, out: &mut [u8]) -> bool {
+            for (i, b) in (0u32..).zip(out.iter_mut()) {
+                match self.0.get(&at.wrapping_add(i)) {
+                    Some(v) => *b = *v,
+                    None => return false,
+                }
+            }
+            true
+        }
+    }
+
+    const BASE: u32 = 0x1000_0000;
+    const BTL_TOP: u32 = 0x2000_0000;
+
+    fn game(slots: u32, in_battle: bool) -> Fake {
+        let mut m = Fake::default();
+        m.u32(CHR_ARRAY, BASE);
+        m.u32(CHR_COUNT, slots);
+        for s in 0..slots {
+            m.put(BASE + s * CHR_SIZE + ACTIVE, &[0]);
+        }
+        m.put(BTL_STATUS, &[u8::from(in_battle)]);
+        m.u32(BTL_CHR_TOP, BTL_TOP);
+        for i in 0..BTL_ACTORS {
+            m.put(BTL_TOP + i * BTL_ACTOR_SIZE + BTL_IN_BATTLE, &[0]);
+        }
+        // First ET_CHR record is zero so scan stops cleanly when unmapped beyond
+        for k in 0..4 {
+            m.u32(ET_CHR + k * ET_CHR_SIZE, 0);
+            m.put(ET_CHR + k * ET_CHR_SIZE + ET_CHR_STONE, &[0]);
+        }
+        m
+    }
+
+    fn character(m: &mut Fake, slot: u32, instance: u32) -> u32 {
+        let at = BASE + slot * CHR_SIZE;
+        m.put(at + ACTIVE, &[1]);
+        m.u32(at + RENDER_INSTANCE, instance);
+        at
+    }
+
+    #[test]
+    fn hooks_chain_onto_ported_entries() {
+        let mut table = ffx_host::ports::table();
+        for addr in [ENABLE_HSV, SET_HSV_PARAM] {
+            assert!(table.get(addr).is_some(), "{addr:#x} is in ffx-host's table");
+        }
+        register(&mut table);
+        for addr in [ENABLE_HSV, SET_HSV_PARAM] {
+            let entry = table.get(addr).expect("still registered");
+            assert!(
+                matches!(entry.port, ffx_host::table::Port::Chain(_)),
+                "{addr:#x} chained"
+            );
+        }
+    }
+
+    #[test]
+    fn encodes_hsv_and_stone_and_prunes_stale_instances() {
+        let mut m = game(8, true);
+        let chr3 = character(&mut m, 3, 0xaaaa_0003);
+        let chr4 = character(&mut m, 4, 0xaaaa_0004);
+        // Battler 2 -> chr3 petrified via +0xdce
+        let b2 = BTL_TOP + 2 * BTL_ACTOR_SIZE;
+        m.u32(b2, chr3);
+        m.put(b2 + BTL_IN_BATTLE, &[1]);
+        m.put(b2 + BTL_STONE, &[1]);
+        m.u16(b2 + BTL_STATUS1, 4);
+        // g_EtChr[0] -> chr3 has stone lock
+        m.u32(ET_CHR, chr3);
+        m.put(ET_CHR + ET_CHR_STONE, &[1]);
+        // chr4 has HSV enabled only (e.g. non-stone HSV tint), no stone flag
+        let _ = chr4;
+
+        let mut hsv = HashMap::new();
+        note_enable(&mut hsv, 0xaaaa_0003, true);
+        note_param(&mut hsv, 0xaaaa_0003, [0.0, -256.0, -16.0, 256.0]);
+        note_enable(&mut hsv, 0xaaaa_0004, true);
+        note_param(&mut hsv, 0xaaaa_0004, [120.0, 40.0, 0.0, 128.0]);
+        note_enable(&mut hsv, 0xdead_beef, true); // stale instance, must be pruned
+
+        let mut out = Vec::new();
+        assert!(encode_into(&|a, b| m.read(a, b), 42, &mut hsv, &mut out));
+        assert!(!hsv.contains_key(&0xdead_beef), "stale instance pruned");
+        assert_eq!(&out[0..4], &MAGIC);
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), 42);
+        assert_eq!(u32::from_le_bytes(out[8..12].try_into().unwrap()), 2);
+        assert_eq!(out.len(), 12 + 2 * 20);
+
+        // Slot 3: all 4 flags + (-256, -16, 256)
+        assert_eq!(u16::from_le_bytes(out[12..14].try_into().unwrap()), 3);
+        assert_eq!(
+            u16::from_le_bytes(out[14..16].try_into().unwrap()),
+            FLAG_HSV_ENABLED | FLAG_STONE_BATTLE | FLAG_STONE_ET | FLAG_HSV_VALID
+        );
+        assert_eq!(f32::from_le_bytes(out[20..24].try_into().unwrap()), -256.0);
+        assert_eq!(f32::from_le_bytes(out[24..28].try_into().unwrap()), -16.0);
+        assert_eq!(f32::from_le_bytes(out[28..32].try_into().unwrap()), 256.0);
+
+        // Slot 4: HSV only
+        assert_eq!(u16::from_le_bytes(out[32..34].try_into().unwrap()), 4);
+        assert_eq!(
+            u16::from_le_bytes(out[34..36].try_into().unwrap()),
+            FLAG_HSV_ENABLED | FLAG_HSV_VALID
+        );
+    }
+
+    #[test]
+    fn disabling_hsv_and_clearing_stone_emits_empty() {
+        let mut m = game(4, true);
+        let chr1 = character(&mut m, 1, 0xbbbb_0001);
+        let b1 = BTL_TOP + BTL_ACTOR_SIZE;
+        m.u32(b1, chr1);
+        m.put(b1 + BTL_IN_BATTLE, &[1]);
+        m.put(b1 + BTL_STONE, &[0]);
+        m.u16(b1 + BTL_STATUS1, 0);
+
+        let mut hsv = HashMap::new();
+        note_enable(&mut hsv, 0xbbbb_0001, true);
+        note_param(&mut hsv, 0xbbbb_0001, [0.0, -256.0, 0.0, 256.0]);
+        note_enable(&mut hsv, 0xbbbb_0001, false);
+
+        let mut out = Vec::new();
+        assert!(!encode_into(&|a, b| m.read(a, b), 50, &mut hsv, &mut out));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn battle_stone_ignored_outside_battle() {
+        let mut m = game(4, false);
+        let chr1 = character(&mut m, 1, 0xcccc_0001);
+        let b1 = BTL_TOP + BTL_ACTOR_SIZE;
+        m.u32(b1, chr1);
+        m.put(b1 + BTL_IN_BATTLE, &[1]);
+        m.put(b1 + BTL_STONE, &[1]);
+        m.u16(b1 + BTL_STATUS1, 4);
+
+        let mut hsv = HashMap::new();
+        let mut out = Vec::new();
+        assert!(!encode_into(&|a, b| m.read(a, b), 60, &mut hsv, &mut out));
+        assert!(out.is_empty());
+    }
+}

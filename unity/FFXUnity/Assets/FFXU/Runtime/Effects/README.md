@@ -130,3 +130,23 @@ allocation per frame); `PyreSmokeTests` (EditMode: the flight, the same trail at
 fiend-only take, no allocation per frame, the setting and its override); `--selftest-fx-footsteps --devsave=7` and `--selftest-fx-pyreflies --devsave=7` on the real
 game, with `--shot-dir=`, `--fx-fps=N`, `--fx-expect-classic` (under `--look=classic`: nothing taken, nothing
 skipped, no footprint pool) and `--fx-list-quads` (where each small classic draw falls in the pictures).
+
+**Petrify look and shatter crumble (lane B193):**
+- Native read-only observer (`native/ffx-unity-core/src/actor_hsv.rs`, `ffxu_actor_hsv` in
+  `native/include/ffx_unity_actor_hsv.h`) watches `graphicEnableHSV` (`0x0064_0100`) and
+  `graphicSetHSVParam` (`0x0064_3340`) alongside `BtlChr` stone status (`+0xdce` / `+0x606` bit 2)
+  and `g_EtChr` stone lock (`+0x17` bit 0).
+- In both Classic and Remastered, `ActorStoneLook` uploads `_FfxuHsvScale` per submesh so
+  `ClassicCharacter` and `ClassicCloth` (`PetrifyStone.hlsl`) restore the game's `HSVPass`
+  desaturation/value shift.
+- In Remastered, `ActorStoneLook` also ramps `_FfxuStoneParams` on the game clock (smooth across
+  ×1/×2/×4, cleared on cure/battle end/model pool) to render a rough, porous, lightly cracked
+  limestone surface, freezes `PartyHairRuntime` sway while petrified, and prevents `RagdollDirector`
+  from ragdolling a shattering stone party member.
+- On petrify shatter (`FxEvent.Death` kind 7, part `0x39`), `RemasterRuntime` keeps the game's own
+  shatter effect intact and triggers `StoneCrumble` (shader `FFXU/Remaster/StoneChunk`, 1 instanced
+  draw call, fixed pool, zero per-frame allocations) to scatter angular stone chunks sampled from
+  the fighter's posed mesh via `BodySampler`.
+- Checks: `PetrifyLookTests` (EditMode); `--selftest-petrify=party --devsave=45 --battle=30,0,4 --petrify-cure --petrify-shots=DIR`
+  and `--selftest-petrify=monster --devsave=N --battle=F,G,N --petrify-shots=DIR` (`--no-petrify-look`
+  for before shots).
