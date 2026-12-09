@@ -870,6 +870,18 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
      `ExtraMenusState`;
   3. a skip runs the game's scripted tutorial at 8× (15-19 s); an instant abort needs research into a safe
      controller exit.
+- **Retargeted models lerp mirrored bones** (B191 follow-up 3). **Lane B203 `retarget-snap`** (agy; brief
+  `docs/lanes/briefs/B203-retarget-snap.md`). **Landed a2a4c731** (owner check 196; Opus-high review: land with
+  follow-ups, 1 fix cc289cb4: the ancestor-snap mark was kept for only 256 bones, now per bone for any rig size,
+  + census tooling 3ece46aa). One shared `PoseBlend` rule (`PoseJobs.cs`) for every bone blend: same-hand poses
+  lerp, opposite-hand, axis-flipping and collapsed poses snap to the nearer update; `RetargetJob`, `NativePose`,
+  `StateView3D`, attach points, `AnimClip` and `ReserveIdle` use it. Ipiria drawn faults ×1/×2/×4 41/107/181 → 0;
+  review over-snap check 0 steps not caused by the game over 1.55 M moving bone-updates; ragdoll 17/17; cost
+  flat; EditMode 188/183/0/5; sweep 3/3 exact. Follow-ups:
+  1. the census calibrates a bone only once |det| ≥ 1e-6: make it relative to the root scale (tiny models);
+  2. the retarget job snaps when a parent's drawn scale product is under 1e-6: a rig authored at about 0.01 scale
+     would snap every bone (none does today);
+  3. add a real >256-bone rig test once such a model ships.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
