@@ -76,14 +76,23 @@ namespace FFXU.Runtime.SelfTests
             return out_ > limit && out_ > 2f * step;
         }
 
-        /// <summary>Lane B191: either of the game's two poses of an element is hidden (determinant under 1e-6).</summary>
+        /// <summary>Lane B191: either of the game's two poses of an element is collapsed (determinant under 1e-6).</summary>
         internal static bool GameHidden(float detA, float detB) => Mathf.Abs(detA) < 1e-6f || Mathf.Abs(detB) < 1e-6f;
 
         /// <summary>
-        /// Lane B191: the census's verdict. A battle that loaded no monster model (Sin's fins, the Calm Lands sets) has
-        /// nothing to measure: SKIP, not a fault. Otherwise PASS once more than 30 game updates were seen.
+        /// Lane B191 review: a drawn fault is excused as a game-collapsed element ONLY when it is a collapse/dip
+        /// whose drawn determinant itself stayed near zero (&lt; 1e-6) on a game-collapsed element. Position jumps,
+        /// rotation turns, and scale explosions (e.g. det 546 or -8150) are always FFXU's own faults.
         /// </summary>
-        internal static string Verdict(int models, int updates) => models == 0 ? "SKIP" : updates > 30 ? "PASS" : "FAIL";
+        internal static bool IsGameCollapsedFault(bool isFlip, float drawnDet, float gameDetA, float gameDetB) =>
+            isFlip && Mathf.Abs(drawnDet) < 1e-6f && GameHidden(gameDetA, gameDetB);
+
+        /// <summary>
+        /// Lane B191: the census's verdict. Requires more than 30 game updates first (otherwise FAIL, so a battle that
+        /// stalled or exited before spawning monsters cannot hide as SKIP). A battle that ran &gt;30 updates with no
+        /// monster model (Sin's fins, the Calm Lands sets) is SKIP; otherwise PASS.
+        /// </summary>
+        internal static string Verdict(int models, int updates) => updates <= 30 ? "FAIL" : models == 0 ? "SKIP" : "PASS";
 
         /// <summary>Whether a bone matrix's determinant went through a collapse or a mirror at <paramref name="b"/> and came back.</summary>
         internal static bool Flips(float a, float b, float c)
@@ -235,8 +244,9 @@ namespace FFXU.Runtime.SelfTests
                         && IsSpike(t.DrawnProbeA[i], t.DrawnProbeB[i], probe[i], JumpShare * size);
                     if (!jump && !flip && !turn) continue;
                     DrawnFaults++;
-                    if (GameHidden(_elements[i] >= 0 && _elements[i] < t.DetB.Length ? t.DetA[_elements[i]] : 1f,
-                            _elements[i] >= 0 && _elements[i] < t.DetB.Length ? t.DetB[_elements[i]] : 1f)) DrawnHidden++;
+                    float gDetA = _elements[i] >= 0 && _elements[i] < t.DetB.Length ? t.DetA[_elements[i]] : 1f;
+                    float gDetB = _elements[i] >= 0 && _elements[i] < t.DetB.Length ? t.DetB[_elements[i]] : 1f;
+                    if (IsGameCollapsedFault(flip, t.DrawnDetB[i], gDetA, gDetB)) DrawnHidden++;
                     else DrawnOwn++;
                     DrawnModels.Add(t.Model);
                     Count($"{t.Model} drawn {(flip ? "flip" : jump ? "jump" : "turn")}");

@@ -66,6 +66,7 @@ namespace FFXU.Tests.EditMode
         }
 
         // lane B191: a drawn fault on an element the game itself shows at size 0 is the game's, counted apart
+        // review: jumps, turns, and scale explosions are never excused as game-hidden
         [Test]
         public void AFaultOnAGameHiddenElementIsCountedApart()
         {
@@ -73,14 +74,19 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(SpikeCensus.GameHidden(-0.015f, 4e-9f), "hidden after");
             Assert.IsFalse(SpikeCensus.GameHidden(-0.015f, 0.015f), "a mirror switch is blending's own");
             Assert.IsFalse(SpikeCensus.GameHidden(1f, 1f));
+            Assert.IsTrue(SpikeCensus.IsGameCollapsedFault(isFlip: true, drawnDet: 1e-9f, gameDetA: 0f, gameDetB: -0.00146f), "genuine 1-frame hidden collapse");
+            Assert.IsFalse(SpikeCensus.IsGameCollapsedFault(isFlip: false, drawnDet: 1e-9f, gameDetA: 3.91e-9f, gameDetB: -0.00146f), "position jump or turn is never game-hidden");
+            Assert.IsFalse(SpikeCensus.IsGameCollapsedFault(isFlip: true, drawnDet: 0.04f, gameDetA: -1.42e-9f, gameDetB: -0.00146f), "scale explosion is never game-hidden");
         }
 
         // lane B191: a census battle that loads no monster model (Sin 82-0-x, Calm Lands 93-22-x) is skipped, not failed
+        // review: only after >30 updates; 0 updates with 0 models must FAIL so startup stalls cannot hide as SKIP
         [Test]
         public void ABattleWithoutAMonsterModelIsSkippedNotFailed()
         {
             Assert.AreEqual("SKIP", SpikeCensus.Verdict(0, 181), "Calm Lands 93-22-1: 181 updates, no monster model");
-            Assert.AreEqual("SKIP", SpikeCensus.Verdict(0, 0));
+            Assert.AreEqual("FAIL", SpikeCensus.Verdict(0, 0), "0 updates cannot be skipped");
+            Assert.AreEqual("FAIL", SpikeCensus.Verdict(0, 30), "too few updates to judge");
             Assert.AreEqual("PASS", SpikeCensus.Verdict(1, 31));
             Assert.AreEqual("FAIL", SpikeCensus.Verdict(1, 30), "Sin 82-0-1: a model but too few updates to judge");
         }
