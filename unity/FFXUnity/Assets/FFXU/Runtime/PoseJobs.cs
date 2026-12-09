@@ -833,6 +833,7 @@ namespace FFXU.Runtime
                     From = _clipFrom,
                     Flags = _clipFlags,
                     Output = _buf0,
+                    OverridePoses = _overridePoses,
                     GlobalRotation = _retargetRot,
                     GlobalPosition = _retargetPos,
                     GlobalScale = _retargetScale,
@@ -883,6 +884,8 @@ namespace FFXU.Runtime
                 task.LastValid = cl.Epoch == _clipEpoch ? (byte)1 : (byte)0;
                 task.HasFollowers = st.Rig.HasFollowers ? (byte)1 : (byte)0;
                 task.ClipAlign = st.Rig.ClipAlign;
+                task.OverrideOffset = _actorParams[i].OverrideOffset;
+                task.OverrideWeight = _actorParams[i].OverrideWeight;
                 if (cl.Reg is { } r)
                 {
                     task.ClipStart = r.Start;

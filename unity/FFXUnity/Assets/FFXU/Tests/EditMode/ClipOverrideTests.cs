@@ -506,7 +506,7 @@ namespace FFXU.Tests.EditMode
                 tasks[0] = new ClipLayerTask
                 {
                     BoneStart = 0, BoneCount = n, HasClip = 1, ClipStart = 0, ClipFrames = 2, Loop = 1, Frame = 0f, Weight = 1f,
-                    ClipAlign = quaternion.identity,
+                    ClipAlign = quaternion.identity, OverrideOffset = -1,
                     HasFollowers = followers ? (byte)1 : (byte)0,
                 };
                 new ClipLayerJob
@@ -537,6 +537,69 @@ namespace FFXU.Tests.EditMode
             // without the pass the helper stays where the retarget put it: the tear the pass prevents
             var (_, stale, _) = RunFollowerCase(followers: false);
             Assert.That(math.distance(stale, want), Is.GreaterThan(1f), "the case is a real tear without followers");
+        }
+
+        /// <summary>One bone under the root, driven by a clip (90° about z), with a non-direct BodyOverride (a pose turned
+        /// 90° about x, two units up) blended in at <paramref name="weight"/>: the job's globals for that bone.</summary>
+        private static (quaternion rot, float3 pos) RunOverrideCase(float weight)
+        {
+            var q90 = quaternion.AxisAngle(new float3(0, 0, 1), math.PI / 2);
+            var bones = new Unity.Collections.NativeArray<RetargetBone>(new[]
+            {
+                new RetargetBone
+                {
+                    Parent = -1, Slot = -1, AimSlot = -1, Offset = quaternion.identity, RestPosition = float3.zero,
+                    RestRotation = quaternion.identity, RestScale = new float3(1f), PositionScale = 1f, RestGlobal = quaternion.identity,
+                    FollowBone = -1, FollowRotOffset = quaternion.identity,
+                },
+            }, Unity.Collections.Allocator.TempJob);
+            var tasks = new Unity.Collections.NativeArray<ClipLayerTask>(1, Unity.Collections.Allocator.TempJob);
+            var clips = new Unity.Collections.NativeArray<quaternion>(new[] { q90, q90 }, Unity.Collections.Allocator.TempJob);
+            var track = new Unity.Collections.NativeArray<int>(new[] { 0 }, Unity.Collections.Allocator.TempJob);
+            var clipGlobal = new Unity.Collections.NativeArray<quaternion>(1, Unity.Collections.Allocator.TempJob);
+            var last = new Unity.Collections.NativeArray<quaternion>(1, Unity.Collections.Allocator.TempJob);
+            var from = new Unity.Collections.NativeArray<quaternion>(1, Unity.Collections.Allocator.TempJob);
+            var flags = new Unity.Collections.NativeArray<byte>(1, Unity.Collections.Allocator.TempJob);
+            var output = new Unity.Collections.NativeArray<NativePose>(1, Unity.Collections.Allocator.TempJob);
+            var gr = new Unity.Collections.NativeArray<quaternion>(1, Unity.Collections.Allocator.TempJob);
+            var gp = new Unity.Collections.NativeArray<float3>(1, Unity.Collections.Allocator.TempJob);
+            var gs = new Unity.Collections.NativeArray<float3>(1, Unity.Collections.Allocator.TempJob);
+            var over = new Unity.Collections.NativeArray<NativePose>(1, Unity.Collections.Allocator.TempJob);
+            try
+            {
+                output[0] = new NativePose(float3.zero, new float3(1f), quaternion.identity);
+                over[0] = new NativePose(new float3(0f, 2f, 0f), new float3(1f), quaternion.AxisAngle(new float3(1, 0, 0), math.PI / 2));
+                tasks[0] = new ClipLayerTask
+                {
+                    BoneStart = 0, BoneCount = 1, HasClip = 1, ClipStart = 0, ClipFrames = 2, Loop = 1, Frame = 0f, Weight = 1f,
+                    ClipAlign = quaternion.identity, OverrideOffset = weight > 0f ? 0 : -1, OverrideWeight = weight,
+                };
+                new ClipLayerJob
+                {
+                    Tasks = tasks, Bones = bones, Clips = clips, Track = track, ClipGlobal = clipGlobal, Last = last, From = from,
+                    Flags = flags, Output = output, OverridePoses = over, GlobalRotation = gr, GlobalPosition = gp, GlobalScale = gs,
+                }.Run(1);
+                return (gr[0], gp[0]);
+            }
+            finally
+            {
+                tasks.Dispose(); bones.Dispose(); clips.Dispose(); track.Dispose(); clipGlobal.Dispose(); last.Dispose();
+                from.Dispose(); flags.Dispose(); output.Dispose(); over.Dispose(); gr.Dispose(); gp.Dispose(); gs.Dispose();
+            }
+        }
+
+        [Test]
+        public void TheGlobalsSocketsReadCarryTheRagdollOverrideBlendOverTheClip()
+        {
+            var (plain, plainPos) = RunOverrideCase(0f);
+            Assert.That(Quaternion.Angle(plain, quaternion.AxisAngle(new float3(0, 0, 1), math.PI / 2)), Is.LessThan(0.01f), "the clip alone");
+            Assert.That(math.distance(plainPos, float3.zero), Is.LessThan(1e-5f));
+            var (blended, pos) = RunOverrideCase(0.5f);
+            // what ApplyBonesJob draws: the clip's pose and the override half way
+            var want = NativePose.Interpolate(new NativePose(float3.zero, new float3(1f), plain),
+                new NativePose(new float3(0f, 2f, 0f), new float3(1f), quaternion.AxisAngle(new float3(1, 0, 0), math.PI / 2)), 0.5f);
+            Assert.That(Quaternion.Angle(blended, want.Rotation), Is.LessThan(0.01f), $"the blend, not the clip's {blended}");
+            Assert.That(math.distance(pos, want.Position), Is.LessThan(1e-4f), $"the blend's place, not {pos}");
         }
     }
 }

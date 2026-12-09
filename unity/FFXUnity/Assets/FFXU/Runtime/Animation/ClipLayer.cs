@@ -35,6 +35,10 @@ namespace FFXU.Runtime.Animation
         /// <summary>The rig's skel → the canonical clip frame (<see cref="RetargetRig.ClipAlign"/>): a clip's turn is made
         /// in the canonical frame, whatever frame the model's bones hang in (identity: they hang in it).</summary>
         public quaternion ClipAlign;
+        /// <summary>Lane B173: a non-direct BodyOverride's slice into <see cref="ClipLayerJob.OverridePoses"/> (-1: none) and
+        /// its blend weight, as <see cref="RetargetJob"/> gets them: the globals are the drawn pose, the override blended in.</summary>
+        public int OverrideOffset;
+        public float OverrideWeight;
     }
 
     /// <summary>
@@ -62,6 +66,8 @@ namespace FFXU.Runtime.Animation
         /// <summary>Per bone: bit 0, the clip drove it last frame; bit 1, its from-pose is held (taken at the fade's start).</summary>
         [NativeDisableParallelForRestriction] public NativeArray<byte> Flags;
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Output;
+        /// <summary>Lane B173: the non-direct BodyOverride poses (read only for a task with an offset).</summary>
+        [ReadOnly] public NativeArray<NativePose> OverridePoses;
         /// <summary>The retarget's globals, made true again for the bones the layer turned (sockets and checks read them).</summary>
         [NativeDisableParallelForRestriction] public NativeArray<quaternion> GlobalRotation;
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalPosition;
@@ -137,6 +143,27 @@ namespace FFXU.Runtime.Animation
                 GlobalScale[bi] = ps * o.Scale;
             }
             if (task.HasFollowers != 0) Followers(task);
+            // Lane B173's pass again: ApplyBonesJob draws the override blended over this layer's pose, so the globals (what
+            // the sockets read) are that blend; Output keeps the clip's pose itself
+            if (task.OverrideOffset >= 0 && task.OverrideWeight > 0f)
+            {
+                for (int i = 0; i < task.BoneCount; i++)
+                {
+                    int bi = task.BoneStart + i;
+                    var b = Bones[bi];
+                    NativePose blended = NativePose.Interpolate(Output[bi], OverridePoses[task.OverrideOffset + i], task.OverrideWeight);
+                    quaternion pr = quaternion.identity;
+                    float3 pp = float3.zero, ps = new float3(1f);
+                    if (b.Parent >= 0)
+                    {
+                        int p = task.BoneStart + b.Parent;
+                        pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
+                    }
+                    GlobalRotation[bi] = math.normalize(math.mul(pr, blended.Rotation));
+                    GlobalPosition[bi] = pp + math.rotate(pr, blended.Position * ps);
+                    GlobalScale[bi] = ps * blended.Scale;
+                }
+            }
         }
 
         /// <summary>
