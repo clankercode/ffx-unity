@@ -149,8 +149,19 @@ namespace FFXU.Runtime.Effects.Remaster
         public static bool NeedsOwners(uint update) =>
             Master && ((Taken.Count != 0 && update - _lastTaken < 600u) || (SkipWeaponFire && NeedsWeaponFireOwners));
 
+        private static bool _master = true;
         /// <summary>"Effects: Classic / Remastered": false draws every effect the classic way.</summary>
-        public static bool Master { get; set; } = true;
+        public static bool Master
+        {
+            get => _master;
+            set
+            {
+                if (_master == value) return;
+                _master = value;
+                // lane B197: flipping Effects Classic <-> Remastered while paused changes which draws per-draw filters hide
+                if (Filters.Count > 0) Effects.EffectsRuntime.Instance?.Draw?.RequestRebuild();
+            }
+        }
         /// <summary>Classic draws skipped since the start (for the checks).</summary>
         public static long SkippedDraws { get; private set; }
 
