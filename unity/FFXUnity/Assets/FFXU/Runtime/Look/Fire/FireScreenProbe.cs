@@ -360,8 +360,11 @@ namespace FFXU.Runtime.Looks.Fire
                 _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
 
                 _cmd.Clear();
+                // lane B207: the room's see-through circle and 2D scenery clip are not the probe's
+                var roomClip = OffscreenRoomClip.Begin(_cmd);
                 Record(_black!, Color.black);
                 Record(_grey!, new Color(GreyClear, GreyClear, GreyClear, 0f));
+                OffscreenRoomClip.End(_cmd, in roomClip);
                 Graphics.ExecuteCommandBuffer(_cmd);
 
                 Array.Copy(_jobs, _flight, _jobCount);

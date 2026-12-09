@@ -40,7 +40,6 @@ namespace FFXU.Runtime.DebugTools
         private static readonly int LightColours = Shader.PropertyToID("_ffx_light_colours");
         private static readonly int ColourScale = Shader.PropertyToID("_ffx_colour_scale");
         private static readonly int ShadowId = Shader.PropertyToID("_FfxuShadow");
-        private static readonly int SeeFromId = Shader.PropertyToID("_ffxu_see_from");
         private static readonly Vector4 NoFog = new Vector4(65536f, 65537f, 1f, 0f);
         private static readonly Vector4 StudioAmbient = new Vector4(0.50f, 0.50f, 0.54f, 0f);
         private static readonly Vector4[] StudioColours =
@@ -378,7 +377,6 @@ namespace FFXU.Runtime.DebugTools
             var ambient = Shader.GetGlobalVector(AmbientId);
             var scale = Shader.GetGlobalVector(ColourScale);
             var shadow = Shader.GetGlobalVector(ShadowId);
-            var seeFrom = Shader.GetGlobalVector(SeeFromId);
             Shader.GetGlobalVectorArray(LightDirs, _roomDirs);
             Shader.GetGlobalVectorArray(LightColours, _roomColours);
 
@@ -387,7 +385,8 @@ namespace FFXU.Runtime.DebugTools
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVector(ColourScale, Vector4.one);
             cmd.SetGlobalVector(ShadowId, Vector4.zero);
-            cmd.SetGlobalVector(SeeFromId, Vector4.zero);
+            // lane B207: the room's see-through circle and 2D scenery clip are not this stage's
+            var roomClip = OffscreenRoomClip.Begin(cmd);
             cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
 
@@ -409,7 +408,7 @@ namespace FFXU.Runtime.DebugTools
             cmd.SetGlobalVector(AmbientId, ambient);
             cmd.SetGlobalVector(ColourScale, scale);
             cmd.SetGlobalVector(ShadowId, shadow);
-            cmd.SetGlobalVector(SeeFromId, seeFrom);
+            OffscreenRoomClip.End(cmd, in roomClip);
             if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
             return true;
