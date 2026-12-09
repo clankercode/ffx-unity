@@ -197,14 +197,36 @@ namespace FFXU.Modding
             return ReadOnly(m, t, "ffxu.anim.socket");
         }
 
-        /// <summary>The motion fields of a party member or battler (API 6): nil when no drawn character stands for it.</summary>
-        private static void Motion(Table t, in ModMotion now)
+        /// <summary>The motion fields of a party member or battler (API 6): nil when no drawn character stands for it.
+        /// Each field is written only when it changed (a <c>Table.Set</c> makes new values, B91's 0 B rule); the frame,
+        /// which moves every update, is not stored at all but read on demand (<see cref="MotionFrameIndex"/>).</summary>
+        private static void Motion(Table t, in ModMotion now, in ModMotion was, bool all)
         {
-            t.Set("slot", now.Has ? DynValue.NewNumber(now.Slot) : DynValue.Nil);
-            t.Set("motion", now.Has ? DynValue.NewNumber(now.Motion) : DynValue.Nil);
-            t.Set("motion_frame", now.Has ? DynValue.NewNumber(Math.Round(now.Frame, 3)) : DynValue.Nil);
-            t.Set("motion_speed", now.Has ? DynValue.NewNumber(Math.Round(now.Speed, 3)) : DynValue.Nil);
-            t.Set("motion_done", now.Has ? DynValue.NewBoolean(now.Done) : DynValue.Nil);
+            if (all || now.Has != was.Has || now.Slot != was.Slot)
+                t.Set("slot", now.Has ? DynValue.NewNumber(now.Slot) : DynValue.Nil);
+            if (all || now.Has != was.Has || now.Motion != was.Motion)
+                t.Set("motion", now.Has ? DynValue.NewNumber(now.Motion) : DynValue.Nil);
+            if (all || now.Has != was.Has || Math.Round(now.Speed, 3) != Math.Round(was.Speed, 3))
+                t.Set("motion_speed", now.Has ? DynValue.NewNumber(Math.Round(now.Speed, 3)) : DynValue.Nil);
+            if (all || now.Has != was.Has || now.Done != was.Done)
+                t.Set("motion_done", now.Has ? (now.Done ? DynValue.True : DynValue.False) : DynValue.Nil);
+        }
+
+        /// <summary>Gives a party member's or battler's data table a metatable whose <c>__index</c> answers
+        /// <c>motion_frame</c> from <see cref="ModState"/> as it reads now (one number made per read, none per update).
+        /// The read-only view in front of the table reads through to it, so <c>p.motion_frame</c> lands here.</summary>
+        private void MotionFrameIndex(Mod m, Table data, bool battler, int index)
+        {
+            if (m.Manifest.Api < 6) return;
+            var meta = new Table(m.Script);
+            meta.Set("__index", DynValue.NewCallback((c, a) =>
+            {
+                if (a.Count < 2 || a[1].Type != DataType.String || a[1].String != "motion_frame") return DynValue.Nil;
+                var list = battler ? _state.BattlerMotion : _state.PartyMotion;
+                if (index >= list.Count || !list[index].Has) return DynValue.Nil;
+                return DynValue.NewNumber(Math.Round(list[index].Frame, 3));
+            }, "motion_frame"));
+            data.MetaTable = meta;
         }
 
         /// <summary>The motion fields onto the mod's party and battler tables, only where they changed.</summary>
@@ -214,19 +236,29 @@ namespace FFXU.Modding
             for (int i = 0; i < m.Members.Count && i < s.PartyMotion.Count; i++)
             {
                 var now = s.PartyMotion[i];
-                while (m.PushedPartyMotion.Count <= i) { m.PushedPartyMotion.Add(default); all = true; }
-                if (!all && now.Same(m.PushedPartyMotion[i])) continue;
+                bool fresh = all;
+                while (m.PushedPartyMotion.Count <= i)
+                {
+                    m.PushedPartyMotion.Add(default);
+                    fresh = true;
+                    MotionFrameIndex(m, m.Members[m.PushedPartyMotion.Count - 1], false, m.PushedPartyMotion.Count - 1);
+                }
+                Motion(m.Members[i], now, m.PushedPartyMotion[i], fresh);
                 m.PushedPartyMotion[i] = now;
-                Motion(m.Members[i], now);
             }
             if (m.PushedPartyMotion.Count > m.Members.Count) m.PushedPartyMotion.RemoveRange(m.Members.Count, m.PushedPartyMotion.Count - m.Members.Count);
             for (int i = 0; i < m.BattlerTables.Count && i < s.BattlerMotion.Count; i++)
             {
                 var now = s.BattlerMotion[i];
-                while (m.PushedBattlerMotion.Count <= i) { m.PushedBattlerMotion.Add(default); all = true; }
-                if (!all && now.Same(m.PushedBattlerMotion[i])) continue;
+                bool fresh = all;
+                while (m.PushedBattlerMotion.Count <= i)
+                {
+                    m.PushedBattlerMotion.Add(default);
+                    fresh = true;
+                    MotionFrameIndex(m, m.BattlerTables[m.PushedBattlerMotion.Count - 1], true, m.PushedBattlerMotion.Count - 1);
+                }
+                Motion(m.BattlerTables[i], now, m.PushedBattlerMotion[i], fresh);
                 m.PushedBattlerMotion[i] = now;
-                Motion(m.BattlerTables[i], now);
             }
             if (m.PushedBattlerMotion.Count > m.BattlerTables.Count)
                 m.PushedBattlerMotion.RemoveRange(m.BattlerTables.Count, m.PushedBattlerMotion.Count - m.BattlerTables.Count);

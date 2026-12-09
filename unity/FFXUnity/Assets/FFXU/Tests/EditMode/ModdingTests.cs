@@ -2038,5 +2038,46 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(logs, Does.Contain("11040 12.5 1.0 true 1"));
             Assert.That(logs, Does.Contain("motion 1 11093 0"));
         }
+
+        [Test]
+        public void Api6MotionFrameMovesWithoutRewritingThePartyTableEachUpdate()
+        {
+            // bench B172: the frame moves every update; writing it (and its neighbours) into the table each time cost
+            // +0.2 KB a frame. Now it is read on demand and the other fields are written only when they change.
+            _state.PartyMotion.Add(new ModMotion { Has = true, Slot = 1, Motion = 0x00011040, Frame = 1f, Speed = 1f });
+            Write("frames", @"
+                n = 0
+                ffxu.on('update', function() n = n + 1 end)
+                ffxu.on('frame', function()
+                  local p = ffxu.state.party[1]
+                  if p.motion_frame == nil then ffxu.log('none ' .. tostring(p.motion)) return end
+                  ffxu.log(string.format('%.2f %x', p.motion_frame, p.motion))
+                end)", Toml("frames", 6));
+            var host = Load();
+            Assert.That(host.Find("frames").Running, Is.True, host.Find("frames").Error);
+            for (int i = 0; i < 50; i++) host.Fire(ModEvent.Update); // warm
+            long Run(bool moving)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 400; i++)
+                {
+                    if (moving) _state.PartyMotion[0] = new ModMotion { Has = true, Slot = 1, Motion = 0x00011040, Frame = 2f + i * 0.25f, Speed = 1f };
+                    host.Fire(ModEvent.Update);
+                }
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            long still = Run(false), moving = Run(true);
+            Assert.That(moving - still, Is.LessThan(400 * 16), $"a moving frame allocates per update: {moving} vs {still} bytes");
+            host.Fire(ModEvent.Frame);
+            Assert.That(_services.Logs("frames"), Does.Contain("101.75 11040"), "motion_frame reads the current frame");
+            // a change of motion still lands, and a member with no drawn character reads nil
+            _state.PartyMotion[0] = new ModMotion { Has = true, Slot = 1, Motion = 0x00011093, Frame = 3f, Speed = 1f };
+            host.Fire(ModEvent.Frame);
+            Assert.That(_services.Logs("frames"), Does.Contain("3.00 11093"));
+            _state.PartyMotion[0] = default;
+            host.Fire(ModEvent.Frame);
+            var logs = _services.Logs("frames");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("none nil"), "no frame and no motion without a drawn character");
+        }
     }
 }
