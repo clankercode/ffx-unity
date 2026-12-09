@@ -181,21 +181,29 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (step == 2)
             {
-                // Build UI Toolkit style resolution, text meshes and RenderChain once while effectively invisible
-                // (opacity > 0 so UI Toolkit does not cull it), then park off-screen on the next frame.
+                // Build UI Toolkit style resolution, text meshes, Flexbox card sizes and RenderChain once while
+                // effectively invisible (opacity > 0 so UI Toolkit does not cull it), then park off-screen on the next
+                // frame while keeping the 7 cards DisplayStyle.Flex so the first open only translates _layer on-screen.
                 Ui.Text(_title, "Status");
                 Ui.Text(_prompt, "Choose a member");
                 Ui.Text(_hint, "Click a member to choose");
                 for (int i = 0; i < 7 && i < _slots.Length; i++)
                     _slots[i].BindWarmSample();
+                LayoutForCount(7);
                 _layer.style.translate = new Translate(0f, 0f);
                 _layer.style.opacity = 0.004f;
                 _panel.pickingMode = PickingMode.Ignore;
                 return;
             }
-            for (int i = 0; i < _slots.Length; i++) _slots[i].Hide();
+            if (step == 3)
+            {
+                // Re-measure card chrome once laid out on frame 2, then park off-screen keeping DisplayStyle.Flex warm.
+                LayoutForCount(7);
+                SetLayerShown(false);
+                _warmDone = true;
+                return;
+            }
             SetLayerShown(false);
-            _layoutDirty = true;
             _warmDone = true;
         }
 
@@ -357,14 +365,15 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private int _laidOutCount = -1;
 
-        private void Layout()
+        private void Layout() => LayoutForCount(_model.Rows.Count);
+
+        private void LayoutForCount(int count)
         {
             float width = _cards.contentRect.width;
-            if (!(width > 1f)) return;
-            int count = _model.Rows.Count;
+            if (!(width > 1f) || count <= 0) return;
             float height = CardsHeight();
             // the card's height beyond its model, once a card has been laid out (fonts and scale vary)
-            if (count > 0 && _slots[0].Measured(out float chrome) && Mathf.Abs(chrome - _chrome) > 1f)
+            if (_slots[0].Measured(out float chrome) && Mathf.Abs(chrome - _chrome) > 1f)
             {
                 _chrome = chrome;
                 _layoutDirty = true;
