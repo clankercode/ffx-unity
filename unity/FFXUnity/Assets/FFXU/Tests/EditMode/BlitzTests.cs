@@ -1025,6 +1025,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void CjkSubtitleFallbacksBuildWhenEitherSubtitleFaceExists()
+        {
+            // review of lane B200: Lato Bold must still receive CJK bold fallbacks if Lato Semibold is absent
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: false, hasBold: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: true, hasBold: false), Is.True);
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: false, hasBold: true), Is.True);
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: true, hasBold: true), Is.True);
+        }
+
+        [Test]
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
