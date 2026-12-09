@@ -352,8 +352,18 @@ namespace FFXU.Runtime
                     }
                 }
 
-                // Wait briefly for foliage/water/actors to settle
+                // Wait briefly for foliage/water/actors to settle, and let any immediate map transition or model load finish.
                 yield return WaitSeconds(1.2);
+                double settleDeadline = Time.realtimeSinceStartupAsDouble + 8.0;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < settleDeadline)
+                {
+                    var cur = host.View.Current;
+                    if (cur != null && MapPrefetch.IsMapLevel(cur.World.Level)
+                        && !cur.World.MapChange && !cur.World.SceneLoading
+                        && !world.LoadHolding && world.MapLevel == cur.World.Level && world.ModelsPending == 0)
+                        break;
+                    yield return null;
+                }
                 var s = host.View.Current;
                 if (s == null || !MapPrefetch.IsMapLevel(s.World.Level) || world.MapLevel != s.World.Level)
                 {
@@ -364,6 +374,9 @@ namespace FFXU.Runtime
 
                 checkedRooms++;
                 bool roomAffected = false;
+                host.HoldPause(this, true);
+                GameStateView.Frozen = true;
+                yield return WaitFrames(2);
                 for (int li = 0; li < 2; li++)
                 {
                     bool classic = li == 1;
@@ -379,8 +392,11 @@ namespace FFXU.Runtime
                     tsv.AppendLine(FormattableString.Invariant(
                         $"{label}\t{s.World.Map}\t{s.World.Level}\t{Screen.width}x{Screen.height}\t{look}\t{a.GameObjMeshes}\t{a.FfxuObjMeshes}\t{a.UnmatchedObjMeshes}\t{a.ForceOffObjMeshes}\t{a.WaterMirroredHidden}\t{a.GameActorsDrawn}\t{a.WiderFrustumActors}\t{a.FfxuActorsDrawn}\t{a.ActorRigidParts}\t{a.ActorRigidPosed}\t{(fewer ? 1 : 0)}\t{a.MissingNames}"));
                 }
+                GameStateView.Frozen = false;
+                host.HoldPause(this, false);
                 if (roomAffected) affectedRooms++;
                 LiveLook.Set(false, "missing-geo-census");
+                yield return WaitFrames(2);
             }
 
             string outPath = ResolvePath(_censusTsv!);
@@ -426,7 +442,14 @@ namespace FFXU.Runtime
         {
             var game = host.Game!;
             if (host.View.Current?.World.Map == targetMap) { onError(null); yield break; }
-            if (!game.RequestMapJump(targetMap, entrance)) { onError($"jump_refused:{game.LastError}"); yield break; }
+            double reqDeadline = Time.realtimeSinceStartupAsDouble + 6.0;
+            bool accepted = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < reqDeadline)
+            {
+                if (game.RequestMapJump(targetMap, entrance)) { accepted = true; break; }
+                yield return WaitSeconds(0.25);
+            }
+            if (!accepted) { onError($"jump_refused:{game.LastError}"); yield break; }
             double loadDeadline = Time.realtimeSinceStartupAsDouble + 14.0;
             while (!Late() && Time.realtimeSinceStartupAsDouble < loadDeadline)
             {
@@ -446,7 +469,14 @@ namespace FFXU.Runtime
         private IEnumerator StartBattle(GameHost host, int field, int group, int formation, Action<string?> onError)
         {
             var game = host.Game!;
-            if (!game.RequestBattle(field, group, formation)) { onError($"battle_refused:{game.LastError}"); yield break; }
+            double reqDeadline = Time.realtimeSinceStartupAsDouble + 6.0;
+            bool accepted = false;
+            while (!Late() && Time.realtimeSinceStartupAsDouble < reqDeadline)
+            {
+                if (game.RequestBattle(field, group, formation)) { accepted = true; break; }
+                yield return WaitSeconds(0.25);
+            }
+            if (!accepted) { onError($"battle_refused:{game.LastError}"); yield break; }
             double loadDeadline = Time.realtimeSinceStartupAsDouble + 20.0;
             while (!Late() && Time.realtimeSinceStartupAsDouble < loadDeadline)
             {
