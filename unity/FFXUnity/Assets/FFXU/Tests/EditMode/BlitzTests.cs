@@ -11,7 +11,7 @@ namespace FFXU.Tests
         {
             var b = new byte[BlitzState.WireBytes];
             b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'B'; b[3] = (byte)'Z';
-            BitConverter.GetBytes((ushort)1).CopyTo(b, 4);
+            BitConverter.GetBytes(BlitzState.WireVersion).CopyTo(b, 4);
             BitConverter.GetBytes((ushort)BlitzState.WireBytes).CopyTo(b, 6);
             BitConverter.GetBytes(4242u).CopyTo(b, 8);
             BitConverter.GetBytes((ushort)(BlitzState.FlagActive | BlitzState.FlagMenu | BlitzState.FlagBall)).CopyTo(b, 12);
@@ -73,7 +73,7 @@ namespace FFXU.Tests
             Assert.That(s.Active, Is.False);
             Assert.That(s.Holder, Is.EqualTo(0xff));
             Assert.That(s.Decode(Record(), 100), Is.False, "short");
-            var version = Record(); version[4] = 2;
+            var version = Record(); version[4] = 1; // a v1 record (lane B167) is refused
             Assert.That(s.Decode(version, BlitzState.WireBytes), Is.False, "another version");
             Assert.That(s.SecondsLeft, Is.EqualTo(-1));
         }
@@ -365,13 +365,13 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TheWireRecordIs384BytesEndingWithTheStatRows()
+        public void TheWireRecordIs800BytesWithTheV2BlockAfterTheStatRows()
         {
-            // lane B167: the native side asserts 384 (abi/blitz.rs); the C# reader must read the same record
-            Assert.That(BlitzState.WireBytes, Is.EqualTo(384));
-            Assert.That(256 + sizeof(short) * BlitzState.Stats * BlitzState.Slots, Is.EqualTo(BlitzState.WireBytes),
-                "the stat rows (i16[4][16] at 256) end at the record's end");
-            Assert.That(System.Runtime.InteropServices.Marshal.SizeOf<short>() * BlitzState.Stats * BlitzState.Slots, Is.EqualTo(128));
+            // lane B180: the native side asserts 800 (abi/blitz.rs); v1's 384 bytes end with the stat rows
+            Assert.That(BlitzState.WireBytes, Is.EqualTo(800));
+            Assert.That(256 + sizeof(short) * BlitzState.Stats * BlitzState.Slots, Is.EqualTo(384),
+                "the stat rows (i16[4][16] at 256) end where v2's block starts");
+            Assert.That(524 + sizeof(short) * BlitzState.SetupStats * BlitzState.Slots, Is.EqualTo(780), "set-up stats end at the windows");
             var s = new BlitzState();
             var shortRecord = new byte[BlitzState.WireBytes - 1];
             Array.Copy(Record(), shortRecord, shortRecord.Length);
@@ -379,6 +379,362 @@ namespace FFXU.Tests
             var b = Record();
             Assert.That(s.Decode(b, BlitzState.WireBytes), Is.True);
             Assert.That(BitConverter.ToUInt16(b, 6), Is.EqualTo((ushort)BlitzState.WireBytes), "the record says its own size");
+        }
+
+        /// <summary>A v2 record with the pass menu, facings, techniques, the team menus' block and the windows.</summary>
+        private static byte[] RecordV2()
+        {
+            var b = Record();
+            BitConverter.GetBytes((ushort)(BlitzState.FlagActive | BlitzState.FlagMenu | BlitzState.FlagPassMenu
+                | BlitzState.FlagActionMenu)).CopyTo(b, 12);
+            b[14] = 1; // our holder
+            b[384] = 3; b[385] = 2; b[386] = 0; b[387] = 2; b[388] = 3; b[389] = 4;
+            b[390] = 3; b[391] = 1;
+            BitConverter.GetBytes((ushort)0x0009).CopyTo(b, 392); // slots 0 and 3
+            BitConverter.GetBytes(1.5f).CopyTo(b, 396);
+            BitConverter.GetBytes(-0.25f).CopyTo(b, 396 + 12);
+            BitConverter.GetBytes((short)119).CopyTo(b, 460);
+            BitConverter.GetBytes((short)3).CopyTo(b, 462);
+            BitConverter.GetBytes((short)10).CopyTo(b, 464);
+            // Jecht Shot 140 (shot, not affordable), Sphere Shot 110 (shot, affordable), a pass tech 50 (affordable)
+            b[468] = 3; b[469] = BlitzState.TechShoot; BitConverter.GetBytes((short)140).CopyTo(b, 470);
+            b[472] = 1; b[473] = BlitzState.TechShoot | BlitzState.TechAffordable; BitConverter.GetBytes((short)110).CopyTo(b, 474);
+            b[476] = 15; b[477] = BlitzState.TechPass | BlitzState.TechAffordable; BitConverter.GetBytes((short)50).CopyTo(b, 478);
+            b[488] = 2;
+            for (int s = 0; s < BlitzState.Slots; s++) { b[492 + s] = (byte)(s + 10); b[508 + s] = (byte)(s < 6 ? 8 + s : 0xff); }
+            for (int k = 0; k < BlitzState.SetupStats; k++)
+                for (int s = 0; s < BlitzState.Slots; s++)
+                    BitConverter.GetBytes((short)(k * 100 + s)).CopyTo(b, 524 + 2 * (k * BlitzState.Slots + s));
+            for (int w = 0; w < BlitzState.Windows; w++) b[780 + w] = 0xff;
+            b[780] = 42; b[783] = 39;
+            return b;
+        }
+
+        [Test]
+        public void TheV2BlockDecodesThePassTargetFacingsTechniquesAndTheTeamMenus()
+        {
+            var s = new BlitzState();
+            Assert.That(s.Decode(RecordV2(), BlitzState.WireBytes), Is.True);
+            Assert.That(s.PassMenu && s.ActionMenu && !s.SetUp, Is.True);
+            Assert.That((s.PassTarget, s.PassCursor), Is.EqualTo(((byte)3, (sbyte)2)));
+            Assert.That(s.PassCandidates, Is.EqualTo(new byte[] { 0, 2, 3, 4 }));
+            Assert.That(s.HasYaw(0) && s.HasYaw(3) && !s.HasYaw(1) && !s.HasYaw(16), Is.True);
+            Assert.That(s.Yaw[0], Is.EqualTo(1.5f));
+            Assert.That(s.Yaw[3], Is.EqualTo(-0.25f));
+            Assert.That((s.HolderHp, s.PassBase, s.ShootBase, s.Barred), Is.EqualTo(((short)119, (short)3, (short)10, (byte)1)));
+            Assert.That(s.TechCount, Is.EqualTo(3));
+            Assert.That(s.TechId[0], Is.EqualTo(3));
+            Assert.That(s.TechCost[0], Is.EqualTo(140));
+            Assert.That(s.TechFlags[0] & BlitzState.TechAffordable, Is.EqualTo(0), "Jecht Shot at 140 HP with 119: greyed");
+            Assert.That(s.TechFlags[1] & BlitzState.TechAffordable, Is.Not.EqualTo(0));
+            Assert.That(s.Marker, Is.EqualTo(2));
+            Assert.That(s.Player[5], Is.EqualTo(15));
+            Assert.That(s.Mark[0], Is.EqualTo(8));
+            Assert.That(s.Mark[7], Is.EqualTo(0xff));
+            Assert.That(s.SetupOf(BlitzState.SetupStat.EN, 9), Is.EqualTo(209));
+            Assert.That(s.SetupOf(BlitzState.SetupStat.CA, 15), Is.EqualTo(715));
+            Assert.That(s.SetupOf(BlitzState.SetupStat.HP, 16), Is.EqualTo(0), "out of range reads 0");
+            Assert.That(s.MessageIn(0), Is.EqualTo(42));
+            Assert.That(s.MessageIn(1), Is.EqualTo(-1));
+            Assert.That(s.MessageIn(3), Is.EqualTo(39));
+            Assert.That(s.MessageIn(8), Is.EqualTo(-1));
+            s.Clear();
+            Assert.That((s.PassTarget, s.Marker, s.YawMask, s.TechCount), Is.EqualTo(((byte)0xff, (byte)0xff, (ushort)0, (byte)0)));
+            Assert.That(s.MessageIn(0), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void TheArrowsFollowTheGamesFacingAndTurnSmoothly()
+        {
+            var f = new BlitzRadar.FacingSmoother();
+            Assert.That(f.Heading(0, out _, out _), Is.False, "no facing before the game gives one");
+            f.Track(0, 0f);
+            Assert.That(f.Heading(0, out float dx, out float dz) && dx > 0.999f && Math.Abs(dz) < 1e-4f, Is.True,
+                "the first facing is shown at once: heading (cos, sin) on (x, z)");
+            // a turn in place (the passer turning to his mate): the arrow follows without the swimmer moving
+            f.Track(0, (float)Math.PI / 2f);
+            Assert.That(f.Step(1f / 120f), Is.True, "still turning");
+            float mid = f.Shown(0);
+            Assert.That(mid, Is.GreaterThan(0.1f).And.LessThan((float)Math.PI / 2f), "part of the way after one frame");
+            for (int i = 0; i < 60; i++) f.Step(1f / 120f);
+            Assert.That(f.Shown(0), Is.EqualTo((float)Math.PI / 2f).Within(1e-3f), "on the game's facing within half a second");
+            Assert.That(f.Step(1f / 120f), Is.False, "settled: no more frames drawn for it");
+            // the short way round: from just under +pi to just over -pi is a small turn, not a full circle
+            f.Track(1, 3.1f);
+            f.Track(1, -3.1f);
+            f.Step(1f / 120f);
+            float d = Math.Abs(UnityEngine.Mathf.DeltaAngle(3.1f * UnityEngine.Mathf.Rad2Deg, f.Shown(1) * UnityEngine.Mathf.Rad2Deg));
+            Assert.That(d, Is.LessThan(5f), "it turned the short way");
+            f.Track(2, float.NaN);
+            Assert.That(f.Heading(2, out _, out _), Is.False, "a bad angle is ignored");
+            f.Forget(0);
+            Assert.That(f.Heading(0, out _, out _), Is.False);
+            f.Reset();
+            Assert.That(f.Heading(1, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void TheRadarPrefersTheGamesFacingAndRingsThePassTarget()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var radar = new BlitzRadar(root);
+            Assert.That(radar.State.Decode(RecordV2(), BlitzState.WireBytes), Is.True);
+            // slot 3 faces -0.25 rad by the game; its moves (here none) would give no heading
+            radar.Facings.Track(3, radar.State.Yaw[3]);
+            Assert.That(radar.Heading(3, out float dx, out float dz), Is.True);
+            Assert.That(dx, Is.EqualTo((float)Math.Cos(-0.25)).Within(1e-4f));
+            Assert.That(dz, Is.EqualTo((float)Math.Sin(-0.25)).Within(1e-4f));
+            // a slot without the game's facing falls back to its moves
+            radar.Headings.Track(2, 0f, 0f);
+            radar.Headings.Track(2, 0f, 10f);
+            Assert.That(radar.Heading(2, out dx, out dz) && dz > 0.99f, Is.True);
+            Assert.That(radar.PassRingSlot, Is.EqualTo(3), "the mate the game's pass cursor is on");
+            var b = RecordV2();
+            BitConverter.GetBytes((ushort)(BlitzState.FlagActive | BlitzState.FlagMenu)).CopyTo(b, 12);
+            Assert.That(radar.State.Decode(b, BlitzState.WireBytes), Is.True);
+            Assert.That(radar.PassRingSlot, Is.EqualTo(-1), "no ring once the pass menu is shut");
+            b = RecordV2(); b[384] = 1; // the holder himself: never ringed as a target
+            Assert.That(radar.State.Decode(b, BlitzState.WireBytes), Is.True);
+            Assert.That(radar.PassRingSlot, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void TheTechniqueCardShowsOnlyForOurHoldersPlayMenu()
+        {
+            var s = new BlitzState();
+            Assert.That(s.Decode(RecordV2(), BlitzState.WireBytes), Is.True);
+            Assert.That(BlitzCards.TechCardWanted(s), Is.True);
+            var b = RecordV2(); b[14] = 9; // their holder
+            s.Decode(b, BlitzState.WireBytes);
+            Assert.That(BlitzCards.TechCardWanted(s), Is.False);
+            b = RecordV2();
+            BitConverter.GetBytes((ushort)(BlitzState.FlagActive | BlitzState.FlagMenu)).CopyTo(b, 12);
+            s.Decode(b, BlitzState.WireBytes);
+            Assert.That(BlitzCards.TechCardWanted(s), Is.False, "no Action Commands up");
+            Assert.That(BlitzCards.Edge(3), Does.Contain("+3"));
+            Assert.That(BlitzCards.Edge(-2), Does.Contain("-2"));
+            Assert.That(BlitzCards.Edge(0), Does.Contain("±0"));
+        }
+
+        [Test]
+        public void HoverMovesTheGamesCursorOnlyInTheTeamMenus()
+        {
+            Assert.That(FFXU.Runtime.UI.MessageView.HoverPicks("bl/bltz0200"), Is.True, "team menus: no clock");
+            Assert.That(FFXU.Runtime.UI.MessageView.HoverPicks("bl/bltz0000"), Is.False, "a match: its menu runs on a timer");
+            Assert.That(FFXU.Runtime.UI.MessageView.HoverPicks("bl/bltz0002"), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.HoverPicks("bsil/bsil0300"), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.HoverPicks(null), Is.True);
+        }
+
+        /// <summary>A window that lays 3 x 3 rows in columns plus two rows under them, marks in column order.</summary>
+        private const string GridText =
+            "{09:30}{10:30}A0{07:67}{10:33}B0{07:8e}{10:36}C0\n"
+            + "{10:31}A1{07:67}{10:34}B1{07:8e}{10:37}C1\n"
+            + "{10:32}A2{07:67}{10:35}B2{07:8e}{10:38}C2\n"
+            + "{07:8e}{10:39}Drop\n{07:8e}{10:3a}Next{07:ac}";
+
+        [Test]
+        public void ARowListInColumnsKeepsEveryRowAndTheCursor()
+        {
+            // lane B180 (owner 2026-12-09 19:06): the marks came out of order, so the rows fell back to the last lines
+            // (fewer than the rows) and the window lost every row and its cursor
+            var view = FFXU.Runtime.UI.MessageView.Layout(GridText, 11, 4);
+            Assert.That(view.Cursor, Is.EqualTo(4));
+            Assert.That(view.Options.Length, Is.EqualTo(11));
+            Assert.That(view.Options[0], Is.EqualTo("A0"));
+            Assert.That(view.Options[3], Is.EqualTo("B0"));
+            Assert.That(view.Options[4], Is.EqualTo("B1"), "the cursor's row is the game's row 4");
+            Assert.That(view.Options[8], Is.EqualTo("C2"));
+            Assert.That(view.Options[9], Is.EqualTo("Drop"));
+            Assert.That(view.Options[10], Does.StartWith("Next"));
+            foreach (var row in view.Options) Assert.That(row, Does.Not.Contain("<pos="), "the next column's pen move is not in a row");
+            var cells = FFXU.Runtime.UI.MessageView.RowCells(GridText, 11);
+            Assert.That(cells, Is.Not.Null);
+            Assert.That(cells![0], Is.EqualTo((0, 0)));
+            Assert.That(cells[4], Is.EqualTo((1, (0x67 - 0x40) * 4)));
+            Assert.That(cells[8], Is.EqualTo((2, (0x8e - 0x40) * 4)));
+            Assert.That(cells[10], Is.EqualTo((4, (0x8e - 0x40) * 4)));
+            var rects = FFXU.Runtime.UI.MessageView.CellRects(cells, 2.5f, 30f);
+            Assert.That(rects![4].x, Is.EqualTo((0x67 - 0x40) * 4 * 2.5f).Within(0.01f));
+            Assert.That(rects[4].y, Is.EqualTo(30f));
+            Assert.That(rects[0].width, Is.EqualTo((0x67 - 0x40) * 4 * 2.5f).Within(0.01f));
+            for (int i = 0; i < rects.Length; i++)
+                for (int j = i + 1; j < rects.Length; j++)
+                    Assert.That(rects[i].Overlaps(rects[j]), Is.False, $"cells {i} and {j} overlap");
+        }
+
+        [Test]
+        public void APlainListKeepsItsLayoutAndOrderedMarks()
+        {
+            const string text = "{09:30}Title\n{10:30}One\n{10:31}Two\n{10:32}Back";
+            var view = FFXU.Runtime.UI.MessageView.Layout(text, 3, 1);
+            Assert.That(view.Body, Is.EqualTo("Title"));
+            Assert.That(view.Options, Is.EqualTo(new[] { "One", "Two", "Back" }));
+            Assert.That(view.Lines, Is.Null, "every line is a row");
+            Assert.That(FFXU.Runtime.UI.MessageView.RowCells(text, 3), Is.Null, "one column: no cells");
+            // a mark twice: not the game's rows, the last lines are
+            var twice = FFXU.Runtime.UI.MessageView.Layout("{10:30}a\n{10:30}b\nc", 2, 0);
+            Assert.That(twice.Options, Is.EqualTo(new[] { "{10:30}b", "c" }).Or.Length.EqualTo(2));
+        }
+
+        [Test]
+        public void UnmarkedLinesAmongTheRowsAreShownInPlaceNeverRunTogether()
+        {
+            // lane B180 (owner 2026-12-10 00:39): Assign Positions lists the players already placed (blue, no row mark)
+            // between the ones to pick; each ran into the row above it, drawn over the next row in its fixed height
+            const string text = "{09:30}{0a:42}Head{03}{0a:41}{10:30}P0\n{10:31}P1\n{10:32}P2\n{10:33}P3\n"
+                + "{0a:42}Placed1{0a:41}\n{10:34}P4\n{0a:42}Placed2{0a:41}";
+            var view = FFXU.Runtime.UI.MessageView.Layout(text, 5, 4);
+            Assert.That(view.Options.Length, Is.EqualTo(5));
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(view.Options[3]), Is.EqualTo("P3"), "a row is its own line only");
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(view.Options[4]), Is.EqualTo("P4"));
+            Assert.That(view.Cursor, Is.EqualTo(4));
+            var lines = view.Lines;
+            Assert.That(lines, Is.Not.Null);
+            Assert.That(lines!.Row, Is.EqualTo(new[] { 0, 1, 2, 3, -1, 4, -1 }), "the placed players sit where the game lists them");
+            Assert.That(lines.Text[4], Does.Contain("Placed1").And.Not.Contain("P4"), "its own line, in the game's blue");
+            Assert.That(lines.Text[6], Does.Contain("Placed2").And.Not.Contain("P3"), "its own line, in the game's blue");
+            Assert.That(lines.LineOf(4), Is.EqualTo(5), "the game's row 4 is drawn on line 5");
+            Assert.That(lines.LineOf(-1), Is.EqualTo(-1));
+            // marks past the game's rows (shown, never picked) are lines of their own too
+            var more = FFXU.Runtime.UI.MessageView.Layout("{10:30}A\n{10:31}B\n{10:32}C", 2, 0);
+            Assert.That(more.Options, Is.EqualTo(new[] { "A", "B" }));
+            Assert.That(more.Lines, Is.Not.Null);
+            Assert.That(more.Lines!.Row, Is.EqualTo(new[] { 0, 1, -1 }));
+        }
+
+        [Test]
+        public void APlacedPlayerBeforeTheFirstRowStartsInTheRowsColumn()
+        {
+            // lane B180 (owner 2026-12-10 00:39, "names not aligned once selected"): Assign Positions takes the row mark
+            // off a player once placed; the first placed is then the window's body, which began at the window's edge
+            // while the rows' names began after their cursor cell
+            const string text = "{09:30}{0a:42}Placed0\n{0a:41}{10:30}P0\n{10:31}P1\n{0a:42}Placed1{0a:41}\n{10:32}P2";
+            var view = FFXU.Runtime.UI.MessageView.Layout(text, 3, 0);
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(view.Body), Does.Contain("Placed0"), "the first placed is the body");
+            Assert.That(view.Lines!.Row, Is.EqualTo(new[] { 0, 1, -1, 2 }), "the next placed are lines among the rows");
+            // a blitz window at the game's pitch with a one-column list: its body in the rows' text column
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(true, 3, false), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(false, 3, false), Is.False, "FFXU's own windows keep theirs");
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(true, 0, false), Is.False, "no rows: no cursor column");
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(true, 30, true), Is.False, "a grid places its own cells");
+            // the indent is the rows' measured text start, or the row style's until they are laid out
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(41f), Is.EqualTo(41f));
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(float.NaN), Is.EqualTo(FFXU.Runtime.UI.MessageView.RowTextIndent));
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(0f), Is.EqualTo(FFXU.Runtime.UI.MessageView.RowTextIndent));
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(1000f), Is.EqualTo(FFXU.Runtime.UI.MessageView.RowTextIndent));
+            // the fallback is the stylesheet's own row edge, padding and cursor cell
+            string uss = System.IO.File.ReadAllText(System.IO.Path.Combine(UnityEngine.Application.dataPath,
+                "FFXU/Runtime/UI/Resources/ffxu.uss"));
+            Assert.That(UssPx(uss, ".ui-row {", "border-left-width"), Is.EqualTo(FFXU.Runtime.UI.MessageView.UiRowEdge));
+            Assert.That(UssPx(uss, ".ui-row {", "padding-left"), Is.EqualTo(FFXU.Runtime.UI.MessageView.UiRowPadding));
+            Assert.That(UssPx(uss, ".ui-cursor {", "min-width"), Is.EqualTo(FFXU.Runtime.UI.MessageView.UiCursorWidth));
+        }
+
+        private static float UssPx(string uss, string rule, string property)
+        {
+            int at = uss.IndexOf(rule, System.StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThanOrEqualTo(0), rule);
+            int end = uss.IndexOf('}', at);
+            int p = uss.IndexOf(property + ":", at, end - at, System.StringComparison.Ordinal);
+            Assert.That(p, Is.GreaterThanOrEqualTo(0), rule + " " + property);
+            int v = p + property.Length + 1, px = uss.IndexOf("px", v, System.StringComparison.Ordinal);
+            return float.Parse(uss.Substring(v, px - v).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        [Test]
+        public void APickOnAShownLineWalksTheGamesRowNotTheLine()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            var list = new FFXU.Runtime.UI.MenuList(root, "rows", false);
+            list.GameRows = new[] { 0, 1, -1, 2 };
+            list.AbsoluteCursor = 0;
+            list.Present(new[] { "a", "b", "placed", "c" }, 0, 0, new[] { true, true, false, true }, null);
+            list.Select(3, false);
+            Assert.That(list.Pending, Is.EqualTo(2), "the fourth line is the game's third row");
+            list.Select(2, false);
+            Assert.That(list.Pending, Is.EqualTo(2), "a shown-only line picks nothing");
+            Assert.That(list.RowActive(2), Is.False);
+        }
+
+        [Test]
+        public void BlankTrailingLinesAfterRowMarksDoNotEmitSpuriousRowLines()
+        {
+            // review: 19 EN cloister/dialogue windows and 46 JP menus put {09:30} or full-width spaces on a new line
+            // before the next {10:3x}; that blank tail must not trigger RowLines or disable SetCells on a grid
+            var cloister = FFXU.Runtime.UI.MessageView.Layout("{09:30}{10:30}Touch glyph.\n{09:30}{10:31}Cancel.", 2, 0);
+            Assert.That(cloister.Options, Is.EqualTo(new[] { "Touch glyph.", "Cancel." }));
+            Assert.That(cloister.Lines, Is.Null, "blank control-code tail is not an extra display line");
+
+            var jpMenu = FFXU.Runtime.UI.MessageView.Layout("{09:30}Head\n\u3000\u3000{10:30}A\n\u3000\u3000{10:31}B", 2, 0);
+            Assert.That(jpMenu.Options, Is.EqualTo(new[] { "A", "B" }));
+            Assert.That(jpMenu.Lines, Is.Null, "full-width spaces before next mark are not an extra line");
+
+            var jpGrid = FFXU.Runtime.UI.MessageView.Layout(
+                "{09:30}Wait\n\u3000\u3000{10:30}End\n\u3000\u3000{10:31}01\u3000{10:33}03\n\u3000\u3000{10:32}02\u3000{10:34}04", 5, 0);
+            Assert.That(jpGrid.Lines, Is.Null, "a grid with full-width-space line indents keeps Lines null for SetCells");
+            Assert.That(jpGrid.Options.Length, Is.EqualTo(5));
+
+            // Save Sphere: greyed disabled line between Save and Cancel IS a real display-only line
+            var save = FFXU.Runtime.UI.MessageView.Layout(
+                "{09:30}{10:30}Save\n{0a:52}Play blitzball{0a:41}\n{10:31}Cancel", 2, 0);
+            Assert.That(save.Options, Is.EqualTo(new[] { "Save", "Cancel" }));
+            Assert.That(save.Lines, Is.Not.Null);
+            Assert.That(save.Lines!.Row, Is.EqualTo(new[] { 0, -1, 1 }));
+        }
+
+        [Test]
+        public void BlitzCardsPlaceMarkClearOfChoiceWindowAndFollowClassicLook()
+        {
+            foreach (var panel in new[] { new UnityEngine.Vector2(1280f, 720f), new UnityEngine.Vector2(1707f, 720f) })
+            {
+                var frame = FFXU.Runtime.UI.MessageView.DesignFrame(panel);
+                var setMark = BlitzCards.SetupOrigin(panel, markMode: false);
+                var mark = BlitzCards.SetupOrigin(panel, markMode: true);
+                Assert.That(setMark.x, Is.GreaterThanOrEqualTo(frame.x + frame.width * 0.58f),
+                    $"{panel}: Set Mark card sits in empty right half");
+                Assert.That(mark.x, Is.LessThan(frame.x + frame.width * 0.05f),
+                    $"{panel}: Mark card sits in empty bottom-left panel, clear of top-right Mark choice window");
+                Assert.That(mark.y, Is.GreaterThanOrEqualTo(frame.y + frame.height * 0.54f),
+                    $"{panel}: Mark card clears top-left player list");
+            }
+
+            var root = new UnityEngine.UIElements.VisualElement();
+            var cards = new BlitzCards(root);
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                cards.Cover(false);
+                Assert.That(cards.TechBox.ClassListContains("blitz-card-classic"), Is.True);
+                Assert.That(cards.SetupBox.ClassListContains("blitz-card-classic"), Is.True);
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                cards.Cover(false);
+                Assert.That(cards.TechBox.ClassListContains("blitz-card-classic"), Is.False);
+                Assert.That(cards.SetupBox.ClassListContains("blitz-card-classic"), Is.False);
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+            }
+
+            // non-pass/non-shoot techs (tackle/passive, flags == 0) are omitted from the Action Commands tech card
+            var state = new BlitzState();
+            state.Flags = BlitzState.FlagActive | BlitzState.FlagActionMenu;
+            state.Holder = 0; state.HolderHp = 119; state.TechCount = 3;
+            state.TechId[0] = 3; state.TechFlags[0] = BlitzState.TechShoot; state.TechCost[0] = 140;
+            state.TechId[1] = 23; state.TechFlags[1] = 0; state.TechCost[1] = 30; // Tackle: not pass/shoot
+            state.TechId[2] = 14; state.TechFlags[2] = BlitzState.TechPass | BlitzState.TechAffordable; state.TechCost[2] = 50;
+            cards.RenderTechs(state, null);
+            Assert.That(cards.TechText, Does.Contain("#3").And.Contain("Shoot").And.Contain("| 140 HP (off)"));
+            Assert.That(cards.TechText, Does.Contain("#14").And.Contain("Pass").And.Contain("| 50 HP"));
+            Assert.That(cards.TechText, Does.Not.Contain("#23"), "tackle/passive techs are not shown on pass/shoot card");
+
+            // only non-pass/non-shoot techs equipped -> None equipped
+            state.TechCount = 1;
+            state.TechId[0] = 23; state.TechFlags[0] = 0; state.TechCost[0] = 30;
+            cards.RenderTechs(state, null);
+            Assert.That(cards.TechText, Does.Contain("None equipped"));
         }
 
         [Test]

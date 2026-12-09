@@ -180,6 +180,26 @@ namespace FFXU.Runtime.UI
         internal static bool UsesGamePitch(bool blitzWindow, string body, int rows) =>
             blitzWindow && LineCount(body) + rows > 1;
 
+        /// <summary>
+        /// Lane B180 (owner 2026-12-10 00:39, "names not aligned once selected"): the game draws a window's text lines
+        /// and its rows in one column, its hand cursor left of them. Assign Positions takes the row mark off each player
+        /// placed (blue, then never picked), so the ones placed before the first row become body lines; FFXU drew the
+        /// body at the window's edge and the rows after their cursor cell, and a name jumped left when picked. A
+        /// blitzball window at the game's pitch with a one-column list starts its body where the rows' text starts.
+        /// </summary>
+        internal static bool BodyAtRowText(bool pitched, int rows, bool grid) => pitched && rows > 0 && !grid;
+
+        /// <summary>
+        /// Where a row's text starts in its row (UI points): the row's edge and padding (<c>.ui-row</c>) and the cursor
+        /// cell (<c>.ui-cursor</c>); the body's indent until the rows are laid out and can be measured.
+        /// </summary>
+        internal const float RowTextIndent = UiRowEdge + UiRowPadding + UiCursorWidth;
+        internal const float UiRowEdge = 3f, UiRowPadding = 10f, UiCursorWidth = 22f;
+
+        /// <summary>The body's indent from a measured row text start (<paramref name="measured"/>, NaN unknown).</summary>
+        internal static float BodyIndent(float measured) =>
+            float.IsFinite(measured) && measured > 0f && measured < 4f * RowTextIndent ? measured : RowTextIndent;
+
         /// <summary>The lines a laid-out body has (0 for none).</summary>
         internal static int LineCount(string body)
         {
@@ -262,48 +282,208 @@ namespace FFXU.Runtime.UI
         internal static string PitchLineTag(float pitch) =>
             "<line-height=" + (Mathf.Round(pitch * 10f) / 10f).ToString("0.#", CultureInfo.InvariantCulture) + "px>";
 
-        public static (string Body, string[] Options, int Cursor) Layout(string text, int options, int choice) =>
+        public static (string Body, string[] Options, int Cursor, RowLines Lines) Layout(string text, int options, int choice) =>
             Layout(text, options, choice, ReferencePenScale);
 
+        /// <summary>
+        /// Lane B180: a window's rows as drawn, when the game shows lines among them that its cursor never stops on (no
+        /// row mark: bltz0200's Assign Positions lists the players already placed so, in blue, between the ones to
+        /// pick). <see cref="Row"/> is each line's row in the game's list, -1 for a line that is only shown.
+        /// </summary>
+        public sealed class RowLines
+        {
+            public readonly string[] Text;
+            public readonly int[] Row;
+            internal RowLines(List<string> text, List<int> row) { Text = text.ToArray(); Row = row.ToArray(); }
+            /// <summary>The line the game's row <paramref name="row"/> is drawn on, -1 none.</summary>
+            public int LineOf(int row) => row < 0 ? -1 : Array.IndexOf(Row, row);
+        }
+
         /// <param name="penScale">UI points per PS2 x unit for the game's text columns (<see cref="PenScale"/>).</param>
-        public static (string Body, string[] Options, int Cursor) Layout(string text, int options, int choice, float penScale)
+        /// <returns>
+        /// The body, the rows the game's cursor walks, its row, and (lane B180) the lines as drawn when the game shows
+        /// lines among its rows that are never picked (null when every line is a row).
+        /// </returns>
+        public static (string Body, string[] Options, int Cursor, RowLines Lines) Layout(string text, int options, int choice,
+            float penScale)
         {
             var format = new Markup(true, penScale);
-            if (choice < 0 || options <= 0) return (format.Format(text), Array.Empty<string>(), -1);
-            var starts = new int[options];
-            var ends = new int[options];
-            int found = 0;
-            for (int i = 0; found < options && i < text.Length; i++)
-            {
-                if (text[i] != '{') continue;
-                if (i + 1 < text.Length && text[i + 1] == '{') { i++; continue; }
-                if (i + 6 >= text.Length || text[i + 6] != '}' ||
-                    !text.AsSpan(i + 1, 3).SequenceEqual("10:".AsSpan()) ||
-                    !HexByte(text.AsSpan(i + 4, 2), out byte mark) || mark != 0x30 + found) continue;
-                starts[found] = i;
-                ends[found++] = i + 7;
-            }
+            if (choice < 0 || options <= 0) return (format.Format(text), Array.Empty<string>(), -1, null);
+            var marks = RowMarks(text, options);
             var rows = new string[options];
+            RowLines lines = null;
             string body;
-            if (found == options)
+            if (marks != null)
             {
-                body = format.Format(text.Substring(0, starts[0]));
-                for (int i = 0; i < options; i++)
+                // lane B180: the rows in the game's order (their marks), each the text up to the next mark in the text,
+                // without the pen moves that place the next one (the Set Techs grid lists its rows column by column,
+                // three marks a line); the lines after a row's own that carry no mark are shown, never picked
+                List<string> shownText = null;
+                List<int> shownRow = null;
+                body = format.Format(text.Substring(0, marks[0].Start));
+                for (int k = 0; k < marks.Length; k++)
                 {
-                    int end = i + 1 < options ? starts[i + 1] : text.Length;
-                    rows[i] = format.Format(text.Substring(ends[i], end - ends[i]));
+                    int end = k + 1 < marks.Length ? marks[k + 1].Start : text.Length;
+                    string raw = RowText(text, marks[k].End, end);
+                    int index = marks[k].Index < options ? marks[k].Index : -1;
+                    int br = raw.IndexOf('\n');
+                    string own = br < 0 ? raw : RowText(raw, 0, br);
+                    string row = format.Format(own);
+                    if (index >= 0) rows[index] = row;
+                    List<string> extras = null;
+                    if (br >= 0)
+                    {
+                        foreach (var extra in raw.Substring(br + 1).Split('\n'))
+                        {
+                            string rawLine = RowText(extra, 0, extra.Length);
+                            if (IsBlank(Clean(rawLine))) continue;
+                            extras ??= new List<string>();
+                            extras.Add(rawLine);
+                        }
+                    }
+                    if (extras == null && index >= 0)
+                    {
+                        shownText?.Add(row); shownRow?.Add(index);
+                        continue;
+                    }
+                    if (shownText == null)
+                    {
+                        // the lines so far were each a row
+                        shownText = new List<string>(); shownRow = new List<int>();
+                        for (int j = 0; j < k; j++)
+                            if (marks[j].Index < options) { shownText.Add(rows[marks[j].Index]); shownRow.Add(marks[j].Index); }
+                            else { shownText.Add(format.Format(RowText(text, marks[j].End, marks[j + 1].Start))); shownRow.Add(-1); }
+                    }
+                    shownText.Add(row); shownRow!.Add(index);
+                    if (extras != null)
+                        foreach (var rawLine in extras)
+                        {
+                            shownText.Add(format.Format(rawLine)); shownRow.Add(-1);
+                        }
                 }
+                if (shownText != null) lines = new RowLines(shownText, shownRow!);
             }
             else
             {
                 // Some windows do not mark their rows; those put the options on the last lines.
-                var lines = text.Trim('\r', '\n', ' ').Split('\n');
-                if (options > lines.Length) return (format.Format(text), Array.Empty<string>(), -1);
-                int first = lines.Length - options;
-                body = format.Format(string.Join("\n", lines, 0, first));
-                for (int i = 0; i < options; i++) rows[i] = format.Format(lines[first + i]);
+                var all = text.Trim('\r', '\n', ' ').Split('\n');
+                if (options > all.Length) return (format.Format(text), Array.Empty<string>(), -1, null);
+                int first = all.Length - options;
+                body = format.Format(string.Join("\n", all, 0, first));
+                for (int i = 0; i < options; i++) rows[i] = format.Format(all[first + i]);
             }
-            return (body, rows, choice < options ? choice : -1);
+            return (body, rows, choice < options ? choice : -1, lines);
+        }
+
+        /// <summary>A row's mark (<c>{10:xx}</c>) in the text: its row, where it is, its line and its pen column.</summary>
+        internal struct RowMark
+        {
+            internal int Index, Start, End, Line;
+            /// <summary>The pen's x in PS2 units where the row starts (<c>{07:40..bf}</c> before it on its line; 0 none).</summary>
+            internal int PenX;
+        }
+
+        /// <summary>The most row marks a text may carry (<c>{10:30}</c>..<c>{10:7f}</c>).</summary>
+        internal const int MaxMarks = 0x50;
+
+        /// <summary>
+        /// Lane B180: every row mark (<c>{10:30+r}</c>) in text order, or null unless the game's rows 0..<paramref
+        /// name="options"/>-1 are each marked once and any marks past them follow on (then the rows are the last lines).
+        /// Before, the marks had to come in row order and the rows stopped at the game's count, so a window that lists
+        /// its rows in columns (bltz0200's Set Techs: rows 0, 10, 20 on its first line) lost all its rows and its cursor
+        /// (the owner, 2026-12-09 19:06), and the lines marked past the game's rows ran into the last row (Assign
+        /// Positions' placed players drawn over each other, 2026-12-10 00:39).
+        /// </summary>
+        internal static RowMark[] RowMarks(string text, int options)
+        {
+            if (string.IsNullOrEmpty(text) || options <= 0 || options > MaxMarks) return null;
+            RowMark[] marks = null;
+            ulong seenLow = 0, seenHigh = 0;
+            int found = 0, top = -1, line = -1, pen = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '\n') { if (line >= 0) line++; pen = 0; continue; }
+                if (c != '{') continue;
+                if (i + 1 < text.Length && text[i + 1] == '{') { i++; continue; }
+                if (i + 6 >= text.Length || text[i + 6] != '}' || text[i + 3] != ':' || !HexByte(text.AsSpan(i + 4, 2), out byte arg))
+                    continue;
+                if (text[i + 1] == '0' && text[i + 2] == '7')
+                {
+                    if (arg >= 0x40 && arg < 0xc0) pen = (arg - 0x40) * 4;
+                    continue;
+                }
+                if (text[i + 1] != '1' || text[i + 2] != '0' || arg < 0x30 || arg - 0x30 >= MaxMarks) continue;
+                int row = arg - 0x30;
+                ulong bit = 1UL << (row & 63);
+                if (row < 64 ? (seenLow & bit) != 0 : (seenHigh & bit) != 0) return null;
+                if (row < 64) seenLow |= bit; else seenHigh |= bit;
+                if (line < 0) line = 0;
+                marks ??= new RowMark[MaxMarks];
+                marks[found++] = new RowMark { Index = row, Start = i, End = i + 7, Line = line, PenX = pen };
+                top = Math.Max(top, row);
+                i += 6;
+            }
+            // the game's rows each once, and the extra lines numbered on from them without a gap
+            if (marks == null || found != top + 1 || top + 1 < options) return null;
+            Array.Resize(ref marks, found);
+            return marks;
+        }
+
+        /// <summary>A row's text between its mark and the next: the trailing pen moves and blank lines dropped.</summary>
+        private static string RowText(string text, int from, int to)
+        {
+            while (true)
+            {
+                while (to > from && (text[to - 1] == '\n' || text[to - 1] == '\r' || text[to - 1] == ' ')) to--;
+                if (to - from >= 7 && text[to - 1] == '}' && text[to - 7] == '{' && text[to - 6] == '0' && text[to - 5] == '7'
+                    && text[to - 4] == ':' && !(to - 8 >= from && text[to - 8] == '{'))
+                { to -= 7; continue; }
+                break;
+            }
+            return text.Substring(from, to - from);
+        }
+
+        /// <summary>
+        /// Lane B180: where each row of a window that lays its rows in columns sits (its line under the first row line,
+        /// its pen x in PS2 units), in row order; null for a plain one-column list. The game's cursor still walks the
+        /// rows in their order (Up/Down and Left/Right step one, TOFuncPadMessageSelect), only the drawing is a grid.
+        /// </summary>
+        internal static (int Line, int PenX)[] RowCells(string text, int options)
+        {
+            var marks = RowMarks(text, options);
+            if (marks == null || marks.Length != options) return null;
+            bool grid = false;
+            for (int k = 1; k < marks.Length && !grid; k++) grid = marks[k].Line == marks[k - 1].Line || marks[k].PenX != marks[0].PenX;
+            if (!grid) return null;
+            int first = marks[0].Line;
+            var cells = new (int, int)[options];
+            foreach (var m in marks) cells[m.Index] = (m.Line - first, m.PenX);
+            return cells;
+        }
+
+        /// <summary>
+        /// Lane B180: the boxes of <see cref="RowCells"/> in the row list (UI points): a column per pen x, as wide as
+        /// the gap to the next (the last as wide as the widest), a line per <paramref name="rowHeight"/>.
+        /// </summary>
+        internal static Rect[] CellRects((int Line, int PenX)[] cells, float penScale, float rowHeight)
+        {
+            if (cells == null || cells.Length == 0 || !(rowHeight > 0) || !(penScale > 0)) return null;
+            var columns = new List<int>();
+            foreach (var c in cells) if (!columns.Contains(c.PenX)) columns.Add(c.PenX);
+            columns.Sort();
+            float widest = 0f;
+            for (int k = 0; k + 1 < columns.Count; k++) widest = Mathf.Max(widest, (columns[k + 1] - columns[k]) * penScale);
+            if (widest <= 0f) widest = 160f;
+            var rects = new Rect[cells.Length];
+            for (int i = 0; i < cells.Length; i++)
+            {
+                int k = columns.IndexOf(cells[i].PenX);
+                float x = (columns[k] - columns[0]) * penScale;
+                float w = k + 1 < columns.Count ? (columns[k + 1] - columns[k]) * penScale : widest;
+                rects[i] = new Rect(x, cells[i].Line * rowHeight, w, rowHeight);
+            }
+            return rects;
         }
 
         private static bool HexByte(ReadOnlySpan<char> s, out byte value) =>
@@ -821,6 +1001,14 @@ namespace FFXU.Runtime.UI
             return true;
         }
 
+        /// <summary>
+        /// Lane B180: whether a hover moves the game's cursor in event <paramref name="ev"/>. Not in a blitzball match
+        /// (lane B154: its play menu runs on a timer and a pointer resting over it would pick); in the team menus
+        /// (<c>bltz0200</c>: no clock) it does, so the pointer marks the row it is on as keys and pad do.
+        /// </summary>
+        internal static bool HoverPicks(string ev) =>
+            !IsBlitzEvent(ev) || ev.IndexOf("bltz0200", StringComparison.Ordinal) >= 0;
+
         /// <summary>Lane B154: a blitzball event (<c>bl/bltz*</c>: the matches, the tutorial, the results).</summary>
         internal static bool IsBlitzEvent(string ev) =>
             ev != null && ev.IndexOf("bltz", StringComparison.Ordinal) >= 0;
@@ -943,8 +1131,9 @@ namespace FFXU.Runtime.UI
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 bool blitz = IsBlitzEvent(snap.World.Event);
                 // Lane B167: a blitzball window of several lines at the game's line pitch, beside the game's own rows
+                int shownRowCount = layout.Lines != null ? layout.Lines.Text.Length : layout.Options.Length;
                 bool pitched = !OldPlace && !snap.World.Battle && frame.Known
-                    && UsesGamePitch(blitz, layout.Body, layout.Options.Length);
+                    && UsesGamePitch(blitz, layout.Body, shownRowCount);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
                     GameVerticalPadding(frame.Kind, pitchView, BareHere(snap.World.Battle, frame, layout.Options.Length)));
@@ -956,8 +1145,11 @@ namespace FFXU.Runtime.UI
                 // timer and a pointer resting over it would pick); a click still walks the cursor and confirms.
                 w.State = m.State;
                 w.TrackOpening(m.State, decoded, snap.Update);
-                w.Rows.HoverSelects = !IsBlitzEvent(snap.World.Event);
-                w.Rows.Present(layout.Options, layout.Cursor, w.Scope);
+                w.Rows.HoverSelects = HoverPicks(snap.World.Event);
+                var cells = blitz ? RowCells(decoded, m.Flags >> 8) : null;
+                w.PresentRows(layout.Options, layout.Cursor, layout.Lines, cells,
+                    viewKnown ? PenScale(view) : ReferencePenScale);
+                w.AlignBody(BodyAtRowText(w.Pitched, layout.Options.Length, cells != null));
                 Ui.Show(w.Panel, true);
                 w.Openness = frame.Known ? frame.Openness : -1;
                 w.Fade.Update(m.State, w.Openness, update);
@@ -1010,6 +1202,8 @@ namespace FFXU.Runtime.UI
                 {
                     w.Openness = -2;
                     w.ResetOpening();
+                    w.Rows.GameRows = null;
+                    w.Rows.AbsoluteCursor = -1;
                     w.Rows.Present(w.Options, -1, w.Scope);
                 }
                 w.State = 0;
@@ -1052,6 +1246,18 @@ namespace FFXU.Runtime.UI
             if (w.PitchTag.Length > 0 && body.StartsWith(w.PitchTag, StringComparison.Ordinal)) body = body.Substring(w.PitchTag.Length);
             body = body.Replace('\n', ' ');
             return $"{w.Fade.Opacity:F2} \"{(body.Length > 40 ? body.Substring(0, 40) : body)}\"";
+        }
+
+        /// <summary>
+        /// Lane B180 (checks): the rows FFXU draws for window <paramref name="id"/>: "no", or the shown row count, the
+        /// focused row, cells (a grid) and display-only lines (rows the game lists without a mark).
+        /// </summary>
+        internal string RowsForTest(int id)
+        {
+            if (!_windows.TryGetValue(id, out var w) || !w.Shown || !w.Rows.Shown) return "no";
+            var r = w.Rows;
+            return $"rows {r.ShownRows} cursor {r.Cursor} cells {(r.HasCells ? "yes" : "no")}"
+                + $" lines {(r.GameRows != null ? "yes" : "no")}";
         }
 
         /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the Remastered band), for
@@ -1203,6 +1409,44 @@ namespace FFXU.Runtime.UI
 
             private int _pitchLines;
             private Vector2 _pitchPad;
+            private bool[] _rowEnabled = Array.Empty<bool>();
+            private int _extraShown;
+
+            /// <summary>
+            /// Lane B180: the game's rows, with the lines it shows among them but never stops on (<paramref
+            /// name="lines"/>, drawn in place as the game draws them, their own row each); laid out in the game's
+            /// columns when <paramref name="cells"/> says so (one row a tap still).
+            /// </summary>
+            internal void PresentRows(string[] options, int cursor, RowLines lines, (int Line, int PenX)[] cells, float penScale)
+            {
+                int n;
+                if (lines == null)
+                {
+                    n = options.Length;
+                    Rows.GameRows = null;
+                    Rows.AbsoluteCursor = -1;
+                    Rows.Present(options, cursor, Scope);
+                }
+                else
+                {
+                    n = lines.Text.Length;
+                    if (_rowEnabled.Length != n) _rowEnabled = new bool[n];
+                    for (int i = 0; i < n; i++) _rowEnabled[i] = lines.Row[i] >= 0;
+                    Rows.GameRows = lines.Row;
+                    // the walk counts in the game's rows, not the lines drawn
+                    Rows.AbsoluteCursor = cursor;
+                    Rows.Present(lines.Text, lines.LineOf(cursor), Scope, _rowEnabled, null);
+                }
+                for (int i = 0; i < Math.Max(n, _extraShown); i++)
+                    Rows.RowElement(i)?.EnableInClassList("message-row-extra", lines != null && i < n && lines.Row[i] < 0);
+                _extraShown = n;
+                float height = float.IsNaN(Pitch) ? GridRowHeight : Pitch;
+                Rows.SetCells(cells != null && lines == null ? CellRects(cells, penScale, height) : null);
+                Panel.EnableInClassList("message-grid", cells != null && lines == null);
+            }
+
+            /// <summary>Lane B180: a grid row's height when the window keeps FFXU's line box (UI points).</summary>
+            internal const float GridRowHeight = 32f;
 
             /// <summary>
             /// Lane B154: a top set by <see cref="SeparateBare"/> (for the box <see cref="Place"/> last gave,
@@ -1263,6 +1507,27 @@ namespace FFXU.Runtime.UI
             }
 
             /// <summary>The opacity of the fade, set only when it changed (no style churn on a still window).</summary>
+            /// <summary>
+            /// Lane B180: the body's lines start where the rows' text does (<see cref="BodyAtRowText"/>), measured from
+            /// the first row as laid out (the cursor cell's width at this size), or at the window's edge again.
+            /// </summary>
+            internal void AlignBody(bool on)
+            {
+                float want = 0f;
+                if (on)
+                {
+                    var text = Rows.RowTextElement(0);
+                    float measured = text != null && Body.panel != null
+                        ? text.worldBound.xMin - Body.worldBound.xMin : float.NaN;
+                    want = BodyIndent(measured);
+                }
+                if (Mathf.Abs(want - _bodyIndent) < 0.5f) return;
+                _bodyIndent = want;
+                Body.style.paddingLeft = want > 0f ? want : StyleKeyword.Null;
+            }
+
+            private float _bodyIndent;
+
             internal void Draw()
             {
                 Shown = true;
@@ -1281,6 +1546,7 @@ namespace FFXU.Runtime.UI
                 Borderless = false;
                 PointAnchor = -1;
                 _tight = false;
+                AlignBody(false);
                 SetBare(false);
                 ResetOpening();
                 Openness = -1;
