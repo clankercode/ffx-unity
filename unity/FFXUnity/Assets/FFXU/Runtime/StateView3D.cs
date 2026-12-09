@@ -2052,6 +2052,7 @@ namespace FFXU.Runtime
                 float moved = (at - root.position).magnitude;
                 root.SetPositionAndRotation(at, turn);
                 SocketPlaced++;
+                Animation.RigReadAudit.NoteSocketPlaced();
                 if (moved > SocketFarthest) SocketFarthest = moved;
                 if (_socketLogged.Add(prop.Model))
                     Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,

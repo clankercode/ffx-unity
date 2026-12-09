@@ -234,7 +234,30 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private static readonly List<BoneWeight> Weights = new(8192);
         private static readonly List<Matrix4x4> Binds = new(160);
         private static readonly List<int> Indices = new(32768);
+        private static readonly List<SkinnedMeshRenderer> Skins = new(8);
         private static float[] _area = new float[8192];
+
+        /// <summary>
+        /// Lane B173: measures a character's skin through <see cref="Animation.IRigView"/> (its shown skinned renderers
+        /// and instance root), so replacements (such as <c>StandInHumanoid</c>) build their ragdoll plan from their own
+        /// skeleton and skin while Classic gives bit-identical results.
+        /// </summary>
+        public static bool Measure(Animation.IRigView rig, List<Transform> bones, List<int> parents, List<Matrix4x4> rests,
+            Matrix4x4[] bind, SkinMoment[] into, out float size)
+        {
+            size = 0;
+            if (rig.RootTransform is not { } root) return false;
+            Skins.Clear();
+            rig.SkinnedRenderers(Skins);
+            try
+            {
+                return MeasureSkins(root, Skins, bones, parents, rests, bind, into, out size);
+            }
+            finally
+            {
+                Skins.Clear();
+            }
+        }
 
         /// <summary>
         /// What each of <paramref name="bones"/> carries of a model's skin (by the skin's area, so a dense head of hair
@@ -257,46 +280,77 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var part in model.Parts)
             {
                 if (part.Renderer is not SkinnedMeshRenderer skin || part.Mesh == null || !part.Mesh.isReadable) continue;
-                // the skin's space carried to the model root's (each mesh may hang elsewhere under it)
-                var toRoot = root.worldToLocalMatrix * skin.transform.localToWorldMatrix;
-                var mesh = part.Mesh;
-                mesh.GetVertices(Vertices); mesh.GetBoneWeights(Weights); mesh.GetBindposes(Binds);
-                var joints = skin.bones;
-                if (Weights.Count != Vertices.Count || Binds.Count == 0 || joints.Length < Binds.Count) continue;
-                if (_area.Length < Vertices.Count) _area = new float[Mathf.NextPowerOfTwo(Vertices.Count)];
-                Array.Clear(_area, 0, Vertices.Count);
-                for (int sub = 0; sub < mesh.subMeshCount; sub++)
-                {
-                    if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
-                    mesh.GetIndices(Indices, sub);
-                    for (int t = 0; t + 2 < Indices.Count; t += 3)
-                    {
-                        int a = Indices[t], b = Indices[t + 1], c = Indices[t + 2];
-                        float third = Vector3.Cross(Vertices[b] - Vertices[a], Vertices[c] - Vertices[a]).magnitude / 6;
-                        _area[a] += third; _area[b] += third; _area[c] += third;
-                    }
-                }
-                var bone = new int[Binds.Count];
-                for (int j = 0; j < Binds.Count; j++)
-                {
-                    bone[j] = joints[j] != null && number.TryGetValue(joints[j], out int i) ? i : -1;
-                    if (bone[j] >= 0 && !known[bone[j]]) { bind[bone[j]] = toRoot * Binds[j].inverse; known[bone[j]] = true; }
-                }
-                for (int v = 0; v < Vertices.Count; v++)
-                {
-                    float area = _area[v];
-                    if (area <= 0) continue;
-                    var w = Weights[v];
-                    var p = toRoot.MultiplyPoint3x4(Vertices[v]);
-                    if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
-                    min = Vector3.Min(min, p); max = Vector3.Max(max, p);
-                    Carry(into, bone, w.boneIndex0, w.weight0 * area, p);
-                    Carry(into, bone, w.boneIndex1, w.weight1 * area, p);
-                    Carry(into, bone, w.boneIndex2, w.weight2 * area, p);
-                    Carry(into, bone, w.boneIndex3, w.weight3 * area, p);
-                }
-                any = true;
+                any |= AccumulateSkin(root, skin, part.Mesh, number, known, bind, into, ref min, ref max);
             }
+            return FinalizeMeasure(bones, parents, rests, known, bind, any, min, max, out size);
+        }
+
+        private static bool MeasureSkins(Transform root, List<SkinnedMeshRenderer> skins, List<Transform> bones, List<int> parents,
+            List<Matrix4x4> rests, Matrix4x4[] bind, SkinMoment[] into, out float size)
+        {
+            size = 0;
+            Array.Clear(into, 0, into.Length);
+            var known = new bool[bones.Count];
+            var number = new Dictionary<Transform, int>(bones.Count);
+            for (int i = 0; i < bones.Count; i++) number[bones[i]] = i;
+            Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+            bool any = false;
+            for (int s = 0; s < skins.Count; s++)
+            {
+                var skin = skins[s];
+                if (skin == null || skin.sharedMesh is not { isReadable: true } mesh) continue;
+                any |= AccumulateSkin(root, skin, mesh, number, known, bind, into, ref min, ref max);
+            }
+            return FinalizeMeasure(bones, parents, rests, known, bind, any, min, max, out size);
+        }
+
+        private static bool AccumulateSkin(Transform root, SkinnedMeshRenderer skin, Mesh mesh, Dictionary<Transform, int> number,
+            bool[] known, Matrix4x4[] bind, SkinMoment[] into, ref Vector3 min, ref Vector3 max)
+        {
+            // the skin's space carried to the model root's (each mesh may hang elsewhere under it)
+            var toRoot = root.worldToLocalMatrix * skin.transform.localToWorldMatrix;
+            mesh.GetVertices(Vertices); mesh.GetBoneWeights(Weights); mesh.GetBindposes(Binds);
+            var joints = skin.bones;
+            if (Weights.Count != Vertices.Count || Binds.Count == 0 || joints.Length < Binds.Count) return false;
+            if (_area.Length < Vertices.Count) _area = new float[Mathf.NextPowerOfTwo(Vertices.Count)];
+            Array.Clear(_area, 0, Vertices.Count);
+            for (int sub = 0; sub < mesh.subMeshCount; sub++)
+            {
+                if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
+                mesh.GetIndices(Indices, sub);
+                for (int t = 0; t + 2 < Indices.Count; t += 3)
+                {
+                    int a = Indices[t], b = Indices[t + 1], c = Indices[t + 2];
+                    float third = Vector3.Cross(Vertices[b] - Vertices[a], Vertices[c] - Vertices[a]).magnitude / 6;
+                    _area[a] += third; _area[b] += third; _area[c] += third;
+                }
+            }
+            var bone = new int[Binds.Count];
+            for (int j = 0; j < Binds.Count; j++)
+            {
+                bone[j] = joints[j] != null && number.TryGetValue(joints[j], out int i) ? i : -1;
+                if (bone[j] >= 0 && !known[bone[j]]) { bind[bone[j]] = toRoot * Binds[j].inverse; known[bone[j]] = true; }
+            }
+            for (int v = 0; v < Vertices.Count; v++)
+            {
+                float area = _area[v];
+                if (area <= 0) continue;
+                var w = Weights[v];
+                var p = toRoot.MultiplyPoint3x4(Vertices[v]);
+                if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
+                min = Vector3.Min(min, p); max = Vector3.Max(max, p);
+                Carry(into, bone, w.boneIndex0, w.weight0 * area, p);
+                Carry(into, bone, w.boneIndex1, w.weight1 * area, p);
+                Carry(into, bone, w.boneIndex2, w.weight2 * area, p);
+                Carry(into, bone, w.boneIndex3, w.weight3 * area, p);
+            }
+            return true;
+        }
+
+        private static bool FinalizeMeasure(List<Transform> bones, List<int> parents, List<Matrix4x4> rests,
+            bool[] known, Matrix4x4[] bind, bool any, Vector3 min, Vector3 max, out float size)
+        {
+            size = 0;
             // a bone the skin does not name (the nodes above the skeleton) sits where its parent and rest matrix put it
             for (int i = 0; i < bones.Count; i++)
                 if (!known[i]) bind[i] = (parents[i] >= 0 ? bind[parents[i]] : Matrix4x4.identity) * rests[i];
