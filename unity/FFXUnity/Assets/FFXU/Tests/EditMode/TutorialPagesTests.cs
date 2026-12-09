@@ -372,5 +372,49 @@ namespace FFXU.Tests
             Assert.That(rows.First, Is.EqualTo(16));
             Assert.That(rows.Active, Is.EqualTo(1));
         }
+
+        [Test]
+        public void TutorialOnlySkipStopsWhenTutorialEndsAndLeavesPostTutorialDialogueAlone()
+        {
+            foreach (double startSpeed in new[] { 1.0, 2.0 })
+            {
+                var skip = new CutsceneSkip();
+                double speed = startSpeed;
+                int taps = 0, cancelClears = 0;
+                // Mid-tutorial inside Aeons growth submenu while a message is typing (State == 1)
+                var mid = Snap((1u << 7) | (1u << 0x16));
+                mid.Update = 200;
+                mid.World.Map = 0x4b;
+                mid.Messages.Add(new Message { Window = 1, State = 1, Mode = 0, Choice = -1, Text = new byte[] { 0x30 } });
+
+                Assert.That(skip.OnChord(mid, false, null, false, speed, v => speed = v,
+                    k => { if (k == PcMenuRouting.CancelScan) cancelClears++; }, tutorialOnly: true),
+                    Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+                Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
+
+                // Tutorial ends and post-tutorial voiced dialogue opens immediately (PlayerControl still false)
+                var after = Snap(0);
+                after.Update = 205;
+                after.World.Map = 0x4b;
+                after.Messages.Add(new Message { Window = 1, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x31 } });
+                var stop = skip.Tick(after, false, false, true, 0, v => speed = v, (_, _) => taps++,
+                    k => { if (k == PcMenuRouting.CancelScan) cancelClears++; }, currentSpeed: speed);
+                Assert.That(stop, Is.EqualTo(CutsceneSkip.StopReason.TutorialEnd));
+                Assert.That(skip.Active, Is.False);
+                Assert.That(speed, Is.EqualTo(startSpeed), "speed must return to player speed after tutorial ends");
+                Assert.That(taps, Is.EqualTo(0), "post-tutorial dialogue must never be tapped");
+                Assert.That(cancelClears, Is.GreaterThanOrEqualTo(1));
+            }
+            // Non-tutorial Aeons, Customize, and Sphere Grid still refuse skip
+            foreach (uint mask in new[] { 1u << 7, 1u << 9, 1u << 0x13, 2u | (1u << 7) })
+            {
+                var s = Snap(mask);
+                s.World.Map = 0x4b;
+                if ((mask & (1u << 0x13)) != 0) s.SphereGrid.Open = true;
+                Assert.That(CutsceneSkip.TutorialActive(s), Is.False);
+                Assert.That(CutsceneSkip.TutorialGridOpen(s), Is.False);
+                Assert.That(CutsceneSkip.HasBlockingMenu(s), Is.True);
+            }
+        }
     }
 }

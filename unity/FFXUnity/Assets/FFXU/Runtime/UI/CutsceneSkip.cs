@@ -28,6 +28,7 @@ namespace FFXU.Runtime.UI
             Ui,
             GameStopped,
             Stalled,
+            TutorialEnd,
         }
 
         internal enum TriggerResult
@@ -148,6 +149,7 @@ namespace FFXU.Runtime.UI
         private int _tutorialWaitingWindow = -1;
         private uint _tutorialWaitingUpdate;
         private int _tutorialWaitingCount;
+        private bool _tutorialOnly;
 
         internal bool Active { get; private set; }
         internal double SavedSpeed { get; private set; } = 1.0;
@@ -255,7 +257,8 @@ namespace FFXU.Runtime.UI
             double currentSpeed,
             Action<double>? setSpeed,
             Action<int>? clearTap = null,
-            Func<double>? clock = null)
+            Func<double>? clock = null,
+            bool tutorialOnly = false)
         {
             if (Active)
             {
@@ -267,6 +270,7 @@ namespace FFXU.Runtime.UI
                 return skipMovie != null && skipMovie() ? TriggerResult.SkippedMovie : TriggerResult.Ignored;
             if (!CanStartInEngine(s, false, false)) return TriggerResult.Ignored;
             Active = true;
+            _tutorialOnly = tutorialOnly;
             SavedSpeed = currentSpeed > 0 ? currentSpeed : 1.0;
             LastStop = StopReason.None;
             Taps = 0;
@@ -298,6 +302,7 @@ namespace FFXU.Runtime.UI
         {
             if (!Active) return false;
             Active = false;
+            _tutorialOnly = false;
             LastStop = reason;
             _hasControlSince = false;
             _skippedMidMovie = false;
@@ -434,6 +439,7 @@ namespace FFXU.Runtime.UI
             if (movieActive)
             {
                 clearTap?.Invoke(ConfirmScan);
+                clearTap?.Invoke(PcMenuRouting.CancelScan);
                 ResetWaitingWindow();
                 if (skipMovie == null)
                 {
@@ -462,6 +468,11 @@ namespace FFXU.Runtime.UI
             }
 
             bool tutorial = TutorialActive(s) || TutorialGridOpen(s);
+            if (_tutorialOnly && !tutorial)
+            {
+                Cancel(setSpeed, StopReason.TutorialEnd, clearTap, currentSpeed);
+                return StopReason.TutorialEnd;
+            }
             if (tutorial && !s.World.PlayerControl)
             {
                 ulong key = ProgressKey(s);
@@ -482,6 +493,7 @@ namespace FFXU.Runtime.UI
             if (s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
             {
                 clearTap?.Invoke(ConfirmScan);
+                clearTap?.Invoke(PcMenuRouting.CancelScan);
                 ResetWaitingWindow();
                 if (!_hasControlSince)
                 {
