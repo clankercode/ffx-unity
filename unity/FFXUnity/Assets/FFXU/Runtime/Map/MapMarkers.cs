@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.RoomMap
 {
-    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest }
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination }
 
     /// <summary>
     /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
@@ -30,15 +30,18 @@ namespace FFXU.Runtime.RoomMap
         public float Facing;
         /// <summary>Shown beside it in the room map (null: none). Keep the same string while it does not change.</summary>
         public string? Label;
-        /// <summary>Drawing order, low first: 0 exits, 1 people, 2 things to walk to, 3 other sources, 4 the player.</summary>
+        /// <summary>Drawing order, low first: 0 exits, 1 people, 2 things to walk to, 3 other sources / destinations, 4 the player.</summary>
         public byte Layer;
+        /// <summary>Optional two-point line segment in Unity space (used by line destinations, worker types 2 and 5).</summary>
+        public Vector3 LineStart, LineEnd;
+        public bool HasLine;
 
         /// <summary>A marker of <paramref name="icon"/> with that icon's colour, order and rim behaviour.</summary>
         public static MapMarker Of(MarkerKind icon, Vector3 position) => new()
         {
             Position = position, Icon = icon, Colour = MapMarkers.Colour(icon), Size = 1, Facing = float.NaN,
-            Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Ping,
-            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.OpenedChest => 2, MarkerKind.Ping => 3, MarkerKind.Player => 4, _ => 1 })
+            Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Ping or MarkerKind.Destination,
+            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.OpenedChest => 2, MarkerKind.Ping or MarkerKind.Destination => 3, MarkerKind.Player => 4, _ => 1 })
         };
 
         /// <summary>The same, from a point in the game's field space (y down).</summary>
@@ -135,6 +138,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.OpenedChest => new Color32(194, 158, 96, 215),
             MarkerKind.Exit => new Color32(255, 200, 104, 255),
             MarkerKind.Ping => new Color32(255, 240, 150, 255),
+            MarkerKind.Destination => new Color32(255, 76, 68, 255),
             _ => new Color32(255, 255, 255, 255)
         };
 
@@ -142,6 +146,7 @@ namespace FFXU.Runtime.RoomMap
         public static float Radius(MarkerKind kind) => kind switch
         {
             MarkerKind.Player => 6.6f,
+            MarkerKind.Destination => 6.0f,
             MarkerKind.Party => 3.6f,
             MarkerKind.Person => 2.7f,
             MarkerKind.Creature => 3.1f,
@@ -154,7 +159,7 @@ namespace FFXU.Runtime.RoomMap
 
         internal static int Shape(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, _ => 0
+            MarkerKind.Player or MarkerKind.Destination => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, _ => 0
         };
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
         internal const int PointerShape = 5, PulseShape = 6;
@@ -177,8 +182,41 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public static float Reach(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, _ => 1.3f
+            MarkerKind.Player or MarkerKind.Destination => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, _ => 1.3f
         };
+
+        /// <summary>
+        /// Lane B183: unit screen-space direction for a red destination arrow, matching the game's
+        /// <c>rcbgGuideDrawPlayer</c> (<c>0x0091cf10</c>) and <c>Yn_GuideEdgeFade</c> (<c>0x0091f530</c>):
+        /// points from <paramref name="player"/> toward <paramref name="dest"/>, smoothly blending toward the
+        /// perpendicular into <paramref name="lineA"/>..<paramref name="lineB"/> when <paramref name="isLine"/> is set
+        /// and the player approaches within <c>0.2 * halfRadius</c> of the doorway segment.
+        /// </summary>
+        public static Vector2 DestinationDirection(Vector2 player, Vector2 dest, Vector2 lineA, Vector2 lineB, bool isLine, float halfRadius)
+        {
+            var toDest = dest - player;
+            var baseDir = toDest.sqrMagnitude > 1e-4f ? toDest.normalized : Vector2.up;
+            if (!isLine) return baseDir;
+            var ab = lineB - lineA;
+            float ab2 = ab.sqrMagnitude;
+            if (ab2 <= 1e-4f) return baseDir;
+            float uClamped = Mathf.Clamp01(Vector2.Dot(player - lineA, ab) / ab2);
+            var nearestSeg = lineA + ab * uClamped;
+            float dist = (player - nearestSeg).magnitude;
+            float hi = 0.20f * Mathf.Max(halfRadius, 1f);
+            if (dist >= hi) return baseDir;
+            float uLine = Vector2.Dot(player - lineA, ab) / ab2;
+            var toLine = (lineA + ab * uLine) - player;
+            if (toLine.sqrMagnitude <= 1e-4f) return baseDir;
+            var lineDir = toLine.normalized;
+            float lo = 0.15f * Mathf.Max(halfRadius, 1f);
+            float t = hi > lo ? Mathf.Clamp01((dist - lo) / (hi - lo)) : 1f;
+            float angLine = Mathf.Atan2(lineDir.y, lineDir.x);
+            float angBase = Mathf.Atan2(baseDir.y, baseDir.x);
+            float delta = Mathf.DeltaAngle(angLine * Mathf.Rad2Deg, angBase * Mathf.Rad2Deg) * Mathf.Deg2Rad;
+            float ang = angLine + delta * t;
+            return new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
+        }
 
         /// <summary>
         /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another.
