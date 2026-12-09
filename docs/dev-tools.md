@@ -1224,3 +1224,31 @@ for it.
   changes (`hokanBlends`), unblended motion snaps (`unblendedSnaps`), and the worst frame's bone step vs the game's
   motion.
 - Tests: `tools/unity.sh test EditMode Retarget`.
+
+### Clip overrides (lane B172)
+
+A pack's clip in place of a game motion (docs/modding.md, API 6) plays in `ClipLayerJob`, after the retarget in the
+pose batch. With nothing registered the batch does no clip work at all. The clip's turn is made in the canonical frame
+and taken into each model's own bone frame (`RetargetRig.ClipAlign`: identity for the stand-in, a half turn about x for
+the game's y-down models).
+
+- **`--selftest-game-frames`** with a clip on screen appends a `clip:` summary per case and writes
+  `DIR/LABEL-clip.csv`: per drawn frame and clip-layered character, the update, alpha, motion, the game frame drawn,
+  the clip frame and clip time (s), the fade weight, the step gap and the pose error. PASS needs:
+  - `worstGap` ≤ 0.01 clip frames: each drawn frame's clip step equals the game's step scaled to the clip
+    (frames ÷ the motion's length), through both loops' wraps;
+  - `backward` 0;
+  - `worstPose` ≤ 0.05°: each tracked bone's drawn local against the clip's own pose at that clip frame (the managed
+    sampler), on frames without a fade.
+
+  `still` counts frames the clip stood while the game moved.
+- A run with the sample pack on the stand-in, devsave 7 at ×1/×2/×4 and 60/144 fps:
+
+```sh
+tools/xleft.sh run --headless --fresh --timeout 300 -- --devsave=7 --anim-standin=c001 --mods \
+  --mods-dir=<box copy of samples/mods> --selftest-game-frames=clips --frames-seconds=6 \
+  --frames-plan=7@1@60,7@2@60,7@4@60,7@1@144,7@2@144,7@4@144
+```
+
+- `tools/make-wave-clip.py [out]` writes the sample's clip (an original wave from sines).
+- Tests: `tools/unity.sh test EditMode "ClipOverride|Modding"`.

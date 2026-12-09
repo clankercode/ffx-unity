@@ -36,6 +36,8 @@ namespace FFXU.Runtime.Animation
         public float PositionScale;
         /// <summary>1: the bone takes the element's scale (the identity rig or matched c10x), else unit scale.</summary>
         public byte ScaleFromGame;
+        /// <summary>Lane B172: the bone's rest rotation in skel (its parents' rests composed), for pack clips.</summary>
+        public quaternion RestGlobal;
         /// <summary>Lane B176: for an unmapped helper bone with no mapped ancestor (and not cloth-driven), the nearest
         /// mapped bone index it follows rigidly (-1: normal hierarchy).</summary>
         public int FollowBone;
@@ -85,6 +87,10 @@ namespace FFXU.Runtime.Animation
         public bool HasFollowers => HelperFollowers > 0;
         /// <summary>The shown bone index per mapped canonical name (empty for identity).</summary>
         public readonly Dictionary<string, int> ByName;
+        /// <summary>Lane B172: skel → the canonical clip frame of pack clips (y up, facing +z, right +x: the stand-in's
+        /// own space). Identity for the stand-in; a game model comes in y-down under an instance root turned half about
+        /// z, so its bones' frame is the canonical one turned half about x.</summary>
+        public readonly quaternion ClipAlign;
         /// <summary>The Hips' game-joint scale (skel per C unit), for the log.</summary>
         public float HipsScale => ByName.TryGetValue(CanonicalRig.Hips, out int h) ? Bones[h].PositionScale : 0f;
 
@@ -93,6 +99,8 @@ namespace FFXU.Runtime.Animation
         {
             Bones = bones; Elements = elements; AlignRotation = rotation; AlignScale = scale; AlignOffset = offset;
             Mapped = mapped; Identity = identity; ShrinkHidden = shrinkHidden; ByName = byName; HelperFollowers = helperFollowers;
+            // both shown spaces (skel, and the stand-in's) sit in C through their alignment: skel → C → the stand-in's
+            ClipAlign = math.normalize(math.mul(math.inverse((quaternion)StandInHumanoid.Alignment), rotation));
         }
 
         /// <summary>
@@ -113,6 +121,7 @@ namespace FFXU.Runtime.Animation
                 {
                     Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
                     RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale, PositionScale = 1f,
+                    RestGlobal = math.normalize(math.mul(d.Parent >= 0 ? bones[d.Parent].RestGlobal : quaternion.identity, rest.Rotation)),
                     FollowBone = -1, FollowRotOffset = quaternion.identity,
                 };
                 if (d.Element < 0) continue;
@@ -175,7 +184,7 @@ namespace FFXU.Runtime.Animation
                 {
                     Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
                     RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale,
-                    PositionScale = 1f / Mathf.Max(alignScale, 1e-6f),
+                    PositionScale = 1f / Mathf.Max(alignScale, 1e-6f), RestGlobal = gRot[i],
                     FollowBone = -1, FollowRotOffset = quaternion.identity,
                 };
             }
@@ -354,7 +363,7 @@ namespace FFXU.Runtime.Animation
                 {
                     Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
                     RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale,
-                    PositionScale = 1f, FollowBone = -1, FollowRotOffset = quaternion.identity,
+                    PositionScale = 1f, FollowBone = -1, FollowRotOffset = quaternion.identity, RestGlobal = gRot[i],
                 };
                 if (rawElem >= 0 && match.TryMap(rawElem, out int lowElem, out Matrix4x4 offsetMat, out bool hasOffset))
                 {
@@ -506,6 +515,8 @@ namespace FFXU.Runtime.Animation
         public RetargetReport.Numbers? Report;
         /// <summary>The game model's rig map (a replacement's feet); null for identity.</summary>
         public RigMap? GameMap;
+        /// <summary>Lane B172: the clip layer (pack clips by motion id), made when a registration first covers it.</summary>
+        public ClipLayerState? Clip;
 
         public RetargetState(RetargetRig rig)
         {
@@ -523,6 +534,7 @@ namespace FFXU.Runtime.Animation
             LastReusedPast = false;
             LastBlend = false;
             LastAlpha = 1f;
+            Clip?.Reset();
             _via.Clear();
         }
 
