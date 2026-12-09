@@ -745,7 +745,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   max 400), clear of the stat boxes and clock at 16:9, 4:3, 21:9, Classic square. Text findings, not FFXU bugs:
   `bltz0002` (map 352, an unused copy) is 68/68 "Msg Missing" placeholders in the game's own files; kana names are
   devsave + `--language=jp` (B171). Blitz|UiText|Message 77/77. Follow-ups: the blitz self-test times out in half 2;
-  a picture with five stat rows top right.
+  a picture with five stat rows top right; no picture of the fixed build (8550240b) yet: the review's live run took
+  none, so owner check 164 is its first look.
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 
