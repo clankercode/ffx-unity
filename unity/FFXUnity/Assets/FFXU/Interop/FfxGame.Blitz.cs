@@ -10,15 +10,46 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_blitz_state(IntPtr g, byte[] buffer, uint cap);
 
-        private bool _noBlitzState;
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_blitz_name(IntPtr g, uint dict, uint entry, byte[] buffer, uint cap);
+
+        private bool _noBlitzState, _noBlitzName;
+
+        /// <summary>The macro dictionaries <see cref="BlitzName"/> reads: the blitzball players and the techniques.</summary>
+        public const int BlitzPlayers = 26, BlitzTechs = 27;
 
         /// <summary>
-        /// Copies the newest update's match record ("FXBZ", 384 bytes) into <paramref name="buffer"/> (at least 384
-        /// bytes). Returns 384 while a match runs; 0 otherwise, without a game, or with an older native library.
+        /// Lane B180: entry <paramref name="entry"/> of the game's macro dictionary <paramref name="dict"/>
+        /// (<see cref="BlitzPlayers"/>, <see cref="BlitzTechs"/>) as the game's encoded bytes, read at an update boundary
+        /// of a match or the team menus; null when not read, out of range or with an older native library.
+        /// </summary>
+        public byte[]? BlitzName(int dict, int entry)
+        {
+            if (_game == IntPtr.Zero || _noBlitzName || dict < 0 || entry < 0) return null;
+            try
+            {
+                var buffer = new byte[80];
+                int n = ffxu_blitz_name(_game, (uint)dict, (uint)entry, buffer, (uint)buffer.Length);
+                if (n <= 0 || n >= buffer.Length) return null;
+                var bytes = new byte[n];
+                Array.Copy(buffer, bytes, n);
+                return bytes;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noBlitzName = true;
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Copies the newest update's record ("FXBZ" v2, 800 bytes) into <paramref name="buffer"/> (at least 800
+        /// bytes). Returns 800 while a match or the team menus run; 0 otherwise, without a game, or with an older native
+        /// library.
         /// </summary>
         public int BlitzState(byte[] buffer)
         {
-            if (_game == IntPtr.Zero || _noBlitzState || buffer == null || buffer.Length < 384) return 0;
+            if (_game == IntPtr.Zero || _noBlitzState || buffer == null || buffer.Length < 800) return 0;
             try
             {
                 return Math.Max(0, ffxu_blitz_state(_game, buffer, (uint)buffer.Length));
