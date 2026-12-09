@@ -41,6 +41,9 @@ namespace FFXU.Runtime.Looks.Fire
         private float _walkSeconds;
         private float _turnDeg = 180f;
         private int _vfxCostSeconds;
+        private string? _giveFirestrike;
+        private string? _party;
+        private int _weaponShots;
         private bool _done;
 
         private readonly ConcurrentQueue<(string Path, byte[] Pixels, int Width, int Height)> _queue =
@@ -91,6 +94,22 @@ namespace FFXU.Runtime.Looks.Fire
             if (float.TryParse(GameSettings.Arg("torch-bob-turn"), NumberStyles.Float, CultureInfo.InvariantCulture, out float turn))
                 test._turnDeg = turn;
             test._vfxCostSeconds = Math.Max(0, GameSettings.Int("torch-bob-vfx-cost", 0));
+            // lane B178: the weapon-fire check (battle only)
+            test._giveFirestrike = GameSettings.Arg("give-firestrike");
+            test._party = GameSettings.Arg("party");
+            test._weaponShots = Math.Max(0, GameSettings.Int("torch-bob-weapon-shots", 0));
+        }
+
+        /// <summary>Lane B178: "2,5" → {2, 5} (character save indices), null when empty or unreadable.</summary>
+        internal static byte[]? ParseChrs(string? list)
+        {
+            if (string.IsNullOrEmpty(list)) return null;
+            var parts = list!.Split(',');
+            if (parts.Length > 8) return null;
+            var bytes = new byte[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+                if (!ParseInt(parts[i], out int c) || c < 0 || c > 17) return null; else bytes[i] = (byte)c;
+            return bytes;
         }
 
         private static bool ParseInt(string s, out int v)
@@ -250,6 +269,20 @@ namespace FFXU.Runtime.Looks.Fire
                 var parts = _battleArg.Split(',');
                 if (parts.Length == 3 && ParseInt(parts[0], out int bf) && ParseInt(parts[1], out int bg) && ParseInt(parts[2], out int bn))
                 {
+                    // lane B178: the party and gear Firestrike, queued before the battle so they are in place for it
+                    if (_party is { Length: 16 } party)
+                    {
+                        var bytes = new byte[8];
+                        for (int i = 0; i < 8; i++)
+                            if (!byte.TryParse(party.Substring(2 * i, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
+                            { Finish(false, $"--party={party}: use 16 hex digits"); yield break; }
+                        if (!host.Game.SetBattleParty(bytes)) { Finish(false, "--party not written: " + host.Game.LastError); yield break; }
+                    }
+                    if (_giveFirestrike != null)
+                    {
+                        if (ParseChrs(_giveFirestrike) is not { } chrs) { Finish(false, $"--give-firestrike={_giveFirestrike}: use CHR[,CHR...] (0-17)"); yield break; }
+                        if (!host.Game.SelfCheckGiveFirestrike(chrs)) { Finish(false, "Firestrike refused: " + host.Game.LastError); yield break; }
+                    }
                     if (!host.Game.RequestBattle(bf, bg, bn))
                     {
                         Finish(false, $"RequestBattle({_battleArg}) failed: {host.Game.LastError}");
@@ -289,6 +322,12 @@ namespace FFXU.Runtime.Looks.Fire
             if (_vfxCullCheck)
             {
                 yield return RunVfxCullCheck(host, effects, fireRt, Late, probeWinWorstMain, probeWinWorstFrame, probeWinActiveFrames);
+                yield break;
+            }
+
+            if (_weaponShots > 0)
+            {
+                yield return RunWeaponFireCheck(host, effects, fireRt, Late);
                 yield break;
             }
 
@@ -828,6 +867,197 @@ namespace FFXU.Runtime.Looks.Fire
                     span.x, span.y, span.z, aspect, d.Texture ?? ""));
             }
             File.WriteAllText(path, sb.ToString());
+        }
+
+        /// <summary>
+        /// Lane B178 (<c>--torch-bob-weapon-shots=N</c>, battle only): N held moments, a few seconds apart. At each the
+        /// game is paused, the battle's weapon-fire census is written (every draw the game owns as weapon fire, by
+        /// character, with its drawn and unset vertices; every held weapon with its state and where FFXU shows it;
+        /// every Remastered flame base and how far it lies outside its weapon), then the same frame is pictured in
+        /// both looks. Writes <c>weapon-census.txt</c> and <c>shot-NN-classic.png</c> / <c>shot-NN-remastered.png</c>;
+        /// passes when the census ran (it judges nothing: the pictures and numbers are the evidence).
+        /// </summary>
+        private IEnumerator RunWeaponFireCheck(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late)
+        {
+            var game = host.Game!;
+            float gap = 2.5f;
+            if (float.TryParse(GameSettings.Arg("torch-bob-weapon-gap"), NumberStyles.Float, CultureInfo.InvariantCulture, out float g) && g > 0f)
+                gap = g;
+            bool attack = GameSettings.Flag("torch-bob-attack");
+            var census = new StringBuilder(16384);
+            census.AppendLine(string.Format(CultureInfo.InvariantCulture, "battle={0} level={1} screen={2}x{3} pinned={4} shots={5} gap={6:F1}s",
+                _battleArg, host.View.Current!.World.Level, Screen.width, Screen.height, LiveLook.Pinned, _weaponShots, gap));
+            foreach (var line in game.RequestResults()) census.Append("request: ").AppendLine(line);
+            int flamesTotal = 0, flamesOutside = 0, fireDraws = 0, unsetVerts = 0;
+            double attackAt = Time.realtimeSinceStartupAsDouble + 1.0;
+            for (int shot = 0; shot < _weaponShots; shot++)
+            {
+                // run the battle on between shots; --torch-bob-attack confirms each party turn's first command (Attack)
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < gap;)
+                {
+                    if (attack && Time.realtimeSinceStartupAsDouble > attackAt && host.View.Current is { } s && s.Menus.BattleWindow != 0)
+                    {
+                        host.TapUpdates(s.Menus.BattleDepth == 0 && s.Menus.BattleCursor != 0 ? 0xc8 : 0x1c, 1);
+                        attackAt = Time.realtimeSinceStartupAsDouble + 0.45;
+                    }
+                    yield return null;
+                }
+                if (late()) { Finish(false, $"timed out before weapon shot {shot}"); yield break; }
+                if (host.View.Current is not { } snap || !snap.World.Battle) { census.AppendLine($"shot {shot}: battle over"); break; }
+                // in Remastered the owner words are fetched (they are only while Remastered weapon fire is active)
+                LiveLook.Set(false, "torch-bob weapon census");
+                for (int i = 0; i < 4; i++) yield return null;
+                game.SetPaused(true);
+                for (int i = 0; i < 6; i++) yield return null;
+                snap = host.View.Current!;
+                census.AppendLine(string.Format(CultureInfo.InvariantCulture, "--- shot {0:D2} update={1} rev={2} draws={3} paused={4}",
+                    shot, snap.Update, effects.Draw.Revision, effects.Draw.Capture.Draws.Count, game.IsPaused));
+                var (draws, unset) = WeaponFireDrawCensus(effects.Draw, census);
+                fireDraws += draws; unsetVerts += unset;
+                var (flames, outside) = WeaponCensus(snap, fireRt, census);
+                flamesTotal += flames; flamesOutside += outside;
+                yield return CapturePng(Path.Combine(_outDir, $"shot-{shot:D2}-remastered.png"));
+                LiveLook.Set(true, "torch-bob weapon census");
+                for (int i = 0; i < 6; i++) yield return null;
+                yield return CapturePng(Path.Combine(_outDir, $"shot-{shot:D2}-classic.png"));
+                LiveLook.Set(false, "torch-bob weapon census");
+                game.SetPaused(false);
+            }
+            string summary = $"weapon-fire draws={fireDraws} unset/origin verts={unsetVerts} flames={flamesTotal} outside-weapon={flamesOutside}";
+            census.AppendLine(summary);
+            // --torch-bob-weapon-cost=S: S seconds uncapped with Remastered weapon fire off, then on, in the same
+            // running battle (attacks continue): main-thread work less present waits, render thread, GPU
+            int costSeconds = Math.Max(0, GameSettings.Int("torch-bob-weapon-cost", 0));
+            if (costSeconds > 0 && host.View.Current is { } cs && cs.World.Battle)
+            {
+                int prevRate = Application.targetFrameRate, prevVsync = QualitySettings.vSyncCount;
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+                using var gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time", 1);
+                using var main = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Frame Time", 1);
+                using var render = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time", 1);
+                using var wait = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Present Wait Time", 1);
+                bool keep = FireLook.WeaponFireEnabled;
+                try
+                {
+                    foreach (bool on in new[] { false, true, false, true })
+                    {
+                        FireLook.WeaponFireEnabled = on;
+                        for (double w0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - w0 < 1.0;)
+                            yield return null;
+                        var mainWork = new List<double>(4096);
+                        var renderMs = new List<double>(4096);
+                        var gpuMs = new List<double>(4096);
+                        int flamesSeen = 0;
+                        for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < costSeconds;)
+                        {
+                            if (attack && Time.realtimeSinceStartupAsDouble > attackAt && host.View.Current is { } s && s.Menus.BattleWindow != 0)
+                            {
+                                host.TapUpdates(s.Menus.BattleDepth == 0 && s.Menus.BattleCursor != 0 ? 0xc8 : 0x1c, 1);
+                                attackAt = Time.realtimeSinceStartupAsDouble + 0.45;
+                            }
+                            yield return null;
+                            double m = main.LastValue * 1e-6, wt = wait.LastValue * 1e-6;
+                            double r = render.LastValue * 1e-6, gg = gpu.LastValue * 1e-6;
+                            if (m > 0) mainWork.Add(Math.Max(0.0, m - Math.Max(0.0, wt)));
+                            if (r > 0) renderMs.Add(r);
+                            if (gg > 0) gpuMs.Add(gg);
+                            flamesSeen = Math.Max(flamesSeen, fireRt.Fire?.ActiveWeaponFires ?? 0);
+                        }
+                        string line = string.Format(CultureInfo.InvariantCulture,
+                            "cost weapon-fire={0}: n={1} mainWork {2} render {3} gpu {4} max-flames={5}",
+                            on ? "on" : "off", mainWork.Count, FmtStats(mainWork), FmtStats(renderMs), FmtStats(gpuMs), flamesSeen);
+                        census.AppendLine(line);
+                        Debug.Log("ffxu weapon-fire " + line);
+                    }
+                }
+                finally
+                {
+                    FireLook.WeaponFireEnabled = keep;
+                    QualitySettings.vSyncCount = prevVsync;
+                    Application.targetFrameRate = prevRate;
+                }
+            }
+            File.WriteAllText(Path.Combine(_outDir, "weapon-census.txt"), census.ToString());
+            Finish(true, summary + $" out={_outDir}");
+        }
+
+        /// <summary>
+        /// Lane B178: every capture draw the game owns as weapon fire (owner kind 5): character, serial, vertex counts
+        /// (drawn, unset colour, at the origin), the drawn vertices' bounds. Returns the draws and unset/origin vertices.
+        /// </summary>
+        private static (int Draws, int Unset) WeaponFireDrawCensus(EffectDrawView draw, StringBuilder sb)
+        {
+            var frame = draw.Capture;
+            int draws = 0, unsetTotal = 0;
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                uint owner = draw.FxOwner(i);
+                if (owner >> 24 != EffectReplacements.KindWeaponFire) continue;
+                draws++;
+                var d = frame.Draws[i];
+                int end = Math.Min(d.First + d.Vertices, frame.Positions.Length);
+                int ok = 0, unset = 0, origin = 0;
+                Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), max = -min;
+                for (int v = d.First; v < end; v++)
+                {
+                    var p = frame.Positions[v];
+                    var c = frame.Colours[v];
+                    if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(c) || float.IsNaN(p.x)) { unset++; continue; }
+                    if (p.sqrMagnitude < 1e-6f) origin++;
+                    ok++;
+                    min = Vector3.Min(min, p); max = Vector3.Max(max, p);
+                }
+                unsetTotal += unset + origin;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "fire-draw[{0}] chr={1} serial={2} id={3} v={4} ok={5} unset={6} origin={7} min=({8:F2},{9:F2},{10:F2}) max=({11:F2},{12:F2},{13:F2})",
+                    i, owner & 0xff, (owner >> 8) & 0xffff, draw.IdOf(i) ?? "-", d.Vertices, ok, unset, origin,
+                    ok > 0 ? min.x : 0f, ok > 0 ? min.y : 0f, ok > 0 ? min.z : 0f, ok > 0 ? max.x : 0f, ok > 0 ? max.y : 0f, ok > 0 ? max.z : 0f));
+            }
+            return (draws, unsetTotal);
+        }
+
+        /// <summary>
+        /// Lane B178: every held weapon (actor kind 4) with its holder, bone, the game's hidden bits, whether FFXU shows
+        /// it in the world and its bounds; then every Remastered weapon flame (the last sources) and how far its base
+        /// lies outside the nearest shown weapon's bounds. Returns the flames and those more than 1 unit outside.
+        /// </summary>
+        private static (int Flames, int Outside) WeaponCensus(FFXU.Api.Snapshot snap, FireRuntime fireRt, StringBuilder sb)
+        {
+            var world = StateView3D.Instance;
+            var shown = new List<Bounds>(8);
+            foreach (var a in snap.Actors)
+            {
+                if (a.Kind != 4) continue;
+                bool isShown = false;
+                Bounds b = default;
+                float elong = 0f;
+                if (world != null) isShown = world.WeaponShown(a.Slot, out b, out elong);
+                Transform? root = world?.ActorRoot(a.Slot);
+                if (isShown) shown.Add(b);
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "weapon slot={0} holder={1} bone={2} model={3} hidden=0x{4:x2} drawn={5} root={6} layer={7} shown={8} centre=({9:F2},{10:F2},{11:F2}) size=({12:F2},{13:F2},{14:F2}) elong={15:F1}",
+                    a.Slot, a.Parent, a.ParentBone, a.Model, a.Hidden, a.Drawn ? 1 : 0,
+                    root != null ? root.position.ToString("F2") : "-", root != null ? root.gameObject.layer : -1, isShown ? 1 : 0,
+                    b.center.x, b.center.y, b.center.z, b.size.x, b.size.y, b.size.z, elong));
+            }
+            fireRt.DescribeWeaponFires(sb);
+            var fire = fireRt.Fire;
+            if (fire == null) return (0, 0);
+            var buf = new FireSource[1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources];
+            int n = fire.CopyActiveSources(buf);
+            int weapons = Math.Min(fire.ActiveWeaponFires, n), outside = 0;
+            for (int i = n - weapons; i < n; i++)
+            {
+                var s = buf[i];
+                float best = float.MaxValue;
+                foreach (var b in shown) best = Mathf.Min(best, Mathf.Sqrt(b.SqrDistance(s.Base)));
+                if (best > 1f) outside++;
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "flame base=({0:F2},{1:F2},{2:F2}) r={3:F2} h={4:F2} outside-weapon={5}",
+                    s.Base.x, s.Base.y, s.Base.z, s.Radius, s.Height, shown.Count == 0 ? "no-weapon-shown" : best.ToString("F2", CultureInfo.InvariantCulture)));
+            }
+            return (weapons, outside);
         }
 
         private static IEnumerator CapturePng(string path)

@@ -66,6 +66,8 @@ namespace FFXU.Runtime.UI.Blitz
         private static readonly Color32 Theirs = new Color32(255, 150, 72, 255);
         private static readonly Color32 BallColour = new Color32(255, 255, 255, 255);
         private static readonly Color32 HolderRing = new Color32(255, 226, 92, 255);
+        /// <summary>Lane B180: the swimmer the game's pass cursor is on, while "Pass to:" is open.</summary>
+        private static readonly Color32 PassRing = new Color32(120, 255, 170, 255);
         private static readonly Color32 PoolEdge = new Color32(170, 220, 255, 150);
         private static readonly Color32 PoolFill = new Color32(20, 60, 110, 90);
 
@@ -83,8 +85,66 @@ namespace FFXU.Runtime.UI.Blitz
         internal Vector2 Attack = DefaultAttack;
         // whether the player controls Team B (slots 8-15); single-player FFX hard-wires Team A (slots 0-7)
         internal bool PlayerIsTeamB;
-        // each swimmer's direction of travel, from its moves between game updates
+        // each swimmer's direction of travel, from its moves between game updates (when the game's facing is unknown)
         internal readonly HeadingTracker Headings = new HeadingTracker();
+        // lane B180: each swimmer's facing as the game holds it, turned smoothly between updates
+        internal readonly FacingSmoother Facings = new FacingSmoother();
+
+        /// <summary>
+        /// Lane B180: each swimmer's arrow from the game's own facing (its actor yaw, read every update), turned toward
+        /// it a little every drawn frame so the arrow never steps at the game's 30 Hz and never lags it by more than a
+        /// few frames. Before, the arrows came from the moves between updates (<see cref="HeadingTracker"/>): a swimmer
+        /// who turned in place (the kickoff line-up, a passer turning to his mate) kept the old arrow until he swam.
+        /// </summary>
+        internal sealed class FacingSmoother
+        {
+            /// <summary>The share of the remaining turn closed each second (exponential: ~95% in 0.1 s).</summary>
+            internal const float Rate = 30f;
+            /// <summary>Below this (radians) the arrow sits on the game's facing and no more frames are drawn for it.</summary>
+            internal const float Settled = 0.002f;
+            private readonly float[] _target = new float[BlitzState.Slots], _shown = new float[BlitzState.Slots];
+            private readonly bool[] _has = new bool[BlitzState.Slots];
+
+            internal void Reset() => Array.Clear(_has, 0, _has.Length);
+
+            /// <summary>The game's facing this update; the first one is shown at once (no swing in from nowhere).</summary>
+            internal void Track(int slot, float yaw)
+            {
+                if ((uint)slot >= BlitzState.Slots || float.IsNaN(yaw) || float.IsInfinity(yaw)) return;
+                _target[slot] = yaw;
+                if (!_has[slot]) { _shown[slot] = yaw; _has[slot] = true; }
+            }
+
+            internal void Forget(int slot) { if ((uint)slot < BlitzState.Slots) _has[slot] = false; }
+
+            /// <summary>Turns every arrow toward its facing by <paramref name="dt"/> seconds; true while one still moves.</summary>
+            internal bool Step(float dt)
+            {
+                if (!(dt > 0f)) return false;
+                float k = 1f - (float)Math.Exp(-Rate * Math.Min(dt, 0.25f));
+                bool moving = false;
+                for (int i = 0; i < BlitzState.Slots; i++)
+                {
+                    if (!_has[i]) continue;
+                    float d = Mathf.DeltaAngle(_shown[i] * Mathf.Rad2Deg, _target[i] * Mathf.Rad2Deg) * Mathf.Deg2Rad;
+                    if (Math.Abs(d) < Settled) { if (_shown[i] != _target[i]) { _shown[i] = _target[i]; moving = true; } continue; }
+                    _shown[i] += d * k;
+                    moving = true;
+                }
+                return moving;
+            }
+
+            /// <summary>The drawn facing as a ground-plane unit heading (game x, z), false when the game gave none.</summary>
+            internal bool Heading(int slot, out float dx, out float dz)
+            {
+                bool has = (uint)slot < BlitzState.Slots && _has[slot];
+                var h = has ? FFXU.Runtime.Cameras.CameraMath.HeadingDirection(_shown[slot]) : Vector2.zero;
+                dx = h.x; dz = h.y;
+                return has;
+            }
+
+            internal float Shown(int slot) => (uint)slot < BlitzState.Slots ? _shown[slot] : 0f;
+        }
 
         /// <summary>
         /// Which way each swimmer is going: the direction of its last move on the ground plane (X/Z) of at least
@@ -284,7 +344,10 @@ namespace FFXU.Runtime.UI.Blitz
             if (!match)
             {
                 if (_shown) { _shown = false; Ui.Show(_box, false); }
-                if (State.Active) { State.Clear(); Bounds = default; Attack = DefaultAttack; Headings.Reset(); }
+                if (State.Active || State.SetUp)
+                {
+                    State.Clear(); Bounds = default; Attack = DefaultAttack; Headings.Reset(); Facings.Reset();
+                }
                 return;
             }
             if (s.Update != _lastUpdate)
@@ -293,7 +356,7 @@ namespace FFXU.Runtime.UI.Blitz
                 int n = game.BlitzState(_buffer);
                 bool was = State.Active;
                 if (n < BlitzState.WireBytes || !State.Decode(_buffer, n)) State.Clear();
-                if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Attack = DefaultAttack; Headings.Reset(); }
+                if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Attack = DefaultAttack; Headings.Reset(); Facings.Reset(); }
                 if (State.Active)
                 {
                     Attack = ResolveAttack(State, Attack, PlayerIsTeamB);
@@ -302,6 +365,7 @@ namespace FFXU.Runtime.UI.Blitz
                         {
                             Bounds.Grow(State.X[i], State.Z[i]);
                             Headings.Track(i, State.X[i], State.Z[i]);
+                            if (State.HasYaw(i)) Facings.Track(i, State.Yaw[i]); else Facings.Forget(i);
                         }
                     UpdateLabels();
                     _plot.MarkDirtyRepaint();
@@ -314,11 +378,15 @@ namespace FFXU.Runtime.UI.Blitz
         /// Shown or hidden for the frame, and the look's class: each frame, not only on a new game update. The Esc menu
         /// holds the game, so a radar left to the next update stayed up under the menu (and kept the old look after F7).
         /// </summary>
-        internal void Cover(bool blocked)
+        internal void Cover(bool blocked) => Cover(blocked, Time.unscaledDeltaTime);
+
+        internal void Cover(bool blocked, float dt)
         {
             bool show = State.Active && !blocked && Bounds.Valid;
             if (show) ApplyLayout(_parent.layout.size);
             if (show != _shown) { _shown = show; Ui.Show(_box, show); }
+            // lane B180: the arrows turn toward the game's facing every drawn frame, not only on a game update
+            if (show && Facings.Step(dt)) _plot.MarkDirtyRepaint();
             bool classic = Looks.LiveLook.Classic;
             if (classic != _classic) { _classic = classic; _box.EnableInClassList("blitz-radar-classic", classic); }
         }
@@ -448,6 +516,18 @@ namespace FFXU.Runtime.UI.Blitz
             p.Fill();
         }
 
+        /// <summary>
+        /// Lane B180: the arrow's heading: the game's own facing (smoothed) when the record has it, else the swimmer's
+        /// last move.
+        /// </summary>
+        internal bool Heading(int slot, out float dx, out float dz) =>
+            Facings.Heading(slot, out dx, out dz) || Headings.Heading(slot, out dx, out dz);
+
+        /// <summary>For the checks: the slot ringed as the pass target, -1 none.</summary>
+        internal int PassRingSlot =>
+            State.Active && State.PassMenu && State.PassTarget < BlitzState.Slots && Drawn(State.PassTarget)
+            && State.HasSlot(State.PassTarget) && State.PassTarget != State.Holder ? State.PassTarget : -1;
+
         private void DrawNow(MeshGenerationContext context)
         {
             var rect = _plot.contentRect;
@@ -484,7 +564,7 @@ namespace FFXU.Runtime.UI.Blitz
                 else p.Arc(at, dot, 0f, 360f);
                 p.Fill();
                 // which way it is going: a small arrowhead just beyond the dot, turned with the pool
-                if (!Keeper(i) && Headings.Heading(i, out float hx, out float hz))
+                if (!Keeper(i) && Heading(i, out float hx, out float hz))
                 {
                     var d = ScreenHeading(hx, hz, attack);
                     var n = new Vector2(-d.y, d.x);
@@ -496,6 +576,20 @@ namespace FFXU.Runtime.UI.Blitz
                     p.LineTo(root - n * (dot * 0.75f));
                     p.ClosePath();
                     p.Fill();
+                }
+                if (State.PassMenu && i == State.PassTarget && i != State.Holder)
+                {
+                    // lane B180: the mate the game's pass cursor is on, a double ring in its own colour
+                    float w = Math.Max(2f, dot * 0.26f);
+                    p.strokeColor = PassRing;
+                    p.lineWidth = w;
+                    p.BeginPath();
+                    p.Arc(at, dot + Math.Max(3f, dot * 0.34f), 0f, 360f);
+                    p.Stroke();
+                    p.lineWidth = Math.Max(1f, w * 0.6f);
+                    p.BeginPath();
+                    p.Arc(at, dot + Math.Max(3f, dot * 0.34f) + w * 2.2f, 0f, 360f);
+                    p.Stroke();
                 }
                 if (i == State.Holder)
                 {
