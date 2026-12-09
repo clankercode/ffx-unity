@@ -483,7 +483,7 @@ namespace FFXU.Runtime
                     ClothFallback.Enabled = on;
                     yield return Seconds(1.5, $"cost {name}: warm");
                     var main = new List<double>(4096); var render = new List<double>(4096); var gpu = new List<double>(4096);
-                    var cloth = new List<double>(4096); var gc = new List<double>(4096); var fxGc = new List<double>(4096);
+                    var cloth = new List<double>(4096); var gc = new List<double>(4096); var fxGc = new List<double>(4096); var clothGc = new List<double>(4096);
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
@@ -504,11 +504,13 @@ namespace FFXU.Runtime
                         if (gcRec.Valid && gcRec.Count > 0) gc.Add(gcRec.LastValue);
                         long fxBytes = EffectsRuntime.Instance!.AllocatedBytes; // effects + cloth tick only, -1 = not measurable
                         if (fxBytes >= 0) fxGc.Add(fxBytes);
+                        long clothBytes = EffectsRuntime.Instance!.ClothAllocatedBytes;
+                        if (clothBytes >= 0) clothGc.Add(clothBytes);
                         Progress($"cost {name}");
                     }
                     Log(FormattableString.Invariant(
                         $"cost {name} ({camera} camera, {party.Count} party, {Cloth.FallbackShown.Surfaces} C# surfaces, {Cloth.FallbackShown.Slots} free slots, {main.Count} frames, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}): ") +
-                        $"main work {Stat(main)}, render {Stat(render)}, gpu {Stat(gpu)}, cloth tick {Stat(cloth)}, GC bytes/frame {Bytes(gc)}, effects+cloth tick GC bytes/frame {Bytes(fxGc)}");
+                        $"main work {Stat(main)}, render {Stat(render)}, gpu {Stat(gpu)}, cloth tick {Stat(cloth)}, GC bytes/frame {Bytes(gc)}, effects+cloth tick GC bytes/frame {Bytes(fxGc)}, cloth tick GC bytes/frame {Bytes(clothGc)}");
                 }
             }
             finally

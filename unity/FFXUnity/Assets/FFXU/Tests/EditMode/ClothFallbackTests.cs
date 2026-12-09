@@ -285,6 +285,40 @@ namespace FFXU.Tests.EditMode
             int free = 0; foreach (var s in states) free += s.Topo!.Free;
             TestContext.WriteLine($"40 surfaces, {free} free slots: {ms:F3} ms a frame (editor)");
             Assert.That(ms, Is.LessThan(5.0), "a frame of 40 surfaces");
+
+            // zero GC a frame once warm (the step, the hand-back and the atlas copy)
+            for (int f = 0; f < 5; f++) Frame(f);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int f = 0; f < 20; f++) Frame(f);
+            long stepBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            TestContext.WriteLine($"40 surfaces, 20 frames: {stepBytes} B allocated");
+            Assert.AreEqual(0, stepBytes, "bytes allocated by 20 warm frames of 40 surfaces");
+        }
+
+        /// <summary>The atlas upload's copy: Texture2D.SetPixelData(T[]) allocates; the NativeArray copy must not.</summary>
+        [Test]
+        public void TheAtlasCopyAllocatesNothing()
+        {
+            var tex = new Texture2D(64, 8, TextureFormat.RGBAFloat, false, true);
+            try
+            {
+                var texels = new Vector4[64 * 8];
+                void Copy()
+                {
+                    var dst = tex.GetPixelData<Vector4>(0);
+                    Unity.Collections.NativeArray<Vector4>.Copy(texels, 0, dst, 0, Math.Min(dst.Length, texels.Length));
+                }
+                Copy(); tex.SetPixelData(texels, 0);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 10; i++) Copy();
+                long copyBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 10; i++) tex.SetPixelData(texels, 0);
+                long setBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                TestContext.WriteLine($"10 copies: NativeArray {copyBytes} B, SetPixelData {setBytes} B");
+                Assert.AreEqual(0, copyBytes, "bytes allocated by 10 NativeArray copies");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(tex); }
         }
 
         [Test]
