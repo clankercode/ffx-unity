@@ -444,6 +444,7 @@ namespace FFXU.Tests
                 Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.True);
                 Assert.That(overdrive.Bushido.Root.ClassListContains("od-classic"), Is.True);
                 Assert.That(overdrive.Fury.Root.ClassListContains("od-classic"), Is.True);
+                Assert.That(overdrive.Slots.Root.ClassListContains("od-classic"), Is.True);
                 Assert.That(camBar.Tool.ClassListContains("cam-classic"), Is.True);
 
                 LiveLook.Toggle("test"); // -> Remastered
@@ -455,6 +456,7 @@ namespace FFXU.Tests
                 Assert.That(overdrive.Swordplay.Root.ClassListContains("od-classic"), Is.False);
                 Assert.That(overdrive.Bushido.Root.ClassListContains("od-classic"), Is.False);
                 Assert.That(overdrive.Fury.Root.ClassListContains("od-classic"), Is.False);
+                Assert.That(overdrive.Slots.Root.ClassListContains("od-classic"), Is.False);
                 Assert.That(camBar.Tool.ClassListContains("cam-classic"), Is.False);
             }
         }

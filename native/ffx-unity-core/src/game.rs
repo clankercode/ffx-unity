@@ -24,6 +24,9 @@ enum Job {
     /// The self-check's full Overdrive gauge for this actor, at the battle's
     /// first turn menu (`crate::battle::fill_gauge_for_self_check`).
     FullGauge(u32, u32),
+    /// Self-check only: unlocks all four of Wakka's Slots commands
+    /// (`0x3074..=0x3077`) in `g_SaveData` (`crate::overdrive::unlock_wakka_reels_for_self_check`).
+    UnlockWakkaReels,
     /// Developer shortcut (lane B92): ends the active battle as a win through
     /// the game's own end-of-battle path (`crate::battle::win_battle`).
     WinBattle,
@@ -740,6 +743,16 @@ impl Game {
         self.enqueue(Job::FullGauge(actor, 0))
     }
 
+    /// Queues unlocking all four of Wakka's Slots commands (`0x3074..=0x3077`)
+    /// for `--selftest-overdrive`; refused at once outside that self-check.
+    pub(crate) fn unlock_wakka_reels_for_self_check(&mut self) -> bool {
+        if !crate::overdrive::self_check_running(std::env::args_os()) {
+            eprintln!("ffx: unlock Wakka reels refused: no self-check is running");
+            return self.fail("unlock Wakka reels refused: no self-check is running");
+        }
+        self.enqueue(Job::UnlockWakkaReels)
+    }
+
     /// Developer shortcut (lane B92): queues winning the active battle through
     /// the game's own end-of-battle path (`crate::battle::win_battle`).
     pub(crate) fn request_battle_win(&mut self) -> bool {
@@ -831,6 +844,20 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                         continue;
                     }
                     let line = done.unwrap_or_else(|e| e);
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
+                Job::UnlockWakkaReels => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = crate::overdrive::unlock_wakka_reels_for_self_check(
+                        &mut mem,
+                        crate::overdrive::self_check_running(std::env::args_os()),
+                    )
+                    .unwrap_or_else(|e| e);
                     eprintln!("ffx: {line}");
                     if let Ok(mut v) = results.lock() {
                         v.push(line);
