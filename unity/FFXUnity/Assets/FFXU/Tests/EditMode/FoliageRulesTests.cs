@@ -158,6 +158,69 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void CrackedGreenFlagstonesDirtAquaMarbleAndSmoothPaintAreNotGrassGround()
+        {
+            // Lane B199 (genk16 #29/#30, kino04 #43/#44, lchb13 #64, lchb14 #61):
+            // 1) Cracked green flagstones: bright green stone polygons separated by dark mortar cracks
+            const int size = 64;
+            var flagstone = new Color32[size * size];
+            uint rng = 424242u;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                    int n = ((int)(rng & 15)) - 7;
+                    // Irregular stone grid (~12 px cells) with 2 px dark mortar joints
+                    int gx = (x + (y / 12) * 5) % 12;
+                    int gy = (y + (x / 16) * 3) % 12;
+                    bool crack = gx < 2 || gy < 2;
+                    flagstone[y * size + x] = crack
+                        ? new Color32(14, 22, 10, 255)
+                        : new Color32((byte)Mathf.Clamp(72 + n, 0, 255), (byte)Mathf.Clamp(98 + n, 0, 255), (byte)Mathf.Clamp(44 + n, 0, 255), 255);
+                }
+            var flagM = new FoliageMeasures { Cut = false, UprightShare = .04f, Triangles = 344 };
+            FoliageRules.MeasureTexture(flagstone, size, .5f, ref flagM);
+            Assert.That(flagM.DarkCreviceShare, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxDarkCrevice), "cracked flagstones have high dark crevice share");
+            Assert.IsTrue(FoliageRules.IsCrackedOrSmoothNonGrass(flagM), "cracked green flagstones rejected");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(flagM), "cracked green flagstones are never grassy ground");
+
+            // 2) Dry brown/tan dirt (hue ~48-52°): old YellowGreenShare (45..170°) accepted it, VegGreenShare (56..120°) rejects it
+            var dirt = new Color32[size * size];
+            for (int i = 0; i < size * size; i++)
+            {
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                int n = ((int)(rng & 31)) - 15;
+                dirt[i] = new Color32((byte)Mathf.Clamp(120 + n, 0, 255), (byte)Mathf.Clamp(108 + n, 0, 255), (byte)Mathf.Clamp(64 + n, 0, 255), 255);
+            }
+            var dirtM = new FoliageMeasures { Cut = false, UprightShare = .02f, Triangles = 69 };
+            FoliageRules.MeasureTexture(dirt, size, .5f, ref dirtM);
+            Assert.That(dirtM.VegGreenShare, Is.LessThan(FoliageRules.GroundVegGreen), "tan/ochre dirt has low vegetation green share");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(dirtM), "bare dirt road is never grassy ground");
+
+            // 3) Aqua/cyan marble tile (hue ~135°)
+            var aqua = new Color32[size * size];
+            for (int i = 0; i < size * size; i++)
+            {
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                int n = ((int)(rng & 31)) - 15;
+                aqua[i] = new Color32((byte)Mathf.Clamp(72 + n, 0, 255), (byte)Mathf.Clamp(128 + n, 0, 255), (byte)Mathf.Clamp(104 + n, 0, 255), 255);
+            }
+            var aquaM = new FoliageMeasures { Cut = false, UprightShare = .15f, Triangles = 304 };
+            FoliageRules.MeasureTexture(aqua, size, .5f, ref aquaM);
+            Assert.That(aquaM.CyanShare, Is.GreaterThanOrEqualTo(FoliageRules.GroundMaxCyan), "aqua marble scores high on CyanShare");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(aquaM), "aqua marble is never grassy ground");
+
+            // 4) Smooth painted green enamel/trim (nearly zero fine grain)
+            var smooth = new Color32[size * size];
+            for (int i = 0; i < size * size; i++)
+                smooth[i] = new Color32(50, 66, 36, 255);
+            var smoothM = new FoliageMeasures { Cut = false, UprightShare = .03f, Triangles = 12 };
+            FoliageRules.MeasureTexture(smooth, size, .5f, ref smoothM);
+            Assert.That(smoothM.FineGrain, Is.LessThan(FoliageRules.GroundMinFineGrain), "flat painted green has negligible grain");
+            Assert.AreEqual(FoliageKind.None, FoliageRules.Classify(smoothM), "smooth painted green is never grassy ground");
+        }
+
+        [Test]
         public void WaterIsNeverFoliage()
         {
             var m = Leafy(); m.Water = true;
