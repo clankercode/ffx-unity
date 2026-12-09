@@ -230,7 +230,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void FitTargetList()
         {
-            float avail = _targetContent.contentRect.height;
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _targetContent.layout.height;
+            float avail;
+            if (layer > 1f && panel > 1f && !float.IsNaN(content))
+                avail = Math.Max(content, layer * 0.92f - (panel - content));
+            else
+                avail = _targetContent.contentRect.height;
             if (!(avail > 1f)) return;
             int fit = ListWindow.FitLines(avail, TargetLinePixels, 1, AbilitiesModel.MaxTargets);
             if (fit == _model.TargetFitLines) return;

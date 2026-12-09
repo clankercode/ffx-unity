@@ -249,67 +249,82 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"mouse click on usable item slot {potionSlot} (0x{itemId:x4}) refused");
                     yield break;
                 }
-                yield return WaitUntil(() => page.State.Focus == ItemsFocus.TargetSelect && page.State.InputReady,
+                var picker = ui.Field.Picker;
+                yield return WaitUntil(() => (page.State.Focus == ItemsFocus.TargetSelect && page.State.InputReady)
+                    || (picker.CardsOpen && picker.State.InputReady),
                     $"TargetSelect opens for item 0x{itemId:x4}");
                 if (_done) yield break;
-                yield return WaitSeconds(0.2);
-                yield return Capture("06-target-select-remastered.png");
-                LiveLook.Set(true, "items selftest");
-                yield return WaitSeconds(0.2);
-                yield return Capture("07-target-select-classic.png");
-                LiveLook.Set(false, "items selftest");
-                yield return WaitSeconds(0.2);
-
-                // Find a full-HP (invalid) target and confirm the game refuses.
-                int invalidRow = -1, validRow = -1;
-                for (int r = 0; r < page.State.TargetCount; r++)
+                if (picker.CardsOpen)
                 {
-                    if (!page.State.IsTargetValid(r) && invalidRow < 0) invalidRow = r;
-                    if (page.State.IsTargetValid(r) && validRow < 0) validRow = r;
-                }
-                if (invalidRow >= 0 && page.State.TargetSingle)
-                {
-                    yield return WalkTargetKeyboard(host, page, invalidRow);
+                    // Lane B150: party targets open via PartyPicker cards (aeon targets open in ItemsPage's own pane).
+                    Debug.Log($"ffx selftest items: item 0x{itemId:x4} opened B150 PartyPicker cards (rows={picker.State.Rows})");
+                    yield return WaitSeconds(0.2);
+                    picker.BackForTest();
+                    yield return WaitUntil(() => !picker.CardsOpen && page.Open && page.State.Focus == ItemsFocus.ItemListUse && page.State.InputReady,
+                        "Back from PartyPicker returns to ItemListUse");
                     if (_done) yield break;
-                    uint hpBefore = page.State.Targets[invalidRow].Hp;
-                    host.TapUpdates(ConfirmScan);
-                    yield return WaitUpdates(host, 10);
-                    if (page.State.Focus != ItemsFocus.TargetSelect || page.State.Targets[invalidRow].Hp != hpBefore)
+                }
+                else
+                {
+                    yield return WaitSeconds(0.2);
+                    yield return Capture("06-target-select-remastered.png");
+                    LiveLook.Set(true, "items selftest");
+                    yield return WaitSeconds(0.2);
+                    yield return Capture("07-target-select-classic.png");
+                    LiveLook.Set(false, "items selftest");
+                    yield return WaitSeconds(0.2);
+
+                    // Find a full-HP (invalid) target and confirm the game refuses.
+                    int invalidRow = -1, validRow = -1;
+                    for (int r = 0; r < page.State.TargetCount; r++)
                     {
-                        Finish(false, $"expected game to refuse item on full-HP row {invalidRow}");
-                        yield break;
+                        if (!page.State.IsTargetValid(r) && invalidRow < 0) invalidRow = r;
+                        if (page.State.IsTargetValid(r) && validRow < 0) validRow = r;
                     }
-                    Debug.Log($"ffx selftest items: full-HP target row {invalidRow} refused cleanly (HP={hpBefore})");
-                }
-
-                // If a hurt/valid target exists, click it by mouse and verify HP increases + item count decreases.
-                if (validRow >= 0)
-                {
-                    uint hpBefore = page.State.Targets[validRow].Hp;
-                    if (!page.ClickTargetRowForTest(validRow))
+                    if (invalidRow >= 0 && page.State.TargetSingle)
                     {
-                        Finish(false, $"mouse click on valid target row {validRow} refused");
-                        yield break;
+                        yield return WalkTargetKeyboard(host, page, invalidRow);
+                        if (_done) yield break;
+                        uint hpBefore = page.State.Targets[invalidRow].Hp;
+                        host.TapUpdates(ConfirmScan);
+                        yield return WaitUpdates(host, 10);
+                        if (page.State.Focus != ItemsFocus.TargetSelect || page.State.Targets[invalidRow].Hp != hpBefore)
+                        {
+                            Finish(false, $"expected game to refuse item on full-HP row {invalidRow}");
+                            yield break;
+                        }
+                        Debug.Log($"ffx selftest items: full-HP target row {invalidRow} refused cleanly (HP={hpBefore})");
                     }
-                    yield return WaitUntil(() =>
-                        (page.State.Focus == ItemsFocus.TargetSelect && page.State.InputReady && page.State.Targets[validRow].Hp > hpBefore)
-                        || (page.State.Focus == ItemsFocus.ItemListUse && page.State.InputReady),
-                        $"item heals valid target row {validRow}");
-                    if (_done) yield break;
-                    uint hpAfter = page.State.Focus == ItemsFocus.TargetSelect
-                        ? page.State.Targets[validRow].Hp
-                        : (host.View.Current!.Save.Members[page.State.Targets[validRow].ChrId].Hp);
-                    Debug.Log($"ffx selftest items: used item 0x{itemId:x4} on hurt row {validRow}: HP {hpBefore} -> {hpAfter} (countBefore={countBefore})");
-                }
 
-                // Back from TargetSelect -> returns to ItemListUse (so 3 Back presses from TargetSelect to close).
-                if (page.State.Focus == ItemsFocus.TargetSelect)
-                {
-                    if (!page.ClickBackForTest()) { Finish(false, "Back click from TargetSelect refused"); yield break; }
-                    yield return WaitUntil(() => page.State.Focus == ItemsFocus.ItemListUse && page.State.InputReady,
-                        "Back from TargetSelect returns to ItemListUse");
-                    if (_done) yield break;
-                    Debug.Log("ffx selftest items: Back from TargetSelect -> ItemListUse OK");
+                    // If a hurt/valid target exists, click it by mouse and verify HP increases + item count decreases.
+                    if (validRow >= 0)
+                    {
+                        uint hpBefore = page.State.Targets[validRow].Hp;
+                        if (!page.ClickTargetRowForTest(validRow))
+                        {
+                            Finish(false, $"mouse click on valid target row {validRow} refused");
+                            yield break;
+                        }
+                        yield return WaitUntil(() =>
+                            (page.State.Focus == ItemsFocus.TargetSelect && page.State.InputReady && page.State.Targets[validRow].Hp > hpBefore)
+                            || (page.State.Focus == ItemsFocus.ItemListUse && page.State.InputReady),
+                            $"item heals valid target row {validRow}");
+                        if (_done) yield break;
+                        uint hpAfter = page.State.Focus == ItemsFocus.TargetSelect
+                            ? page.State.Targets[validRow].Hp
+                            : (host.View.Current!.Save.Members[page.State.Targets[validRow].ChrId].Hp);
+                        Debug.Log($"ffx selftest items: used item 0x{itemId:x4} on hurt row {validRow}: HP {hpBefore} -> {hpAfter} (countBefore={countBefore})");
+                    }
+
+                    // Back from TargetSelect -> returns to ItemListUse (so 3 Back presses from TargetSelect to close).
+                    if (page.State.Focus == ItemsFocus.TargetSelect)
+                    {
+                        if (!page.ClickBackForTest()) { Finish(false, "Back click from TargetSelect refused"); yield break; }
+                        yield return WaitUntil(() => page.State.Focus == ItemsFocus.ItemListUse && page.State.InputReady,
+                            "Back from TargetSelect returns to ItemListUse");
+                        if (_done) yield break;
+                        Debug.Log("ffx selftest items: Back from TargetSelect -> ItemListUse OK");
+                    }
                 }
             }
 
