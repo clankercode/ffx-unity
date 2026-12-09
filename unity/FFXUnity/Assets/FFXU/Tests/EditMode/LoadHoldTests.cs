@@ -250,6 +250,183 @@ namespace FFXU.Tests
             Assert.That(nativeAudioPaused, Is.False);
         }
 
+        /// <summary>Lane B190: the owner's build-104 battle at ×2 (mihn00_b) engaged the room-load hold six times in a
+        /// row, 23, 32, 11, 10, 10 and 10 ms, and each paused the whole mix: the intro music cut out six times. Short holds
+        /// now hold only the game's update; the sound plays on.</summary>
+        [Test]
+        public void ABattleLoadsShortHoldsLeaveTheMusicPlaying()
+        {
+            int pauses = 0, resumes = 0;
+            bool paused = false;
+            var audio = new DeferredAudioHold(on => { paused = on; if (on) pauses++; else resumes++; });
+            double t = 100;
+            foreach (double ms in new[] { 23.0, 32, 11, 10, 10, 10 })
+            {
+                audio.Begin(t);
+                for (double f = 0; f <= ms; f += 1000.0 / 60) audio.Tick(t + f / 1000);
+                audio.End();
+                t += ms / 1000 + 0.05;
+            }
+            Assert.That(pauses, Is.EqualTo(0), "no fade out under a battle's load");
+            Assert.That(resumes, Is.EqualTo(0));
+            Assert.That(paused, Is.False);
+        }
+
+        [Test]
+        public void ALongHoldStillPausesTheSoundAndGivesItBack()
+        {
+            bool paused = false;
+            int calls = 0;
+            var audio = new DeferredAudioHold(on => { paused = on; calls++; });
+            audio.Begin(10.0);
+            Assert.That(audio.Active, Is.True);
+            audio.Tick(10.0 + DeferredAudioHold.DelaySeconds - 0.01);
+            Assert.That(paused, Is.False, "not before the delay");
+            audio.Tick(10.0 + DeferredAudioHold.DelaySeconds);
+            Assert.That(paused, Is.True, "a long load (a cold room import) still holds the sound");
+            audio.Tick(12.0);
+            audio.Begin(12.5);
+            Assert.That(calls, Is.EqualTo(1), "paused once, however long, and Begin while active starts nothing new");
+            audio.End();
+            Assert.That(paused, Is.False);
+            Assert.That(audio.Active, Is.False);
+            audio.End();
+            Assert.That(calls, Is.EqualTo(2), "End when not held gives nothing back twice");
+        }
+
+        [Test]
+        public void ADeferredHoldSharesTheSoundWithTheEscMenu()
+        {
+            bool listener = false, native = false;
+            var shared = new AudioPauseHolds(on => listener = on, on => { native = on; return true; });
+            var room = new PauseHolds.Owner("room load");
+            var esc = new PauseHolds.Owner("the Pause row");
+            var audio = new DeferredAudioHold(on => shared.Hold(room, on));
+            audio.Begin(1.0);
+            audio.Tick(1.0 + DeferredAudioHold.DelaySeconds);
+            Assert.That(native && listener, Is.True);
+            shared.Hold(esc, true);
+            audio.End();
+            Assert.That(native, Is.True, "the Esc menu keeps the sound held");
+            shared.Hold(esc, false);
+            Assert.That(native || listener, Is.False);
+        }
+
+        [Test]
+        public void NativePausesCountsOnlyActualNativePausesIncludingSyncNative()
+        {
+            bool bridgeReady = false, listener = false, native = false;
+            var shared = new AudioPauseHolds(
+                on => listener = on,
+                on => { if (on && !bridgeReady) return false; native = on; return true; });
+            var owner = new PauseHolds.Owner("room load");
+
+            // Bridge not ready yet: Hold does not pause native and must not count a native pause.
+            shared.Hold(owner, true);
+            Assert.That(listener, Is.True);
+            Assert.That(native, Is.False);
+            Assert.That(shared.NativePauses, Is.EqualTo(0));
+
+            // Releasing before the bridge starts still leaves NativePauses at 0.
+            shared.Hold(owner, false);
+            Assert.That(shared.NativePauses, Is.EqualTo(0));
+
+            // Hold before bridge starts, then SyncNative once bridge is ready -> counted exactly once.
+            shared.Hold(owner, true);
+            Assert.That(shared.NativePauses, Is.EqualTo(0));
+            bridgeReady = true;
+            shared.SyncNative();
+            Assert.That(native, Is.True);
+            Assert.That(shared.NativePauses, Is.EqualTo(1));
+            shared.SyncNative();
+            Assert.That(shared.NativePauses, Is.EqualTo(1), "SyncNative is idempotent once native is held");
+            shared.Hold(owner, false);
+            Assert.That(native, Is.False);
+        }
+
+        [Test]
+        public void OverlappingDeferredAndImmediateHoldsStayBalancedAndRejectNonFiniteDelay()
+        {
+            bool listener = false, native = false;
+            var shared = new AudioPauseHolds(on => listener = on, on => { native = on; return true; });
+            var roomOwner = new PauseHolds.Owner("room load");
+            var foliageOwner = new PauseHolds.Owner("foliage reveal");
+            var escOwner = new PauseHolds.Owner("the Esc menu");
+            var minOwner = new PauseHolds.Owner("Pause while minimized");
+
+            // Non-finite / negative delays fall back to DelaySeconds; delay 0 pauses immediately on Begin.
+            var infHold = new DeferredAudioHold(on => shared.Hold(roomOwner, on), double.PositiveInfinity);
+            infHold.Begin(1.0);
+            infHold.Tick(1.0 + DeferredAudioHold.DelaySeconds);
+            Assert.That(infHold.Held, Is.True, "Infinity falls back to DelaySeconds instead of disabling pause");
+            infHold.End();
+            Assert.That(shared.Held, Is.False);
+
+            var zeroHold = new DeferredAudioHold(on => shared.Hold(roomOwner, on), 0.0);
+            zeroHold.Begin(2.0);
+            Assert.That(zeroHold.Held && native, Is.True, "delay=0 pauses on Begin");
+            zeroHold.End();
+            Assert.That(native, Is.False);
+
+            // All four owners overlap: room load, foliage reveal, Esc, minimize.
+            var room = new DeferredAudioHold(on => shared.Hold(roomOwner, on));
+            var foliage = new DeferredAudioHold(on => shared.Hold(foliageOwner, on));
+            room.Begin(10.0);
+            foliage.Begin(10.05);
+            shared.Hold(escOwner, true);
+            shared.Hold(minOwner, true);
+            Assert.That(native && listener, Is.True);
+
+            // Both deferred holds cross 0.25 s while Esc and minimize already hold.
+            room.Tick(10.30);
+            foliage.Tick(10.35);
+            Assert.That(room.Held && foliage.Held, Is.True);
+            Assert.That(shared.Count, Is.EqualTo(4));
+
+            // Room and foliage end: Esc and minimize keep sound paused.
+            room.End();
+            foliage.End();
+            Assert.That(native && listener, Is.True);
+            Assert.That(shared.Count, Is.EqualTo(2));
+
+            // Esc ends: minimize still keeps sound paused.
+            shared.Hold(escOwner, false);
+            Assert.That(native && listener, Is.True);
+
+            // Minimize ends: last holder releases sound cleanly.
+            shared.Hold(minOwner, false);
+            Assert.That(native || listener || shared.Held, Is.False);
+        }
+
+        [Test]
+        public void RefusedRevealHoldAfterDirectRoomSwitchReleasesDeferredAudio()
+        {
+            bool listener = false, native = false;
+            var shared = new AudioPauseHolds(on => listener = on, on => { native = on; return true; });
+            var revealOwner = new PauseHolds.Owner("foliage reveal");
+            var revealAudio = new DeferredAudioHold(on => shared.Hold(revealOwner, on));
+            var revealHold = new FFXU.Runtime.Looks.Foliage.FoliageRevealHold();
+
+            // Room A engages reveal hold and crosses DelaySeconds so audio is paused.
+            Assert.That(revealHold.Step(Ptkl00, settingUp: true, covered: true, allowed: true, now: 1.0),
+                Is.EqualTo(FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision.Hold));
+            revealAudio.Begin(1.0);
+            Assert.That(revealHold.Step(Ptkl00, settingUp: true, covered: true, allowed: true, now: 1.3),
+                Is.EqualTo(FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision.None));
+            revealAudio.Tick(1.3);
+            Assert.That(revealAudio.Held && native && listener, Is.True);
+
+            // Direct room switch to Room B returns Hold immediately without an intervening Release.
+            Assert.That(revealHold.Step(Ptkl01, settingUp: true, covered: true, allowed: true, now: 1.4),
+                Is.EqualTo(FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision.Hold));
+
+            // If HoldPause is refused on Room B, ending revealAudio + ForceRelease must unpause sound cleanly.
+            revealAudio.End();
+            revealHold.ForceRelease(1.4);
+            Assert.That(revealHold.Holding, Is.False);
+            Assert.That(revealAudio.Held || native || listener || shared.Held, Is.False);
+        }
+
         [Test]
         public void BenchAndShotFlagsDisableSpeculativePrefetchOnly()
         {

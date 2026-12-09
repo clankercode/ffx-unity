@@ -58,6 +58,9 @@ namespace FFXU.Runtime
         private readonly RoomLoadHold _loadHold = new();
         private readonly PauseHolds.Owner _loadHoldPauseOwner = new("room load");
         private readonly PauseHolds.Owner _loadHoldAudioOwner = new("room load");
+        /// <summary>Lane B190: the room-load hold pauses the sound only once it has lasted a quarter second.</summary>
+        private DeferredAudioHold? _loadHoldAudio;
+        private DeferredAudioHold LoadHoldAudio => _loadHoldAudio ??= new DeferredAudioHold(on => AudioPause.Hold(_loadHoldAudioOwner, on), DeferredAudioHold.RunDelay());
         private GameHost? _loadHoldHost;
         private bool _waitingForFfxuAssets;
         private int _lastIncomingComing;
@@ -393,7 +396,7 @@ namespace FFXU.Runtime
                         Debug.LogWarning($"ffx: room load hold for {w.Level} refused: {host.Game?.LastError}");
                         return;
                     }
-                    AudioPause.Hold(_loadHoldAudioOwner, true);
+                    LoadHoldAudio.Begin(now);
                     _loadHoldHost = host;
                     Debug.Log($"ffx: room load hold engaged for {w.Level}");
                     ClassicLibrary.MapTrace?.Invoke("hold-start", w.Level, "");
@@ -426,14 +429,18 @@ namespace FFXU.Runtime
                     }
                     break;
                 default:
-                    if (_loadHold.Holding) AudioPause.SyncNative();
+                    if (_loadHold.Holding)
+                    {
+                        LoadHoldAudio.Tick(now);
+                        AudioPause.SyncNative();
+                    }
                     break;
             }
         }
 
         private void ReleaseLoadHoldHandles()
         {
-            AudioPause.Hold(_loadHoldAudioOwner, false);
+            LoadHoldAudio.End();
             (_loadHoldHost ?? GameHost.Instance)?.HoldPause(_loadHoldPauseOwner, false);
             _loadHoldHost = null;
         }
