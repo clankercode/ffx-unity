@@ -240,12 +240,19 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>
         /// Lane B173: measures a character's skin through <see cref="Animation.IRigView"/> (its shown skinned renderers
         /// and instance root), so replacements (such as <c>StandInHumanoid</c>) build their ragdoll plan from their own
-        /// skeleton and skin while Classic gives bit-identical results.
+        /// skeleton and skin while Classic gives bit-identical results. Review B173: a non-replacement rig measures its
+        /// model's stored meshes (<see cref="ClassicLibrary.Part.Mesh"/>), never the renderers' current ones, which
+        /// smooth hands or cloth draping may have swapped in (the plan would then depend on timing).
         /// </summary>
         public static bool Measure(Animation.IRigView rig, List<Transform> bones, List<int> parents, List<Matrix4x4> rests,
-            Matrix4x4[] bind, SkinMoment[] into, out float size)
+            Matrix4x4[] bind, SkinMoment[] into, out float size, ClassicLibrary.Instance? classicModel = null)
         {
             size = 0;
+            if (!rig.IsReplacement)
+            {
+                var stored = classicModel ?? (rig as Animation.ClassicRigView)?.Instance;
+                if (stored != null) return Measure(stored, bones, parents, rests, bind, into, out size);
+            }
             if (rig.RootTransform is not { } root) return false;
             Skins.Clear();
             rig.SkinnedRenderers(Skins);

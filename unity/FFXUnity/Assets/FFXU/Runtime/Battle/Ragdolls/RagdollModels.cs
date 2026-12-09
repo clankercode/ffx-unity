@@ -106,12 +106,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             var rig = world.RigView(slot);
             if (rig == null || !rig.Skeleton(bones, parents, elements, rests)) return null;
-            return Of(rig, name, bones, parents, elements, rests);
+            return Of(rig, name, bones, parents, elements, rests, world.ActorModel(slot));
         }
 
-        /// <summary>Direct <see cref="Animation.IRigView"/> entry point (also used by EditMode tests).</summary>
+        /// <summary>
+        /// Direct <see cref="Animation.IRigView"/> entry point (also used by EditMode tests). A non-replacement rig with
+        /// <paramref name="classicModel"/> measures the model's stored meshes (review B173: not the renderers' current
+        /// smoothed or draped ones), as before the seam.
+        /// </summary>
         internal static RagdollModel? Of(Animation.IRigView rig, string name, List<Transform> bones, List<int> parents, List<int> elements,
-            List<Matrix4x4> rests)
+            List<Matrix4x4> rests, ClassicLibrary.Instance? classicModel = null)
         {
             if (bones.Count == 0 && !rig.Skeleton(bones, parents, elements, rests)) return null;
             if (rig.RootTransform == null) return null;
@@ -120,7 +124,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             var bind = new Matrix4x4[bones.Count];
             var skin = new SkinMoment[bones.Count];
             RagdollPlan? plan = null;
-            if (bones.Count > 1 && RagdollPlan.Measure(rig, bones, parents, rests, bind, skin, out float size))
+            if (bones.Count > 1 && RagdollPlan.Measure(rig, bones, parents, rests, bind, skin, out float size, classicModel))
                 plan = RagdollPlan.Build(parents.ToArray(), bind, skin, size);
             var model = new RagdollModel(name, plan is { Bodies: { Length: > 1 } } ? plan : null, bind);
             ByName[key] = model;
