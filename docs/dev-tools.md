@@ -131,11 +131,14 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 
 **Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. A bone the game doesn't pose in an update (its element left at the identity) is put back to its rest pose, and its children are placed under that pose. It doesn't keep the last pose it was given. Klikk (`m158`) poses element 1 in Baaj's cutscene but not in its battle; keeping the stale pose drew it about twice its size, or off screen at near cameras. The Al Bhed's guns, whose bones are never posed, were drawn only in part the same way. A zero element (the game hides that part) shrinks to a point at its place.
 
-**Mirrored bones** (lane B191). Between two game updates FFXU blends each bone's place, size and turn. A bone the
-game turns into its mirror image between two updates (its matrix's determinant changes sign: the Ipiria's tail bones,
+**Mirrored and collapsed bones** (lane B191). Between two game updates FFXU blends each bone's place, size and turn. A bone the
+game turns into its mirror image between two updates (its matrix's determinant changes sign: the Ipiria's tongue bones,
 elements 107-110 of m023, several times a second in its idle) has no blend that keeps its size: a size lerp from +s to
--s passes through 0 and drew the tail collapsed onto a point for a frame. Such a bone now snaps to the nearer of the two
-poses (`NativePose.Interpolate`, `StateView3D.Pose.Interpolate`); bones of one hand blend as before.
+-s passes through 0 and collapses vertices onto a point for a frame. Likewise, a bone whose game matrix collapses to near
+zero (`|det| <= 1e-6` or sheared flat `|det| < 1e-4 * |x||y||z|`) is substituted with `HiddenScale` when degenerate and
+marked snap-only along with its descendants (`NativePose.SnapOnly`, `StateView3D.Pose.Snap`), so parent and child snap
+together at `t < 0.5 ? a : b` instead of exploding by the parent's inverse `HiddenScale`. Bones of one solid hand blend
+as before.
 
 **Hidden parts.** The game hides a character's model parts with each model's hide flag (`Ch_ModelSetHide`: Rikku's face with goggles after Klikk, `Native_7080_ChrSetAltParts`, and any part with `Native_5054_ChrSetPartHide`). The state API's snapshot has no such flag, so the native core reads it for the drawn update (`ffxu_hidden_parts`, `native/include/ffx_unity_parts.h`). `HiddenParts` then cuts away the submeshes of those model ids (the importer's `ffx_model_id`) with a per-submesh `_AlphaThreshold` above any alpha. The pose reports log `hidden models ... (applied ...)` and each part's state (`parts [model on|off bounds]`).
 

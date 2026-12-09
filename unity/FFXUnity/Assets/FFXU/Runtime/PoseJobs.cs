@@ -50,6 +50,33 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Lane B191 review: <see cref="Solid"/> value for a posed bone whose game global matrix was collapsed/near-zero
+        /// (|det| &lt;= <see cref="BlendMinDet"/> or sheared flat) or whose parent was. Posed as normal, but
+        /// <see cref="Interpolate"/> snaps to the nearer pose so parent and child stay in lockstep instead of exploding
+        /// by the parent's inverse <c>HiddenScale</c>.
+        /// </summary>
+        public const byte SnapOnly = 2;
+
+        /// <summary>
+        /// Minimum global determinant for safe local-space blending (matching upstream gd-ffx <c>StateView3D.Locals</c>).
+        /// </summary>
+        internal const float BlendMinDet = 1e-6f;
+
+        /// <summary>
+        /// Lane B191 review: whether a game global 3x3 matrix is collapsed/degenerate — non-finite, tiny determinant
+        /// (&lt;= 1e-10), or sheared flat (|det| &lt; 1e-4 of its column-length box, where <see cref="FromColumns"/> would
+        /// inflate volume and flip determinant sign from float32 cancellation).
+        /// </summary>
+        internal static bool IsCollapsed(float3 x, float3 y, float3 z, float det)
+        {
+            if (!math.isfinite(det)) return true;
+            float absDet = math.abs(det);
+            if (absDet <= 1e-10f) return true;
+            float box = math.length(x) * math.length(y) * math.length(z);
+            return absDet < 1e-4f * box;
+        }
+
+        /// <summary>
         /// Lane B191: whether two poses are mirror images of each other (one's matrix has a negative determinant, the
         /// other's a positive one). No blend between them keeps the bone's size: the signed scale passes through zero
         /// half way, so the bone and every vertex it carries collapse onto one point for a frame (the Ipiria's idle).
@@ -59,20 +86,18 @@ namespace FFXU.Runtime
 
         public static NativePose Interpolate(NativePose a, NativePose b, float t)
         {
-            // a bone the game mirrors between two updates snaps to the nearer pose instead of collapsing (lane B191)
-            if (a.Solid != 0 && b.Solid != 0 && OtherHand(a, b)) return t < 0.5f ? a : b;
-            if (a.Solid != 0 && b.Solid != 0)
+            if (a.Solid == 0 || b.Solid == 0) return b;
+            // a bone the game mirrors, collapses, or parents under a collapsed bone snaps to the nearer pose instead
+            // of collapsing through zero or exploding by its parent's inverse HiddenScale (lane B191)
+            if (a.Solid == SnapOnly || b.Solid == SnapOnly || OtherHand(a, b)) return t < 0.5f ? a : b;
+            t = math.saturate(t);
+            return new NativePose
             {
-                t = math.saturate(t);
-                return new NativePose
-                {
-                    Position = math.lerp(a.Position, b.Position, t),
-                    Scale = math.lerp(a.Scale, b.Scale, t),
-                    Rotation = SlerpLikeUnity(a.Rotation, b.Rotation, t),
-                    Solid = 1,
-                };
-            }
-            return b;
+                Position = math.lerp(a.Position, b.Position, t),
+                Scale = math.lerp(a.Scale, b.Scale, t),
+                Rotation = SlerpLikeUnity(a.Rotation, b.Rotation, t),
+                Solid = 1,
+            };
         }
 
         // Matches UnityEngine.Quaternion.Slerp (nlerp when |dot| >= 0.95, avoiding acos/sin on typical 30 Hz bone steps).
@@ -148,6 +173,12 @@ namespace FFXU.Runtime
                 NativeBoneDesc desc = Descs[descIdx];
                 bool hasParent = desc.Parent >= 0;
                 float4x4 p = hasParent ? GlobalsScratch[scratchBase + desc.Parent] : float4x4.identity;
+                bool parentSnap = hasParent && (toBuf1 ? Buf1[descBase + desc.Parent].Solid : Buf0[descBase + desc.Parent].Solid) == NativePose.SnapOnly;
+                if (!parentSnap && hasParent)
+                {
+                    float pDet = math.dot(math.cross(p.c0.xyz, p.c1.xyz), p.c2.xyz);
+                    parentSnap = !math.isfinite(pDet) || math.abs(pDet) <= NativePose.BlendMinDet;
+                }
 
                 NativePose outPose = default;
                 bool posed = false;
@@ -170,9 +201,10 @@ namespace FFXU.Runtime
                     if (!isIdentity)
                     {
                         float gDet = math.dot(math.cross(c0.xyz, c1.xyz), c2.xyz);
+                        bool collapsed = NativePose.IsCollapsed(c0.xyz, c1.xyz, c2.xyz, gDet);
                         float3 gx, gy, gz;
                         float3 gt = c3.xyz;
-                        if (math.abs(gDet) > 1e-10f)
+                        if (!collapsed)
                         {
                             gx = c0.xyz;
                             gy = c1.xyz;
@@ -180,7 +212,7 @@ namespace FFXU.Runtime
                         }
                         else
                         {
-                            // GameGlobal hidden (zero-matrix) bone: tiny scale at its place, identity rotation.
+                            // GameGlobal hidden (zero or sheared-flat) bone: tiny scale at its place, identity rotation.
                             const float hidden = StateView3D.BoneDriver.HiddenScale;
                             gx = new float3(hidden, 0f, 0f);
                             gy = new float3(0f, hidden, 0f);
@@ -205,6 +237,8 @@ namespace FFXU.Runtime
 
                         if (local.Solid != 0)
                         {
+                            if (collapsed || parentSnap || math.abs(gDet) <= NativePose.BlendMinDet)
+                                local.Solid = NativePose.SnapOnly;
                             outPose = local;
                             GlobalsScratch[scratchBase + i] = math.mul(p, float4x4.TRS(local.Position, local.Rotation, local.Scale));
                             solidCount++;
