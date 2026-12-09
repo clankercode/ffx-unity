@@ -455,7 +455,12 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 map.LowJawRestLocal = MirrorX((lowBones[headLow].World.inverse * lowBones[bestLow].World).rotation);
                 map.HighJawRestLocal = MirrorX(highBones[bestHigh].LocalRotation);
                 usedLow.Add(bestLow);
-                SetOffsetIfNeeded(map, bestHigh, lowBones[bestLow].World, highBones[bestHigh].World);
+                // Compute jaw rest offset in head-local space (mirroring TryMapFingers' wrist-local offset) so models
+                // whose high/low heads differ slightly in bind pose (e.g. Seymour c008->c108: 10.55 deg) keep 0.0 deg
+                // jaw-to-faceRoot rest error.
+                Matrix4x4 lowInHead = lowBones[headLow].World.inverse * lowBones[bestLow].World;
+                Matrix4x4 highInHead = highBones[headHigh].World.inverse * highBones[bestHigh].World;
+                SetOffsetIfNeeded(map, bestHigh, lowInHead, highInHead);
                 map.JawMatches++;
             }
         }

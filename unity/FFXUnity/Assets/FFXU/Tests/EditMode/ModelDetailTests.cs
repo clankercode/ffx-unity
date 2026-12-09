@@ -206,6 +206,48 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ModelRetargetJawOffsetCompensatesTiltedHeadBindPose()
+        {
+            // Seymour c008->c108 case: high head matches low head in Pass 2 (chain) with a 10.55 deg bind-pose tilt.
+            // Jaw offset must be computed in head-local space so jaw-to-faceRoot angle is 0.0 deg at rest.
+            var low = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(low, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            AddBone(low, 1, 0, new Vector3(0f, -17.46f, -0.10f), Quaternion.identity, skinned: true);
+            AddBone(low, 2, 1, new Vector3(0f, -17.66f, -0.20f), Quaternion.Euler(0f, 0f, -12f), skinned: true);
+
+            var high = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(high, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            // High head shifted 0.06 (misses Pass 1, matched by Pass 2 chain) and tilted 10.55 deg from low head.
+            Quaternion headTilt = Quaternion.Euler(0f, 0f, 10.55f);
+            AddBone(high, 1, 0, new Vector3(0.06f, -17.46f, -0.10f), headTilt, skinned: true,
+                localOverride: (new Vector3(0f, -17.46f, -0.10f), headTilt));
+            // faceRoot under tilted head + jaw with opposite orientation + 24 facial skinned bones.
+            AddBone(high, 3, 1, new Vector3(0.06f, -18.23f, -0.34f), headTilt * Quaternion.Euler(0f, 90f, 0f), skinned: true);
+            AddBone(high, 4, 3, new Vector3(0.06f, -17.90f, -0.44f), headTilt * Quaternion.Euler(0f, 180f, 0f), skinned: true);
+            AddBone(high, 5, 4, new Vector3(0.06f, -17.80f, -0.30f), headTilt, skinned: true);
+            AddBone(high, 6, 4, new Vector3(0.20f, -17.85f, -0.35f), headTilt, skinned: true);
+            int nextElem = 7;
+            for (int i = 0; i < 24; i++)
+                AddBone(high, nextElem++, 3, new Vector3((i % 5 - 2) * 0.1f, -18.3f - (i / 5) * 0.1f, -0.3f), headTilt, skinned: true);
+
+            var map = ModelRetarget.BuildFromBones("c008", low, "c108", high, retargetFingers: true, retargetJaw: true);
+            Assert.AreEqual(4, map.JawHighElement);
+            Assert.AreEqual(2, map.JawLowElement);
+            Assert.IsTrue(map.HighOffsets.TryGetValue(4, out var jawOffU));
+
+            // Simulate BoneDriver at rest: headHigh = lowHeadCur, faceRoot = headHigh * faceRootLocalU,
+            // highJawCur = lowJawCur * jawOffU -> highJawLocal must equal highJawRestLocal (0.0 deg error!).
+            Matrix4x4 lowHeadU = ModelRetarget.MirrorX(low[1].World);
+            Matrix4x4 lowJawU = ModelRetarget.MirrorX(low[2].World);
+            Matrix4x4 faceRootLocalU = ModelRetarget.MirrorX(high[1].World.inverse * high[3].World);
+            Matrix4x4 highJawCurU = lowJawU * jawOffU;
+            Matrix4x4 faceRootCurU = lowHeadU * faceRootLocalU;
+            Quaternion liveJawLocalU = (faceRootCurU.inverse * highJawCurU).rotation;
+            Assert.Less(Quaternion.Angle(map.HighJawRestLocal, liveJawLocalU), 0.05f,
+                "Jaw local rotation at rest must match HighJawRestLocal even when high/low heads differ by 10.55 deg.");
+        }
+
+        [Test]
         public void ModelRetargetRepairsRolledEyeballGimbalAndSparesNeutralEyes()
         {
             Quaternion pitchRot = Quaternion.Euler(0f, 90f, 0f);
