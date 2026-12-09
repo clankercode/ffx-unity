@@ -310,24 +310,121 @@ namespace FFXU.Runtime
             Shader.SetGlobalFloat(LinearOutId, 0);
         }
         private static bool _globals;
-        public static void SetLook(Look? look)
+        public static void SetLook(Look? look) => SetLook(null, look, 1f, true, out _);
+
+        /// <summary>Whether two valid <see cref="Look"/> snapshots differ in any blended lighting/fog/colour property.</summary>
+        public static bool LookDiffers(Look? previous, Look? current)
         {
-            if (look is not { Valid: true } l) return;
-            Shader.SetGlobalVector(ColourScaleId, l.ColourScale);
-            Shader.SetGlobalVector(FogColourId, l.FogColour);
-            Shader.SetGlobalVector(FogId, new Vector4(l.FogNear, l.FogFar, l.FogCurve, l.FogLimit));
-            Shader.SetGlobalVector(AmbientId, l.Ambient + l.CharacterAmbient);
+            if (previous is not { Valid: true } a || current is not { Valid: true } b || ReferenceEquals(a, b))
+                return false;
+            if ((a.ColourScale - b.ColourScale).sqrMagnitude > 1e-8f
+                || (a.FogColour - b.FogColour).sqrMagnitude > 1e-8f
+                || (a.Ambient - b.Ambient).sqrMagnitude > 1e-8f
+                || (a.CharacterAmbient - b.CharacterAmbient).sqrMagnitude > 1e-8f
+                || (a.Background - b.Background).sqrMagnitude > 1e-8f
+                || Mathf.Abs(a.FogNear - b.FogNear) > 1e-4f
+                || Mathf.Abs(a.FogFar - b.FogFar) > 1e-4f
+                || Mathf.Abs(a.FogCurve - b.FogCurve) > 1e-5f
+                || Mathf.Abs(a.FogLimit - b.FogLimit) > 1e-5f
+                || Mathf.Abs(a.GlowNone - b.GlowNone) > 1e-5f
+                || Mathf.Abs(a.GlowFull - b.GlowFull) > 1e-5f
+                || Mathf.Abs(a.GlowGain - b.GlowGain) > 1e-5f
+                || Mathf.Abs(a.GlowSpread - b.GlowSpread) > 1e-5f
+                || a.Lights.Count != b.Lights.Count)
+                return true;
+            for (int i = 0; i < a.Lights.Count && i < 3; i++)
+            {
+                var la = a.Lights[i];
+                var lb = b.Lights[i];
+                if ((la.Direction - lb.Direction).sqrMagnitude > 1e-8f
+                    || (la.Colour - lb.Colour).sqrMagnitude > 1e-8f
+                    || Mathf.Abs(la.Yaw - lb.Yaw) > 1e-4f
+                    || Mathf.Abs(la.Pitch - lb.Pitch) > 1e-4f
+                    || Mathf.Abs(la.Level - lb.Level) > 1e-5f)
+                    return true;
+            }
+            return false;
+        }
+
+        private static Vector4 LightDir(FFXU.Api.Light x) =>
+            -Gd.Space.Direction(Quaternion.AngleAxis(x.Pitch, Vector3.right) * (Quaternion.AngleAxis(x.Yaw, Vector3.up) * x.Direction.normalized));
+
+        /// <summary>
+        /// Lane B195 (cutscene-smooth): blends lighting, fog, ambient, glow and clear colour between
+        /// <paramref name="previous"/> and <paramref name="current"/> by <paramref name="alpha"/> so cutscene
+        /// lighting/fog transitions animate smoothly at display refresh rate.
+        /// </summary>
+        public static void SetLook(Look? previous, Look? current, float alpha, bool cut, out Vector3 background)
+        {
+            background = Vector3.zero;
+            if (current is not { Valid: true } l) return;
+            bool blend = !cut && previous is { Valid: true } p && !ReferenceEquals(p, l) && alpha < 0.999f;
+            float t = Mathf.Clamp01(alpha);
+            if (!blend)
+            {
+                Shader.SetGlobalVector(ColourScaleId, l.ColourScale);
+                Shader.SetGlobalVector(FogColourId, l.FogColour);
+                Shader.SetGlobalVector(FogId, new Vector4(l.FogNear, l.FogFar, l.FogCurve, l.FogLimit));
+                Shader.SetGlobalVector(AmbientId, l.Ambient + l.CharacterAmbient);
+                for (int i = 0; i < 3; i++)
+                {
+                    if (i >= l.Lights.Count) { Directions[i] = Colours[i] = Vector4.zero; continue; }
+                    var x = l.Lights[i];
+                    Directions[i] = LightDir(x);
+                    Colours[i] = x.Colour * x.Level;
+                }
+                Shader.SetGlobalVectorArray(LightDirsId, Directions);
+                Shader.SetGlobalVectorArray(LightColoursId, Colours);
+                Shader.SetGlobalFloat(LinearOutId, 0);
+                Shader.SetGlobalVector(GlowId, new Vector4(l.GlowNone, l.GlowFull, l.GlowGain, l.GlowSpread));
+                background = l.Background;
+                return;
+            }
+            var prev = previous!;
+            Shader.SetGlobalVector(ColourScaleId, Vector4.LerpUnclamped(prev.ColourScale, l.ColourScale, t));
+            Shader.SetGlobalVector(FogColourId, Vector4.LerpUnclamped(prev.FogColour, l.FogColour, t));
+            Shader.SetGlobalVector(FogId, new Vector4(
+                Mathf.LerpUnclamped(prev.FogNear, l.FogNear, t),
+                Mathf.LerpUnclamped(prev.FogFar, l.FogFar, t),
+                Mathf.LerpUnclamped(prev.FogCurve, l.FogCurve, t),
+                Mathf.LerpUnclamped(prev.FogLimit, l.FogLimit, t)));
+            Shader.SetGlobalVector(AmbientId, Vector4.LerpUnclamped(prev.Ambient + prev.CharacterAmbient, l.Ambient + l.CharacterAmbient, t));
             for (int i = 0; i < 3; i++)
             {
-                if (i >= l.Lights.Count) { Directions[i] = Colours[i] = Vector4.zero; continue; }
-                var x = l.Lights[i];
-                Directions[i] = -Gd.Space.Direction(Quaternion.AngleAxis(x.Pitch, Vector3.right) * (Quaternion.AngleAxis(x.Yaw, Vector3.up) * x.Direction.normalized));
-                Colours[i] = x.Colour * x.Level;
+                bool hasA = i < prev.Lights.Count;
+                bool hasB = i < l.Lights.Count;
+                if (hasA && hasB)
+                {
+                    Vector3 da = LightDir(prev.Lights[i]);
+                    Vector3 db = LightDir(l.Lights[i]);
+                    Vector3 dm = Vector3.LerpUnclamped(da, db, t);
+                    Directions[i] = dm.sqrMagnitude > 1e-8f ? dm.normalized : db;
+                    Colours[i] = Vector4.LerpUnclamped(prev.Lights[i].Colour * prev.Lights[i].Level, l.Lights[i].Colour * l.Lights[i].Level, t);
+                }
+                else if (hasB)
+                {
+                    Directions[i] = LightDir(l.Lights[i]);
+                    Colours[i] = l.Lights[i].Colour * (l.Lights[i].Level * t);
+                }
+                else if (hasA)
+                {
+                    Directions[i] = LightDir(prev.Lights[i]);
+                    Colours[i] = prev.Lights[i].Colour * (prev.Lights[i].Level * (1f - t));
+                }
+                else
+                {
+                    Directions[i] = Colours[i] = Vector4.zero;
+                }
             }
             Shader.SetGlobalVectorArray(LightDirsId, Directions);
             Shader.SetGlobalVectorArray(LightColoursId, Colours);
             Shader.SetGlobalFloat(LinearOutId, 0);
-            Shader.SetGlobalVector(GlowId, new Vector4(l.GlowNone, l.GlowFull, l.GlowGain, l.GlowSpread));
+            Shader.SetGlobalVector(GlowId, new Vector4(
+                Mathf.LerpUnclamped(prev.GlowNone, l.GlowNone, t),
+                Mathf.LerpUnclamped(prev.GlowFull, l.GlowFull, t),
+                Mathf.LerpUnclamped(prev.GlowGain, l.GlowGain, t),
+                Mathf.LerpUnclamped(prev.GlowSpread, l.GlowSpread, t)));
+            background = Vector3.LerpUnclamped(prev.Background, l.Background, t);
         }
     }
 }

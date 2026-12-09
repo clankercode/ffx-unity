@@ -150,6 +150,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheMirrorClearsToTheCamerasBackgroundAsUrpWould()
+        {
+            // lane B201 review: the in-graph mirror clears its own texture; URP turned the old mirror camera's sRGB
+            // background to linear first (CoreUtils.ConvertSRGBToActiveColorSpace), so the pass must match it
+            var look = new Color(.2f, .4f, .6f, 1).gamma;
+            var linear = WaterRuntime.MirrorClear(look, ColorSpace.Linear);
+            Assert.That(linear.r, Is.EqualTo(look.linear.r).Within(1e-6f));
+            Assert.That(linear.g, Is.EqualTo(.4f).Within(1e-3f));
+            Assert.That(linear.b, Is.EqualTo(.6f).Within(1e-3f));
+            Assert.That(linear.a, Is.EqualTo(1f));
+            Assert.That(WaterRuntime.MirrorClear(look, ColorSpace.Gamma), Is.EqualTo(look));
+            Assert.That(WaterRuntime.MirrorClear(Color.black, ColorSpace.Linear), Is.EqualTo(Color.black));
+        }
+
+        [Test]
         public void TheGamesWaterMaterialIsUnchangedInClassic()
         {
             // the import's water as ClassicMaterials makes it: no Remastered keyword, no clarity, the game's blend

@@ -523,7 +523,7 @@ public sealed class IntroFireTests
         }
     }
 
-    private static void AddSyntheticPyreflyQuad(
+    internal static void AddSyntheticPyreflyQuad(
         EffectDrawView.Frame frame,
         List<string> ids,
         string progId,

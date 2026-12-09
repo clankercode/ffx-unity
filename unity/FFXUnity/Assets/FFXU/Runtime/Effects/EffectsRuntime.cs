@@ -22,6 +22,7 @@ namespace FFXU.Runtime.Effects
         internal long AllocatedBytes { get; private set; }
         private EffectsTest _test;
         private Remaster.RemasterRuntime _remaster; // lane R1: recreated effects
+        internal Remaster.RemasterRuntime RemasterFx => _remaster;
         private long _decoded = -1;
         private int _capture = -1, _pending = -1, _models = -1;
         private int _clothActorRev = -1, _clothLookRev = -1, _clothDetailRev = -1;
@@ -60,10 +61,11 @@ namespace FFXU.Runtime.Effects
                 _capture = Draw.Revision;
                 Fade.Tick(Draw.Capture); Distortion.Tick(Draw.Capture);
             }
+            Filter.Tick(view.Previous, s, view.Alpha, view.Cut);
             if (_decoded != view.Decoded)
             {
                 _decoded = view.Decoded;
-                Filter.Tick(s); Effects.Tick(s);
+                Effects.Tick(s);
             }
             long mid = Stopwatch.GetTimestamp();
             int actorRev = world.ActorClothRevision;

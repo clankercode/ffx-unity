@@ -10,10 +10,12 @@ mod audio;
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod buses; // lane B24 (audio-buses)
+mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod cloth_note;
 mod dream; // lane B23 (screen-passes)
+mod fast_verify; // review of B195: --fast-paths-verify compares the fast paths with the game's functions
 mod editor_mod; // lane B138 (kernel-text-editor): the editor backend every editor shares
 mod kernel_editor; // lane B138 (kernel-text-editor)
 mod text_editor; // lane B138 (kernel-text-editor)
@@ -29,6 +31,7 @@ mod fmod_trace;
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
 mod blitz; // lane B154 (blitz-ui): blitzball match state
 mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
+mod extra_menus; // lane B196 (aeon-tutorial): aeon/customise/unnamed menu slots
 mod party_picker; // lane B150 (party-picker): the Triangle menu's character selects
 mod fxevents;
 mod fxglow;
@@ -54,6 +57,7 @@ mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod sensor; // lane B48 (sensor)
 mod shop; // lane B102 (shop)
+mod skeleton_bounds; // lane B195 (cutscene-smooth): native fast path for updateBoundsFromSkeleton
 mod snapshots;
 mod spoil_gear; // lane B182 (menus-2): the results screen's gear won, with abilities
 mod state;
@@ -62,6 +66,7 @@ mod talk_targets; // lane B70 (click-to-move)
 mod texanim; // lane B19 (room-animations)
 mod tex_audit; // lane B112 (texture-high): opt-in cluster texture size logger
 mod vfx_actors; // lane B181 (battle-visuals-2): VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+mod actor_hsv; // lane B193 (petrify-look): per-character HSV pass state and Petrify (stone) status
 mod vfx_cull; // lane B110 (kilika-road): bypass field-effect camera cull in own cameras
 mod world_skip; // lane N3 (host-cost): the game's unseen world draw skipped
 mod world_audit; // lane N3 (host-cost): the world skip's proof, only with FFXU_AUDIT

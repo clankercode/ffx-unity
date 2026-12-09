@@ -193,6 +193,15 @@ namespace FFXU.Runtime
                     // =b163 reads only B163's markers, =b170 B163's and B170's, =b177 all except the conveyor (a cost's before)
                     if (GameSettings.Arg("minigame-profile") is { Length: > 0 } mp) Environment.SetEnvironmentVariable("FFXU_MINIGAME_PROFILE", mp);
                     else if (GameSettings.Flag("minigame-profile")) Environment.SetEnvironmentVariable("FFXU_MINIGAME_PROFILE", "1");
+                    // --no-fast-paths, --no-fast-skeleton-bounds, --no-fast-calc-element (lane B195's kill switches): the
+                    // game's own updateBoundsFromSkeleton / Ch_CalcElement run instead of the native fast paths;
+                    // --fast-paths-verify (review of B195): every fast call is compared byte for byte with the game's
+                    // function, the game's result kept, counts in the log ("ffxu fast-verify:")
+                    if (GameSettings.Flag("no-fast-paths") || GameSettings.Flag("no-fast-skeleton-bounds"))
+                        Environment.SetEnvironmentVariable("FFXU_FAST_SKELETON_BOUNDS", "0");
+                    if (GameSettings.Flag("no-fast-paths") || GameSettings.Flag("no-fast-calc-element"))
+                        Environment.SetEnvironmentVariable("FFXU_FAST_CALC_ELEMENT", "0");
+                    if (GameSettings.Flag("fast-paths-verify")) Environment.SetEnvironmentVariable("FFXU_FAST_VERIFY", "1");
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's

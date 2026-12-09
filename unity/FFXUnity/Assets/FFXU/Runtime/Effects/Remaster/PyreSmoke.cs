@@ -41,8 +41,11 @@ namespace FFXU.Runtime.Effects.Remaster
         public const float FallbackRadius = 9;
         public const int BurstMaxVertices = MaxBurstFlies * (PyreFlight.MaxSamples * 2 + 4) + Bursts * 4;
         public const int BurstMaxIndices = MaxBurstFlies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + Bursts * 6;
-        /// <summary>Maximum individually placed flies active at once (opening scene pyreflies, etc.) and trail points per fly.</summary>
-        public const int MaxPlaced = 128;
+        /// <summary>
+        /// Maximum individually placed flies active at once (the opening's 64 and the field rooms' 192: Macalania's
+        /// woods draw 115 pyrefly cards at once, lane B197) and trail points per fly.
+        /// </summary>
+        public const int MaxPlaced = 256;
         public const int PlacedMaxSamples = 40;
         private const int TrailScratch = PyreFlight.MaxSamples > PlacedMaxSamples ? PyreFlight.MaxSamples : PlacedMaxSamples;
         public const int PlacedMaxVertices = MaxPlaced * (PlacedMaxSamples * 2 + 4);
@@ -154,6 +157,10 @@ namespace FFXU.Runtime.Effects.Remaster
         internal int Indices => _indexCount;
         internal long Builds { get; private set; }
         public int MostLights { get; private set; }
+        /// <summary>Lane B197: placed flies left out of the last build, wholly outside the view.</summary>
+        public int PlacedCulled { get; private set; }
+        private int PlacedCulledNow;
+        private readonly Plane[] _frustum = new Plane[6];
         /// <summary>The last burst's body radius (world units) and the number of flies it released.</summary>
         public float LastBodyRadius { get; private set; }
         public int LastFlyCount { get; private set; }
@@ -730,6 +737,9 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int i = 0; i < _indexCount; i++) idx.Add(_indices[i]);
         }
 
+        /// <summary>Whether <paramref name="handle"/> still names a live placed fly (a <see cref="Kill"/> drops them all).</summary>
+        public bool IsPlacedLive(PlacedFlyHandle handle) => TryGetPlacedSlot(handle, out _);
+
         private bool TryGetPlacedSlot(PlacedFlyHandle handle, out int idx)
         {
             if (!handle.IsValid || _placed == null) { idx = -1; return false; }
@@ -797,6 +807,13 @@ namespace FFXU.Runtime.Effects.Remaster
         }
 
         public override void Tick(string id, in EffectContext c)
+        {
+            long probe = BenchProbe.Begin();
+            try { TickInner(in c); }
+            finally { BenchProbe.End("smoke.tick", probe); }
+        }
+
+        private void TickInner(in EffectContext c)
         {
             _clock += c.Dt;
             _lastGamma = c.Gamma;
@@ -900,10 +917,15 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_placed != null && _placedActiveCount > 0)
             {
                 float minDepth = Mathf.Max(0.1f, camera.nearClipPlane * 0.5f);
+                // lane B197: a placed fly whose trail and light are wholly outside the view is not built (a field room's
+                // flies are mostly off the screen, and each trail is up to PlacedMaxSamples points of ribbon)
+                GeometryUtility.CalculateFrustumPlanes(camera, _frustum);
+                int culled = 0;
                 for (int i = 0; i < MaxPlaced; i++)
                 {
                     ref readonly var s = ref _placed[i];
                     if (!s.Active) continue;
+                    if (!PlacedInView(in s, i, eyeAt, forward, pxPerDist)) { culled++; continue; }
                     BuildPlacedTrail(in s, i, eyeAt, forward, pxPerDist, minDepth);
                     if (!(s.Light > 0.002f)) continue;
                     float depth = Vector3.Dot(s.Position - eyeAt, forward);
@@ -917,8 +939,10 @@ namespace FFXU.Runtime.Effects.Remaster
                     Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, 1), new Vector4(s.Hue, s.Seed, s.Light, extent));
                     lights++;
                 }
+                PlacedCulledNow = culled;
             }
             MostLights = Math.Max(MostLights, lights);
+            PlacedCulled = _placed != null && _placedActiveCount > 0 ? PlacedCulledNow : 0;
             if (_vertexCount > 0 && _indexCount > 0)
             {
                 _mesh.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
@@ -989,6 +1013,34 @@ namespace FFXU.Runtime.Effects.Remaster
             _builtViewHeight = ViewHeight(camera);
             _builtNear = camera.nearClipPlane;
             _builtGamma = gamma;
+        }
+
+        /// <summary>
+        /// Lane B197: whether any of a placed fly's trail (its kept samples, drifted, at the ribbon's widest) or its light
+        /// can be in the view. Conservative: the samples' box, grown by the drift, the ribbon's half-width and the light's
+        /// quad at the box's far side, against the camera's planes.
+        /// </summary>
+        private bool PlacedInView(in PlacedSlot s, int slotIdx, Vector3 eyeAt, Vector3 forward, float pxPerDist)
+        {
+            if (!IsFinite(s.Position)) return false;
+            Vector3 min = s.Position, max = s.Position;
+            int baseIdx = slotIdx * PlacedMaxSamples;
+            for (int r = 0; r < s.RingCount; r++)
+            {
+                int ri = (s.RingHead - r + PlacedMaxSamples) % PlacedMaxSamples;
+                var p = _placedSamples[baseIdx + ri].Position;
+                if (!IsFinite(p)) break;
+                min = Vector3.Min(min, p);
+                max = Vector3.Max(max, p);
+            }
+            Vector3 centre = 0.5f * (min + max), extents = 0.5f * (max - min);
+            float far = Mathf.Max(0.5f, Vector3.Dot(centre - eyeAt, forward) + extents.magnitude);
+            // drift: at most 0.22 up and 0.12 across per second of age, times the drift scale; the ribbon at most
+            // 0.275 × its width scale; and 48 px of a 540-line picture at the far side (the light's quad and the
+            // ribbon's least width are both less)
+            float grow = s.DriftScale * s.History * 0.3f + s.TrailScale * 0.3f + 48f * pxPerDist * far + 0.5f;
+            extents += new Vector3(grow, grow, grow);
+            return GeometryUtility.TestPlanesAABB(_frustum, new Bounds(centre, 2f * extents));
         }
 
         private static Vector3 ApplyPlacedDrift(Vector3 pos, float madeAge, float curAge, float driftScale, float phaseY)
@@ -1235,7 +1287,9 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (HasAnyActive())
                 {
                     Hook();
+                    long probe = BenchProbe.Begin();
                     Build(camera, gamma);
+                    BenchProbe.End("smoke.build", probe);
                 }
                 else
                 {
