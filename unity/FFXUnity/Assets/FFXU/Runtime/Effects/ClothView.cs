@@ -606,7 +606,7 @@ namespace FFXU.Runtime.Effects
                 var key = ((int)a.Slot, group.LowBoneElement, ciIdx);
                 _clusterFilters.TryGetValue(key, out var st);
                 // review B185: a slot re-rented to another model instance (pool swap, look or detail switch) starts fresh.
-                if (st.Initialized && !ReferenceEquals(st.Owner, owner)) st = default;
+                if (!ClusterFilterKeepsState(st.Initialized, st.Owner, owner)) st = default;
                 Vector3 curWorld, prevWorld;
                 if (st.Initialized && st.LastUpdate == cur.Update)
                 {
@@ -661,6 +661,10 @@ namespace FFXU.Runtime.Effects
             float soft = maxDisp * len / (maxDisp + len);
             return rawWorld * (soft / len);
         }
+
+        /// <summary>Review B185: filter state carries over only for the model instance it was filtered for.</summary>
+        internal static bool ClusterFilterKeepsState(bool initialized, object stateOwner, object owner) =>
+            initialized && ReferenceEquals(stateOwner, owner);
 
         /// <summary>Largest game-update gap the cluster filter bridges without snapping (x4 at 30 fps and hitches).</summary>
         internal const int MaxClusterFilterGap = 8;
