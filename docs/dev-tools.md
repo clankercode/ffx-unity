@@ -201,6 +201,16 @@ sets the campfire's reach for a whole run.
 game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--torch-bob-frames=N`,
 `--torch-bob-map=M,E`, `--torch-bob-campfire`) to `DIR/frames.jsonl` and `DIR/summary.txt`. Add `--torch-bob-clip` to
 save 60 fps JPEGs per speed under `DIR/clip-<phase>/` for `ffmpeg -framerate 60`.
+Lane B178, battle weapon fire: with `--battle=F,G,N`, `--party=HEX16` sets the party, `--give-firestrike=CHR[,CHR]`
+(save indices: 0 Tidus, 2 Auron, 5 Lulu; self-checks only, also under `--selftest-overdrive`) puts Firestrike on their
+equipped weapons, and `--torch-bob-weapon-shots=N` (`--torch-bob-weapon-gap=S`, `--torch-bob-attack` to confirm each
+turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's weapon-fire draws by owner with drawn and
+unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
+weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
+`blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+`--torch-bob-weapon-cost=S` then measures S seconds each of weapon fire off, on, off, on in the running battle
+(VSync off; attacks go on with `--torch-bob-attack`): main-thread work less present waits, render thread and GPU
+(mean/p50/p95/p99), as `cost weapon-fire=` lines in the census and the log.
 
 **Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
 room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs
@@ -905,6 +915,36 @@ tools/test-box.sh (not published) --host local-box run --headless --timeout 240 
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
 ```
 
+## Aeon preview in the Summon list (lane B189)
+
+While a Summon (or Grand Summon) list is open, a card beside the command window shows the aeon under the game's
+cursor, or under the mouse as soon as a hover starts walking the cursor there: its name, a portrait (the live battle
+portrait while the aeon is on the field, else its model turning, else its initial), HP and MP against their maxima, the
+Overdrive gauge, the eight stats under the game's own labels, and the two command lists the game's aeon status window
+shows, under that window's captions. The game names no Overdrive mode for an aeon, so neither does the card. It is placed
+as the gear pane is (`GearPlacement.Fit`: clear of the window, the help box, the party panel and the turn order, shrunk
+to 90/80/70% or hidden rather than covering one); Classic uses the game's navy window style. Its texts are set again only
+when the aeon or one of its numbers changes.
+
+The data is its own export, `ffxu_battle_aeons` ("FXAE", `native/include/ffx_unity_battle.h`), read only while the open
+list's cells are battler indices 8..17: each aeon's battle actor (filled at the battle's start from its `ply_save`
+record, so an aeon not yet summoned has its values), the command lists as `MenuSummon_BuildCommandList` builds them from
+`STATUS_ROM`, and the captions from menu text 11, all read through the battle view's copy-on-write overlay.
+
+`--selftest-aeon-preview` checks it live: in a developer-save battle the first fighter with Summon opens it (others pass
+their turn with Attack), the game's cursor walks every aeon (keys), then the mouse walks the first three back (hovers).
+At each the card must show that aeon with the game's own numbers (max HP/MP, gauge, the eight stats against the save's
+party member; current HP/MP/gauge too while the aeon is not on the field) and cover none of the window, the help box,
+the party panel or the turn order. It fails with fewer than three aeons. Pictures `LABEL-NN-key|hover-NAME.png` and the
+card's text `LABEL-card.txt` go to `--aeon-shots=DIR` (default `aeon-preview` under the data folder; `--aeon-label`);
+`--aeon-classic` runs it in the Classic look; `--aeon-cost` then logs `COST` lines with the card shown and off (main
+thread less its waits, render thread, GPU; mean and p95) and the card's own code per frame.
+
+```
+tools/test-box.sh (not published) --host local-box run --headless --timeout 280 -- --devsave=95 --language=en --assume-focus \
+    --selftest-aeon-preview --battle=34,0,0 --party=01000405ff020306 --aeon-cost
+```
+
 ## Gear comparison in battle (lane B80)
 
 While the battle's Weapon or Armor list is open (the command window's right page), a small pane beside the window
@@ -1152,14 +1192,24 @@ cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_b
 
 During a blitzball match (Atel event `bltz0000` in room 62; `bltz0002` in room 352 is an unused stub whose shipped
 message table contains `Msg Missing` placeholders), the native reader
-`ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v1, 384 bytes) gives the score, clock, holder, decision
-bytes, the 16 swimmers' and the ball's positions and four stat rows. It reads them through the event's own variable table,
+`ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v2, 800 bytes) gives the score, clock, holder, decision
+bytes, the 16 swimmers' and the ball's positions and four stat rows. Since v2 (B180) it also gives each swimmer's
+facing (the actor yaw), the pass menu's target, the holder's equipped techniques with their HP cost and whether the
+game's play menu offers them, the message each window shows, and in the team menus (`bltz0200`, room 347) the six
+players, their marks and eight stat rows. `ffxu_blitz_name(dict, entry)` gives a player (26) or technique (27) name. It reads them through the event's own variable table,
 so all three script layouts (`bltz0000`, `bltz0002`, `bltz0005`) work. Outside a `bltz` event it returns 0 and costs one
 flag test. `BlitzRadar` draws the whole-pool radar beside the game's HUD, rotated from the keepers' positions (slots 5
 and 13, or target keeper slot 5 in `bltz0005`) so the opponents' goal is always on the left edge (orange bar) and ours
 on the right edge (blue bar), sized up to 27% / 400 px and clamped clear of the top-right stat rows and bottom-right
-clock at 16:9, 21:9 and 4:3 in both looks (B175). The game's choice windows (Breakthrough, Action Commands, Pass) keep
-the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate, in battle too (lane B184: the
+clock at 16:9, 21:9 and 4:3 in both looks (B175). The arrows follow the game's facing each frame, eased (B180; the
+position-delta heading is the fallback before a facing is known). In the pass menu the target the game's cursor is on
+gets a double ring. A technique card beside the play menu lists every equipped technique with its cost, greyed where
+the game leaves it off (the game lists only the ones the holder can afford). The match's choice windows (Breakthrough,
+Action Commands, Pass) keep the script's anchor corner, never act on hover (the menu runs on a timer), and take one
+pick per opening. In the team menus hover moves the game's cursor; Set Mark shows the focused player's card and
+"Mark:" his EN/AT against each opponent's. Rows come from their `{10:xx}` marks in text order, so Set Techs' grid
+(marked column by column) keeps every row and its cursor, and lines without a mark among the rows (Assign Positions'
+placed players) are shown in place, never picked. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate, in battle too (lane B184: the
 battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). Lane B184: they are clear semibold
 text (Lato Semibold, with the CJK families' bold faces as fallbacks) with a 2 px dark outline and a soft drop shadow,
 nothing behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for
@@ -1185,6 +1235,11 @@ one run) brings back B154's feathered dark band in Remastered; Classic never has
   seconds, and the warp skips the tutorial the passing drill (`--blitz-drill`, 3 by default) waits for. Add
   `--blitz-sizes=1920x1080,1440x1080,2560x1080,2560x1440 --blitz-shots=DIR` for the halftime (room 347) and results
   (room 212) pictures at 16:9, 4:3, 21:9 and 1440p.
+- `--blitz-menus` (B180): at the first halftime the run walks the team menus with the game's cursor: each new choice
+  window's picture (`menu-msgN`), the Set Techs grid after one Down (sizes `-techs`, then Cancel), the second player on
+  Set Mark (`menu-setmark-hover-c1`) and his "Mark:" list after one Down (sizes `-mark`, then "No Mark"). In the match
+  it pictures the technique card (`techcard`) and the pass ring (`passring`) once each, logs the kickoff facings, and
+  once a second `facing: ... arrow lag max X° ...` (the arrows against the game's facing).
 - `--blitz-sizes=WxH,... [--blitz-sizes-bare] [--blitz-test-line=TEXT]`: pictures at each size in both looks, in the
   match room (62) or, with `--blitz-sizes-bare`, at the first fully drawn bare line. `--blitz-test-line` draws one
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
