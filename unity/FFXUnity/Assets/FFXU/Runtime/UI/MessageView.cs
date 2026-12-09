@@ -131,6 +131,14 @@ namespace FFXU.Runtime.UI
         internal StyleFontDefinition BodyFontForTest(int id) =>
             _windows.TryGetValue(id, out var w) ? w.Body.style.unityFontDefinition : new StyleFontDefinition(StyleKeyword.Null);
 
+        /// <summary>Tests (review of B200): whether Body and Fill share the body wrapper and whether it is visible.</summary>
+        internal bool FillWrappedForTest(int id, out bool wrapShown)
+        {
+            if (!_windows.TryGetValue(id, out var w)) { wrapShown = false; return false; }
+            wrapShown = w.BodyWrap.style.display.value != DisplayStyle.None;
+            return w.Body.parent == w.BodyWrap && w.Fill.parent == w.BodyWrap && w.BodyWrap.parent == w.Panel;
+        }
+
         /// <summary>Tests: whether the window's soft band is drawn.</summary>
         internal bool BandShownForTest(int id) =>
             _windows.TryGetValue(id, out var w) && w.Band.style.display.value == DisplayStyle.Flex;
@@ -1195,7 +1203,7 @@ namespace FFXU.Runtime.UI
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
                     GameVerticalPadding(frame.Kind, pitchView, BareHere(snap.World.Battle, frame, layout.Options.Length)));
                 w.SetBodyText(w.Pitched ? w.PitchTag + layout.Body : layout.Body);
-                Ui.Show(w.Body, layout.Body.Length != 0);
+                Ui.Show(w.BodyWrap, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
                 // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
@@ -1340,7 +1348,7 @@ namespace FFXU.Runtime.UI
             var layout = Layout(_testLine, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
             w.PenReach = PenReach(_testLine);
             w.SetBodyText(layout.Body);
-            Ui.Show(w.Body, true);
+            Ui.Show(w.BodyWrap, layout.Body.Length != 0);
             Ui.Show(w.Rows.Root, false);
             Ui.Show(w.Panel, true);
             w.Seen = true; w.State = 2; w.Openness = 1;
@@ -1368,7 +1376,7 @@ namespace FFXU.Runtime.UI
 
         private sealed class Window
         {
-            internal readonly VisualElement Panel, Root;
+            internal readonly VisualElement Panel, Root, BodyWrap;
             internal readonly Label Body;
             internal readonly MenuList Rows;
             internal readonly WindowFade Fade = new();
@@ -1426,16 +1434,6 @@ namespace FFXU.Runtime.UI
             /// <summary>Lane B200: drawn in the heavy style (<see cref="HeavyStyle"/>): bold, stroke outside, no shadow.</summary>
             internal bool Heavy { get; private set; }
 
-            /// <summary>Lane B200: the fill on the body's box (its border box in the panel), so both wrap the same.</summary>
-            private void FitFill()
-            {
-                if (!Heavy) return;
-                var r = Body.layout;
-                if (float.IsNaN(r.width) || float.IsNaN(r.height)) return;
-                Fill.style.left = r.x; Fill.style.top = r.y;
-                Fill.style.width = r.width; Fill.style.height = r.height;
-            }
-
             /// <summary>
             /// Lane B200: the body's text, and the fill's copy of it (no per-frame allocation; review of B200:
             /// <c>&lt;mark&gt;</c> tags are stripped on the heavy stroke layer and cached until the text changes).
@@ -1467,7 +1465,6 @@ namespace FFXU.Runtime.UI
                 Heavy = heavy;
                 Panel.EnableInClassList("message-heavy", heavy);
                 Ui.Show(Fill, heavy);
-                FitFill();
                 Body.style.unityFontDefinition = _ui == null || !Bare ? new StyleFontDefinition(StyleKeyword.Null)
                     : heavy ? _ui.SubtitleBoldFont : _ui.SubtitleFont;
                 Fill.style.unityFontDefinition = Body.style.unityFontDefinition;
@@ -1514,13 +1511,13 @@ namespace FFXU.Runtime.UI
                 Panel.EnableInClassList("message-pitched", !off);
                 if (off)
                 {
-                    Body.style.marginTop = StyleKeyword.Null; Body.style.marginBottom = StyleKeyword.Null;
+                    BodyWrap.style.marginTop = StyleKeyword.Null; BodyWrap.style.marginBottom = StyleKeyword.Null;
                     Body.style.height = StyleKeyword.Null;
                     Panel.style.paddingTop = StyleKeyword.Null; Panel.style.paddingBottom = StyleKeyword.Null;
                     return;
                 }
                 // the body takes exactly its lines' pitches, so the first row is the next line down
-                Body.style.marginTop = 0f; Body.style.marginBottom = 0f;
+                BodyWrap.style.marginTop = 0f; BodyWrap.style.marginBottom = 0f;
                 Body.style.height = bodyLines * pitch;
                 // the game's frame padding above and below the text (its style's, through the 416 rows)
                 Panel.style.paddingTop = padding.x; Panel.style.paddingBottom = padding.y;
@@ -1613,16 +1610,20 @@ namespace FFXU.Runtime.UI
                 Panel.style.maxWidth = Length.Percent(68);
                 // lane B29: its opacity changes every frame of a fade: a colour update, not a re-tessellation
                 Panel.usageHints = UsageHints.DynamicColor;
-                Body = Ui.Label(Panel);
+                // review of lane B200: wrap Body and Fill together so Yoga stretches Fill (position: absolute, 0/0/0/0)
+                // to Body's exact box in the same layout pass (no GeometryChangedEvent lag on open, wrap or type-out)
+                BodyWrap = new VisualElement { name = "message-body", pickingMode = PickingMode.Ignore };
+                BodyWrap.AddToClassList("message-body");
+                Panel.Add(BodyWrap);
+                Body = Ui.Label(BodyWrap);
                 Body.enableRichText = true;
-                // lane B200: the fill over the body's stroke (Remastered bare lines), a sibling laid exactly on the body's
-                // box (a child would turn off the label's own text measure: Yoga measures only leaf nodes)
+                // lane B200: the fill over the body's stroke (Remastered bare lines), a sibling in BodyWrap (a child of
+                // Body would turn off the label's own text measure: Yoga measures only leaf nodes)
                 Fill = new Label { name = "bare-fill", enableRichText = true, pickingMode = PickingMode.Ignore };
                 Fill.AddToClassList("ui-copy");
                 Fill.AddToClassList("message-fill");
                 Ui.Show(Fill, false);
-                Panel.Insert(Panel.IndexOf(Body) + 1, Fill);
-                Body.RegisterCallback<GeometryChangedEvent>(_ => FitFill());
+                BodyWrap.Add(Fill);
                 Rows = ui.Menu(Panel, "choices");
                 Rows.RichText = true;
                 // lane B29: the rows drive the game only while it holds this window open on its choice
@@ -1651,7 +1652,7 @@ namespace FFXU.Runtime.UI
                 if (Mathf.Abs(want - _bodyIndent) < 0.5f) return;
                 _bodyIndent = want;
                 Body.style.paddingLeft = want > 0f ? want : StyleKeyword.Null;
-                // lane B200: an absolute child sits on the body's padding box, so the fill takes the same indent
+                // lane B200: Fill spans BodyWrap (0/0/0/0), so it takes the same left indent as Body
                 Fill.style.paddingLeft = want > 0f ? want : StyleKeyword.Null;
             }
 

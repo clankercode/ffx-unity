@@ -997,6 +997,34 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void FillSharesBodyWrapperAndHidesWithEmptyBody()
+        {
+            // review of lane B200: Body and Fill live in one wrapper (BodyWrap) so Yoga stretches Fill in the same pass
+            // with no GeometryChangedEvent lag, and empty body hides both layers together
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                host = new UnityEngine.GameObject("Fill wrapper test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("Kimahri never fail again.", 256, 448, bare: true);
+                Assert.That(view.FillWrappedForTest(15, out bool shown), Is.True, "Body and Fill share BodyWrap");
+                Assert.That(shown, Is.True, "non-empty body shows wrapper");
+                view.ShowForTest("", 256, 448, bare: true);
+                Assert.That(view.FillWrappedForTest(15, out shown), Is.True);
+                Assert.That(shown, Is.False, "empty body hides wrapper (both stroke and fill)");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
