@@ -9,6 +9,8 @@ use std::ffi::c_char;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use ffx_battle::actor::bridge::{CHR_TOP, ms_get_chr};
+use ffx_battle::state::bridge::STATUS as BATTLE_STATUS;
 use ffx_bridge::Mem;
 use ffx_host::exec::Exec;
 use serde_json::json;
@@ -43,6 +45,23 @@ const MAX_CHAR_NAME_BYTES: usize = 17;
 /// Save password buffer (`+0xec`) fits up to 31 bytes + NUL.
 const MAX_PASSWORD_BYTES: usize = 31;
 
+/// `g_SaveChrNames` (`g_SaveData + 0x634c`): 18 × 20-byte live character/aeon names.
+const SAVE_CHR_NAMES: u32 = 0x0113_2ddc;
+/// `DEFAULT_NAMES` (`getDefaultChrName`): 18 × 20-byte active-language defaults.
+const DEFAULT_CHR_NAMES: u32 = 0x0231_10a0;
+/// `g_SaveData + 0x55cc`: 18 × 0x94-byte `ply_save` records (`+0x2c` flags).
+const PLY_SAVE: u32 = 0x0113_205c;
+const PLY_SAVE_SIZE: u32 = 0x94;
+const PLY_FLAGS_OFF: u32 = 0x2c;
+const PLY_FLAG_IN_PARTY: u8 = 0x01;
+const PLY_FLAG_JOINED: u8 = 0x10;
+const CHR_COUNT: usize = 18;
+const CHR_NAME_STRIDE: usize = 0x14;
+const CHR_NAME_LANG_OFF: usize = 0x12;
+const CHR_NAME_DEFAULT_OFF: usize = 0x13;
+const RAM_CHR_NAME_OFF: u32 = 0x540;
+const SCENARIO_FLAG: u32 = 0x0078_7360;
+
 /// Game functions called at frame boundaries.
 const TO_GET_FFX_LANG_JMP: u32 = 0x008a_c2f0;
 const MS_GET_SAVE_CONFIG_ENGLISH: u32 = 0x0078_51d0;
@@ -72,6 +91,60 @@ static ACTIVE_SEQ: AtomicU32 = AtomicU32::new(0);
 /// so `observe` stays completely lock-free on the closed fast path.
 static HAS_STATE: AtomicBool = AtomicBool::new(false);
 static STATE: Mutex<State> = Mutex::new(State::new());
+
+/// Lock-free sequence of the latest completed direct character/aeon rename catalog.
+static RENAME_SEQ: AtomicU32 = AtomicU32::new(0);
+static RENAME_STATE: Mutex<RenameState> = Mutex::new(RenameState::new());
+
+#[derive(Debug, Clone)]
+struct RenameCharEntry {
+    default_name: String,
+    default_tokens: Vec<KeyEntry>,
+}
+
+#[derive(Debug, Clone)]
+struct RenameCatalog {
+    save_valid: bool,
+    max_chars: usize,
+    entries: Vec<RenameCharEntry>,
+    allowed: HashMap<String, Vec<u8>>,
+    json: String,
+}
+
+#[derive(Debug)]
+struct RenameState {
+    next_seq: u32,
+    catalog: Option<RenameCatalog>,
+}
+
+impl RenameState {
+    const fn new() -> Self {
+        Self {
+            next_seq: 1,
+            catalog: None,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.catalog = None;
+        RENAME_SEQ.store(0, Ordering::Release);
+    }
+
+    fn alloc_seq(&mut self) -> u32 {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        if self.next_seq == 0 {
+            self.next_seq = 1;
+        }
+        seq
+    }
+}
+
+fn lock_rename() -> std::sync::MutexGuard<'static, RenameState> {
+    RENAME_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// One 4-byte `g_TkMenuItemKeyUse` token entry (bytes followed by trailing 0s).
 type KeyEntry = [u8; 4];
@@ -424,6 +497,332 @@ fn add_row_glyphs(
     }
 }
 
+fn read_rom_default_name(exec: &mut Exec, lang_id: u32, target: u32) -> Vec<u8> {
+    let table = exec
+        .mem()
+        .rebase(if lang_id == 0 { DEFAULT_TABLE_JP } else { DEFAULT_TABLE_OTHER });
+    let id_addr = table.wrapping_add(target.wrapping_mul(4));
+    if exec.arena().is_mapped(id_addr, 2) {
+        let id: u16 = exec.mem().read(id_addr);
+        if id != 0 {
+            return exec
+                .call_cdecl(TO_MENU_GET_NAME_MES, &[u32::from(id)])
+                .map(|p| read_raw_text(exec, p))
+                .unwrap_or_default();
+        }
+    }
+    Vec::new()
+}
+
+fn read_slot_raw(slot: &[u8; CHR_NAME_STRIDE]) -> Vec<u8> {
+    let text = &slot[..MAX_CHAR_NAME_BYTES];
+    let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    text[..end].to_vec()
+}
+
+/// Formats one 20-byte `g_SaveChrNames` / battle RAM `+0x540` character name slot:
+/// NUL-terminated & zero-padded encoded bytes (`0..0x12`), language id (`+0x12`),
+/// and default-match flag (`+0x13`: 1 when equal to `default_raw`, else 0).
+pub(crate) fn encode_chr_name_slot(
+    raw_name: &[u8],
+    default_raw: &[u8],
+    lang_id: u8,
+) -> [u8; CHR_NAME_STRIDE] {
+    let mut slot = [0u8; CHR_NAME_STRIDE];
+    let n = raw_name.len().min(MAX_CHAR_NAME_BYTES);
+    slot[..n].copy_from_slice(&raw_name[..n]);
+    slot[CHR_NAME_LANG_OFF] = lang_id;
+    slot[CHR_NAME_DEFAULT_OFF] = u8::from(!default_raw.is_empty() && &raw_name[..n] == default_raw);
+    slot
+}
+
+fn read_char_max_chars(exec: &Exec, lang_id: u32) -> usize {
+    let table = exec
+        .mem()
+        .rebase(if lang_id == 0 { DEFAULT_TABLE_JP } else { DEFAULT_TABLE_OTHER });
+    let max_addr = table.wrapping_add(2);
+    if exec.arena().is_mapped(max_addr, 2) {
+        let n = usize::from(exec.mem().read::<u16>(max_addr));
+        if n > 0 {
+            return n.clamp(1, MAX_CHAR_NAME_BYTES);
+        }
+    }
+    8
+}
+
+fn read_default_chr_raw(exec: &mut Exec, lang_id: u32, target: usize) -> Vec<u8> {
+    let addr = exec
+        .mem()
+        .rebase(DEFAULT_CHR_NAMES)
+        .wrapping_add((target * CHR_NAME_STRIDE) as u32);
+    if exec.arena().is_mapped(addr, CHR_NAME_STRIDE) {
+        let mut slot = [0u8; CHR_NAME_STRIDE];
+        exec.mem().read_bytes(addr, &mut slot);
+        let raw = read_slot_raw(&slot);
+        if !raw.is_empty() {
+            return raw;
+        }
+    }
+    // `DEFAULT_TABLE_JP` / `DEFAULT_TABLE_OTHER` only carry distinct defaults
+    // for Tidus (0) and the 10 aeons (8..=17); entries 1..=7 repeat Tidus's id.
+    if target == 0 || target >= 8 {
+        read_rom_default_name(exec, lang_id, target as u32)
+    } else {
+        Vec::new()
+    }
+}
+
+fn mirror_battle_ram_name(exec: &mut Exec, target: usize, slot: &[u8; CHR_NAME_STRIDE]) {
+    let (battle_active, chr_top) = {
+        let mem = exec.mem();
+        let status_addr = BATTLE_STATUS.ptr(&mem).addr;
+        let top_addr = CHR_TOP.ptr(&mem).addr;
+        if !exec.arena().is_mapped(status_addr, 4) || !exec.arena().is_mapped(top_addr, 4) {
+            return;
+        }
+        (BATTLE_STATUS.get(&mem) != 0, CHR_TOP.get(&mem))
+    };
+    if !battle_active || chr_top == 0 {
+        return;
+    }
+    let actor = {
+        let mem = exec.mem();
+        ms_get_chr(&mem, target as u32)
+    };
+    if actor == 0 {
+        return;
+    }
+    let name_addr = actor.wrapping_add(RAM_CHR_NAME_OFF);
+    if !exec.arena().is_mapped(name_addr, CHR_NAME_STRIDE) {
+        return;
+    }
+    exec.mem().write_bytes(name_addr, slot);
+}
+
+fn build_rename_catalog(exec: &mut Exec, seq: u32) -> Result<RenameCatalog, String> {
+    let save_base = exec.mem().rebase(SAVE_CHR_NAMES);
+    if !exec.arena().is_mapped(save_base, CHR_COUNT * CHR_NAME_STRIDE) {
+        return Err("save character names are not mapped".into());
+    }
+    let lang_id = exec
+        .call_cdecl(TO_GET_FFX_LANG_JMP, &[])
+        .map_err(|e| e.to_string())?;
+    let english = if lang_id == 0 {
+        exec.call_cdecl(MS_GET_SAVE_CONFIG_ENGLISH, &[])
+            .map_err(|e| e.to_string())?
+            != 0
+    } else {
+        false
+    };
+    let lang = lang_code(lang_id);
+    let max_chars = read_char_max_chars(exec, lang_id);
+    let save_valid = exec.call_cdecl(SCENARIO_FLAG, &[]).unwrap_or(0) & 0xffff != 0;
+
+    let mut allowed: HashMap<String, Vec<u8>> = HashMap::new();
+    let pages = load_key_pages(exec, lang_id, english, lang, false, &mut allowed);
+
+    let ply_base = exec.mem().rebase(PLY_SAVE);
+    let mut entries = Vec::with_capacity(CHR_COUNT);
+    let mut json_entries = Vec::with_capacity(CHR_COUNT);
+    for target in 0..CHR_COUNT {
+        let slot_addr = save_base.wrapping_add((target * CHR_NAME_STRIDE) as u32);
+        let mut save_slot = [0u8; CHR_NAME_STRIDE];
+        exec.mem().read_bytes(slot_addr, &mut save_slot);
+        let current_raw = read_slot_raw(&save_slot);
+        let current_tokens = tokenize_game_bytes(&current_raw);
+        let current_name = decode_text(lang, &current_raw);
+
+        let default_raw = read_default_chr_raw(exec, lang_id, target);
+        let default_tokens = tokenize_game_bytes(&default_raw);
+        let default_name = decode_text(lang, &default_raw);
+
+        register_token_glyphs(lang, &default_tokens, &mut allowed);
+        register_token_glyphs(lang, &current_tokens, &mut allowed);
+
+        let is_default = save_slot[CHR_NAME_DEFAULT_OFF] != 0
+            || (!default_raw.is_empty() && current_raw == default_raw);
+        let flags_addr = ply_base
+            .wrapping_add((target as u32).wrapping_mul(PLY_SAVE_SIZE))
+            .wrapping_add(PLY_FLAGS_OFF);
+        let flags = if exec.arena().is_mapped(flags_addr, 1) {
+            exec.mem().read::<u8>(flags_addr)
+        } else {
+            0
+        };
+        let in_party = (flags & PLY_FLAG_IN_PARTY) != 0;
+        let has_joined = (flags & PLY_FLAG_JOINED) != 0;
+        let is_aeon = target >= 8;
+
+        entries.push(RenameCharEntry {
+            default_name: default_name.clone(),
+            default_tokens,
+        });
+        json_entries.push(json!({
+            "target": target,
+            "current_name": current_name,
+            "default_name": default_name,
+            "is_default": is_default,
+            "in_party": in_party,
+            "has_joined": has_joined,
+            "is_aeon": is_aeon,
+        }));
+    }
+
+    add_keyboard_aliases(&mut allowed);
+
+    let json_pages: Vec<_> = pages
+        .iter()
+        .map(|p| json!({ "label": p.label, "chars": p.chars }))
+        .collect();
+    let json = json!({
+        "seq": seq,
+        "save_valid": save_valid,
+        "language": lang,
+        "max_chars": max_chars,
+        "max_bytes": MAX_CHAR_NAME_BYTES,
+        "pages": json_pages,
+        "entries": json_entries,
+    })
+    .to_string();
+
+    Ok(RenameCatalog {
+        save_valid,
+        max_chars,
+        entries,
+        allowed,
+        json,
+    })
+}
+
+fn refresh_rename_catalog(exec: &mut Exec) -> Result<String, String> {
+    let seq = lock_rename().alloc_seq();
+    let catalog = build_rename_catalog(exec, seq)?;
+    {
+        let mut s = lock_rename();
+        s.catalog = Some(catalog);
+        RENAME_SEQ.store(seq, Ordering::Release);
+    }
+    Ok(format!("char rename catalog refreshed seq {seq}"))
+}
+
+fn apply_char_rename_on_game_thread(
+    exec: &mut Exec,
+    target: usize,
+    entries: &[KeyEntry],
+) -> Result<String, String> {
+    if target >= CHR_COUNT {
+        return Err(format!("invalid character target {target}"));
+    }
+    if exec.call_cdecl(SCENARIO_FLAG, &[]).unwrap_or(0) & 0xffff == 0 {
+        return Err("cannot rename characters before loading a save".into());
+    }
+    let save_base = exec.mem().rebase(SAVE_CHR_NAMES);
+    let slot_addr = save_base.wrapping_add((target * CHR_NAME_STRIDE) as u32);
+    if !exec.arena().is_mapped(slot_addr, CHR_NAME_STRIDE) {
+        return Err("save character names are not mapped".into());
+    }
+    let lang_id = exec
+        .call_cdecl(TO_GET_FFX_LANG_JMP, &[])
+        .map_err(|e| e.to_string())?;
+    let raw_bytes = flatten_entries(entries);
+    if raw_bytes.len() > MAX_CHAR_NAME_BYTES {
+        return Err("encoded name exceeds save slot limit".into());
+    }
+    let default_raw = read_default_chr_raw(exec, lang_id, target);
+    let slot = encode_chr_name_slot(&raw_bytes, &default_raw, lang_id.to_le_bytes()[0]);
+    exec.mem().write_bytes(slot_addr, &slot);
+    mirror_battle_ram_name(exec, target, &slot);
+    let _ = refresh_rename_catalog(exec);
+    let line = format!(
+        "character {target} renamed ({} bytes, default={})",
+        raw_bytes.len(),
+        slot[CHR_NAME_DEFAULT_OFF] != 0
+    );
+    eprintln!("ffxu char-rename: {line}");
+    Ok(line)
+}
+
+fn load_key_pages(
+    exec: &mut Exec,
+    lang_id: u32,
+    english: bool,
+    lang: &str,
+    cjk_password: bool,
+    allowed: &mut HashMap<String, Vec<u8>>,
+) -> Vec<KeyPage> {
+    let mut pages = Vec::new();
+    if lang_id == 0 && !english {
+        let base = exec.mem().rebase(KEY_TABLE_JP_PAGES);
+        let labels = ["カナ", "かな", "ABC"];
+        for (page_idx, label) in labels.iter().enumerate() {
+            let ptr_addr = base.wrapping_add((page_idx * 4) as u32);
+            if exec.arena().is_mapped(ptr_addr, 4) {
+                let table: u32 = exec.mem().read(ptr_addr);
+                if table != 0 {
+                    let chars = read_key_table(exec, table, lang, allowed);
+                    if !chars.is_empty() {
+                        pages.push(KeyPage {
+                            label: (*label).into(),
+                            chars,
+                        });
+                    }
+                }
+            }
+        }
+    } else if cjk_password {
+        let total = exec
+            .call_cdecl(PASSWORD_GET_TOTAL_INDEX, &[])
+            .unwrap_or(0)
+            .min(MAX_KEY_ROWS as u32);
+        let mut chars = Vec::new();
+        let mut seen = HashSet::new();
+        // Each password entry is a key row: `MenuItem_TypeKey` types the
+        // token at the cursor's column (`cell % 5`) of `PasswordText_GetEntry(cell / 5)`,
+        // one glyph per key, exactly like the other languages' rows.
+        for i in 0..total {
+            if let Ok(ptr) = exec.call_cdecl(PASSWORD_TEXT_GET_ENTRY, &[i]) {
+                let raw = read_raw_text(exec, ptr);
+                add_row_glyphs(lang, &raw, allowed, &mut chars, &mut seen);
+            }
+        }
+        if !chars.is_empty() {
+            pages.push(KeyPage {
+                label: "List".into(),
+                chars,
+            });
+        }
+    } else {
+        let table = if matches!(lang_id, 9..=11) {
+            exec.mem().rebase(KEY_TABLE_CJK)
+        } else if lang_id == 0 || lang_id == 1 {
+            exec.mem().rebase(KEY_TABLE_EN)
+        } else {
+            exec.mem().rebase(KEY_TABLE_EU)
+        };
+        let chars = read_key_table(exec, table, lang, allowed);
+        if !chars.is_empty() {
+            pages.push(KeyPage {
+                label: "ABC".into(),
+                chars,
+            });
+        }
+    }
+    pages
+}
+
+fn register_token_glyphs(lang: &str, tokens: &[KeyEntry], allowed: &mut HashMap<String, Vec<u8>>) {
+    for &entry in tokens {
+        let n = entry_byte_len(entry);
+        if n > 0 {
+            let slice = &entry[..n];
+            let display = decode_text(lang, slice);
+            if !display.is_empty() {
+                allowed.entry(display).or_insert_with(|| slice.to_vec());
+            }
+        }
+    }
+}
+
 /// Builds a `Session` on the game thread when name entry enters input state 4.
 fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<Session, String> {
     let lang_id = exec
@@ -459,18 +858,7 @@ fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<
     let prompt = decode_text(lang, &prompt_raw).trim().to_string();
 
     let default_raw = if target >= 0 {
-        let table = exec
-            .mem()
-            .rebase(if lang_id == 0 { DEFAULT_TABLE_JP } else { DEFAULT_TABLE_OTHER });
-        let id_addr = table.wrapping_add(target.cast_unsigned().wrapping_mul(4));
-        if exec.arena().is_mapped(id_addr, 2) {
-            let id: u16 = exec.mem().read(id_addr);
-            exec.call_cdecl(TO_MENU_GET_NAME_MES, &[u32::from(id)])
-                .map(|p| read_raw_text(exec, p))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        }
+        read_rom_default_name(exec, lang_id, target.cast_unsigned())
     } else {
         Vec::new()
     };
@@ -482,78 +870,13 @@ fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<
     let current_name = decode_text(lang, &current_raw);
 
     let mut allowed: HashMap<String, Vec<u8>> = HashMap::new();
-    let mut pages = Vec::new();
     let cjk_password = matches!(lang_id, 9..=11) && target < 0;
-
-    if lang_id == 0 && !english {
-        let base = exec.mem().rebase(KEY_TABLE_JP_PAGES);
-        let labels = ["カナ", "かな", "ABC"];
-        for (page_idx, label) in labels.iter().enumerate() {
-            let ptr_addr = base.wrapping_add((page_idx * 4) as u32);
-            if exec.arena().is_mapped(ptr_addr, 4) {
-                let table: u32 = exec.mem().read(ptr_addr);
-                if table != 0 {
-                    let chars = read_key_table(exec, table, lang, &mut allowed);
-                    if !chars.is_empty() {
-                        pages.push(KeyPage {
-                            label: (*label).into(),
-                            chars,
-                        });
-                    }
-                }
-            }
-        }
-    } else if cjk_password {
-        let total = exec
-            .call_cdecl(PASSWORD_GET_TOTAL_INDEX, &[])
-            .unwrap_or(0)
-            .min(MAX_KEY_ROWS as u32);
-        let mut chars = Vec::new();
-        let mut seen = HashSet::new();
-        // Each password entry is a key row: `MenuItem_TypeKey` types the
-        // token at the cursor's column (`cell % 5`) of `PasswordText_GetEntry(cell / 5)`,
-        // one glyph per key, exactly like the other languages' rows.
-        for i in 0..total {
-            if let Ok(ptr) = exec.call_cdecl(PASSWORD_TEXT_GET_ENTRY, &[i]) {
-                let raw = read_raw_text(exec, ptr);
-                add_row_glyphs(lang, &raw, &mut allowed, &mut chars, &mut seen);
-            }
-        }
-        if !chars.is_empty() {
-            pages.push(KeyPage {
-                label: "List".into(),
-                chars,
-            });
-        }
-    } else {
-        let table = if matches!(lang_id, 9..=11) {
-            exec.mem().rebase(KEY_TABLE_CJK)
-        } else if lang_id == 0 || lang_id == 1 {
-            exec.mem().rebase(KEY_TABLE_EN)
-        } else {
-            exec.mem().rebase(KEY_TABLE_EU)
-        };
-        let chars = read_key_table(exec, table, lang, &mut allowed);
-        if !chars.is_empty() {
-            pages.push(KeyPage {
-                label: "ABC".into(),
-                chars,
-            });
-        }
-    }
+    let pages = load_key_pages(exec, lang_id, english, lang, cjk_password, &mut allowed);
 
     // Ensure every glyph in the default or current name is accepted even if it
     // does not appear in the on-screen grid.
-    for &entry in default_tokens.iter().chain(current_entries.iter()) {
-        let n = entry_byte_len(entry);
-        if n > 0 {
-            let slice = &entry[..n];
-            let display = decode_text(lang, slice);
-            if !display.is_empty() {
-                allowed.entry(display).or_insert_with(|| slice.to_vec());
-            }
-        }
-    }
+    register_token_glyphs(lang, &default_tokens, &mut allowed);
+    register_token_glyphs(lang, &current_entries, &mut allowed);
 
     add_keyboard_aliases(&mut allowed);
 
@@ -592,6 +915,9 @@ fn build_session(exec: &mut Exec, seq: u32, window: u32, target: i32) -> Result<
 pub(crate) fn reset() {
     if HAS_STATE.load(Ordering::Acquire) || ACTIVE_SEQ.load(Ordering::Acquire) != 0 {
         lock().clear_active();
+    }
+    if RENAME_SEQ.load(Ordering::Acquire) != 0 {
+        lock_rename().clear();
     }
 }
 
@@ -799,6 +1125,99 @@ pub unsafe extern "C" fn ffxu_name_entry_submit(
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_char_rename_refresh(g: *mut Game) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            i32::from(g.enqueue_boundary_job(refresh_rename_catalog))
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_char_rename_seq(_: *mut Game) -> u32 {
+    RENAME_SEQ.load(Ordering::Acquire)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_char_rename_catalog(g: *mut Game, out: *mut Buf) -> i32 {
+    // SAFETY: the caller passes a writable ffxu_buf or null.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return 0;
+    };
+    *out = Buf::default();
+    unsafe {
+        with_game(g, |g| {
+            let json = {
+                let s = lock_rename();
+                s.catalog.as_ref().map(|c| c.json.clone())
+            };
+            let Some(json) = json else {
+                return 0;
+            };
+            g.held = json.into_bytes();
+            *out = Buf::from_slice(&g.held);
+            i32::from(!out.ptr.is_null())
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_char_rename_apply(
+    g: *mut Game,
+    target: i32,
+    name_utf8: *const c_char,
+    err: *mut c_char,
+    err_cap: u32,
+) -> i32 {
+    let text = match unsafe { string(name_utf8) } {
+        Ok(s) => s,
+        Err(e) => return unsafe { write_error(err, err_cap, e) },
+    };
+    if target < 0 || target as usize >= CHR_COUNT {
+        return unsafe { write_error(err, err_cap, "character target is out of range") };
+    }
+    if g.is_null() {
+        return unsafe { write_error(err, err_cap, "game is not running") };
+    }
+    let idx = target as usize;
+    unsafe {
+        with_game(g, |g| {
+            let entries = {
+                let s = lock_rename();
+                let Some(catalog) = &s.catalog else {
+                    return write_error(err, err_cap, "character rename catalog is not loaded");
+                };
+                if !catalog.save_valid {
+                    return write_error(err, err_cap, "cannot rename characters before loading a save");
+                }
+                let Some(entry) = catalog.entries.get(idx) else {
+                    return write_error(err, err_cap, "character target is out of range");
+                };
+                match validate_and_encode(
+                    text,
+                    target,
+                    catalog.max_chars,
+                    MAX_CHAR_NAME_BYTES,
+                    &entry.default_name,
+                    &entry.default_tokens,
+                    &catalog.allowed,
+                ) {
+                    Ok(e) => e,
+                    Err(msg) => return write_error(err, err_cap, &msg),
+                }
+            };
+            if !g.enqueue_boundary_job(move |exec| {
+                apply_char_rename_on_game_thread(exec, idx, &entries)
+            }) {
+                let msg = g.last_error();
+                return write_error(err, err_cap, &msg);
+            }
+            1
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -953,5 +1372,45 @@ mod tests {
         assert!(session_for_submit(&state, 1).is_err(), "stale seq");
         assert!(session_for_submit(&state, 0).is_err(), "no seq");
         assert_eq!(session_for_submit(&state, 2).unwrap().seq, 2);
+    }
+
+    #[test]
+    fn encode_chr_name_slot_pads_with_nul_and_sets_lang_and_default_flag() {
+        let default_raw = [0x63u8, 0x78, 0x73, 0x84, 0x82];
+        let custom_raw = [0x50u8, 0x51, 0x52];
+
+        let custom = encode_chr_name_slot(&custom_raw, &default_raw, 1);
+        assert_eq!(&custom[..3], &custom_raw);
+        assert!(custom[3..CHR_NAME_LANG_OFF].iter().all(|&b| b == 0));
+        assert_eq!(custom[CHR_NAME_LANG_OFF], 1);
+        assert_eq!(custom[CHR_NAME_DEFAULT_OFF], 0, "custom name clears +0x13");
+
+        let restored = encode_chr_name_slot(&default_raw, &default_raw, 1);
+        assert_eq!(&restored[..5], &default_raw);
+        assert!(restored[5..CHR_NAME_LANG_OFF].iter().all(|&b| b == 0));
+        assert_eq!(restored[CHR_NAME_LANG_OFF], 1);
+        assert_eq!(restored[CHR_NAME_DEFAULT_OFF], 1, "default name sets +0x13");
+
+        // Never overwrites +0x11 NUL or +0x12/+0x13 even if given >17 bytes.
+        let long_raw = [0x55u8; 25];
+        let clamped = encode_chr_name_slot(&long_raw, &default_raw, 4);
+        assert_eq!(&clamped[..MAX_CHAR_NAME_BYTES], &[0x55u8; MAX_CHAR_NAME_BYTES]);
+        assert_eq!(clamped[MAX_CHAR_NAME_BYTES], 0, "byte +0x11 stays NUL terminator");
+        assert_eq!(clamped[CHR_NAME_LANG_OFF], 4);
+        assert_eq!(clamped[CHR_NAME_DEFAULT_OFF], 0);
+    }
+
+    #[test]
+    fn read_slot_raw_stops_at_first_nul_and_ignores_lang_and_default_bytes() {
+        let mut slot = [0x50u8; CHR_NAME_STRIDE];
+        slot[4] = 0;
+        slot[CHR_NAME_LANG_OFF] = 1;
+        slot[CHR_NAME_DEFAULT_OFF] = 1;
+        assert_eq!(read_slot_raw(&slot), vec![0x50, 0x50, 0x50, 0x50]);
+
+        let mut full = [0x60u8; CHR_NAME_STRIDE];
+        full[CHR_NAME_LANG_OFF] = 2;
+        full[CHR_NAME_DEFAULT_OFF] = 0;
+        assert_eq!(read_slot_raw(&full).len(), MAX_CHAR_NAME_BYTES);
     }
 }

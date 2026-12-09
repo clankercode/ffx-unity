@@ -54,7 +54,8 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         // Footer
         private readonly Label _hint;
-        private readonly Button _actionBtn, _backBtn;
+        private readonly Button _renameBtn, _actionBtn, _backBtn;
+        internal Action<byte>? RenameRequested;
 
         private readonly StatusPageState _state = new();
         private readonly StatusPageModel _model = new();
@@ -98,6 +99,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool CompactClassActive => _layer.ClassListContains(StatusOverdriveTheme.CompactClass);
         internal Button BackButton => _backBtn;
         internal Button ActionButton => _actionBtn;
+        internal Button RenameButton => _renameBtn;
         internal ListWindow SubWindowForTest => _subWindow;
         internal void ScrollSubForTest(int deltaLines) => StepSubScroll(deltaLines);
         internal void SeekSubForTest(int line) => SeekSubLine(line);
@@ -107,6 +109,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             _hasChangeKey = false;
         }
 
+        internal bool ClickRenameForTest()
+        {
+            if (!_visible || _model.InSubPage || _state.IsFallback || _model.ChrId >= 18 || RenameRequested == null)
+                return false;
+            RenameRequested(_model.ChrId);
+            return true;
+        }
         internal bool ClickActionForTest() => _visible && _driver.RequestConfirm(_state, Time.realtimeSinceStartupAsDouble);
         internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
 
@@ -285,6 +294,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             var footerBtns = new VisualElement();
             footerBtns.AddToClassList("so-footer-btns");
             footer.Add(footerBtns);
+            _renameBtn = new Button(OnRenameClick) { name = "status-rename-btn", text = "Rename", focusable = false };
+            _renameBtn.AddToClassList("so-btn");
+            Ui.Show(_renameBtn, false);
+            footerBtns.Add(_renameBtn);
             _actionBtn = new Button(OnActionClick) { name = "status-action-btn", text = "Abilities ›", focusable = false };
             _actionBtn.AddToClassList("so-btn");
             footerBtns.Add(_actionBtn);
@@ -477,6 +490,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
 
             Ui.Text(_hint, _model.Hint);
+            Ui.Show(_renameBtn, !sub && !st.IsFallback && st.ChrId < 18 && RenameRequested != null);
             Ui.Show(_actionBtn, !string.IsNullOrEmpty(_model.ActionLabel));
             _actionBtn.text = _model.ActionLabel;
             _backBtn.text = _model.BackLabel;
@@ -498,6 +512,14 @@ namespace FFXU.Runtime.UI.FieldMenu
                 && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open && !_state.IsFallback;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+
+            if (menuOpen && !effectiveBlocked && !_model.InSubPage && _model.ChrId < 18 && RenameRequested != null
+                && Keyboard.current?.rKey.wasPressedThisFrame == true && !FfxuKeys.TextFieldFocused())
+            {
+                ClearOwnedTaps(host, TapAll);
+                RenameRequested(_model.ChrId);
+                return;
+            }
 
             if (menuOpen && !effectiveBlocked && _model.InSubPage && _subWindow.CanScroll)
                 PollSubScrollInput(now);
@@ -601,6 +623,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (h == null) return;
             if ((toClear & TapConfirm) != 0) h.ClearTap(StatusDriver.ScanConfirm);
             if ((toClear & TapCancel) != 0) h.ClearTap(StatusDriver.ScanCancel);
+        }
+
+        private void OnRenameClick()
+        {
+            if (!_visible || _model.InSubPage || _state.IsFallback || _model.ChrId >= 18) return;
+            RenameRequested?.Invoke(_model.ChrId);
         }
 
         private void OnActionClick()
