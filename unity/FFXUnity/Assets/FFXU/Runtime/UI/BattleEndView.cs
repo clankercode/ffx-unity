@@ -108,6 +108,10 @@ namespace FFXU.Runtime.UI
         internal int VisibleSpoilTiles => _lastPlan.VisibleCount;
         internal bool ModelsShown => Shown(_modelsTray);
         internal double FirstOpenMs { get; private set; }
+        /// <summary>Lane B182: the Stopwatch ticks spent in <see cref="Render"/> and <see cref="Tick"/> since start
+        /// (the fill check reads them each frame: what the screen's own work costs while it fills).</summary>
+        internal long RenderTicks { get; private set; }
+        internal long TickTicks { get; private set; }
         internal double FirstOpenSpoilsMs { get; private set; }
         /// <summary>Survey-only mode (0 default/shipped; 1 shows 2D item category badges for the survey comparison shot).</summary>
         internal int SurveyItemOption;
@@ -295,6 +299,13 @@ namespace FFXU.Runtime.UI
         }
 
         internal void Render(Snapshot s, UiText text)
+        {
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { RenderOpen(s, text); }
+            finally { RenderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
+        }
+
+        private void RenderOpen(Snapshot s, UiText text)
         {
             var e = Staged ?? s.Menus.BattleEnd;
             var view = StagedView ?? BattleData.Shared.View;
@@ -646,6 +657,13 @@ namespace FFXU.Runtime.UI
         internal void Tick(float dt)
         {
             if (!_open) return;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { TickOpen(dt); }
+            finally { TickTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
+        }
+
+        private void TickOpen(float dt)
+        {
             dt = Mathf.Clamp(dt, 0f, 0.1f);
             float k = 1f - Mathf.Exp(-dt / EaseTime);
             // (the panel fades out with the glass behind it; over the gradient, as in Classic, it stays as it was)
