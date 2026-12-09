@@ -55,11 +55,12 @@ namespace FFXU.Tests
         [TestCase(-5f, 12)]
         [TestCase(0f, 12)]
         [TestCase(6f, 12)]
-        [TestCase(12f, 12)]
-        [TestCase(14f, 12)]
-        [TestCase(18f, 22)]
-        [TestCase(24f, 37)]
-        [TestCase(35f, 64)]
+        [TestCase(8.14f, 12)]
+        [TestCase(10f, 12)]
+        [TestCase(14f, 28)]
+        [TestCase(18f, 44)]
+        [TestCase(23f, 64)]
+        [TestCase(24.4f, 64)]
         [TestCase(200f, 64)]
         [TestCase(1e38f, 64)]
         [TestCase(float.MaxValue, 64)]
@@ -104,7 +105,7 @@ namespace FFXU.Tests
                 int n = sampler.Sample(inst, pts, 123u);
                 Assert.That(n, Is.EqualTo(PyreSmoke.Points));
                 Assert.That(sampler.Radius, Is.GreaterThan(20f), "AABB half-diagonal is inflated by thin fins/tail");
-                Assert.That(sampler.BulkRadius, Is.LessThan(12f), "median bulk radius stays near the small torso");
+                Assert.That(sampler.BulkRadius, Is.LessThan(10f), "median bulk radius stays near the small torso");
                 Assert.That(PyreSmoke.CountForRadius(sampler.BulkRadius), Is.EqualTo(PyreSmoke.Flies), "small finned fiends release the small count, not near-boss counts");
 
                 // Bulky boss (256 vertices across a radius-40 shell).
@@ -419,9 +420,9 @@ namespace FFXU.Tests
             {
                 var camera = go.AddComponent<Camera>();
                 camera.transform.SetPositionAndRotation(new Vector3(0, 0, -100), Quaternion.identity);
-                smoke.Play(Vector3.zero, 24, 991u, 0, 2.5f);
+                smoke.Play(Vector3.zero, 18, 991u, 0, 2.5f);
                 smoke.Tick(null, new EffectContext(1f / 60, 0, null, camera, true, null, Matrix4x4.identity));
-                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.CountForRadius(24)));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.CountForRadius(18)));
                 Assert.That(smoke.MostLights, Is.GreaterThan(PyreSmoke.Flies), "the mesh build walks the big burst's whole array");
                 Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
                 Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
