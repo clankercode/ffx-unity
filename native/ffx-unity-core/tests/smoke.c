@@ -56,5 +56,12 @@ int ffxu_c_smoke(void) {
     ffxu_buf od = { (const uint8_t *)buf, 1 };
     if (ffxu_overdrive_menu_state(NULL, &od) != 0 || od.ptr != NULL || od.len != 0) return 22;
     if (ffxu_overdrive_menu_state(NULL, NULL) != 0) return 23;
+    /* Direct character/aeon rename: no catalog and refuses NULL game */
+    ffxu_buf rcat = { (const uint8_t *)buf, 1 };
+    if (ffxu_char_rename_seq(NULL) != 0) return 27;
+    if (ffxu_char_rename_refresh(NULL) != 0) return 28;
+    if (ffxu_char_rename_catalog(NULL, &rcat) != 0 || rcat.ptr != NULL || rcat.len != 0) return 29;
+    if (ffxu_char_rename_catalog(NULL, NULL) != 0) return 30;
+    if (ffxu_char_rename_apply(NULL, 0, "Tidus", buf, sizeof buf) >= 0 || !*buf) return 31;
     return 0;
 }
