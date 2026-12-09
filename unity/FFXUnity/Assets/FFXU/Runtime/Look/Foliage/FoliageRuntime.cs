@@ -2340,8 +2340,11 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (s.HasPlants)
                     {
                         var mesh = on ? s.FoliageMesh : s.ClassicMesh;
-                        if (s.Filter != null) s.Filter.sharedMesh = mesh;
-                        else if (s.Skin != null) s.Skin.sharedMesh = mesh;
+                        if (mesh != null)
+                        {
+                            if (s.Filter != null) s.Filter.sharedMesh = mesh;
+                            else if (s.Skin != null) ClassicLibrary.SwapSkinnedMesh(s.Skin, mesh);
+                        }
                     }
                 }
                 if (_swaps.Count > 0) MaterialRevision++;

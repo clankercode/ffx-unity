@@ -498,11 +498,11 @@ namespace FFXU.Runtime
                         : baseMesh;
                     if (part.Renderer is SkinnedMeshRenderer smr)
                     {
-                        if (!ReferenceEquals(smr.sharedMesh, target)) smr.sharedMesh = target;
+                        SwapSkinnedMesh(smr, target);
                     }
                     else if (part.Renderer.TryGetComponent<MeshFilter>(out var mf))
                     {
-                        if (!ReferenceEquals(mf.sharedMesh, target)) mf.sharedMesh = target;
+                        if (target != null && !ReferenceEquals(mf.sharedMesh, target)) mf.sharedMesh = target;
                     }
                 }
                 instance.AppliedSmooth = wantSmooth && allReady;
@@ -670,6 +670,31 @@ namespace FFXU.Runtime
                 HorizonSeal = default;
             }
         }
+        private static float[] _blendWeightScratch = Array.Empty<float>();
+
+        /// <summary>
+        /// Lane B188: safely swaps <paramref name="smr"/>'s <c>sharedMesh</c> to <paramref name="target"/>, rejecting
+        /// null or bindpose-mismatched meshes and preserving active blend-shape weights across the swap.
+        /// </summary>
+        internal static bool SwapSkinnedMesh(SkinnedMeshRenderer smr, Mesh? target)
+        {
+            if (smr == null || target == null) return false;
+            if (ReferenceEquals(smr.sharedMesh, target)) return true;
+            int targetBinds = target.bindposes.Length;
+            if (targetBinds > 0 && smr.bones.Length != targetBinds) return false;
+            var oldMesh = smr.sharedMesh;
+            int saved = 0;
+            if (oldMesh != null && oldMesh.blendShapeCount > 0)
+            {
+                saved = Math.Min(oldMesh.blendShapeCount, target.blendShapeCount);
+                if (saved > _blendWeightScratch.Length) _blendWeightScratch = new float[saved];
+                for (int i = 0; i < saved; i++) _blendWeightScratch[i] = smr.GetBlendShapeWeight(i);
+            }
+            smr.sharedMesh = target;
+            for (int i = 0; i < saved; i++) smr.SetBlendShapeWeight(i, _blendWeightScratch[i]);
+            return true;
+        }
+
         internal readonly struct Part
         {
             public readonly Renderer Renderer;
