@@ -33,8 +33,8 @@ namespace FFXU.Runtime.Effects.Remaster
         /// 60 fps frame; a fourth big death ends the oldest burst early instead of going over.
         /// </summary>
         public const int MaxFlies = 64, MaxBurstFlies = 3 * MaxFlies;
-        /// <summary>Body radii up to this keep the approved dozen; larger bodies add three flies per world unit, to MaxFlies.</summary>
-        public const float CountRadius = 12f, FliesPerRadius = 3f;
+        /// <summary>Bulk body radii up to this keep the approved dozen; larger bodies add flies per world unit, to MaxFlies.</summary>
+        public const float CountRadius = 10f, FliesPerRadius = 4f;
         /// <summary>Body points a burst picks its lights' starts from.</summary>
         public const int Points = 256;
         /// <summary>The body's size when the fiend's model cannot be read (world units).</summary>
@@ -256,7 +256,7 @@ namespace FFXU.Runtime.Effects.Remaster
             int count = rig != null ? _sampler.Sample(rig, _points, seed, model)
                 : model != null ? _sampler.Sample(model, _points, seed) : 0;
             Vector3 centre; float radius;
-            if (count > 0) { centre = _sampler.Centre; radius = Mathf.Max(_sampler.Radius, 1); _fromBody++; }
+            if (count > 0) { centre = _sampler.BulkCentre; radius = Mathf.Max(_sampler.BulkRadius, 1f); _fromBody++; }
             else { radius = FallbackRadius; centre = e.Position + Vector3.up * radius; }
             Play(centre, radius, seed, count, 0, FlightScale(radius, centre, c.Camera));
         }
@@ -274,16 +274,17 @@ namespace FFXU.Runtime.Effects.Remaster
             var model = world?.ActorModel(slot);
             int count = _sampler.Sample(rig, _points, seed, model);
             if (count <= 0) return 0;
-            Vector3 centre = _sampler.Centre;
-            float radius = Mathf.Max(_sampler.Radius, 1f);
+            Vector3 centre = _sampler.BulkCentre;
+            float radius = Mathf.Max(_sampler.BulkRadius, 1f);
             _fromBody++;
             Play(centre, radius, seed, count, 0f, FlightScale(radius, centre, camera));
             return count;
         }
 
         /// <summary>
-        /// How many pyreflies a fiend's body releases: the approved dozen up to a Dingo-sized body, then three more
-        /// for every world unit of the body sampler's radius, capped so a crowd of big deaths stays within budget.
+        /// How many pyreflies a fiend's body releases: the approved dozen up to <see cref="CountRadius"/> bulk radius,
+        /// then <see cref="FliesPerRadius"/> more for every world unit beyond it, capped at <see cref="MaxFlies"/> so
+        /// a crowd of big deaths stays within budget.
         /// </summary>
         public static int CountForRadius(float radius)
         {
@@ -944,9 +945,9 @@ namespace FFXU.Runtime.Effects.Remaster
         }
 
         // Per-fly ribbon width stays crisp on giant bosses instead of scaling linearly with body radius (which drove
-        // 400+ px-wide ribbons and heavy overdraw); small fiends up to CountRadius are unchanged.
+        // 400+ px-wide ribbons and heavy overdraw); small fiends up to 12 world units are unchanged.
         internal static float SmokeWidthScale(float flight) =>
-            flight <= CountRadius ? flight : CountRadius + Mathf.Min(2.5f, (flight - CountRadius) * 0.1f);
+            flight <= 12f ? flight : 12f + Mathf.Min(2.5f, (flight - 12f) * 0.1f);
 
         // the smoke the fly left: a ribbon facing the camera through the trail's points, widening with its age
         private void Trail(in PyreFly f, Burst b, float age, Vector3 eyeAt, Vector3 forward, float pxPerDist)
