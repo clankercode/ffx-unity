@@ -3,6 +3,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -111,11 +112,18 @@ namespace FFXU.Runtime
                 int b = a + 1 >= Frames ? 0 : a + 1;
                 int ia = (a * Bones + bone) * Stride, ib = (b * Bones + bone) * Stride;
                 var v = Values;
-                position = Vector3.LerpUnclamped(new Vector3(v[ia], v[ia + 1], v[ia + 2]), new Vector3(v[ib], v[ib + 1], v[ib + 2]), t);
-                var qa = new Quaternion(v[ia + 3], v[ia + 4], v[ia + 5], v[ia + 6]);
-                var qb = new Quaternion(v[ib + 3], v[ib + 4], v[ib + 5], v[ib + 6]);
-                rotation = Quaternion.Slerp(qa, qb, t);
-                scale = Vector3.LerpUnclamped(new Vector3(v[ia + 7], v[ia + 8], v[ia + 9]), new Vector3(v[ib + 7], v[ib + 8], v[ib + 9]), t);
+                var pa = new float3(v[ia], v[ia + 1], v[ia + 2]);
+                var pb = new float3(v[ib], v[ib + 1], v[ib + 2]);
+                var qa = new quaternion(v[ia + 3], v[ia + 4], v[ia + 5], v[ia + 6]);
+                var qb = new quaternion(v[ib + 3], v[ib + 4], v[ib + 5], v[ib + 6]);
+                var sa = new float3(v[ia + 7], v[ia + 8], v[ia + 9]);
+                var sb = new float3(v[ib + 7], v[ib + 8], v[ib + 9]);
+                bool snapA = PoseBlend.NeedsSnapDet(sa.x * sa.y * sa.z);
+                bool snapB = PoseBlend.NeedsSnapDet(sb.x * sb.y * sb.z);
+                PoseBlend.BlendTRS(pa, qa, sa, snapA, pb, qb, sb, snapB, t, out var p, out var r, out var s, out _);
+                position = p;
+                rotation = r;
+                scale = s;
             }
 
             /// <summary>The fractional frame at <paramref name="seconds"/>, wrapped into the loop.</summary>
