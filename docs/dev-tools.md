@@ -119,7 +119,9 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
   the blend's alpha. `--pose-idle` runs it without fighting (the monsters idle; a boss's opening talk does not hold it
   up), and `--pose-battles=F,G,N;F,G,N;...` runs one battle after another in one process, leaving each as an escape
   (or a win when it cannot be escaped), with one summary per battle and a total (`ffx pose: idle census battle ...`).
-  It also logs every monster bound to another (`bound part in battle ...`). `.scratch/battle-models/census-battles.txt`
+  It also logs every monster bound to another (`bound part in battle ...`). Every battle after the first starts from the
+  run's `--devsave` loaded again: the field after an escape never starts the next requested battle (`no battle after 600
+  updates`), so pass `--devsave`. A battle that does not start within 20 s is skipped. `.scratch/battle-models/census-battles.txt`
   in lane B191 is a 224-battle list covering all 330 battle monster models.
 - `--pose-clip-still` (lane B191, with `--pose-closeup=MODEL --pose-clip=N --pose-shots=DIR`): the close-up clip holds
   the camera still at the model's front quarter, framing its whole body, instead of turning round its head: a monster's
@@ -128,6 +130,12 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--selftest-motion-blend --devsave=7 --assume-focus --mute` (lane B157, `MotionBlendSelfTest`): waits for field control, logs the leader and one NPC's motion id, frame, speed, hokan (`+0x73a`), next hokan (`+0x73c`), remaining hokan countdown (`+0x752`), live clip start/end/length (`+0x718`/`+0x71c`/`+0x720`, 8.8 fixed), and loop counts (`+0x724`/`+0x726`) across stand → walk → stand, and verifies that the hokan countdown runs down across a motion change and the clip range matches the active motion. Off and zero-cost when not passed.
 
 **Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. A bone the game doesn't pose in an update (its element left at the identity) is put back to its rest pose, and its children are placed under that pose. It doesn't keep the last pose it was given. Klikk (`m158`) poses element 1 in Baaj's cutscene but not in its battle; keeping the stale pose drew it about twice its size, or off screen at near cameras. The Al Bhed's guns, whose bones are never posed, were drawn only in part the same way. A zero element (the game hides that part) shrinks to a point at its place.
+
+**Mirrored bones** (lane B191). Between two game updates FFXU blends each bone's place, size and turn. A bone the
+game turns into its mirror image between two updates (its matrix's determinant changes sign: the Ipiria's tail bones,
+elements 107-110 of m023, several times a second in its idle) has no blend that keeps its size: a size lerp from +s to
+-s passes through 0 and drew the tail collapsed onto a point for a frame. Such a bone now snaps to the nearer of the two
+poses (`NativePose.Interpolate`, `StateView3D.Pose.Interpolate`); bones of one hand blend as before.
 
 **Hidden parts.** The game hides a character's model parts with each model's hide flag (`Ch_ModelSetHide`: Rikku's face with goggles after Klikk, `Native_7080_ChrSetAltParts`, and any part with `Native_5054_ChrSetPartHide`). The state API's snapshot has no such flag, so the native core reads it for the drawn update (`ffxu_hidden_parts`, `native/include/ffx_unity_parts.h`). `HiddenParts` then cuts away the submeshes of those model ids (the importer's `ffx_model_id`) with a per-submesh `_AlphaThreshold` above any alpha. The pose reports log `hidden models ... (applied ...)` and each part's state (`parts [model on|off bounds]`).
 
@@ -162,7 +170,8 @@ Sinspawn Gui's head (m160, a 0.5-unit box on the 186-unit m117 whose face it sta
 model, centred on the part's place (the game's head point, else the anchor's own box) at 22 % of the body's size
 (`PartFrame`), logged as `framed part of its body`. A real separate part (the Gui's arms, m161, half the body's size)
 keeps its own model. Parts that never take a turn (the arms) have no turn-bar row and no avatar; the portrait check
-lists them as `not in the turn bar`.
+lists them as `not in the turn bar`, and so does any battler in the game's turn order but not in the bar's rows yet
+(Tanker at the first window). Only a battler with a row and no picture fails it.
 
 `--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
 every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.
