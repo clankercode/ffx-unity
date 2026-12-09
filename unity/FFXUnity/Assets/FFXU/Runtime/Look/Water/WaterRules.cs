@@ -161,17 +161,81 @@ namespace FFXU.Runtime.Looks.Water
         public const float OpenBound = 1e6f;
 
         /// <summary>
-        /// Lane B142: sides of <paramref name="planeArea"/> where non-level water (e.g. Besaid beach's open-sea
-        /// cylinder) extends past the level sheet by more than <paramref name="margin"/> units. Sides without outer
-        /// non-level water keep <see cref="OpenBound"/> so near-shore docks never fade.
+        /// Lane B164 (water-edges): whether a non-level water surface is an open-sea surround (outer cylinder/bowl
+        /// wrapping or extending past the room's level water sheet, e.g. swin02, slik00, bsil00, lchb01/02,
+        /// ptkl02/06/13/16, cdsp02, bsil05_a). Excludes elevated pools, waterfalls and sky domes.
         /// </summary>
-        public static Vector4 FeatheredBounds(Rect planeArea, IReadOnlyList<Surface> surfaces, float margin = 50f)
+        public static bool IsOuterSea(Surface surface, Plane plane, float margin = 50f)
+        {
+            if (surface.Level) return false;
+            var b = surface.Bounds;
+            if (b.min.y > plane.Height + 5f || b.max.y > plane.Height + 80f) return false;
+            bool extendsPast = b.min.x < plane.Area.xMin - margin || b.max.x > plane.Area.xMax + margin
+                || b.min.z < plane.Area.yMin - margin || b.max.z > plane.Area.yMax + margin;
+            return extendsPast || Mathf.Max(b.size.x, b.size.z) >= 1000f;
+        }
+
+        /// <summary>
+        /// Lane B164: virtual eye-space depth where view ray <paramref name="viewDir"/> (unit vector from camera to
+        /// pixel) intersects the horizontal sea plane at <paramref name="planeHeight"/>, continuous across the inner
+        /// level sheet and outer sea cylinder. Returns infinity when the eye is at/below the plane or the ray aims
+        /// at/above the horizon.
+        /// </summary>
+        public static float OuterSeaPlaneDepth(float eyeY, float planeHeight, Vector3 viewDir, Vector3 camForward)
+        {
+            float eyeAbove = eyeY - planeHeight;
+            if (eyeAbove <= 0f || viewDir.y >= -1e-5f) return float.PositiveInfinity;
+            float rayDist = eyeAbove / Mathf.Max(-viewDir.y, 1e-4f);
+            return rayDist * Mathf.Max(Vector3.Dot(viewDir, camForward), 0.05f);
+        }
+
+        /// <summary>
+        /// Lane B164: smooth horizon fade for planar reflections on an outer sea cylinder (1 below the horizon, 0
+        /// at/above eye level so reflections never invert above the horizon).
+        /// </summary>
+        public static float OuterSeaHorizonFade(float eyeY, float planeHeight, float viewDirY)
+        {
+            if (eyeY <= planeHeight || viewDirY >= 0f) return 0f;
+            float t = Mathf.Clamp01(-viewDirY / 0.004f);
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>
+        /// Lane B164: SrcAlpha/OneMinusSrcAlpha (<c>mode == 1</c>) water layer blend of classic colour and planar
+        /// reflection over <paramref name="backdrop"/>. Keeping output alpha equal to <paramref name="cAlpha"/> while
+        /// blending <paramref name="baseR"/> inside the layer makes overlapping inner/outer sea sheets exact
+        /// (energy-conserving, zero seam or halo at any <paramref name="cAlpha"/> in 0..1).
+        /// </summary>
+        public static float BlendAlphaWater(float classicRgb, float mirrorRgb, float baseR, float cAlpha, float backdrop)
+        {
+            float layer = baseR * mirrorRgb + (1f - baseR) * classicRgb;
+            return cAlpha * layer + (1f - cAlpha) * backdrop;
+        }
+
+        /// <summary>
+        /// Lane B142: sides of <paramref name="planeArea"/> where non-level water extends past the level sheet by more
+        /// than <paramref name="margin"/> units. Sides without outer non-level water keep <see cref="OpenBound"/> so
+        /// near-shore docks never fade.
+        /// </summary>
+        public static Vector4 FeatheredBounds(Rect planeArea, IReadOnlyList<Surface> surfaces, float margin = 50f) =>
+            FeatheredBounds(planeArea, surfaces, null, margin);
+
+        /// <summary>
+        /// Lane B164: <see cref="FeatheredBounds(Rect, IReadOnlyList{Surface}, float)"/> excluding outer open-sea
+        /// surrounds (<see cref="IsOuterSea"/>) that now receive continuous planar reflections all the way to the
+        /// horizon, so inner sea disks do not fade to Classic water around the boat.
+        /// </summary>
+        public static Vector4 FeatheredBounds(Plane plane, IReadOnlyList<Surface> surfaces, float margin = 50f) =>
+            FeatheredBounds(plane.Area, surfaces, plane, margin);
+
+        private static Vector4 FeatheredBounds(Rect planeArea, IReadOnlyList<Surface> surfaces, Plane? plane, float margin)
         {
             bool hasNonLevel = false;
             float nMinX = float.MaxValue, nMinZ = float.MaxValue, nMaxX = float.MinValue, nMaxZ = float.MinValue;
             for (int i = 0; i < surfaces.Count; i++)
             {
                 if (surfaces[i].Level) continue;
+                if (plane is { } p && IsOuterSea(surfaces[i], p, margin)) continue;
                 var b = surfaces[i].Bounds;
                 hasNonLevel = true;
                 nMinX = Mathf.Min(nMinX, b.min.x); nMinZ = Mathf.Min(nMinZ, b.min.z);
@@ -309,6 +373,33 @@ namespace FFXU.Runtime.Looks.Water
 
         /// <summary>Minimum unoccluded screen share below which the planar mirror is skipped (0.2% of the viewport).</summary>
         public const float MinScreenCoverage = .002f;
+
+        // ---- lane B159: baked upside-down reflection detection (never hide above-water scenery) -----------------------
+
+        /// <summary>
+        /// Maximum height above the water plane (world units) a baked upside-down reflection renderer may reach.
+        /// Genuine baked reflections (klyt00, znkd07, znkd10) sit wholly at or below the water plane; real buildings,
+        /// ships, docks and bridges extend well above it and must never be hidden.
+        /// </summary>
+        public const float MaxReflectionAboveWater = 2f;
+
+        /// <summary>Minimum underwater seabed triangles required before hiding a renderer as a baked reflection.</summary>
+        public const int MinReflectionTriangles = 8;
+
+        /// <summary>
+        /// Lane B159: whether a non-water map renderer is the game's baked upside-down reflection under
+        /// <paramref name="planeHeight"/> (to hide while the planar mirror replaces it). Requires the renderer's whole
+        /// bounds to stay at or below the water plane, a minimum count of underwater triangles, and a triangle-weighted
+        /// mirrored share across all submeshes at or above <paramref name="minShare"/>.
+        /// </summary>
+        public static bool IsBakedReflection(Bounds bounds, float planeHeight, int seabedTriangles, int mirroredTriangles,
+            float minShare = .6f)
+        {
+            if (bounds.min.y > planeHeight - 2.5f) return false;
+            if (bounds.max.y > planeHeight + MaxReflectionAboveWater) return false;
+            if (seabedTriangles < MinReflectionTriangles || mirroredTriangles <= 0) return false;
+            return mirroredTriangles >= seabedTriangles * minShare;
+        }
 
         // ---- lane B127: is the water seen at all (a deck, a floor or a wall in front of it)? --------------------------
 

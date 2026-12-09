@@ -727,7 +727,14 @@ and room). Grouped by cause; started lanes first.
   a pattern on Seymour's face). **Lane B158 `hd-faces`** (agy). Gates animation lane 6 (owner).
 - **Missing or too-eagerly culled geometry** (ptkl02 building and ship invisible in Remastered, see-through
   background; cdsp02 crane invisible in both looks; lchb01 flag pops at 21:9; ptkl16 NPC pops in at the pier).
-  **Lane B159 `missing-geometry`** (agy).
+  **Lane B159 `missing-geometry`** (agy). **Landed 0a111edb** (owner check 160; Opus-medium review, trial 1: land
+  with follow-ups, no fixes). Three shared causes: the water-reflection scan hid whole map renderers (now only meshes
+  that stay at the waterline), skinned models dropped their rigid parts (cdsp02 crane, stbv01, sins03), and actors
+  the game culls only for its own 16:9 frustum now show on wider windows (0x08 alone means frustum, per
+  `Ch_CullByDistance`). Census about 100 rooms at 16:9 and 21:9: water false hides 9 → 0, mixed-rigid 2 → 0,
+  widescreen drops 32 rooms → 0; sweep 3/3 exact; cost within noise. Follow-ups: hide reflections by submesh (the
+  znkd03/04 bridge mesh may double the planar mirror); the ptkl02 warp (8:16) times out in the census; sins03 `m131`
+  battle refused by an unported `_CIatan`; a live ×4 crane smoothness check.
 - **Battle** (**lane B160 `battle-fixes`**, Opus; brief `docs/lanes/briefs/B160-battle-fixes.md`): pyreflies on
   machina (lchb02) and on the Oblitzerator, which also faded after its death though a cutscene shows it next (cdsp02:
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
@@ -767,6 +774,16 @@ and room). Grouped by cause; started lanes first.
   The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
   the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
   **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
+  **Landed b769825a** (owner check 158; Opus-high review: land with follow-ups, 1 fix 297a0281: clippy doc lint in
+  `layer_state.rs`). Remastered reflections continue onto the outer sea to the horizon; 3D scenery and effects in 2D
+  rooms are clipped to the painting (characters never); the game's UI pre-render overlays (the Spira travel map) draw
+  from a read-only native reader with borderless labels. Native 388/0/2, filtered EditMode 162/162, Classic sweep 6/6
+  exact (7 15 27 18 45 52); bsil00 Planar High +0.79 ms main / +0.53 ms GPU over Classic, as before the lane.
+  Follow-ups: (a) `MapLayers.cs:303` reads layer states every tick in every 2D room, not only with an overlay up;
+  (b) `MapLayers.cs:304`: an old plug-in draws the overlay rooms' layers always; (c) the overlay pass sets ZWrite 0 on
+  shared materials and never restores it (safe today); (d) bsil00 sets `+0x93d` so counts as an overlay room (owner
+  check 158); (e) low-alpha seas lose reflection as Rbase·a² (`Water.hlsl:296`); the travel map was checked in the
+  lane's pictures, not a fresh review run.
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
@@ -1271,6 +1288,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   socket cost (read the job output, cache the attach relation), retarget.pack p99, NPC foot slide up to 9.5% of
   height/s (IK lane baseline), an identity test with an independent slerp reference and the single-frame 0.48°/0.52°
   NPC peaks, unmapped helpers (tail, hair).
+  **B169 `anim-drawn-moment` landed 9eccc13e** (lane 5; agy lane; Opus-high review: land with follow-ups, 1 fix +
+  1 test: the battle flag alone no longer cuts, which had snapped Classic cameras, cloth and effects mid-field).
+  Burst element decode, retarget at the drawn moment with spherical aim and slerp past 26° at ×4, cuts and hokan as
+  the game does, sockets from job globals. x-boss ×1/×4 at 60-144 fps: 0 repeats, backs or jumps; sweep 3/3 exact;
+  filtered EditMode 265/0/1; stand-in work 1.98/3.13/3.51 ms vs Classic 2.40/3.72/4.27 (mean/p95/p99). Follow-ups:
+  lane 7 hand IK for big NPCs' held props (n050/f099 14-15 units off), lane 8 sockets read pre-override globals and
+  a non-uniform root scale (`RetargetRig.cs:510`), host cadence in battle at ×4 (late updates, `update_ms` p95
+  32-50 ms), the `StateView3D.cs:2008` prop-previous guard nit, the devsave-7 room-warp "leader did not walk" flake.
 
 ## Remaster look
 
@@ -1733,6 +1758,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 25: a shared battle ends at Game Over** (ffx-multiplayer, 2026-12-09, desktop mod main e38d36c; no wire
+  change; notice `/data/ff33-wt/notes/mp-followups/notice-b25-merge.md`). The host sends End(Defeat, hash 0); a guest
+  ends on its own Game Over trigger and sends Dropped 4. Also a per-turn hash-count log line and an after-battle
+  verdict that names the battle. Desktop done, browser port in progress. Mirror it when FFXU builds a battle client.
 - **Batch 24: bounded host wait and Cmd validity before first-wins** (ffx-multiplayer, 2026-12-09, desktop mod main
   42a2b89, browser merge-perf1 08466f64; no wire change; spec and exact player lines in
   `/data/ff33-wt/notes/mp-followups/notice-b24-merge.md`, rules 1-10 plus fix round 1). For 3+ players: the host may

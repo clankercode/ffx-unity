@@ -482,15 +482,13 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         /// <summary>
-        /// Lane B65: the share of a submesh's seabed triangles whose three corners, mirrored about the water plane,
-        /// each land on a map vertex above the water. FFX draws a river's reflection as a copy of the land turned upside
-        /// down below the water (Kilika woods, klyt00: one part reaching from the river at 11.5 down to -200, where 249
-        /// plants grew); its triangles mirror the banks vertex for vertex. A real seabed mirrors onto nothing.
+        /// Lane B159: counts a submesh's seabed triangles and how many of them have all three corners mirrored onto map
+        /// vertices above the water plane. Lets callers aggregate across submeshes weighted by triangle count.
         /// </summary>
-        internal static float MirroredShare(Vector3[] vertices, Vector3[]? normals, int[] triangles, Matrix4x4 localToWorld,
+        internal static (int Seabed, int Mirrored) MirroredCounts(Vector3[] vertices, Vector3[]? normals, int[] triangles, Matrix4x4 localToWorld,
             float waterLevel, Rect waterArea, HashSet<long> above, WaterSurface? waterSurface = null)
         {
-            if (above.Count == 0) return 0f;
+            if (above.Count == 0) return (0, 0);
             bool hasNorm = normals != null && normals.Length == vertices.Length;
             var nm = localToWorld.inverse.transpose;
             int seabed = 0, mirrored = 0;
@@ -502,6 +500,19 @@ namespace FFXU.Runtime.Looks.Flora
                 if (NearAbove(above, Mirror(a, localWaterY)) && NearAbove(above, Mirror(b, localWaterY))
                     && NearAbove(above, Mirror(c, localWaterY))) mirrored++;
             }
+            return (seabed, mirrored);
+        }
+
+        /// <summary>
+        /// Lane B65: the share of a submesh's seabed triangles whose three corners, mirrored about the water plane,
+        /// each land on a map vertex above the water. FFX draws a river's reflection as a copy of the land turned upside
+        /// down below the water (Kilika woods, klyt00: one part reaching from the river at 11.5 down to -200, where 249
+        /// plants grew); its triangles mirror the banks vertex for vertex. A real seabed mirrors onto nothing.
+        /// </summary>
+        internal static float MirroredShare(Vector3[] vertices, Vector3[]? normals, int[] triangles, Matrix4x4 localToWorld,
+            float waterLevel, Rect waterArea, HashSet<long> above, WaterSurface? waterSurface = null)
+        {
+            var (seabed, mirrored) = MirroredCounts(vertices, normals, triangles, localToWorld, waterLevel, waterArea, above, waterSurface);
             return seabed == 0 ? 0f : mirrored / (float)seabed;
         }
 

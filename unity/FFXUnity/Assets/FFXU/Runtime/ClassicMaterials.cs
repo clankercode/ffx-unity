@@ -229,11 +229,27 @@ namespace FFXU.Runtime
         /// <summary>
         /// A 2D layer's material for the map's pass (gd-ffx's <c>LayerPass</c>): in
         /// <c>preTransparentATC</c> (<paramref name="atc"/>) the layers that write depth cut at alpha
-        /// 0.5; in <c>preTransparent</c> nothing is cut. The depth write stays the variant's.
+        /// 0.5; in <c>preTransparent</c> nothing is cut. In UI prerender overlay mode (<paramref name="uiOverlay"/>,
+        /// lane B164: <c>PhyreScene_DrawUIPrerenderScene</c>, e.g. swin02/slik00 travel maps), layers draw on top of
+        /// the 3D world with <c>preTransparent</c> (no ATC cut, <c>ZTest Always</c>, <c>ZWrite Off</c>, safe NDC z).
         /// </summary>
-        public static void LayerPass(Material m, bool atc, int queue)
+        public static void LayerPass(Material m, bool atc, int queue) => LayerPass(m, atc, queue, uiOverlay: false);
+
+        public static void LayerPass(Material m, bool atc, int queue, bool uiOverlay)
         {
-            m.SetFloat("_AlphaThreshold", atc && m.GetFloat("_ZWrite") > .5f ? .5f : 0);
+            if (uiOverlay)
+            {
+                m.SetFloat("_AlphaThreshold", 0f);
+                m.SetFloat("_ZTest", (float)CompareFunction.Always);
+                m.SetFloat("_ZWrite", 0f);
+                m.SetFloat("_LayerOverlay", 1f);
+            }
+            else
+            {
+                m.SetFloat("_AlphaThreshold", atc && m.GetFloat("_ZWrite") > .5f ? .5f : 0f);
+                m.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
+                m.SetFloat("_LayerOverlay", 0f);
+            }
             m.renderQueue = queue;
         }
         public static float SetTime(Snapshot? previous, Snapshot? current, float alpha)

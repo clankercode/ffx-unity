@@ -1200,6 +1200,36 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Back works as the game's does.
      Result:
 
+158. **Water to the horizon, clean side fill, and the boat's travel map** (lane B164 `water-edges`; landed
+     b769825a; next build). Your reports from swin02 and ptkl18.
+     - Remastered, at sea or on the shore (swin02 deck, slik00, bsil00, lchb02): the water's reflections and waves
+       run to the horizon, with no circle or sphere edge around the boat. F7 Classic still looks like the game.
+     - 2D rooms at 21:9 (ptkl18, ptkl17, lchb09, lchb10), both looks: the side bars stay clean, with no 3D water,
+       sky or effects drawn on them. Characters still walk across the edges.
+     - The S.S. Winno's departure (swin02), both looks, 16:9 and 21:9: the parchment map of Spira fades in over the
+       boat, with the dotted route, the moving boat and borderless "Besaid", "Kilika Port" and "Luca" labels.
+     - Besaid beach (bsil00) at 21:9: the game marks it as an overlay room, so check nothing looks off there.
+     Result:
+
+159. **Animation layer, part 5: smooth stand-ins at any speed** (lane B169 `anim-drawn-moment`; landed 9eccc13e;
+     next build). A developer tool, like 156. Start the build with `--anim-standin=all` on devsave 7, then devsave 12
+     with `--battle=34,0,0`, at game speed ×1 and ×4, at 60 fps and at your monitor's rate.
+     - The stand-in figures move smoothly at every speed: no steps, no jumps back, no pops when a move changes.
+     - A sharp turn at ×4 sweeps round smoothly instead of cutting across.
+     - Weapons stay in the figures' hands. A big NPC in Luca (n050) holds its prop a little away from the game's
+       place; the hand lane fixes that.
+     - Without the switch, both looks (F7) are as in the last build, including the moment a battle starts.
+     Result:
+
+160. **Missing scenery and widescreen pop-in** (lane B159 `missing-geometry`; landed 0a111edb; next build). Your
+     reports from ptkl02, cdsp02, lchb01 and ptkl16.
+     - Port Kilika (ptkl02), Remastered: the hut and the S.S. Winno are drawn, as in Classic; nothing see-through.
+     - The Oblitzerator fight (cdsp02), both looks: the crane's boom and the machine's back engines are there.
+     - Luca (lchb01) and the Kilika pier (ptkl16) at 21:9: the far-left flags and the people at the screen's edges
+       stay drawn, with no popping as the camera moves. At 16:9 nothing changes.
+     - Water rooms (Kilika woods klyt00, Besaid): the water's baked reflections still look as before.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

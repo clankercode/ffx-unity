@@ -145,6 +145,7 @@ namespace FFXU.Runtime.Looks.Water
         internal const float PlaneReach = 8;
 
         private static readonly int ClarityId = Shader.PropertyToID("_WaterClarity"),
+            OuterSeaId = Shader.PropertyToID("_WaterOuterSea"),
             ReflectionId = Shader.PropertyToID("_FfxuWaterReflection"), PlaneId = Shader.PropertyToID("_FfxuWaterPlane"),
             ReflectId = Shader.PropertyToID("_FfxuWaterReflect"), ClearId = Shader.PropertyToID("_FfxuWaterClear"),
             SeaId = Shader.PropertyToID("_FfxuWaterSea"), BoundsId = Shader.PropertyToID("_FfxuWaterBounds"),
@@ -158,6 +159,10 @@ namespace FFXU.Runtime.Looks.Water
         // lane B127: parts that are only water (the mirror leaves them out in the shader: skipped before submission)
         private readonly HashSet<Renderer> _waterOnly = new();
         private readonly List<WaterRules.Surface> _surfaces = new();
+        // lane B164: owner renderer + submesh index (-1 for whole renderer) paired 1:1 with _surfaces
+        private readonly List<(Renderer Renderer, int Submesh)> _surfaceOwners = new();
+        private readonly List<(Renderer Renderer, int Submesh)> _outerSea = new();
+        private readonly MaterialPropertyBlock _outerSeaBlock = new();
         private readonly List<Rect> _planeAreas = new();
         private WaterRules.Plane? _plane;
         private Vector4 _featheredBounds = new Vector4(-WaterRules.OpenBound, -WaterRules.OpenBound, WaterRules.OpenBound, WaterRules.OpenBound);
@@ -277,11 +282,14 @@ namespace FFXU.Runtime.Looks.Water
         private void ClearRoom()
         {
             ShowMirrored();
+            ApplyOuterSea(false);
             foreach (var m in _materials) if (m != null) m.DisableKeyword(Keyword);
             _materials.Clear();
             _mirrored.Clear();
             _waterOnly.Clear();
             _surfaces.Clear();
+            _surfaceOwners.Clear();
+            _outerSea.Clear();
             _planeAreas.Clear();
             _plane = null;
             _featheredBounds = new Vector4(-WaterRules.OpenBound, -WaterRules.OpenBound, WaterRules.OpenBound, WaterRules.OpenBound);
@@ -333,20 +341,32 @@ namespace FFXU.Runtime.Looks.Water
                         var sub = p.Mesh.GetSubMesh(s);
                         if (sub.indexCount <= 0) continue;
                         _surfaces.Add(new WaterRules.Surface(WaterRules.TransformBounds(sub.bounds, toWorld)));
+                        _surfaceOwners.Add((p.Renderer, s));
                         added++;
                     }
-                    if (added == 0) _surfaces.Add(new WaterRules.Surface(p.Renderer.bounds));
+                    if (added == 0)
+                    {
+                        _surfaces.Add(new WaterRules.Surface(p.Renderer.bounds));
+                        _surfaceOwners.Add((p.Renderer, -1));
+                    }
                 }
-                else _surfaces.Add(new WaterRules.Surface(p.Renderer.bounds));
+                else
+                {
+                    _surfaces.Add(new WaterRules.Surface(p.Renderer.bounds));
+                    _surfaceOwners.Add((p.Renderer, -1));
+                }
             }
             _plane = WaterRules.FindPlane(_surfaces);
             if (_plane is { } plane)
             {
-                _featheredBounds = WaterRules.FeatheredBounds(plane.Area, _surfaces);
+                _featheredBounds = WaterRules.FeatheredBounds(plane, _surfaces);
                 for (int i = 0; i < _surfaces.Count; i++)
                 {
                     var s = _surfaces[i];
-                    if (!s.Level || !plane.Holds(s.Bounds)) continue;
+                    bool onPlane = s.Level && plane.Holds(s.Bounds);
+                    bool outer = !onPlane && WaterRules.IsOuterSea(s, plane);
+                    if (!onPlane && !outer) continue;
+                    if (outer) _outerSea.Add(_surfaceOwners[i]);
                     var b = s.Bounds;
                     _planeAreas.Add(Rect.MinMaxRect(b.min.x, b.min.z, b.max.x, b.max.z));
                 }
@@ -371,8 +391,13 @@ namespace FFXU.Runtime.Looks.Water
         }
 
         /// <summary>
-        /// The game's own upside-down copies of the land under the plane (lane B65's test): found the first time the
-        /// mirror is wanted in the room, so rooms without reflections pay nothing.
+        /// Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> restores the pre-B159 mirrored scan for matched before/after captures.
+        /// </summary>
+        internal static bool LegacyMirroredScan = GameSettings.Flag("missing-geo-legacy");
+
+        /// <summary>
+        /// The game's own upside-down copies of the land under the plane (lane B65's test, tightened by lane B159):
+        /// found the first time the mirror is wanted in the room, so rooms without reflections pay nothing.
         /// </summary>
         private void ScanMirrored(StateView3D world)
         {
@@ -380,28 +405,53 @@ namespace FFXU.Runtime.Looks.Water
             if (_plane is not { } plane) return;
             var parts = world.MapParts;
             HashSet<long>? above = null;
+            bool legacy = LegacyMirroredScan;
             foreach (var p in parts)
             {
                 var r = p.Renderer;
                 if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
                 var b = r.bounds;
                 if (b.min.y > plane.Height - 2.5f || !plane.Area.Overlaps(new Rect(b.min.x, b.min.z, b.size.x, b.size.z))) continue;
+                if (!legacy && b.max.y > plane.Height + WaterRules.MaxReflectionAboveWater) continue;
                 bool waterPart = false;
                 foreach (var m in r.sharedMaterials) if (m != null && m.shader != null && m.shader.name == "FFXU/Classic/Water") waterPart = true;
                 if (waterPart) continue;
                 above ??= Flora.FloraUnderwater.VerticesAbove(parts, plane.Height);
                 var verts = p.Mesh.vertices;
                 var norms = p.Mesh.normals;
-                int seabed = 0;
-                float mirrored = 0;
-                for (int s = 0; s < p.Mesh.subMeshCount; s++)
+                if (legacy)
                 {
-                    var tris = p.Mesh.GetTriangles(s);
-                    float share = Flora.FloraUnderwater.MirroredShare(verts, norms, tris, r.localToWorldMatrix, plane.Height, plane.Area, above);
-                    if (share > 0) { mirrored += share; seabed++; }
+                    int seabedSubs = 0;
+                    float mirroredSum = 0;
+                    for (int s = 0; s < p.Mesh.subMeshCount; s++)
+                    {
+                        var tris = p.Mesh.GetTriangles(s);
+                        float share = Flora.FloraUnderwater.MirroredShare(verts, norms, tris, r.localToWorldMatrix, plane.Height, plane.Area, above);
+                        if (share > 0) { mirroredSum += share; seabedSubs++; }
+                    }
+                    if (seabedSubs > 0 && mirroredSum / seabedSubs >= MirroredAt) _mirrored.Add(r);
                 }
-                if (seabed > 0 && mirrored / seabed >= MirroredAt) _mirrored.Add(r);
+                else
+                {
+                    int seabed = 0, mirrored = 0;
+                    for (int s = 0; s < p.Mesh.subMeshCount; s++)
+                    {
+                        var tris = p.Mesh.GetTriangles(s);
+                        var counts = Flora.FloraUnderwater.MirroredCounts(verts, norms, tris, r.localToWorldMatrix, plane.Height, plane.Area, above);
+                        seabed += counts.Seabed;
+                        mirrored += counts.Mirrored;
+                    }
+                    if (WaterRules.IsBakedReflection(b, plane.Height, seabed, mirrored, MirroredAt)) _mirrored.Add(r);
+                }
             }
+        }
+
+        /// <summary>Lane B159: forces a rescan of baked reflection renderers (used when toggling legacy mode in checks).</summary>
+        internal void RescanMirrored()
+        {
+            ShowMirrored();
+            _mirrored.Clear();
+            _mirroredScanned = false;
         }
 
         private void HideMirrored()
@@ -450,7 +500,7 @@ namespace FFXU.Runtime.Looks.Water
             SetGlobals(look != WaterLook.Classic, look == WaterLook.ClearReflections && !underwater);
         }
 
-        /// <summary>Sets or clears the keyword and the clarity on the room's water materials.</summary>
+        /// <summary>Sets or clears the keyword, clarity, and outer-sea surround tags on the room's water.</summary>
         private void Apply(WaterLook look, WaterRules.Clarity clarity)
         {
             _applied = (look, clarity, DebugView);
@@ -462,6 +512,30 @@ namespace FFXU.Runtime.Looks.Water
                 c.w = BlendMode(m);
                 m.SetVector(ClarityId, c);
                 m.EnableKeyword(Keyword);
+            }
+            ApplyOuterSea(look != WaterLook.Classic);
+        }
+
+        /// <summary>Lane B164: tags outer open-sea cylinders/bowls so Water.hlsl extends planar reflections to the horizon.</summary>
+        private void ApplyOuterSea(bool active)
+        {
+            float value = active ? 1f : 0f;
+            for (int i = 0; i < _outerSea.Count; i++)
+            {
+                var (r, sub) = _outerSea[i];
+                if (r == null) continue;
+                if (sub < 0)
+                {
+                    r.GetPropertyBlock(_outerSeaBlock);
+                    _outerSeaBlock.SetFloat(OuterSeaId, value);
+                    r.SetPropertyBlock(_outerSeaBlock);
+                }
+                else
+                {
+                    r.GetPropertyBlock(_outerSeaBlock, sub);
+                    _outerSeaBlock.SetFloat(OuterSeaId, value);
+                    r.SetPropertyBlock(_outerSeaBlock, sub);
+                }
             }
         }
 
