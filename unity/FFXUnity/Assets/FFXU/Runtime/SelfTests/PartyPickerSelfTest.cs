@@ -261,14 +261,15 @@ namespace FFXU.Runtime.SelfTests
                     "ffx selftest picker: first open: worst main-thread work {0:F2} ms over {1} frames (all {2} members posed and drawn); "
                     + "the picker's own work {3:F2} ms at most in a frame (that frame's worst {4:F2} ms: picker {5:F2}); "
                     + "staging {6:F2} ms in all for {7} models already staged before the open of {8}; draw recording {9:F2} ms in all; "
-                    + "stage draws {10} (fallback {11}){12}; in all: show {13:F2} present {14:F2} tick {15:F2} ms; members readied while shut {16}",
+                    + "stage draws {10} (fallback {11}){12}; in all: show {13:F2} present {14:F2} tick {15:F2} ms; members readied while shut {16} (warmDraws {17})",
                     worst, frames, picker.Model.Rows.Count, ownMax, worst, worstOwn,
                     (PartyPickerStage.StageTicks - stage0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
                     staged0, picker.Model.Rows.Count,
                     (PartyPickerStage.DrawTicks - draw0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
                     picker.Stage.Draws, picker.Stage.FallbackDraws,
                     PartyPickerStage.Suppress ? " [--no-picker-3d]" : "",
-                    Ms(PartyPickerView.ShowTicks - show0), Ms(PartyPickerView.PresentTicks - present0), Ms(PartyPickerStage.TickTicks - tick0), picker.Stage.WarmPoses));
+                    Ms(PartyPickerView.ShowTicks - show0), Ms(PartyPickerView.PresentTicks - present0), Ms(PartyPickerStage.TickTicks - tick0),
+                    picker.Stage.WarmPoses, picker.Stage.WarmDraws));
             }
         }
 

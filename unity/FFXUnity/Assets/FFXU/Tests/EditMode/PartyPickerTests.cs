@@ -381,5 +381,31 @@ namespace FFXU.Tests
             save.Save.Members[1].Hp = 50;
             Assert.That(PartyPickerModel.ChangeKey(b, save, PickerMode.Select, 0, "us"), Is.Not.EqualTo(k0));
         }
+
+        [Test]
+        public void PickerCadenceQuantizesAt30HzFreezesWhenPausedAndSkipsInactiveStripThumbnails()
+        {
+            long q0 = PickerCadence.Quantize(0.0);
+            long qSame = PickerCadence.Quantize(0.010); // 10 ms < 33.3 ms -> same 30 Hz step
+            long qNext = PickerCadence.Quantize(0.034); // 34 ms > 33.3 ms -> next 30 Hz step
+            Assert.That(qSame, Is.EqualTo(q0));
+            Assert.That(qNext, Is.EqualTo(q0 + 1));
+
+            // Undrawn cell always poses once regardless of pause or strip mode.
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: false, animateOnlyMarked: true, isMarked: false, paused: true, q0, q0), Is.True);
+
+            // Once drawn: paused never re-poses.
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: true, paused: true, q0, qNext), Is.False);
+
+            // Member strip mode (animateOnlyMarked=true): inactive thumbnail never re-poses even when time advances;
+            // active (marked) member re-poses ONLY when quantized 30 Hz tick advances.
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: false, paused: false, q0, qNext), Is.False);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: true, paused: false, q0, qSame), Is.False);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: true, paused: false, q0, qNext), Is.True);
+
+            // Full card mode (animateOnlyMarked=false): all members animate at 30 Hz and skip intermediate frames.
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: false, paused: false, q0, qSame), Is.False);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: false, paused: false, q0, qNext), Is.True);
+        }
     }
 }
