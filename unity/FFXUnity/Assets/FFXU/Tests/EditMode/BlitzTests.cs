@@ -921,6 +921,39 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void HeavyStrokeLayerStripsMarkTagsOnlyAndRestoresThemInClassic()
+        {
+            // review of lane B200: button <mark> tags outlined on the dark stroke layer turned into an opaque grey slab
+            string plain = "Kimahri <color=#ff8be0>Peyd</color> never fail.";
+            Assert.That(FFXU.Runtime.UI.MessageView.StripMarks(plain), Is.SameAs(plain), "no allocation when no mark tag");
+            string marked = "Press <mark=#ffffff26 padding=\"4,4,0,0\"><b>S</b></mark> to confirm.";
+            Assert.That(FFXU.Runtime.UI.MessageView.StripMarks(marked), Is.EqualTo("Press <b>S</b> to confirm."));
+
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                host = new UnityEngine.GameObject("Subtitle mark strip test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("Press {0b:20} to confirm.", 256, 448, bare: true);
+                Assert.That(view.HeavyForTest(15, out string fill), Is.True);
+                Assert.That(fill, Does.Contain("<mark="), "fill keeps the button pill");
+                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "heavy stroke drops mark so it is not outlined");
+                Assert.That(view.BodyTextForTest(15), Does.Contain("<b>"), "stroke keeps bold glyph styling");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BodyTextForTest(15), Does.Contain("<mark="), "Classic restores the button pill on Body");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow

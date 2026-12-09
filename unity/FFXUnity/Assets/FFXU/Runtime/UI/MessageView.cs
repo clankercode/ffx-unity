@@ -123,6 +123,10 @@ namespace FFXU.Runtime.UI
             return w != null && w.Heavy && w.Fill.style.display.value == DisplayStyle.Flex;
         }
 
+        /// <summary>Tests (review of B200): the raw text currently set on the stroke (body) label of window <paramref name="id"/>.</summary>
+        internal string BodyTextForTest(int id) =>
+            _windows.TryGetValue(id, out var w) ? w.Body.text : null;
+
         /// <summary>Tests: whether the window's soft band is drawn.</summary>
         internal bool BandShownForTest(int id) =>
             _windows.TryGetValue(id, out var w) && w.Band.style.display.value == DisplayStyle.Flex;
@@ -907,6 +911,37 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static bool HeavyStyle(bool bare, bool classic) => bare && !classic;
 
+        /// <summary>
+        /// Review of lane B200: strips <c>&lt;mark...&gt;</c> and <c>&lt;/mark&gt;</c> tags for the heavy stroke layer so
+        /// button pills (<see cref="Markup"/>) are drawn once on the fill layer rather than outlined into an opaque slab
+        /// on the stroke layer. Returns <paramref name="text"/> unchanged (no allocation) when it has no mark tag.
+        /// </summary>
+        internal static string StripMarks(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.IndexOf("<mark", StringComparison.Ordinal) < 0) return text;
+            var sb = new StringBuilder(text.Length);
+            int i = 0;
+            while (i < text.Length)
+            {
+                if (text[i] == '<')
+                {
+                    if (i + 5 <= text.Length && string.Compare(text, i, "<mark", 0, 5, StringComparison.Ordinal) == 0
+                        && (i + 5 == text.Length || text[i + 5] == '=' || text[i + 5] == '>' || text[i + 5] == ' '))
+                    {
+                        int close = text.IndexOf('>', i + 5);
+                        if (close >= 0) { i = close + 1; continue; }
+                    }
+                    else if (i + 7 <= text.Length && string.Compare(text, i, "</mark>", 0, 7, StringComparison.Ordinal) == 0)
+                    {
+                        i += 7;
+                        continue;
+                    }
+                }
+                sb.Append(text[i++]);
+            }
+            return sb.ToString();
+        }
+
         internal static Func<bool> BandWanted = () => BandRule(FFXU.Runtime.Looks.LiveLook.Classic, SubtitleBackground);
 
         /// <summary>
@@ -1397,12 +1432,22 @@ namespace FFXU.Runtime.UI
                 Fill.style.width = r.width; Fill.style.height = r.height;
             }
 
-            /// <summary>Lane B200: the body's text, and the fill's copy of it (the same string: no allocation).</summary>
+            /// <summary>
+            /// Lane B200: the body's text, and the fill's copy of it (no per-frame allocation; review of B200:
+            /// <c>&lt;mark&gt;</c> tags are stripped on the heavy stroke layer and cached until the text changes).
+            /// </summary>
             internal void SetBodyText(string text)
             {
-                Ui.Text(Body, text);
-                Ui.Text(Fill, text);
+                text ??= "";
+                if (!string.Equals(text, _rawBody, StringComparison.Ordinal))
+                {
+                    _rawBody = text;
+                    _strokeBody = StripMarks(text);
+                }
+                Ui.Text(Body, Heavy ? _strokeBody : _rawBody);
+                Ui.Text(Fill, _rawBody);
             }
+            private string _rawBody = "", _strokeBody = "";
 
             /// <summary>
             /// Lane B200: the bare line's style for the look: Remastered draws the heavy style (Lato Bold, the stroke
@@ -1421,6 +1466,7 @@ namespace FFXU.Runtime.UI
                 Body.style.unityFontDefinition = _ui == null || !Bare ? new StyleFontDefinition(StyleKeyword.Null)
                     : heavy ? _ui.SubtitleBoldFont : _ui.SubtitleFont;
                 Fill.style.unityFontDefinition = Body.style.unityFontDefinition;
+                Ui.Text(Body, heavy ? _strokeBody : _rawBody);
             }
             private bool _styled;
 
