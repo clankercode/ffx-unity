@@ -40,6 +40,12 @@ int32_t ffxu_message_text(ffxu_game *g, uint32_t update, uint32_t window, const 
  * Returns 268 (out is written when cap is at least that), or -1 when update is
  * not the held snapshot. */
 int32_t ffxu_message_windows(ffxu_game *g, uint32_t update, uint8_t *out, uint32_t cap);
+/* Lane B164: runtime 2D layer alpha, offset/scale transforms and UI prerender
+ * flags as of update (negative: newest). Binary: "LYRS", LE32 update, LE32
+ * flags (bit 0 UI prerender active, bit 1 UI suppressed outside battle), LE32
+ * count; then per layer (24 bytes): LE16 scene, LE16 id, LE f32 sx, sy, tx, ty,
+ * alpha (0..1). Returns 1 when non-empty, 0 when no 2D layers are loaded. */
+int32_t ffxu_layer_states(ffxu_game *g, int64_t update, ffxu_buf *out);
 /* Encoding is selected by the original consumer: 0 Tk/GameCode, 1 Flash/UTF-8. */
 int32_t ffxu_localized_text(ffxu_game *g, uint32_t index, const char *language, uint32_t encoding, char *buf, uint32_t cap);
 /* A kernel id's name, encoded: id >> 12 2 an item, 3 a command, 4 and 6 a monster's ability, 8 an

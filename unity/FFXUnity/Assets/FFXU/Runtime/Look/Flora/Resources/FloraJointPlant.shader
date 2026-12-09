@@ -68,6 +68,7 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
 
     float4 JointFrag(JointVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float3 c = i.colour.rgb;
         if (i.colour.a > .5)
         {
@@ -84,6 +85,7 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
 
     float4 JointDepthFrag(JointVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         if (i.colour.a > .5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
@@ -93,6 +95,7 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
     }
     float4 JointDepthNormalsFrag(JointVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         if (i.colour.a > .5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);

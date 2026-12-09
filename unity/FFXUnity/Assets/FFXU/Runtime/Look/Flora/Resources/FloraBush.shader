@@ -55,6 +55,7 @@ Shader "Hidden/FFXU/Look/FloraBush"
 
     float4 BushFrag(BushVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
         clip(t.a - .42);
         float depth = -TransformWorldToView(i.world).z;
@@ -68,12 +69,14 @@ Shader "Hidden/FFXU/Look/FloraBush"
 
     float4 BushDepthFrag(BushVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
         clip(t.a - .42);
         return 0;
     }
     float4 BushDepthNormalsFrag(BushVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
         clip(t.a - .42);
         return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
