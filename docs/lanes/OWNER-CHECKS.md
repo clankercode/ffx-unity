@@ -1403,6 +1403,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        and the pyreflies start with that dissolve, not during your attack. Both looks. (Not run live here.)
      Result:
 
+181. **Hair: Classic Tidus smooth, Wakka's hair steady, party hair moves** (B185 hair, 1cfbf5bb; build 109).
+     Your reports 2026-12-09 lchb08 1857, luca06 1929/1930.
+     - Classic, the Luca pool cutscene (lchb08): Tidus's and Wakka's skin and hair smooth, no flat polygons or
+       speckles; ground shadows still on the floor.
+     - Remastered, high-detail field models on, luca06 at ×1 and ×4: Wakka's pompadour stays pinned to the bandana
+       and moves softly, never like jelly.
+     - Walk Yuna around and turn: her hair trails a little and settles, never through her face or shoulders.
+     - F7 to Classic and back: hair motion stops in Classic and comes back in Remastered.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
