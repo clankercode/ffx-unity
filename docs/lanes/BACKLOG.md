@@ -855,6 +855,21 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   2. `calc_element.rs:873/:920` reports "handled" after a failed call (only at shutdown): decide handled vs fallback;
   3. the self-test's 60 s boot stage can run out on a cold data folder: give it 120 s like the others (B128);
   4. run the verify mode once in each new area as it is played, e.g. as an optional release census step.
+- **Aeon tutorial blank, make it skippable** (genk00). **Lane B196 `aeon-tutorial`** (Opus; brief
+  `docs/lanes/briefs/B196-aeon-tutorial.md`). **Landed 779cb42c** (owner check 195; agy Neon review: land with
+  follow-ups, 4 fixes: native reader bounds, sentinel rows, window callbacks and the aeon list (`SUMMON_WINDOW`,
+  `GrowMask`, lists over 64 rows); skip stops when the tutorial ends so post-tutorial voiced scenes play; idle skip
+  button 0 B/frame and rebinding label; 1280×720 page overflow). A native reader of the Aeons and Customize state
+  (`extra_menus.rs`) feeds new Triangle-menu pages (`ExtraMenuPages.cs`); Settings › Game › Story tutorials
+  (Skip by default), `--tutorial-skip=on|off`. Skip, mid-skip and play give the same STATE hash; 9 review runs in
+  both looks, EN/JP, 1280×720 and 3440×1440, 0 blank frames. Aeons page +0.15 ms main work, 0 when closed. Native
+  483/0/3, EditMode 194/194, sweep 3/3 exact. Follow-ups:
+  1. Aeon Attributes (nagi00, tutorial entry 5): show the highlighted stat's sphere and cost
+     (`MenuSummon_GrowInfo`); no developer save reaches Belgemine in the Calm Lands yet;
+  2. full styled Aeons and Customize pages (B150 style, aeon preview, gear slots) and Lua access to
+     `ExtraMenusState`;
+  3. a skip runs the game's scripted tutorial at 8× (15-19 s); an instant abort needs research into a safe
+     controller exit.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

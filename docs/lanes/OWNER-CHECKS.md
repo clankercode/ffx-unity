@@ -1531,6 +1531,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - A battle plays the same as before: the same damage and the same turn order.
      - If anything looks off, start the player with `--no-fast-paths` and compare.
 
+195. **Aeon and Customize tutorials drawn, and skipped by default** (B196 aeon-tutorial, 779cb42c). Your report
+     genk00 ("aeon skill tutorial after belgamine is blank (and we should make it skippable)").
+     - Settings › Game › Story tutorials is **Skip** by default: Belgemine's aeon tutorial (Moonflow) and the
+       Customize tutorial (Guadosalam) skip themselves as they open, and Belgemine's and Rikku's dialogue after them
+       still plays with its voices.
+     - Set it to **Show**: both tutorials draw FFXU's Aeons and Customize pages in both looks (no black screen),
+       and the lower-left **Skip tutorial (End / L3)** button skips at any step.
+     - Triangle › Aeons and Customize outside the tutorials use the same pages.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
