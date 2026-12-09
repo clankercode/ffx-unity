@@ -89,8 +89,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal Button BackButton => _backBtn;
         internal Button ActionButton => _actionBtn;
 
-        internal bool ClickActionForTest() => _visible && _driver.RequestConfirm(_state);
-        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state);
+        internal bool ClickActionForTest() => _visible && _driver.RequestConfirm(_state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
 
         internal StatusPage(VisualElement safe, Ui? ui)
         {
@@ -486,13 +486,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnActionClick()
         {
             if (!_visible || _state.IsFallback) return;
-            _driver.RequestConfirm(_state);
+            _driver.RequestConfirm(_state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnBackClick()
         {
             if (!_visible || _state.IsFallback) return;
-            _driver.RequestCancel(_state);
+            _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
         }
 
         private bool IsCompactViewport()
