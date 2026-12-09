@@ -14,9 +14,12 @@ namespace FFXU.Interop
         private static extern int ffxu_battle_spoil_models(IntPtr g, [Out] ushort[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_aeons(IntPtr g, out NativeMethods.Buffer view);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_end_gear(IntPtr g, [Out] byte[] buffer, uint cap);
 
-        private bool _noBattleView, _noSpoilModels, _noEndGear;
+        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear;
 
         /// <summary>One <see cref="BattleEndGear"/> record's bytes.</summary>
         public const int EndGearRecord = 20;
@@ -55,6 +58,25 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noSpoilModels = true;
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B189: the aeons of the open Summon list with what the preview card shows ("FXAE",
+        /// native/include/ffx_unity_battle.h) into <paramref name="buffer"/>, grown when needed. Returns its length,
+        /// 0 without one (also with a native library from before this call existed).
+        /// </summary>
+        public int BattleAeons(ref byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noBattleAeons) return 0;
+            try
+            {
+                return ffxu_battle_aeons(_game, out var held) <= 0 ? 0 : CopyInto(held, ref buffer);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noBattleAeons = true;
                 return 0;
             }
         }
