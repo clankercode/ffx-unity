@@ -2079,5 +2079,19 @@ ffxu.on('update', function() show('upd') end)");
             var logs = _services.Logs("frames");
             Assert.That(logs[logs.Count - 1], Is.EqualTo("none nil"), "no frame and no motion without a drawn character");
         }
+
+        [Test]
+        public void ARebuiltNameArrayIsTheSameName()
+        {
+            var kept = new byte[] { 0x54, 0x69, 0x64, 0x75, 0x73 };
+            var rebuilt = new byte[] { 0x54, 0x69, 0x64, 0x75, 0x73 };
+            Assert.That(ModRuntime.NameBytesSame(kept, rebuilt), Is.True, "a new array of the same bytes is the same name");
+            Assert.That(ReferenceEquals(kept, rebuilt), Is.False);
+            rebuilt[0] = 0x59;
+            Assert.That(ModRuntime.NameBytesSame(kept, rebuilt), Is.False, "a changed byte is a new name");
+            Assert.That(ModRuntime.NameBytesSame(kept, new byte[] { 0x54 }), Is.False);
+            Assert.That(ModRuntime.NameBytesSame(null, kept), Is.False);
+            Assert.That(ModRuntime.NameBytesSame(Array.Empty<byte>(), Array.Empty<byte>()), Is.True);
+        }
     }
 }
