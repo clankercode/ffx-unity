@@ -1483,6 +1483,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Settings › Interface › "Subtitle background" still adds the dark band in Remastered.
      - F7 to Classic: the previous outlined, shadowed look.
 
+189. **Hair stays rooted on the scalp** (B198 hair-roots, 0d8d9e22; build 112). Your report genk16_a (Rikku's
+     fringe bobbing at its base in battle).
+     - Remastered battle with Rikku, Tidus and Yuna (Moonflow north bank): the roots stay on the scalp, Rikku's
+       fringe no longer bobs at its base, no card splits or hangs off along a line, and the tips still sway.
+     - The same at ×2 and ×4.
+     - In the field, Yuna's hair still trails behind her when she runs, and Wakka's pompadour stays steady at ×4.
+     - F7 to Classic: no hair motion at all.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
