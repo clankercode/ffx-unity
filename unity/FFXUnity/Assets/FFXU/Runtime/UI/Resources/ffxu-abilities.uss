@@ -340,8 +340,10 @@ Button.abilities-tab-active:hover {
 }
 
 .abilities-scroll-track {
-    width: 6px;
+    width: 8px;
     margin-left: 6px;
+    flex-shrink: 0;
+    position: relative;
     background-color: rgba(4, 14, 18, 0.9);
     border-width: 1px;
     border-color: #2f535a;
@@ -416,6 +418,7 @@ Button.abilities-tab-active:hover {
 
 .abilities-target-pane {
     flex-direction: column;
+    flex-grow: 1;
     flex-shrink: 1;
     min-height: 0;
     padding: 8px 10px;
@@ -424,6 +427,13 @@ Button.abilities-tab-active:hover {
     border-color: #7ee3d6;
     border-radius: 4px;
     overflow: hidden;
+}
+
+.abilities-target-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
 }
 
 .abilities-target-header {
@@ -440,12 +450,24 @@ Button.abilities-tab-active:hover {
     font-size: 12px;
     color: #9fbcb8;
     white-space: normal;
+    flex-shrink: 0;
+}
+
+.abilities-target-content {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
 }
 
 .abilities-target-list {
     flex-direction: column;
+    flex-grow: 1;
     flex-shrink: 1;
+    min-width: 0;
     min-height: 0;
+    overflow: hidden;
 }
 
 .abilities-target-row {
