@@ -923,6 +923,7 @@ fn run_game(
     crate::shatter::register(&mut table); // lane B23: the battle-entry transition's pieces
     crate::abi::pickups::register(&mut table);
     crate::msg_skip::register(&mut table); // lane B98: message lock diagnostics and fast dismiss
+    crate::ap_share::register(&mut table); // optional full-party AP share at battle end
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras
