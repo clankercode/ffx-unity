@@ -131,8 +131,8 @@ mod v {
 
 /// The team menus' variables (`bltz0200`'s own numbers).
 mod setup {
-    /// HP, SP, EN, AT, PA, BL, SH, CA per slot (`i32[16]`): the arrays the Team Data panel draws.
-    pub const STATS: [u32; super::SETUP_STATS] = [62, 71, 65, 63, 66, 68, 67, 69];
+    /// HP, SP, EN, AT, PA, BL, SH, CA per slot (`i32[16]`): the arrays the Team Data panel draws (`v62` is next EXP).
+    pub const STATS: [u32; super::SETUP_STATS] = [60, 71, 65, 63, 66, 68, 67, 69];
     /// Per slot: the player id (`MacroDicText(26, id)` is his name).
     pub const PLAYER: u32 = 85;
     /// Per slot of ours: the opponent slot he marks (255 none); the save's marks.
@@ -846,14 +846,38 @@ fn encode_v2(s: &BlitzState, b: &mut [u8; BYTES]) {
 /// `g_MacroDic` (`0x01869eb0`): the loaded macro dictionary's section pointers, as `MacroDic_Section` reads them
 /// (`table - 0x4c + code * 4`; the save's English flag is 0 on PC).
 const MACRO_DIC: u32 = 0x0186_9eb0;
+/// `g_SaveChrNames` (`0x01132ddc`): the 18 party/aeon custom names, 0x14 bytes each, NUL-terminated.
+/// Macro dictionary 26 stores Tidus (0) as `[0x13, 0x30]` and Wakka (1) as `[0x13, 0x34]`.
+const SAVE_CHR_NAMES: u32 = 0x0113_2ddc;
+const SAVE_CHR_NAME_STRIDE: u32 = 0x14;
+const SAVE_CHR_NAME_SLOTS: u32 = 18;
 /// The dictionaries the team menus and the techniques use (`Native_MacroDicText`'s first argument).
 pub const DICT_PLAYERS: u32 = 26;
 pub const DICT_TECHS: u32 = 27;
 /// The longest name copied.
 pub const MAX_NAME: usize = 64;
 
+/// Reads party/aeon character `id`'s custom name from the save (`0x01132ddc + id * 0x14`), `None` if out of range
+/// or unmapped.
+fn save_chr_name<S: Source>(src: &S, id: u32) -> Option<Vec<u8>> {
+    if id >= SAVE_CHR_NAME_SLOTS {
+        return None;
+    }
+    let at = SAVE_CHR_NAMES.wrapping_add(id * SAVE_CHR_NAME_STRIDE);
+    let mut out = Vec::new();
+    for i in 0..SAVE_CHR_NAME_STRIDE {
+        let c: u8 = rd(src, at.wrapping_add(i))?;
+        if c == 0 {
+            return Some(out);
+        }
+        out.push(c);
+    }
+    Some(out)
+}
+
 /// Entry `entry` of macro dictionary `dict` (`Native_MacroDicText(dict, entry)`): the game-encoded bytes up to
-/// their 00, `None` when the dictionary isn't loaded or the entry isn't readable.
+/// their 00, `None` when the dictionary isn't loaded or the entry isn't readable. Expands party-character name
+/// codes `[0x13, 0x30 + id]` (Tidus and Wakka in dictionary 26) from `SAVE_CHR_NAMES`.
 pub fn dictionary_text<S: Source>(src: &S, dict: u32, entry: u32) -> Option<Vec<u8>> {
     if !(19..=34).contains(&dict) || entry > 0x3ff {
         return None;
@@ -873,12 +897,30 @@ pub fn dictionary_text<S: Source>(src: &S, dict: u32, entry: u32) -> Option<Vec<
     let off: u16 = rd(src, section.wrapping_add(entry * 4))?;
     let at = section.wrapping_add(u32::from(off));
     let mut out = Vec::new();
-    for i in 0..MAX_NAME as u32 {
+    let mut i = 0u32;
+    while (i as usize) < MAX_NAME {
         let c: u8 = rd(src, at.wrapping_add(i))?;
         if c == 0 {
             return Some(out);
         }
+        if c == 0x13 {
+            let arg: u8 = rd(src, at.wrapping_add(i + 1))?;
+            i += 2;
+            if arg >= 0x30
+                && let Some(chr) = save_chr_name(src, u32::from(arg - 0x30))
+            {
+                let room = MAX_NAME.saturating_sub(out.len());
+                out.extend_from_slice(&chr[..chr.len().min(room)]);
+                continue;
+            }
+            if out.len() + 2 <= MAX_NAME {
+                out.push(c);
+                out.push(arg);
+            }
+            continue;
+        }
         out.push(c);
+        i += 1;
     }
     Some(out)
 }
@@ -896,6 +938,8 @@ fn newest() -> &'static Mutex<BlitzState> {
 struct Names {
     /// `g_MacroDic`'s first table when these were read; a new table (a language switch, a reload) reads again.
     table: u32,
+    /// Tidus's raw save name slot (`SAVE_CHR_NAMES`, 20 bytes): if renamed or another save loads, refresh too.
+    tidus: [u8; SAVE_CHR_NAME_STRIDE as usize],
     players: Vec<Vec<u8>>,
     techs: Vec<Vec<u8>>,
 }
@@ -908,11 +952,13 @@ fn names() -> &'static Mutex<Names> {
     NAMES.get_or_init(|| Mutex::new(Names::default()))
 }
 
-/// Reads both dictionaries again when the loaded table moved: one `u32` read per update otherwise.
+/// Reads both dictionaries again when the loaded table or Tidus's custom name moved: zero allocation otherwise.
 fn refresh_names<S: Source>(src: &S) {
     let table: u32 = rd(src, MACRO_DIC).unwrap_or(0);
+    let mut tidus = [0u8; SAVE_CHR_NAME_STRIDE as usize];
+    let _ = src.read(SAVE_CHR_NAMES, &mut tidus);
     let mut cache = names().lock().unwrap_or_else(PoisonError::into_inner);
-    if table == 0 || table == cache.table {
+    if table == 0 || (table == cache.table && tidus == cache.tidus) {
         return;
     }
     let read = |dict| (0..NAME_ENTRIES).map(|e| dictionary_text(src, dict, e).unwrap_or_default()).collect();
@@ -922,20 +968,28 @@ fn refresh_names<S: Source>(src: &S) {
     if players.iter().all(Vec::is_empty) {
         return;
     }
-    *cache = Names { table, players, techs };
+    *cache = Names { table, tidus, players, techs };
 }
 
-/// Entry `entry` of dictionary `dict` ([`DICT_PLAYERS`] or [`DICT_TECHS`]) as read at the newest update boundary
-/// of a match or the team menus: the game's encoded bytes, `None` when not read.
-#[must_use]
-pub fn name(dict: u32, entry: u32) -> Option<Vec<u8>> {
+/// Copies entry `entry` of dictionary `dict` ([`DICT_PLAYERS`] or [`DICT_TECHS`]) into `out` (with a closing 0
+/// when `out` has room for `len + 1` bytes), returning its length or 0 when not read. Zero heap allocation.
+pub fn copy_name(dict: u32, entry: u32, out: Option<&mut [u8]>) -> usize {
     let cache = names().lock().unwrap_or_else(PoisonError::into_inner);
     let list = match dict {
         DICT_PLAYERS => &cache.players,
         DICT_TECHS => &cache.techs,
-        _ => return None,
+        _ => return 0,
     };
-    list.get(entry as usize).filter(|n| !n.is_empty()).cloned()
+    let Some(bytes) = list.get(entry as usize).filter(|n| !n.is_empty()) else {
+        return 0;
+    };
+    if let Some(buf) = out
+        && buf.len() > bytes.len()
+    {
+        buf[..bytes.len()].copy_from_slice(bytes);
+        buf[bytes.len()] = 0;
+    }
+    bytes.len()
 }
 
 /// Clears the cached match on game stop.
@@ -969,12 +1023,15 @@ pub fn observe(shared: &Arc<Shared>) {
             }
             return;
         }
-        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&arena, snap.update)))
-            .unwrap_or_else(|_| BlitzState { update: snap.update, ..BlitzState::default() });
+        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let state = read(&arena, snap.update);
+            if (state.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0 {
+                refresh_names(&arena);
+            }
+            state
+        }))
+        .unwrap_or_else(|_| BlitzState { update: snap.update, ..BlitzState::default() });
         let active = (s.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0;
-        if active {
-            refresh_names(&arena);
-        }
         *newest().lock().unwrap_or_else(PoisonError::into_inner) = s;
         ACTIVE.store(active, Ordering::Release);
     }));
@@ -1331,6 +1388,8 @@ mod tests {
         f.put(st6 + 0x360, &1i32.to_le_bytes());
         let s = read(&f, 4);
         assert_eq!(s.flags, FLAG_SETUP);
+        assert_eq!(setup::STATS[0], 60, "bltz0200 HP is v60 (v62 is next EXP)");
+        assert_eq!(s.setup_stats[0][0], 10, "HP of slot 0");
         assert_eq!(s.setup_stats[2][7], 37, "EN of slot 7");
         assert_eq!(s.setup_stats[3][12], 52, "AT of slot 12");
         assert_eq!((s.players[0], s.players[15]), (30, 45));
@@ -1363,6 +1422,24 @@ mod tests {
         assert_eq!(dictionary_text(&f, 26, 2), None, "past the section's entries");
         assert_eq!(dictionary_text(&f, 27, 0), None, "a dictionary not loaded");
         assert_eq!(dictionary_text(&f, 99, 0), None);
+    }
+
+    #[test]
+    fn dictionary_text_expands_tidus_and_wakka_from_save_names() {
+        let f = Fake::default();
+        let table = 0x0900_0100;
+        let section = 0x0900_1000;
+        f.u32(MACRO_DIC, table);
+        f.u32(table - 0x4c + 26 * 4, section);
+        // entries 0 (Tidus: [0x13, 0x30]) and 1 (Wakka: [0x13, 0x34]), as macrodic.dcp stores them
+        f.u16(section, 8);
+        f.u16(section + 4, 12);
+        f.put(section + 8, &[0x13, 0x30, 0]);
+        f.put(section + 12, &[0x13, 0x34, 0]);
+        f.put(SAVE_CHR_NAMES, &[0x64, 0x78, 0x73, 0x84, 0x82, 0]);
+        f.put(SAVE_CHR_NAMES + 4 * SAVE_CHR_NAME_STRIDE, &[0x67, 0x70, 0x7a, 0x7a, 0x70, 0]);
+        assert_eq!(dictionary_text(&f, 26, 0), Some(vec![0x64, 0x78, 0x73, 0x84, 0x82]));
+        assert_eq!(dictionary_text(&f, 26, 1), Some(vec![0x67, 0x70, 0x7a, 0x7a, 0x70]));
     }
 
     #[test]
