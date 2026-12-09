@@ -727,6 +727,26 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-10 (builds 105/109)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
+- **KO bodies sink into the ground** (kino02 0207, Sinspawn Gui). **Lane B192 `ko-ragdoll`** (agy; brief
+  `docs/lanes/briefs/B192-ko-ragdoll.md`). **Landed 40c05759** (owner check 186; Opus-high review: land with
+  follow-ups, 1 diagnostics commit). The floor box sits under the arena (sampled from opaque, upward-facing map
+  triangles near the party's feet, outliers over 40 u ignored), and raised arenas get a terrain MeshCollider seen only
+  by the ragdoll bodies. Lowest bone 0.00/−0.01 above the floor, 0 rescues on b34, Ochu, Luca ×4; Classic unchanged;
+  248/248, sweep 3/3, ragdolls 0.369 ms falling / 0.241 lying, 0 B per frame. Follow-ups:
+  1. the first KO of a battle stalls 16-19 ms on x-left (5-9 on x-boss), almost all reading the map's triangles on
+     that frame: sample the arena at battle load or the first command window, or read with
+     `Mesh.AcquireReadOnlyMeshData` in a job;
+  2. the `below` branch (`RagdollDirector.cs:597-615`) drops the box without resampling or keeping the terrain;
+  3. after a full rebuild mid-battle, lying bodies keep a stale `Floor`;
+  4. a missing material counts as opaque ground (`RagdollFloor.cs:435`);
+  5. the marker Y can step at ledges;
+  6. no live 20-battle leak run of the terrain mesh;
+  7. no lying-underwater picture (Echuilles found no ground and fell back to the party's feet);
+  8. the aeon Arrive step fails on Luca (pre-existing on ffxu-dev).
+
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/`.
