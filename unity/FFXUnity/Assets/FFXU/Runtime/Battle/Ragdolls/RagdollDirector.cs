@@ -211,7 +211,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (!_floorSet) return float.NaN;
             if (_terrainFloor != null && _terrainFloor.enabled)
             {
-                float top = Mathf.Max(referenceY + 2f, _baseFloorY + 4f);
+                float top = Mathf.Max(referenceY + 2f, _baseFloorY + 1.5f);
                 if (_terrainFloor.Raycast(new Ray(new Vector3(x, top, z), Vector3.down), out var hit, top - _baseFloorY + 4f))
                     return Mathf.Max(_baseFloorY, hit.point.y);
             }
@@ -601,7 +601,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (below)
                 {
                     _baseFloorY = fallenPos.y;
-                    foreach (var b in _bodies) b.Floor = Mathf.Min(b.Floor, _baseFloorY);
+                    foreach (var b in _bodies)
+                    {
+                        if (b.Returning) continue;
+                        b.Floor = Mathf.Min(b.Floor, _baseFloorY);
+                        if (b.Rig is { } lyingRig)
+                            foreach (var part in lyingRig.Parts) part.Body.WakeUp();
+                    }
                 }
                 _floor.transform.position = new Vector3(outside ? fallenPos.x : cur.x, _baseFloorY, outside ? fallenPos.z : cur.z);
                 Physics.SyncTransforms();
@@ -634,8 +640,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 else _terrainMesh.Clear();
                 _terrainMesh.SetVertices(_floorVerts);
                 _terrainMesh.SetTriangles(_floorTris, 0, true);
-                _terrainMesh.RecalculateNormals();
-                _terrainMesh.RecalculateBounds();
                 _terrainFloor.sharedMesh = null;
                 _terrainFloor.sharedMesh = _terrainMesh;
                 _terrainFloor.enabled = true;
@@ -666,6 +670,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 float floor = body.Floor;
                 if (hips.y < floor - .25f * rig.Size)
                 {
+                    // On stepped/sloped arenas a body may slide off a raised step during a multi-step update before
+                    // After() refreshes body.Floor: re-query lazily before rescuing so it is never teleported mid-air.
+                    if (_terrainFloor != null && _terrainFloor.enabled)
+                    {
+                        body.Floor = floor = FloorAt(hips.x, hips.z, hips.y);
+                        if (hips.y >= floor - .25f * rig.Size) continue;
+                    }
                     // never sunk through: lifted back clear of the floor, still
                     float lift = RagdollFloor.RescueLift(floor, hips.y, rig.Lowest(), rig.Size);
                     foreach (var part in rig.Parts) { part.Body.position += Vector3.up * lift; part.Body.linearVelocity = Vector3.zero; part.Body.angularVelocity = Vector3.zero; }

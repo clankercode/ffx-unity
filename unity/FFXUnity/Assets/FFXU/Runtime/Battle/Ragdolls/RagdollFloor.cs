@@ -1,5 +1,6 @@
 // FFXU (lane B192, ko-ragdoll): battle floor placement and local visible-ground sampling for KO ragdolls.
 #nullable enable
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -12,7 +13,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
     /// </summary>
     internal static class RagdollFloor
     {
-        /// <summary>Maximum upward-facing triangles kept for an uneven local terrain collider (keeps PhysX cheap).</summary>
+        /// <summary>Maximum raised upward-facing triangles kept for an uneven local terrain collider (keeps PhysX cheap).</summary>
         public const int MaxLocalTriangles = 2048;
 
         /// <summary>Minimum rise above party ground before a local raised-terrain MeshCollider is added over the flat floor box.</summary>
@@ -23,6 +24,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>Thickness of the flat floor BoxCollider below its top surface.</summary>
         public const float FloorThickness = 40f;
+
+        private const float MinUpwardNormalY = 0.65f;
+        private const float RaisedMarginY = 0.15f;
 
         internal readonly struct ArenaLayout
         {
@@ -75,8 +79,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         private static readonly List<Vector3> Verts = new List<Vector3>(4096);
+        private static readonly List<Vector3> Norms = new List<Vector3>(4096);
         private static readonly List<int> Indices = new List<int>(16384);
         private static readonly List<Material> Mats = new List<Material>(8);
+        private static readonly List<bool> FootHit = new List<bool>(8);
+        private static readonly List<float> FootGroundY = new List<float>(8);
 
         /// <summary>
         /// Computes the battle arena centre, radius and base party foot height from drawn party and fighter positions.
@@ -140,12 +147,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             float fromHips = floorY + 0.15f * rigSize - hipsY;
             float fromLowest = floorY + 0.5f - lowestY;
-            return Mathf.Max(fromHips, fromLowest);
+            return Mathf.Max(0f, Mathf.Max(fromHips, fromLowest));
         }
 
         /// <summary>
-        /// Samples static opaque upward-facing floor triangles of the current battle map around the party.
-        /// Allocates only when growing reusable scratch buffers (called once per battle/relocation on KO, never per frame).
+        /// Samples static opaque upward-facing floor triangles of the current battle map around the party in two passes:
+        /// pass 1 finds the supporting visible ground height directly beneath grounded party feet; pass 2 emits only
+        /// raised walkable triangles above that base floor so the triangle cap is never consumed by flat ground and zero
+        /// unreferenced vertices are produced. Called once per KO/relocation, never per frame.
         /// </summary>
         public static VisibleFloorSample SampleVisibleFloor(
             IReadOnlyList<ClassicLibrary.Part> mapParts,
@@ -161,152 +170,281 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (mapParts == null || mapParts.Count == 0 || partyFeet.Count == 0)
                 return new VisibleFloorSample(false, false, partyFloorY, partyFloorY, partyFloorY, 0);
 
-            // Scan around the party (capped so distant ocean bosses like Sin's Fin do not pull in the whole sea/ship).
-            float scanRadius = Mathf.Clamp(arenaRadius + 30f, 90f, 180f);
-            float scanRadiusSq = scanRadius * scanRadius;
-            float bandMinY = partyFloorY - 12f;
-            float bandMaxY = partyFloorY + 12f;
-            var scanBounds = new Bounds(
-                new Vector3(partyCentre.x, partyFloorY, partyCentre.z),
-                new Vector3(scanRadius * 2f, 26f, scanRadius * 2f));
-
-            bool hitParty = false;
-            float partyGroundY = float.NegativeInfinity;
-            float minGroundY = float.PositiveInfinity;
-            float maxGroundY = float.NegativeInfinity;
-
-            for (int p = 0; p < mapParts.Count; p++)
+            try
             {
-                var part = mapParts[p];
-                if (part.Mesh == null || !part.Mesh.isReadable) continue;
-                if (part.Renderer is not MeshRenderer mr || !mr.enabled || !mr.gameObject.activeInHierarchy || mr.forceRenderingOff) continue;
-                if (!mr.bounds.Intersects(scanBounds)) continue;
-
-                Mats.Clear();
-                mr.GetSharedMaterials(Mats);
-                var l2w = mr.transform.localToWorldMatrix;
-                bool flip = l2w.determinant < 0f;
-                part.Mesh.GetVertices(Verts);
-                int subCount = part.Mesh.subMeshCount;
-                for (int sub = 0; sub < subCount; sub++)
+                // ---- Pass 1: find visible opaque ground directly beneath each grounded party foot ----
+                FootHit.Clear();
+                FootGroundY.Clear();
+                float footMinX = float.PositiveInfinity, footMaxX = float.NegativeInfinity;
+                float footMinZ = float.PositiveInfinity, footMaxZ = float.NegativeInfinity;
+                float footMaxY = partyFloorY;
+                for (int i = 0; i < partyFeet.Count; i++)
                 {
-                    if (part.Mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
-                    if (!IsOpaqueFloorMaterial(Mats, sub)) continue;
-                    part.Mesh.GetIndices(Indices, sub);
-                    for (int t = 0; t + 2 < Indices.Count; t += 3)
+                    var f = partyFeet[i];
+                    FootHit.Add(false);
+                    FootGroundY.Add(float.NegativeInfinity);
+                    if (f.x < footMinX) footMinX = f.x;
+                    if (f.x > footMaxX) footMaxX = f.x;
+                    if (f.z < footMinZ) footMinZ = f.z;
+                    if (f.z > footMaxZ) footMaxZ = f.z;
+                    if (f.y > footMaxY && f.y <= partyFloorY + 12f) footMaxY = f.y;
+                }
+                var feetBounds = new Bounds();
+                feetBounds.SetMinMax(
+                    new Vector3(footMinX - 1f, partyFloorY - 2.5f, footMinZ - 1f),
+                    new Vector3(footMaxX + 1f, footMaxY + 2f, footMaxZ + 1f));
+
+                for (int p = 0; p < mapParts.Count; p++)
+                {
+                    var part = mapParts[p];
+                    if (!IsEligibleFloorPart(part, feetBounds, out var mr)) continue;
+
+                    Mats.Clear();
+                    mr.GetSharedMaterials(Mats);
+                    if (!HasSupportingSubmesh(part.Mesh, Mats)) continue;
+
+                    part.Mesh.GetVertices(Verts);
+                    part.Mesh.GetNormals(Norms);
+                    bool hasNorm = Norms.Count == Verts.Count;
+                    var l2w = mr.transform.localToWorldMatrix;
+                    bool flip = l2w.determinant < 0f;
+                    var normalMatrix = hasNorm ? l2w.inverse.transpose : Matrix4x4.identity;
+                    int subCount = part.Mesh.subMeshCount;
+                    for (int sub = 0; sub < subCount; sub++)
                     {
-                        var a = l2w.MultiplyPoint3x4(Verts[Indices[t]]);
-                        var b = l2w.MultiplyPoint3x4(Verts[Indices[t + 1]]);
-                        var c = l2w.MultiplyPoint3x4(Verts[Indices[t + 2]]);
-
-                        // Vertical band reject
-                        float tMinY = Mathf.Min(a.y, Mathf.Min(b.y, c.y));
-                        float tMaxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
-                        if (tMaxY < bandMinY || tMinY > bandMaxY) continue;
-
-                        // Horizontal disk reject (use triangle AABB closest point to partyCentre)
-                        float cx = Mathf.Clamp(partyCentre.x, Mathf.Min(a.x, Mathf.Min(b.x, c.x)), Mathf.Max(a.x, Mathf.Max(b.x, c.x))) - partyCentre.x;
-                        float cz = Mathf.Clamp(partyCentre.z, Mathf.Min(a.z, Mathf.Min(b.z, c.z)), Mathf.Max(a.z, Mathf.Max(b.z, c.z))) - partyCentre.z;
-                        if (cx * cx + cz * cz > scanRadiusSq) continue;
-
-                        // Upward-facing normal check (left-handed Unity: Cross(b - a, c - a) points out of front face)
-                        var n = Vector3.Cross(b - a, c - a);
-                        float nLen = n.magnitude;
-                        if (nLen < 1e-5f) continue;
-                        float up = flip ? -n.y : n.y;
-                        if (up <= 0.65f * nLen) continue;
-
-                        // Check party foot coverage and exclude overhead roofs/beams directly over any party member
-                        bool overhead = false;
-                        for (int i = 0; i < partyFeet.Count; i++)
+                        if (part.Mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
+                        if (!IsOpaqueFloorMaterial(Mats, sub)) continue;
+                        part.Mesh.GetIndices(Indices, sub);
+                        for (int t = 0; t + 2 < Indices.Count; t += 3)
                         {
-                            var foot = partyFeet[i];
-                            if (!TryTriangleHeightAt(a, b, c, foot.x, foot.z, out float y)) continue;
-                            if (y > partyFloorY + 1.5f) { overhead = true; break; }
-                            if (y >= partyFloorY - 2f && y <= partyFloorY + 1.5f)
-                            {
-                                hitParty = true;
-                                if (y > partyGroundY) partyGroundY = y;
-                            }
-                        }
-                        if (overhead) continue;
+                            int i0 = Indices[t], i1 = Indices[t + 1], i2 = Indices[t + 2];
+                            var a = l2w.MultiplyPoint3x4(Verts[i0]);
+                            var b = l2w.MultiplyPoint3x4(Verts[i1]);
+                            var c = l2w.MultiplyPoint3x4(Verts[i2]);
 
-                        if (tMinY < minGroundY) minGroundY = tMinY;
-                        if (tMaxY > maxGroundY) maxGroundY = tMaxY;
+                            float tMinY = Mathf.Min(a.y, Mathf.Min(b.y, c.y));
+                            float tMaxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+                            if (tMaxY < partyFloorY - 2f || tMinY > footMaxY + 1.5f) continue;
 
-                        if (outTris.Count < MaxLocalTriangles * 3)
-                        {
-                            int baseIdx = outVerts.Count;
-                            outVerts.Add(a);
-                            outVerts.Add(b);
-                            outVerts.Add(c);
-                            if (flip)
+                            if (!IsUpwardTriangle(a, b, c, hasNorm, i0, i1, i2, normalMatrix, flip, out _)) continue;
+
+                            for (int i = 0; i < partyFeet.Count; i++)
                             {
-                                outTris.Add(baseIdx);
-                                outTris.Add(baseIdx + 2);
-                                outTris.Add(baseIdx + 1);
-                            }
-                            else
-                            {
-                                outTris.Add(baseIdx);
-                                outTris.Add(baseIdx + 1);
-                                outTris.Add(baseIdx + 2);
+                                var foot = partyFeet[i];
+                                if (!TryTriangleHeightAt(a, b, c, foot.x, foot.z, out float y)) continue;
+                                if (y >= foot.y - 2f && y <= foot.y + 1.5f && y > FootGroundY[i])
+                                {
+                                    FootHit[i] = true;
+                                    FootGroundY[i] = y;
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if (!hitParty)
-            {
-                outVerts.Clear();
-                outTris.Clear();
-                return new VisibleFloorSample(false, false, partyFloorY, partyFloorY, partyFloorY, 0);
-            }
-
-            // Keep only raised walkable surfaces above the solid flat floor box (which sits at partyGroundY and prevents
-            // thin-mesh tunneling); flat arenas and tiny <= 1.25u edge lips skip the MeshCollider completely.
-            bool uneven = (maxGroundY - partyGroundY) > UnevenThreshold && outTris.Count >= 3;
-            if (!uneven)
-            {
-                outVerts.Clear();
-                outTris.Clear();
-            }
-            else
-            {
-                // Prune triangles that lie entirely at or below the flat floor box so PhysX only tests raised steps/slopes.
-                float keepAboveY = partyGroundY + 0.15f;
-                int writeTri = 0;
-                for (int t = 0; t + 2 < outTris.Count; t += 3)
+                // Base floor height: minimum supporting ground across grounded feet (ignoring mid-air jumpers well above
+                // partyFloorY so a jumping ally never lifts the box, and a mild slope never embeds the lower fighter).
+                bool hitParty = false;
+                float partyGroundY = float.PositiveInfinity;
+                for (int i = 0; i < partyFeet.Count; i++)
                 {
-                    int i0 = outTris[t], i1 = outTris[t + 1], i2 = outTris[t + 2];
-                    float triMaxY = Mathf.Max(outVerts[i0].y, Mathf.Max(outVerts[i1].y, outVerts[i2].y));
-                    if (triMaxY <= keepAboveY) continue;
-                    outTris[writeTri++] = i0;
-                    outTris[writeTri++] = i1;
-                    outTris[writeTri++] = i2;
+                    if (!FootHit[i]) continue;
+                    // On a stepped/jumping formation, prefer feet near partyFloorY for the flat base floor; if none hit,
+                    // fall back to any grounded foot below.
+                    if (partyFeet[i].y <= partyFloorY + 2f)
+                    {
+                        hitParty = true;
+                        if (FootGroundY[i] < partyGroundY) partyGroundY = FootGroundY[i];
+                    }
                 }
-                if (writeTri < 3)
+                if (!hitParty)
+                {
+                    for (int i = 0; i < partyFeet.Count; i++)
+                    {
+                        if (!FootHit[i]) continue;
+                        hitParty = true;
+                        if (FootGroundY[i] < partyGroundY) partyGroundY = FootGroundY[i];
+                    }
+                }
+                if (!hitParty)
+                    return new VisibleFloorSample(false, false, partyFloorY, partyFloorY, partyFloorY, 0);
+
+                // ---- Pass 2: collect only raised upward-facing triangles above partyGroundY + RaisedMarginY ----
+                float scanRadius = Mathf.Clamp(arenaRadius + 30f, 90f, 180f);
+                float scanRadiusSq = scanRadius * scanRadius;
+                float keepAboveY = partyGroundY + RaisedMarginY;
+                float bandMaxY = partyGroundY + 12f;
+                var scanBounds = new Bounds();
+                scanBounds.SetMinMax(
+                    new Vector3(partyCentre.x - scanRadius, keepAboveY - 0.5f, partyCentre.z - scanRadius),
+                    new Vector3(partyCentre.x + scanRadius, bandMaxY + 0.5f, partyCentre.z + scanRadius));
+
+                float minGroundY = partyGroundY;
+                float maxGroundY = partyGroundY;
+
+                for (int p = 0; p < mapParts.Count; p++)
+                {
+                    var part = mapParts[p];
+                    if (!IsEligibleFloorPart(part, scanBounds, out var mr)) continue;
+
+                    Mats.Clear();
+                    mr.GetSharedMaterials(Mats);
+                    if (!HasSupportingSubmesh(part.Mesh, Mats)) continue;
+
+                    part.Mesh.GetVertices(Verts);
+                    part.Mesh.GetNormals(Norms);
+                    bool hasNorm = Norms.Count == Verts.Count;
+                    var l2w = mr.transform.localToWorldMatrix;
+                    bool flip = l2w.determinant < 0f;
+                    var normalMatrix = hasNorm ? l2w.inverse.transpose : Matrix4x4.identity;
+                    int subCount = part.Mesh.subMeshCount;
+                    for (int sub = 0; sub < subCount; sub++)
+                    {
+                        if (part.Mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
+                        if (!IsOpaqueFloorMaterial(Mats, sub)) continue;
+                        part.Mesh.GetIndices(Indices, sub);
+                        for (int t = 0; t + 2 < Indices.Count; t += 3)
+                        {
+                            int i0 = Indices[t], i1 = Indices[t + 1], i2 = Indices[t + 2];
+                            var a = l2w.MultiplyPoint3x4(Verts[i0]);
+                            var b = l2w.MultiplyPoint3x4(Verts[i1]);
+                            var c = l2w.MultiplyPoint3x4(Verts[i2]);
+
+                            float tMinY = Mathf.Min(a.y, Mathf.Min(b.y, c.y));
+                            float tMaxY = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+                            if (tMaxY <= keepAboveY || tMinY > bandMaxY) continue;
+
+                            float cx = Mathf.Clamp(partyCentre.x, Mathf.Min(a.x, Mathf.Min(b.x, c.x)), Mathf.Max(a.x, Mathf.Max(b.x, c.x))) - partyCentre.x;
+                            float cz = Mathf.Clamp(partyCentre.z, Mathf.Min(a.z, Mathf.Min(b.z, c.z)), Mathf.Max(a.z, Mathf.Max(b.z, c.z))) - partyCentre.z;
+                            if (cx * cx + cz * cz > scanRadiusSq) continue;
+
+                            if (!IsUpwardTriangle(a, b, c, hasNorm, i0, i1, i2, normalMatrix, flip, out float crossY)) continue;
+
+                            // Exclude overhead roofs/beams directly over any party member (checked against THAT member's foot).
+                            bool overhead = false;
+                            for (int i = 0; i < partyFeet.Count; i++)
+                            {
+                                var foot = partyFeet[i];
+                                if (TryTriangleHeightAt(a, b, c, foot.x, foot.z, out float y) && y > foot.y + 1.5f)
+                                {
+                                    overhead = true;
+                                    break;
+                                }
+                            }
+                            if (overhead) continue;
+
+                            if (tMaxY > maxGroundY) maxGroundY = tMaxY;
+                            if (tMinY < minGroundY) minGroundY = tMinY;
+
+                            if (outTris.Count < MaxLocalTriangles * 3)
+                            {
+                                int baseIdx = outVerts.Count;
+                                outVerts.Add(a);
+                                outVerts.Add(b);
+                                outVerts.Add(c);
+                                // Emit world-space triangles with upward (+Y) geometric winding so PhysX MeshCollider
+                                // contacts and downward raycasts always hit front-facing triangles (even for double-sided
+                                // or negative-scale map parts).
+                                if (crossY < 0f)
+                                {
+                                    outTris.Add(baseIdx);
+                                    outTris.Add(baseIdx + 2);
+                                    outTris.Add(baseIdx + 1);
+                                }
+                                else
+                                {
+                                    outTris.Add(baseIdx);
+                                    outTris.Add(baseIdx + 1);
+                                    outTris.Add(baseIdx + 2);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                bool uneven = (maxGroundY - partyGroundY) > UnevenThreshold && outTris.Count >= 3;
+                if (!uneven)
                 {
                     outVerts.Clear();
                     outTris.Clear();
-                    uneven = false;
                 }
-                else if (writeTri < outTris.Count)
-                {
-                    outTris.RemoveRange(writeTri, outTris.Count - writeTri);
-                }
+                return new VisibleFloorSample(true, uneven, partyGroundY, minGroundY, maxGroundY, outTris.Count / 3);
             }
-            return new VisibleFloorSample(true, uneven, partyGroundY, minGroundY, maxGroundY, outTris.Count / 3);
+            finally
+            {
+                Mats.Clear();
+                Verts.Clear();
+                Norms.Clear();
+                Indices.Clear();
+            }
         }
 
-        private static bool IsOpaqueFloorMaterial(List<Material> mats, int sub)
+        private static bool IsEligibleFloorPart(in ClassicLibrary.Part part, in Bounds bounds, out MeshRenderer mr)
+        {
+            mr = null!;
+            // DobjKind == 1 is far-background sky / distant shell geometry in FFX maps (never physical floor).
+            if (part.Meta.DobjKind == 1) return false;
+            if (part.Mesh == null || !part.Mesh.isReadable) return false;
+            if (part.Renderer is not MeshRenderer renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy || renderer.forceRenderingOff)
+                return false;
+            if (!renderer.bounds.Intersects(bounds)) return false;
+            mr = renderer;
+            return true;
+        }
+
+        private static bool HasSupportingSubmesh(Mesh mesh, List<Material> mats)
+        {
+            int subCount = mesh.subMeshCount;
+            for (int sub = 0; sub < subCount; sub++)
+            {
+                if (mesh.GetTopology(sub) == MeshTopology.Triangles && IsOpaqueFloorMaterial(mats, sub))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsUpwardTriangle(
+            Vector3 a, Vector3 b, Vector3 c,
+            bool hasNorm, int i0, int i1, int i2,
+            in Matrix4x4 normalMatrix, bool flip,
+            out float crossY)
+        {
+            var cross = Vector3.Cross(b - a, c - a);
+            crossY = cross.y;
+            float len = cross.magnitude;
+            if (len < 1e-5f) return false;
+            var n = cross / len;
+            if (hasNorm)
+            {
+                var vn = normalMatrix.MultiplyVector(Norms[i0] + Norms[i1] + Norms[i2]);
+                if (vn.sqrMagnitude > 1e-10f && Vector3.Dot(vn, n) < 0f) n = -n;
+                else if (vn.sqrMagnitude <= 1e-10f && flip) n = -n;
+            }
+            else if (flip)
+            {
+                n = -n;
+            }
+            return n.y > MinUpwardNormalY;
+        }
+
+        /// <summary>
+        /// Solid opaque floor materials only: rejects transparent/alpha-test queues, FFXU's renderQueue=2000 water
+        /// shaders, alpha-cutout foliage cards (<c>FFX_ALPHA_TEST</c>), blended layers (<c>_DstBlend &gt; 0.5</c>), and
+        /// no-ZWrite decals (<c>_ZWrite &lt; 0.5</c>).
+        /// </summary>
+        internal static bool IsOpaqueFloorMaterial(List<Material> mats, int sub)
         {
             if (mats.Count == 0) return true;
             var mat = sub < mats.Count ? mats[sub] : mats[0];
             if (mat == null) return true;
-            // Opaque geometry is < 2450 (Geometry = 2000); AlphaTest (2450) and Transparent (3000+) are foliage/water/decals.
-            return mat.renderQueue < 2450;
+            if (mat.renderQueue >= 2450) return false;
+            if (mat.shader != null && mat.shader.name.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (mat.name.IndexOf("water", StringComparison.OrdinalIgnoreCase) >= 0
+                || mat.name.IndexOf("wave", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            if (mat.IsKeywordEnabled("FFX_ALPHA_TEST")) return false;
+            if (mat.HasProperty("_DstBlend") && mat.GetFloat("_DstBlend") > 0.5f) return false;
+            if (mat.HasProperty("_ZWrite") && mat.GetFloat("_ZWrite") < 0.5f) return false;
+            return true;
         }
 
         /// <summary>
@@ -332,5 +470,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             y = l1 * a.y + l2 * b.y + l3 * c.y;
             return true;
         }
+
+        internal static MeshExtras MakeTestMeshExtras(long dobjKind) =>
+            new MeshExtras(new Newtonsoft.Json.Linq.JObject { ["ffx_dobj_kind"] = dobjKind });
     }
 }
