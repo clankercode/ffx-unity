@@ -160,16 +160,22 @@ namespace FFXU.Runtime.Animation
         /// </summary>
         public static bool Wants(string gameModel)
         {
-            if (_models == null)
-            {
-                var arg = GameSettings.Arg("anim-standin") ?? "";
-                _all = string.Equals(arg, "all", StringComparison.OrdinalIgnoreCase);
-                _models = arg.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-            }
+            Load();
             if (gameModel.Length == 0) return false;
             if (_all) return gameModel.StartsWith("c", StringComparison.OrdinalIgnoreCase) || gameModel.StartsWith("n", StringComparison.OrdinalIgnoreCase);
             foreach (var m in _models) if (string.Equals(m.Trim(), gameModel, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
+        }
+
+        /// <summary>Whether the switch names any model (review: held props then go to the stand-in's hands).</summary>
+        public static bool Active { get { Load(); return _all || _models!.Length > 0; } }
+
+        private static void Load()
+        {
+            if (_models != null) return;
+            var arg = GameSettings.Arg("anim-standin") ?? "";
+            _all = string.Equals(arg, "all", StringComparison.OrdinalIgnoreCase);
+            _models = arg.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
         /// <summary><c>--anim-standin-hips=height</c>: the Hips scaled by total height instead of leg length (the §8 comparison).</summary>

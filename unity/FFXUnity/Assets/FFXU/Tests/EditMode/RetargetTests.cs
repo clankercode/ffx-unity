@@ -509,6 +509,47 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void APropOnTheStandInHangsFromItsHandInTheGamesTurn()
+        {
+            // review (B168): a held weapon on the stand-in follows its hand (B166's sockets), and an attach point the map
+            // does not name rides the nearest mapped element; the frame turns as the game's element does
+            var node = new GameObject("node");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var st = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero));
+                driver.Retarget = st;
+                var raised = GamePerson(1f, Vector3.zero);
+                // element 17: an attach point just off the raised left hand (a weapon point no map names), turned its own way
+                var turn = Quaternion.AngleAxis(-60f, Vector3.forward);
+                var handGame = GameRest[5].At + turn * (GameRest[7].At - GameRest[5].At);
+                raised.Bones[17] = new Bone { Matrix = Game(handGame + new Vector3(0.2f, 0.1f, 0.3f), Quaternion.Euler(10, 70, -20)) };
+                batch.BeginFrame();
+                batch.Enqueue(driver, raised, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+
+                var hand = Array.Find(bones, b => b.name == "LeftHand")!;
+                Assert.IsTrue(st.ElementFrame(7, driver, raised, null, 1f, out var handFrame), "the hand element is mapped");
+                Assert.That(Vector3.Distance(handFrame.GetColumn(3), hand.position), Is.LessThan(1e-4f), "on the shown hand");
+                // the hand has no aim: its frame is the game's element turn (node at the origin: world = C)
+                Assert.That(Quaternion.Angle(handFrame.rotation, RetargetRig.Decode(raised, 7).Rotation), Is.LessThan(0.05f),
+                    "turned as the game's hand");
+
+                Assert.IsTrue(st.ElementFrame(17, driver, raised, null, 1f, out var pointFrame), "an unnamed point rides the nearest");
+                Assert.That(Quaternion.Angle(pointFrame.rotation, RetargetRig.Decode(raised, 17).Rotation), Is.LessThan(0.05f),
+                    "turned as the game's point");
+                Assert.IsFalse(st.ElementFrame(99, driver, raised, null, 1f, out _), "outside the skeleton");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
         public void TheDevSwitchNamesModelsOrAll()
         {
             StandInHumanoid.SetForTest("c001,c004");
