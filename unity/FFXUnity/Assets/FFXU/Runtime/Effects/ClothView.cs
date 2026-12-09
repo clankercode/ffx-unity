@@ -298,6 +298,8 @@ namespace FFXU.Runtime.Effects
             public int Ci, Pi;
             public Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer Xfer;
             public string Model;
+            // the actor's drawn root (world), for the off-screen test (B35's padded frustum box)
+            public Vector3 Root;
         }
         /// <summary>
         /// Lane B194, for the checks (<c>--selftest-hd-sleeves</c>): while the C# cloth is forced onto a surface the game
@@ -316,6 +318,8 @@ namespace FFXU.Runtime.Effects
         private string _clockLevel;
         /// <summary>Lane B194: the C# cloth (<see cref="ClothFallback"/>) this frame, for the self-tests.</summary>
         public (int Surfaces, int Slots, float MaxStretch, float MaxSpeed, int Snaps, int Handoffs) FallbackShown { get; private set; }
+        /// <summary>Lane B194: fallback surfaces skipped last update because they were off screen.</summary>
+        public int FallbackOffScreen { get; private set; }
         /// <summary>Lane B194: highest edge stretch and slot speed (bind units/s) the C# cloth reached since the last reset.</summary>
         public float FallbackPeakStretch, FallbackPeakSpeed;
         /// <summary>Edge-steps measured and how many were stretched (self-test diagnostics, reset by the test).</summary>
@@ -404,7 +408,7 @@ namespace FFXU.Runtime.Effects
                 if (model == null || !f.Shown) continue;
                 if (world.IsModelSwapped(a.Slot))
                 {
-                    if (TickSwappedActor(a, f.Previous, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
+                    if (TickSwappedActor(a, f.Previous, f.Root.Origin, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
                         characters++;
                     continue;
                 }
@@ -458,7 +462,7 @@ namespace FFXU.Runtime.Effects
                         AfterGame(item, offset + s.First, c.Count);
                     }
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
-                    else if ((forced || !a.Drawn) && TryFallback(item, model, a.Model, ref next, out offset))
+                    else if ((forced || !a.Drawn) && TryFallback(item, model, a.Model, f.Root.Origin, ref next, out offset))
                     {
                         any = true;
                         // a forced surface the game still simulates is not an unmatched segment
@@ -576,7 +580,7 @@ namespace FFXU.Runtime.Effects
         /// Lane B194: gives <paramref name="item"/> atlas slots driven by <see cref="ClothFallback"/> this update.
         /// False (and <paramref name="offset"/> unset) when the fallback is off or cannot drive the surface.
         /// </summary>
-        private bool TryFallback(Binding item, ClassicLibrary.Instance model, string actorModel, ref int next, out int offset)
+        private bool TryFallback(Binding item, ClassicLibrary.Instance model, string actorModel, Vector3 root, ref int next, out int offset)
         {
             offset = int.MinValue;
             if (!ClothFallback.Enabled || item.Renderer == null) return false;
@@ -584,7 +588,7 @@ namespace FFXU.Runtime.Effects
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
-            _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1, Model = actorModel });
+            _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1, Model = actorModel, Root = root });
             offset = next - item.Surface.First;
             next += st.Topo.Count;
             return true;
@@ -658,9 +662,13 @@ namespace FFXU.Runtime.Effects
         private void StepFallbacks(float dt, bool cut, float alpha)
         {
             int frame = Time.frameCount;
-            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs;
+            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0;
             float stretch = 0f, speed = 0f;
             // pose every surface on the main thread (transforms), then skin + step them all in one Burst job
+            var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
+            bool cull = cam != null && cam.isActiveAndEnabled && CullOffScreen && !cut;
+            if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _frustum);
+            _culling = cull;
             var batch = ClothFallbackJob.Batch;
             batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); _batchAt.Clear();
             for (int k = 0; k < _fallback.Count; k++)
@@ -669,6 +677,18 @@ namespace FFXU.Runtime.Effects
                 var item = entry.Item;
                 var st = item.Fallback;
                 if (st?.Topo == null) continue;
+                // lane B194: a character outside the drawing camera's view (B35's padded box round its root) is neither
+                // posed nor stepped. It draws skinned meanwhile (unseen) and stops running, so the frame it comes back
+                // into the box starts again like a cut (ClothFallback.Start: from the game's last cloth, else settled).
+                if (cull && !ClothFallback.Forced.Contains(entry.Model ?? "") && !GameStateView.InPaddedFrustum(_frustum, entry.Root))
+                {
+                    Array.Clear(_texels, 2 * entry.At, 2 * st.Topo.Count);
+                    st.Running = false;
+                    st.OffScreen = true;
+                    skipped++;
+                    continue;
+                }
+                if (st.OffScreen) { st.OffScreen = false; FallbackReentries++; }
                 if (item.Renderer == null || !ClothFallback.PoseNow(st))
                 {
                     // the skin is unusable this frame: the surface draws skinned (weight 0)
@@ -730,7 +750,21 @@ namespace FFXU.Runtime.Effects
             FallbackPeakStretch = Mathf.Max(FallbackPeakStretch, stretch);
             FallbackPeakSpeed = Mathf.Max(FallbackPeakSpeed, speed);
             FallbackShown = (surfaces, slots, stretch, speed, snaps, handoffs);
+            FallbackOffScreen = skipped;
         }
+
+        /// <summary>Lane B194: off-screen fallback surfaces are skipped (false only for A/B runs: --no-cloth-cull).</summary>
+        internal static bool CullOffScreen = !GameSettings.Flag("no-cloth-cull");
+        private readonly Plane[] _frustum = new Plane[6];
+        private bool _culling;
+        /// <summary>Lane B194: surfaces that came back on screen and started again (a self-test counts camera turns).</summary>
+        public int FallbackReentries { get; set; }
+
+        /// <summary>
+        /// Lane B194: true when this update skipped the C# cloth of a character rooted at <paramref name="root"/>
+        /// because it is outside the drawing camera's view (B35's padded box), so a census does not count it.
+        /// </summary>
+        internal bool SkipsOffScreen(Vector3 root) => _culling && !GameStateView.InPaddedFrustum(_frustum, root);
 
         private void DisableActorCloth(ClassicLibrary.Instance model)
         {
@@ -755,6 +789,7 @@ namespace FFXU.Runtime.Effects
         private bool TickSwappedActor(
             Api.Actor a,
             Api.Actor prevActor,
+            Vector3 root,
             GameStateView view,
             ClassicLibrary.Instance model,
             Frame cur,
@@ -864,7 +899,7 @@ namespace FFXU.Runtime.Effects
                     vertices += bindCount;
                     AfterGame(item, dirOffset + item.Surface.First, bindCount);
                 }
-                else if ((forced || !a.Drawn || !transfers) && TryFallback(item, model, a.Model, ref next, out dirOffset))
+                else if ((forced || !a.Drawn || !transfers) && TryFallback(item, model, a.Model, root, ref next, out dirOffset))
                 {
                     any = true;
                     if (forced && MeasureFallback && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0)

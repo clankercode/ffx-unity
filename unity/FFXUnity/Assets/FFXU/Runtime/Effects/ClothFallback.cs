@@ -43,6 +43,18 @@ namespace FFXU.Runtime.Effects
         internal const float AirDamping = 0.35f;
         internal const float MaxSubstep = 1f / 60f;
         internal const int MaxSubsteps = 8;
+        /// <summary>
+        /// Most drawn game time one frame simulates (MaxSubsteps × MaxSubstep): a slow frame below
+        /// <see cref="CutSeconds"/> (a host stall, a load) runs the cloth a little slower instead of in substeps longer
+        /// than <see cref="MaxSubstep"/>, which overshoot and drape the cloth away from where it hangs.
+        /// </summary>
+        internal const float MaxStepSeconds = MaxSubstep * MaxSubsteps;
+
+        /// <summary>The drawn game time a frame of <paramref name="dt"/> seconds simulates (see <see cref="MaxStepSeconds"/>).</summary>
+        internal static float StepSeconds(float dt) => dt > MaxStepSeconds ? MaxStepSeconds : dt < 0f ? 0f : dt;
+
+        /// <summary>Substeps for a step of <paramref name="dt"/> seconds (already capped by <see cref="StepSeconds"/>).</summary>
+        internal static int Substeps(float dt) => Math.Max(1, Math.Min(MaxSubsteps, (int)Math.Ceiling(dt / MaxSubstep - 1e-4f)));
         internal const int Iterations = 6;
         /// <summary>A free slot may be this much farther from its pin than its path length along the cloth.</summary>
         internal const float TetherSlack = 1.03f;
@@ -388,6 +400,8 @@ namespace FFXU.Runtime.Effects
             public int CapCount;
             public float Scale = 1f;
             public bool Running, Broken, HasSkinPrev;
+            /// <summary>Skipped last update: off screen (ClothView); the next stepped frame starts again.</summary>
+            public bool OffScreen;
             public int LastFrame = int.MinValue;
             // the game's own last texels of this surface (prev, cur): to start from where the game left it, and to blend
             // back into the game's cloth (the hand-off) when it simulates the surface again
@@ -718,7 +732,7 @@ namespace FFXU.Runtime.Effects
             }
             else if (dt > 0f)
             {
-                Integrate(st, dt, false);
+                Integrate(st, StepSeconds(dt), false);
                 if (!AllFinite(st)) { Start(st, update, 0); st.Snapped = true; }
             }
             else
@@ -776,7 +790,7 @@ namespace FFXU.Runtime.Effects
             var t = st.Topo!;
             int n = t.Count;
             float scale = st.Scale;
-            int steps = Mathf.Clamp(Mathf.CeilToInt(dt / MaxSubstep - 1e-4f), 1, MaxSubsteps);
+            int steps = Substeps(dt);
             float h = dt / steps;
             Vector3 g = Vector3.down * (GravityBind * scale);
             float follow = Mathf.Exp(-(settle ? 12f : FollowDamping) * h);

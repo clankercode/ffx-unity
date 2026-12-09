@@ -120,7 +120,7 @@ namespace FFXU.Runtime.Effects
                 {
                     Slot = slot, Count = count, Edge = edge, EdgeCount = ec, Cap = cap, CapCount = st.CapCount,
                     Matrix = mat, MatrixCount = mc, Rigid = st.Bones == null ? 1 : 0, Running = start ? 0 : 1,
-                    Dt = BatchDt[k], Scale = st.Scale,
+                    Dt = ClothFallback.StepSeconds(BatchDt[k]), Scale = st.Scale,
                 };
                 slot += count; edge += ec; cap += st.CapCount; mat += Math.Max(1, mc);
             }
