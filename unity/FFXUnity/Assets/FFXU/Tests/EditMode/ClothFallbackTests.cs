@@ -217,6 +217,76 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        /// <summary>One frame through the Burst job, as ClothView steps it.</summary>
+        private static void JobStep(ClothFallback.State st, float dt, bool snap = false)
+        {
+            var results = new List<ClothFallbackJob.Result>();
+            ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear();
+            Assert.IsTrue(ClothFallback.PoseNow(st));
+            bool start = snap || !st.Running || !st.HasSkinPrev;
+            ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(dt); ClothFallbackJob.BatchStart.Add(start);
+            ClothFallbackJob.Run(results);
+            Assert.AreEqual(0, results[0].Status & ClothFallbackJob.SkinBad);
+            ClothFallback.AfterJob(st, results[0], start, 0);
+        }
+
+        /// <summary>The Burst step and the managed step agree frame by frame (a swing against a capsule, a pause, a warp).</summary>
+        [Test]
+        public void TheBurstStepMatchesTheManagedStep()
+        {
+            var t = Sheet(5, 6);
+            var cap = new ClothFallback.Capsule(0, new Vector3(-2f, -4f, 1.0f), new Vector3(6f, -4f, 1.0f), 1.2f);
+            var a = Rig(t, out var boneA, new[] { cap });
+            var b = Rig(t, out var boneB, new[] { cap });
+            float most = 0f;
+            for (int f = 0; f < 240; f++)
+            {
+                var p = new Vector3(0.8f * Mathf.Sin(f * 0.07f), 0f, 0.5f * Mathf.Sin(f * 0.1f));
+                if (f == 200) p += new Vector3(300f, 0f, 0f); // a warp
+                boneA.position = p; boneB.position = p;
+                boneA.rotation = boneB.rotation = Quaternion.Euler(0f, 10f * Mathf.Sin(f * 0.05f), 0f);
+                float dt = f >= 120 && f < 140 ? 0f : 1f / 60f; // a pause
+                Step(a, dt);
+                JobStep(b, dt);
+                Assert.AreEqual(a.Snapped, b.Snapped, $"frame {f}: both snap or neither");
+                for (int i = 0; i < t.Count; i++) most = Mathf.Max(most, Vector3.Distance(a.X[i], b.X[i]));
+                Assert.That(Mathf.Abs(a.MaxSpeed - b.MaxSpeed), Is.LessThan(0.05f * Mathf.Max(1f, a.MaxSpeed)), $"frame {f} speed");
+            }
+            TestContext.WriteLine($"largest managed-vs-Burst difference {most:E2} units");
+            Assert.That(most, Is.LessThan(1e-2f));
+        }
+
+        /// <summary>40 surfaces of Yuna's sleeve size (~60 free slots each) step in well under a millisecond.</summary>
+        [Test]
+        public void FortySurfacesStepCheaply()
+        {
+            var states = new List<ClothFallback.State>();
+            var bones = new List<Transform>();
+            for (int k = 0; k < 40; k++) { var t = Sheet(8, 9); states.Add(Rig(t, out var bone)); bones.Add(bone); }
+            var results = new List<ClothFallbackJob.Result>();
+            void Frame(int f)
+            {
+                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear();
+                for (int k = 0; k < states.Count; k++)
+                {
+                    bones[k].position = new Vector3(k * 10f + Mathf.Sin(f * 0.1f), 0f, 0f);
+                    ClothFallback.PoseNow(states[k]);
+                    ClothFallbackJob.Batch.Add(states[k]); ClothFallbackJob.BatchDt.Add(1f / 60f);
+                    ClothFallbackJob.BatchStart.Add(!states[k].Running);
+                }
+                ClothFallbackJob.Run(results);
+                for (int k = 0; k < states.Count; k++) ClothFallback.AfterJob(states[k], results[k], ClothFallbackJob.BatchStart[k], 0);
+            }
+            for (int f = 0; f < 10; f++) Frame(f);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            const int Frames = 100;
+            for (int f = 10; f < 10 + Frames; f++) Frame(f);
+            double ms = sw.Elapsed.TotalMilliseconds / Frames;
+            int free = 0; foreach (var s in states) free += s.Topo!.Free;
+            TestContext.WriteLine($"40 surfaces, {free} free slots: {ms:F3} ms a frame (editor)");
+            Assert.That(ms, Is.LessThan(5.0), "a frame of 40 surfaces");
+        }
+
         [Test]
         public void APieceWithNoPinHangsFromTheEndNearestItsBone()
         {

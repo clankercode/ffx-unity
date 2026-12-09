@@ -1,0 +1,364 @@
+// FFXU (lane B194, hd-sleeves): the C# cloth's per-frame step as one Burst job over every surface it drives.
+// Pure C# (MIT OR Apache-2.0).
+#nullable enable
+using System;
+using System.Collections.Generic;
+using Unity.Burst;
+using Unity.Collections;
+using Unity.Jobs;
+using Unity.Mathematics;
+using UnityEngine;
+
+namespace FFXU.Runtime.Effects
+{
+    /// <summary>
+    /// Lane B194: the running step of <see cref="ClothFallback.Advance"/> (skin, warp test, integrate, finite test,
+    /// measure) for many surfaces at once, Burst-compiled and spread over the job workers. The managed arrays of each
+    /// <see cref="ClothFallback.State"/> stay the state: they are packed into shared native buffers, stepped, and copied
+    /// back. A surface that must start again (first frame, cut, warp, non-finite result) is reported, and the managed
+    /// path starts it (<see cref="ClothFallback.Advance"/>), as before. Same maths as the managed step (EditMode test
+    /// <c>TheBurstStepMatchesTheManagedStep</c>).
+    /// </summary>
+    internal static class ClothFallbackJob
+    {
+        internal const int SkinBad = 1, NeedsStart = 2, NotFinite = 4;
+
+        internal struct Task
+        {
+            public int Slot, Count, Edge, EdgeCount, Cap, CapCount, Matrix, MatrixCount;
+            public int Rigid, Running;
+            public float Dt, Scale;
+        }
+
+        internal struct Result
+        {
+            public int Status, Edges, Stretched;
+            public float MaxStretch, MaxSpeed;
+        }
+
+        // flags per slot: bit 0 used (Rep >= 0), bit 1 pinned
+        private static NativeArray<Task> _tasks;
+        private static NativeArray<Result> _results;
+        private static NativeArray<float3> _rest, _x, _v, _p, _skin, _skinPrev, _capA, _capB;
+        private static NativeArray<BoneWeight> _weights;
+        private static NativeArray<byte> _flags;
+        private static NativeArray<int> _anchor, _edgeA, _edgeB;
+        private static NativeArray<float> _tether, _edgeLen, _capR;
+        private static NativeArray<float4x4> _matrices;
+        private static bool _hooked;
+        // the topologies packed last time, in order: their constants are not copied again while the list holds
+        private static readonly List<ClothFallback.Topology> _packed = new();
+        private static readonly List<int> _packedSlot = new(), _packedEdge = new();
+
+        /// <summary>Surfaces of this frame (filled by the caller, then <see cref="Run"/>).</summary>
+        internal static readonly List<ClothFallback.State> Batch = new();
+        internal static readonly List<float> BatchDt = new();
+        internal static readonly List<bool> BatchStart = new();
+
+        /// <summary>
+        /// Steps every surface of <see cref="Batch"/> (whose bones are posed for this frame) by its dt: skins it, and
+        /// unless it must start again (<see cref="BatchStart"/>), integrates and measures it. Returns, per surface, the
+        /// status bits; a surface with <see cref="SkinBad"/> has no usable skin this frame.
+        /// </summary>
+        internal static void Run(List<Result> results)
+        {
+            results.Clear();
+            int n = Batch.Count;
+            if (n == 0) return;
+            Hook();
+            int slots = 0, edges = 0, caps = 0, mats = 0;
+            for (int k = 0; k < n; k++)
+            {
+                var st = Batch[k];
+                var t = st.Topo!;
+                slots += t.Count; edges += t.EdgeA.Length; caps += st.CapCount; mats += Math.Max(1, st.SkinM.Length);
+            }
+            Ensure(ref _tasks, n); Ensure(ref _results, n);
+            bool grown = Ensure(ref _rest, slots) | Ensure(ref _weights, slots) | Ensure(ref _flags, slots) | Ensure(ref _anchor, slots)
+                | Ensure(ref _tether, slots) | Ensure(ref _edgeA, edges) | Ensure(ref _edgeB, edges) | Ensure(ref _edgeLen, edges);
+            Ensure(ref _x, slots); Ensure(ref _v, slots); Ensure(ref _p, slots); Ensure(ref _skin, slots); Ensure(ref _skinPrev, slots);
+            Ensure(ref _capA, Math.Max(1, caps)); Ensure(ref _capB, Math.Max(1, caps)); Ensure(ref _capR, Math.Max(1, caps));
+            Ensure(ref _matrices, Math.Max(1, mats));
+
+            bool same = !grown && _packed.Count == n;
+            for (int k = 0; same && k < n; k++) same = ReferenceEquals(_packed[k], Batch[k].Topo);
+            if (!same) { _packed.Clear(); _packedSlot.Clear(); _packedEdge.Clear(); }
+
+            var x = _x.Reinterpret<Vector3>(); var v = _v.Reinterpret<Vector3>(); var sp = _skinPrev.Reinterpret<Vector3>();
+            var m4 = _matrices.Reinterpret<Matrix4x4>();
+            int slot = 0, edge = 0, cap = 0, mat = 0;
+            for (int k = 0; k < n; k++)
+            {
+                var st = Batch[k];
+                var t = st.Topo!;
+                int count = t.Count, ec = t.EdgeA.Length;
+                if (!same)
+                {
+                    var flags = ClothFallback.Flags(t);
+                    NativeArray<Vector3>.Copy(t.Rest, 0, _rest.Reinterpret<Vector3>(), slot, count);
+                    NativeArray<BoneWeight>.Copy(t.Weights, 0, _weights, slot, count);
+                    NativeArray<byte>.Copy(flags, 0, _flags, slot, count);
+                    NativeArray<int>.Copy(t.Anchor, 0, _anchor, slot, count);
+                    NativeArray<float>.Copy(t.TetherLen, 0, _tether, slot, count);
+                    NativeArray<int>.Copy(t.EdgeA, 0, _edgeA, edge, ec);
+                    NativeArray<int>.Copy(t.EdgeB, 0, _edgeB, edge, ec);
+                    NativeArray<float>.Copy(t.EdgeLen, 0, _edgeLen, edge, ec);
+                    _packed.Add(t); _packedSlot.Add(slot); _packedEdge.Add(edge);
+                }
+                bool start = BatchStart[k];
+                if (!start)
+                {
+                    NativeArray<Vector3>.Copy(st.X, 0, x, slot, count);
+                    NativeArray<Vector3>.Copy(st.V, 0, v, slot, count);
+                    NativeArray<Vector3>.Copy(st.SkinPrev, 0, sp, slot, count);
+                }
+                for (int c = 0; c < st.CapCount; c++) { _capA[cap + c] = st.CapA[c]; _capB[cap + c] = st.CapB[c]; _capR[cap + c] = st.CapR[c]; }
+                int mc;
+                if (st.Rigid != null && st.Bones == null) { m4[mat] = st.SkinM.Length > 0 ? st.SkinM[0] : Matrix4x4.identity; mc = 1; }
+                else { mc = st.SkinM.Length; if (mc > 0) NativeArray<Matrix4x4>.Copy(st.SkinM, 0, m4, mat, mc); }
+                _tasks[k] = new Task
+                {
+                    Slot = slot, Count = count, Edge = edge, EdgeCount = ec, Cap = cap, CapCount = st.CapCount,
+                    Matrix = mat, MatrixCount = mc, Rigid = st.Bones == null ? 1 : 0, Running = start ? 0 : 1,
+                    Dt = BatchDt[k], Scale = st.Scale,
+                };
+                slot += count; edge += ec; cap += st.CapCount; mat += Math.Max(1, mc);
+            }
+
+            new StepJob
+            {
+                Tasks = _tasks, Results = _results, Rest = _rest, Weights = _weights, Flags = _flags, Anchor = _anchor,
+                TetherLen = _tether, EdgeA = _edgeA, EdgeB = _edgeB, EdgeLen = _edgeLen, CapA = _capA, CapB = _capB, CapR = _capR,
+                Matrices = _matrices, X = _x, V = _v, P = _p, Skin = _skin, SkinPrev = _skinPrev,
+            }.Schedule(n, 1).Complete();
+
+            var skin = _skin.Reinterpret<Vector3>();
+            for (int k = 0; k < n; k++)
+            {
+                var st = Batch[k];
+                var task = _tasks[k];
+                var r = _results[k];
+                results.Add(r);
+                if ((r.Status & SkinBad) != 0) continue;
+                NativeArray<Vector3>.Copy(skin, task.Slot, st.Skin, 0, task.Count);
+                if (task.Running == 0 || r.Status != 0) continue;
+                NativeArray<Vector3>.Copy(x, task.Slot, st.X, 0, task.Count);
+                NativeArray<Vector3>.Copy(v, task.Slot, st.V, 0, task.Count);
+            }
+        }
+
+        private static bool Ensure<T>(ref NativeArray<T> a, int needed) where T : struct
+        {
+            if (a.IsCreated && a.Length >= needed) return false;
+            int size = Math.Max(64, Mathf.NextPowerOfTwo(Math.Max(1, needed)));
+            if (a.IsCreated) a.Dispose();
+            a = new NativeArray<T>(size, Allocator.Persistent, NativeArrayOptions.ClearMemory);
+            return true;
+        }
+
+        private static void Hook()
+        {
+            if (_hooked) return;
+            _hooked = true;
+            Application.quitting += Dispose;
+#if UNITY_EDITOR
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += Dispose;
+#endif
+        }
+
+        /// <summary>Frees the shared buffers (on quit, before a domain reload, and when the caches are cleared).</summary>
+        internal static void Dispose()
+        {
+            _packed.Clear(); _packedSlot.Clear(); _packedEdge.Clear();
+            Free(ref _tasks); Free(ref _results); Free(ref _rest); Free(ref _x); Free(ref _v); Free(ref _p); Free(ref _skin);
+            Free(ref _skinPrev); Free(ref _capA); Free(ref _capB); Free(ref _weights); Free(ref _flags); Free(ref _anchor);
+            Free(ref _edgeA); Free(ref _edgeB); Free(ref _tether); Free(ref _edgeLen); Free(ref _capR); Free(ref _matrices);
+        }
+
+        private static void Free<T>(ref NativeArray<T> a) where T : struct { if (a.IsCreated) a.Dispose(); a = default; }
+
+        [BurstCompile(FloatMode = FloatMode.Default, FloatPrecision = FloatPrecision.Standard)]
+        private struct StepJob : IJobParallelFor
+        {
+            [ReadOnly] public NativeArray<Task> Tasks;
+            [ReadOnly] public NativeArray<float3> Rest;
+            [ReadOnly] public NativeArray<BoneWeight> Weights;
+            [ReadOnly] public NativeArray<byte> Flags;
+            [ReadOnly] public NativeArray<int> Anchor, EdgeA, EdgeB;
+            [ReadOnly] public NativeArray<float> TetherLen, EdgeLen, CapR;
+            [ReadOnly] public NativeArray<float3> CapA, CapB;
+            [ReadOnly] public NativeArray<float4x4> Matrices;
+            [NativeDisableParallelForRestriction] public NativeArray<Result> Results;
+            [NativeDisableParallelForRestriction] public NativeArray<float3> X, V, P, Skin, SkinPrev;
+
+            private static float3 Mul(float4x4 m, float3 p) => m.c0.xyz * p.x + m.c1.xyz * p.y + m.c2.xyz * p.z + m.c3.xyz;
+            private static bool Fin(float3 p) => math.all(math.isfinite(p));
+
+            public void Execute(int k)
+            {
+                var t = Tasks[k];
+                var r = new Result();
+                int o = t.Slot, n = t.Count;
+                // ---- skin ----
+                for (int i = 0; i < n; i++)
+                {
+                    if ((Flags[o + i] & 1) == 0) continue;
+                    float3 rest = Rest[o + i];
+                    float3 s;
+                    if (t.Rigid != 0) s = Mul(Matrices[t.Matrix], rest);
+                    else
+                    {
+                        var w = Weights[o + i];
+                        float3 p = float3.zero;
+                        float sum = 0f;
+                        if (w.weight0 > 0 && w.boneIndex0 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex0], rest) * w.weight0; sum += w.weight0; }
+                        if (w.weight1 > 0 && w.boneIndex1 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex1], rest) * w.weight1; sum += w.weight1; }
+                        if (w.weight2 > 0 && w.boneIndex2 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex2], rest) * w.weight2; sum += w.weight2; }
+                        if (w.weight3 > 0 && w.boneIndex3 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex3], rest) * w.weight3; sum += w.weight3; }
+                        s = sum > 1e-4f ? p / sum : p;
+                    }
+                    if (!Fin(s)) { r.Status = SkinBad; Results[k] = r; return; }
+                    Skin[o + i] = s;
+                }
+                if (t.Running == 0) { r.Status = NeedsStart; Results[k] = r; return; }
+                // ---- a warp of a pin snaps ----
+                float warp = ClothFallback.TeleportBind * t.Scale;
+                for (int i = 0; i < n; i++)
+                    if ((Flags[o + i] & 3) == 3 && math.lengthsq(Skin[o + i] - SkinPrev[o + i]) > warp * warp)
+                    { r.Status = NeedsStart; Results[k] = r; return; }
+                if (t.Dt > 0f)
+                {
+                    Integrate(t);
+                    for (int i = 0; i < n; i++)
+                        if ((Flags[o + i] & 1) != 0 && !Fin(X[o + i])) { r.Status = NotFinite; Results[k] = r; return; }
+                }
+                else
+                {
+                    for (int i = 0; i < n; i++) if ((Flags[o + i] & 3) == 3) X[o + i] = Skin[o + i];
+                }
+                // ---- measure ----
+                float stretch = 0f;
+                for (int e = 0; e < t.EdgeCount; e++)
+                {
+                    int a = o + EdgeA[t.Edge + e], b = o + EdgeB[t.Edge + e];
+                    if ((Flags[a] & 2) != 0 && (Flags[b] & 2) != 0) continue;
+                    float rest = math.max(EdgeLen[t.Edge + e] * t.Scale, math.distance(Skin[a], Skin[b]));
+                    if (rest <= 1e-6f) continue;
+                    float q = math.distance(X[a], X[b]) / rest;
+                    stretch = math.max(stretch, q);
+                    r.Edges++;
+                    if (q > ClothFallback.StretchedRatio) r.Stretched++;
+                }
+                float speed = 0f;
+                for (int i = 0; i < n; i++) if ((Flags[o + i] & 3) == 1) speed = math.max(speed, math.length(V[o + i]));
+                r.MaxStretch = stretch;
+                r.MaxSpeed = t.Scale > 0 ? speed / t.Scale : speed;
+                Results[k] = r;
+            }
+
+            private void Integrate(Task t)
+            {
+                int o = t.Slot, n = t.Count;
+                float dt = t.Dt, scale = t.Scale;
+                int steps = math.clamp((int)math.ceil(dt / ClothFallback.MaxSubstep - 1e-4f), 1, ClothFallback.MaxSubsteps);
+                float h = dt / steps;
+                float3 g = new float3(0f, -ClothFallback.GravityBind * scale, 0f);
+                float follow = math.exp(-ClothFallback.FollowDamping * h);
+                float air = math.exp(-ClothFallback.AirDamping * h);
+                float maxSpeed = ClothFallback.MaxSpeedBind * scale;
+                float invDt = 1f / dt;
+                for (int s = 0; s < steps; s++)
+                {
+                    float a = (s + 1f) / steps;
+                    for (int i = 0; i < n; i++)
+                    {
+                        byte f = Flags[o + i];
+                        if ((f & 1) == 0) continue;
+                        if ((f & 2) != 0) { P[o + i] = math.lerp(SkinPrev[o + i], Skin[o + i], a); continue; }
+                        int an = Anchor[o + i];
+                        float3 va = an >= 0 ? (Skin[o + an] - SkinPrev[o + an]) * invDt : float3.zero;
+                        float3 vel = V[o + i] + g * h;
+                        vel = (va + (vel - va) * follow) * air;
+                        float sq = math.lengthsq(vel);
+                        if (sq > maxSpeed * maxSpeed) vel *= maxSpeed / math.sqrt(sq);
+                        V[o + i] = vel;
+                        P[o + i] = X[o + i] + vel * h;
+                    }
+                    for (int it = 0; it < ClothFallback.Iterations; it++) { Edges(t); Tether(t, a); }
+                    Collide(t);
+                    Edges(t);
+                    Tether(t, a);
+                    float invH = 1f / h;
+                    for (int i = 0; i < n; i++)
+                    {
+                        byte f = Flags[o + i];
+                        if ((f & 1) == 0) continue;
+                        if ((f & 2) == 0) V[o + i] = (P[o + i] - X[o + i]) * invH;
+                        X[o + i] = P[o + i];
+                    }
+                }
+            }
+
+            private void Edges(Task t)
+            {
+                int o = t.Slot;
+                for (int e = 0; e < t.EdgeCount; e++)
+                {
+                    int ia = o + EdgeA[t.Edge + e], ib = o + EdgeB[t.Edge + e];
+                    float wa = (Flags[ia] & 2) != 0 ? 0f : 1f, wb = (Flags[ib] & 2) != 0 ? 0f : 1f;
+                    float wsum = wa + wb;
+                    if (wsum <= 0f) continue;
+                    float3 d = P[ib] - P[ia];
+                    float len = math.length(d);
+                    if (len < 1e-7f) continue;
+                    float k = (len - EdgeLen[t.Edge + e] * t.Scale) / (len * wsum);
+                    P[ia] += d * (wa * k);
+                    P[ib] -= d * (wb * k);
+                }
+            }
+
+            private void Tether(Task t, float a)
+            {
+                int o = t.Slot;
+                for (int i = 0; i < t.Count; i++)
+                {
+                    int an = Anchor[o + i];
+                    if (an < 0 || (Flags[o + i] & 2) != 0) continue;
+                    float3 pin = math.lerp(SkinPrev[o + an], Skin[o + an], a);
+                    float3 d = P[o + i] - pin;
+                    float max = TetherLen[o + i] * t.Scale * ClothFallback.TetherSlack;
+                    float len2 = math.lengthsq(d);
+                    if (len2 > max * max) P[o + i] = pin + d * (max / math.sqrt(len2));
+                }
+            }
+
+            private void Collide(Task t)
+            {
+                if (t.CapCount == 0) return;
+                int o = t.Slot;
+                float margin = ClothFallback.CollisionMargin * t.Scale;
+                for (int c = 0; c < t.CapCount; c++)
+                {
+                    float3 a = CapA[t.Cap + c], b = CapB[t.Cap + c];
+                    float rad = CapR[t.Cap + c] + margin;
+                    float3 ab = b - a;
+                    float ab2 = math.lengthsq(ab);
+                    float3 lo = math.min(a, b) - rad, hi = math.max(a, b) + rad;
+                    for (int i = 0; i < t.Count; i++)
+                    {
+                        if ((Flags[o + i] & 3) != 1) continue;
+                        float3 p = P[o + i];
+                        if (math.any(p < lo) || math.any(p > hi)) continue;
+                        float u = ab2 > 1e-10f ? math.saturate(math.dot(p - a, ab) / ab2) : 0f;
+                        float3 q = a + ab * u;
+                        float3 d = p - q;
+                        float d2 = math.lengthsq(d);
+                        if (d2 >= rad * rad) continue;
+                        float len = math.sqrt(d2);
+                        P[o + i] = len > 1e-6f ? q + d * (rad / len) : q + new float3(0f, 0f, 1f) * rad;
+                    }
+                }
+            }
+        }
+    }
+}

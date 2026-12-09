@@ -286,6 +286,8 @@ namespace FFXU.Runtime.Effects
         private uint _lastTidus = uint.MaxValue;
         // lane B194: the surfaces the C# cloth drives this update, and where their slots are in the atlas
         private readonly List<FallbackSlot> _fallback = new();
+        private readonly List<int> _batchAt = new();
+        private readonly List<ClothFallbackJob.Result> _batchResults = new();
         /// <summary>A surface the C# cloth drives this update: where its slots are, and (for the checks) the game's own.</summary>
         private struct FallbackSlot
         {
@@ -644,23 +646,43 @@ namespace FFXU.Runtime.Effects
             int frame = Time.frameCount;
             int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs;
             float stretch = 0f, speed = 0f;
+            // pose every surface on the main thread (transforms), then skin + step them all in one Burst job
+            var batch = ClothFallbackJob.Batch;
+            batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); _batchAt.Clear();
             for (int k = 0; k < _fallback.Count; k++)
             {
                 var entry = _fallback[k];
                 var item = entry.Item;
-                int at = entry.At;
                 var st = item.Fallback;
                 if (st?.Topo == null) continue;
-                int n = st.Topo.Count;
-                if (item.Renderer == null || !ClothFallback.SkinNow(st))
+                if (item.Renderer == null || !ClothFallback.PoseNow(st))
                 {
                     // the skin is unusable this frame: the surface draws skinned (weight 0)
+                    Array.Clear(_texels, 2 * entry.At, 2 * st.Topo.Count);
+                    st.Running = false;
+                    continue;
+                }
+                batch.Add(st);
+                ClothFallbackJob.BatchDt.Add(dt);
+                ClothFallbackJob.BatchStart.Add(cut || st.LastFrame < frame - 1 || !st.Running || !st.HasSkinPrev);
+                _batchAt.Add(k);
+            }
+            ClothFallbackJob.Run(_batchResults);
+            for (int b = 0; b < batch.Count; b++)
+            {
+                var entry = _fallback[_batchAt[b]];
+                var item = entry.Item;
+                int at = entry.At;
+                var st = batch[b];
+                int n = st.Topo!.Count;
+                var r = _batchResults[b];
+                if ((r.Status & ClothFallbackJob.SkinBad) != 0)
+                {
                     Array.Clear(_texels, 2 * at, 2 * n);
                     st.Running = false;
                     continue;
                 }
-                bool snap = cut || st.LastFrame < frame - 1;
-                ClothFallback.Advance(st, dt, snap, _update);
+                ClothFallback.AfterJob(st, r, ClothFallbackJob.BatchStart[b], _update);
                 st.LastFrame = frame;
                 ClothFallback.Write(st, _texels, at);
                 if (entry.Ci >= 0 && entry.Cur != null && DeviationAfter.Count < 400000)
