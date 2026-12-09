@@ -67,6 +67,7 @@ namespace FFXU.Runtime.UI
             }
         }
         internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
+        internal StatusPage StatusPage => (StatusPage)_pages[3];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)
@@ -116,6 +117,7 @@ namespace FFXU.Runtime.UI
         {
             _grid.Dispose();
             _picker.Dispose();
+            _equipment.Dispose();
         }
 
         /// <summary>

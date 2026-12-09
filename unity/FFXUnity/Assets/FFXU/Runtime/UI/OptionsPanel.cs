@@ -400,6 +400,16 @@ namespace FFXU.Runtime.UI
                     _prefs.VanillaSphereGridBackground = !_prefs.VanillaSphereGridBackground;
                 },
                 overrideArg: "vanilla-sphere-grid-bg", commandLine: SphereGridBackgroundRules.CliPinned);
+            // lane B184 (subtitle-look): the soft dark band behind subtitles and other bare lines (off by default; Remastered)
+            bool subtitleBgCli = MessageView.SubtitleBackgroundArg.HasValue;
+            Choice(InterfacePage, "Subtitle background",
+                () => OnOff(MessageView.SubtitleBackground),
+                _ =>
+                {
+                    if (subtitleBgCli) return;
+                    _prefs.SubtitleBackground = !_prefs.SubtitleBackground;
+                    _ui.Messages?.SyncBands();
+                }, overrideArg: null, commandLine: subtitleBgCli);
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {
@@ -733,14 +743,18 @@ namespace FFXU.Runtime.UI
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
-            SetCategory(0);
+            SetCategory(RememberedPage(_prefs.SettingsPage, Categories.Length)); // lane B182: the page shown last
         }
+        /// <summary>The page to open on: the one shown last, or the first when that page no longer exists (the
+        /// Developer page in a release build, a settings file from a build with more pages).</summary>
+        internal static int RememberedPage(int saved, int pages) => saved >= 0 && saved < pages ? saved : 0;
         internal void Hide() { _open = false; Move(_stack, false); _binding = null; FlushSave(); }
         internal void SetCategory(int page)
         {
             Move(_stack, true);
             ShowPage(_page, false); _page = page; _row = FirstEnabled(page); _inRows = false; ShowPage(_page, true);
             Highlight(); // labels are current: they are rebuilt when a value changes, not on every visit
+            if (_prefs.SettingsPage != page) { _prefs.SettingsPage = page; Persist(false); } // lane B182: remembered
         }
         /// <summary>Shows every page once, for the warm-up (the caller keeps the panel invisible).</summary>
         internal void ShowPageForWarmUp(int page)

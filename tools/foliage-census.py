@@ -32,6 +32,73 @@ from PIL import Image, ImageDraw, ImageFont
 CLASSES = ("leaf-card", "frond", "grass-card", "sea-plant", "ground-grass", "other")
 FOLIAGE = {"leaf-card", "frond", "grass-card", "sea-plant", "ground-grass"}
 
+# Wind shelter strengths matching Runtime/Look/Foliage/FoliageWindTable.cs (for offline biome classification).
+ROOM_WIND = {
+    "nagi01": 0.14, "nagi04": 0.14, "nagi05": 0.04, "nagi06": 0.04,
+    "slik02": 0.55, "swin00": 0.55, "swin02": 0.55,
+    "klyt05": 0.04, "klyt06": 0.04, "klyt07": 0.04, "klyt09": 0.04,
+    "klyt10": 0.04, "klyt11": 0.04, "klyt12": 0.04,
+}
+FAMILY_WIND = {
+    "klyt": 0.10, "mcfr": 0.10,
+    "guad": 0.14, "ikai": 0.14, "lmyt": 0.14,
+    "genk": 0.26, "djyt": 0.26, "zkrn": 0.26,
+    "bsil": 0.55, "bsvr": 0.55, "bsyt": 0.55,
+    "mihn": 0.58, "ptkl": 0.48, "kino": 0.48,
+    "luca": 0.42, "lchb": 0.42, "bltz": 0.48,
+    "maca": 0.52, "nagi": 0.46, "kami": 0.72,
+    "bika": 0.62, "mtgz": 0.66, "stbv": 0.48, "cdsp": 0.48,
+    "bjyt": 0.04, "bvyt": 0.04, "mcyt": 0.04, "azit": 0.04,
+    "dome": 0.04, "omeg": 0.04, "sins": 0.04, "hiku": 0.04,
+    "slik": 0.04, "swin": 0.04,
+}
+
+
+def wind_strength(room):
+    """Area wind strength matching FoliageWindTable.ForRoom."""
+    r = room.lower().split("_")[0]
+    if r in ROOM_WIND:
+        return ROOM_WIND[r]
+    return FAMILY_WIND.get(r[:4], 0.55)
+
+
+def classify_biome(room, rows):
+    """Room biome & flora kinds matching Runtime/Look/Flora/FloraBiome.cs."""
+    w = wind_strength(room)
+    if w <= 0.05:
+        return "indoor", "none (indoors)"
+    leaf_tris = sum(r["mesh"]["triangles"] for r in rows if r["class"] == "leaf-card")
+    grass_tris = sum(r["mesh"]["triangles"] for r in rows if r["class"] == "grass-card")
+    ground_tris = sum(r["mesh"]["triangles"] for r in rows if r["class"] == "ground-grass")
+    ground_mats = sum(1 for r in rows if r["class"] == "ground-grass")
+    nat_mats = sum(1 for r in rows if r["class"] in ("leaf-card", "grass-card"))
+    nat_tris = leaf_tris + grass_tris
+    natural_room = ground_mats >= 2 or (nat_tris >= 3000 and nat_mats >= 6)
+    has_water = any(r["water"] for r in rows)
+    tall_leaf_mats = 0
+    tall_leaf_tris = 0
+    for r in rows:
+        if r["class"] == "leaf-card" and r["mesh"]["bounds"]:
+            h = r["mesh"]["bounds"][1][1] - r["mesh"]["bounds"][0][1]
+            if h >= 3.8:
+                tall_leaf_mats += 1
+                tall_leaf_tris += r["mesh"]["triangles"]
+    if 0.05 < w <= 0.12:
+        biome = "forest"
+    elif 0.12 < w <= 0.30 and (leaf_tris >= 1500 or tall_leaf_mats >= 4):
+        biome = "forest"
+    elif has_water and tall_leaf_mats >= 10 and tall_leaf_tris >= 6000 and tall_leaf_tris >= 4 * (ground_tris + grass_tris):
+        biome = "forest"
+    else:
+        biome = "field"
+    if not natural_room and ground_mats == 0:
+        kinds = "upgraded plants only"
+    elif biome == "forest":
+        kinds = "ferns, clover, bushes, 3D ferns, grass, wildflowers, moss, vines, joint ferns"
+    else:
+        kinds = "tall grass tufts, meadow grass, wildflowers, seed heads, clover, shrubs (no ferns)"
+    return biome, kinds
+
 
 def read_glb(path):
     data = path.read_bytes()
@@ -360,9 +427,10 @@ def main():
         sheet = contact_sheet(room, rows, images, args.out)
         counts = {c: sum(1 for r in rows if r["class"] == c) for c in CLASSES}
         tris = {c: sum(r["mesh"]["triangles"] for r in rows if r["class"] == c) for c in CLASSES}
-        summary[room] = {"materials": len(rows), "classes": counts, "triangles": tris}
-        print(f"{room}: {len(rows)} materials; " + ", ".join(f"{c} {counts[c]} ({tris[c]} tris)" for c in CLASSES if counts[c])
-              + (f"; sheet {sheet.name}" if sheet else ""))
+        biome, kinds = classify_biome(room, rows)
+        summary[room] = {"materials": len(rows), "biome": biome, "kinds": kinds, "classes": counts, "triangles": tris}
+        print(f"{room} [{biome}]: {len(rows)} materials; " + ", ".join(f"{c} {counts[c]} ({tris[c]} tris)" for c in CLASSES if counts[c])
+              + f"; kinds: {kinds}" + (f"; sheet {sheet.name}" if sheet else ""))
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1))
     return 0
 

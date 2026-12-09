@@ -1059,7 +1059,7 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
 
-## Mini-games at x1 (lanes B163, B170)
+## Mini-games at x1 (lanes B163, B170, B177)
 
 While a timed mini-game runs, the game's speed drops to x1 with a toast ("Game speed ×1 for the mini-game") and comes
 back 2 s after it ends, unless the player changed it meanwhile; the setting is never written (`PauseView.TickMinigame`,
@@ -1070,11 +1070,24 @@ chase of Sin 385, Home's escape), 4 battle magic the booster leaves alone, 5 a g
 a window's digits with `MsgSetValue` and then waits: the Calm Lands trainer and race, Remiem, the butterfly and cactuar
 hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_clock_loop`), 6 a blitzball match or
 tutorial drill event (`bltz0000`, `bltz0002`, `bltz0005`, `bltz0006`; real matches play in map 62 under reason 3, while
-the tutorial drills jump from map 355 to map 356 `bltz0006`, outside the booster's table).
+the tutorial drills jump from map 355 to map 356 `bltz0006`, outside the booster's table), 7 a challenge loop (lane
+B177: a loop that waits, reads the player live with `PadIsHeld`/`PadHeld`/the stick/a distance, can start a battle with
+`BtlLabelExe` and never parks: Gagazet's First Trial ring throw `mtgz0700` w22 and the 16 icicles inside Sin `sins0500`
+w7-w22), 8 a patrol (a character worker whose touch entry e5 starts a battle, while it runs an entry that calls
+`MoveStart`: the six Macalania Temple escape guards `mcyt0000` w11-w16). Census (329 events, 361 monster scripts):
+`minigame::tests::only_the_ring_throw_the_icicles_and_the_temple_guards_are_challenges_or_patrols` and
+`minigame::tests::no_monster_script_matches_a_field_marker`. 9 the conveyor (the owner, 2026-12-09: the Bevelle
+Cloister's moving floor `bvyt1100`): a director entry (w15 e7) arms junction triggers, workers whose touch entry e5 reads
+the held pad (`PadIsHeld`/`PadHeld`) and stops another worker's moves (`WorkerStopMoveAll`), and moves the player and
+the platform in frame-counted segments, so a turn is a press window that halves at x2. The reason holds from the
+director's first `WorkerTriggerSetActive(junction, 1)` to its entry's end, except in loops that only wait (the station
+waits with the player in control and the park after the last stop). Stepping on (hold a direction 20 frames) and the
+cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_bevelle_conveyor_is_a_conveyor_ride`
+(bvyt1100 w15 only). `FFXU_MINIGAME_PROFILE=b177` drops only the conveyor's marker (the "before" of its cost).
 
 - `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
   [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]
-  [--minigame-battle=F,G,N] [--minigame-walk] [--minigame-seconds=S]`: logs the map, speed and state once a second
+  [--minigame-battle=F,G,N] [--minigame-walk] [--minigame-confirm-any] [--minigame-seconds=S]`: logs the map, speed and state once a second
   (`ffx selftest minigame: tick ...`). With a talk it walks to the worker (or to a game-space point, retrying while a
   scene holds control), talks, and answers each choice window with the next row of `--minigame-rows` (0 first) and
   other waiting windows with Confirm. `REASON` passes once that reason dropped the speed to x1 and the speed came back
@@ -1082,9 +1095,15 @@ the tutorial drills jump from map 355 to map 356 `bltz0006`, outside the booster
   hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball drop:
   `--devsave=28 --minigame-warp=62,0 --minigame-expect=3` (real match) or `--minigame-warp=356,0 --minigame-expect=6`
   (tutorial drill; a match ignores the warp out, so it runs to the timeout).
+  `--minigame-confirm-any` confirms every waiting window, not only key-wait ones. The Bevelle conveyor's sign waits
+  for the confirm press in a plain window: `--devsave=71 --cloister-skip=off --minigame-warp=306,0
+  --minigame-talk='306@-20;-460;-44.3' --minigame-confirm-any --minigame-expect=9`. The warp retries while a room
+  load holds the game.
+  Inside Sin's icicles: `--devsave=108 --minigame-warp=324,0 --minigame-expect=7 --minigame-leave=322,0`.
   No developer save starts a clock game in one talk; reason 5 is covered by the native tests.
-- `--minigame-profile[=b163]`: the observer logs its time per update every 600 updates (`ffxu minigame profile (...)`:
-  mean, p50, p99, max in ns); `=b163` reads only B163's markers, the "before" of a cost comparison.
+- `--minigame-profile[=b163|b170|b177]`: the observer logs its time per update every 600 updates (`ffxu minigame profile
+  (bNNN)`: mean, p50, p99, max in ns); `=b163` reads only B163's markers, `=b170` B163's and B170's, and `=b177` all
+  but the conveyor, the "before" of a cost comparison.
 
 ## Blitzball (lane B154)
 
@@ -1097,8 +1116,11 @@ flag test. `BlitzRadar` draws the whole-pool radar beside the game's HUD, rotate
 and 13, or target keeper slot 5 in `bltz0005`) so the opponents' goal is always on the left edge (orange bar) and ours
 on the right edge (blue bar), sized up to 27% / 400 px and clamped clear of the top-right stat rows and bottom-right
 clock at 16:9, 21:9 and 4:3 in both looks (B175). The game's choice windows (Breakthrough, Action Commands, Pass) keep
-the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate; in the
-Remastered look a feathered dark band (no edges) sits behind them for contrast, in Classic they stay bare.
+the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate, in battle too (lane B184: the
+battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). Lane B184: they are clear semibold
+text (Lato Semibold, with the CJK families' bold faces as fallbacks) with a 2 px dark outline and a soft drop shadow,
+nothing behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for
+one run) brings back B154's feathered dark band in Remastered; Classic never has it.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
@@ -1125,6 +1147,10 @@ Remastered look a feathered dark band (no edges) sits behind them for contrast, 
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
+  Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
+  the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
+  draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
+  `--blitz-cost=S`, the test line's frame cost is measured too (`cost subtitle-band` or `cost subtitle-clear`).
 
 ## Character rig maps (lane B156)
 
@@ -1217,3 +1243,31 @@ for it.
   changes (`hokanBlends`), unblended motion snaps (`unblendedSnaps`), and the worst frame's bone step vs the game's
   motion.
 - Tests: `tools/unity.sh test EditMode Retarget`.
+
+### Clip overrides (lane B172)
+
+A pack's clip in place of a game motion (docs/modding.md, API 6) plays in `ClipLayerJob`, after the retarget in the
+pose batch. With nothing registered the batch does no clip work at all. The clip's turn is made in the canonical frame
+and taken into each model's own bone frame (`RetargetRig.ClipAlign`: identity for the stand-in, a half turn about x for
+the game's y-down models).
+
+- **`--selftest-game-frames`** with a clip on screen appends a `clip:` summary per case and writes
+  `DIR/LABEL-clip.csv`: per drawn frame and clip-layered character, the update, alpha, motion, the game frame drawn,
+  the clip frame and clip time (s), the fade weight, the step gap and the pose error. PASS needs:
+  - `worstGap` ≤ 0.01 clip frames: each drawn frame's clip step equals the game's step scaled to the clip
+    (frames ÷ the motion's length), through both loops' wraps;
+  - `backward` 0;
+  - `worstPose` ≤ 0.05°: each tracked bone's drawn local against the clip's own pose at that clip frame (the managed
+    sampler), on frames without a fade.
+
+  `still` counts frames the clip stood while the game moved.
+- A run with the sample pack on the stand-in, devsave 7 at ×1/×2/×4 and 60/144 fps:
+
+```sh
+tools/test-box.sh (not published) run --headless --fresh --timeout 300 -- --devsave=7 --anim-standin=c001 --mods \
+  --mods-dir=<box copy of samples/mods> --selftest-game-frames=clips --frames-seconds=6 \
+  --frames-plan=7@1@60,7@2@60,7@4@60,7@1@144,7@2@144,7@4@144
+```
+
+- `tools/make-wave-clip.py [out]` writes the sample's clip (an original wave from sines).
+- Tests: `tools/unity.sh test EditMode "ClipOverride|Modding"`.
