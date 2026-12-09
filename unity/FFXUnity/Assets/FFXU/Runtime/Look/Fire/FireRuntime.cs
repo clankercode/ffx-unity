@@ -16,6 +16,8 @@ namespace FFXU.Runtime.Looks.Fire
         internal Ui2dOverlay? Ui2d { get; private set; }
         internal FireReplacement? Fire { get; private set; }
         internal OpeningPyreflies? Pyreflies { get; private set; }
+        /// <summary>Lane B197: every other field room's and cutscene's pyrefly cards, a Remastered pyrefly each.</summary>
+        internal FieldPyreflies? FieldPyreflies { get; private set; }
 
         private readonly List<FireSource> _detected = new List<FireSource>(FireDetector.MaxDetected);
         private readonly List<string> _detectedIds = new List<string>(FireDetector.MaxDetected);
@@ -383,8 +385,10 @@ namespace FFXU.Runtime.Looks.Fire
             Fire = new FireReplacement();
             Fire.RefreshWeaponFires = RefreshWeaponFiresForFrame;
             Pyreflies = new OpeningPyreflies();
+            FieldPyreflies = new FieldPyreflies();
             RegisterReplacements();
             IntroFireSelfTest.Install(this);
+            FieldPyreflySelfTest.Install(this);
             TorchBobSelfTest.Install(this);
             FireCensusSelfTest.Install(this);
             LiveLook.Changed += OnLook; // lane B67: the fire follows F7 on the frame of the press
@@ -500,6 +504,8 @@ namespace FFXU.Runtime.Looks.Fire
                 OpeningPyreflies.Register(Pyreflies);
                 _pyrefliesRegistered = true;
             }
+            if (FieldPyreflies != null && !EffectReplacements.IsDrawFilterRegistered(FieldPyreflies))
+                EffectReplacements.RegisterDrawFilter(FieldPyreflies, RemasterRuntime.PyrefliesSetting);
         }
 
         private void SyncFireSetting(bool force)
@@ -1187,6 +1193,12 @@ namespace FFXU.Runtime.Looks.Fire
             }
             Pyreflies?.Dispose();
             Pyreflies = null;
+            if (FieldPyreflies != null)
+            {
+                EffectReplacements.UnregisterDrawFilter(FieldPyreflies);
+                FieldPyreflies.Dispose();
+                FieldPyreflies = null;
+            }
             ReleaseAll();
             if (_fireRegistered)
             {

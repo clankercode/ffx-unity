@@ -37,6 +37,8 @@ namespace FFXU.Runtime.Effects
         private bool FxOwned => _fxOwnersLength >= 4 && U32(_fxOwners, 0) == Capture.Draws.Count;
         /// <summary>Lane R1, for the checks: the stable effect id of a draw of the capture, or null.</summary>
         internal string IdOf(int draw) => _owners.IdAt(draw, _level);
+        // lane B197: IdOf as one delegate for the per-draw replacements (made once, not a frame)
+        private Func<int, string> _idOfFn;
         /// <summary>Lane R8/B93: the shown capture's draws of the game's underwater overlay (listed + found by kind).</summary>
         internal int UnderwaterDraws { get; private set; }
         /// <summary>Lane B93: the shown capture's draws matched by the static list (<see cref="Looks.Underwater.UnderwaterSense.Overlays"/>) only.</summary>
@@ -365,6 +367,8 @@ namespace FFXU.Runtime.Effects
             Grow(ref _indices, Capture.IndexCount);
             // lane B76: what each vertex is, from the decode (one pass, not a check per primitive corner)
             byte[] flags = Capture.VertexFlags();
+            // lane B197: the per-draw replacements see the capture before its draws are gone through
+            Remaster.EffectReplacements.CaptureDraws(Capture, _idOfFn ??= IdOf, _level);
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
@@ -392,6 +396,8 @@ namespace FFXU.Runtime.Effects
                     Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
                     continue;
                 }
+                // lane B197: a per-draw replacement stands in for this one draw (a field pyrefly's card), not its effect
+                if (Remaster.EffectReplacements.SkipsDraw(i)) continue;
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
