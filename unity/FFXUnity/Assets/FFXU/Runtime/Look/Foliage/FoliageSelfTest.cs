@@ -1421,31 +1421,37 @@ namespace FFXU.Runtime.Looks.Foliage
                 verdict(false);
                 yield break;
             }
-            // Let the battle initialize for ~1.5 s, then win it cleanly and confirm through results back to the field.
-            double battleWait = Time.realtimeSinceStartupAsDouble + 1.5;
-            while (!late() && Time.realtimeSinceStartupAsDouble < battleWait) yield return null;
+            // Let the battle initialize until the battle menu is up (or ~3 s), then win it cleanly and confirm through
+            // Battle Results (BattleEnd.Open stays true even after returning to the field map until confirmed closed).
+            double battleMenuLimit = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < battleMenuLimit)
+            {
+                if (host.View.Current is { Menus: { BattleWindow: > 0 } }) break;
+                yield return null;
+            }
             host.Game.RequestBattleWin();
-            int confirm = ScanCode.Of(UnityEngine.InputSystem.Key.Enter)!.Value;
-            host.Capture(this, true);
-            double returnLimit = Time.realtimeSinceStartupAsDouble + 45.0;
-            double nextTap = 0;
-            bool tapped = false;
+            double winSentAt = Time.realtimeSinceStartupAsDouble;
+            double nextTap = winSentAt + 0.4;
+            double returnLimit = winSentAt + 45.0;
             while (!late() && Time.realtimeSinceStartupAsDouble < returnLimit)
             {
                 var cur = host.View.Current;
-                if (cur != null && !cur.World.Battle && cur.World.PlayerControl && Settled(host) && StateView3D.Instance?.MapLevel == startLevel)
+                if (cur != null && !cur.World.Battle && cur.World.PlayerControl && !cur.Menus.BattleEnd.Open
+                    && cur.Menus.MainMask == 0 && Settled(host) && StateView3D.Instance?.MapLevel == startLevel)
                     break;
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now >= nextTap)
+                if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSentAt > 3.0)
                 {
-                    tapped = !tapped;
-                    host.Game.ScanInput(confirm, tapped);
-                    nextTap = now + 0.12;
+                    host.Game.RequestBattleWin();
+                    winSentAt = now;
+                }
+                else if (cur != null && (cur.World.Battle || cur.Menus.BattleEnd.Open || cur.Menus.MainMask != 0 || !cur.World.PlayerControl) && now >= nextTap)
+                {
+                    host.TapUpdates(0x1c, 2);
+                    nextTap = now + 0.35;
                 }
                 yield return null;
             }
-            if (tapped) host.Game.ScanInput(confirm, false);
-            host.Capture(this, false);
 
             while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
             if (late() || StateView3D.Instance?.MapLevel != startLevel)
@@ -1517,7 +1523,6 @@ namespace FFXU.Runtime.Looks.Foliage
 
             // Walk forward (UpArrow) along the Highroad until a cutscene takes control (PlayerControl == false).
             int up = ScanCode.Of(UnityEngine.InputSystem.Key.UpArrow)!.Value;
-            int confirm = ScanCode.Of(UnityEngine.InputSystem.Key.Enter)!.Value;
             host.Capture(this, true);
             host.Game!.ScanInput(up, true);
             double walkLimit = Time.realtimeSinceStartupAsDouble + 35.0;
@@ -1588,34 +1593,32 @@ namespace FFXU.Runtime.Looks.Foliage
             if (cutPass1 <= cutPass0) { ok = false; _report.AppendLine("  FAIL: FloraDrawPass did not draw during cutscene"); }
             if (cutDiff < 1000) { ok = false; _report.AppendLine($"  FAIL: cutscene picture matches Classic ({cutDiff} px diff)"); }
 
-            // Advance through the cutscene (and win any tutorial battle it enters) until PlayerControl returns.
+            // Advance through the cutscene (and win any tutorial battle it enters) until PlayerControl returns with all menus closed.
             double endLimit = Time.realtimeSinceStartupAsDouble + 90.0;
             double nextTap = 0;
-            bool tapped = false;
+            double winSentAt = -10.0;
             bool wonBattle = false;
+            host.Capture(this, false);
             while (!late() && Time.realtimeSinceStartupAsDouble < endLimit)
             {
                 var cur = host.View.Current;
-                if (cur != null && cur.World.Battle && !wonBattle)
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSentAt > 3.0)
                 {
                     wonBattle = true;
-                    double bWait = Time.realtimeSinceStartupAsDouble + 1.5;
-                    while (!late() && Time.realtimeSinceStartupAsDouble < bWait) yield return null;
                     host.Game.RequestBattleWin();
+                    winSentAt = now;
                 }
-                if (cur != null && !cur.World.Battle && cur.World.PlayerControl && Settled(host))
+                if (cur != null && !cur.World.Battle && cur.World.PlayerControl && !cur.Menus.BattleEnd.Open
+                    && cur.Menus.MainMask == 0 && Settled(host))
                     break;
-                double now = Time.realtimeSinceStartupAsDouble;
                 if (now >= nextTap)
                 {
-                    tapped = !tapped;
-                    host.Game.ScanInput(confirm, tapped);
-                    nextTap = now + 0.12;
+                    host.TapUpdates(0x1c, 2);
+                    nextTap = now + 0.30;
                 }
                 yield return null;
             }
-            if (tapped) host.Game.ScanInput(confirm, false);
-            host.Capture(this, false);
 
             while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
             for (int i = 0; i < 15; i++) yield return null;
