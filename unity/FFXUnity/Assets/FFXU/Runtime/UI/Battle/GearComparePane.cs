@@ -139,8 +139,14 @@ namespace FFXU.Runtime.UI.Battle
             var fit = GearPlacement.Fit(new Vector2(safeWidth, safeHeight), new Vector2(Width, height), BattleLayout.Margin, Gap,
                 window, BoxIfShown(help), BoxIfShown(_party), BoxIfShown(_ctb));
             // nowhere fits (a small or 4:3 window): hidden, never left at its last place over the turn order
-            if (fit == null) { Placement = "none"; _root.style.visibility = Visibility.Hidden; return false; }
-            _root.style.visibility = StyleKeyword.Null;
+            if (fit == null)
+            {
+                Placement = "none";
+                if (_root.style.visibility.keyword != StyleKeyword.Undefined || _root.style.visibility.value != Visibility.Hidden)
+                    _root.style.visibility = Visibility.Hidden;
+                return false;
+            }
+            if (_root.style.visibility.keyword != StyleKeyword.Null) _root.style.visibility = StyleKeyword.Null;
             var (pos, scale, where) = fit.Value;
             if (_root.style.left.value.value != pos.x) _root.style.left = pos.x;
             if (_root.style.top.value.value != pos.y) _root.style.top = pos.y;
