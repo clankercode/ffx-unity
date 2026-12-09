@@ -240,6 +240,11 @@ namespace FFXU.Runtime
         // Classic. Command line: --spoils-3d=on|off (wins in both looks).
         public bool Spoils3D = true;
 
+        // Settings › Interface › "Vanilla sphere grid bg". False (the default): the Sphere Grid shares the field
+        // menu's blurred/glass backdrop seamlessly; true: draws FFX's deep-space cosmos background instead.
+        // Command line: --vanilla-sphere-grid-bg=on|off.
+        public bool VanillaSphereGridBackground;
+
         // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies". On by default (the owner,
         // 2026-12-07: "fsr3 should be on by default for movies (60fps + upscaling)"); Remastered only (Classic always
         // plays the game's 30 fps exactly). Live AMD FSR 3 optical flow + frame interpolation at 720p before FSR 1
@@ -365,6 +370,7 @@ namespace FFXU.Runtime
             run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
+            run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
             if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
                 run.MovieFrameGen = movieFg != Looks.FrameGen.MovieFrameGenMode.Off;
             run.MenuBackground = MenuBackground.WithOverrides(arg);

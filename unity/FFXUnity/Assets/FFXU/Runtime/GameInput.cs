@@ -20,6 +20,8 @@ namespace FFXU.Runtime
         private readonly PadVibration[] _sentVibration = new PadVibration[4];
         private bool _syntheticPadActive;
         private PadState _syntheticPadSent;
+        private bool _lastHorizontalListNav;
+        private bool _lastSuppressGameMouse;
         private bool _mouseInside;
         private Vector2Int _mousePosition;
 
@@ -46,10 +48,13 @@ namespace FFXU.Runtime
         internal static readonly int[] PressesSent = new int[256];
         private static readonly bool[] WithholdPending = new bool[256];
         private static bool _hasWithholdPending;
+        private static ushort _withholdPadButtonsPending;
         private static bool _blockHeldPending;
         /// <summary>Keeps the player's <paramref name="scan"/> key from the game until it is let go (the press that
         /// completes the operations menu's double tap).</summary>
         internal static void WithholdUntilReleased(int scan) { if ((uint)scan < 256) { WithholdPending[scan] = true; _hasWithholdPending = true; } }
+        /// <summary>Keeps the player's pad button bit(s) in <paramref name="mask"/> from the game until released.</summary>
+        internal static void WithholdPadButtonUntilReleased(ushort mask) { _withholdPadButtonsPending |= mask; }
         /// <summary>Keeps every key, button and pad control held now from the game until it is let go (a menu that
         /// closes while the player still holds Enter or an arrow).</summary>
         internal static void BlockHeldInput() => _blockHeldPending = true;
@@ -64,8 +69,60 @@ namespace FFXU.Runtime
         // vector turned every arrow into nothing until a camera mode's change (lane B42, the owner's save 41)
         internal static readonly Vector4 TurnIdentity = new Vector4(1, 0, 0, 1);
         internal static Vector4 Turn = TurnIdentity;
+        /// <summary>
+        /// While a horizontal character selection screen (PartyPicker Select / single-target Target) is active, Left/Right
+        /// (keyboard arrow actions, D-pad, and left analog stick) map onto Up/Down (previous/next member) while keeping
+        /// Up/Down working as well. Turning this off installs a directional release barrier so a held Left/Right cannot
+        /// leak into the next menu's tabs or columns.
+        /// </summary>
+        internal static bool HorizontalListNav;
+        /// <summary>
+        /// While an interactive FFXU canvas owns mouse drag/scroll/click (e.g. Sphere Grid), suppresses raw mouse
+        /// forwarding to FFX.exe so dragging/zooming/clicking UI never leaks native mouse events into the game.
+        /// </summary>
+        internal static bool SuppressGameMouse;
         /// <summary>The arrow actions and the XInput d-pad bits share one layout here: up 1, down 2, left 4, right 8.</summary>
         private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
+        private const int StickNavDeadzone = 6000;
+
+        /// <summary>Projects horizontal list navigation (Left -> Up, Right -> Down) while preserving Up/Down.</summary>
+        internal static void ProjectHorizontalDirections(ref bool up, ref bool down, ref bool left, ref bool right)
+        {
+            if (left) up = true;
+            if (right) down = true;
+            left = false;
+            right = false;
+        }
+
+        /// <summary>Projects XInput D-pad Left/Right (bits 4/8) onto Up/Down (bits 1/2), clearing Left/Right.</summary>
+        internal static ushort ProjectHorizontalDpad(ushort buttons)
+        {
+            bool left = (buttons & 4) != 0;
+            bool right = (buttons & 8) != 0;
+            if (left) buttons |= 1;
+            if (right) buttons |= 2;
+            return (ushort)(buttons & ~(4 | 8));
+        }
+
+        /// <summary>
+        /// Projects left-stick horizontal deflection onto vertical axis (Left -> +Y/Up, Right -> -Y/Down) when horizontal
+        /// exceeds vertical and deadzone, clearing X so stray horizontal tilt never leaks.
+        /// </summary>
+        internal static void ProjectHorizontalStick(ref short lx, ref short ly)
+        {
+            int ax = Math.Abs((int)lx);
+            int ay = Math.Abs((int)ly);
+            if (ax > StickNavDeadzone && ax >= ay)
+            {
+                int mappedY = Math.Clamp(-(int)lx, short.MinValue, short.MaxValue);
+                ly = (short)mappedY;
+                lx = 0;
+            }
+            else if (ax > StickNavDeadzone)
+            {
+                lx = 0;
+            }
+        }
         // lane B54: the walk keys are FFXU's table's (W/A/S/D by default, rebindable)
         private static readonly (FfxuAction, int)[] WasdArrows =
         {
@@ -147,6 +204,11 @@ namespace FFXU.Runtime
             _holdLastUpdate[scan] = 0;
             _holdLastProgress[scan] = 0;
         }
+
+        /// <summary>True while <paramref name="scan"/> has a queued, held, release-gap, or wall-timed synthetic tap in flight.</summary>
+        internal bool IsScanTapBusy(int scan) =>
+            (uint)scan < 256 && (_queued[scan] > 0 || _holdUntil[scan] > 0 || _upUntil[scan] > 0
+                || _taps[scan] > Time.realtimeSinceStartupAsDouble);
 
         /// <summary>
         /// Steps one update-paced synthetic tap (<see cref="TapUpdates"/>) for <paramref name="scan"/> and returns
@@ -340,6 +402,13 @@ namespace FFXU.Runtime
         {
             var keyboard = Keyboard.current;
             if (_blockHeldPending) { _blockHeldPending = false; BlockHeld(); }
+            bool horizontalNav = HorizontalListNav;
+            if (horizontalNav != _lastHorizontalListNav)
+            {
+                bool exiting = _lastHorizontalListNav && !horizontalNav;
+                _lastHorizontalListNav = horizontalNav;
+                if (exiting) BlockDirectionalHeld();
+            }
             bool canSend = focused && !captured && !_pcCaptured && !HoldAll;
             double now = Time.realtimeSinceStartupAsDouble;
             // Track the union of real and synthetic downs, and release on device removal.
@@ -389,6 +458,12 @@ namespace FFXU.Runtime
                     down[ArrowLeft] = (bits & 4) != 0; down[ArrowRight] = (bits & 8) != 0;
                 }
             }
+            if (horizontalNav && canSend)
+            {
+                bool up = down[ArrowUp], dn = down[ArrowDown], lt = down[ArrowLeft], rt = down[ArrowRight];
+                ProjectHorizontalDirections(ref up, ref dn, ref lt, ref rt);
+                down[ArrowUp] = up; down[ArrowDown] = dn; down[ArrowLeft] = lt; down[ArrowRight] = rt;
+            }
             for (int i = 1; i < down.Length; i++)
             {
                 // Gameplay views may send their own taps while capturing. The PC menu clears them.
@@ -431,10 +506,50 @@ namespace FFXU.Runtime
                 _blockedPads[i] = _pads[i] != null ? ReadPad(_pads[i]) : default;
         }
 
+        /// <summary>
+        /// Withholds currently-held directional controls (arrows, their rebound controls, WASD in own-mode, D-pad, and
+        /// left stick) until released, without swallowing Confirm/Cancel presses across a horizontal-picker exit.
+        /// </summary>
+        private void BlockDirectionalHeld()
+        {
+            if (Keyboard.current is { } k)
+            {
+                var prefs = UserSettings.Current;
+                foreach (var key in k.allKeys)
+                {
+                    if (!key.isPressed || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    int action = ActionOf(prefs, source, false);
+                    bool isDir = action is ArrowUp or ArrowDown or ArrowLeft or ArrowRight
+                        || source is ArrowUp or ArrowDown or ArrowLeft or ArrowRight;
+                    if (!isDir && OwnModeDrawn)
+                    {
+                        foreach (var (walk, _) in WasdArrows)
+                            if (FfxuKeys.KeyOf(walk) == key.keyCode) { isDir = true; break; }
+                    }
+                    if (isDir) _blockedKeys[source] = true;
+                }
+            }
+            for (int i = 0; i < _pads.Length; i++)
+            {
+                if (_pads[i] == null) continue;
+                var cur = ReadPad(_pads[i]);
+                _blockedPads[i].Buttons |= (ushort)(cur.Buttons & 0x0f);
+                if (Math.Abs((int)cur.ThumbLX) > StickNavDeadzone || Math.Abs((int)cur.ThumbLY) > StickNavDeadzone)
+                {
+                    _blockedPads[i].ThumbLX = cur.ThumbLX;
+                    _blockedPads[i].ThumbLY = cur.ThumbLY;
+                }
+            }
+        }
+
         public void ReleaseHeld(FfxGame game)
         {
             SyntheticStick = Vector2.zero;
             _withholdLeftMousePending = false;
+            _withholdPadButtonsPending = 0;
+            _lastHorizontalListNav = false;
+            SuppressGameMouse = false;
+            _lastSuppressGameMouse = false;
             Array.Clear(_taps, 0, _taps.Length);
             Array.Clear(_queued, 0, _queued.Length);
             Array.Clear(_holdUntil, 0, _holdUntil.Length);
@@ -448,6 +563,24 @@ namespace FFXU.Runtime
 
         private void MousePoll(FfxGame game, Mouse mouse)
         {
+            bool suppress = SuppressGameMouse;
+            if (suppress)
+            {
+                _lastSuppressGameMouse = true;
+                if (_mouseInside) { _mouseInside = false; game.MouseExited(); }
+                for (int i = 0; i < 5; i++) Button(game, i, null, false);
+                return;
+            }
+            if (_lastSuppressGameMouse)
+            {
+                _lastSuppressGameMouse = false;
+                var heldMouse = Mouse.current;
+                _blockedMouse[0] = heldMouse?.leftButton.isPressed == true;
+                _blockedMouse[1] = heldMouse?.rightButton.isPressed == true;
+                _blockedMouse[2] = heldMouse?.middleButton.isPressed == true;
+                _blockedMouse[3] = heldMouse?.backButton.isPressed == true;
+                _blockedMouse[4] = heldMouse?.forwardButton.isPressed == true;
+            }
             var p = mouse != null ? mouse.position.ReadValue() : new Vector2(-1, -1);
             bool inside = p.x >= 0 && p.y >= 0 && p.x < Screen.width && p.y < Screen.height;
             if (inside)
@@ -553,6 +686,7 @@ namespace FFXU.Runtime
                     _syntheticPadActive = false;
                 }
             }
+            ushort withholdPad = _withholdPadButtonsPending;
             for (int i = 0; i < _pads.Length; i++)
             {
                 if (_pads[i] == null) continue;
@@ -564,7 +698,18 @@ namespace FFXU.Runtime
                     _pads[i].SetMotorSpeeds(vibration.LowFrequency / 65535f, vibration.HighFrequency / 65535f);
                     _sentVibration[i] = vibration;
                 }
-                var next = active ? FilterPad(ReadPad(_pads[i]), ref _blockedPads[i]) : default;
+                PadState next;
+                if (active)
+                {
+                    var raw = ReadPad(_pads[i]);
+                    if (withholdPad != 0) _blockedPads[i].Buttons |= (ushort)(raw.Buttons & withholdPad);
+                    next = FilterPad(raw, ref _blockedPads[i]);
+                }
+                else
+                {
+                    if (withholdPad != 0) _blockedPads[i].Buttons |= (ushort)(ReadPad(_pads[i]).Buttons & withholdPad);
+                    next = default;
+                }
                 bool realBtn = active && (next.Buttons != 0 || next.LeftTrigger != 0 || next.RightTrigger != 0);
                 bool realStick = active && (Math.Abs((int)next.ThumbLX) > 6000 || Math.Abs((int)next.ThumbLY) > 6000
                     || Math.Abs((int)next.ThumbRX) > 6000 || Math.Abs((int)next.ThumbRY) > 6000);
@@ -582,6 +727,11 @@ namespace FFXU.Runtime
                     if (dpad != 0) next.Buttons = (ushort)(next.Buttons & ~0xf | Cameras.CameraMath.TurnDirections(dpad, Turn));
                     Cameras.CameraMath.TurnStick(ref next.ThumbLX, ref next.ThumbLY, Turn);
                 }
+                if (active && HorizontalListNav)
+                {
+                    next.Buttons = ProjectHorizontalDpad(next.Buttons);
+                    ProjectHorizontalStick(ref next.ThumbLX, ref next.ThumbLY);
+                }
                 var old = _sentPads[i];
                 if (next.Buttons == old.Buttons && next.LeftTrigger == old.LeftTrigger && next.RightTrigger == old.RightTrigger
                     && next.ThumbLX == old.ThumbLX && next.ThumbLY == old.ThumbLY && next.ThumbRX == old.ThumbRX && next.ThumbRY == old.ThumbRY) continue;
@@ -589,6 +739,7 @@ namespace FFXU.Runtime
                 game.PadState(i, next);
                 _sentPads[i] = next;
             }
+            if (withholdPad != 0) _withholdPadButtonsPending = 0;
         }
 
         private static short StickAxis(float x) => (short)Mathf.RoundToInt(Mathf.Clamp(x, -1f, 1f) * (x < 0 ? 32768 : 32767));

@@ -10,22 +10,22 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.UI.PartyPicker
 {
     /// <summary>
-    /// Lane B150: the party picker. While the game asks for a member (the main menu's member select, or an item's or
-    /// ability's "use on whom" window) it shows every member side by side as a posed 3D model
-    /// (<see cref="PartyPickerStage"/>) with name, S.Lv and HP/MP; the game's cursor is outlined the way battle marks
-    /// its target, and members the game refuses are greyed as the game greys them. Keyboard and pad go to the game as
-    /// always (the cursor drawn is the game's); the mouse highlights on hover and, on a click, walks the game's own
-    /// cursor there with taps and confirms (<see cref="PartyPickerDriver"/>). Back is the game's cancel.
+    /// Lane B150 + E33 polish &amp; horizontal navigation: the Triangle menu's 3D party picker. While the game asks
+    /// for a member (main menu member select, or Items/Abilities "use on whom") it stages every party member side by
+    /// side as a full-height transparent 3D figure with equipped weapon and armour (<see cref="PartyPickerStage"/>)
+    /// over the softly blurred world, with sleek stat plinths anchored under their feet.
     /// <para>
-    /// Inside a member page it shows <see cref="MemberStrip"/> instead (the current member large, the others small): a
-    /// click switches member through the game's own L1/R1.
+    /// Left/Right (arrows, D-pad, left stick) naturally navigate the horizontal lineup by projecting onto the game's
+    /// Up/Down via <see cref="GameInput.HorizontalListNav"/> while keeping Up/Down working as well; mouse hover
+    /// highlights and clicks walk the game's cursor via <see cref="PartyPickerDriver"/> (B29: never writes game state).
+    /// Inside a member page it embeds <see cref="MemberStrip"/> instead (L1/R1 switching).
     /// </para>
     /// </summary>
     internal sealed class PartyPickerView : IDisposable
     {
         private const float StickDeadzone = 0.55f;
-        /// <summary>The panel's max-height share of the layer (ffxu-party-picker.uss .picker-panel max-height 92%).</summary>
-        private const float PanelMaxShare = 0.92f;
+        /// <summary>The stage's max-height share of the layer (ffxu-party-picker.uss .picker-panel).</summary>
+        private const float PanelMaxShare = 0.96f;
         private const byte TapUp = 0x01, TapDown = 0x02, TapConfirm = 0x04, TapCancel = 0x08, TapL1 = 0x10, TapR1 = 0x20;
         private const byte TapNav = TapUp | TapDown | TapConfirm | TapL1 | TapR1;
         private const byte TapAll = TapNav | TapCancel;
@@ -38,12 +38,16 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly Card[] _slots = new Card[PartyPickerState.MaxRows];
         private readonly MemberStrip _strip;
         private readonly PartyPickerState _state = new();
+        private readonly PartyPickerState _navState = new();
         private readonly PartyPickerModel _model = new();
         private readonly PartyPickerDriver _driver = new();
         private readonly PartyPickerStage _stage = new();
         private readonly TextAdapter _names = new();
         private readonly byte[] _buffer = new byte[PartyPickerState.WireBytes];
+        private readonly byte[] _navBuffer = new byte[PartyPickerState.WireBytes];
         private readonly List<string> _prefetch = new(PartyPickerState.MaxRows);
+        private readonly List<string> _prefetchWeapons = new(PartyPickerState.MaxRows);
+        private readonly List<string> _prefetchArmours = new(PartyPickerState.MaxRows);
 
         private PickerMode _shown = PickerMode.None;
         private ulong _lastChangeKey;
@@ -54,8 +58,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private int _warmStep;
         private bool _warmDone;
         private float _laidOutWidth = -1, _laidOutHeight = -1;
-        /// <summary>A card's height beyond its model (text, bars, padding, margin), measured once laid out.</summary>
-        private float _chrome = 118f;
+        /// <summary>A card's height beyond its 3D figure (stat plinth, margins), measured once laid out.</summary>
+        private float _chrome = 92f;
         private byte _owned;
         private GameHost? _lastHost;
 
@@ -86,6 +90,28 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal Rect PanelBounds => _panel.worldBound;
         internal Button BackButton => _back;
 
+        /// <summary>
+        /// Pure rule: whether Left/Right inputs should navigate this picker horizontally (mapped to Up/Down).
+        /// True ONLY on horizontal multi-member card selects (Select, and single-target non-Aeon Target);
+        /// false on the option list, inside member pages (where Left/Right switch tabs/columns), Aeon lists,
+        /// and all-target confirms (which have no cursor).
+        /// </summary>
+        public static bool ShouldRemapHorizontal(PartyPickerState? s) =>
+            s != null && s.Open && !s.Aeons && s.Rows > 0
+            && (s.Mode == PickerMode.Select || (s.Mode == PickerMode.Target && s.Single));
+
+        /// <summary>
+        /// Zero-allocation check called right before <see cref="GameInput.Poll"/> so horizontal Left/Right navigation
+        /// activates and deactivates on the exact frame the game enters or leaves a character select.
+        /// </summary>
+        internal bool IsHorizontalNavActive(Snapshot s, FfxGame game)
+        {
+            if ((s.Menus.MainMask & 0x20_005eu) == 0) return false;
+            int n = game.PartyPickerState(_navBuffer);
+            if (n <= 0 || !_navState.Decode(_navBuffer, n)) return false;
+            return ShouldRemapHorizontal(_navState);
+        }
+
         internal PartyPickerView(VisualElement root)
         {
             var safe = Ui.Safe(root);
@@ -99,19 +125,30 @@ namespace FFXU.Runtime.UI.PartyPicker
             _layer.RegisterCallback<NavigationSubmitEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
             _layer.RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
 
-            _panel = Ui.Panel(_layer, "picker-panel");
+            _panel = new VisualElement { name = "picker-panel", pickingMode = PickingMode.Position };
             _panel.AddToClassList("picker-panel");
-            _panel.pickingMode = PickingMode.Position;
+            _layer.Add(_panel);
             _panel.RegisterCallback<WheelEvent>(e => e.StopPropagation());
             _panel.RegisterCallback<GeometryChangedEvent>(_ => _layoutDirty = true);
 
-            _header = new VisualElement { name = "picker-header" };
+            _header = new VisualElement { name = "picker-header", pickingMode = PickingMode.Ignore };
             _header.AddToClassList("picker-header");
             _panel.Add(_header);
-            _title = Ui.Label(_header, "picker-title", "");
-            _prompt = Ui.Label(_header, "picker-prompt", "");
 
-            _cards = new VisualElement { name = "picker-cards" };
+            var titleGroup = new VisualElement { name = "picker-title-group", pickingMode = PickingMode.Ignore };
+            titleGroup.AddToClassList("picker-title-group");
+            _header.Add(titleGroup);
+            var accent = new VisualElement { name = "picker-title-accent", pickingMode = PickingMode.Ignore };
+            accent.AddToClassList("picker-title-accent");
+            titleGroup.Add(accent);
+            _title = Ui.Label(titleGroup, "picker-title", "");
+            _prompt = Ui.Label(titleGroup, "picker-prompt", "");
+
+            var rule = new VisualElement { name = "picker-header-rule", pickingMode = PickingMode.Ignore };
+            rule.AddToClassList("picker-header-rule");
+            _header.Add(rule);
+
+            _cards = new VisualElement { name = "picker-cards", pickingMode = PickingMode.Ignore };
             _cards.AddToClassList("picker-cards");
             _panel.Add(_cards);
             for (int i = 0; i < _slots.Length; i++)
@@ -129,7 +166,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _slots[i] = card;
             }
 
-            _footer = new VisualElement { name = "picker-footer" };
+            _footer = new VisualElement { name = "picker-footer", pickingMode = PickingMode.Ignore };
             _footer.AddToClassList("picker-footer");
             _panel.Add(_footer);
             _hint = Ui.Label(_footer, "picker-hint", "");
@@ -154,8 +191,8 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         /// <summary>
         /// Lane B171: spreads one tiny warm-up step per early field frame (after PauseView.Warm finishes) so the
-        /// first open of the party picker does not pay Mono JIT, PortraitOutline PSO compilation, or first-time
-        /// UI Toolkit style/layout/mesh construction. Stage.Atlas remains null throughout.
+        /// first open of the party picker does not pay Mono JIT, composite PSO compilation, or first-time UI Toolkit
+        /// style/layout/mesh construction. Stage.Atlas remains null throughout.
         /// </summary>
         internal void WarmUpTick()
         {
@@ -181,12 +218,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (step == 2)
             {
-                // Build UI Toolkit style resolution, text meshes, Flexbox card sizes and RenderChain once while
-                // effectively invisible (opacity > 0 so UI Toolkit does not cull it), then park off-screen on the next
-                // frame while keeping the 7 cards DisplayStyle.Flex so the first open only translates _layer on-screen.
                 Ui.Text(_title, "Status");
                 Ui.Text(_prompt, "Choose a member");
-                Ui.Text(_hint, "Click a member to choose");
+                Ui.Text(_hint, "← / →  Select   •   Confirm   •   Click to choose");
                 for (int i = 0; i < 7 && i < _slots.Length; i++)
                     _slots[i].BindWarmSample();
                 LayoutForCount(7);
@@ -197,7 +231,6 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (step == 3)
             {
-                // Re-measure card chrome once laid out on frame 2, then park off-screen keeping DisplayStyle.Flex warm.
                 LayoutForCount(7);
                 SetLayerShown(false);
                 _warmDone = true;
@@ -212,14 +245,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("picker-classic", classic);
             _strip.Root.EnableInClassList("picker-classic", classic);
-            _stage.SetBackdrop(classic ? ClassicBack : RemasteredBack);
+            _stage.SetBackdrop(classic ? ClassicBack : RemasteredBack, classic);
         }
 
         /// <summary>
-        /// Reads the game's character-select state (one 64-byte copy per decoded update) and shows the cards, the strip
-        /// or nothing. <paramref name="field"/>: the field menu can show (no battle, load or Esc menu);
-        /// <paramref name="stripHost"/>: the open page's panel when it embeds the strip, else null.
-        /// Returns what it shows.
+        /// Reads the game's character-select state (one 96-byte copy per decoded update) and shows the ensemble stage,
+        /// the compact member strip, or nothing.
         /// </summary>
         internal PickerMode Render(Snapshot s, FfxGame? game, UiText text, bool field, VisualElement? stripHost)
         {
@@ -244,19 +275,15 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             _driver.Observe(_state);
             var mode = _state.Mode;
-            // the page's strip shows only where a page hosts it; the cards only for the select and the window
             if (mode == PickerMode.Page && stripHost == null) mode = PickerMode.None;
             int look = Looks.LiveLook.Classic ? 1 : 0;
-            // a look switch (F7, Settings) restyles the panel, cards and strip on the frame it happens
             if (look != _builtLook) { _builtLook = look; SyncLook(); }
             if (mode == PickerMode.None || _state.Aeons || _state.Rows == 0)
             {
-                // the main menu's option list: load, warm-pose and warm-draw 1 member/frame before a select opens
                 if (_state.Mode == PickerMode.None && _state.Rows > 0) Prefetch(look == 1 ? ClassicBack : RemasteredBack);
                 Close(releaseTargets: false);
                 return PickerMode.None;
             }
-            // Cancel any in-flight early opacity warm-up immediately if the player opened the picker first.
             if (!_warmDone) { _warmDone = true; _layer.style.opacity = 1f; }
             ulong key = PartyPickerModel.ChangeKey(_state, s, mode, look, text.Language);
             if (_hasChangeKey && key == _lastChangeKey && mode == _shown
@@ -304,19 +331,35 @@ namespace FFXU.Runtime.UI.PartyPicker
         private string Models()
         {
             var sb = new System.Text.StringBuilder();
-            foreach (var r in _model.Rows) { if (sb.Length > 0) sb.Append(' '); sb.Append(r.Model.Length > 0 ? r.Model : "-"); }
+            foreach (var r in _model.Rows)
+            {
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(r.Model.Length > 0 ? r.Model : "-");
+                if (r.WeaponModel.Length > 0 || r.ArmourModel.Length > 0)
+                {
+                    sb.Append('(');
+                    sb.Append(r.WeaponModel.Length > 0 ? r.WeaponModel : "-");
+                    if (r.ArmourModel.Length > 0) { sb.Append('/'); sb.Append(r.ArmourModel); }
+                    sb.Append(')');
+                }
+            }
             return sb.ToString();
         }
 
         private void Prefetch(Color backdrop)
         {
             _prefetch.Clear();
+            _prefetchWeapons.Clear();
+            _prefetchArmours.Clear();
             for (int i = 0; i < _state.Rows; i++)
             {
                 var name = PartyPickerState.ModelName(_state.Models[i]);
-                if (name.Length > 0) _prefetch.Add(name);
+                if (name.Length == 0) continue;
+                _prefetch.Add(name);
+                _prefetchWeapons.Add(PartyPickerState.ModelName(_state.WeaponModels[i]));
+                _prefetchArmours.Add(PartyPickerState.ModelName(_state.ArmourModels[i]));
             }
-            _stage.Prefetch(StateView3D.Instance?.Library, _prefetch, backdrop);
+            _stage.Prefetch(StateView3D.Instance?.Library, _prefetch, backdrop, _prefetchWeapons, _prefetchArmours);
         }
 
         private void Close(bool releaseTargets = true)
@@ -325,6 +368,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (_shown == PickerMode.None && !_strip.Attached && _owned == 0 && !_stage.Open && !_layerShown && !stageHasTargets) return;
             if (_shown != PickerMode.None) Debug.Log("ffx: party picker: closed");
             _shown = PickerMode.None;
+            GameInput.HorizontalListNav = false;
             _hover = -1;
             _hasChangeKey = false;
             _lastStripHost = null;
@@ -340,14 +384,13 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             Ui.Text(_title, _model.Title);
             bool all = _state.Mode == PickerMode.Target && !_state.Single;
-            Ui.Text(_prompt, _state.Mode == PickerMode.Target ? (all ? "All members" : "Choose a member") : "Choose a member");
-            Ui.Text(_hint, all ? "Click to use on all" : "Click a member to choose");
+            Ui.Text(_prompt, all ? "All members" : "Choose a member");
+            Ui.Text(_hint, all ? "Confirm or click to use on all" : "← / →  Select   •   Confirm   •   Click to choose");
             int count = _model.Rows.Count;
             for (int i = 0; i < _slots.Length; i++)
             {
                 if (i >= count) { _slots[i].Hide(); continue; }
                 var row = _model.Rows[i];
-                // an all-target command colours every member it reaches
                 bool marked = row.IsCursor || (all && !row.Greyed);
                 _slots[i].Bind(row, marked);
                 _stage.SetMark(i, marked ? PartyPickerStage.Mark.Cursor
@@ -372,7 +415,6 @@ namespace FFXU.Runtime.UI.PartyPicker
             float width = _cards.contentRect.width;
             if (!(width > 1f) || count <= 0) return;
             float height = CardsHeight();
-            // the card's height beyond its model, once a card has been laid out (fonts and scale vary)
             if (_slots[0].Measured(out float chrome) && Mathf.Abs(chrome - _chrome) > 1f)
             {
                 _chrome = chrome;
@@ -386,12 +428,19 @@ namespace FFXU.Runtime.UI.PartyPicker
             _laidOutCount = count;
             var (perRow, cardWidth, modelHeight) = PickerLayout.Fit(count, width, height, Card.Inset, _chrome,
                 PartyPickerStage.CellAspect);
+            // E33 ensemble presence: on a single-row lineup, let the transparent 3D figures stand tall across the
+            // center of the screen (wide weapons extend freely into the open transparent air beside neighbors while
+            // stat plinths stay cleanly aligned side by side at cardWidth).
+            int rows = perRow > 0 ? (count + perRow - 1) / perRow : 1;
+            if (rows == 1 && float.IsFinite(height) && height > _chrome + 40f)
+            {
+                float heroic = Mathf.Floor(Mathf.Min(height - _chrome, Mathf.Max(modelHeight, height * 0.78f - _chrome)));
+                if (heroic > modelHeight) modelHeight = heroic;
+            }
             for (int i = 0; i < _slots.Length; i++)
                 if (i < count) _slots[i].Size(cardWidth, modelHeight, i % Math.Max(1, perRow) != 0);
         }
 
-        /// <summary>The height the cards may take: the panel's largest height (<see cref="PanelMaxShare"/> of the layer)
-        /// less its padding, border, header and footer.</summary>
         private float CardsHeight()
         {
             float layer = _layer.contentRect.height;
@@ -400,7 +449,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             float most = layer * PanelMaxShare;
             float header = _header.layout.height + _header.resolvedStyle.marginTop + _header.resolvedStyle.marginBottom;
             float footer = _footer.layout.height + _footer.resolvedStyle.marginTop + _footer.resolvedStyle.marginBottom;
-            float h = most - ps.paddingTop - ps.paddingBottom - ps.borderTopWidth - ps.borderBottomWidth - header - footer;
+            // Reserve 16 px headroom for the focused companion's gentle upward lift transition.
+            float h = most - ps.paddingTop - ps.paddingBottom - ps.borderTopWidth - ps.borderBottomWidth - header - footer - 16f;
             return float.IsFinite(h) && h > 40f ? h : float.PositiveInfinity;
         }
 
@@ -438,8 +488,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>
-        /// Each frame: poses and draws the members while shown (nothing while shut), lays the cards out, and sends the
-        /// click's next tap to the game (B29: only while its select is up and nothing else holds the input).
+        /// Each frame: poses and draws the members while shown (nothing while shut), lays the ensemble out, and sends
+        /// any click's next tap to the game.
         /// </summary>
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
@@ -529,6 +579,7 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         public void Dispose()
         {
+            GameInput.HorizontalListNav = false;
             Close();
             _stage.Dispose();
         }
@@ -550,13 +601,13 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         internal void HoverForTest(int slot, bool on) => Hover(slot, on);
 
-        /// <summary>One member card: the posed model above, the name, S.Lv, HP and MP below.</summary>
+        /// <summary>One companion column: frameless transparent 3D figure standing above a sleek obsidian stat plinth.</summary>
         private sealed class Card
         {
             internal readonly VisualElement Root;
             internal readonly PickerModelElement Model;
+            private readonly VisualElement _plinth, _hpBar, _mpBar;
             private readonly Label _name, _level, _hp, _mp;
-            private readonly VisualElement _hpBar, _mpBar;
             private readonly int _slot;
             private int _shownLevel = -1;
             private uint _shownHp = uint.MaxValue, _shownMaxHp = uint.MaxValue, _shownMp = uint.MaxValue, _shownMaxMp = uint.MaxValue;
@@ -567,16 +618,50 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Root = new VisualElement { name = "picker-card-" + slot, pickingMode = PickingMode.Position };
                 Root.AddToClassList("picker-card");
                 parent.Add(Root);
-                Model = new PickerModelElement(stage, slot);
+
+                Model = new PickerModelElement(stage, slot, allowHorizontalOverflow: true);
                 Model.AddToClassList("picker-model");
                 Root.Add(Model);
-                _name = Ui.Label(Root, "picker-name", "");
-                _level = Ui.Label(Root, "picker-level", "");
-                _hp = Ui.Label(Root, "picker-hp", "");
-                _hpBar = Bar(Root, "picker-hp-bar");
-                _mp = Ui.Label(Root, "picker-mp", "");
-                _mpBar = Bar(Root, "picker-mp-bar");
+
+                _plinth = new VisualElement { name = "picker-plinth-" + slot, pickingMode = PickingMode.Ignore };
+                _plinth.AddToClassList("picker-plinth");
+                Root.Add(_plinth);
+
+                var pip = new VisualElement { pickingMode = PickingMode.Ignore };
+                pip.AddToClassList("picker-cursor-pip");
+                _plinth.Add(pip);
+
+                var topRow = new VisualElement { pickingMode = PickingMode.Ignore };
+                topRow.AddToClassList("picker-plinth-top");
+                _plinth.Add(topRow);
+
+                var nameRow = new VisualElement { pickingMode = PickingMode.Ignore };
+                nameRow.AddToClassList("picker-name-row");
+                topRow.Add(nameRow);
+
+                var partyDot = new VisualElement { pickingMode = PickingMode.Ignore };
+                partyDot.AddToClassList("picker-party-dot");
+                nameRow.Add(partyDot);
+
+                _name = Ui.Label(nameRow, "picker-name", "");
+                _level = Ui.Label(topRow, "picker-level", "");
+
+                var hpRow = StatRow(_plinth, "HP", "picker-hp", out _hp);
+                _hpBar = Bar(_plinth, "picker-hp-bar");
+                var mpRow = StatRow(_plinth, "MP", "picker-mp", out _mp);
+                _mpBar = Bar(_plinth, "picker-mp-bar");
+                _ = hpRow; _ = mpRow;
                 Ui.Show(Root, false);
+            }
+
+            private static VisualElement StatRow(VisualElement parent, string tag, string valueClass, out Label value)
+            {
+                var row = new VisualElement { pickingMode = PickingMode.Ignore };
+                row.AddToClassList("picker-stat-row");
+                parent.Add(row);
+                Ui.Label(row, "picker-stat-tag", tag);
+                value = Ui.Label(row, valueClass, "");
+                return row;
             }
 
             private static VisualElement Bar(VisualElement parent, string style)
@@ -597,18 +682,21 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Root.EnableInClassList("picker-card-greyed", row.Greyed);
                 Root.EnableInClassList("picker-card-active", row.Active);
                 Ui.Text(_name, row.Name);
-                // the numbers' strings are built only when they change (the card rebinds every game update)
-                if (row.Level != _shownLevel) { _shownLevel = row.Level; Ui.Text(_level, $"S.Lv {row.Level}"); }
+                if (row.Level != _shownLevel) { _shownLevel = row.Level; Ui.Text(_level, $"SLv {row.Level}"); }
                 if (row.Hp != _shownHp || row.MaxHp != _shownMaxHp)
                 {
                     _shownHp = row.Hp; _shownMaxHp = row.MaxHp;
-                    Ui.Text(_hp, $"HP {row.Hp}/{row.MaxHp}");
+                    Ui.Text(_hp, $"{row.Hp}/{row.MaxHp}");
                     Fill(_hpBar, row.Hp, row.MaxHp);
+                    bool critical = row.MaxHp > 0 && row.Hp > 0 && row.Hp * 4u <= row.MaxHp;
+                    bool ko = row.MaxHp > 0 && row.Hp == 0;
+                    _hpBar.EnableInClassList("picker-hp-low", critical);
+                    _hpBar.EnableInClassList("picker-hp-ko", ko);
                 }
                 if (row.Mp != _shownMp || row.MaxMp != _shownMaxMp)
                 {
                     _shownMp = row.Mp; _shownMaxMp = row.MaxMp;
-                    Ui.Text(_mp, $"MP {row.Mp}/{row.MaxMp}");
+                    Ui.Text(_mp, $"{row.Mp}/{row.MaxMp}");
                     Fill(_mpBar, row.Mp, row.MaxMp);
                 }
                 Model.Sync(_slot);
@@ -621,8 +709,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (bar.style.width != want) bar.style.width = want;
             }
 
-            /// <summary>A card's width beyond its model: padding 8 + 8 and border 1 + 1 (ffxu-party-picker.uss).</summary>
-            internal const float Inset = 18f;
+            /// <summary>A card's width beyond its frameless 3D model (0: the model spans the full column width).</summary>
+            internal const float Inset = 0f;
 
             /// <summary>The card's height beyond its model, margin included, once laid out.</summary>
             internal bool Measured(out float chrome)
@@ -646,9 +734,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 Ui.Show(Root, true);
                 Ui.Text(_name, "Tidus");
-                Ui.Text(_level, "S.Lv 99");
-                Ui.Text(_hp, "HP 9999/9999");
-                Ui.Text(_mp, "MP 999/999");
+                Ui.Text(_level, "SLv 99");
+                Ui.Text(_hp, "9999/9999");
+                Ui.Text(_mp, "999/999");
                 Fill(_hpBar, 1, 1);
                 Fill(_mpBar, 1, 1);
                 _shownLevel = -1;
@@ -673,14 +761,16 @@ namespace FFXU.Runtime.UI.PartyPicker
     internal sealed class PickerModelElement : VisualElement
     {
         private readonly PartyPickerStage _stage;
+        private readonly bool _allowHorizontalOverflow;
         private int _cell;
         private bool _ready;
         private RenderTexture? _bound;
 
-        internal PickerModelElement(PartyPickerStage stage, int cell)
+        internal PickerModelElement(PartyPickerStage stage, int cell, bool allowHorizontalOverflow = false)
         {
             _stage = stage;
             _cell = cell;
+            _allowHorizontalOverflow = allowHorizontalOverflow;
             pickingMode = PickingMode.Ignore;
             generateVisualContent += Generate;
             RegisterCallback<GeometryChangedEvent>(_ => MarkDirtyRepaint());
@@ -708,9 +798,15 @@ namespace FFXU.Runtime.UI.PartyPicker
             var r = contentRect;
             if (r.width < 1f || r.height < 1f) return;
             var uv = _stage.Uv(_cell);
-            // fit the whole cell inside the element (never crop the figure): a wider element centres the cell, a
-            // taller one stands it on the element's floor
-            r = PickerFit.Inside(r, PartyPickerStage.CellAspect);
+            if (_allowHorizontalOverflow)
+            {
+                float w = r.height * PartyPickerStage.CellAspect;
+                r = new Rect(r.x + (r.width - w) * 0.5f, r.yMax - r.height, w, r.height);
+            }
+            else
+            {
+                r = PickerFit.Inside(r, PartyPickerStage.CellAspect);
+            }
             var mesh = context.Allocate(4, 6, _bound);
             var tint = new Color32(255, 255, 255, 255);
             mesh.SetNextVertex(new Vertex { position = new Vector3(r.xMin, r.yMin, Vertex.nearZ), tint = tint, uv = new Vector2(uv.xMin, uv.yMax) });
