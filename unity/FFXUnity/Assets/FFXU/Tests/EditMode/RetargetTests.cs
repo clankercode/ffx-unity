@@ -146,9 +146,11 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(RetargetState.Blends(now, before));
             Assert.IsFalse(RetargetState.Blends(now, null), "a cut or a warp: the view gives no previous");
             before.Motion = 3;
-            Assert.IsFalse(RetargetState.Blends(now, before), "a motion change with no hokan snaps");
+            Assert.IsFalse(RetargetState.Blends(now, before), "a motion change with hokan 0 snaps");
+            now.MotionHokan = 1;
+            Assert.IsFalse(RetargetState.Blends(now, before), "hokan 1 is also a 1/1 snap (B157: Ch_MotionSetNextHokan(0) stores 1)");
             now.MotionHokan = 6;
-            Assert.IsTrue(RetargetState.Blends(now, before), "the game blends the change itself");
+            Assert.IsTrue(RetargetState.Blends(now, before), "hokan > 1: the game blends the change itself");
             Assert.IsFalse(RetargetState.Blends(now, Pose(5, 0f)), "a different skeleton");
         }
 
@@ -584,6 +586,518 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(StandInHumanoid.Wants("m112"), "people only");
             StandInHumanoid.SetForTest("");
             Assert.IsFalse(StandInHumanoid.Wants("c001"));
+        }
+
+        // ---- lane B169: independent slerp reference, Burst decode, cuts at speed, fast sockets, drawn-moment smoothness ----
+
+        /// <summary>Independent reference pose in node space using classic Matrix4x4 + Quaternion.Slerp (never calls RetargetRig.Decode or RetargetJob.Blend).</summary>
+        private static (Vector3 Pos, Quaternion Rot) IndependentSlerpReference(Actor now, Actor? before, float alpha, int element)
+        {
+            var halfTurnZ = Matrix4x4.Rotate(Quaternion.Euler(0f, 0f, 180f));
+            var curMat = halfTurnZ * StateView3DRowMajor(now.Bones[element].Matrix);
+            var curPose = new StateView3D.Pose(curMat);
+            if (before != null)
+            {
+                var prevMat = halfTurnZ * StateView3DRowMajor(before.Bones[element].Matrix);
+                var prevPose = new StateView3D.Pose(prevMat);
+                if (prevPose.Solid && curPose.Solid)
+                    return (Vector3.Lerp(prevPose.Position, curPose.Position, alpha),
+                        Quaternion.Slerp(prevPose.Rotation, curPose.Rotation, alpha));
+            }
+            return (curPose.Position, curPose.Rotation);
+        }
+
+        /// <summary>Exact angular difference in degrees between two unit quaternions via atan2 (accurate down to ~1e-5 deg, without acos precision loss or Unity's 0.16 deg zero-clamp).</summary>
+        private static float ExactAngle(Quaternion a, Quaternion b)
+        {
+            double ax = a.x, ay = a.y, az = a.z, aw = a.w;
+            double an = Math.Sqrt(ax * ax + ay * ay + az * az + aw * aw);
+            if (an > 0) { ax /= an; ay /= an; az /= an; aw /= an; }
+            double bx = b.x, by = b.y, bz = b.z, bw = b.w;
+            double bn = Math.Sqrt(bx * bx + by * by + bz * bz + bw * bw);
+            if (bn > 0) { bx /= bn; by /= bn; bz /= bn; bw /= bn; }
+            if (ax * bx + ay * by + az * bz + aw * bw < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; }
+            double dx = ax - bx, dy = ay - by, dz = az - bz, dw = aw - bw;
+            double sx = ax + bx, sy = ay + by, sz = az + bz, sw = aw + bw;
+            double diff = Math.Sqrt(dx * dx + dy * dy + dz * dz + dw * dw);
+            double sum = Math.Sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+            // |a - b| = 2 sin(theta/4), |a + b| = 2 cos(theta/4) => theta = 4 * atan2(diff, sum)
+            return (float)(4.0 * Math.Atan2(diff, sum) * (180.0 / Math.PI));
+        }
+
+        [Test]
+        public void AnIdentityRigMatchesIndependentSlerpReferenceAtSmallAngles()
+        {
+            // B169 follow-up 3c: compares the Burst retarget identity path against an independent Quaternion.Slerp
+            // reference (not RetargetJob.Blend) across realistic per-update bone turns (up to ~15 deg/update), using
+            // exact double-precision quaternion angle (never relying on Unity's 0.16 deg zero-clamp).
+            const int n = 8;
+            var (inst, node, bones) = Skeleton(n, "id-slerp-ref");
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.IdentityOf(driver.Descs, inst.Root.transform.localRotation)!;
+                driver.Retarget = new RetargetState(rig);
+
+                // Small realistic 30 Hz per-update turns (~8-15 deg per update)
+                Actor SmallStepPose(int step)
+                {
+                    var a = new Actor { Slot = 2, Id = 9, Model = "c001", Drawn = true, Alpha = 1f, Motion = 7, MotionHokan = 4 };
+                    a.World = Game(Vector3.zero, Quaternion.identity, Vector3.one * 0.001f);
+                    for (int i = 0; i < n; i++)
+                    {
+                        var pos = new Vector3(0.3f * i + 0.1f * step + 0.05f, -1.4f * i - 0.15f * step, 0.1f * i);
+                        var rot = Quaternion.Euler(6 * i + 10f * step + 5f, -11 * i + 7f * step, 4 * i - 6f * step);
+                        a.Bones.Add(new Bone { Matrix = Game(pos, rot) });
+                    }
+                    return a;
+                }
+
+                var frames = new[] { SmallStepPose(0), SmallStepPose(1), SmallStepPose(2), SmallStepPose(3) };
+                float worstAng = 0f, worstDist = 0f;
+                long decoded = 0;
+                for (int f = 0; f < frames.Length; f++)
+                {
+                    decoded++;
+                    foreach (float alpha in new[] { 0f, 0.21f, 0.5f, 0.79f, 1f })
+                    {
+                        var prev = f > 0 ? frames[f - 1] : null;
+                        batch.BeginFrame();
+                        batch.Enqueue(driver, frames[f], prev, decoded, alpha, null, retarget: true);
+                        batch.Execute();
+                        var toNode = node.transform.worldToLocalMatrix;
+                        for (int i = 0; i < n; i++)
+                        {
+                            var (refPos, refRot) = IndependentSlerpReference(frames[f], prev, alpha, i);
+                            var drawn = toNode * bones[i].localToWorldMatrix;
+                            float d = Vector3.Distance(drawn.GetColumn(3), refPos);
+                            float ang = ExactAngle(new StateView3D.Pose(drawn).Rotation, refRot);
+                            worstDist = Mathf.Max(worstDist, d);
+                            worstAng = Mathf.Max(worstAng, ang);
+                        }
+                    }
+                }
+                Assert.That(worstAng, Is.LessThan(0.05f), $"independent slerp identity worst {worstAng:F4} deg");
+                Assert.That(worstDist, Is.LessThan(1e-3f), $"independent slerp identity worst dist {worstDist:F6}");
+                TestContext.WriteLine($"independent slerp reference worst {worstAng:F5} deg, {worstDist:F7} units");
+
+                // Large single-update turn (75 deg): SlerpLikeUnity (|dot| < 0.95) switches to exact slerp so
+                // RetargetJob.Blend matches Quaternion.Slerp to < 0.001 deg (eliminating plain nlerp's ~0.52 deg peak
+                // seen on NPCs n175/n176 at 75-82 deg single-update turns), while staying nlerp for |dot| >= 0.95.
+                var q0 = Quaternion.identity;
+                var q1 = Quaternion.AngleAxis(75f, Vector3.up);
+                var e0 = new RetargetElement { Rotation = q0, Position = float3.zero, Scale = new float3(1f), Has = 1 };
+                var e1 = new RetargetElement { Rotation = q1, Position = float3.zero, Scale = new float3(1f), Has = 1 };
+                float diff21 = ExactAngle(RetargetJob.Blend(e0, e1, 0.2113f).Rotation, Quaternion.Slerp(q0, q1, 0.2113f));
+                float diff50 = ExactAngle(RetargetJob.Blend(e0, e1, 0.5f).Rotation, Quaternion.Slerp(q0, q1, 0.5f));
+                Assert.That(diff21, Is.LessThan(0.01f), "75 deg turn uses slerp branch and matches Quaternion.Slerp");
+                Assert.That(diff50, Is.LessThan(0.01f), "midpoint agrees with Quaternion.Slerp");
+                // Confirm why plain nlerp produced the ~0.52 deg peak at 75 deg before B169
+                var plainNlerp = math.normalize(new quaternion(math.lerp(((quaternion)q0).value, ((quaternion)q1).value, 0.2113f)));
+                Assert.That(ExactAngle(plainNlerp, Quaternion.Slerp(q0, q1, 0.2113f)), Is.InRange(0.45f, 0.60f),
+                    "plain nlerp at 75 deg has ~0.52 deg deviation from slerp");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void BurstDecodeReusesPastAndSkipsDecodeOnBetweenUpdateFrames()
+        {
+            // B169 follow-up 3a: element decoding runs in Burst on update frames only, reuses Past on consecutive updates,
+            // and schedules zero decodes on between-update frames.
+            var node = new GameObject("node");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var st = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero));
+                driver.Retarget = st;
+
+                var p0 = GamePerson(0f, Vector3.zero);
+                var p1 = GamePerson(0.5f, new Vector3(0, 0.2f, 0));
+                var p2 = GamePerson(1.0f, new Vector3(0, 0.4f, 0));
+                var pJump = GamePerson(0.2f, Vector3.zero);
+
+                // Update 1 (first frame, no previous): 1 decode task
+                batch.BeginFrame();
+                batch.Enqueue(driver, p0, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Assert.AreEqual(1, batch.LastRetargetDecodes, "first update decodes current only");
+
+                // Between-update frames on update 1: 0 decode tasks
+                batch.BeginFrame();
+                batch.Enqueue(driver, p0, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Assert.AreEqual(0, batch.LastRetargetDecodes, "between-update frame decodes nothing");
+
+                // Consecutive update 2 (previous == p0): reuses Past, 1 decode task
+                batch.BeginFrame();
+                batch.Enqueue(driver, p1, p0, 2, 0.25f, null, retarget: true);
+                batch.Execute();
+                Assert.AreEqual(1, batch.LastRetargetDecodes, "consecutive update decodes current only (past reused)");
+                Assert.IsTrue(st.LastReusedPast, "past buffer flipped instead of re-decoded");
+
+                // Between-update frames on update 2 at higher alphas: 0 decode tasks, pose still advances smoothly
+                Vector3 arm25 = bones[Array.FindIndex(bones, b => b.name == "LeftLowerArm")].position;
+                batch.BeginFrame();
+                batch.Enqueue(driver, p1, p0, 2, 0.75f, null, retarget: true);
+                batch.Execute();
+                Assert.AreEqual(0, batch.LastRetargetDecodes, "second drawn frame on same update decodes nothing");
+                Vector3 arm75 = bones[Array.FindIndex(bones, b => b.name == "LeftLowerArm")].position;
+                Assert.That(Vector3.Distance(arm25, arm75), Is.GreaterThan(0.05f), "pose advances smoothly with Alpha without re-decoding");
+
+                // Non-consecutive update (skipped update: previous != PresentOf): 2 decode tasks (both Current and Previous)
+                batch.BeginFrame();
+                batch.Enqueue(driver, p2, pJump, 4, 0.4f, null, retarget: true);
+                batch.Execute();
+                Assert.AreEqual(2, batch.LastRetargetDecodes, "non-consecutive update decodes both current and previous");
+                Assert.IsFalse(st.LastReusedPast);
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void CutsAndHokanAtSpeedSnapOrBlendAsTheGameDoes()
+        {
+            // B169 item 2: battle transitions, room warps, unblended motion changes (hokan <= 1) and clip-span cuts snap
+            // at every Span; blended motion changes (hokan > 1) blend smoothly.
+            // review: a battle start or end changes the level (/map/... <-> /btlmap/...); the flag alone is no cut
+            // (GameFramesTests.TheBattleFlagAloneIsNoCut)
+            var sField = new Snapshot { World = new World { Map = 17, Level = "/map/bsvr/bsvr00/", Battle = false } };
+            var sBattle = new Snapshot { World = new World { Map = 17, Level = "/btlmap/bsvr/bsvr00_a/", Battle = true } };
+            var sWarp = new Snapshot { World = new World { Map = 104, Level = "luca01", Battle = false } };
+            Assert.IsTrue(GameStateView.IsCut(sField, sBattle, 1f), "battle start is a cut at x1");
+            Assert.IsTrue(GameStateView.IsCut(sField, sBattle, GameStateView.MostTicks), "battle start is a cut at x4 widened Span");
+            Assert.IsTrue(GameStateView.IsCut(sBattle, sField, GameStateView.MostTicks), "battle end is a cut at x4 widened Span");
+            Assert.IsTrue(GameStateView.IsCut(sField, sWarp, GameStateView.MostTicks), "room warp is a cut at x4 widened Span");
+
+            // Clip-span cut under same motion id and parked-actor appearance
+            var prev = Pose(4, 0f);
+            prev.MotionStart = 0f; prev.MotionLength = 40f;
+            var cur = Pose(4, 1f);
+            cur.MotionStart = 10f; cur.MotionLength = 20f; cur.MotionHokan = 1;
+            Assert.IsFalse(RetargetState.Blends(cur, prev), "clip-span change with hokan 1 snaps");
+            cur.MotionHokan = 4;
+            Assert.IsTrue(RetargetState.Blends(cur, prev), "clip-span change with hokan 4 blends");
+
+            var hiddenPrev = Pose(4, 0f);
+            hiddenPrev.Alpha = 0f;
+            Assert.IsFalse(RetargetState.Blends(Pose(4, 1f), hiddenPrev), "appearing from alpha 0 snaps");
+            var zeroPrev = Pose(4, 0f);
+            zeroPrev.World = new float[16];
+            Assert.IsFalse(RetargetState.Blends(Pose(4, 1f), zeroPrev), "appearing from zero-size matrix snaps");
+
+            // Live batch check: unblended motion change (hokan=1) snaps to Current at alpha=0.25, while hokan=4 blends
+            var node = new GameObject("node");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var st = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero));
+                driver.Retarget = st;
+                int elbow = Array.FindIndex(bones, b => b.name == "LeftLowerArm");
+
+                var a0 = GamePerson(0f, Vector3.zero); a0.Motion = 10; a0.MotionHokan = 4;
+                var aSnap = GamePerson(1f, Vector3.zero); aSnap.Motion = 20; aSnap.MotionHokan = 1;
+                var aBlend = GamePerson(1f, Vector3.zero); aBlend.Motion = 20; aBlend.MotionHokan = 4;
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, aSnap, null, 10, 1f, null, retarget: true);
+                batch.Execute();
+                Vector3 atFull = bones[elbow].position;
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, a0, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Vector3 at0 = bones[elbow].position;
+
+                // Hokan 1 motion change at alpha 0.25 -> must snap to full raised pose (LastBlend == false)
+                batch.BeginFrame();
+                batch.Enqueue(driver, aSnap, a0, 2, 0.25f, null, retarget: true);
+                batch.Execute();
+                Assert.IsFalse(st.LastBlend, "hokan 1 motion change snapped");
+                Vector3 atSnapped = bones[elbow].position;
+                Assert.That(Vector3.Distance(atSnapped, atFull), Is.LessThan(1e-4f), "snapped pose equals alpha=1 pose");
+
+                // Reset to a0, then hokan 4 motion change at alpha 0.25 -> must blend partway between at0 and atSnapped
+                batch.BeginFrame();
+                batch.Enqueue(driver, a0, null, 3, 1f, null, retarget: true);
+                batch.Execute();
+                batch.BeginFrame();
+                batch.Enqueue(driver, aBlend, a0, 4, 0.25f, null, retarget: true);
+                batch.Execute();
+                Assert.IsTrue(st.LastBlend, "hokan 4 motion change blended");
+                Vector3 atBlended = bones[elbow].position;
+                Assert.That(Vector3.Distance(atBlended, at0), Is.GreaterThan(0.1f), "moved away from previous pose");
+                Assert.That(Vector3.Distance(atBlended, atSnapped), Is.GreaterThan(0.5f), "not yet at full new pose at alpha=0.25");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void FastSocketPlacementReadsJobOutputAndCachesAttachRelationPerUpdate()
+        {
+            // B169 follow-up 3b: MappedFrame reads Burst job output (TryReadRetargetGlobal) and ElementFrame caches
+            // unmapped attach point relations per update, matching the classic grip across alphas.
+            var node = new GameObject("node");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var st = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero));
+                driver.Retarget = st;
+
+                Actor WithAttach(float raise, Vector3 offset, Quaternion attachRot)
+                {
+                    var a = GamePerson(raise, Vector3.zero);
+                    var turn = Quaternion.AngleAxis(-60f * raise, Vector3.forward);
+                    var handGame = GameRest[5].At + turn * (GameRest[7].At - GameRest[5].At);
+                    a.Bones[17] = new Bone { Matrix = Game(handGame + turn * offset, turn * attachRot) };
+                    return a;
+                }
+
+                var a0 = WithAttach(0f, new Vector3(0.2f, 0.1f, 0.3f), Quaternion.Euler(10, 70, -20));
+                var a1 = WithAttach(0.6f, new Vector3(0.2f, 0.1f, 0.3f), Quaternion.Euler(10, 70, -20));
+                var a2 = WithAttach(1.0f, new Vector3(0.2f, 0.1f, 0.3f), Quaternion.Euler(10, 70, -20));
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, a0, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+
+                int handIdx = Array.FindIndex(bones, b => b.name == "LeftHand");
+                foreach (float alpha in new[] { 0.25f, 0.5f, 0.75f, 1f })
+                {
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a1, a0, 2, alpha, null, retarget: true);
+                    batch.Execute();
+
+                    Assert.IsTrue(driver.TryReadRetargetGlobal(handIdx, out var skelPos, out var skelRot), "job output readable");
+                    Assert.That(Vector3.Distance(inst.Root.transform.TransformPoint(skelPos), bones[handIdx].position), Is.LessThan(1e-4f));
+                    Assert.That(Quaternion.Angle(inst.Root.transform.rotation * skelRot, bones[handIdx].rotation), Is.LessThan(0.01f));
+
+                    Assert.IsTrue(st.ElementFrame(17, driver, a1, a0, 2, alpha, out var sockPos, out var sockRot));
+                    Assert.IsTrue(st.GameElementWorldPose(17, driver, node.transform, a1, a0, 2, alpha, out var gamePos, out var gameRot));
+                    Assert.That(ExactAngle(sockRot, gameRot), Is.LessThan(0.05f), $"alpha={alpha}: attach frame matches game element turn");
+                    Assert.That(Vector3.Distance(sockPos, bones[handIdx].position), Is.GreaterThan(0.1f), "attach offset carried from hand");
+
+                    // Also check mapped element GameElementWorldPose reads batch buffers directly
+                    Assert.IsTrue(st.GameElementWorldPose(7, driver, node.transform, a1, a0, 2, alpha, out var mappedPos, out var mappedRot));
+                    Assert.That(ExactAngle(mappedRot, RetargetJob.Blend(RetargetRig.Decode(a0, 7), RetargetRig.Decode(a1, 7), alpha).Rotation), Is.LessThan(0.05f));
+                    Assert.That(mappedPos.sqrMagnitude, Is.GreaterThan(0f));
+                }
+
+                // Update 3 (consecutive): exercises ViaCache reuse path
+                batch.BeginFrame();
+                batch.Enqueue(driver, a2, a1, 3, 0.5f, null, retarget: true);
+                batch.Execute();
+                Assert.IsTrue(st.ElementFrame(17, driver, a2, a1, 3, 0.5f, out var sock3Pos, out var sock3Rot));
+                Assert.IsTrue(st.GameElementWorldPose(17, driver, node.transform, a2, a1, 3, 0.5f, out _, out var game3Rot));
+                Assert.That(ExactAngle(sock3Rot, game3Rot), Is.LessThan(0.05f), "update 3 ViaCache reuse matches game turn");
+                Assert.That(Vector3.Distance(sock3Pos, bones[handIdx].position), Is.GreaterThan(0.1f));
+
+                // Invalidate resets RetargetState and GameElementWorldPose safely falls back to Decode
+                driver.Invalidate();
+                Assert.AreEqual(-1, st.Decoded);
+                Assert.IsTrue(st.GameElementWorldPose(7, driver, node.transform, a2, null, 3, 1f, out _, out var fallbackRot));
+                Assert.That(ExactAngle(fallbackRot, RetargetRig.Decode(a2, 7).Rotation), Is.LessThan(0.05f));
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void AnUnmappedSocketOnAScaledTurnedHolderMatchesTheMatrixReference()
+        {
+            // review (B169): the job-globals socket path against B168's own matrix rule, on a holder placed as StateView3D
+            // places a stand-in (turned, moved, scaled by the game's root, here n050's 0.0895): the shown via bone's
+            // Transform times the game's via-to-point relation in world units (viaShown · TRS(via)⁻¹ · TRS(point)).
+            // Shares no code with ElementFrame's cache: the reference reads Transforms and decodes the raw matrices itself.
+            var node = new GameObject("holder");
+            var batch = new PoseBatch();
+            try
+            {
+                node.transform.SetPositionAndRotation(new Vector3(12f, -3f, 40f), Quaternion.Euler(0f, 135f, 0f));
+                node.transform.localScale = Vector3.one * 0.0895f;
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var st = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero));
+                driver.Retarget = st;
+                var a = GamePerson(1f, Vector3.zero);
+                var turn = Quaternion.AngleAxis(-60f, Vector3.forward);
+                var handGame = GameRest[5].At + turn * (GameRest[7].At - GameRest[5].At);
+                a.Bones[17] = new Bone { Matrix = Game(handGame + turn * new Vector3(0.2f, 0.1f, 0.3f), turn * Quaternion.Euler(10, 70, -20)) };
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, a, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Assert.IsTrue(st.ElementFrame(17, driver, a, null, 1, 1f, out var sockPos, out var sockRot), "an unnamed point");
+
+                // the reference: game poses in the holder's frame (its world matrix stands in for the game's root)
+                Matrix4x4 GameWorld(int e) => node.transform.localToWorldMatrix * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180))
+                    * StateView3DRowMajor(a.Bones[e].Matrix);
+                static Matrix4x4 Unit(Matrix4x4 m) => Matrix4x4.TRS(m.GetColumn(3), m.rotation, Vector3.one);
+                var point = Unit(GameWorld(17));
+                // the via is the mapped element nearest the point in the game's pose (the hand, element 7)
+                var hand = Array.Find(bones, b => b.name == "LeftHand")!;
+                int handBone = Array.IndexOf(bones, hand);
+                var viaShown = Matrix4x4.TRS(hand.position, hand.rotation * Quaternion.Inverse((Quaternion)st.Rig.Bones[handBone].Offset),
+                    Vector3.one);
+                var reference = viaShown * (Unit(GameWorld(7)).inverse * point);
+                Assert.That(Vector3.Distance(sockPos, reference.GetColumn(3)), Is.LessThan(1e-3f),
+                    $"socket {sockPos} vs reference {(Vector3)reference.GetColumn(3)}");
+                Assert.That(ExactAngle(sockRot, reference.rotation), Is.LessThan(0.05f), "turned as the reference");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void DrawnMomentSmoothnessHasNoRepeatsBackwardsOrJumpsAcrossRates()
+        {
+            // B169 item 1: verifies RetargetSmoothness over simulated 60 fps and 144 fps at x1 and x4 (including a 150 deg
+            // limb swing in one update), plus a hokan-4 blended motion change, a hokan-1 snap, and alpha-clamped frames.
+            var node = new GameObject("node");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                driver.Retarget = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero));
+
+                foreach (var (framesPerUpdate, stepScale) in new[] { (2, 0.08f), (5, 0.08f), (2, 0.25f), (5, 0.25f) })
+                {
+                    var smooth = new RetargetSmoothness();
+                    driver.Invalidate();
+                    Actor? prev = null;
+                    int frameIndex = 0;
+                    for (uint u = 1; u <= 7; u++)
+                    {
+                        var cur = GamePerson((u - 1) * stepScale, new Vector3(0, 0.1f * u, 0));
+                        cur.Motion = u >= 6 ? 30u : u >= 4 ? 20u : 10u;
+                        cur.MotionHokan = u == 6 ? (ushort)1 : (ushort)4;
+                        for (int sub = 0; sub < framesPerUpdate; sub++)
+                        {
+                            float alpha = (sub + 1f) / framesPerUpdate;
+                            batch.BeginFrame();
+                            batch.Enqueue(driver, cur, prev, u, alpha, null, retarget: true);
+                            batch.Execute();
+                            smooth.Record(1, "c900", driver, cur, u, u, false, frameIndex++);
+                        }
+                        prev = cur;
+                    }
+                    Assert.AreEqual(0, smooth.RepeatFrames, $"fpu={framesPerUpdate} step={stepScale}: no repeats");
+                    Assert.AreEqual(0, smooth.BackwardSteps, $"fpu={framesPerUpdate} step={stepScale}: no backwards");
+                    Assert.AreEqual(0, smooth.JumpFrames, $"fpu={framesPerUpdate} step={stepScale}: no jumps");
+                    Assert.Greater(smooth.MovingFrames, 0);
+                    Assert.AreEqual(1, smooth.HokanBlends, "hokan-4 motion change blended");
+                    Assert.AreEqual(1, smooth.UnblendedMotionSnaps, "hokan-1 motion change snapped");
+                }
+
+                // Alpha-clamped detection (Finding #3 regression): holding Alpha=1.0 across two frames increments AlphaClampedFrames
+                var clampSmooth = new RetargetSmoothness();
+                driver.Invalidate();
+                var c0 = GamePerson(0f, Vector3.zero);
+                var c1 = GamePerson(0.5f, Vector3.zero);
+                batch.BeginFrame(); batch.Enqueue(driver, c0, null, 1, 1f, null, retarget: true); batch.Execute();
+                clampSmooth.Record(1, "c900", driver, c0, 1, 1, false, 0);
+                batch.BeginFrame(); batch.Enqueue(driver, c1, c0, 2, 1f, null, retarget: true); batch.Execute();
+                clampSmooth.Record(1, "c900", driver, c1, 2, 2, false, 1);
+                batch.BeginFrame(); batch.Enqueue(driver, c1, c0, 2, 1f, null, retarget: true); batch.Execute();
+                clampSmooth.Record(1, "c900", driver, c1, 2, 2, false, 2);
+                Assert.AreEqual(1, clampSmooth.AlphaClampedFrames, "repeated Alpha=1.0 on same update counted as alphaClamped");
+                Assert.AreEqual(0, clampSmooth.RepeatFrames, "alphaClamped is not counted as a retarget repeat");
+                Assert.AreEqual(0, clampSmooth.Cuts, "normal blended update arriving at Alpha=1.0 is not a cut");
+
+                // Large x4 limb swing (150 deg in a single folded update): spherical aim avoids chord-collapse whip
+                var bigSmooth = new RetargetSmoothness();
+                driver.Invalidate();
+                var b0 = GamePerson(0f, Vector3.zero);
+                var b1 = GamePerson(2.5f, Vector3.zero); // 2.5 * 60 = 150 deg arm swing in one update!
+                batch.BeginFrame(); batch.Enqueue(driver, b0, null, 1, 1f, null, retarget: true); batch.Execute();
+                bigSmooth.Record(1, "c900", driver, b0, 1, 1, false, 0);
+                int idx = 1;
+                foreach (float alpha in new[] { 0.2f, 0.4f, 0.6f, 0.8f, 1.0f })
+                {
+                    batch.BeginFrame(); batch.Enqueue(driver, b1, b0, 2, alpha, null, retarget: true); batch.Execute();
+                    bigSmooth.Record(1, "c900", driver, b1, 2, 2, false, idx++);
+                }
+                Assert.AreEqual(0, bigSmooth.JumpFrames, "150 deg single-update swing has no chord-collapse whip");
+                Assert.AreEqual(0, bigSmooth.BackwardSteps, "150 deg single-update swing has no backward steps");
+                Assert.That(bigSmooth.MaxFrameStepDeg, Is.LessThan(35f), $"150 deg / 5 frames = ~30 deg/frame (got {bigSmooth.MaxFrameStepDeg:F1})");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void RosterSwapPreservesExistingElementBuffersWithoutCorruptingNewState()
+        {
+            // Finding #1 regression: attaching/swapping RetargetState on a driver already in _roster must save the old
+            // _rosterRetarget[a] state and never overwrite the new state's buffers with slot 0's elements.
+            var n1 = new GameObject("a1");
+            var n2 = new GameObject("a2");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var i1 = StandInHumanoid.Build(n1.transform);
+                var i2 = StandInHumanoid.Build(n2.transform);
+                var d1 = new StateView3D.BoneDriver(i1);
+                var d2 = new StateView3D.BoneDriver(i2);
+                Transform[] BonesOf(StateView3D.BoneDriver d)
+                {
+                    var arr = new Transform[d.BoneCount];
+                    for (int i = 0; i < arr.Length; i++) arr[i] = d.BoneTransform(i);
+                    return arr;
+                }
+                var rig1 = RetargetRig.Build(game, StandInHumanoid.CanonicalNames(BonesOf(d1)), d1.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero);
+                var rig2 = RetargetRig.Build(game, StandInHumanoid.CanonicalNames(BonesOf(d2)), d2.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero);
+                d1.Retarget = new RetargetState(rig1);
+                // Frame 1: d1 retargeted, d2 classic
+                var p0 = GamePerson(0f, Vector3.zero);
+                var p1 = GamePerson(0.8f, Vector3.zero);
+                batch.BeginFrame();
+                batch.Enqueue(d1, p0, null, 1, 1f, null, retarget: true);
+                batch.Enqueue(d2, p0, null, 1, 1f, null, retarget: false);
+                batch.Execute();
+
+                // Now attach a fresh RetargetState onto d2 while d1 stays in the roster mid-update
+                var freshState = new RetargetState(rig2);
+                d2.Retarget = freshState;
+                batch.BeginFrame();
+                batch.Enqueue(d1, p1, p0, 2, 0.5f, null, retarget: true);
+                batch.Enqueue(d2, p1, p0, 2, 0.5f, null, retarget: true);
+                batch.Execute();
+
+                Assert.IsTrue(d1.Retarget.LastReusedPast, "d1 preserved its Past across roster rebuild");
+                Assert.AreEqual(2, freshState.Decoded, "fresh state decoded cleanly");
+                Assert.That(Vector3.Distance(BonesOf(d1)[5].position, BonesOf(d2)[5].position), Is.LessThan(1e-4f),
+                    "both stand-ins posed identically after roster swap");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(n1); Object.DestroyImmediate(n2); }
         }
     }
 }

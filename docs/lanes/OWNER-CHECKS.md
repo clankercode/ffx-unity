@@ -1211,6 +1211,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Besaid beach (bsil00) at 21:9: the game marks it as an overlay room, so check nothing looks off there.
      Result:
 
+159. **Animation layer, part 5: smooth stand-ins at any speed** (lane B169 `anim-drawn-moment`; landed 9eccc13e;
+     next build). A developer tool, like 156. Start the build with `--anim-standin=all` on devsave 7, then devsave 12
+     with `--battle=34,0,0`, at game speed ×1 and ×4, at 60 fps and at your monitor's rate.
+     - The stand-in figures move smoothly at every speed: no steps, no jumps back, no pops when a move changes.
+     - A sharp turn at ×4 sweeps round smoothly instead of cutting across.
+     - Weapons stay in the figures' hands. A big NPC in Luca (n050) holds its prop a little away from the game's
+       place; the hand lane fixes that.
+     - Without the switch, both looks (F7) are as in the last build, including the moment a battle starts.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
