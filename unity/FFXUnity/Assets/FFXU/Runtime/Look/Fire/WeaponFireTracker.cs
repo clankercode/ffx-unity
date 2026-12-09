@@ -66,6 +66,8 @@ namespace FFXU.Runtime.Looks.Fire
             public bool Active;
             public ushort ChrSlot;
             public ushort WeaponSlotId;
+            public Transform? WeaponTransform;
+            public string? WeaponModel;
             public Kind Kind;
             public Vector3 LocalBase;
             public Vector3 LocalAxis;
@@ -153,7 +155,7 @@ namespace FFXU.Runtime.Looks.Fire
                 // 2. a rough centre of the drawn fire, to choose between a character's weapons (Lulu holds two)
                 RoughCentre(frame, fxOwnerOf, chr, out Vector3 rough, out bool hasRough);
                 ushort wepSlot = FindWeapon(frame, fxOwnerOf, chr, rough, hasRough, actors, actorRootOf, shown,
-                    out Transform? wep, out Bounds wb, out bool hasBounds, out float elongation, out bool anyWeapon);
+                    out Transform? wep, out string? wepModel, out Bounds wb, out bool hasBounds, out float elongation, out bool anyWeapon);
                 if (wep == null) { _chrMiss[k] = anyWeapon ? Miss.WeaponHidden : Miss.NoWeapon; Drop(chr); continue; }
 
                 // 3. the fire's drawn points near the weapon, in the weapon's own space
@@ -248,7 +250,10 @@ namespace FFXU.Runtime.Looks.Fire
                             // blade if there is one, never a plume where the sprites are
                             _chrMiss[k] = Miss.OffWeapon;
                             int held = FindSlot(chr);
-                            if (held >= 0 && _slots[held].WeaponSlotId == wepSlot && _slots[held].Kind == Kind.Blade)
+                            if (held >= 0 && _slots[held].WeaponSlotId == wepSlot
+                                && ReferenceEquals(_slots[held].WeaponTransform, wep)
+                                && string.Equals(_slots[held].WeaponModel, wepModel, StringComparison.Ordinal)
+                                && _slots[held].Kind == Kind.Blade)
                             {
                                 _slots[held].SeenThisCapture = true;
                                 _slots[held].MissedCaptures = 0;
@@ -284,12 +289,16 @@ namespace FFXU.Runtime.Looks.Fire
                 int slotIdx = FindOrAllocateSlot(chr);
                 if (slotIdx < 0) continue;
                 ref var s = ref _slots[slotIdx];
-                if (!s.Active || s.WeaponSlotId != wepSlot || s.Kind != kind)
+                if (!s.Active || s.WeaponSlotId != wepSlot || s.Kind != kind
+                    || !ReferenceEquals(s.WeaponTransform, wep)
+                    || !string.Equals(s.WeaponModel, wepModel, StringComparison.Ordinal))
                 {
                     s = default;
                     s.Active = true;
                     s.ChrSlot = chr;
                     s.WeaponSlotId = wepSlot;
+                    s.WeaponTransform = wep;
+                    s.WeaponModel = wepModel;
                     s.Kind = kind;
                 }
                 s.SeenThisCapture = true;
@@ -353,7 +362,7 @@ namespace FFXU.Runtime.Looks.Fire
                 ref var s = ref _slots[i];
                 if (!s.Active) continue;
                 Transform? wep = actorRootOf(s.WeaponSlotId);
-                if (wep == null || !wep.gameObject.activeInHierarchy) continue;
+                if (wep == null || !ReferenceEquals(wep, s.WeaponTransform) || !wep.gameObject.activeInHierarchy) continue;
                 if (shown != null && !shown(s.WeaponSlotId, out _, out _)) continue;
                 // the owner's choice per kind: a kind left Classic keeps the game's own sprites (not taken)
                 if (!(s.Kind == Kind.Blade ? FireLook.BladeFireEnabled : FireLook.GearFireEnabled)) continue;
@@ -364,7 +373,7 @@ namespace FFXU.Runtime.Looks.Fire
                 float lightReach = Mathf.Clamp(Mathf.Max(s.Radius, 1f) * 3.8f, 6.0f, 14.0f);
                 Vector3 basePos = wep.TransformPoint(s.LocalBase);
 
-                if (s.Kind == Kind.Blade && s.LocalHalfLen > 0f)
+                if (s.Kind == Kind.Blade)
                 {
                     Vector3 worldAxis = wep.TransformVector(s.LocalAxis);
                     float worldHalf = s.LocalHalfLen * worldAxis.magnitude;
@@ -555,10 +564,10 @@ namespace FFXU.Runtime.Looks.Fire
         /// </summary>
         private static ushort FindWeapon(EffectDrawView.Frame frame, Func<int, uint> fxOwnerOf, ushort chrSlot,
             Vector3 rough, bool hasRough, IReadOnlyList<Actor>? actors,
-            Func<ushort, Transform?> actorRootOf, WeaponShownFn? shown, out Transform? best, out Bounds bestBounds,
-            out bool bestHasBounds, out float bestElongation, out bool anyWeapon)
+            Func<ushort, Transform?> actorRootOf, WeaponShownFn? shown, out Transform? best, out string? bestModel,
+            out Bounds bestBounds, out bool bestHasBounds, out float bestElongation, out bool anyWeapon)
         {
-            best = null; bestBounds = default; bestHasBounds = false; bestElongation = 1f; anyWeapon = false;
+            best = null; bestModel = null; bestBounds = default; bestHasBounds = false; bestElongation = 1f; anyWeapon = false;
             if (actors == null) return UnknownSlot;
             ushort bestSlot = UnknownSlot;
             float bestDist = float.MaxValue;
@@ -587,6 +596,7 @@ namespace FFXU.Runtime.Looks.Fire
                     bestDist = d;
                     bestSlot = a.Slot;
                     best = tr;
+                    bestModel = a.Model;
                     bestBounds = b;
                     bestHasBounds = hasBounds;
                     bestElongation = elong;
