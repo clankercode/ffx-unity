@@ -72,6 +72,8 @@ namespace FFXU.Runtime.UI
             2 => "an Overdrive window",
             3 => "a booster map",
             4 => "booster magic",
+            5 => "a game clock",
+            6 => "a blitzball match",
             _ => "none",
         };
     }
