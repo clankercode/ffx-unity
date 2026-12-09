@@ -297,6 +297,7 @@ namespace FFXU.Runtime.Effects
             public Frame Cur, Prev;
             public int Ci, Pi;
             public Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer Xfer;
+            public string Model;
         }
         /// <summary>
         /// Lane B194, for the checks (<c>--selftest-hd-sleeves</c>): while the C# cloth is forced onto a surface the game
@@ -305,6 +306,8 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal static bool MeasureFallback = GameSettings.Flag("selftest-hd-sleeves");
         internal readonly List<float> DeviationAfter = new(), DeviationBefore = new();
+        /// <summary>Per character model, the sums behind <see cref="DeviationAfter"/>/<see cref="DeviationBefore"/> (checks only).</summary>
+        internal readonly Dictionary<string, (double After, double Before, int Count)> DeviationByModel = new();
         private uint _update;
         private int _handoffs;
         private double _clockLast;
@@ -455,7 +458,7 @@ namespace FFXU.Runtime.Effects
                         AfterGame(item, offset + s.First, c.Count);
                     }
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
-                    else if ((forced || !a.Drawn) && TryFallback(item, model, ref next, out offset))
+                    else if ((forced || !a.Drawn) && TryFallback(item, model, a.Model, ref next, out offset))
                     {
                         any = true;
                         // a forced surface the game still simulates is not an unmatched segment
@@ -562,7 +565,7 @@ namespace FFXU.Runtime.Effects
         /// Lane B194: gives <paramref name="item"/> atlas slots driven by <see cref="ClothFallback"/> this update.
         /// False (and <paramref name="offset"/> unset) when the fallback is off or cannot drive the surface.
         /// </summary>
-        private bool TryFallback(Binding item, ClassicLibrary.Instance model, ref int next, out int offset)
+        private bool TryFallback(Binding item, ClassicLibrary.Instance model, string actorModel, ref int next, out int offset)
         {
             offset = int.MinValue;
             if (!ClothFallback.Enabled || item.Renderer == null) return false;
@@ -570,7 +573,7 @@ namespace FFXU.Runtime.Effects
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
-            _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1 });
+            _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1, Model = actorModel });
             offset = next - item.Surface.First;
             next += st.Topo.Count;
             return true;
@@ -689,13 +692,21 @@ namespace FFXU.Runtime.Effects
                 {
                     var t = st.Topo;
                     float inv = 1f / Mathf.Max(st.Scale, 1e-6f);
+                    double sa = 0, sb = 0; int sn = 0;
                     for (int i = 0; i < n; i++)
                     {
                         if (t.Rep[i] < 0 || t.Pinned[i]) continue;
                         Vector3 g = GameSlot(entry, i, alpha, out float w);
                         if (w < 0.5f || !Finite(g)) continue;
-                        DeviationAfter.Add(Vector3.Distance(st.X[i], g) * inv);
-                        DeviationBefore.Add(Vector3.Distance(st.Skin[i], g) * inv);
+                        float da = Vector3.Distance(st.X[i], g) * inv, db = Vector3.Distance(st.Skin[i], g) * inv;
+                        DeviationAfter.Add(da);
+                        DeviationBefore.Add(db);
+                        sa += da; sb += db; sn++;
+                    }
+                    if (sn > 0 && entry.Model != null)
+                    {
+                        DeviationByModel.TryGetValue(entry.Model, out var acc);
+                        DeviationByModel[entry.Model] = (acc.After + sa, acc.Before + sb, acc.Count + sn);
                     }
                 }
                 surfaces++;
@@ -842,7 +853,7 @@ namespace FFXU.Runtime.Effects
                     vertices += bindCount;
                     AfterGame(item, dirOffset + item.Surface.First, bindCount);
                 }
-                else if ((forced || !a.Drawn || !transfers) && TryFallback(item, model, ref next, out dirOffset))
+                else if ((forced || !a.Drawn || !transfers) && TryFallback(item, model, a.Model, ref next, out dirOffset))
                 {
                     any = true;
                     if (forced && MeasureFallback && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0)

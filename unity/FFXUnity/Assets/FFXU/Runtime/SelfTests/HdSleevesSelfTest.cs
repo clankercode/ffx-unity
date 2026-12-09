@@ -221,7 +221,7 @@ namespace FFXU.Runtime
             {
                 GameHost.Instance!.Game!.SetSpeed(speed);
                 yield return Seconds(1.5, $"accuracy ×{speed}: settling");
-                Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear();
+                Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear(); Cloth.DeviationByModel.Clear();
                 Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
                 _input.Press(Key.LeftArrow);
                 yield return Seconds(1.2, $"accuracy ×{speed}: walking");
@@ -237,6 +237,9 @@ namespace FFXU.Runtime
                     "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s; {8} surfaces",
                     speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
                     Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean));
+                foreach (var kv in Cloth.DeviationByModel)
+                    Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} {1}: C# cloth mean {2:F2}, bind pose mean {3:F2} ({4} samples)",
+                        speed, kv.Key, kv.Value.After / kv.Value.Count, kv.Value.Before / kv.Value.Count, kv.Value.Count));
                 Check(Cloth.DeviationAfter.Count > 100, $"×{speed}: the C# cloth was compared with the game's ({Cloth.DeviationAfter.Count})");
                 // Slots near the pins barely move in either pose, so the median says little; the swinging tails
                 // (mean, p95) are where the bind pose sticks out and the C# cloth must be nearer the game's.
