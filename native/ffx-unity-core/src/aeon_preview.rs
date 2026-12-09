@@ -126,27 +126,54 @@ pub fn summon_cells(list: &List) -> Option<Vec<u16>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// `MsMenuStatusNum(0)`'s records `(a, b, id)` until the `0xff` one.
-fn records<M: Mem>(mem: &M) -> Vec<(u8, u8, u16)> {
+/// Per-battle cache of `STATUS_ROM` aeon command records (static ROM data).
+/// Avoids rescanning up to `MAX_RECORDS` entries on every battle update while
+/// a Summon list is open; cleared automatically between battles with `Overkills`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cache {
+    rom: u32,
+    list: u32,
+    records: Vec<(u8, u8, u16)>,
+}
+
+/// `MsMenuStatusNum(0)`'s aeon records `(a, b, id)` until the `0xff` one, cached
+/// per `(STATUS_ROM, list)` pointer pair.
+fn records_cached<'a, M: Mem>(mem: &M, cache: &'a mut Cache) -> &'a [(u8, u8, u16)] {
     let rom = STATUS_ROM.get(mem);
     if rom == 0 {
-        return Vec::new();
+        cache.rom = 0;
+        cache.list = 0;
+        cache.records.clear();
+        return &[];
     }
     let (list, _) = excel_data(mem, 0, rom);
     if list == 0 {
-        return Vec::new();
+        cache.rom = 0;
+        cache.list = 0;
+        cache.records.clear();
+        return &[];
     }
-    let mut out = Vec::new();
-    for i in 0..MAX_RECORDS {
-        #[allow(clippy::cast_possible_truncation)] // below MAX_RECORDS
-        let at = list.wrapping_add(4 * i as u32);
-        let a = mem.read::<u8>(at);
-        if a == 0xff {
-            break;
+    if cache.rom != rom || cache.list != list {
+        cache.records.clear();
+        for i in 0..MAX_RECORDS {
+            #[allow(clippy::cast_possible_truncation)] // below MAX_RECORDS
+            let at = list.wrapping_add(4 * i as u32);
+            let a = mem.read::<u8>(at);
+            if a == 0xff {
+                break;
+            }
+            if (FIRST_AEON..=LAST_AEON).contains(&u16::from(a)) {
+                cache.records.push((
+                    a,
+                    mem.read::<u8>(at.wrapping_add(1)),
+                    mem.read::<u16>(at.wrapping_add(2)),
+                ));
+            }
         }
-        out.push((a, mem.read::<u8>(at.wrapping_add(1)), mem.read::<u16>(at.wrapping_add(2))));
+        cache.rom = rom;
+        cache.list = list;
     }
-    out
+    &cache.records
 }
 
 /// `TkMenuGetCommandOffset`/`Max` of `(chr, group)`: the run the menus read,
@@ -198,9 +225,10 @@ fn label<S: Source>(mem: &Overlay<'_, S>, id: u32, kana: u32) -> Vec<u8> {
     t
 }
 
-/// The preview of the aeons `cells` names (the open summon list's).
-pub fn read<S: Source>(mem: &mut Overlay<'_, S>, cells: &[u16]) -> Preview {
-    let recs = records(mem);
+/// The preview of the aeons `cells` names (the open summon list's), caching
+/// `STATUS_ROM` records across updates of the same battle in `cache`.
+pub fn read_cached<S: Source>(mem: &mut Overlay<'_, S>, cells: &[u16], cache: &mut Cache) -> Preview {
+    let recs = records_cached(mem, cache);
     let mut aeons = Vec::with_capacity(cells.len());
     for &index in cells {
         let i = u32::from(index);
@@ -219,7 +247,7 @@ pub fn read<S: Source>(mem: &mut Overlay<'_, S>, cells: &[u16]) -> Preview {
         let model = u16::try_from(mem.read::<u32>(a.wrapping_add(8)) & 0xffff).unwrap_or(0);
         let slot = slot(mem, a);
         #[allow(clippy::cast_possible_truncation)] // FIRST_AEON..=LAST_AEON
-        let (commands, overdrives) = command_lists(mem, &recs, index as u8);
+        let (commands, overdrives) = command_lists(mem, recs, index as u8);
         aeons.push(Aeon {
             #[allow(clippy::cast_possible_truncation)]
             index: index as u8,
@@ -245,10 +273,15 @@ pub fn read<S: Source>(mem: &mut Overlay<'_, S>, cells: &[u16]) -> Preview {
     Preview { aeons, labels }
 }
 
-/// The "FXAE" bytes `ffxu_battle_aeons` hands out (`native/include/ffx_unity_battle.h`).
-#[must_use]
-pub fn encode(update: u32, p: Option<&Preview>) -> Vec<u8> {
-    let mut out = Vec::with_capacity(512);
+/// The preview of the aeons `cells` names (the open summon list's).
+#[cfg(test)]
+pub fn read<S: Source>(mem: &mut Overlay<'_, S>, cells: &[u16]) -> Preview {
+    read_cached(mem, cells, &mut Cache::default())
+}
+
+/// Encodes "FXAE" into `out`, reusing its capacity across calls (zero allocation after warm-up).
+pub fn encode_into(out: &mut Vec<u8>, update: u32, p: Option<&Preview>) {
+    out.clear();
     out.extend_from_slice(&MAGIC.to_le_bytes());
     out.extend_from_slice(&VERSION.to_le_bytes());
     #[allow(clippy::cast_possible_truncation)]
@@ -256,7 +289,7 @@ pub fn encode(update: u32, p: Option<&Preview>) -> Vec<u8> {
     out.extend_from_slice(&update.to_le_bytes());
     let Some(p) = p else {
         out.extend_from_slice(&[0, 0, 0, 0]);
-        return out;
+        return;
     };
     let aeons = &p.aeons[..p.aeons.len().min(usize::from(LAST_AEON - FIRST_AEON + 1))];
     #[allow(clippy::cast_possible_truncation)] // at most 10 each
@@ -286,6 +319,14 @@ pub fn encode(update: u32, p: Option<&Preview>) -> Vec<u8> {
             out.extend_from_slice(&id.to_le_bytes());
         }
     }
+}
+
+/// The "FXAE" bytes `ffxu_battle_aeons` hands out (`native/include/ffx_unity_battle.h`).
+#[cfg(test)]
+#[must_use]
+pub fn encode(update: u32, p: Option<&Preview>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(512);
+    encode_into(&mut out, update, p);
     out
 }
 
@@ -440,5 +481,26 @@ mod tests {
         assert!(p.aeons[0].commands.len() <= MAX_COMMANDS);
         let b = encode(0, Some(&p));
         assert!(b.len() < 4096);
+    }
+
+    #[test]
+    fn status_rom_cache_reuses_records_and_encode_into_reuses_capacity() {
+        let m = game();
+        let mut cache = Cache::default();
+        let first = read_cached(&mut Overlay::new(&m), &[8], &mut cache);
+        assert_eq!(first.aeons[0].commands, [0x3001, 0x3004]);
+        // Overwrite the ROM list bytes at the same pointer: a cached read must not rescan them
+        m.put(ROM + 0x20, &[0xff]);
+        let second = read_cached(&mut Overlay::new(&m), &[8], &mut cache);
+        assert_eq!(second.aeons[0].commands, [0x3001, 0x3004]);
+        // encode_into reuses buffer capacity without reallocating after warm-up
+        let mut buf = Vec::with_capacity(512);
+        encode_into(&mut buf, 1, Some(&first));
+        let ptr = buf.as_ptr();
+        let cap = buf.capacity();
+        encode_into(&mut buf, 2, Some(&second));
+        assert_eq!(buf.as_ptr(), ptr);
+        assert_eq!(buf.capacity(), cap);
+        assert_eq!(u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]), 2);
     }
 }

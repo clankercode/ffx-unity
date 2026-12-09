@@ -931,8 +931,8 @@ card's text `LABEL-card.txt` go to `--aeon-shots=DIR` (default `aeon-preview` un
 thread less its waits, render thread, GPU; mean and p95) and the card's own code per frame.
 
 ```
-tools/test-box.sh (not published) --host local-box run --timeout 280 -- --devsave=105 --language=en --assume-focus \
-    --selftest-aeon-preview --battle=34,0,0 --aeon-cost
+tools/test-box.sh (not published) --host local-box run --headless --timeout 280 -- --devsave=95 --language=en --assume-focus \
+    --selftest-aeon-preview --battle=34,0,0 --party=01000405ff020306 --aeon-cost
 ```
 
 ## Gear comparison in battle (lane B80)

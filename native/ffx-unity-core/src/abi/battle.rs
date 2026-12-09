@@ -47,12 +47,22 @@ pub unsafe extern "C" fn ffxu_battle_spoil_models(g: *mut Game, out: *mut u16, c
     i32::try_from(n).unwrap_or(0)
 }
 
-/// The bytes the last `ffxu_battle_aeons` handed out.
-static AEONS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+struct HeldAeons {
+    update: u32,
+    had: bool,
+    bytes: Vec<u8>,
+}
+
+/// The bytes the last `ffxu_battle_aeons` handed out (reused across calls).
+static AEONS: Mutex<HeldAeons> = Mutex::new(HeldAeons {
+    update: 0,
+    had: false,
+    bytes: Vec::new(),
+});
 
 /// Lane B189: the newest update's summon-list aeons ("FXAE",
-/// `aeon_preview::encode`), read only while a Summon list is open. Kept apart
-/// from `ffxu_battle_view` so the "FXBV" layout other lanes extend is not
+/// `aeon_preview::encode_into`), read only while a Summon list is open. Kept
+/// apart from `ffxu_battle_view` so the "FXBV" layout other lanes extend is not
 /// touched. Returns 1 with bytes (a header with no aeons outside a summon list),
 /// 0 without a game.
 #[unsafe(no_mangle)]
@@ -66,8 +76,13 @@ pub unsafe extern "C" fn ffxu_battle_aeons(g: *mut Game, out: *mut Buf) -> i32 {
         with_game(g, |_| {
             let Ok(mut held) = AEONS.lock() else { return 0 };
             let v = crate::battle::view();
-            *held = crate::aeon_preview::encode(v.update, v.aeons.as_ref());
-            *out = Buf::from_slice(&held);
+            let has = v.aeons.is_some();
+            if held.bytes.is_empty() || v.update == 0 || held.update != v.update || held.had != has {
+                crate::aeon_preview::encode_into(&mut held.bytes, v.update, v.aeons.as_ref());
+                held.update = v.update;
+                held.had = has;
+            }
+            *out = Buf::from_slice(&held.bytes);
             i32::from(!out.ptr.is_null())
         })
     }
