@@ -18,7 +18,9 @@ const FOLDER: u32 = 0x00ce_6ee0;
 const FOLDER_SET: u32 = 0x00ce_72e0;
 const MANAGER: u32 = 0x00ce_81f4;
 const CHECK_CRC: u32 = 0x0064_7d70;
-const CONTEXT: u32 = 0x0132_6b28;
+/// `g_AtelCurrentCtrl`: the running event's ctrl work (0 before the first event).
+pub(super) const SCRIPT_CONTEXT: u32 = 0x0132_6b28;
+const CONTEXT: u32 = SCRIPT_CONTEXT;
 const CTRL_WORKS: u32 = 0x0132_5ba0;
 const ANYWHERE_FOLDER: &str = "C:\\FFXDocuments\\";
 
@@ -82,6 +84,40 @@ fn private_anywhere(classic: &Path) -> Result<PathBuf, String> {
         }
     }
     Ok(dir)
+}
+
+pub(super) fn validate_bytes(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() != SIZE as usize {
+        return Err("Expected a PC save.".into());
+    }
+    if [0, TITLE as u16, OPENING as u16].contains(&u16::from_le_bytes([bytes[0xfa], bytes[0xfb]])) {
+        return Err("This save does not return to a playable map.".into());
+    }
+    let stored = u16::from_le_bytes([bytes[0x1a], bytes[0x1b]]);
+    let word_at = ffx_system::save::CRC_WORD as usize;
+    let data_at = ffx_system::save::CRC_DATA as usize;
+    let data_len = ffx_system::save::CRC_LEN as usize;
+    let word = u32::from_le_bytes([
+        bytes[word_at],
+        bytes[word_at + 1],
+        bytes[word_at + 2],
+        bytes[word_at + 3],
+    ]);
+    if u32::from(stored) != word {
+        return Err("Save CRC does not match.".into());
+    }
+    let mut copy = bytes[data_at..data_at + data_len].to_vec();
+    let rel = word_at - data_at;
+    copy[rel..rel + 4].fill(0);
+    if ffx_menu::tk::crc(&copy) != stored {
+        return Err("Save CRC does not match.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn validate_load(bytes: &[u8], elsewhere: bool) -> Result<PathBuf, String> {
+    validate_bytes(bytes)?;
+    prepare_target(elsewhere)
 }
 
 pub(super) fn prepare_target(elsewhere: bool) -> Result<PathBuf, String> {
@@ -153,12 +189,17 @@ pub(super) fn load(
     // again after play keeps that game's maps there (the owner's "Load
     // requires the title screen", shown on the title, 2026-12-04).
     let field = eligibility(exec)?;
-    match load_eligibility(exec, field) {
-        1 => (),
-        3 => return Err("Not in battle.".into()),
+    let place = load_eligibility(exec, field);
+    match place {
+        1 | 7 => (),
+        3 => return Err("Not in battle: leave the battle first.".into()),
         5 => return Err("Not while the map is changing.".into()),
         6 => return Err("The title screen is not ready yet.".into()),
-        _ => return Err("Load requires the title screen or free control in the field.".into()),
+        8 => return Err("Close the save screen first.".into()),
+        9 => return Err("Not during name entry.".into()),
+        10 => return Err("Not during a blitzball match.".into()),
+        11 => return Err("Not during game over.".into()),
+        _ => return Err("The game has not started yet.".into()),
     }
     if [0, TITLE as u16, OPENING as u16].contains(&u16::from_le_bytes([bytes[0xfa], bytes[0xfb]])) {
         return Err("This save does not return to a playable map.".into());
@@ -236,4 +277,38 @@ pub(super) fn load(
         "Loaded Classic save."
     }
     .into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_pack(map: u16) -> Vec<u8> {
+        let mut bytes = vec![0u8; SIZE as usize];
+        bytes[0xfa..0xfc].copy_from_slice(&map.to_le_bytes());
+        let data_at = ffx_system::save::CRC_DATA as usize;
+        let data_len = ffx_system::save::CRC_LEN as usize;
+        let word_at = ffx_system::save::CRC_WORD as usize;
+        let crc = ffx_menu::tk::crc(&bytes[data_at..data_at + data_len]);
+        bytes[0x1a..0x1c].copy_from_slice(&crc.to_le_bytes());
+        bytes[word_at..word_at + 4].copy_from_slice(&u32::from(crc).to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn validate_bytes_checks_size_playable_map_and_crc() {
+        let ok = valid_pack(70);
+        assert!(validate_bytes(&ok).is_ok());
+        assert!(validate_bytes(&ok[..100]).is_err(), "short save");
+        for bad_map in [0u16, TITLE as u16, OPENING as u16] {
+            let err = validate_bytes(&valid_pack(bad_map)).unwrap_err();
+            assert!(err.contains("playable map"), "map {bad_map}: {err}");
+        }
+        let mut flipped = ok.clone();
+        flipped[0x100] ^= 1;
+        assert!(validate_bytes(&flipped).unwrap_err().contains("CRC"));
+        let mut bad_word = ok;
+        bad_word[ffx_system::save::CRC_WORD as usize] ^= 1;
+        assert!(validate_bytes(&bad_word).unwrap_err().contains("CRC"));
+    }
 }

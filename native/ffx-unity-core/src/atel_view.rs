@@ -613,7 +613,7 @@ fn active_controllers(arena: &Arc<Arena>) -> Vec<ControllerSummary> {
     out
 }
 
-fn parse_script_from_arena(arena: &Arena, block: u32, block_len: u32) -> Result<Script, String> {
+pub(crate) fn parse_script_from_arena(arena: &Arena, block: u32, block_len: u32) -> Result<Script, String> {
     if block == 0 || block_len < 0x38 {
         return Err("script block is not mapped in memory".into());
     }

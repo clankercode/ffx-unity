@@ -765,8 +765,11 @@ namespace FFXU.Tests.EditMode
             lid.transform.SetParent(root.transform, false);
             try
             {
-                var blink = ProceduralBlink.TryCreate("c106", root.transform, 1);
+                // lane B166: the lids come from the shown model's rig map (Lulu's Eyelid.R chain, element 232)
+                Assert.IsNull(ProceduralBlink.TryCreate("c106", root.transform, 1, null), "no map: no blink");
+                var blink = ProceduralBlink.TryCreate("c106", root.transform, 1, RigMapTests.EyelidMap("c106", 231, 232));
                 Assert.IsNotNull(blink);
+                Assert.AreEqual(1, blink!.LidCount, "Lulu blinks with her visible eye's lid only");
                 int[] fpsModes = { 30, 60, 144 };
                 uint upd = 10;
                 foreach (int fps in fpsModes)

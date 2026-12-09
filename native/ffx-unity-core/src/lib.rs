@@ -1,4 +1,5 @@
 mod abi;
+mod abilities; // lane B152 (abilities-page): Triangle-menu Abilities page state
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
@@ -24,12 +25,16 @@ mod esc;
 mod flash;
 mod fmod_trace;
 mod formation; // lane B117 (formation): Triangle-menu Formation page state
+mod blitz; // lane B154 (blitz-ui): blitzball match state
+mod equipment; // lane B153 (equipment-page): Triangle-menu Equipment page state
+mod party_picker; // lane B150 (party-picker): the Triangle menu's character selects
 mod fxevents;
 mod fxglow;
 mod fxtopology;
 mod fxowner;
 mod game;
 mod heading; // lane B39 (first-person-turn)
+mod items; // lane B151 (items-page): Triangle › Items page state
 mod hidden; // lane B69 (hidden-power): the game's picture work stops while minimized
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
@@ -37,6 +42,7 @@ mod map_jump; // lane B66 (room-warp)
 mod media;
 mod message_text;
 mod movie_eof;
+mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)

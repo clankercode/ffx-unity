@@ -57,7 +57,7 @@ can also be set for one run:
 | `MapRenderer.cs` | The command buffers that draw the picture. |
 | `MapBackdrop.cs` | Full-screen backdrop blur behind the room map (`CausticGlass` / `MaskedBlurPass` via `LookPasses`). |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
-| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). |
+| `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. |
 | `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
