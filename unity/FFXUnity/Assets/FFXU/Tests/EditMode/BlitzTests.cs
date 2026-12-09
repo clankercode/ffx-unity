@@ -491,6 +491,7 @@ namespace FFXU.Tests
         [Test]
         public void ABareLineHasNoBandByDefault()
         {
+            bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground; // review of B184: restored
             UnityEngine.GameObject host = null;
             FFXU.Runtime.UI.MessageView view = null;
             try
@@ -511,6 +512,7 @@ namespace FFXU.Tests
             }
             finally
             {
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
                 view?.Dispose();
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
@@ -521,6 +523,7 @@ namespace FFXU.Tests
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
+            bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground; // review of B184: restored
             UnityEngine.GameObject host = null;
             FFXU.Runtime.UI.MessageView view = null;
             try
@@ -543,6 +546,7 @@ namespace FFXU.Tests
             }
             finally
             {
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
                 view?.Dispose();
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);

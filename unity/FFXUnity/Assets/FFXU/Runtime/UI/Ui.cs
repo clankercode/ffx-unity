@@ -972,7 +972,12 @@ namespace FFXU.Runtime.UI
             Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
+            // review of lane B184: the subtitle face and its CJK bold faces too (its list also holds the regular
+            // fallbacks, destroyed once above)
+            foreach (var font in _subtitleFallbacks)
+                if (font != null && !_fontFallbacks.Contains(font)) Destroy(font);
             foreach (var font in _fontFallbacks) Destroy(font);
+            if (_subtitleFont != null) Destroy(_subtitleFont);
             if (_textFont != null) Destroy(_textFont);
         }
 
