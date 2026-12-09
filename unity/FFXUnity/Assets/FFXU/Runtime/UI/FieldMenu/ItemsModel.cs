@@ -171,6 +171,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const int MaxVisibleTwoColRows = 10;
         public const int MaxVisibleTwoColCells = MaxVisibleTwoColRows * 2;
         public const int MaxVisibleGearRows = 9;
+        public const int DefaultTargetVisibleLines = 5;
 
         private static readonly string[] DefaultBarLabels = { "Use", "Sort", "Sort Equipment", "Key Items" };
         private static readonly string[] DefaultSortLabels = { "Manual", "Auto" };
@@ -205,7 +206,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         public int TargetItemIcon { get; private set; } = -1;
         public string TargetItemCount { get; private set; } = "";
         public string TargetSubPrompt { get; private set; } = "";
+        public int TargetFitLines = DefaultTargetVisibleLines;
+        public int TargetTotal { get; private set; }
+        public ListWindow TargetWindow { get; private set; }
+        public string TargetScrollText { get; private set; } = "";
 
+        public int FitTwoColLines = MaxVisibleTwoColRows;
+        public int FitGearLines = MaxVisibleGearRows;
+        public ListWindow ListWindow { get; private set; }
         public int NonEmptyCount { get; private set; }
         public int ListTop { get; private set; }
         public int ListTotal { get; private set; }
@@ -218,7 +226,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         public readonly List<ItemsGearRow> GearRows = new(MaxVisibleGearRows);
         public readonly List<ItemsTargetEntry> Targets = new(ItemsState.MaxTargets);
 
-        public void Build(ItemsState state, Snapshot? snapshot, IItemsTextResolver text)
+        public void Build(
+            ItemsState state,
+            Snapshot? snapshot,
+            IItemsTextResolver text,
+            int listScrollOverride = -1,
+            int targetScrollOverride = -1)
         {
             BarTabs.Clear();
             SortChoices.Clear();
@@ -230,6 +243,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 Visible = false;
                 SubMenuOpen = state?.SubMenuOpen == true;
+                ListWindow = default;
+                TargetWindow = default;
+                TargetTotal = 0;
+                TargetScrollText = "";
                 return;
             }
 
@@ -271,45 +288,35 @@ namespace FFXU.Runtime.UI.FieldMenu
                 }
             }
 
-            // ---- Main list (Items, Key Items, or Equipment) ----
-            ListTop = Math.Max(0, state.ListTop);
+            // ---- Main list (Items, Key Items, or Equipment) via shared ListWindow ----
             ListTotal = Math.Max(0, state.ListTotal);
-            ListVisibleRows = state.ListVisibleRows > 0
-                ? state.ListVisibleRows
-                : (ListView == ItemsListView.Gear ? MaxVisibleGearRows : MaxVisibleTwoColRows);
+            int maxCap = ListView == ItemsListView.Gear
+                ? Math.Clamp(FitGearLines, 1, MaxVisibleGearRows)
+                : Math.Clamp(FitTwoColLines, 1, MaxVisibleTwoColRows);
+            int desiredVis = state.ListVisibleRows > 0
+                ? Math.Clamp(state.ListVisibleRows, 1, maxCap)
+                : maxCap;
 
             int selectedKernelId = 0;
             if (ListView == ItemsListView.Gear)
             {
-                BuildGearList(state, text);
+                BuildGearList(state, text, desiredVis, listScrollOverride);
             }
             else
             {
-                selectedKernelId = BuildTwoColList(state, text);
+                selectedKernelId = BuildTwoColList(state, text, desiredVis, listScrollOverride);
             }
 
             // ---- Scroll bar metrics ----
-            int maxTop = Math.Max(0, ListRows - ListVisibleRows);
-            ShowScrollBar = ListRows > ListVisibleRows && EmptyMessage.Length == 0;
-            ScrollFraction = maxTop > 0 ? Math.Clamp((float)ListTop / maxTop, 0f, 1f) : 0f;
-            ScrollThumbFraction = ListRows > 0 ? Math.Clamp((float)ListVisibleRows / ListRows, 0.12f, 1f) : 1f;
-            if (EmptyMessage.Length == 0 && ListRows > 0)
-            {
-                int shownStart = ListView == ItemsListView.Gear ? ListTop + 1 : ListTop * 2 + 1;
-                int shownEnd = ListView == ItemsListView.Gear
-                    ? Math.Min(ListTotal, ListTop + ListVisibleRows)
-                    : Math.Min(ListTotal, (ListTop + ListVisibleRows) * 2);
-                ScrollText = ListTotal > 0 ? $"{shownStart}–{Math.Max(shownStart, shownEnd)} / {ListTotal}" : "";
-            }
-            else
-            {
-                ScrollText = "";
-            }
+            ShowScrollBar = ListWindow.CanScroll && EmptyMessage.Length == 0;
+            ScrollFraction = ListWindow.ScrollFraction;
+            ScrollThumbFraction = ListWindow.ThumbFraction;
+            ScrollText = EmptyMessage.Length == 0 ? ListWindow.AlwaysItemRangeText() : "";
 
-            // ---- Target select ----
+            // ---- Target select (windowed via shared ListWindow so >5 aeons scroll cleanly) ----
             if (TargetOpen)
             {
-                BuildTargets(state, text);
+                BuildTargets(state, text, targetScrollOverride);
                 if (state.TargetItemId != 0) selectedKernelId = state.TargetItemId;
             }
             else
@@ -319,6 +326,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 TargetItemIcon = -1;
                 TargetItemCount = "";
                 TargetSubPrompt = "";
+                TargetTotal = 0;
+                TargetWindow = default;
+                TargetScrollText = "";
             }
 
             // ---- Help line (live game help first, kernel description fallback) ----
@@ -341,7 +351,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Hint = BuildHint(state);
         }
 
-        private int BuildTwoColList(ItemsState state, IItemsTextResolver text)
+        private int BuildTwoColList(ItemsState state, IItemsTextResolver text, int visibleRows, int scrollOverride)
         {
             bool isKeyItems = ListView == ItemsListView.KeyItems;
             bool isManualSort = state.Focus == ItemsFocus.ItemListSort;
@@ -352,7 +362,13 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (!state.Items[i].Empty) nonEmpty++;
             }
             NonEmptyCount = nonEmpty;
-            ListRows = state.ListRows > 0 ? state.ListRows : (total + 1) / 2;
+
+            int prefFirst = scrollOverride >= 0 ? scrollOverride : Math.Max(0, state.ListTop);
+            int cursor = ListFocused ? state.ListCursor : -1;
+            ListWindow = ListWindow.Compute(total, 2, visibleRows, prefFirst, cursor, pinCursor: scrollOverride < 0);
+            ListRows = state.ListRows > 0 ? Math.Max(state.ListRows, ListWindow.TotalLines) : ListWindow.TotalLines;
+            ListVisibleRows = ListWindow.VisibleLines;
+            ListTop = ListWindow.FirstLine;
 
             if (nonEmpty == 0 && !isManualSort)
             {
@@ -361,9 +377,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             EmptyMessage = "";
 
-            int visRows = Math.Min(ListVisibleRows, MaxVisibleTwoColRows);
-            int firstFlat = ListTop * 2;
-            int maxCells = visRows * 2;
+            int firstFlat = ListWindow.FirstItem;
+            int maxCells = ListWindow.ItemCount;
             int selectedId = 0;
 
             for (int c = 0; c < maxCells; c++)
@@ -402,7 +417,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             return selectedId;
         }
 
-        private void BuildGearList(ItemsState state, IItemsTextResolver text)
+        private void BuildGearList(ItemsState state, IItemsTextResolver text, int visibleRows, int scrollOverride)
         {
             bool isManualSort = state.Focus == ItemsFocus.GearListSort;
             int total = Math.Min(state.ListTotal, ItemsState.MaxGear);
@@ -412,7 +427,13 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (state.Gear[i].Occupied) nonEmpty++;
             }
             NonEmptyCount = nonEmpty;
-            ListRows = state.ListRows > 0 ? state.ListRows : total;
+
+            int prefFirst = scrollOverride >= 0 ? scrollOverride : Math.Max(0, state.ListTop);
+            int cursor = ListFocused ? state.ListCursor : -1;
+            ListWindow = ListWindow.Compute(total, 1, visibleRows, prefFirst, cursor, pinCursor: scrollOverride < 0);
+            ListRows = state.ListRows > 0 ? Math.Max(state.ListRows, ListWindow.TotalLines) : ListWindow.TotalLines;
+            ListVisibleRows = ListWindow.VisibleLines;
+            ListTop = ListWindow.FirstLine;
 
             if (nonEmpty == 0 && !isManualSort)
             {
@@ -421,10 +442,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             EmptyMessage = "";
 
-            int visRows = Math.Min(ListVisibleRows, MaxVisibleGearRows);
-            for (int r = 0; r < visRows; r++)
+            for (int r = 0; r < ListWindow.ItemCount; r++)
             {
-                int idx = ListTop + r;
+                int idx = ListWindow.FirstItem + r;
                 if (idx >= total) break;
                 var g = state.Gear[idx];
                 bool empty = !g.Occupied;
@@ -467,7 +487,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             return string.Join(" · ", parts);
         }
 
-        private void BuildTargets(ItemsState state, IItemsTextResolver text)
+        private void BuildTargets(ItemsState state, IItemsTextResolver text, int targetScrollOverride)
         {
             ushort itemId = state.TargetItemId;
             TargetItemName = itemId != 0 ? text.Kernel(itemId) : "Item";
@@ -476,11 +496,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             TargetItemCount = remaining > 0 ? $"×{remaining}" : "";
             TargetHeader = state.TargetAeons ? "Use on Aeon" : "Use on Party";
             TargetSubPrompt = state.TargetSingle
-                ? "Choose a party member"
+                ? (state.TargetAeons ? "Choose an aeon" : "Choose a party member")
                 : (state.TargetMask != 0 ? "Applies to all valid members · Confirm to use" : "No member needs this item");
 
             int count = Math.Min(state.TargetCount, ItemsState.MaxTargets);
-            for (int i = 0; i < count; i++)
+            TargetTotal = count;
+            int vis = Math.Clamp(TargetFitLines, 1, ItemsState.MaxTargets);
+            int prefFirst = targetScrollOverride >= 0 ? targetScrollOverride : TargetWindow.FirstLine;
+            int cursor = state.TargetSingle ? state.TargetCursor : -1;
+            TargetWindow = ListWindow.Compute(count, 1, vis, prefFirst, cursor,
+                pinCursor: targetScrollOverride < 0 && state.TargetSingle);
+            TargetScrollText = TargetWindow.ItemRangeText();
+
+            int start = TargetWindow.FirstItem;
+            int end = Math.Min(count, start + TargetWindow.ItemCount);
+            for (int i = start; i < end; i++)
             {
                 var t = state.Targets[i];
                 bool valid = state.IsTargetValid(i);
@@ -560,7 +590,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         };
 
         /// <summary>Fast fingerprint to skip DOM updates when nothing on the Items page changed.</summary>
-        public static ulong ChangeKey(ItemsState state, Snapshot? snapshot, bool classic)
+        public static ulong ChangeKey(
+            ItemsState state,
+            Snapshot? snapshot,
+            bool classic,
+            int listScrollOverride = -1,
+            int targetScrollOverride = -1)
         {
             unchecked
             {
@@ -568,6 +603,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 void Mix(ulong v) { h ^= v; h *= 1099511628211UL; }
 
                 Mix(classic ? 1UL : 0UL);
+                Mix((ulong)(listScrollOverride + 2));
+                Mix((ulong)(targetScrollOverride + 2));
                 Mix(state.Flags);
                 Mix((ulong)state.Focus);
                 Mix((ulong)state.ListView);

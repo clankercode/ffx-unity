@@ -30,12 +30,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _tabRow;
         private readonly Button[] _tabButtons = new Button[5];
         private readonly int[] _tabCategory = new int[5];
-        private readonly VisualElement _listPane, _grid, _scrollTrack, _scrollThumb;
+        private readonly VisualElement _listPane, _grid;
+        private readonly MenuScrollBar _listScrollBar;
         private readonly Label _scrollLabel, _emptyLabel;
         private readonly Cell[] _cells = new Cell[AbilitiesModel.MaxVisibleLines * AbilitiesModel.Columns];
         private readonly Label _detailName, _detailMeta, _detailUse, _description;
-        private readonly VisualElement _targetPane, _targetList;
-        private readonly Label _targetHeader, _targetSub;
+        private readonly VisualElement _targetPane, _targetContent, _targetList;
+        private readonly MenuScrollBar _targetScrollBar;
+        private readonly Label _targetHeader, _targetScrollLabel, _targetSub;
         private readonly TargetSlot[] _targets = new TargetSlot[AbilitiesModel.MaxTargets];
         private readonly Label _hint;
         private readonly Button _back;
@@ -51,8 +53,16 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _listRow;
         /// <summary>One list line: a cell's height plus its bottom margin (ffxu-abilities.uss).</summary>
         private const float LinePixels = 35f;
+        /// <summary>One target row height plus bottom margin (ffxu-abilities.uss).</summary>
+        private const float TargetLinePixels = 52f;
         private ulong _key;
         private double _lastWheelAt;
+        private int _listScrollOverride = -1;
+        private int _targetScrollOverride = -1;
+        private int _lastCursor = -1;
+        private byte _lastChr = 0xff;
+        private int _lastTargetCursor = -1;
+        private bool _lastTargetOpen;
 
         /// <summary>Main-thread cost hooks for the self-test (stopwatch ticks per Render / Pump).</summary>
         internal static Action<long>? RenderCost;
@@ -156,10 +166,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 RegisterPointer(c.Root, () => OnCell(c.Index), c);
                 _cells[i] = c;
             }
-            _scrollTrack = Box(listRow, "abilities-scroll-track");
-            _scrollTrack.pickingMode = PickingMode.Ignore;
-            _scrollThumb = Box(_scrollTrack, "abilities-scroll-thumb");
-            _scrollThumb.pickingMode = PickingMode.Ignore;
+            _listScrollBar = new MenuScrollBar(listRow, "abilities-scroll-track", "abilities-scroll-track",
+                "abilities-scroll-thumb", SeekListLine);
 
             var side = Box(body, "abilities-side");
             var detail = Box(side, "abilities-detail");
@@ -169,16 +177,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             _detailUse = Ui.Label(detail, "abilities-detail-use", "");
 
             _targetPane = Box(side, "abilities-target-pane");
-            _targetPane.RegisterCallback<WheelEvent>(OnWheel);
-            _targetHeader = Ui.Label(_targetPane, "abilities-target-header", "");
+            _targetPane.RegisterCallback<WheelEvent>(OnTargetWheel);
+            var targetHead = Box(_targetPane, "abilities-target-head");
+            _targetHeader = Ui.Label(targetHead, "abilities-target-header", "");
+            _targetScrollLabel = Ui.Label(targetHead, "abilities-scroll-label", "");
             _targetSub = Ui.Label(_targetPane, "abilities-target-sub", "");
-            _targetList = Box(_targetPane, "abilities-target-list");
+            _targetContent = Box(_targetPane, "abilities-target-content");
+            _targetList = Box(_targetContent, "abilities-target-list");
             for (int i = 0; i < _targets.Length; i++)
             {
                 var t = new TargetSlot(_targetList, i);
                 RegisterPointer(t.Root, () => OnTarget(t.Row), t);
                 _targets[i] = t;
             }
+            _targetScrollBar = new MenuScrollBar(_targetContent, "abilities-target-scroll-track", "abilities-scroll-track",
+                "abilities-scroll-thumb", SeekTargetLine);
             Ui.Show(_targetPane, false);
 
             // ---- footer ----
@@ -191,6 +204,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             // the list draws as many lines as the panel has room for (4:3 with B150's strip on top has fewer)
             _panel.RegisterCallback<GeometryChangedEvent>(_ => FitList());
             _layer.RegisterCallback<GeometryChangedEvent>(_ => FitList());
+            _targetContent.RegisterCallback<GeometryChangedEvent>(_ => FitTargetList());
 
             SyncLook();
             Ui.Show(_layer, false);
@@ -205,14 +219,52 @@ namespace FFXU.Runtime.UI.FieldMenu
             float layer = _layer.contentRect.height, panel = _panel.layout.height, list = _listRow.layout.height;
             if (!(layer > 1f) || !(panel > 1f) || float.IsNaN(list)) return;
             float tallest = layer * 0.92f;
-            int fit = Math.Max(1, (int)((tallest - (panel - list) + 3f) / LinePixels));
-            if (fit == _model.FitLines) return;
-            _model.FitLines = fit;
-            _hasKey = false; // redraw with the new count on the next update
+            int fit = ListWindow.FitLines(tallest - (panel - list) + 1f, LinePixels, 1, AbilitiesModel.MaxVisibleLines);
+            if (fit != _model.FitLines)
+            {
+                _model.FitLines = fit;
+                _hasKey = false; // redraw with the new count on the next update
+            }
+            FitTargetList();
+        }
+
+        private void FitTargetList()
+        {
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _targetContent.layout.height;
+            float avail;
+            if (layer > 1f && panel > 1f && !float.IsNaN(content))
+                avail = Math.Max(content, layer * 0.92f - (panel - content));
+            else
+                avail = _targetContent.contentRect.height;
+            if (!(avail > 1f)) return;
+            int fit = ListWindow.FitLines(avail, TargetLinePixels, 1, AbilitiesModel.MaxTargets);
+            if (fit == _model.TargetFitLines) return;
+            _model.TargetFitLines = fit;
+            _hasKey = false;
+        }
+
+        private void SeekListLine(int line)
+        {
+            if (!_visible || !_model.ListWindow.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
+            if (clamped == _listScrollOverride) return;
+            _listScrollOverride = clamped;
+            _hasKey = false;
+        }
+
+        private void SeekTargetLine(int line)
+        {
+            if (!_visible || !_model.TargetOpen || !_model.TargetWindow.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _model.TargetWindow.TotalLines, _model.TargetWindow.VisibleLines);
+            if (clamped == _targetScrollOverride) return;
+            _targetScrollOverride = clamped;
+            _hasKey = false;
         }
 
         /// <summary>For the checks: the list's lines at the current size.</summary>
         internal int FitLinesForTest => _model.FitLines;
+        internal int TargetFitLinesForTest => _model.TargetFitLines;
+        internal void SeekTargetForTest(int line) => SeekTargetLine(line);
 
         private static VisualElement Box(VisualElement parent, string cls)
         {
@@ -266,9 +318,23 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             _driver.Observe(_state);
 
+            if (_state.Cursor != _lastCursor || _state.Chr != _lastChr)
+            {
+                _lastCursor = _state.Cursor;
+                _lastChr = _state.Chr;
+                _listScrollOverride = -1;
+            }
+            if (_state.TargetCursor != _lastTargetCursor || _state.TargetOpen != _lastTargetOpen)
+            {
+                _lastTargetCursor = _state.TargetCursor;
+                _lastTargetOpen = _state.TargetOpen;
+                _targetScrollOverride = -1;
+            }
+
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("abilities-classic", classic);
-            ulong key = AbilitiesModel.ChangeKey(_state, s, classic, text.Language, Text.ButtonGlyphs.Version);
+            ulong key = AbilitiesModel.ChangeKey(_state, s, classic, text.Language, Text.ButtonGlyphs.Version,
+                _listScrollOverride, _targetScrollOverride);
             // the picker renders first each update: what it shows decides the page's own target list and buttons
             var picker = _ui?.Field?.Picker;
             bool cards = picker is { CardsOpen: true }, strip = picker is { StripOpen: true };
@@ -277,7 +343,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_visible && _hasKey && key == _key && !pickerChanged) return;
             _hasKey = true; _key = key;
             _text.Bind(text, s);
-            _model.Build(_state, s, _text);
+            _model.Build(_state, s, _text, _listScrollOverride, _targetScrollOverride);
             if (!_model.Visible) { Hide(); return; }
             Apply(log: true);
         }
@@ -375,13 +441,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             // a wrapped grid reports one line's height to the layout: give it its lines' height so the panel sizes to it
             float gridHeight = Math.Max(1, _model.VisibleLines) * LinePixels;
             if (!Mathf.Approximately(_grid.style.height.value.value, gridHeight)) _grid.style.height = gridHeight;
-            Ui.Show(_scrollTrack, _model.ShowScrollBar);
-            if (_model.ShowScrollBar)
-            {
-                float thumb = _model.ScrollThumbFraction * 100f;
-                _scrollThumb.style.height = Length.Percent(thumb);
-                _scrollThumb.style.top = Length.Percent(_model.ScrollFraction * (100f - thumb));
-            }
+            _listScrollBar.Apply(_model.ListWindow);
 
             Ui.Text(_detailName, _model.DetailName);
             Ui.Text(_detailMeta, _model.DetailMeta);
@@ -394,12 +454,14 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (ownTargets)
             {
                 Ui.Text(_targetHeader, _model.TargetHeader);
+                Ui.Text(_targetScrollLabel, _model.TargetScrollText);
                 Ui.Text(_targetSub, _model.TargetSubPrompt);
                 for (int i = 0; i < _targets.Length; i++)
                 {
                     if (i < _model.Targets.Count) _targets[i].Bind(_model.Targets[i]);
                     else _targets[i].Hide();
                 }
+                _targetScrollBar.Apply(_model.TargetWindow);
             }
 
             Ui.Text(_hint, _model.Hint);
@@ -409,6 +471,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void Hide()
         {
             _visible = false; _hasKey = false; _pickerCards = false; _pickerStrip = false;
+            _listScrollOverride = -1; _targetScrollOverride = -1;
+            _lastCursor = -1; _lastChr = 0xff; _lastTargetCursor = -1; _lastTargetOpen = false;
             _driver.Reset();
             _taps.ClearAll(null);
             Ui.Show(_layer, false);
@@ -435,11 +499,33 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnWheel(WheelEvent e)
         {
             if (!_visible) return;
-            if (_model.TargetOpen && !_model.TargetSingle) return;
+            if (_model.TargetOpen) { OnTargetWheel(e); return; }
             double now = Now;
             e.StopPropagation();
             if (now - _lastWheelAt < 0.06) return;
             _lastWheelAt = now;
+            _listScrollOverride = -1;
+            if (e.delta.y > 0.01f) _driver.Tap(AbilitiesDriver.ScanDown, _state, now);
+            else if (e.delta.y < -0.01f) _driver.Tap(AbilitiesDriver.ScanUp, _state, now);
+        }
+
+        private void OnTargetWheel(WheelEvent e)
+        {
+            if (!_visible || !_model.TargetOpen) return;
+            e.StopPropagation();
+            if (!_model.TargetSingle)
+            {
+                if (_model.TargetWindow.CanScroll && Math.Abs(e.delta.y) > 0.01f)
+                {
+                    int cur = _targetScrollOverride >= 0 ? _targetScrollOverride : _model.TargetWindow.FirstLine;
+                    SeekTargetLine(ListWindow.Step(cur, e.delta.y > 0f ? 1 : -1, _model.TargetWindow.TotalLines, _model.TargetWindow.VisibleLines));
+                }
+                return;
+            }
+            double now = Now;
+            if (now - _lastWheelAt < 0.06) return;
+            _lastWheelAt = now;
+            _targetScrollOverride = -1;
             if (e.delta.y > 0.01f) _driver.Tap(AbilitiesDriver.ScanDown, _state, now);
             else if (e.delta.y < -0.01f) _driver.Tap(AbilitiesDriver.ScanUp, _state, now);
         }
