@@ -96,7 +96,8 @@ namespace FFXU.Tests
                 var mf = go.AddComponent<MeshFilter>();
                 var mr = go.AddComponent<MeshRenderer>();
                 mf.sharedMesh = finnedMesh;
-                var inst = new ClassicLibrary.Instance(go, new[] { new ClassicLibrary.Part(mr, finnedMesh, Array.Empty<int>()) });
+                var inst = new ClassicLibrary.Instance(go);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, finnedMesh, default, 0, 0));
 
                 var sampler = new BodySampler();
                 var pts = new Vector3[PyreSmoke.Points];
@@ -117,7 +118,8 @@ namespace FFXU.Tests
                 }
                 bossMesh.vertices = bossVerts;
                 mf.sharedMesh = bossMesh;
-                var bossInst = new ClassicLibrary.Instance(go, new[] { new ClassicLibrary.Part(mr, bossMesh, Array.Empty<int>()) });
+                var bossInst = new ClassicLibrary.Instance(go);
+                bossInst.Parts.Add(new ClassicLibrary.Part(mr, bossMesh, default, 0, 0));
                 int nb = sampler.Sample(bossInst, pts, 456u);
                 Assert.That(nb, Is.EqualTo(PyreSmoke.Points));
                 Assert.That(sampler.BulkRadius, Is.GreaterThan(36f), "bulky boss keeps its large bulk radius");

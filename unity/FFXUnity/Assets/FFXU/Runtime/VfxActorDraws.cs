@@ -99,8 +99,10 @@ namespace FFXU.Runtime
         /// </summary>
         public float Opacity(ushort slot, bool prevShown, float blend, bool cut)
         {
-            bool hasCur = _cur.Count > 0 && _cur.TryGetValue(slot, out var cur) && cur.HasMeshAlpha;
-            bool hasPrev = _prev.Count > 0 && _prev.TryGetValue(slot, out var prev) && prev.HasMeshAlpha;
+            Entry cur = default;
+            Entry prev = default;
+            bool hasCur = _cur.Count > 0 && _cur.TryGetValue(slot, out cur) && cur.HasMeshAlpha;
+            bool hasPrev = _prev.Count > 0 && _prev.TryGetValue(slot, out prev) && prev.HasMeshAlpha;
             if (!hasCur && !hasPrev) return 1f;
             float curAlpha = hasCur ? NormalizeAlpha(cur.Alpha) : 1f;
             if (cut || !prevShown) return curAlpha;

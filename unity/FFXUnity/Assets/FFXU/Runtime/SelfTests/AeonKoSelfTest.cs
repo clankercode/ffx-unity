@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Globalization;
 using System.IO;
 using FFXU.Api;
 using FFXU.Runtime.UI;
@@ -79,8 +80,21 @@ namespace FFXU.Runtime
                         if (now >= _nextTap)
                         {
                             _nextTap = now + 1.0;
-                            game.SetParty(_party);
-                            game.RequestBattle(_battle);
+                            if (_party.Length == 16)
+                            {
+                                var party = new byte[8];
+                                for (int i = 0; i < 8; i++)
+                                    party[i] = byte.Parse(_party.AsSpan(2 * i, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                                game.SetBattleParty(party);
+                            }
+                            var parts = _battle.Split(',');
+                            if (parts.Length == 3)
+                            {
+                                game.RequestBattle(
+                                    int.Parse(parts[0], CultureInfo.InvariantCulture),
+                                    int.Parse(parts[1], CultureInfo.InvariantCulture),
+                                    int.Parse(parts[2], CultureInfo.InvariantCulture));
+                            }
                             Debug.Log($"ffx selftest aeon-ko: requested battle {_battle} party {_party}");
                         }
                         return;
@@ -285,7 +299,7 @@ namespace FFXU.Runtime
             {
                 int id = m.BattleIds[2 * i] | (m.BattleIds[2 * i + 1] << 8);
                 if (id == 0xffff) continue;
-                var label = BattleMenuView.CommandName(text, id);
+                var label = text.Kernel(id);
                 if (string.Equals(label, name, StringComparison.OrdinalIgnoreCase)) return i;
             }
             return -1;
