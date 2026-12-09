@@ -53,6 +53,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _listRow;
         /// <summary>One list line: a cell's height plus its bottom margin (ffxu-abilities.uss).</summary>
         private const float LinePixels = 35f;
+        /// <summary>The unseen tab that keeps the tab row's height when a member has no abilities (lane B182).</summary>
+        private const string TabPlaceholder = "Ability  0";
         /// <summary>One target row height plus bottom margin (ffxu-abilities.uss).</summary>
         private const float TargetLinePixels = 52f;
         private ulong _key;
@@ -157,8 +159,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Label(listHead, "abilities-list-heading", "ABILITY");
             Ui.Label(listHead, "abilities-list-mp-heading", "MP");
             _scrollLabel = Ui.Label(listHead, "abilities-scroll-label", "");
-            _emptyLabel = Ui.Label(_listPane, "abilities-empty", "");
             var listRow = _listRow = Box(_listPane, "abilities-list-content");
+            // lane B182: the "no abilities" line lies over the list's area (absolute), so an empty list keeps the size a
+            // full one has (it was a line of its own above the grid, and the panel grew by its height).
+            _emptyLabel = Ui.Label(listRow, "abilities-empty", "");
             _grid = Box(listRow, "abilities-grid");
             for (int i = 0; i < _cells.Length; i++)
             {
@@ -416,8 +420,15 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 var b = _tabButtons[i];
                 bool shown = i < _model.Tabs.Count;
-                Ui.Show(b, shown);
-                if (!shown) { _tabCategory[i] = -1; continue; }
+                // lane B182: with no tabs (nothing learnt) the first stays as an unseen placeholder, so the row keeps
+                // its height and the page its size
+                Ui.Show(b, shown || i == 0);
+                if (!shown)
+                {
+                    _tabCategory[i] = -1;
+                    if (i == 0 && b.text != TabPlaceholder) b.text = TabPlaceholder;
+                    continue;
+                }
                 var t = _model.Tabs[i];
                 _tabCategory[i] = t.Category;
                 string label = $"{t.Label}  {t.Count}";
@@ -425,7 +436,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 b.EnableInClassList("abilities-tab-active", t.Active);
                 b.SetEnabled(!_model.TargetOpen);
             }
-            Ui.Show(_tabRow, _model.Tabs.Count > 0);
+            var tabsSeen = _model.Tabs.Count > 0 ? Visibility.Visible : Visibility.Hidden;
+            if (_tabRow.style.visibility.value != tabsSeen) _tabRow.style.visibility = tabsSeen;
 
             _listPane.EnableInClassList("abilities-list-focused", _model.ListFocused);
             Ui.Text(_scrollLabel, _model.ScrollText);
