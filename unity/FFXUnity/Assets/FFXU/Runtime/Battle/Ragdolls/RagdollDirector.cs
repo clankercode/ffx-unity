@@ -613,6 +613,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 Physics.SyncTransforms();
                 return;
             }
+            long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
             _floorSet = true;
             _floorLevel = level;
             _floor!.gameObject.SetActive(true);
@@ -627,6 +628,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             var layout = RagdollFloor.ComputeArena(_partyFeet, _fighterPos, fallenPos);
             var sample = RagdollFloor.SampleVisibleFloor(world.MapParts, _partyFeet, layout.PartyCentre, layout.Radius, layout.PartyFloorY, _floorVerts, _floorTris);
+            long sampledAt = System.Diagnostics.Stopwatch.GetTimestamp();
             _baseFloorY = sample.HasGround ? sample.PartyGroundY : layout.PartyFloorY;
             _arenaCentre = new Vector3(layout.Centre.x, _baseFloorY, layout.Centre.z);
             _arenaRadius = layout.Radius;
@@ -650,10 +652,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 _terrainFloor.sharedMesh = null;
             }
             Physics.SyncTransforms();
+            long builtAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            double buildMs = (builtAt - buildStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            double sampleMs = (sampledAt - buildStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             Debug.Log($"ffx ragdolls: floor at ({box.Position.x:F1}, {_baseFloorY:F2}, {box.Position.z:F1}) span {box.Size.x:F0}"
                 + (sample.HasGround ? $" (visible ground {sample.PartyGroundY:F2}, party feet {layout.PartyFloorY:F2}"
                     + (sample.Uneven ? $", raised mesh {sample.TriangleCount} tris up to {sample.MaxGroundY:F2}" : "") + ")" : " (party feet)")
-                + $", arena {_arenaCentre:F1} radius {_arenaRadius:F1}");
+                + $", arena {_arenaCentre:F1} radius {_arenaRadius:F1}, built in {buildMs:F2} ms (the map's triangles read in {sampleMs:F2})");
         }
 
         // ---- the forces ---------------------------------------------------------------------------------------------
