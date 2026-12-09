@@ -227,6 +227,25 @@ pub unsafe extern "C" fn ffxu_host_memory(g: *mut Game, buf: *mut c_char, cap: u
     unsafe { write_text(buf, cap, &text) }
 }
 
+/// Review of B195 (`cutscene-smooth`): the fast paths' verify counts, one line per fast path
+/// (`crate::fast_verify::Stats::line`), plus their fast and fallback call counts. Verify only runs
+/// with `FFXU_FAST_VERIFY=1` set before `ffxu_start` (the player's `--fast-paths-verify`); without
+/// it the checked counts stay 0. Needs no running game.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_fast_paths_verify(buf: *mut c_char, cap: u32) -> i32 {
+    let text = format!(
+        "verify {}\n{} fast {} fallback {}\n{} fast {} fallback {}",
+        u8::from(crate::fast_verify::enabled()),
+        crate::skeleton_bounds::VERIFY.line(),
+        crate::skeleton_bounds::fast_calls(),
+        crate::skeleton_bounds::fallback_calls(),
+        crate::calc_element::VERIFY.line(),
+        crate::calc_element::fast_calls(),
+        crate::calc_element::fallback_calls(),
+    );
+    unsafe { write_text(buf, cap, &text) }
+}
+
 /// Lane N3 (`host-cost`): where the game's main thread spent its frames
 /// since the last call, as one line (`crate::host_cost::report`), then a
 /// new window. With the host's sampler running (`FFX_HOST_SAMPLE`, started

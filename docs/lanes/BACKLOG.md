@@ -784,6 +784,92 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   6. B194 hd-sleeves will edit `HighDetailClothRetarget.ApplyDisplacementUvs` too: merge both sides;
   7. Lulu c006's front strand tip has weight 0 (strands under 0.08 stay rigid by design): owner's call;
   8. other field self-tests that sample party models right after `Settled()` may need the same wait.
+- **Petrified fighters just freeze** (kino04_a, Djose Highroad). **Lane B193 `petrify-look`** (agy; brief
+  `docs/lanes/briefs/B193-petrify-look.md`). **Landed fa5fb932** (owner check 190; Opus-high review: land with
+  follow-ups, no fixes). A read-only native observer on the game's `graphicEnableHSV`/`graphicSetHSVParam` (cdecl,
+  fixed lock order, bounded reads, no panics) feeds an AHSV block; Classic now shows the game's own HSV grey, and
+  Remastered adds a procedural limestone with timed in/out transitions, stone props and a pooled 144-chunk crumble
+  on shatter (no ragdoll). Native 472/0/3, clippy clean, EditMode 269/0/2, sweep 3/3, stone on screen +0.02 ms main
+  / +0.07 render / +0.08 GPU. Follow-ups:
+  1. every effect that uses `opu_clut_load` HSV now shows its tint, not only Petrify: owner to confirm none looks
+     wrong;
+  2. `--no-petrify-look` turns off the look only; the native hooks stay on;
+  3. `PetrifySelfTest` monster mode never threw a grenade (devsave 105) and the ×4 cure step never found Soft:
+     harden the item driving or pin a party;
+  4. not seen live: a cure mid-transition at ×4, Petrify → KO → Life, three bursts at once, twenty shatters.
+- **Ipiria's vertices glitch; Sinspawn Gui's head has no CTB portrait** (mihn04_b, kino02). **Lane B191
+  `battle-models`** (Opus; brief `docs/lanes/briefs/B191-battle-models.md`). **Landed de80ab4e** (owner check 191;
+  agy Gemini review: land with follow-ups, 2 fixes). The game mirrors some bones between updates; poses of opposite
+  hand now snap to the nearer one instead of lerping the signed scale through zero. The review found the lane's own
+  clips still exploding on Ipiria's tongue (a collapsed parent bone and its sheared child): collapsed bones and their
+  children now snap together (4640ad46), and the census can no longer excuse jumps or blow-ups as game-hidden
+  (9892d3d2). Ipiria and the lizard family m022/m025/m027/m239: 0 drawn faults at ×1/×2 in both looks. Parts under
+  5% of their body (Gui's head, the Mortiorchis) are pictured on the body at their anchor. Census of 224 battles: 216
+  PASS, 6 SKIP. 279/279, sweep 3/3, cost flat. Follow-ups:
+  1. battle 71-0-0 reaches the unported native 0x00638f50 (like `_CIatan` above);
+  2. m140 in battle 76-0-0 (ssbt03): same-hand turn faults at an idle loop seam, every 80 updates, another class;
+  3. `RetargetJob.Blend` still lerps signed scale: give retargeted models the same opposite-hand snap;
+  4. Ultima and Yojimbo never opened a command window in the multi-part portrait check.
+- **The Shoopuf ride drops frames** (genk10, ×1.5). **Lane B201 `shoopuf-fps`** (Opus; brief
+  `docs/lanes/briefs/B201-shoopuf-fps.md`). **Landed 06b091a9** (owner check 192; Opus-high review: land with
+  follow-ups, 1 fix 5454593b: the mirror cleared to the sRGB sky colour, now linear like URP, with a test). The water
+  mirror is now a RenderGraph pass instead of a second camera; StateReader reads floats without copies; HD cloth
+  reuses its per-update texels. genk10 ×1.5 on x-left exclusive: main work 4.93/6.90 → 4.00/5.50 ms (mean/p95),
+  render 1.10 → 0.87, GPU 3.51 → 2.98, 191 → 233 fps. Classic pictures identical; 517/523 (6 skipped);
+  `--selftest-water` PASS in 4 rooms; sweep 3/3 exact. Follow-ups:
+  1. the mirror pass runs before URP's camera setup, so `_ScaledScreenParams`, `_ProjectionParams` and `_Time` are
+     the previous camera's: set them for the mirror or move the pass;
+  2. the `OffscreenStage.cs:8-17` doc comment still describes the old mirror camera;
+  3. `ClothView.cs` overlaps B194 hd-sleeves: whichever lands second merges the swapped-HD cache path;
+  4. the cloth cache key has no reload generation (a same-room reload could reuse an update number);
+  5. about 4 KB of GC per frame on genk10, from before this lane;
+  6. water docs: devsave 71 loads bvyt04, not Kilika Port (use devsave 7 with `--water-warp=ptkl01`);
+  7. no ×2 clip of a swapped-HD rider and no 21:9 or 4:3 shots;
+  8. c106 HD root weight 0.274 is B198's follow-up 1.
+- **Cutscene pyreflies are the game's flat cards in Remastered** (genk01). **Lane B197 `field-pyreflies`** (Opus;
+  brief `docs/lanes/briefs/B197-field-pyreflies.md`). **Landed 4d771002** (owner check 193; agy Gemini review: land
+  with follow-ups, 3 fixes: a reread capture remaps hidden draws and unkeyed draws are never hidden (4f8c2a9f), a
+  paused Effects switch rebuilds and a test proves `Build` hides exactly the tracked draws (e7bc7f8e), rooms with no
+  wisp skip the tracker and pass 2 scans compact lists (1fd1359c)). A per-draw seam, `EffectDrawFilter`, hides only
+  the game's pyrefly cards and puts one PyreSmoke fly on each. Census of 10 more rooms: other art hidden 0,
+  core-only programs hidden 0; clips ×1/×2/×4 fly-to-card 0.000. 190/194 (4 skipped), sweep 3/3 exact. Cost on
+  x-left exclusive: maca04 (36 flies) +0.79 ms main work, +0.14 render, +0.51 GPU; zkrn03 (74 flies) +4.08 ms main
+  work (3.64 ms is `PyreSmoke.Build`), still about 142 fps. Follow-ups:
+  1. `PyreSmoke.Build` in rooms with 70+ visible flies: Burst, or fewer ribbon samples for far flies;
+  2. zkrn03: 11 dying unowned card pairs are left to the game (no fxowner entry): check `fxowner.rs` retention at
+     particle death if a Classic flicker shows there;
+  3. `FieldPyreflySelfTest.cs:192`: wait for unpause and the screen fade before warping in chained runs;
+  4. left as the game's by design: Macalania Woods motes, Farplane ribbons, auroras, Guadosalam orbs, core-only map
+     sheets and battle overlays.
+- **Mushroom Rock cutscenes step at ×2** (kino02). **Lane B195 `cutscene-smooth`** (agy; brief
+  `docs/lanes/briefs/B195-cutscene-smooth.md`). **Landed 2c1dfd09** (owner check 194; Opus-high review: land with
+  follow-ups, 1 fix 4bf08231: player flags `--no-fast-paths`, `--no-fast-skeleton-bounds`, `--no-fast-calc-element`
+  and `--fast-paths-verify`). Two host hot spots in crowded scenes (`updateBoundsFromSkeleton` 0x004f96a0 and
+  `Ch_CalcElement` 0x00832760) now run as byte-exact Rust with a fallback; the snapshot interval uses a trimmed
+  median that resets on a room change; cutscene fades and lighting blend between updates. kino02 ×2 23.8 → 59.0
+  updates/s; review's own djyt01 ×2 23.5 → 37.4, update 33.7 → 11.9 ms, frame work/render/GPU flat. Verify mode:
+  121,154 live calls compared byte for byte, 0 mismatches; battle A/B on/on/off gives the same events and damage.
+  Native 484/0/3, EditMode 298/0/2, sweep 3/3 exact. Follow-ups:
+  1. five `calc_element` branches (`given_world`, `given`, `quat`, `restore_66`, `id_206a`) were never reached: run
+     `--fast-paths-verify` on a save that reaches them;
+  2. `calc_element.rs:873/:920` reports "handled" after a failed call (only at shutdown): decide handled vs fallback;
+  3. the self-test's 60 s boot stage can run out on a cold data folder: give it 120 s like the others (B128);
+  4. run the verify mode once in each new area as it is played, e.g. as an optional release census step.
+- **Aeon tutorial blank, make it skippable** (genk00). **Lane B196 `aeon-tutorial`** (Opus; brief
+  `docs/lanes/briefs/B196-aeon-tutorial.md`). **Landed 779cb42c** (owner check 195; agy Neon review: land with
+  follow-ups, 4 fixes: native reader bounds, sentinel rows, window callbacks and the aeon list (`SUMMON_WINDOW`,
+  `GrowMask`, lists over 64 rows); skip stops when the tutorial ends so post-tutorial voiced scenes play; idle skip
+  button 0 B/frame and rebinding label; 1280×720 page overflow). A native reader of the Aeons and Customize state
+  (`extra_menus.rs`) feeds new Triangle-menu pages (`ExtraMenuPages.cs`); Settings › Game › Story tutorials
+  (Skip by default), `--tutorial-skip=on|off`. Skip, mid-skip and play give the same STATE hash; 9 review runs in
+  both looks, EN/JP, 1280×720 and 3440×1440, 0 blank frames. Aeons page +0.15 ms main work, 0 when closed. Native
+  483/0/3, EditMode 194/194, sweep 3/3 exact. Follow-ups:
+  1. Aeon Attributes (nagi00, tutorial entry 5): show the highlighted stat's sphere and cost
+     (`MenuSummon_GrowInfo`); no developer save reaches Belgemine in the Calm Lands yet;
+  2. full styled Aeons and Customize pages (B150 style, aeon preview, gear slots) and Lua access to
+     `ExtraMenusState`;
+  3. a skip runs the game's scripted tutorial at 8× (15-19 s); an instant abort needs research into a safe
+     controller exit.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

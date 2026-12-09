@@ -76,7 +76,7 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// </summary>
     internal abstract class FieldMenuPage : IFieldMenuPage
     {
-        private const float RowLinePixels = 41f;
+        private const float RowLinePixels = 48f;
         private readonly VisualElement _safe, _panel, _rowsRow;
         private readonly Label _title, _scrollLabel, _text;
         private readonly MenuList _rows;
@@ -87,7 +87,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly List<bool> _sliceEnabled = new();
         private readonly List<int> _sliceIcons = new();
         private bool _open;
+        private bool _fitPinned;
         private int _fitLines = int.MaxValue;
+        private int _lastCopyLines = -1;
         private int _scrollOverride = -1;
         private int _lastActive = -1;
         private ListWindow _window;
@@ -100,7 +102,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal FieldMenuRows Built => _built;
         internal VisualElement Panel => _panel;
         internal ListWindow WindowForTest => _window;
-        internal void SetFitLinesForTest(int lines) => _fitLines = System.Math.Max(1, lines);
+        internal void SetFitLinesForTest(int lines) { _fitPinned = true; _fitLines = System.Math.Max(1, lines); }
         internal void ScrollForTest(int deltaLines) => StepScroll(deltaLines);
         internal void SeekForTest(int line) => SeekLine(line);
         /// <summary>No member strip by default; a member page that wants one returns its panel (see <see cref="StatusPage"/>).</summary>
@@ -112,6 +114,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _safe = safe;
             _panel = Ui.Panel(safe, "field-detail", 720);
             Ui.Center(_panel);
+            _panel.style.maxHeight = Length.Percent(84);
             var head = new VisualElement { name = "field-detail-head" };
             head.AddToClassList("ui-page-head");
             _panel.Add(head);
@@ -139,7 +142,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Show(_panel, show);
         }
 
-        public void Render(Snapshot s, FfxGame? game, UiText text) => Render(s, text);
+        /// <summary>Lane B196: virtual so a page that reads its own native record (<see cref="ExtraMenuPage"/>) fetches it first.</summary>
+        public virtual void Render(Snapshot s, FfxGame? game, UiText text) => Render(s, text);
         public virtual void SyncLook() { }
         public virtual void Pump(GameHost host, Snapshot s, bool blocked, double now) { }
 
@@ -154,6 +158,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal void PresentBuilt()
         {
             Ui.Text(_title, _built.Title); Ui.Text(_text, _built.Text);
+            int copyLines = CopyLines(_built.Text);
+            if (!_fitPinned && copyLines != _lastCopyLines)
+            {
+                _lastCopyLines = copyLines;
+                FitList();
+            }
             var v = _built.Values;
             if (_built.Active != _lastActive)
             {
@@ -193,13 +203,26 @@ namespace FFXU.Runtime.UI.FieldMenu
                 hasEnabled ? _sliceEnabled : null, null, null, null, hasIcons ? _sliceIcons : null);
         }
 
+        internal static int CopyLines(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            // Multi-line copy (e.g. help line + tutorial hint) can wrap the help line on narrow viewports: reserve 3 lines.
+            return text.IndexOf('\n') >= 0 ? 3 : 1;
+        }
+
+        internal static int ComputeFitLines(float safeHeight, int copyLines)
+        {
+            // Panel starts at top: 12% and is capped at max-height: 84%; reserve chrome, title and copy lines.
+            float avail = safeHeight * 0.84f - 70f - copyLines * 32f;
+            return ListWindow.FitLines(avail, RowLinePixels, 3, 64);
+        }
+
         private void FitList()
         {
+            if (_fitPinned) return;
             float safeH = _safe.contentRect.height;
             if (!(safeH > 1f)) return;
-            // reserve room for panel padding, title, optional copy line and safe margin
-            float avail = safeH * 0.86f - 100f;
-            int fit = ListWindow.FitLines(avail, RowLinePixels, 3, 64);
+            int fit = ComputeFitLines(safeH, _lastCopyLines >= 0 ? _lastCopyLines : CopyLines(_built.Text));
             if (fit == _fitLines) return;
             _fitLines = fit;
             if (_open && _built.Values.Count > 0) PresentBuilt();

@@ -1491,6 +1491,55 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - In the field, Yuna's hair still trails behind her when she runs, and Wakka's pompadour stays steady at ×4.
      - F7 to Classic: no hair motion at all.
 
+190. **Petrified fighters turn to stone** (B193 petrify-look, fa5fb932; build 113). Your report kino04_a (stone
+     status only froze the characters).
+     - Basilisks on Mushroom Rock Road, Remastered, at ×1, ×2 and ×4: Stone Gaze turns a party member smoothly into
+       rough, cracked grey stone, held weapons included. Soft or Esuna clears it smoothly.
+     - A shatter crumbles into stone pieces beside the game's own effect, with no ragdoll.
+     - F7 to Classic: the game's own flat grey.
+     - Watch other spells and summons that tint characters: the game's own tint now shows for every effect that uses
+       it, not only Petrify. Tell me if any of them looks wrong.
+
+191. **Battle models hold together; small parts get a portrait** (B191 battle-models, de80ab4e; build 113). Your
+     reports mihn04_b (Ipiria's vertices glitching) and kino02 (Sinspawn Gui's head with no CTB portrait).
+     - Mi'ihen Oldroad, Ipiria, at ×1 and ×2 in both looks: watch its idle for about 10 s. No teal polygon or spike
+       shoots from its mouth, and the tail and tongue never pinch.
+     - Mushroom Rock Ridge, Sinspawn Gui, and Seymour Flux on Mt. Gagazet: Gui's head and the Mortiorchis each have
+       a proper picture in the CTB bar.
+
+192. **Faster Shoopuf ride, same water reflections** (B201 shoopuf-fps, 06b091a9; build 113). Your report genk10.
+     - The Moonflow Shoopuf ride at ×1.5 (3440×1440, upscaler 2): smoother than build 109, about 20% more fps on
+       x-left (191 → 233).
+     - Water reflections in Kilika Port, Besaid and Luca in both looks: they should look as before. Where the
+       mirror shows empty sky it now matches the sky colour instead of a brighter one.
+
+193. **Remastered pyreflies in field rooms and cutscenes** (B197 field-pyreflies, 4d771002; build 113). Your report
+     genk01 (replace the cutscene pyreflies with our new ones in Remastered).
+     - Remastered at ×1, ×2 and ×4: the Moonflow south bank cutscene (genk01), Macalania (maca04), Zanarkand
+       (zkrn01/03), the Farplane entrance and the Cavern of the Stolen Fayth. Trailing pyreflies are FFXU's smooth
+       flies, one per game pyrefly, and move without steps.
+     - Round glow motes and room glows stay the game's: Bevelle glyphs, Via Purifico, Home, Macalania Woods motes,
+       Guadosalam orbs, the Farplane's ribbons and auroras.
+     - Pyreflies: Classic, Effects: Classic or F7 gives the game's pyreflies back at once, even while paused.
+     - Zanarkand's densest room has about 70 flies: tell me if it feels slower there.
+
+194. **Smooth crowded cutscenes at ×2 and ×4** (B195 cutscene-smooth, 2c1dfd09; build 114). Your report kino02
+     ("some framiness sometimes on some of these scenes").
+     - Remastered at ×2 and ×4: the crusaders gathering on Mushroom Rock Ridge (kino02), the Djose Highroad (djyt01)
+       and crowded Luca, Kilika and Mi'ihen scenes. Camera pans, characters and fades move smoothly, with no 15-25
+       fps steps and no judder after a load.
+     - A battle plays the same as before: the same damage and the same turn order.
+     - If anything looks off, start the player with `--no-fast-paths` and compare.
+
+195. **Aeon and Customize tutorials drawn, and skipped by default** (B196 aeon-tutorial, 779cb42c). Your report
+     genk00 ("aeon skill tutorial after belgamine is blank (and we should make it skippable)").
+     - Settings › Game › Story tutorials is **Skip** by default: Belgemine's aeon tutorial (Moonflow) and the
+       Customize tutorial (Guadosalam) skip themselves as they open, and Belgemine's and Rikku's dialogue after them
+       still plays with its voices.
+     - Set it to **Show**: both tutorials draw FFXU's Aeons and Customize pages in both looks (no black screen),
+       and the lower-left **Skip tutorial (End / L3)** button skips at any step.
+     - Triangle › Aeons and Customize outside the tutorials use the same pages.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

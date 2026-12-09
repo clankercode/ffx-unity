@@ -20,6 +20,14 @@ void ffxu_enable_atel_stall_check(void);
  * left unwritten. */
 int32_t ffxu_host_memory(ffxu_game *g, char *buf, uint32_t cap);
 
+/* Review of B195 (cutscene-smooth): the native fast paths' verify counts as text,
+ * "verify 0|1" then one line per fast path (skeleton_bounds, calc_element):
+ * checked N mismatches M bytes B fallbacks F, the branch counts, then the fast
+ * and fallback call counts. Verify (each fast call compared byte for byte with
+ * the game's own function) runs only with FFXU_FAST_VERIFY=1 set before
+ * ffxu_start (the player's --fast-paths-verify). Returns the text's length. */
+int32_t ffxu_fast_paths_verify(char *buf, uint32_t cap);
+
 /* Lane N3 (host-cost). Only with FFXU_HOST_COST=1 in the environment before
  * ffxu_start (else an empty line): where the game's main thread spent its
  * frames since the last call, then a new window. One line of "key value"

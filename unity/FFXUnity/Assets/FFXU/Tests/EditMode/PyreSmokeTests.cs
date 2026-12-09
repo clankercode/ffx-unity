@@ -1070,5 +1070,64 @@ namespace FFXU.Tests
             Assert.That(FxEvent.Decode(Words(2, 609, 10, 0x1044, actor, kind, 0x10414, part, Bits(10), Bits(0), Bits(-40), serial), list), Is.True);
             return list[0];
         }
+
+        [Test]
+        public void PlacedFliesOutsideTheViewAreNotBuiltButTheirTrailsIntoItAre()
+        {
+            // lane B197: a field room's flies are mostly off the screen; only those that can show are built
+            var go = new GameObject("PyreSmokeTests cull camera");
+            var all = new PyreSmoke(null);
+            var shown = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.fieldOfView = 40f;
+                camera.aspect = 16f / 9f;
+                camera.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                // in view; its head off the screen to the left with its trail reaching back in; behind; far aside
+                var paths = new System.Func<float, Vector3>[]
+                {
+                    t => new Vector3(t, 0, 30),
+                    t => new Vector3(Mathf.Lerp(0f, -80f, t), 0, 60),
+                    t => new Vector3(t, 0, -40),
+                    t => new Vector3(400 + t, 0, 30),
+                };
+                var inAll = new PyreSmoke.PlacedFlyHandle[paths.Length];
+                var inShown = new PyreSmoke.PlacedFlyHandle[2];
+                for (int i = 0; i < paths.Length; i++)
+                {
+                    inAll[i] = all.SpawnPlaced(paths[i](0f), 0.9f, 1.5f, (uint)(11 + i), history: 0.7f, group: 0x197);
+                    if (i < 2) inShown[i] = shown.SpawnPlaced(paths[i](0f), 0.9f, 1.5f, (uint)(11 + i), history: 0.7f, group: 0x197);
+                }
+                for (int step = 1; step <= 30; step++)
+                {
+                    float t = step / 30f;
+                    for (int i = 0; i < paths.Length; i++)
+                    {
+                        all.UpdatePlaced(inAll[i], paths[i](t), 0.9f, 1.5f, 1f / 60f);
+                        if (i < 2) shown.UpdatePlaced(inShown[i], paths[i](t), 0.9f, 1.5f, 1f / 60f);
+                    }
+                }
+                all.FlushForTest(camera, gamma: true);
+                shown.FlushForTest(camera, gamma: true);
+                Assert.That(all.PlacedShowing, Is.EqualTo(4));
+                Assert.That(all.PlacedCulled, Is.EqualTo(2), "behind and far aside are left out; the one whose trail reaches in is kept");
+                Assert.That(shown.PlacedCulled, Is.EqualTo(0));
+                Assert.That(shown.Vertices, Is.GreaterThan(8), "both that can show are built, trail and light");
+                Assert.That(all.Vertices, Is.EqualTo(shown.Vertices), "the culled flies added nothing that could be seen");
+                Assert.That(all.Indices, Is.EqualTo(shown.Indices));
+
+                // turned round, the one behind is in front: nothing the camera faces is culled
+                camera.transform.rotation = Quaternion.Euler(0, 180, 0);
+                all.FlushForTest(camera, gamma: true);
+                Assert.That(all.PlacedCulled, Is.EqualTo(3), "only the one now in front (at z -40) is built");
+            }
+            finally
+            {
+                all.Dispose();
+                shown.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
     }
 }

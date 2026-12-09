@@ -30,14 +30,88 @@ impl Frame {
     }
 }
 
+/// Robust snapshot-arrival interval estimator (lane B195, cutscene-smooth).
+///
+/// Replaces the old `0.9 / 0.1` EMA, which let a single 200-500 ms cutscene
+/// character-load hitch (`TkCh_Allocate2` / `Ch_ReadSync`) inflate `interval`
+/// for 30+ normal updates afterward (causing `Alpha` to crawl 0..0.3 and snap
+/// forward on every snapshot) and lagged 20+ updates behind speed switches.
+///
+/// Keeps a 5-sample sliding window and computes an outlier-resistant trimmed
+/// mean (or exact median when two samples are outliers): immune to single and
+/// double hitch spikes, smooth on normal host jitter, and locks onto a new
+/// cadence (speed switch or scene complexity change) within 3-4 updates.
+#[derive(Default)]
+struct IntervalTracker {
+    samples: [f64; 5],
+    len: usize,
+    next: usize,
+    current: f64,
+}
+
+impl IntervalTracker {
+    fn reset(&mut self) {
+        self.len = 0;
+        self.next = 0;
+        self.current = 0.0;
+    }
+
+    fn push(&mut self, raw_dt: f64) -> f64 {
+        let dt = raw_dt.clamp(0.001, 0.5);
+        self.samples[self.next] = dt;
+        self.next = (self.next + 1) % self.samples.len();
+        if self.len < self.samples.len() {
+            self.len += 1;
+        }
+        let mut sorted = [0.0f64; 5];
+        sorted[..self.len].copy_from_slice(&self.samples[..self.len]);
+        sorted[..self.len].sort_by(f64::total_cmp);
+        self.current = match self.len {
+            0 => UPDATE,
+            1 => sorted[0],
+            2 => {
+                if sorted[1] > 2.5 * sorted[0] {
+                    sorted[0]
+                } else {
+                    (sorted[0] + sorted[1]) * 0.5
+                }
+            }
+            3 => sorted[1],
+            4 => {
+                if sorted[2] > 2.5 * sorted[1] {
+                    sorted[1]
+                } else {
+                    (sorted[1] + sorted[2]) * 0.5
+                }
+            }
+            _ => {
+                if sorted[3] > 2.5 * sorted[2] || sorted[2] > 2.5 * sorted[1] {
+                    sorted[2]
+                } else {
+                    (sorted[1] + sorted[2] + sorted[3]) / 3.0
+                }
+            }
+        };
+        self.current
+    }
+
+    fn value(&self) -> f64 {
+        if self.current > 0.0 {
+            self.current
+        } else {
+            UPDATE
+        }
+    }
+}
+
 #[derive(Default)]
 struct Pair {
     previous: Option<Arc<Frame>>,
     current: Option<Arc<Frame>>,
     /// When `current` came.
     at: Option<Instant>,
-    /// The time between the last two (smoothed), seconds.
-    interval: f64,
+    /// The time between recent updates (outlier-resistant), seconds.
+    interval: IntervalTracker,
 }
 
 /// Snapshots' game ticks kept ([`Snapshots::ticks`]): more than Unity's frame can be behind.
@@ -61,13 +135,15 @@ impl Snapshots {
             t.1 = (at + 1) % TICK_MARKS;
         }
         let Ok(mut p) = self.pair.lock() else { return };
-        if let Some(at) = p.at {
-            let dt = now.duration_since(at).as_secs_f64().clamp(0.001, 0.5);
-            p.interval = if p.interval == 0.0 {
-                dt
-            } else {
-                p.interval * 0.9 + dt * 0.1
-            };
+        let level_changed = p
+            .current
+            .as_ref()
+            .is_some_and(|c| c.snapshot.world.level != s.world.level);
+        if level_changed {
+            p.interval.reset();
+        } else if let Some(at) = p.at {
+            let dt = now.duration_since(at).as_secs_f64();
+            p.interval.push(dt);
         }
         p.previous = p.current.take();
         p.current = Some(Arc::new(Frame {
@@ -115,7 +191,7 @@ impl Snapshots {
                 p.previous.clone(),
                 p.current.clone(),
                 p.at.map_or(0.0, |t| t.elapsed().as_secs_f64()),
-                if p.interval > 0.0 { p.interval } else { UPDATE },
+                p.interval.value(),
             )
         };
         // The game thread can publish while Unity encodes. A frame retains
@@ -244,5 +320,49 @@ mod tests {
             FrameText::default(),
         );
         assert!(Arc::ptr_eq(&cur, &s.encoded().previous.unwrap()));
+    }
+
+    #[test]
+    fn interval_tracker_rejects_load_hitch_outliers_and_adapts_quickly() {
+        let mut tr = IntervalTracker::default();
+        // Steady x2 (~16.7 ms) with realistic +-1.5 ms jitter.
+        for dt in [0.016, 0.017, 0.018, 0.0155, 0.0175] {
+            tr.push(dt);
+        }
+        assert!((tr.value() - 0.01683).abs() < 0.001);
+
+        // A single 500 ms cutscene character-load hitch must not poison interval.
+        let after_hitch = tr.push(0.500);
+        assert!(
+            (after_hitch - 0.017).abs() < 0.002,
+            "single load hitch poisoned interval to {after_hitch}"
+        );
+
+        // Even two back-to-back 500 ms hitches keep the median untouched.
+        let after_double = tr.push(0.500);
+        assert!(
+            (after_double - 0.0175).abs() < 0.002,
+            "double load hitch poisoned interval to {after_double}"
+        );
+
+        // Speed switch from x2 (16.7 ms) to x1 (33.3 ms) locks in within 4 updates.
+        let mut tr2 = IntervalTracker::default();
+        for _ in 0..5 {
+            tr2.push(0.0167);
+        }
+        for _ in 0..4 {
+            tr2.push(0.0333);
+        }
+        assert!(
+            (tr2.value() - 0.0333).abs() < 0.001,
+            "speed switch did not converge: {}",
+            tr2.value()
+        );
+
+        // Post-room-load spike followed by a single normal frame recovers immediately.
+        let mut tr3 = IntervalTracker::default();
+        tr3.push(0.500);
+        let recovered = tr3.push(0.0167);
+        assert!((recovered - 0.0167).abs() < 0.001);
     }
 }
