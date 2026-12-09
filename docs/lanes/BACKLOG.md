@@ -841,6 +841,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   3. `FieldPyreflySelfTest.cs:192`: wait for unpause and the screen fade before warping in chained runs;
   4. left as the game's by design: Macalania Woods motes, Farplane ribbons, auroras, Guadosalam orbs, core-only map
      sheets and battle overlays.
+- **Mushroom Rock cutscenes step at ×2** (kino02). **Lane B195 `cutscene-smooth`** (agy; brief
+  `docs/lanes/briefs/B195-cutscene-smooth.md`). **Landed 2c1dfd09** (owner check 194; Opus-high review: land with
+  follow-ups, 1 fix 4bf08231: player flags `--no-fast-paths`, `--no-fast-skeleton-bounds`, `--no-fast-calc-element`
+  and `--fast-paths-verify`). Two host hot spots in crowded scenes (`updateBoundsFromSkeleton` 0x004f96a0 and
+  `Ch_CalcElement` 0x00832760) now run as byte-exact Rust with a fallback; the snapshot interval uses a trimmed
+  median that resets on a room change; cutscene fades and lighting blend between updates. kino02 ×2 23.8 → 59.0
+  updates/s; review's own djyt01 ×2 23.5 → 37.4, update 33.7 → 11.9 ms, frame work/render/GPU flat. Verify mode:
+  121,154 live calls compared byte for byte, 0 mismatches; battle A/B on/on/off gives the same events and damage.
+  Native 484/0/3, EditMode 298/0/2, sweep 3/3 exact. Follow-ups:
+  1. five `calc_element` branches (`given_world`, `given`, `quat`, `restore_66`, `id_206a`) were never reached: run
+     `--fast-paths-verify` on a save that reaches them;
+  2. `calc_element.rs:873/:920` reports "handled" after a failed call (only at shutdown): decide handled vs fallback;
+  3. the self-test's 60 s boot stage can run out on a cold data folder: give it 120 s like the others (B128);
+  4. run the verify mode once in each new area as it is played, e.g. as an optional release census step.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

@@ -1523,6 +1523,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Pyreflies: Classic, Effects: Classic or F7 gives the game's pyreflies back at once, even while paused.
      - Zanarkand's densest room has about 70 flies: tell me if it feels slower there.
 
+194. **Smooth crowded cutscenes at ×2 and ×4** (B195 cutscene-smooth, 2c1dfd09; build 114). Your report kino02
+     ("some framiness sometimes on some of these scenes").
+     - Remastered at ×2 and ×4: the crusaders gathering on Mushroom Rock Ridge (kino02), the Djose Highroad (djyt01)
+       and crowded Luca, Kilika and Mi'ihen scenes. Camera pans, characters and fades move smoothly, with no 15-25
+       fps steps and no judder after a load.
+     - A battle plays the same as before: the same damage and the same turn order.
+     - If anything looks off, start the player with `--no-fast-paths` and compare.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
