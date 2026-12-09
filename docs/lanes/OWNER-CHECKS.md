@@ -1261,6 +1261,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Seymour, Kimahri's hair and the aeons look as before or better: no holes where a thin part turns away.
      Result:
 
+164. **Blitzball radar: their goal on the left, and bigger** (lane B175 `blitz-radar-2`; landed ed1525dc; next build).
+     Your report from the B170 run.
+     - In a blitzball match, the goal you score in is on the radar's left and your own on the right, in both halves.
+       Coloured bars mark each goal.
+     - The radar is about 1.4× bigger and stays clear of the stat boxes and the clock, at 16:9 and your other sizes.
+     - When a keeper swims out, the radar doesn't tilt. Classic (F7) keeps the square look.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

@@ -737,7 +737,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   sweep 3/3, flan battle +0.03 ms GPU. Follow-ups: winding tests for the other culled procedural boxes
   (`Footprints.Box`, `GroundShadowView.CreateBoxMesh`, `FireReplacement.MakeUnitCube`, `FarScenerySkirt`; all correct
   by hand), a misplaced `<summary>` at `ClassicMaterials.cs:65-81`.
-- **Blitzball radar turned and bigger.** **Lane B175 `blitz-radar-2`** (agy), in review (Opus medium).
+- **Blitzball radar turned and bigger.** **Lane B175 `blitz-radar-2`** (agy; brief
+  `docs/lanes/briefs/B175-blitz-radar-2.md`). **Landed ed1525dc** (owner check 164; Opus-medium review: land with
+  follow-ups, 1 fix 8550240b: the turn snaps to the pool's goal axis, so a keeper leaving his goal no longer tilts the
+  plot). The opponents' goal is always on the left: keepers stay at z −580 (ours) and +580 (theirs) in both halves,
+  so the teams don't swap ends; checked against a live goal. Goal bars in team colours; plot 1.42× (300 pt, 27% width,
+  max 400), clear of the stat boxes and clock at 16:9, 4:3, 21:9, Classic square. Text findings, not FFXU bugs:
+  `bltz0002` (map 352, an unused copy) is 68/68 "Msg Missing" placeholders in the game's own files; kana names are
+  devsave + `--language=jp` (B171). Blitz|UiText|Message 77/77. Follow-ups: the blitz self-test times out in half 2;
+  a picture with five stat rows top right.
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 
