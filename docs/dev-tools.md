@@ -867,6 +867,36 @@ tools/xleft.sh --host x-boss run --headless --timeout 240 -- --devsave=7 --langu
   --selftest-battle-ui --battle=8,0,0 --battle-ui-aim-axes --battle-ui-stop-after-aim --aim-trace
 ```
 
+## Aeon preview in the Summon list (lane B189)
+
+While a Summon (or Grand Summon) list is open, a card beside the command window shows the aeon under the game's
+cursor, or under the mouse as soon as a hover starts walking the cursor there: its name, a portrait (the live battle
+portrait while the aeon is on the field, else its model turning, else its initial), HP and MP against their maxima, the
+Overdrive gauge, the eight stats under the game's own labels, and the two command lists the game's aeon status window
+shows, under that window's captions. The game names no Overdrive mode for an aeon, so neither does the card. It is placed
+as the gear pane is (`GearPlacement.Fit`: clear of the window, the help box, the party panel and the turn order, shrunk
+to 90/80/70% or hidden rather than covering one); Classic uses the game's navy window style. Its texts are set again only
+when the aeon or one of its numbers changes.
+
+The data is its own export, `ffxu_battle_aeons` ("FXAE", `native/include/ffx_unity_battle.h`), read only while the open
+list's cells are battler indices 8..17: each aeon's battle actor (filled at the battle's start from its `ply_save`
+record, so an aeon not yet summoned has its values), the command lists as `MenuSummon_BuildCommandList` builds them from
+`STATUS_ROM`, and the captions from menu text 11, all read through the battle view's copy-on-write overlay.
+
+`--selftest-aeon-preview` checks it live: in a developer-save battle the first fighter with Summon opens it (others pass
+their turn with Attack), the game's cursor walks every aeon (keys), then the mouse walks the first three back (hovers).
+At each the card must show that aeon with the game's own numbers (max HP/MP, gauge, the eight stats against the save's
+party member; current HP/MP/gauge too while the aeon is not on the field) and cover none of the window, the help box,
+the party panel or the turn order. It fails with fewer than three aeons. Pictures `LABEL-NN-key|hover-NAME.png` and the
+card's text `LABEL-card.txt` go to `--aeon-shots=DIR` (default `aeon-preview` under the data folder; `--aeon-label`);
+`--aeon-classic` runs it in the Classic look; `--aeon-cost` then logs `COST` lines with the card shown and off (main
+thread less its waits, render thread, GPU; mean and p95) and the card's own code per frame.
+
+```
+tools/xleft.sh --host x-boss run --timeout 280 -- --devsave=105 --language=en --assume-focus \
+    --selftest-aeon-preview --battle=34,0,0 --aeon-cost
+```
+
 ## Gear comparison in battle (lane B80)
 
 While the battle's Weapon or Armor list is open (the command window's right page), a small pane beside the window
