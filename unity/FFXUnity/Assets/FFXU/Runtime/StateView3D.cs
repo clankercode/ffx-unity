@@ -693,6 +693,38 @@ namespace FFXU.Runtime
                 n.Bones.Retarget = new Animation.RetargetState(identity);
         }
 
+        /// <summary>Lane B169: samples every active retargeted character into <paramref name="tracker"/> for <c>--selftest-game-frames</c>.</summary>
+        internal void SampleRetargetSmoothness(Animation.RetargetSmoothness tracker, GameStateView view, int frameIndex)
+        {
+            if (_poseBatch.LastRetargeted <= 0 || view.Current is not { } cur) return;
+            foreach (var kv in _actors)
+            {
+                var n = kv.Value;
+                if (n.Bones is not { RetargetActive: true } b || n.Frame is not { } a || n.Root == null || !n.Root.activeInHierarchy) continue;
+                tracker.Record(kv.Key, n.GameModel, b, a, cur.Update, view.Decoded, view.Cut, frameIndex);
+            }
+        }
+
+        /// <summary>Lane B169: static helper for <see cref="ReportRetarget"/> (zero closure allocation).</summary>
+        private static Matrix4x4 RetargetGameC(Actor a, Actor? prev, float alpha, int e, out float stepDeg, out Quaternion slerpRot)
+        {
+            stepDeg = 0f;
+            var now0 = Animation.RetargetRig.Decode(a, e);
+            if (now0.Has == 0 || now0.Hidden != 0) { slerpRot = Quaternion.identity; return Matrix4x4.zero; }
+            slerpRot = now0.Rotation;
+            if (prev != null)
+            {
+                var before = Animation.RetargetRig.Decode(prev, e);
+                if (before.Has != 0 && before.Hidden == 0)
+                {
+                    stepDeg = Quaternion.Angle(before.Rotation, now0.Rotation);
+                    slerpRot = Quaternion.Slerp(before.Rotation, now0.Rotation, alpha);
+                    now0 = Animation.RetargetJob.Blend(before, now0, alpha);
+                }
+            }
+            return Matrix4x4.TRS(now0.Position, now0.Rotation, Vector3.one);
+        }
+
         /// <summary>
         /// Lane B168 (<c>--anim-report</c>): the live checks. Identity rigs: each driven bone against the game's element in
         /// the character's space, blended as drawn. The stand-in: its feet against the game's feet (foot slide, spec §8).
@@ -706,20 +738,8 @@ namespace FFXU.Runtime
                 if (b?.Retarget is not { } st || !b.RetargetActive || n.Frame is not { } a || n.Root == null) continue;
                 var r = st.Report ??= new Animation.RetargetReport.Numbers { NextLog = now + 1f };
                 var toC = n.Root.transform.worldToLocalMatrix;
-                var prev = st.LastBlend ? n.FramePrevious : null;
+                var prev = st.LastBlend && st.LastAlpha < 1f ? n.FramePrevious : null;
                 float alpha = st.LastAlpha;
-                // the game's element in the node's space at the drawn moment, blended as spec §4.4 says (nlerp, lerp)
-                Matrix4x4 GameC(int e)
-                {
-                    var now0 = Animation.RetargetRig.Decode(a, e);
-                    if (now0.Has == 0 || now0.Hidden != 0) return Matrix4x4.zero;
-                    if (prev != null)
-                    {
-                        var before = Animation.RetargetRig.Decode(prev, e);
-                        if (before.Has != 0 && before.Hidden == 0) now0 = Animation.RetargetJob.Blend(before, now0, alpha);
-                    }
-                    return Matrix4x4.TRS(now0.Position, now0.Rotation, Vector3.one);
-                }
                 if (st.Rig.Identity)
                 {
                     var descs = b.Descs;
@@ -730,9 +750,20 @@ namespace FFXU.Runtime
                         var raw = RowMajor(a.Bones[e].Matrix);
                         if (raw == Matrix4x4.identity || !new Pose(raw).Solid) continue;
                         var drawn = toC * b.BoneTransform(i).localToWorldMatrix;
-                        var (ang, dist) = Animation.RetargetReport.Error(drawn, GameC(e));
+                        var gameC = RetargetGameC(a, prev, alpha, e, out float stepDeg, out var slerpRot);
+                        var (ang, dist) = Animation.RetargetReport.Error(drawn, gameC);
                         r.MaxAngle = Mathf.Max(r.MaxAngle, ang); r.MaxDistance = Mathf.Max(r.MaxDistance, dist);
                         r.SumAngle += ang; r.Bones++;
+                        float slerpDiff = Quaternion.Angle(drawn.rotation, slerpRot);
+                        if (slerpDiff > r.MaxSlerpDiff) r.MaxSlerpDiff = slerpDiff;
+                        if (slerpDiff > 0.05f && !r.SlerpPeakLogged)
+                        {
+                            r.SlerpPeakLogged = true;
+                            Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                                "ffx retarget slerp-peak: {0} elem={1} bone={2} slerpDiff={3:F4}deg nlerpErr={4:F4}deg step={5:F2}deg alpha={6:F3} mot=0x{7:x8} prevMot=0x{8:x8} hokan={9}",
+                                n.GameModel, e, b.BoneTransform(i).name, slerpDiff, ang, stepDeg, alpha,
+                                a.Motion, prev != null ? prev.Motion : a.Motion, a.MotionHokan));
+                        }
                     }
                 }
                 else if (st.GameMap is { } map && map.TryBone(Animation.CanonicalRig.LeftFoot, out var gl)
@@ -741,8 +772,8 @@ namespace FFXU.Runtime
                     && st.Rig.ByName.TryGetValue(Animation.CanonicalRig.RightFoot, out int dr)
                     && gl.Element < a.Bones.Count && gr.Element < a.Bones.Count)
                 {
-                    r.Left.Add(GameC(gl.Element).GetColumn(3), toC.MultiplyPoint3x4(b.BoneTransform(dl).position), dt);
-                    r.Right.Add(GameC(gr.Element).GetColumn(3), toC.MultiplyPoint3x4(b.BoneTransform(dr).position), dt);
+                    r.Left.Add(RetargetGameC(a, prev, alpha, gl.Element, out _, out _).GetColumn(3), toC.MultiplyPoint3x4(b.BoneTransform(dl).position), dt);
+                    r.Right.Add(RetargetGameC(a, prev, alpha, gr.Element, out _, out _).GetColumn(3), toC.MultiplyPoint3x4(b.BoneTransform(dr).position), dt);
                 }
                 r.Frames++;
                 if (now >= r.NextLog)
@@ -1939,17 +1970,24 @@ namespace FFXU.Runtime
         /// that element (<see cref="Animation.RigMappedView.ElementFrame"/>): the same grip, rotations and world units only.
         /// </summary>
         internal static void CarryGrip(Vector3 handAt, Quaternion handTurn, Matrix4x4 shownElement, Vector3 rootAt,
-            Quaternion rootTurn, out Vector3 at, out Quaternion turn)
+            Quaternion rootTurn, out Vector3 at, out Quaternion turn) =>
+            CarryGrip(handAt, handTurn, shownElement.GetColumn(3), shownElement.rotation, rootAt, rootTurn, out at, out turn);
+
+        /// <summary>Lane B169: matrix-free overload of <see cref="CarryGrip(Vector3,Quaternion,Matrix4x4,Vector3,Quaternion,out Vector3,out Quaternion)"/>.</summary>
+        internal static void CarryGrip(Vector3 handAt, Quaternion handTurn, Vector3 sockPos, Quaternion sockRot,
+            Vector3 rootAt, Quaternion rootTurn, out Vector3 at, out Quaternion turn)
         {
             var inverse = Quaternion.Inverse(handTurn);
-            at = shownElement.MultiplyPoint3x4(inverse * (rootAt - handAt));
-            turn = shownElement.rotation * (inverse * rootTurn);
+            at = sockPos + sockRot * (inverse * (rootAt - handAt));
+            turn = sockRot * (inverse * rootTurn);
         }
 
         /// <summary>
-        /// Lane B166: a held prop on a replacement keeps the game's grip (its root in the frame of the element it is bound
-        /// to, from the game's matrices) and hangs from the shown model's socket. Runs after the poses, so the socket is
-        /// this frame's. Classic never gets here: held weapons stay on the game's <c>Actor.World</c>.
+        /// Lane B166/B169: a held prop on a replacement keeps the game's grip (its root in the frame of the element it is
+        /// bound to, from the game's matrices) and hangs from the shown model's socket. Runs after the poses, so the socket
+        /// is this frame's. For retargeted holders, reads the shown bone directly from the Burst job output and reuses the
+        /// per-update cached attach relation at the retarget's own <c>LastBlend</c>/<c>LastAlpha</c> so props stay locked
+        /// across motion cuts too. Classic never gets here: held weapons stay on the game's <c>Actor.World</c>.
         /// </summary>
         private void PlaceOnSockets()
         {
@@ -1962,15 +2000,36 @@ namespace FFXU.Runtime
                 var retarget = holder.Bones is { RetargetActive: true, Retarget: { Rig: { Identity: false } } st } ? st : null;
                 var mapped = holder.MappedView;
                 if (retarget == null && mapped == null) continue;
-                if (!GameBonePose(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var handAt, out var handTurn)) continue;
-                Matrix4x4 socket;
+                var root = prop.Root.transform;
+                Vector3 at;
+                Quaternion turn;
                 if (retarget != null)
                 {
-                    if (!retarget.ElementFrame(w.ParentBone, holder.Bones!, h, holder.FramePrevious, holder.FrameAlpha, out socket)) continue;
+                    bool blendProp = retarget.LastBlend && retarget.LastAlpha < 1f && prop.FramePrevious != null;
+                    var prev = blendProp ? holder.FramePrevious : null;
+                    float alpha = blendProp ? retarget.LastAlpha : 1f;
+                    long decoded = holder.Bones!.Decoded;
+                    if (!retarget.ElementFrame(w.ParentBone, holder.Bones!, h, retarget.LastBlend && retarget.LastAlpha < 1f ? holder.FramePrevious : null, decoded, retarget.LastAlpha, out var sockPos, out var sockRot)) continue;
+                    if (blendProp)
+                    {
+                        if (!retarget.GameElementWorldPose(w.ParentBone, holder.Bones!, holder.Root.transform, h, prev, decoded, alpha, out var handAt, out var handTurn)) continue;
+                        CarryGrip(handAt, handTurn, sockPos, sockRot, root.position, root.rotation, out at, out turn);
+                    }
+                    else
+                    {
+                        // Motion cut or prop warp: measure grip strictly at current update (t=1.0) so a holder's motion
+                        // snap and an interpolated prop root never disagree and detach the weapon.
+                        if (!GameBonePose(h, null, 1f, w.ParentBone, out var handAt, out var handTurn)) continue;
+                        var wCur = GameStateView.FieldTransform(w.World);
+                        CarryGrip(handAt, handTurn, sockPos, sockRot, wCur.Origin, wCur.Rotation, out at, out turn);
+                    }
                 }
-                else if (!mapped!.ElementFrame(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out socket)) continue;
-                var root = prop.Root.transform;
-                CarryGrip(handAt, handTurn, socket, root.position, root.rotation, out var at, out var turn);
+                else
+                {
+                    if (!GameBonePose(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var handAt, out var handTurn)) continue;
+                    if (!mapped!.ElementFrame(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var socket)) continue;
+                    CarryGrip(handAt, handTurn, socket, root.position, root.rotation, out at, out turn);
+                }
                 float moved = (at - root.position).magnitude;
                 root.SetPositionAndRotation(at, turn);
                 SocketPlaced++;
@@ -2222,6 +2281,7 @@ namespace FFXU.Runtime
             // lane B77: batch-facing descriptors and saved poses (no unmanaged resources live on BoneDriver)
             private readonly NativeBoneDesc[] _descs;
             private readonly NativePose[] _savedPresent, _savedPast;
+            internal readonly Transform InstanceRoot;
             private PoseBatch? _batch;
             internal int BoneCount => _bones.Length;
             internal int RigidCount => _rigid.Length;
@@ -2252,6 +2312,31 @@ namespace FFXU.Runtime
             internal int BatchOffset { get; private set; }
             internal void AttachBatch(PoseBatch batch, int offset) { _batch = batch; BatchOffset = offset; HasBatchPose = true; }
             internal void DetachBatch() { _batch = null; BatchOffset = 0; }
+            /// <summary>Lane B169: reads the Burst retarget job's shown bone global pose (instance-root space) without touching Transforms.</summary>
+            internal bool TryReadRetargetGlobal(int bone, out Vector3 skelPosition, out Quaternion skelRotation)
+            {
+                if (_batch != null && RetargetActive && bone >= 0 && bone < _bones.Length
+                    && _batch.TryReadRetargetGlobal(BatchOffset + bone, out var p, out var r))
+                {
+                    skelPosition = p;
+                    skelRotation = r;
+                    return true;
+                }
+                skelPosition = default;
+                skelRotation = Quaternion.identity;
+                return false;
+            }
+            /// <summary>Lane B169: reads a mapped element's already-decoded present and past poses from the batch buffers.</summary>
+            internal bool TryReadRetargetElement(int slot, out Animation.RetargetElement present, out Animation.RetargetElement past)
+            {
+                if (_batch != null && RetargetActive && Retarget is { } st
+                    && slot >= 0 && slot < st.Rig.Elements.Length
+                    && _batch.TryReadRetargetElement(st.BatchElementOffset + slot, st.PresentInBuf1, out present, out past))
+                    return true;
+                present = default;
+                past = default;
+                return false;
+            }
             /// <summary>Lane B168: the retarget that poses this driver's bones for a replacement (null: classic, always in
             /// the Classic look unless <see cref="RetargetAlways"/>). Built only for a replacement or the identity check.</summary>
             internal Animation.RetargetState? Retarget;
@@ -2264,6 +2349,7 @@ namespace FFXU.Runtime
             public BoneDriver(ClassicLibrary.Instance instance, Looks.ModelDetail.SkeletonRetargetMap? retarget = null)
             {
                 var root = instance.Root.transform;
+                InstanceRoot = root;
                 var bones = new List<(Transform, int, int, Matrix4x4, Matrix4x4, bool)>();
                 var map = new Dictionary<Transform, int>();
                 int Add(Transform t)
@@ -2343,7 +2429,7 @@ namespace FFXU.Runtime
                 }
                 return rigid.ToArray();
             }
-            public void Invalidate() { _decoded = -1; _presentOf = null; }
+            public void Invalidate() { _decoded = -1; _presentOf = null; Retarget?.ResetDecoded(); }
             private Pose CurrentPose(int i)
             {
                 if (_batch != null)
