@@ -73,6 +73,9 @@ namespace FFXU.Runtime
         // (0 Full width = corners like build 060, 1 Wide HUD / 21:9 menus, 2 21:9 box, 3 16:9 box; UI.UiLayout).
         // Command line: --ui-layout=full|wide-hud|21:9|16:9 (alias --ui-width).
         public int UiLayout;
+        // lane B182 (menus-2): the Settings page shown last (OptionsPanel.Categories index), opened again next time,
+        // from the Esc menu or the title, this run and the next (owner 2026-12-09).
+        public int SettingsPage;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
