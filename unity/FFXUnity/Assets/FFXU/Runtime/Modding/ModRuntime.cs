@@ -353,12 +353,24 @@ namespace FFXU.Modding
 
         private string MemberName(FfxGame game, int index, byte[] bytes)
         {
-            // decoded once per name (the snapshot reuses the array while it is unchanged)
-            if (_memberNames.TryGetValue(index, out var name) && _memberBytes.TryGetValue(index, out var was) && ReferenceEquals(was, bytes)) return name;
+            // The snapshot rebuilds the name array every update (same bytes, a new array). Matching the reference
+            // re-decoded the name every update: DecodeText rents a 1024-byte buffer, 1120 B on the bench.
+            if (_memberNames.TryGetValue(index, out var name) && _memberBytes.TryGetValue(index, out var was) && NameBytesSame(was, bytes))
+                return name;
             name = bytes.Length == 0 ? "" : MessageView.Clean(game.DecodeText(bytes, _mapNameLanguage.Length == 0 ? "en" : _mapNameLanguage)).Trim();
             _memberNames[index] = name;
-            _memberBytes[index] = bytes;
+            var copy = new byte[bytes.Length];
+            if (bytes.Length > 0) Buffer.BlockCopy(bytes, 0, copy, 0, bytes.Length);
+            _memberBytes[index] = copy;
             return name;
+        }
+
+        /// <summary>Whether <paramref name="now"/> is the name bytes we kept (content, not the array's identity).</summary>
+        public static bool NameBytesSame(byte[] kept, byte[] now)
+        {
+            if (kept == null || now == null || kept.Length != now.Length) return false;
+            for (int i = 0; i < kept.Length; i++) if (kept[i] != now[i]) return false;
+            return true;
         }
 
         // ---- API 2: battlers, events, windows, keys (lane B91) ------------------------------------------------------
@@ -715,8 +727,10 @@ namespace FFXU.Modding
             if (now >= _nextPoll)
             {
                 _nextPoll = now + PollEvery;
-                Stamp(_host.Folder);
-                if (_host.Roots.Count > 1 && Directory.Exists(_host.Roots[1])) Stamp(_host.Roots[1]);
+                // The watcher sees edits as they happen. The walk (a FileInfo per file, about 25 KB) is only the
+                // fallback for when inotify could not be started; walking anyway was the bench's leftover GC.
+                if (_watcher == null) Stamp(_host.Folder);
+                if (_host.Roots.Count > 1 && _bundledWatcher == null && Directory.Exists(_host.Roots[1])) Stamp(_host.Roots[1]);
             }
             _due.Clear();
             lock (_changedLock)
