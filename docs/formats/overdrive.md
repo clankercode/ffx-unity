@@ -112,12 +112,144 @@ either way make a turn; with keys, one left and one right (`setLuluODKeyboardInp
 
 ## Wakka: Slots
 
-Partly found. The draw gate is `0x0133c93f` (`TOBwakkStart` `0x00898dc0`, `TOBwakkStop` `0x00890f10`); the
-frame is drawn by `TOBtlDrawWakkaLimitWindow` (`0x008974a0`); the timer is the shared one (20 s). **The reels
-themselves run in the effect program `magic_0697.dll`, not in `FFX.exe`: where each reel's symbol and stop state
-live was not found** (ff33's notes record a live search that came back empty). The result reaches the game through
-`MsSetReelResult` (`0x007b1b50`, ported: `ffx-battle/src/reel.rs`) into `g_BtlReelEntries` (`0x0112be80`). An FFXU
-Slots screen needs the reels' state first: lane B28 reports it as not found rather than guessing.
+Verified statically in the ten Wakka Slots PE magic overlay DLLs (`magicFiles/FFX/magic_*.dll`) and in ported `FFX.exe`
+functions (`MsSetReelResult` `0x007b1b50` in `ffx-battle/src/reel.rs`; `MsGetChrReelKind_007b19f0` `0x007b19f0` in
+`ffx-battle/src/minor.rs`).
+
+### `FFX.exe` globals
+
+| Address | Type | Meaning |
+|---|---|---|
+| `0x0133c93f` | `u8` | `BWAKK_ON` draw gate (`TOBwakkStart` `0x00898dc0` sets 1, `TOBwakkStop` `0x00890f10` clears 0; `TOBtlDrawWakkaLimitWindow` `0x008974a0` draws the frame) |
+| `0x00c64ca0` | `u32` | `g_MagicFile_MagicId` — loaded magic overlay ID |
+| `0x00c64cac` | `u32` | `g_MagicFile_Handle` — PE image base of the loaded overlay in the Arena (`0` or `0xffffffff` when none) |
+| `0x0112be80` | `4 × 4 B` | `g_BtlReelEntries` (`+0 u8 kind`, `+1 u8 hits`, `+2 u16 command`), indexed by `reel_kind` (`0..=3`); filled by `MsSetReelResult` once the reels finish |
+| `0x011334d4` | `u32` | `g_BtlChrTop` — actor 4 (Wakka, `+ 4 * 0xf90`) `+0xf5c` (`u16`) holds the selected Slots command `0x3074..=0x3077` (`MsGetChrReelKind`: `cmd - 0x3074`), used during phase 1 before the overlay initializes `kinds` |
+
+The timer is the shared limit timer (`0x0133f77c`.., 20.0 s limit).
+
+### PE overlay layouts
+
+The reels themselves run inside the loaded Wakka Slots magic overlay PE DLL. Per `MsGetMagicEffNum` (`0x0079d2f0`,
+ported in `upstream/ffx-rust/crates/ffx-battle/src/flow.rs`), Slots commands (`+0x58` in `0x24 | 0x34 | 0x44 | 0x54`)
+choose index `0` on **land** (`UNDERWATER == 0`) and index `1` **underwater** (`UNDERWATER != 0`) from a
+language-specific `[land, underwater]` pair. Ten overlay IDs exist in two verified layouts (all RVAs below are added to
+`g_MagicFile_Handle`):
+
+- **Layout A** (land, `UNDERWATER == 0`, 1,372,160 bytes): `magic_0565`, `0691`, `0693`, `0695`, `0697`.
+- **Layout B** (underwater, `UNDERWATER != 0`, 1,339,392 bytes): `magic_0644`, `0692`, `0694`, `0696`, `0698`.
+
+| Language | Land — Layout A (`UNDERWATER == 0`) | Underwater — Layout B (`UNDERWATER != 0`) |
+|---|---|---|
+| JP | `magic_0565` | `magic_0644` |
+| EN | `magic_0697` | `magic_0698` |
+| DE | `magic_0691` | `magic_0692` |
+| FR | `magic_0693` | `magic_0694` |
+| IT / ES | `magic_0695` | `magic_0696` |
+
+Layout B (`magic_0698`) was verified live underwater in Besaid (`--battle=3,0,0`).
+
+| Global | Layout A RVA | Layout B RVA | Type / Meaning |
+|---|---|---|---|
+| `bwakk_draw` | `0x00332648` | `0x00331a58` | `u32` — 1 while the overlay's reel drawer is active |
+| `bwakk_phase` | `0x0014d18c` | `0x00331a4c` | `u32` — overlay phase (`0` delay, `1` opening, `2` reel manager running, `3`/`4` teardown) |
+| `kinds` | `0x0014d108` | `0x0014c640` | `u32[4]` — reel kind per spin (`0` Element, `1` Attack, `2` Status, `3` Aurochs) |
+| `cur_spin` | `0x0014d118` | `0x0014c650` | `i32` — active spin index (`0..spin_count`) |
+| `spin_count` | `0x0014d11c` | `0x0014c654` | `i32` — number of spins (`0..=4`, initialized to `1`) |
+| `mgr_state` | `0x0014d120` | `0x0014c658` | `u32` — reel manager state (`0` init, `1` running spin, `2` dispatching `MsSetReelResult`) |
+| `spins` | `0x0014cf28` | `0x0014c460` | `Spin[4]` — `0x78`-byte spin records |
+
+A Slots window is active when `BWAKK_ON != 0 || (bwakk_draw != 0 && bwakk_phase <= 2)`. `g_BtlReelEntries[reel_kind]` is
+only read once `bwakk_phase >= 3` so stale entries from an earlier turn cannot leak (`reel_phases` arm 1 sets
+`mgr_state = 2` while `bwakk_phase == 2`, and `MsSetReelResult` is not called until the next frame in arm 2, after which
+`bwakk_phase` becomes `3`).
+
+### Spin record (`0x78` bytes) and reel struct (`0x1c` bytes)
+
+At `base + layout.spins + 0x78 * spin_idx`:
+
+| Offset | Type | Meaning |
+|---|---|---|
+| `+0x00`, `+0x1c`, `+0x38` | `Reel[3]` | Three `0x1c`-byte reel structs (left, middle, right) |
+| `+0x54` | `i32` | `max_vel` (16.16 fixed-point, initial `0x3000`) |
+| `+0x58` | `i32` | `window_x` (slide offset, initial `0x200`, settles at `0xa6`, exits toward `-231` / `0xb5`) |
+| `+0x64` | `u32` | `active_reel` (`0..=3`) |
+| `+0x68` | `u32` | `step_state` (`0` slide-in, `1` active/spinning, `2` result hold, `3` slide-out, `4` done) |
+| `+0x70` | `u32` | `matched` (`0` or `1`) |
+| `+0x74` | `u32` | `visible` (`0` or `1`) |
+
+Each `0x1c`-byte reel struct:
+
+| Offset | Type | Meaning |
+|---|---|---|
+| `+0x00` | `u32` | `strip_ptr` → `{ i32 len, u32 syms_ptr }` (`len` in `1..=12`, `syms_ptr` points to `u8[len]`) |
+| `+0x04` | `i32` | `pos` (16.16 fixed-point vertical strip position; high `i16` is the top visible cell) |
+| `+0x08` | `i32` | `vel` (16.16 fixed-point velocity) |
+| `+0x10` | `i32` | `stop_pos` (16.16 fixed-point target stop position) |
+| `+0x14` | `i32` | `shimmer` (visual offset, `-3..=3`) |
+| `+0x18` | `u32` | `reel_state` (`0` stopped, `1` accel, `2` spinning, `3` aligning, `4` bouncing) |
+
+### Center payline formula and result dispatch
+
+The visible reel shows three rows (top, center payline, bottom). The center payline symbol is:
+
+```text
+top = (pos >> 16).rem_euclid(len)
+center = (top + 1) % len
+center_symbol = strip[center]
+```
+
+Verified in `magic_0697.dll` (`0x10001fc0`..`0x100020a9`, and the matching function in `magic_0698.dll` at `0x10006150`):
+the overlay fills a 12-byte stack buffer with `0xff`, reads each reel's high `i16` of `pos` (`+0x06`), increments by 1
+(wrapping to `0` at `len`), looks up `syms_ptr[idx]`, writes the three symbols at `symbols[3 * reel_kind .. 3 * reel_kind + 3]`,
+and calls `MsSetReelResult(actor, symbols, remaining, 20.0f)`. `MsSetReelResult` iterates `e in 0..4` and writes the
+spin's `(kind, hits, command)` into `g_BtlReelEntries[reel_kind]` (`0x0112be80 + 4 * reel_kind`), clearing the other
+three entries to `0`.
+
+In the `"FXOD"` v3 snapshot (`208` bytes, `kind = 4`), `Window::state` is normalized to:
+- `1` opening (`bwakk_phase < 2 || spin_count == 0 || (mgr_state == 0 && spin_visible == 0)`)
+- `2` slide-in (`step_state == 0`)
+- `3` active/spinning (`step_state == 1`)
+- `4` result hold (`step_state == 2`)
+- `5` slide-out (`step_state == 3`)
+- `6` finishing (`bwakk_phase >= 3 || mgr_state >= 2 || step_state >= 4`)
+
+### Symbol IDs and reel strips
+
+The 11 symbol IDs used in the strips and `MsGetReelResultKind_007b1710`:
+
+| ID | Symbol | ID | Symbol |
+|---|---|---|---|
+| `0` | Fire | `6` | 2-Hit |
+| `1` | Ice | `7` | Skull |
+| `2` | Water | `8` | Hourglass |
+| `3` | Lightning | `9` | Down / Breaks |
+| `4` | Miss | `10` | Aurochs |
+| `5` | 1-Hit | | |
+
+The four reel strips (verified from `magic_0697.dll` `.data`):
+
+| `reel_kind` | Overdrive (cmd) | Reel 0 | Reel 1 | Reel 2 |
+|---|---|---|---|---|
+| `0` | Element Reels (`0x3074`) | len 8: `[0, 1, 2, 3, 0, 1, 2, 3]` | len 8: `[3, 3, 2, 2, 0, 0, 1, 1]` | len 8: `[0, 0, 1, 1, 2, 2, 3, 3]` |
+| `1` | Attack Reels (`0x3075`) | len 8: `[5, 5, 6, 6, 5, 5, 6, 6]` | len 8: `[5, 5, 6, 6, 5, 5, 6, 6]` | len 8: `[5, 4, 6, 4, 5, 4, 6, 4]` |
+| `2` | Status Reels (`0x3076`) | len 9: `[7, 7, 7, 8, 8, 8, 9, 9, 9]` | len 6: `[8, 8, 9, 9, 7, 7]` | len 6: `[9, 9, 7, 7, 8, 8]` |
+| `3` | Aurochs Reels (`0x3077`) | len 10: `[0, 10, 1, 10, 2, 3, 7, 8, 9, 10]` | len 10: `[0, 10, 7, 10, 1, 8, 2, 9, 3, 10]` | len 10: `[3, 10, 9, 10, 2, 8, 1, 7, 0, 10]` |
+
+### VBF symbol texture sheets
+
+All 11 reel symbols come from three HD `256×128` `.dds.phyre` texture sheets (named for their original PS2 `128×64`
+dimensions; each is a 2×2 grid of `128×64` HD cells; overlay UV table at `0x1000eba8` uses `u ∈ {0.0, 0.5}`,
+`v ∈ {0.01, 0.51}`), verified in `FFX_Data.vbf`:
+
+- `magic_0565` and `magic_0644` (JP land/underwater): `ffx_data/gamedata/ps3data/magic/magic_{0565,0644}/tex1/d3d11/{15072,15104,15136}_19_0_0_128_64.dds.phyre`
+- `magic_0691`..`magic_0698` (EN/DE/FR/IT/ES land/underwater): `ffx_data/gamedata/ps3data/magic/magic_{0691..0698}/tex/d3d11/{15072,15104,15136}_19_0_0_128_64.dds.phyre`
+
+| VBF texture sheet | Top-left (`u=0, v=0`) | Top-right (`u=0.5, v=0`) | Bottom-left (`u=0, v=0.5`) | Bottom-right (`u=0.5, v=0.5`) |
+|---|---|---|---|---|
+| `15072_19_0_0_128_64.dds.phyre` | `9` Down / Breaks | `7` Skull | `0` Fire | `1` Ice |
+| `15104_19_0_0_128_64.dds.phyre` | `4` Miss | `8` Hourglass | `2` Water | `5` 1-Hit |
+| `15136_19_0_0_128_64.dds.phyre` | `3` Lightning | `10` Aurochs | `6` 2-Hit | — |
 
 ## Kimahri, Yuna, Rikku
 
@@ -148,3 +280,5 @@ drove each window on test-box through the game's own input, reading the native r
 - **Fury** (developer save 12, Lulu in the party, battle 31,0,3): with the keyboard (control mode 0) Left and Right
   in turn count as presses, and the level rose 1 to 4 in the four seconds; the game hands the level on at state 7
   and runs 0x3079. The stick's quarter turns were not driven.
+- **Slots** (Wakka in the party): Layout A (`magic_0697`) on land and Layout B (`magic_0698`) verified live underwater
+  in Besaid (`--battle=3,0,0`).

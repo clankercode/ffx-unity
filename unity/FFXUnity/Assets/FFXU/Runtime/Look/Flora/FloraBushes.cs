@@ -19,7 +19,7 @@ namespace FFXU.Runtime.Looks.Flora
             public Vector3 Position;
             public float Seed;
             public Vector3 Scale; // xz width, y height, stiffness
-            public float Kind;    // 0 = leafy bush volume, 1 = full 3D fern
+            public float Kind;    // 0 = leafy bush volume, 1 = full 3D fern, 2 = tall field grass clump
             public Vector4 Colour;
         }
 
@@ -31,16 +31,18 @@ namespace FFXU.Runtime.Looks.Flora
         private static readonly int AlphaToMaskId = Shader.PropertyToID("_AlphaToMask");
 
         private readonly Material? _material;
-        private readonly Mesh _bushMesh, _fernMesh;
+        private readonly Mesh _bushMesh, _fernMesh, _grassMesh;
         private bool _atlasBound;
         private GraphicsBuffer? _buffer;
         private readonly MaterialPropertyBlock _bushBlock = new MaterialPropertyBlock();
         private readonly MaterialPropertyBlock _fernBlock = new MaterialPropertyBlock();
-        private int _bushStart, _bushCount, _fernStart, _fernCount;
+        private readonly MaterialPropertyBlock _grassBlock = new MaterialPropertyBlock();
+        private int _bushStart, _bushCount, _fernStart, _fernCount, _grassStart, _grassCount;
 
         public int BushCount => _bushCount;
         public int FernCount => _fernCount;
-        public int Total => _bushCount + _fernCount;
+        public int GrassClumpCount => _grassCount;
+        public int Total => _bushCount + _fernCount + _grassCount;
         public float MaxDistance { get; set; } = 420f;
         public int MaxAnchors { get; set; } = 2400;
 
@@ -55,6 +57,7 @@ namespace FFXU.Runtime.Looks.Flora
             }
             _bushMesh = BushClusterMesh();
             _fernMesh = FullFernMesh();
+            _grassMesh = TallGrassClumpMesh();
         }
 
         private void EnsureAtlas()
@@ -66,30 +69,33 @@ namespace FFXU.Runtime.Looks.Flora
 
         public void Build(IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality,
             Func<Vector3, bool>? onGround = null, Func<Vector3, float?>? groundHeight = null,
-            Action<FoliageRules.PlantIsland, string, Vector3?>? onAudit = null)
+            Action<FoliageRules.PlantIsland, string, Vector3?>? onAudit = null, FloraBiome biome = FloraBiome.Forest)
         {
-            ApplyData(ComputeData(islands, highQuality, MaxAnchors, onGround, groundHeight, onAudit));
+            ApplyData(ComputeData(islands, highQuality, MaxAnchors, onGround, groundHeight, onAudit, false, biome));
         }
 
         internal sealed class BuiltData
         {
             public readonly List<Anchor> AllAnchors = new List<Anchor>();
-            public int BushStart, BushCount, FernStart, FernCount;
+            public int BushStart, BushCount, FernStart, FernCount, GrassStart, GrassCount;
         }
 
-        /// <summary>Lane B83/B100: thread-safe worker computation of grounded bush &amp; fern anchors.</summary>
+        /// <summary>Lane B83/B100/B179: thread-safe worker computation of biome-appropriate grounded bush, fern, or tall-grass anchors.</summary>
         internal static BuiltData ComputeData(
             IReadOnlyList<FoliageRules.PlantIsland> islands, bool highQuality, int maxAnchors,
             Func<Vector3, bool>? onGround = null, Func<Vector3, float?>? groundHeight = null,
-            Action<FoliageRules.PlantIsland, string, Vector3?>? onAudit = null, bool allowAllKinds = false)
+            Action<FoliageRules.PlantIsland, string, Vector3?>? onAudit = null, bool allowAllKinds = false,
+            FloraBiome biome = FloraBiome.Forest)
         {
             var result = new BuiltData();
             if (islands == null || islands.Count == 0) return result;
+            bool allowFerns = FloraBiomeRules.AllowsFerns(biome);
             var bushes = new List<Anchor>();
             var ferns = new List<Anchor>();
+            var grassClumps = new List<Anchor>();
             int limit = highQuality ? maxAnchors : maxAnchors / 2;
             var seen = new HashSet<(int, int, int)>();
-            for (int i = 0; i < islands.Count && bushes.Count + ferns.Count < limit; i++)
+            for (int i = 0; i < islands.Count && bushes.Count + ferns.Count + grassClumps.Count < limit; i++)
             {
                 var isl = islands[i];
                 if (isl.UnderWater) { onAudit?.Invoke(isl, "underwater", null); continue; }
@@ -109,25 +115,37 @@ namespace FFXU.Runtime.Looks.Flora
                 if (onGround != null && !onGround(pos)) { onAudit?.Invoke(isl, "off-walk-ground", null); continue; }
                 var cell = (Mathf.RoundToInt(pos.x * .08f), Mathf.RoundToInt(pos.y * .08f), Mathf.RoundToInt(pos.z * .08f));
                 if (!seen.Add(cell)) { onAudit?.Invoke(isl, "dedup", null); continue; }
-                bool isFern = isl.Kind == FoliageKind.Grass || (hM < 1.8f && isl.Triangles <= 16);
-                float rad = Mathf.Clamp(isl.WidthWorld * .30f, 2.0f, 9.5f);
-                float h = Mathf.Clamp(isl.HeightWorld * .55f, 2.2f, 10.0f);
-                float stiff = Mathf.Clamp(hM * .14f, .12f, .46f);
+                bool isSmallOrGrass = isl.Kind == FoliageKind.Grass || (hM < 1.8f && isl.Triangles <= 16);
+                bool isFern = allowFerns && isSmallOrGrass;
+                bool isGrassClump = !allowFerns && isSmallOrGrass;
+                float rad = isGrassClump
+                    ? Mathf.Clamp(isl.WidthWorld * .24f, 1.6f, 6.2f)
+                    : Mathf.Clamp(isl.WidthWorld * .30f, 2.0f, 9.5f);
+                float h = isGrassClump
+                    ? Mathf.Clamp(isl.HeightWorld * .58f, 2.4f, 8.2f)
+                    : Mathf.Clamp(isl.HeightWorld * .55f, 2.2f, 10.0f);
+                float stiff = isGrassClump
+                    ? Mathf.Clamp(hM * .08f, .04f, .20f)
+                    : Mathf.Clamp(hM * .14f, .12f, .46f);
                 var a = new Anchor
                 {
                     Position = pos,
                     Seed = isl.Seed,
                     Scale = new Vector3(rad, h, stiff),
-                    Kind = isFern ? 1f : 0f,
+                    Kind = isFern ? 1f : (isGrassClump ? 2f : 0f),
                     Colour = isl.Colour,
                 };
-                if (isFern) ferns.Add(a); else bushes.Add(a);
-                onAudit?.Invoke(isl, isFern ? "placed-fern" : "placed-bush", pos);
+                if (isFern) ferns.Add(a);
+                else if (isGrassClump) grassClumps.Add(a);
+                else bushes.Add(a);
+                onAudit?.Invoke(isl, isFern ? "placed-fern" : (isGrassClump ? "placed-grass" : "placed-bush"), pos);
             }
             result.BushStart = 0; result.BushCount = bushes.Count;
             result.AllAnchors.AddRange(bushes);
             result.FernStart = result.AllAnchors.Count; result.FernCount = ferns.Count;
             result.AllAnchors.AddRange(ferns);
+            result.GrassStart = result.AllAnchors.Count; result.GrassCount = grassClumps.Count;
+            result.AllAnchors.AddRange(grassClumps);
             return result;
         }
 
@@ -138,6 +156,7 @@ namespace FFXU.Runtime.Looks.Flora
             if (data == null || data.AllAnchors.Count == 0) return;
             _bushStart = data.BushStart; _bushCount = data.BushCount;
             _fernStart = data.FernStart; _fernCount = data.FernCount;
+            _grassStart = data.GrassStart; _grassCount = data.GrassCount;
             if (_material != null)
             {
                 EnsureAtlas();
@@ -163,13 +182,20 @@ namespace FFXU.Runtime.Looks.Flora
                 _fernBlock.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
                 pass.Add(_fernMesh, _material, _fernCount, _fernBlock);
             }
+            if (_grassCount > 0)
+            {
+                _grassBlock.SetBuffer(AnchorsId, _buffer);
+                _grassBlock.SetInteger(BaseId, _grassStart);
+                _grassBlock.SetFloat(MaxDistId, Mathf.Max(MaxDistance, 1f));
+                pass.Add(_grassMesh, _material, _grassCount, _grassBlock);
+            }
         }
 
         public void Clear()
         {
             _buffer?.Release();
             _buffer = null;
-            _bushCount = _fernCount = 0;
+            _bushCount = _fernCount = _grassCount = 0;
         }
 
         public void Dispose()
@@ -178,6 +204,7 @@ namespace FFXU.Runtime.Looks.Flora
             if (_material != null) CoreUtils.Destroy(_material);
             if (_bushMesh != null) CoreUtils.Destroy(_bushMesh);
             if (_fernMesh != null) CoreUtils.Destroy(_fernMesh);
+            if (_grassMesh != null) CoreUtils.Destroy(_grassMesh);
         }
 
         /// <summary>
@@ -278,6 +305,70 @@ namespace FFXU.Runtime.Looks.Flora
                 }
             }
             var mesh = new Mesh { name = "FloraFullFern", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Lane B179: tall arching meadow-grass clump for open-field biomes (replaces tropical 3D ferns at grass-card
+        /// anchors): 12 slender curved tapered grass blades radiating from a tussock base, normalized to radius 1 and
+        /// height 1 so <see cref="Anchor.Scale"/> sizes each clump to match its game anchor.
+        /// </summary>
+        internal static Mesh TallGrassClumpMesh()
+        {
+            const int blades = 12;
+            float[] tPos = { 0f, .34f, .68f };
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var cols = new List<Color>();
+            var idx = new List<int>();
+            for (int k = 0; k < blades; k++)
+            {
+                bool outer = k < 7;
+                float ang = (outer ? k * (Mathf.PI * 2f / 7f) : (k - 7) * (Mathf.PI * 2f / 5f) + .35f) + (k % 3) * .09f;
+                float h = outer ? Mathf.Lerp(.78f, 1.12f, (k * 3 % 7) / 6f) : Mathf.Lerp(.62f, .92f, ((k - 7) * 3 % 5) / 4f);
+                float reach = outer ? Mathf.Lerp(.68f, 1.04f, (k % 4) / 3f) : Mathf.Lerp(.34f, .58f, (k % 3) / 2f);
+                float hw = outer ? .11f : .085f;
+                Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 right = new Vector3(-dir.z, 0f, dir.x);
+                Vector3 root = dir * (outer ? .14f : .05f);
+                Vector3 n = (Vector3.up * .55f + dir * .84f).normalized;
+                int b = verts.Count;
+                for (int s = 0; s < tPos.Length; s++)
+                {
+                    float t = tPos[s];
+                    float w = hw * (1f - .65f * t);
+                    Vector3 p = root + dir * (reach * t * t) + Vector3.up * (h * t * (1f - .10f * t));
+                    float ao = Mathf.Lerp(.52f, 1.04f, t);
+                    verts.Add(p - right * w);
+                    verts.Add(p + right * w);
+                    norms.Add(n);
+                    norms.Add(n);
+                    uvs.Add(Vector2.zero);
+                    uvs.Add(Vector2.zero);
+                    cols.Add(new Color(t, ao, 1f, 1f));
+                    cols.Add(new Color(t, ao, 1f, 1f));
+                }
+                Vector3 tip = root + dir * reach + Vector3.up * (h * .90f);
+                verts.Add(tip);
+                norms.Add(n);
+                uvs.Add(Vector2.zero);
+                cols.Add(new Color(1f, 1.14f, 1f, 1f));
+
+                for (int s = 0; s < tPos.Length - 1; s++)
+                {
+                    int a = b + s * 2, c = a + 2;
+                    idx.Add(a); idx.Add(c); idx.Add(a + 1);
+                    idx.Add(a + 1); idx.Add(c); idx.Add(c + 1);
+                }
+                int top = b + (tPos.Length - 1) * 2;
+                idx.Add(top); idx.Add(b + tPos.Length * 2); idx.Add(top + 1);
+            }
+            var mesh = new Mesh { name = "FloraTallGrassClump", hideFlags = HideFlags.HideAndDontSave };
             mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
             mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
