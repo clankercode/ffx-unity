@@ -121,6 +121,9 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
   (or a win when it cannot be escaped), with one summary per battle and a total (`ffx pose: idle census battle ...`).
   `--pose-spikes-all` (lane B203) extends `SpikeCensus` to all drawn actors with bones in both field (`--pose-watch=S`)
   and battle runs (HD field models, identity retargets, clip overrides).
+  The summary also counts held steps (B203 review): a bone drawn still on one frame and moved on another within one
+  game update (`steps X in Y moving bone-update(s) (G game hand/collapse, O other)`), split into steps the game causes
+  (a hand switch or collapse on the bone or an ancestor) and any other; O should be 0. Up to 12 `step ...` lines follow.
   It also logs every monster bound to another (`bound part in battle ...`). Every battle after the first starts from the
   run's `--devsave` loaded again: the field after an escape never starts the next requested battle (`no battle after 600
   updates`), so pass `--devsave`. A battle that does not start within 20 s is skipped. `.scratch/battle-models/census-battles.txt`
