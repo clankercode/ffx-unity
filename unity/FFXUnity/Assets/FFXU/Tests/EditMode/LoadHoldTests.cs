@@ -250,6 +250,68 @@ namespace FFXU.Tests
             Assert.That(nativeAudioPaused, Is.False);
         }
 
+        /// <summary>Lane B190: the owner's build-104 battle at ×2 (mihn00_a) engaged the room-load hold six times in a
+        /// row, 23, 32, 11, 10, 10 and 10 ms, and each paused the whole mix: the intro music cut out six times. Short holds
+        /// now hold only the game's update; the sound plays on.</summary>
+        [Test]
+        public void ABattleLoadsShortHoldsLeaveTheMusicPlaying()
+        {
+            int pauses = 0, resumes = 0;
+            bool paused = false;
+            var audio = new DeferredAudioHold(on => { paused = on; if (on) pauses++; else resumes++; });
+            double t = 100;
+            foreach (double ms in new[] { 23.0, 32, 11, 10, 10, 10 })
+            {
+                audio.Begin(t);
+                for (double f = 0; f <= ms; f += 1000.0 / 60) audio.Tick(t + f / 1000);
+                audio.End();
+                t += ms / 1000 + 0.05;
+            }
+            Assert.That(pauses, Is.EqualTo(0), "no fade out under a battle's load");
+            Assert.That(resumes, Is.EqualTo(0));
+            Assert.That(paused, Is.False);
+        }
+
+        [Test]
+        public void ALongHoldStillPausesTheSoundAndGivesItBack()
+        {
+            bool paused = false;
+            int calls = 0;
+            var audio = new DeferredAudioHold(on => { paused = on; calls++; });
+            audio.Begin(10.0);
+            Assert.That(audio.Active, Is.True);
+            audio.Tick(10.0 + DeferredAudioHold.DelaySeconds - 0.01);
+            Assert.That(paused, Is.False, "not before the delay");
+            audio.Tick(10.0 + DeferredAudioHold.DelaySeconds);
+            Assert.That(paused, Is.True, "a long load (a cold room import) still holds the sound");
+            audio.Tick(12.0);
+            audio.Begin(12.5);
+            Assert.That(calls, Is.EqualTo(1), "paused once, however long, and Begin while active starts nothing new");
+            audio.End();
+            Assert.That(paused, Is.False);
+            Assert.That(audio.Active, Is.False);
+            audio.End();
+            Assert.That(calls, Is.EqualTo(2), "End when not held gives nothing back twice");
+        }
+
+        [Test]
+        public void ADeferredHoldSharesTheSoundWithTheEscMenu()
+        {
+            bool listener = false, native = false;
+            var shared = new AudioPauseHolds(on => listener = on, on => { native = on; return true; });
+            var room = new PauseHolds.Owner("room load");
+            var esc = new PauseHolds.Owner("the Pause row");
+            var audio = new DeferredAudioHold(on => shared.Hold(room, on));
+            audio.Begin(1.0);
+            audio.Tick(1.0 + DeferredAudioHold.DelaySeconds);
+            Assert.That(native && listener, Is.True);
+            shared.Hold(esc, true);
+            audio.End();
+            Assert.That(native, Is.True, "the Esc menu keeps the sound held");
+            shared.Hold(esc, false);
+            Assert.That(native || listener, Is.False);
+        }
+
         [Test]
         public void BenchAndShotFlagsDisableSpeculativePrefetchOnly()
         {
