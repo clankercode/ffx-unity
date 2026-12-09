@@ -278,6 +278,7 @@ namespace FFXU.Runtime.Effects
             // the up arrow for that long while the player has the control (save 30's short walk to the falling rocks)
             var movers = GameSettings.Flag("frames-movers") ? new GameFramesMovers() : null;
             var retargetSmooth = new Animation.RetargetSmoothness();
+            var clipStep = new Animation.ClipStep();  // lane B172: a pack clip's step against the game's
             double forward = GameSettings.Int("frames-forward", 0) / 1000.0;
             bool held = false;
             while (Time.realtimeSinceStartupAsDouble - start < seconds)
@@ -288,6 +289,7 @@ namespace FFXU.Runtime.Effects
                 yield return new WaitForEndOfFrame();
                 movers?.Frame(host.View, StateView3D.Instance, EffectsRuntime.Instance?.Draw);
                 StateView3D.Instance?.SampleRetargetSmoothness(retargetSmooth, host.View, frames);
+                StateView3D.Instance?.SampleClipStep(clipStep, host.View, frames);
                 // lane B36: this frame's own window of the host's timing, for the cadence of a stretch of the CSV
                 double frameUpdates = 0, frameUpdateMs = -1;
                 if (host.Game?.Timing() is { } window && Field(window, "updates") is double n && n > 0)
@@ -428,6 +430,11 @@ namespace FFXU.Runtime.Effects
             line.Append(' ').Append(StillCount("map objects", objectsMoved)).Append(' ').Append(Changes("texture animation frames", shownTex));
             if (movers != null) line.Append(movers.Write(_dir, name));
             if (retargetSmooth.ActorFrames > 0) line.Append(retargetSmooth.Summary());
+            if (clipStep.Frames > 0)
+            {
+                line.Append(clipStep.Summary());
+                File.WriteAllText(Path.Combine(_dir, name + "-clip.csv"), clipStep.Csv.ToString());
+            }
             // the host's own view of the same seconds: logic ticks (Sg_MainLoop calls) per update, the update's cost
             double logicTicks = LastTicks(host) - ticksFrom;
             updateMs.Sort();

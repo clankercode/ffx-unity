@@ -78,6 +78,20 @@ namespace FFXU.Runtime.Looks.Foliage
                 Finish(leakOk, leakOk ? "path RT leak & F7 check passed" : "see the report");
                 yield break;
             }
+            if (GameSettings.Flag("foliage-return-check"))
+            {
+                bool retOk = false;
+                yield return BattleReturnCheck(host, foliage, Late, r => retOk = r);
+                Finish(retOk, retOk ? "battle return flora preserved" : "see the report");
+                yield break;
+            }
+            if (GameSettings.Flag("foliage-cutscene-check"))
+            {
+                bool cutOk = false;
+                yield return CutsceneCheck(host, foliage, Late, r => cutOk = r);
+                Finish(cutOk, cutOk ? "cutscene flora drawn and preserved" : "see the report");
+                yield break;
+            }
             bool ok = true;
             // a step may name several maps (/) when the story picks the room: 17/83 from the lodge
             var rooms = new List<List<int>>();
@@ -127,9 +141,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 string room = StateView3D.Instance!.MapLevel.Trim('/').Replace('/', '-');
                 bool besaid = room.Contains("bsil") || room.Contains("bsvr");
                 _report.AppendLine(
-                    FormattableString.Invariant($"{room}: {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], ")
+                    FormattableString.Invariant($"{room} ({foliage.RoomBiome}): {foliage.Plants} plant part(s), {foliage.PlantTriangles} triangles [{foliage.Census}], ")
                     + FormattableString.Invariant($"{foliage.GroundParts} grassy ground part(s), {foliage.Blades} blade(s), ")
-                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount}, moss {foliage.MossMaterials}m, bushes {foliage.BushCount}, underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount}, passFrames {foliage.FloraPassFrames}], ")
+                    + FormattableString.Invariant($"flora [cover {foliage.CoverCount} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), moss {foliage.MossMaterials}m, bushes {foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), underwater {foliage.UnderwaterCount}, detail {foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), passFrames {foliage.FloraPassFrames}], ")
                     + FormattableString.Invariant($"r12 [wind {foliage.AreaWind.Preset} ({foliage.WindStrength:F2}/fl {foliage.WindFlutter:F2}/sp {foliage.WindSpeed:F2}), ")
                     + FormattableString.Invariant($"path {foliage.PathMaterials}m ({foliage.PavedStoneMaterials}s/{foliage.OvergrownPathMaterials}o, {foliage.PathUniqueBaked} baked, scale {foliage.PathMeanReliefScale:F2}/{foliage.PathMaxReliefScale:F2}, indoor {foliage.RoomIndoorFactor:F2} [sky={foliage.RoomHasSky}, ceil={foliage.RoomCeilingCoverage:F2}], bake {foliage.PathBakeMs:F1}ms), ")
                     + FormattableString.Invariant($"joints {foliage.JointPlantCount} ({foliage.JointTuftCount}t/{foliage.JointMossCount}m/{foliage.JointFernCount}f, worker {foliage.JointPlantsComputeMs:F2}ms, up {foliage.JointPlantsBuildMs:F2}ms), ")
@@ -1352,6 +1366,321 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
             foliage.PathDetailOverride = null;
+            verdict(ok);
+        }
+
+        /// <summary>
+        /// Lane B179 (<c>--foliage-return-check</c>): verifies flora survives a battle return on a parked room
+        /// (fails with <c>--flora-legacy-visibility</c>, passes with the visibility wait &amp; rebuild fix) and checks
+        /// biome-appropriate kinds (zero ferns in open fields, ferns kept in forests).
+        /// </summary>
+        private IEnumerator BattleReturnCheck(GameHost host, FoliageRuntime foliage, Func<bool> late, Action<bool> verdict)
+        {
+            bool ok = true;
+            while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+            if (late()) { _report.AppendLine("  FAIL: timed out before initial settle"); verdict(false); yield break; }
+            for (int i = 0; i < 8; i++) yield return null;
+
+            string startLevel = StateView3D.Instance!.MapLevel;
+            int preGround = foliage.GroundParts;
+            int preBlades = foliage.Blades;
+            int preCover = foliage.CoverCount;
+            int preBushes = foliage.BushCount;
+            int preDetail = foliage.DetailCount;
+            int preFerns = foliage.TotalFerns;
+            var biome = foliage.RoomBiome;
+            _report.AppendLine(FormattableString.Invariant(
+                $"battle-return pre ({startLevel}, {biome}): ground={preGround}, blades={preBlades}, cover={preCover} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), bushes={preBushes} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), detail={preDetail} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd), jointFerns={foliage.JointFernCount}"));
+            if (biome == Flora.FloraBiome.Field && preFerns > 0)
+            {
+                ok = false;
+                _report.AppendLine($"  FAIL: open field room {startLevel} generated {preFerns} fern(s)");
+            }
+            yield return Shot(Path.Combine(_dir, "return-pre-remastered.png"), t => Destroy(t));
+
+            // Launch a battle (default 3,0,0 works from any field devsave; override with --battle=F,G,N)
+            int bf = 3, bg = 0, bn = 0;
+            if (GameSettings.Arg("battle") is { Length: > 0 } bArg)
+            {
+                var bp = bArg.Split(',');
+                if (bp.Length == 3 && int.TryParse(bp[0], out int f) && int.TryParse(bp[1], out int g) && int.TryParse(bp[2], out int n))
+                { bf = f; bg = g; bn = n; }
+            }
+            if (!host.Game!.RequestBattle(bf, bg, bn))
+            {
+                _report.AppendLine($"  FAIL: RequestBattle({bf},{bg},{bn}) refused: {host.Game.LastError}");
+                verdict(false);
+                yield break;
+            }
+            double battleStartLimit = Time.realtimeSinceStartupAsDouble + 30.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < battleStartLimit && host.View.Current?.World.Battle != true)
+                yield return null;
+            if (host.View.Current?.World.Battle != true)
+            {
+                _report.AppendLine($"  FAIL: timed out entering battle ({Where(host)})");
+                verdict(false);
+                yield break;
+            }
+            // Let the battle initialize until the battle menu is up (or ~3 s), then win it cleanly and confirm through
+            // Battle Results (BattleEnd.Open stays true even after returning to the field map until confirmed closed).
+            double battleMenuLimit = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < battleMenuLimit)
+            {
+                if (host.View.Current is { Menus: { BattleWindow: > 0 } }) break;
+                yield return null;
+            }
+            host.Game.RequestBattleWin();
+            double winSentAt = Time.realtimeSinceStartupAsDouble;
+            double nextTap = winSentAt + 0.4;
+            double returnLimit = winSentAt + 45.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < returnLimit)
+            {
+                var cur = host.View.Current;
+                if (cur != null && !cur.World.Battle && cur.World.PlayerControl && !cur.Menus.BattleEnd.Open
+                    && cur.Menus.MainMask == 0 && Settled(host) && StateView3D.Instance?.MapLevel == startLevel)
+                    break;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSentAt > 3.0)
+                {
+                    host.Game.RequestBattleWin();
+                    winSentAt = now;
+                }
+                else if (cur != null && (cur.World.Battle || cur.Menus.BattleEnd.Open || cur.Menus.MainMask != 0 || !cur.World.PlayerControl) && now >= nextTap)
+                {
+                    host.TapUpdates(0x1c, 2);
+                    nextTap = now + 0.35;
+                }
+                yield return null;
+            }
+
+            while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+            if (late() || StateView3D.Instance?.MapLevel != startLevel)
+            {
+                _report.AppendLine($"  FAIL: timed out returning to {startLevel} ({Where(host)})");
+                verdict(false);
+                yield break;
+            }
+            // Allow any visibility-triggered rebuild after Battle Results closes to start and finish cleanly.
+            for (int i = 0; i < 20; i++) yield return null;
+            while (!late() && !foliage.Ready) yield return null;
+            for (int i = 0; i < 6; i++) yield return null;
+
+            int postGround = foliage.GroundParts;
+            int postBlades = foliage.Blades;
+            int postCover = foliage.CoverCount;
+            int postBushes = foliage.BushCount;
+            int postDetail = foliage.DetailCount;
+            int passBefore = foliage.FloraPassFrames;
+            for (int i = 0; i < 6; i++) yield return null;
+            int passAfter = foliage.FloraPassFrames;
+            _report.AppendLine(FormattableString.Invariant(
+                $"battle-return post ({startLevel}, {foliage.RoomBiome}): ground={postGround}, blades={postBlades}, cover={postCover} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), bushes={postBushes} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), detail={postDetail}, visRebuilds={foliage.VisibilityRebuilds}, passDelta={passAfter - passBefore}"));
+
+            host.HoldPause(this, true);
+            GameStateView.Frozen = true;
+            for (int i = 0; i < 4; i++) yield return null;
+            Texture2D? postRem = null, postCls = null;
+            foliage.Apply(true, true, true);
+            yield return null;
+            yield return Shot(Path.Combine(_dir, "return-post-remastered.png"), t => postRem = t);
+            foliage.Apply(false, false, false);
+            yield return null;
+            yield return Shot(Path.Combine(_dir, "return-post-classic.png"), t => postCls = t);
+            foliage.Apply(true, true, true);
+            GameStateView.Frozen = false;
+            host.HoldPause(this, false);
+            long diff = DiffPixels(postRem, postCls);
+            if (postRem != null) Destroy(postRem);
+            if (postCls != null) Destroy(postCls);
+            _report.AppendLine($"  battle-return post remastered-vs-classic diff: {diff} px");
+
+            if (preGround == 0) { ok = false; _report.AppendLine($"  FAIL: starting room {startLevel} had 0 ground parts before battle"); }
+            if (preGround > 0 && postGround == 0) { ok = false; _report.AppendLine("  FAIL: ground parts dropped to 0 after battle return"); }
+            if (preBlades > 0 && postBlades == 0) { ok = false; _report.AppendLine("  FAIL: grass blades dropped to 0 after battle return"); }
+            if (preCover > 0 && postCover == 0) { ok = false; _report.AppendLine("  FAIL: ground cover dropped to 0 after battle return"); }
+            if (preBushes > 0 && postBushes == 0) { ok = false; _report.AppendLine("  FAIL: bushes/grass-clumps dropped to 0 after battle return"); }
+            if (foliage.RoomBiome == Flora.FloraBiome.Field && foliage.TotalFerns > 0) { ok = false; _report.AppendLine($"  FAIL: post-battle open field generated {foliage.TotalFerns} fern(s)"); }
+            if (preBlades + preCover + preBushes > 0 && passAfter <= passBefore) { ok = false; _report.AppendLine("  FAIL: FloraDrawPass did not draw after battle return"); }
+            if (preBlades + preCover + preBushes > 0 && diff < 1000) { ok = false; _report.AppendLine($"  FAIL: post-battle picture matches Classic ({diff} px diff)"); }
+            verdict(ok);
+        }
+
+        /// <summary>
+        /// Lane B179 (<c>--foliage-cutscene-check</c>): walks north on Mi'ihen Highroad (<c>--devsave=32</c>) to
+        /// trigger a real cutscene (<c>PlayerControl == false</c>), verifies flora is actively drawn during the
+        /// cutscene (capturing Remastered vs Classic stills), advances through the cutscene (and any scripted tutorial
+        /// battle), and verifies flora remains intact on return to the field.
+        /// </summary>
+        private IEnumerator CutsceneCheck(GameHost host, FoliageRuntime foliage, Func<bool> late, Action<bool> verdict)
+        {
+            bool ok = true;
+            while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+            if (late()) { _report.AppendLine("  FAIL: timed out before initial settle"); verdict(false); yield break; }
+            for (int i = 0; i < 6; i++) yield return null;
+
+            string startLevel = StateView3D.Instance!.MapLevel;
+            int preBlades = foliage.Blades, preCover = foliage.CoverCount;
+            _report.AppendLine(FormattableString.Invariant(
+                $"cutscene start ({startLevel}, {foliage.RoomBiome}): ground={foliage.GroundParts}, blades={preBlades}, cover={preCover} ({foliage.CoverFerns}f/{foliage.CoverTallTufts}t/{foliage.CoverClovers}c), bushes={foliage.BushCount} ({foliage.BushFerns}f/{foliage.BushGrassClumps}g), detail={foliage.DetailCount} ({foliage.DetailFlowers}fl/{foliage.DetailSeedHeads}sd)"));
+
+            // Step right onto the center of the Highroad (clear of the Save Sphere / stone pillar at devsave=32),
+            // then walk forward (UpArrow) until a cutscene takes control (PlayerControl == false).
+            int up = ScanCode.Of(UnityEngine.InputSystem.Key.UpArrow)!.Value;
+            int right = ScanCode.Of(UnityEngine.InputSystem.Key.RightArrow)!.Value;
+            host.Capture(this, true);
+            host.Game!.ScanInput(right, true);
+            double stepRightUntil = Time.realtimeSinceStartupAsDouble + 1.0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < stepRightUntil
+                && host.View.Current is { World: { PlayerControl: true, MapChange: false, Battle: false } })
+                yield return null;
+            host.Game.ScanInput(right, false);
+            host.Game.ScanInput(up, true);
+            double walkLimit = Time.realtimeSinceStartupAsDouble + 35.0;
+            double lastMove = Time.realtimeSinceStartupAsDouble;
+            Vector3? lastPos = null;
+            bool enteredCutscene = false;
+            bool dodgingRight = false;
+            double dodgeUntil = 0;
+            while (!late() && Time.realtimeSinceStartupAsDouble < walkLimit)
+            {
+                var cur = host.View.Current;
+                if (cur != null && !cur.World.PlayerControl && !cur.World.MapChange && !cur.World.Battle)
+                {
+                    enteredCutscene = true;
+                    break;
+                }
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (dodgingRight && now >= dodgeUntil)
+                {
+                    dodgingRight = false;
+                    host.Game.ScanInput(right, false);
+                }
+                if (Player(host) is { } pos)
+                {
+                    if (lastPos == null || (pos - lastPos.Value).sqrMagnitude > .25f) { lastPos = pos; lastMove = now; }
+                    else if (!dodgingRight && now - lastMove > 1.2 && now - lastMove < 3.0)
+                    {
+                        dodgingRight = true;
+                        dodgeUntil = now + 0.6;
+                        host.Game.ScanInput(right, true);
+                    }
+                    else if (now - lastMove > 6.0)
+                    {
+                        _report.AppendLine($"  FAIL: leader stood still for 6 s at {pos} before reaching a cutscene");
+                        ok = false;
+                        break;
+                    }
+                }
+                yield return null;
+            }
+            if (dodgingRight) host.Game.ScanInput(right, false);
+            host.Game.ScanInput(up, false);
+            if (!enteredCutscene)
+            {
+                host.Capture(this, false);
+                _report.AppendLine($"  FAIL: did not trigger a cutscene on {startLevel} ({Where(host)})");
+                verdict(false);
+                yield break;
+            }
+
+            // Let the cutscene camera settle for ~1.5 s (while still !PlayerControl and !Battle), then measure & capture.
+            double camSettle = Time.realtimeSinceStartupAsDouble + 1.5;
+            while (!late() && Time.realtimeSinceStartupAsDouble < camSettle
+                && host.View.Current is { World: { PlayerControl: false, Battle: false } })
+                yield return null;
+
+            int cutPass0 = foliage.FloraPassFrames;
+            for (int i = 0; i < 6; i++) yield return null;
+            int cutPass1 = foliage.FloraPassFrames;
+            bool stillCutscene = host.View.Current is { World: { PlayerControl: false, Battle: false } };
+            _report.AppendLine(FormattableString.Invariant(
+                $"cutscene active ({StateView3D.Instance?.MapLevel}, ctrl={host.View.Current?.World.PlayerControl}, battle={host.View.Current?.World.Battle}, ready={foliage.Ready}): ground={foliage.GroundParts}, blades={foliage.Blades}, cover={foliage.CoverCount}, bushes={foliage.BushCount}, detail={foliage.DetailCount}, passDelta={cutPass1 - cutPass0}"));
+
+            host.HoldPause(this, true);
+            GameStateView.Frozen = true;
+            for (int i = 0; i < 4; i++) yield return null;
+            Texture2D? cutRem = null, cutCls = null;
+            foliage.Apply(true, true, true);
+            yield return null;
+            yield return Shot(Path.Combine(_dir, "cutscene-remastered.png"), t => cutRem = t);
+            foliage.Apply(false, false, false);
+            yield return null;
+            yield return Shot(Path.Combine(_dir, "cutscene-classic.png"), t => cutCls = t);
+            foliage.Apply(true, true, true);
+            GameStateView.Frozen = false;
+            host.HoldPause(this, false);
+            long cutDiff = DiffPixels(cutRem, cutCls);
+            if (cutRem != null) Destroy(cutRem);
+            if (cutCls != null) Destroy(cutCls);
+            _report.AppendLine($"  cutscene remastered-vs-classic diff: {cutDiff} px (stillCutscene={stillCutscene})");
+
+            if (!stillCutscene) { ok = false; _report.AppendLine("  FAIL: cutscene ended before cutscene flora capture"); }
+            if (foliage.Blades == 0 || foliage.CoverCount == 0) { ok = false; _report.AppendLine("  FAIL: no flora active during cutscene"); }
+            if (foliage.RoomBiome == Flora.FloraBiome.Field && foliage.TotalFerns > 0) { ok = false; _report.AppendLine($"  FAIL: cutscene open field generated {foliage.TotalFerns} fern(s)"); }
+            if (cutPass1 <= cutPass0) { ok = false; _report.AppendLine("  FAIL: FloraDrawPass did not draw during cutscene"); }
+            if (cutDiff < 1000) { ok = false; _report.AppendLine($"  FAIL: cutscene picture matches Classic ({cutDiff} px diff)"); }
+
+            // Advance through the cutscene (and win any tutorial battle it enters) until PlayerControl returns with all menus closed.
+            double endLimit = Time.realtimeSinceStartupAsDouble + 90.0;
+            double nextTap = 0;
+            double winSentAt = -10.0;
+            bool wonBattle = false;
+            bool returnedToField = false;
+            host.Capture(this, false);
+            while (!late() && Time.realtimeSinceStartupAsDouble < endLimit)
+            {
+                var cur = host.View.Current;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winSentAt > 3.0)
+                {
+                    wonBattle = true;
+                    host.Game.RequestBattleWin();
+                    winSentAt = now;
+                }
+                if (cur != null && !cur.World.Battle && cur.World.PlayerControl && !cur.Menus.BattleEnd.Open
+                    && cur.Menus.MainMask == 0 && Settled(host))
+                {
+                    returnedToField = true;
+                    break;
+                }
+                if (now >= nextTap)
+                {
+                    host.TapUpdates(0x1c, 2);
+                    nextTap = now + 0.30;
+                }
+                yield return null;
+            }
+            if (!returnedToField)
+            {
+                _report.AppendLine($"  FAIL: timed out returning to field after cutscene ({Where(host)})");
+                verdict(false);
+                yield break;
+            }
+
+            while (!late() && (!Settled(host) || !foliage.Ready)) yield return null;
+            for (int i = 0; i < 20; i++) yield return null;
+            while (!late() && !foliage.Ready) yield return null;
+            int postPass0 = foliage.FloraPassFrames;
+            for (int i = 0; i < 6; i++) yield return null;
+            int postPass1 = foliage.FloraPassFrames;
+            _report.AppendLine(FormattableString.Invariant(
+                $"post-cutscene field ({StateView3D.Instance?.MapLevel}, {foliage.RoomBiome}, wonBattle={wonBattle}): ground={foliage.GroundParts}, blades={foliage.Blades}, cover={foliage.CoverCount}, bushes={foliage.BushCount}, detail={foliage.DetailCount}, visRebuilds={foliage.VisibilityRebuilds}, passDelta={postPass1 - postPass0}"));
+            yield return Shot(Path.Combine(_dir, "post-cutscene-field-remastered.png"), t => Destroy(t));
+            if (foliage.GroundParts == 0 || foliage.Blades == 0 || foliage.CoverCount == 0)
+            {
+                ok = false;
+                _report.AppendLine("  FAIL: flora lost after returning from cutscene/battle to the field");
+            }
+            if (foliage.RoomBiome == Flora.FloraBiome.Field && foliage.TotalFerns > 0)
+            {
+                ok = false;
+                _report.AppendLine($"  FAIL: post-cutscene open field generated {foliage.TotalFerns} fern(s)");
+            }
+            if (postPass1 <= postPass0)
+            {
+                ok = false;
+                _report.AppendLine("  FAIL: FloraDrawPass did not draw after returning from cutscene");
+            }
             verdict(ok);
         }
 

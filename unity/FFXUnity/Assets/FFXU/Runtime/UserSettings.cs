@@ -73,6 +73,9 @@ namespace FFXU.Runtime
         // (0 Full width = corners like build 060, 1 Wide HUD / 21:9 menus, 2 21:9 box, 3 16:9 box; UI.UiLayout).
         // Command line: --ui-layout=full|wide-hud|21:9|16:9 (alias --ui-width).
         public int UiLayout;
+        // lane B182 (menus-2): the Settings page shown last (OptionsPanel.Categories index), opened again next time,
+        // from the Esc menu or the title, this run and the next (owner 2026-12-09).
+        public int SettingsPage;
         public bool VSync, Glow = true, SkipIntro, AutoHideCursor = true, ShowFps;
         public float RenderScale = 1f, Brightness = 1f, Master = 1f, Music = 1f, Effects = 1f, Voice = 1f, UiScale = 1f;
         // The audio page: Movies scales a replacement movie's own soundtrack; Background is the share of the volume
@@ -244,6 +247,12 @@ namespace FFXU.Runtime
         // menu's blurred/glass backdrop seamlessly; true: draws FFX's deep-space cosmos background instead.
         // Command line: --vanilla-sphere-grid-bg=on|off.
         public bool VanillaSphereGridBackground;
+
+        // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
+        // game's other plateless lines are clear semibold text with an outline and a shadow, nothing behind them (the
+        // owner, 2026-12-09). True: Remastered draws B154's soft dark band behind them again. Classic never has it.
+        // Command line: --subtitle-background=on|off (MessageView.SubtitleBackgroundArg).
+        public bool SubtitleBackground;
 
         // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies". On by default (the owner,
         // 2026-12-07: "fsr3 should be on by default for movies (60fps + upscaling)"); Remastered only (Classic always
