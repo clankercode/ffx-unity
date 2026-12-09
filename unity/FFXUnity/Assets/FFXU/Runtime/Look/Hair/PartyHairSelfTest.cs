@@ -56,6 +56,12 @@ namespace FFXU.Runtime.Looks.Hair
             && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
             && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0 && !w.LoadHolding;
 
+        private static bool BattleSettled() =>
+            GameHost.Instance is { Started: true } h && h.View.Current is { } s
+            && !s.World.MapChange && !s.World.SceneLoading && !s.World.MapLoading && s.World.Battle && s.Battlers.Count > 0
+            && s.World.Level.StartsWith("/btlmap/", StringComparison.Ordinal)
+            && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0 && w.Posed.Models > 0;
+
         private IEnumerator Seconds(double seconds, string where)
         {
             double end = Time.realtimeSinceStartupAsDouble + seconds;
@@ -84,6 +90,26 @@ namespace FFXU.Runtime.Looks.Hair
                         yield return Seconds(1.5, "settling warped room");
                     }
                 }
+            }
+
+            // Review B185: --battle=FIELD,GROUP,FORMATION benches a party battle instead of the field room.
+            if (GameSettings.Arg("battle") is { Length: > 0 } battle)
+            {
+                var bp = battle.Split(',');
+                if (bp.Length != 3 || !int.TryParse(bp[0], out int bf) || !int.TryParse(bp[1], out int bg)
+                    || !int.TryParse(bp[2], out int bn) || GameHost.Instance?.Game?.RequestBattle(bf, bg, bn) != true)
+                {
+                    Finish(false, "battle request failed: " + battle);
+                    yield break;
+                }
+                double bStart = Time.realtimeSinceStartupAsDouble;
+                while (!BattleSettled())
+                {
+                    if (Time.realtimeSinceStartupAsDouble - bStart > 60) { Finish(false, "battle never settled"); yield break; }
+                    Progress("waiting for battle");
+                    yield return null;
+                }
+                yield return Seconds(3.0, "settling battle");
             }
 
             int seconds = Mathf.Clamp(GameSettings.Int("selftest-hair-cost", 8), 3, 30);
