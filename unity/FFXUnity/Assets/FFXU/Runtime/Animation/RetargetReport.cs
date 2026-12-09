@@ -258,8 +258,12 @@ namespace FFXU.Runtime.Animation
                     }
                     if (!usedSlerpAim)
                     {
-                        var aimElem = blendThis && hasAimPast ? RetargetJob.Blend(aimPast, aimCur, alpha, elemSnapped, out _) : aimCur;
-                        diff = math.rotate(kInvQ, aimElem.Position - blendedElem.Position);
+                        bool aimSnapped = false;
+                        var aimElem = blendThis && hasAimPast ? RetargetJob.Blend(aimPast, aimCur, alpha, elemSnapped, out aimSnapped) : aimCur;
+                        float3 basePos = blendThis && aimSnapped && !elemSnapped
+                            ? (PoseBlend.PickFirst(alpha) ? pastElem.Position : curElem.Position)
+                            : blendedElem.Position;
+                        diff = math.rotate(kInvQ, aimElem.Position - basePos);
                     }
                     if (math.lengthsq(diff) > 1e-10f)
                     {

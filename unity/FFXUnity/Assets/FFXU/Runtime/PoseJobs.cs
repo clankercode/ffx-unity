@@ -59,10 +59,21 @@ namespace FFXU.Runtime
         internal static bool OtherHand(float3 scaleA, float3 scaleB) =>
             (scaleA.x * scaleA.y * scaleA.z < 0f) != (scaleB.x * scaleB.y * scaleB.z < 0f);
 
+        /// <summary>
+        /// Whether any scale axis flips sign between <paramref name="scaleA"/> and <paramref name="scaleB"/>
+        /// (strict superset of <see cref="OtherHand"/>: catches both odd-axis reflections and even-axis sign flips in
+        /// raw TRS clips such as <see cref="ReserveIdle"/> that would otherwise lerp two axes through zero).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool ScaleAxisFlips(float3 scaleA, float3 scaleB) =>
+            (scaleA.x < 0f) != (scaleB.x < 0f)
+            || (scaleA.y < 0f) != (scaleB.y < 0f)
+            || (scaleA.z < 0f) != (scaleB.z < 0f);
+
         /// <summary>Whether blending between two poses must snap to the nearer update instead of interpolating.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool ShouldSnap(float3 scaleA, float3 scaleB, bool snapA = false, bool snapB = false) =>
-            snapA || snapB || OtherHand(scaleA, scaleB);
+            snapA || snapB || ScaleAxisFlips(scaleA, scaleB);
 
         /// <summary>Whether a snapped blend at <paramref name="t"/> picks the first (older) pose rather than the second.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -719,7 +730,12 @@ namespace FFXU.Runtime
                     overrideWeight = over.Weight;
                     int count = d.BoneCount;
                     for (int b = 0; b < count; b++)
-                        _overridePoses[overrideCursor + b] = new NativePose(over.Position[b], over.Scale[b], over.Rotation[b]);
+                    {
+                        float3 s = over.Scale[b];
+                        var op = new NativePose(over.Position[b], s, over.Rotation[b]);
+                        if (PoseBlend.NeedsSnapDet(s.x * s.y * s.z)) op.Solid = NativePose.SnapOnly;
+                        _overridePoses[overrideCursor + b] = op;
+                    }
                     overrideCursor += count;
                 }
                 _actorParams[i] = new ActorApplyParams

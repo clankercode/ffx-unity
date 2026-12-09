@@ -404,6 +404,97 @@ namespace FFXU.Tests.EditMode
                 Assert.That(Quaternion.Angle(gRot[0], rotStart), Is.LessThan(1e-3f), "nearer past: aimed bone snaps to past");
                 RunAt(0.75f);
                 Assert.That(Quaternion.Angle(gRot[0], rotEnd), Is.LessThan(1e-3f), "nearer present: aimed bone snaps to present");
+
+                // Asymmetric case: base slot is solid moving x: 0 -> 10, while aimSlot mirrors (+1 -> -1)
+                // directly +Y above base in both updates. True aim direction is +Y throughout; subtracting a
+                // lerped base from a snapped aim would whip by ~68 deg without same-update base matching.
+                buf0[0] = new RetargetElement { Position = new float3(0f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+                buf0[1] = new RetargetElement { Position = new float3(0f, 1f, 0f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+                buf1[0] = new RetargetElement { Position = new float3(10f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+                buf1[1] = new RetargetElement { Position = new float3(10f, 1f, 0f), Rotation = quaternion.identity, Scale = new float3(-1f), Has = 1 };
+
+                RunAt(0.25f);
+                Assert.That(Quaternion.Angle(gRot[0], Quaternion.identity), Is.LessThan(1e-3f), "asymmetric aim snap at t=0.25 keeps +Y aim");
+                RunAt(0.75f);
+                Assert.That(Quaternion.Angle(gRot[0], Quaternion.identity), Is.LessThan(1e-3f), "asymmetric aim snap at t=0.75 keeps +Y aim");
+            }
+            finally
+            {
+                buf0.Dispose(); buf1.Dispose(); tasks.Dispose(); bones.Dispose(); overrides.Dispose();
+                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose();
+            }
+        }
+
+        [Test]
+        public void RetargetJobPropagatesTransSnapForAsymmetricMirroredTinyAndShrinkHiddenOff()
+        {
+            var buf0 = new NativeArray<RetargetElement>(2, Allocator.TempJob);
+            var buf1 = new NativeArray<RetargetElement>(2, Allocator.TempJob);
+            var tasks = new NativeArray<RetargetTask>(1, Allocator.TempJob);
+            var bones = new NativeArray<RetargetBone>(2, Allocator.TempJob);
+            var overrides = new NativeArray<NativePose>(1, Allocator.TempJob);
+            var gRot = new NativeArray<quaternion>(2, Allocator.TempJob);
+            var gPos = new NativeArray<float3>(2, Allocator.TempJob);
+            var gScale = new NativeArray<float3>(2, Allocator.TempJob);
+            var output = new NativeArray<NativePose>(2, Allocator.TempJob);
+            try
+            {
+                bones[0] = new RetargetBone
+                {
+                    Parent = -1, Slot = 0, AimSlot = -1, Offset = quaternion.identity,
+                    RestRotation = quaternion.identity, RestScale = new float3(1f),
+                    PositionFromGame = 1, PositionScale = 1f, ScaleFromGame = 1, FollowBone = -1,
+                };
+                bones[1] = new RetargetBone
+                {
+                    Parent = 0, Slot = 1, AimSlot = -1, Offset = quaternion.identity,
+                    RestRotation = quaternion.identity, RestScale = new float3(1f),
+                    PositionFromGame = 1, PositionScale = 1f, ScaleFromGame = 1, FollowBone = -1,
+                };
+
+                void RunAt(float alpha, byte shrinkHidden)
+                {
+                    tasks[0] = new RetargetTask
+                    {
+                        BoneStart = 0, BoneCount = 2, ElementStart = 0, ElementCount = 2,
+                        Alpha = alpha, PresentInBuf1 = 1, Blend = 1, ShrinkHidden = shrinkHidden,
+                        AlignRotation = quaternion.identity, AlignScale = 1f, AlignOffset = float3.zero,
+                        OverrideOffset = -1,
+                    };
+                    new RetargetJob
+                    {
+                        Tasks = tasks, Bones = bones, Buf0 = buf0, Buf1 = buf1, OverridePoses = overrides,
+                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output,
+                    }.Run(1);
+                }
+
+                // (a) Mirrored parent (+0.2 -> -0.2), same-hand moving child (z: 1 -> 3): child snaps in lockstep
+                buf0[0] = new RetargetElement { Position = float3.zero, Rotation = quaternion.identity, Scale = new float3(0.2f), Has = 1 };
+                buf1[0] = new RetargetElement { Position = float3.zero, Rotation = Turn, Scale = new float3(-0.2f), Has = 1 };
+                buf0[1] = new RetargetElement { Position = new float3(0f, 0f, 1f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+                buf1[1] = new RetargetElement { Position = new float3(0f, 0f, 3f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+                RunAt(0.25f, 1);
+                Assert.AreEqual(1f, gPos[1].z, 1e-4f, "child under mirrored parent snaps to past at t=0.25");
+                RunAt(0.75f, 1);
+                Assert.AreEqual(3f, gPos[1].z, 1e-4f, "child under mirrored parent snaps to present at t=0.75");
+
+                // (b) Tiny visible parent (Hidden=0, Snap=1 on both updates) with same-hand moving child
+                buf0[0] = new RetargetElement { Position = new float3(1f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(0.005f), Has = 1, Hidden = 0, Snap = 1 };
+                buf1[0] = new RetargetElement { Position = new float3(3f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(0.005f), Has = 1, Hidden = 0, Snap = 1 };
+                RunAt(0.25f, 1);
+                Assert.AreEqual(1f, gPos[1].z, 1e-4f, "child under tiny Snap=1 parent snaps to past at t=0.25");
+                RunAt(0.75f, 1);
+                Assert.AreEqual(3f, gPos[1].z, 1e-4f, "child under tiny Snap=1 parent snaps to present at t=0.75");
+
+                // (c) ShrinkHidden=0 (replacement rig): parent transitions solid -> hidden, child snaps in lockstep
+                buf0[0] = new RetargetElement { Position = new float3(1f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1, Hidden = 0, Snap = 0 };
+                buf1[0] = new RetargetElement { Position = new float3(3f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(StateView3D.BoneDriver.HiddenScale), Has = 1, Hidden = 1, Snap = 1 };
+                RunAt(0.25f, 0);
+                Assert.AreEqual(1f, gPos[0].x, 1e-4f, "ShrinkHidden=0 parent stays at past when t=0.25");
+                Assert.AreEqual(1f, gPos[1].z, 1e-4f, "ShrinkHidden=0 child snaps to past when t=0.25");
+                RunAt(0.75f, 0);
+                Assert.AreEqual(0f, gPos[0].x, 1e-4f, "ShrinkHidden=0 parent falls back to rest when t=0.75");
+                Assert.AreEqual(3f, gPos[1].z, 1e-4f, "ShrinkHidden=0 child snaps to present when t=0.75");
             }
             finally
             {
@@ -415,11 +506,12 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void ReserveIdleClipSnapsMirroredKeyframeAndBlendsSameHand()
         {
-            // 2 frames, 2 bones: bone 0 flips +1 -> -1; bone 1 stays same negative hand (-1 -> -3).
-            var vals = new float[2 * 2 * ReserveIdle.Clip.Stride];
+            // 2 frames, 3 bones: bone 0 flips +1 -> -1; bone 1 stays same negative hand (-1 -> -3);
+            // bone 2 flips two axes (1,1,1) -> (-1,-1,1) (positive det on both, would still cross zero on X/Y).
+            var vals = new float[2 * 3 * ReserveIdle.Clip.Stride];
             static void WriteKey(float[] v, int frame, int bone, Vector3 p, Quaternion r, Vector3 s)
             {
-                int o = (frame * 2 + bone) * ReserveIdle.Clip.Stride;
+                int o = (frame * 3 + bone) * ReserveIdle.Clip.Stride;
                 v[o + 0] = p.x; v[o + 1] = p.y; v[o + 2] = p.z;
                 v[o + 3] = r.x; v[o + 4] = r.y; v[o + 5] = r.z; v[o + 6] = r.w;
                 v[o + 7] = s.x; v[o + 8] = s.y; v[o + 9] = s.z;
@@ -428,8 +520,10 @@ namespace FFXU.Tests.EditMode
             WriteKey(vals, 1, 0, Vector3.right, Quaternion.Euler(0f, 90f, 0f), -Vector3.one);
             WriteKey(vals, 0, 1, Vector3.zero, Quaternion.identity, -Vector3.one);
             WriteKey(vals, 1, 1, Vector3.right * 2f, Quaternion.identity, -Vector3.one * 3f);
+            WriteKey(vals, 0, 2, Vector3.zero, Quaternion.identity, new Vector3(1f, 1f, 1f));
+            WriteKey(vals, 1, 2, Vector3.up, Quaternion.identity, new Vector3(-1f, -1f, 1f));
 
-            var clip = new ReserveIdle.Clip(2, 2, 1f, vals);
+            var clip = new ReserveIdle.Clip(2, 3, 1f, vals);
             clip.Sample(0, 0.25f, out var p0, out _, out var s0);
             Assert.AreEqual(Vector3.one, s0, "mirrored reserve-idle keyframe snaps to frame 0 at t=0.25");
             Assert.AreEqual(Vector3.zero, p0);
@@ -440,6 +534,9 @@ namespace FFXU.Tests.EditMode
             clip.Sample(1, 0.5f, out var pSame, out _, out var sSame);
             Assert.AreEqual(1f, pSame.x, 1e-5f, "same negative hand blends position");
             Assert.AreEqual(-2f, sSame.x, 1e-5f, "same negative hand blends scale");
+
+            clip.Sample(2, 0.5f, out _, out _, out var sTwo);
+            Assert.AreEqual(1f, Mathf.Abs(sTwo.x * sTwo.y * sTwo.z), 1e-5f, "two-axis sign flip snaps instead of crossing zero");
         }
 
         [Test]
