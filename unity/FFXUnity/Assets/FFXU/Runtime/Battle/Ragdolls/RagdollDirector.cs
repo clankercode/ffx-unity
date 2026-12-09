@@ -805,7 +805,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     bone = Array.IndexOf(body.Elements, (int)w.ParentBone);
                     // an element the model's skeleton does not drive (Tidus's blade, element 50): the driven bone nearest
                     // the weapon where the game has it carries it (the game's matrices: a hidden weapon's drawn place is stale)
-                    if (bone < 0) bone = GameNearestBone(body, a, aBefore, alpha, GameRootPoint(view, w));
+                    if (bone < 0) bone = GameNearestBone(world, body, a, aBefore, alpha, GameRootPoint(view, w));
                 }
                 else if (HeldOn(body, w.Parent) is { } carrier) bone = carrier.Bone;
                 else continue;
@@ -815,7 +815,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 held.Slot = w.Slot; held.ActorId = w.Id; held.Bone = bone; held.Model = w.Model;
                 held.Element = w.ParentBone; held.Parent = w.Parent;
                 // the grip from the game's own matrices: its weapon's root against its hand, interpolated as drawn
-                held.GameGripKnown = GameGrip(view, a, aBefore, alpha, body.Elements[bone], w, out held.GameGripAt, out held.GameGripTurn);
+                held.GameGripKnown = GameGrip(world, view, a, aBefore, alpha, body.Elements[bone], w, out held.GameGripAt, out held.GameGripTurn);
                 // the self-check may treat one as hidden at the fall (drawing only: nothing of the game changes)
                 bool shown = weaponRoot.gameObject.activeInHierarchy && GameStateView.Drawn(w) && SimulatedHiddenWeapon != w.Slot;
                 var action = RagdollWeapon.Decide(pending: false, shown, returning: false);
@@ -901,11 +901,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 // place at the fall, hidden, may have been stale)
                 if (held.Parent == a.Slot && Array.IndexOf(body.Elements, held.Element) < 0)
                 {
-                    int nearest = GameNearestBone(body, a, aBefore, alpha, GameRootPoint(view, w));
+                    int nearest = GameNearestBone(world, body, a, aBefore, alpha, GameRootPoint(view, w));
                     if (nearest >= 0) held.Bone = nearest;
                 }
                 // the grip this frame (the game may have moved its fighter since the fall: the relation holds, not the place)
-                if (!GameGrip(view, a, aBefore, alpha, body.Elements[held.Bone], w, out held.GameGripAt, out held.GameGripTurn)) continue;
+                if (!GameGrip(world, view, a, aBefore, alpha, body.Elements[held.Bone], w, out held.GameGripAt, out held.GameGripTurn)) continue;
                 held.GameGripKnown = true;
                 bool following = action == RagdollWeapon.Hold.Follow;
                 if (!Grip(world, s, body, held, weaponRoot, fromGame: true, following)) { held.Slot = -1; continue; }
@@ -918,10 +918,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// The grip from the game's own matrices: weapon <paramref name="w"/>'s root (placed as the characters are) in the
         /// frame of element <paramref name="element"/> of its fighter <paramref name="a"/>, rotations and world units only.
         /// </summary>
-        private static bool GameGrip(GameStateView view, Actor a, Actor? aBefore, float alpha, int element, Actor w, out Vector3 at, out Quaternion turn)
+        private static bool GameGrip(StateView3D world, GameStateView view, Actor a, Actor? aBefore, float alpha, int element, Actor w, out Vector3 at, out Quaternion turn)
         {
             at = default; turn = Quaternion.identity;
-            if (!StateView3D.GameBonePose(a, aBefore, alpha, element, out var handAt, out var handTurn)) return false;
+            if (!GamePose(world, a, aBefore, alpha, element, out var handAt, out var handTurn)) return false;
             var inverse = Quaternion.Inverse(handTurn);
             at = inverse * (GameRootPoint(view, w) - handAt);
             turn = inverse * GameRootTurn(view, w);
@@ -929,17 +929,30 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>The driven bone whose element the game has nearest <paramref name="at"/> (-1: none).</summary>
-        private static int GameNearestBone(RagdollBody body, Actor a, Actor? aBefore, float alpha, Vector3 at)
+        private static int GameNearestBone(StateView3D world, RagdollBody body, Actor a, Actor? aBefore, float alpha, Vector3 at)
         {
             int best = -1; float least = float.MaxValue;
+            var rig = world.RigView(a.Slot);
             for (int i = 0; i < body.Bones.Length; i++)
             {
-                if (!StateView3D.GameBonePose(a, aBefore, alpha, body.Elements[i], out var p, out _)) continue;
+                if (!GamePose(rig, a, aBefore, alpha, body.Elements[i], out var p, out _)) continue;
                 float d = (p - at).sqrMagnitude;
                 if (d < least) { least = d; best = i; }
             }
             return best;
         }
+
+        /// <summary>
+        /// Lane B166: where the game has element <paramref name="element"/> of its fighter, read through the rig seam. The
+        /// ragdoll keeps the game skeleton's space whatever model is shown (spec §4.5), so both sides of the seam answer
+        /// with <see cref="StateView3D.GameBonePose"/>'s numbers; a fighter without a model asks it directly.
+        /// </summary>
+        private static bool GamePose(StateView3D world, Actor a, Actor? aBefore, float alpha, int element, out Vector3 at, out Quaternion turn) =>
+            GamePose(world.RigView(a.Slot), a, aBefore, alpha, element, out at, out turn);
+
+        private static bool GamePose(Animation.IRigView? rig, Actor a, Actor? aBefore, float alpha, int element, out Vector3 at, out Quaternion turn) =>
+            rig != null ? rig.GameElementPose(a, aBefore, alpha, element, out at, out turn)
+                : StateView3D.GameBonePose(a, aBefore, alpha, element, out at, out turn);
 
         private static bool Holds(RagdollBody body, int slot) => HeldOn(body, slot) != null;
 

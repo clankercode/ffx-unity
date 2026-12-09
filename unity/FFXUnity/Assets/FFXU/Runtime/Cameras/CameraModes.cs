@@ -384,6 +384,8 @@ namespace FFXU.Runtime.Cameras
                     _heightCheck = Time.frameCount + 15;
                     var used = SkinnedElements(a);
                     float now = Reach(a, used);
+                    // lane B166: a replacement is at least as tall as its own head (the game's skeleton may be shorter)
+                    if (MappedEye(a, out var head)) now = Mathf.Max(now, (head - f.Root.Origin).magnitude);
                     bool valid = now > 2 && now < 400;
                     if (!known) height = valid ? now : DefaultHeight;
                     else if (valid && now > height) height = now;
@@ -617,7 +619,12 @@ namespace FFXU.Runtime.Cameras
                     if (OldEye) TopBone(_leader, null, 0, out _, out _eyeBone);
                     else if (!skinned) _eyeBone = -1; // the model isn't drawn yet: the place-and-height guess below, asked again
                 }
-                if (_eyeBone >= 0)
+                if (MappedEye(_leader, out var mappedEye))
+                {
+                    eye = mappedEye;
+                    EyeAbove = eye.y - LeaderPosition.y;
+                }
+                else if (_eyeBone >= 0)
                 {
                     // the top of the skull (the highest bone the skin follows) is about eye level: Tidus's is 15.9 units up
                     // standing, his hair's tips 18.2
@@ -642,7 +649,6 @@ namespace FFXU.Runtime.Cameras
         // per model: which of the game's skeleton elements the drawn skin follows (the snapshot sends every element, and
         // the ones no skin uses, such as attach and effect points, can stand well above the head)
         private readonly Dictionary<string, bool[]> _skinnedElements = new Dictionary<string, bool[]>();
-        private readonly List<SkinnedMeshRenderer> _skins = new List<SkinnedMeshRenderer>();
         private readonly HashSet<string> _eyeLogged = new HashSet<string>();
         private float[] _heightsScratch = new float[0];
 
@@ -659,18 +665,23 @@ namespace FFXU.Runtime.Cameras
             string visual = world?.VisualModelName(a.Slot) ?? a.Model;
             string cacheKey = Looks.ModelDetail.ModelDetailSettings.PoolKey(a.Model, visual);
             if (_skinnedElements.TryGetValue(cacheKey, out var used)) return used;
-            if (world?.ActorRoot(a.Slot) is not { } root) return null;
-            root.GetComponentsInChildren(true, _skins);
-            used = new bool[a.Bones.Count];
-            int count = 0;
-            foreach (var skin in _skins)
-                foreach (var t in skin.bones)
-                    if (t != null && world.TryResolveSnapshotElement(a.Slot, t, out int e) && e >= 0 && e < used.Length && !used[e])
-                    { used[e] = true; count++; }
-            _skins.Clear();
-            if (count == 0) return null;
+            // lane B166: read through the rig seam (the same rule, moved: Animation.ClassicRigView.SkinnedElements)
+            if (world?.RigView(a.Slot) is not { } rig) return null;
+            used = rig.SkinnedElements(a.Bones.Count);
+            if (used == null) return null;
             _skinnedElements[cacheKey] = used;
             return used;
+        }
+
+        /// <summary>
+        /// Lane B166: a replacement's eye is its own <c>Head</c> socket as drawn (the shown model's head, whatever its
+        /// skeleton). False in Classic and Remastered without one: the eye stays the highest skinned element (lane B39).
+        /// </summary>
+        private static bool MappedEye(Api.Actor a, out Vector3 eye)
+        {
+            eye = default;
+            return StateView3D.Instance?.RigView(a.Slot) is { Mapped: true } rig
+                && rig.SocketFrame(Animation.CanonicalRig.SocketHead, out eye, out _);
         }
 
         private int EyeBone(Api.Actor a, out bool skinned)

@@ -281,6 +281,30 @@ namespace FFXU.Tests
             smoke.Dispose();
         }
 
+        // Lane B160: the game's death pattern (the event's kind) and the part it played decide it, as the traces showed:
+        // a Dinonix (pattern 3, part 0x2a) fades with pyreflies; a Worker (pattern 4, part 0x2b) is a machina.
+        [Test]
+        public void SmokeFollowsTheGamesDeathKind()
+        {
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 3, part: 0x2a)), Is.True, "a fiend's fade (Dinonix)");
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 4, part: 0x2b)), Is.False, "a machina (Worker) keeps the game's");
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 5, part: 0x2c)), Is.False, "the Mech series and Defenders");
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 8, part: 0x2c)), Is.False, "the YAT/YKT");
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 2, part: 0x29)), Is.False, "the monks and guardians");
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 7, part: 0x39)), Is.False, "a shattering");
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 1, part: 0)), Is.True, "a boss's own end (native fallback)");
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 3, part: 0)), Is.True);
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 4, part: 0)), Is.False);
+            Assert.That(PyreSmoke.IsFiendDeath(Death(0x14, kind: 0, part: 0)), Is.False);
+            var smoke = new PyreSmoke(null);
+            EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+            EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, true);
+            var machina = Death(0x15, serial: 400, kind: 4, part: 0x2b);
+            Assert.That(EffectReplacements.Take(machina, "/btlmap/x/"), Is.Null, "nothing takes a machina's death");
+            Assert.That(EffectReplacements.Skips(null, (4u << 24) | (400u << 8) | 7u), Is.False, "its classic draws stay");
+            smoke.Dispose();
+        }
+
         [Test]
         public void ADeathIsTakenByTheSmokeAndItsClassicDrawsAreSkipped()
         {
@@ -974,10 +998,10 @@ namespace FFXU.Tests
             return bytes;
         }
         private static uint Bits(float f) => (uint)System.BitConverter.SingleToInt32Bits(f);
-        private static FxEvent Death(uint actor, uint serial = 45)
+        private static FxEvent Death(uint actor, uint serial = 45, uint kind = 3, uint part = 0x2a)
         {
             var list = new List<FxEvent>();
-            Assert.That(FxEvent.Decode(Words(2, 609, 10, 0x1044, actor, 3, 0x10414, 0x2a, Bits(10), Bits(0), Bits(-40), serial), list), Is.True);
+            Assert.That(FxEvent.Decode(Words(2, 609, 10, 0x1044, actor, kind, 0x10414, part, Bits(10), Bits(0), Bits(-40), serial), list), Is.True);
             return list[0];
         }
     }

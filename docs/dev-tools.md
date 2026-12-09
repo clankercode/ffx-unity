@@ -107,6 +107,7 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-size` also measures each shown fiend's and aeon's size every 2 s: the spread of its posed bones in the game against the spread of the bones drawn (`ffx pose: size ... ratio R ... ok|DIFFERS`). The run fails if any ratio is more than 10% from 1, or if no fiend or aeon was measured. With `--pose-size`, the run also fails within 5 s if the game's update counter stops.
 - `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on test-box (the GPU box). With `--pose-watch=S` (and `--pose-shots`, no `--pose-closeup`), `--pose-clip=N` keeps N frames at 60 fps of the scene itself (`watch-clip/NNNN.jpg` and `clip.csv`), and `--pose-watch-actor=MODEL` writes a per-update bone and cloth trace (`trace-MODEL.txt`).
+- `--selftest-motion-blend --devsave=7 --assume-focus --mute` (lane B157, `MotionBlendSelfTest`): waits for field control, logs the leader and one NPC's motion id, frame, speed, hokan (`+0x73a`), next hokan (`+0x73c`), remaining hokan countdown (`+0x752`), live clip start/end/length (`+0x718`/`+0x71c`/`+0x720`, 8.8 fixed), and loop counts (`+0x724`/`+0x726`) across stand → walk → stand, and verifies that the hokan countdown runs down across a motion change and the clip range matches the active motion. Off and zero-cost when not passed.
 
 **Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. A bone the game doesn't pose in an update (its element left at the identity) is put back to its rest pose, and its children are placed under that pose. It doesn't keep the last pose it was given. Klikk (`m158`) poses element 1 in Baaj's cutscene but not in its battle; keeping the stale pose drew it about twice its size, or off screen at near cameras. The Al Bhed's guns, whose bones are never posed, were drawn only in part the same way. A zero element (the game hides that part) shrinks to a point at its place.
 
@@ -998,6 +999,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` states `0x0a..=0x18`) reads live menu state via `ffxu_formation_state` (`"FXFM"` v1, `native/include/ffx_unity_formation.h`), separates state/model/driver (`Runtime/UI/Formation/FormationState.cs`, `FormationModel.cs`, `FormationDriver.cs`) from UI Toolkit drawing (`FormationView.cs`, `Resources/ffxu-formation.uss`), and reorders the party strictly through the game's scan-code inputs.
 
 - `--selftest-formation --devsave=N [--party=HEX] [--formation-shots=DIR] [--formation-cost=S]`: opens Triangle › Formation, checks panel bounds and both looks (Remastered & Classic), swaps front↔reserve (when reserve exists) with keyboard and mouse click-pairs, swaps two front members by mouse, cancels a pending pick with Back then closes the page, verifies `Snapshot.Save.Frontline` matches the drawn active order after closing, checks Items opens unaffected, and optionally measures shut vs open main-thread work. Every wait enforces a 5 s stall fail guard.
+- `--selftest-abilities-page --devsave=N [--abilities-shots=DIR] [--abilities-cost=S] [--abilities-hurt-battle]`: opens Triangle › Abilities (lane B152), checks the panel fits and both looks, that the cursor row has the game's description, that tab clicks and the wheel walk the game's cursor, and visits every member with the L1/R1 taps a member click sends. A field spell is refused on a full-HP target and cast on a hurt one (with `--abilities-hurt-battle`: one ally Attack in a quick battle, then the game's own win); a field spell nobody needs is refused at the list. Back closes the page. `--abilities-cost=S` measures main-thread work, render thread and GPU shut and open. Every wait has a stall guard.
 - `--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N]` (lane B150): from field control opens the Triangle menu and, for each option that asks for a member (Abilities, Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's cursor outlined, refused rows greyed and refusing clicks, a posed 3D model each, the panel on screen), moves the game's cursor with the keyboard, clicks a member and checks the page shows that member. On Status it checks the member strip and a strip click (the game's L1/R1). Also the picker's Back, Items › Use's "use on whom" window, N opens and closes (default 20) that grow nothing (kept models, live instances, render textures, GameObjects), the first open's main-thread work, and nothing posed or drawn while shut. `--picker-shots` saves both looks, two frames apart; `--picker-cost` measures the frame shut and open. `--no-picker-3d` turns the staged models off. Every step fails after 5 s without progress.
 
 ## Equipment page (lane B153)
@@ -1053,6 +1055,42 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
 
+## Blitzball (lane B154)
+
+During a blitzball match (Atel event `bltz0000` in room 62, `bltz0002` for later matches), the native reader
+`ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v1, 384 bytes) gives the score, clock, holder, decision
+bytes, the 16 swimmers' and the ball's positions and four stat rows. It reads them through the event's own variable table,
+so both script layouts work. Outside a `bltz` event it returns 0 and costs one flag test. `BlitzRadar` draws the
+whole-pool radar from it beside the game's HUD. The game's choice windows (Breakthrough, Action Commands, Pass) keep
+the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate; in the
+Remastered look a feathered dark band (no edges) sits behind them for contrast, in Classic they stay bare.
+
+- `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
+  [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
+  Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
+  and passes when the story returns to room 124. `--blitz-probe` passes as soon as room 62 is seen. It logs the match
+  record once a second (`ffx selftest blitz: match ...`).
+- `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.
+  `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks to a point
+  given in game space and presses Confirm on arrival, for the game's point triggers (type-3 workers), which run their
+  talk entry (2) when the player confirms in range, not on entry (B167).
+- Story recipe from developer save 28 (Luca café, story 518): `--devsave=28 --assume-focus --mute --selftest-blitz
+  '--blitz-talk=72@-102.39;-3.96;-6.46' --blitz-speed=8 --blitz-match-speed=4 --blitz-seconds=2300` (player
+  `--timeout 2400`; quote the `;`s). The point is lchb13 worker 33's trigger. The run plays the locker-room scenes,
+  the match, halftime, the results and the return to room 124. The walk there crosses the dock, whose switch
+  triangles (kinds 48-52) lchb13's script opens and closes; click-to-move reads the game's kind map for them (B167).
+- Recipe from developer save 24 (Luca, story 430): `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-speed=8
+  --blitz-match-speed=4 --blitz-drill=0 --blitz-warp=62,0 --blitz-warp-story=440 --blitz-seconds=1700` (player
+  `--timeout 1800`). It runs at ×8 until the match and at ×4 during it. A whole match at ×1 does not fit in the
+  seconds, and the warp skips the tutorial the passing drill (`--blitz-drill`, 3 by default) waits for. Add
+  `--blitz-sizes=1920x1080,1440x1080,2560x1080,2560x1440 --blitz-shots=DIR` for the halftime (room 347) and results
+  (room 212) pictures at 16:9, 4:3, 21:9 and 1440p.
+- `--blitz-sizes=WxH,... [--blitz-sizes-bare] [--blitz-test-line=TEXT]`: pictures at each size in both looks, in the
+  match room (62) or, with `--blitz-sizes-bare`, at the first fully drawn bare line. `--blitz-test-line` draws one
+  bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
+  rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
+  Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
+
 ## Character rig maps (lane B156)
 
 Every character, monster, aeon, skeleton family, weapon and object with a PS2 `.chr` skeleton gets a canonical rig map `<cache>/chr/<model>.rig.json` beside its classic `.glb` (`native/ffx-import/src/rig.rs`, animation layer spec §4.1 and §4.5). Maps are generated at import time on the player's machine from the game's `.chr` skeletons and attachment points (never committed to git, except the 3-entry fallback override table `rig::OVERRIDES` for `c051`, `c999`, `n240`).
@@ -1071,3 +1109,36 @@ Every character, monster, aeon, skeleton family, weapon and object with a PS2 `.
   -z forward, +x the character's left; rotations are `[x, y, z, w]`. To reach Unity a position is `K · S · p` and a
   rotation `K · S · R · S`, with `S = diag(-1, 1, 1)` (`StateView3D.RowMajor`) and `K` the `alignment.rotation`
   (`StateView3D.GameBone`); `alignment.mirror_x` and `alignment.space` say so in each file.
+- **Stale maps** (lane B166): `ffxu doctor --cache CACHE` prints how many maps are current, stale (another format)
+  or missing, with examples, and the first-run check (`ffxu_game_check`'s `rigMaps`) logs a warning
+  `FFXU setup: ...` when any is not current. Both give the rebuild command above; FFX Unity also rewrites a map
+  when its model next loads. Models without a map that the catalog can never map (no `.chr` skeleton in the
+  archive, such as `c801`-`c817`, `k201`, `k303`, `k403`) count as unmappable, not missing, and give no warning.
+
+## The rig seam (lane B166)
+
+Every reader of a drawn character's bones goes through one seam, `Runtime/Animation/IRigView.cs` (animation layer
+spec §4.5, §4.7), so a replacement model can be shown later without the readers knowing its skeleton.
+`StateView3D.RigView(slot)` gives it.
+
+- **Classic, and Remastered without a replacement:** the view is the actor node itself (`ClassicRigView`), a pure read
+  over `BoneDriver` with today's numbers: the game's element pose (`GameElementPose` = `StateView3D.GameBonePose`),
+  the elements the skin follows (`SkinnedElements`, lane B41's rule) and the driven bones (`Skeleton`). The named
+  lookups (`Bone`, `SocketFrame`, `ChainNodes`) find nothing, so each reader keeps its classic path. Nothing is built
+  or read for it; `RigMapTests.ClassicSeamReturnsTodaysNumbersBitEqual` pins it.
+- **A replacement** (`RigMappedView`): bones, chains and sockets by canonical name from the rig maps of the game model
+  (what the snapshot's elements mean) and of the shown model. A prop held on a game element hangs from the shown
+  model's socket of the same name (gd-ffx's AttachMap); an element nothing names rides the nearest named one at the
+  game's relation to it. The held prop keeps the game's grip relative to that frame (`StateView3D.PlaceOnSockets`,
+  logged once per prop model as `ffx rig: ... placed on socket ...`). Ragdolls stay in the game skeleton's space.
+- **`--rig-seam=identity`** (Remastered only; Classic ignores it): until content packs replace models, every character
+  is shown through its own rig map as a replacement would be, so the named paths run live: the first-person eye on
+  the `Head` socket, ground shadows from `Foot.L`/`Foot.R`/`Hips`/`Chest`/`Head`, held props on sockets.
+- **Readers moved:** ragdoll grips and nearest bone (`RagdollDirector.GamePose`), the camera's eye and body size
+  (`CameraModes`), ground-shadow sampling (`GroundShadowView.SampleCasterModel`), and the blink (`ProceduralBlink`
+  reads the first joint of the shown model's `Eyelid.L`/`Eyelid.R` chains; a model without a map does not blink).
+  Ragdoll bodies, cloth, portraits and `BodySampler` are lane 8.
+- **Census:** `FFXU_RIG_CENSUS_DIR=<cache>/chr tools/unity.sh test EditMode RigMap` loads every map and counts it
+  against spec §2.4 (856 maps, 259 party and NPC people); without the variable the test is ignored.
+- A model without a usable map keeps its classic path and logs once:
+  `ffx rig: <model> keeps its classic path: <why>. Rebuild the rig maps with ...`.

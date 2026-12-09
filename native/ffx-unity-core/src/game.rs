@@ -438,9 +438,11 @@ impl Game {
         crate::vfx_cull::reset();
         crate::shop::reset();
         crate::formation::reset();
+        crate::blitz::reset();
         crate::equipment::reset();
         crate::party_picker::reset();
         crate::items::reset();
+        crate::abilities::reset();
         crate::status_overdrive::reset();
         true
     }
@@ -941,6 +943,8 @@ fn run_game(
     crate::abi::pickups::observe(s);
     // lane B28: the Overdrive mini-game's window, stored before the snapshot it goes with is published
     crate::overdrive::observe(s);
+    // lane B163: whether a timed mini-game runs (after the Overdrive window it reads)
+    crate::minigame::observe(s);
     // lane B32: the sphere grid's zoom and open panel, likewise before its snapshot
     crate::sphere_grid::observe(s);
     // lane B48: Sensor and Scan (Libra) state, stored before the snapshot it goes with is published
@@ -949,12 +953,16 @@ fn run_game(
     crate::shop::observe(s);
     // lane B117: Triangle-menu Formation page state, stored before the snapshot it goes with is published
     crate::formation::observe(s);
+    // lane B154: the blitzball match's state, likewise
+    crate::blitz::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
     crate::equipment::observe(s);
     // lane B150: the Triangle menu's character selects (member select, target window, member pages)
     crate::party_picker::observe(s);
     // lane B151: Triangle › Items page state, stored before the snapshot it goes with is published
     crate::items::observe(s);
+    // lane B152: the Abilities page, likewise
+    crate::abilities::observe(s);
     // lane B162: Triangle › Status & Overdrive page state, stored before the snapshot is published
     crate::status_overdrive::observe(s);
     crate::snapshots::observe(s);
