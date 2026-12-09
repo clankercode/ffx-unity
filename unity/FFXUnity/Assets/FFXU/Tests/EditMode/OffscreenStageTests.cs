@@ -2,6 +2,7 @@
 #nullable enable
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using NUnit.Framework;
 using UnityEngine;
@@ -85,18 +86,17 @@ namespace FFXU.Tests.EditMode
                 string name = Path.GetFileName(file);
                 if (name == "OffscreenCameraGlobals.cs") continue;
                 string text = File.ReadAllText(file);
-                bool preCameraGraphPass = text.Contains("RenderPassEvent.BeforeRendering;");
+                bool preCameraGraphPass = Regex.IsMatch(text, @"\bRenderPassEvent\.BeforeRendering\b");
                 bool contextStage = text.Contains("beginContextRendering +=") && text.Contains("context.ExecuteCommandBuffer");
                 bool directSceneStage = text.Contains("Graphics.ExecuteCommandBuffer(")
                     && (text.Contains("DrawRenderer(") || text.Contains("DrawMesh("))
-                    && text.Contains("SetRenderTarget(")
-                    && !name.Contains("MapRenderer");
+                    && text.Contains("SetRenderTarget(");
                 if (!preCameraGraphPass && !contextStage && !directSceneStage) continue;
                 checkedFiles++;
                 if (!text.Contains("OffscreenCameraGlobals.Apply(")) missing.Add(name);
             }
-            Assert.That(checkedFiles, Is.GreaterThanOrEqualTo(7),
-                "found MirrorPass, spoils, preview, portraits, party picker, loading showcase and fire screen probe");
+            Assert.That(checkedFiles, Is.GreaterThanOrEqualTo(8),
+                "found MirrorPass, spoils, preview, portraits, party picker, loading showcase, fire screen probe and map renderer");
             Assert.That(missing, Is.Empty,
                 "every pre-camera-setup offscreen pass must set URP per-camera shader globals via OffscreenCameraGlobals");
         }
@@ -183,12 +183,22 @@ namespace FFXU.Tests.EditMode
 
             var planes = new Plane[6];
             var clipPlanes = new Vector4[6];
-            OffscreenCameraGlobals.FillFrustumPlanes(in r.GpuProjection, in r.View, planes, clipPlanes);
+            // Standard upright perspective camera at origin looking down +Z (camera forward = -Z in view space)
+            var uprightView = Matrix4x4.Scale(new Vector3(1f, 1f, -1f));
+            OffscreenCameraGlobals.FillFrustumPlanes(in proj, in uprightView, planes, clipPlanes);
+            var inside = new Vector3(0f, 0f, 50f);
+            var behindNear = new Vector3(0f, 0f, 0.1f);
             for (int i = 0; i < 6; i++)
             {
                 var n = new Vector3(clipPlanes[i].x, clipPlanes[i].y, clipPlanes[i].z);
                 Assert.That(n.magnitude, Is.EqualTo(1f).Within(1e-3f), $"frustum plane {i} normal unit length");
+                float distInside = Vector3.Dot(n, inside) + clipPlanes[i].w;
+                Assert.That(distInside, Is.GreaterThan(0f), $"frustum plane {i} contains inside point");
             }
+            // Plane 4 is the near plane in Unity's GeometryUtility.CalculateFrustumPlanes convention
+            var nearN = new Vector3(clipPlanes[4].x, clipPlanes[4].y, clipPlanes[4].z);
+            Assert.That(Vector3.Dot(nearN, behindNear) + clipPlanes[4].w, Is.LessThan(0f),
+                "near frustum plane rejects a point closer than near clip");
         }
 
         private static void AssertIdentity(Matrix4x4 m, float tol, string label)

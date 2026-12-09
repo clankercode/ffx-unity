@@ -564,7 +564,19 @@ namespace FFXU.Tests
             {
                 var mirrorSize = WaterRules.ReflectionSize(w, h, 0.5f);
                 var proj = Matrix4x4.Perspective(60f, (float)w / h, 0.5f, 5000f);
-                var p = new OffscreenCameraGlobals.Params(mirrorView, proj, mirrorEye, 0.5f, 5000f,
+                // Apply an actual oblique water clip plane (matching WaterRuntime.EnqueueMirror)
+                var cpos = mirrorView.MultiplyPoint(new Vector3(0f, planeY, 0f));
+                var cnormal = mirrorView.MultiplyVector(Vector3.up).normalized;
+                var clipPlane = new Vector4(cnormal.x, cnormal.y, cnormal.z, -Vector3.Dot(cpos, cnormal));
+                var q = proj.inverse * new Vector4(Mathf.Sign(clipPlane.x), Mathf.Sign(clipPlane.y), 1f, 1f);
+                var c = clipPlane * (2f / Vector4.Dot(clipPlane, q));
+                var oblique = proj;
+                oblique[2] = c.x - oblique[3];
+                oblique[6] = c.y - oblique[7];
+                oblique[10] = c.z - oblique[11];
+                oblique[14] = c.w - oblique[15];
+
+                var p = new OffscreenCameraGlobals.Params(mirrorView, oblique, mirrorEye, 0.5f, 5000f,
                     mirrorSize.x, mirrorSize.y, msaaSamples: 1, time: 42f, deltaTime: 1f / 60f, smoothDeltaTime: 1f / 60f);
                 var r = new OffscreenCameraGlobals.Resolved(in p, yFlipped: true, reversedZ: true);
 
@@ -573,11 +585,16 @@ namespace FFXU.Tests
                 Assert.That(r.ProjectionParams.x, Is.EqualTo(-1f), "y-flipped RT projection sign");
                 Assert.That(r.OrthoParams, Is.EqualTo(Vector4.zero), "mirror is perspective, never stale ortho");
                 Assert.That(r.WorldSpaceCameraPos, Is.EqualTo(new Vector4(mirrorEye.x, mirrorEye.y, mirrorEye.z, 0f)));
+                var pInv = r.GpuProjection * r.InverseProjection;
                 var vpInv = r.GpuProjection * r.View * r.InverseViewProjection;
                 for (int row = 0; row < 4; row++)
                     for (int col = 0; col < 4; col++)
+                    {
+                        Assert.That(pInv[row, col], Is.EqualTo(row == col ? 1f : 0f).Within(1e-3f),
+                            $"Oblique GpuP*InvP[{row},{col}] at {w}x{h}");
                         Assert.That(vpInv[row, col], Is.EqualTo(row == col ? 1f : 0f).Within(1e-3f),
-                            $"VP*InvVP[{row},{col}] at {w}x{h}");
+                            $"Oblique VP*InvVP[{row},{col}] at {w}x{h}");
+                    }
             }
         }
     }
