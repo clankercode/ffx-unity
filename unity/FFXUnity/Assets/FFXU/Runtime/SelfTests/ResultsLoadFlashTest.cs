@@ -213,6 +213,13 @@ namespace FFXU.Runtime.SelfTests
                     if (!inEndWindow && sawCleanBattle && (now - cleanBattleAt > 0.3)
                         && (end.Open || viewOpen || !battle || s.World.Level != battleLevel || fadeOut))
                     {
+                        // the start's window ends with the battle (a short won battle can end within 2 s; the field
+                        // room after it is another music start, with its own long hold that may pause the sound)
+                        if (startPauses < 0)
+                        {
+                            startPauses = AudioPause.NativePauses - pauses0;
+                            startUnderruns = host.Game.State.AudioUnderruns - underruns0;
+                        }
                         inEndWindow = true;
                         Debug.Log($"ffx rlf: battle #{b + 1} end window started at update {s.Update} (level={s.World.Level}, map={world.MapLevel}, battle={battle}, fadeOut={fadeOut}, results={end.Open})");
                         if (clipForThis && _clip == null)
