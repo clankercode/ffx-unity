@@ -993,5 +993,65 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(mesh);
             }
         }
+
+        [Test]
+        public void MixedSkinnedAndRigidModelPosesBothSkinBonesAndRigidParts()
+        {
+            // Lane B159 (m133 Crane, m110 Oblitzerator, etc.): models with both a SkinnedMeshRenderer and rigid
+            // MeshRenderer parts must build and tick both _bones and _rigid, without adding the skinned renderer to _rigid.
+            var (inst, bones) = SkinnedChain("mixed-crane");
+            var rigidMesh = new Mesh();
+            bool prevLegacy = StateView3D.BoneDriver.LegacySkipMixedRigid;
+            StateView3D.BoneDriver.LegacySkipMixedRigid = false;
+            try
+            {
+                var boomNode = new GameObject("MeshNode0");
+                boomNode.transform.SetParent(inst.Root.transform, false);
+                var boomShape = new GameObject("MeshNode0Shape");
+                boomShape.transform.SetParent(boomNode.transform, false);
+                var boomRenderer = boomShape.AddComponent<MeshRenderer>();
+                var boomMeta = GltfExtras.Parse("{\"meshes\":[{\"extras\":{\"ffx_model_id\":0}}]}").Meshes[0];
+                inst.Parts.Add(new ClassicLibrary.Part(boomRenderer, rigidMesh, boomMeta, 1, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                Assert.That(driver.BoneCount, Is.EqualTo(3), "skinned skeleton bones are tracked");
+                Assert.That(driver.RigidCount, Is.EqualTo(1), "rigid mesh part is tracked while skinned mesh is excluded");
+
+                var rigidPos = new Vector3(12f, 45f, -30f);
+                var m0 = GameElement(new Vector3(0f, 1f, 0f), Quaternion.identity);
+                var m1 = GameElement(new Vector3(0.5f, 1.25f, -0.5f), Quaternion.identity);
+                var m2 = GameElement(new Vector3(0.25f, 2f, -0.25f), Quaternion.identity);
+                var m3 = GameElement(rigidPos, Quaternion.Euler(0f, 90f, 0f));
+                var actor = new Actor
+                {
+                    Bones = new List<Bone>
+                    {
+                        new Bone { Matrix = m0 },
+                        new Bone { Matrix = m1 },
+                        new Bone { Matrix = m2 },
+                        new Bone { Matrix = m3 },
+                    },
+                    Models = new List<ActorModel>
+                    {
+                        new ActorModel { Base = 3, Skinned = false },
+                        new ActorModel { Base = 0, Skinned = true },
+                    },
+                };
+
+                int posed = driver.Tick(actor, null, 1, 1f);
+                Assert.That(posed, Is.GreaterThanOrEqualTo(4), "both skinned bones and rigid part posed");
+                // RowMajor applies Gd.Space (negates X)
+                var expectedPos = new Vector3(-rigidPos.x, rigidPos.y, rigidPos.z);
+                Assert.That(Vector3.Distance(boomShape.transform.localPosition, expectedPos), Is.LessThan(1e-3f),
+                    "rigid part moves to its Models[id].Base bone matrix");
+                Assert.That(Quaternion.Angle(boomShape.transform.localRotation, Quaternion.Euler(0f, -90f, 0f)), Is.LessThan(0.1f));
+            }
+            finally
+            {
+                StateView3D.BoneDriver.LegacySkipMixedRigid = prevLegacy;
+                Object.DestroyImmediate(inst.Root);
+                Object.DestroyImmediate(rigidMesh);
+            }
+        }
     }
 }
