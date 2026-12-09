@@ -636,49 +636,94 @@ namespace FFXU.Runtime
             return sep >= 0 ? (key.Substring(0, sep), key.Substring(sep + 1)) : (key, key);
         }
 
-        private BoneDriver CreateBoneDriver(ClassicLibrary.Instance inst, string gameModel, string visualModel)
+        private Looks.ModelDetail.SkeletonRetargetMap? BuildModelRetarget(string gameModel, string visualModel)
         {
-            Looks.ModelDetail.SkeletonRetargetMap? retarget = null;
-            if (!string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) && _library != null)
-            {
-                var lowPath = _library.Path("chr", gameModel);
-                var highPath = _library.Path("chr", visualModel);
-                if (lowPath != null && highPath != null)
-                {
-                    retarget = Looks.ModelDetail.ModelRetarget.Build(
-                        gameModel, lowPath, visualModel, highPath,
-                        Looks.ModelDetail.ModelDetailSettings.RetargetFingers,
-                        Looks.ModelDetail.ModelDetailSettings.RetargetJaw);
-                }
-            }
-            return new BoneDriver(inst, retarget);
+            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) || _library == null)
+                return null;
+            var lowPath = _library.Path("chr", gameModel);
+            var highPath = _library.Path("chr", visualModel);
+            if (lowPath == null || highPath == null) return null;
+            return Looks.ModelDetail.ModelRetarget.Build(
+                gameModel, lowPath, visualModel, highPath,
+                Looks.ModelDetail.ModelDetailSettings.RetargetFingers,
+                Looks.ModelDetail.ModelDetailSettings.RetargetJaw);
         }
 
         /// <summary>
-        /// The eyelid blink of a swapped high-detail model (lane B116). Lane B166: its lids are the shown model's
+        /// The eyelid blink of a swapped high-detail model (lane B116). Lane B166/B176: its lids are the shown model's
         /// <c>Eyelid.*</c> chains, read from its rig map (only for the few models that blink: never in Classic, where no
         /// model is swapped).
         /// </summary>
-        private Looks.ModelDetail.ProceduralBlink? CreateBlink(ClassicLibrary.Instance inst, string gameModel, string visualModel, int seed)
+        private Looks.ModelDetail.ProceduralBlink? CreateBlink(ClassicLibrary.Instance inst, string gameModel, string visualModel, int seed, Animation.RigMap? shownMap = null)
         {
             if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
                 || !Looks.ModelDetail.ProceduralBlink.Supported(visualModel) || _library == null) return null;
-            var map = Animation.RigMaps.For(visualModel, _library.Path("chr", visualModel, quiet: true));
+            var map = shownMap ?? Animation.RigMaps.For(visualModel, _library.Path("chr", visualModel, quiet: true));
             return Looks.ModelDetail.ProceduralBlink.TryCreate(visualModel, inst.Root.transform, seed, map);
         }
 
         /// <summary>
-        /// Gives a node's freshly attached instance its bone driver, its blink and (lane B166) its rig view. The classic
-        /// path is unchanged; the mapped view is built only for a replacement, which today means
-        /// <see cref="Animation.RigSeam.Identity"/> in Remastered (no content pack replaces models yet). A model without a
-        /// usable map keeps its classic path (<see cref="Animation.RigMaps.For"/> logs it once).
+        /// Lane B176: collects high-model element indices driven by live cloth or hair chains so unmapped-helper
+        /// nearest-bone binding leaves cloth-driven bones untouched.
+        /// </summary>
+        private static HashSet<int>? CollectClothBoneElements(ClassicLibrary.Instance inst, Animation.RigMap? shownMap)
+        {
+            if (inst.Cloth.Count == 0 && inst.ClothRetarget == null) return null;
+            var set = new HashSet<int>();
+            if (shownMap != null)
+            {
+                foreach (var c in shownMap.Chains)
+                {
+                    if (c.Name.StartsWith("Cloth.", StringComparison.Ordinal) || c.Name.StartsWith("Hair.", StringComparison.Ordinal))
+                        foreach (int e in c.Elements) set.Add(e);
+                }
+            }
+            if (inst.ClothRetarget != null)
+            {
+                foreach (var kv in inst.ClothRetarget.DisplacementTargets)
+                    if (kv.Value.HighBoneElement >= 0) set.Add(kv.Value.HighBoneElement);
+            }
+            return set.Count > 0 ? set : null;
+        }
+
+        /// <summary>
+        /// Gives a node's freshly attached instance its bone driver, its blink and (lanes B166, B176) its rig view and
+        /// retarget state. The classic path is unchanged; swapped high-detail <c>c10x</c> field models move through the
+        /// animation layer (<see cref="Animation.RetargetRig.BuildFromMatch"/> + <see cref="Animation.RigMappedView"/>)
+        /// using <see cref="Looks.ModelDetail.ModelRetarget"/> as a rig-map source.
         /// </summary>
         private void Attach(ActorNode n, int seed)
         {
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
-            n.Bones = CreateBoneDriver(n.Instance!, n.GameModel, n.Model);
-            n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed);
+            bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
+            if (swapped)
+            {
+                var skelMap = BuildModelRetarget(n.GameModel, n.Model);
+                var driver = new BoneDriver(n.Instance!, skelMap);
+                var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true)) : null;
+                var importedHighMap = _library != null ? Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true)) : null;
+                var shownMap = skelMap != null && gameMap != null
+                    ? Looks.ModelDetail.ModelRetarget.BuildRigMap(skelMap, gameMap, importedHighMap, out _) ?? importedHighMap
+                    : importedHighMap;
+                if (skelMap != null)
+                {
+                    var clothElems = CollectClothBoneElements(n.Instance!, shownMap);
+                    var rig = Animation.RetargetRig.BuildFromMatch(
+                        driver.Descs, driver.RawElements, skelMap, shownMap, n.Instance!.Root.transform.localRotation, clothElems);
+                    driver.Retarget = new Animation.RetargetState(rig) { GameMap = gameMap };
+                    driver.RetargetAlways = true;
+                }
+                n.Bones = driver;
+                n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed, shownMap);
+                n.MappedTried = true;
+                n.MappedView = gameMap != null && shownMap != null
+                    ? Animation.RigMappedView.Create(n, gameMap, shownMap, n.Instance!.Root.transform)
+                    : null;
+                return;
+            }
+            n.Bones = new BoneDriver(n.Instance!);
+            n.Blink = null;
             n.MappedTried = WantsMappedView();
             n.MappedView = n.MappedTried ? CreateMappedView(n) : null;
             if (n.MappedTried) AttachIdentityRetarget(n);
@@ -1574,6 +1619,7 @@ namespace FFXU.Runtime
             float actorAlpha = view.Cut ? 1 : view.Alpha;
             bool mappedSeam = WantsMappedView();
             bool standIns = Animation.StandInHumanoid.Active;
+            bool highDetail = Looks.ModelDetail.ModelDetailSettings.HighDetailFieldEnabled;
             _socketProps.Clear();
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
                 ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
@@ -1730,7 +1776,8 @@ namespace FFXU.Runtime
                 if (mappedSeam && !n.MappedTried) { n.MappedTried = true; n.MappedView = CreateMappedView(n); AttachIdentityRetarget(n); }
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
                 // review (B168): and on the stand-in, in either look (it is retargeted in both)
-                if ((mappedSeam || standIns) && a.Parent >= 0 && over == null) _socketProps.Add(n);
+                // lane B176: and on swapped high-detail field models (posed through the animation layer)
+                if ((mappedSeam || standIns || highDetail) && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
                 var size = RootScale(a.World);
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
@@ -2289,7 +2336,8 @@ namespace FFXU.Runtime
         {
             /// <summary>Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> restores skipping rigid parts on mixed skinned+rigid models.</summary>
             internal static bool LegacySkipMixedRigid = GameSettings.Flag("missing-geo-legacy");
-            private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix, Matrix4x4 RetargetOffset, bool HasOffset)[] _bones;
+            private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix)[] _bones;
+            private readonly int[] _rawElements;
             private readonly Dictionary<Transform, int> _boneElements = new();
             private readonly (Transform Target, int Model, Matrix4x4 ParentInv)[] _rigid;
             private readonly Matrix4x4[] _globals;
@@ -2323,6 +2371,7 @@ namespace FFXU.Runtime
                 return null;
             }
             internal NativeBoneDesc[] Descs => _descs;
+            internal int[] RawElements => _rawElements;
             internal NativePose[] SavedPresent => _savedPresent;
             internal NativePose[] SavedPast => _savedPast;
             internal bool PresentInBuf1;
@@ -2373,7 +2422,8 @@ namespace FFXU.Runtime
                 RetargetMap = retarget;
                 var root = instance.Root.transform;
                 InstanceRoot = root;
-                var bones = new List<(Transform, int, int, Matrix4x4, Matrix4x4, bool)>();
+                var bones = new List<(Transform, int, int, Matrix4x4)>();
+                var rawElements = new List<int>();
                 var map = new Dictionary<Transform, int>();
                 int Add(Transform t)
                 {
@@ -2383,12 +2433,10 @@ namespace FFXU.Runtime
                     const string prefix = "SkeletonNode_";
                     int rawElement = t.name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(t.name.AsSpan(prefix.Length), out var e) ? e : -1;
                     int element = rawElement;
-                    Matrix4x4 retargetOffset = Matrix4x4.identity;
-                    bool hasOffset = false;
                     Quaternion restRot = t.localRotation;
                     if (retarget != null && rawElement >= 0)
                     {
-                        if (!retarget.TryMap(rawElement, out element, out retargetOffset, out hasOffset))
+                        if (!retarget.HighToLowElement.TryGetValue(rawElement, out element))
                             element = -1;
                         if (element < 0 && retarget.RestRotationOverrides.TryGetValue(rawElement, out Quaternion fixedRot))
                         {
@@ -2398,13 +2446,15 @@ namespace FFXU.Runtime
                     }
                     i = bones.Count; map.Add(t, i);
                     _boneElements[t] = element;
-                    bones.Add((t, parent, element, Matrix4x4.TRS(t.localPosition, restRot, t.localScale), retargetOffset, hasOffset));
+                    rawElements.Add(rawElement);
+                    bones.Add((t, parent, element, Matrix4x4.TRS(t.localPosition, restRot, t.localScale)));
                     return i;
                 }
                 foreach (var p in instance.Parts)
                     if (p.Renderer is SkinnedMeshRenderer skin)
                         foreach (var t in skin.bones) Add(t);
                 _bones = bones.ToArray();
+                _rawElements = rawElements.ToArray();
                 _globals = new Matrix4x4[_bones.Length]; _present = new Pose[_bones.Length]; _past = new Pose[_bones.Length];
                 _rest = new Pose[_bones.Length];
                 _descs = new NativeBoneDesc[_bones.Length];
@@ -2420,8 +2470,6 @@ namespace FFXU.Runtime
                         Element = _bones[i].Element,
                         RestMatrix = rm,
                         RestPose = NativePose.FromMatrix(rm),
-                        RetargetOffset = _bones[i].RetargetOffset,
-                        HasRetargetOffset = _bones[i].HasOffset ? (byte)1 : (byte)0,
                     };
                 }
                 // Lane B159: mixed skinned+rigid models (32 models including m133 Crane, m110 Oblitzerator, m111, m131,
@@ -2485,7 +2533,7 @@ namespace FFXU.Runtime
                 var game = new List<Vector3>(); var drawn = new List<Vector3>(); var latest = new List<Vector3>();
                 float travel = 0; int moved = 0;
                 bool blend = prev != null && prev.Bones.Count == a.Bones.Count && alpha < 1;
-                foreach (var (target, _, element, _, _, _) in _bones)
+                foreach (var (target, _, element, _) in _bones)
                 {
                     if (element < 0 || element >= a.Bones.Count || target == null) continue;
                     var m = a.Bones[element].Matrix;
@@ -2583,7 +2631,7 @@ namespace FFXU.Runtime
                     var target = _bones[i].Target;
                     if (target == null) continue;
                     int e = _bones[i].Element;
-                    if (e < 0 || e >= clip.Bones || _bones[i].HasOffset) { SetLocal(target, _rest[i]); continue; }
+                    if (e < 0 || e >= clip.Bones) { SetLocal(target, _rest[i]); continue; }
                     clip.Sample(e, seconds, out var p, out var r, out var s);
                     target.SetLocalPositionAndRotation(p, r);
                     target.localScale = s;
@@ -2610,14 +2658,14 @@ namespace FFXU.Runtime
             }
             public void List(List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests)
             {
-                foreach (var (target, parent, element, rest, _, _) in _bones) { bones.Add(target); parents.Add(parent); elements.Add(element); rests.Add(rest); }
+                foreach (var (target, parent, element, rest) in _bones) { bones.Add(target); parents.Add(parent); elements.Add(element); rests.Add(rest); }
             }
             /// <summary>The driven bones by what the snapshot holds for them (the checks; allocates).</summary>
             public void Describe(Actor a, System.Text.StringBuilder sb)
             {
                 int posed = 0, none = 0;
                 List<int> identity = new(), zero = new(), outside = new();
-                foreach (var (_, _, element, _, _, _) in _bones)
+                foreach (var (_, _, element, _) in _bones)
                 {
                     if (element < 0) { none++; continue; }
                     if (element >= a.Bones.Count) { outside.Add(element); continue; }
@@ -2643,7 +2691,7 @@ namespace FFXU.Runtime
                 long tRow = 0, tGlobal = 0, tSplit = 0;
                 for (int i = 0; i < _bones.Length; i++)
                 {
-                    var (_, parent, element, rest, retargetOffset, hasOffset) = _bones[i];
+                    var (_, parent, element, rest) = _bones[i];
                     var p = parent < 0 ? Matrix4x4.identity : _globals[parent];
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
@@ -2652,7 +2700,6 @@ namespace FFXU.Runtime
                         {
                             if (GameGlobal(RowMajor(a.Bones[element].Matrix)) is { } global)
                             {
-                                if (hasOffset) global = global * retargetOffset;
                                 var local = new Pose(SplitPose(p, global));
                                 if (local.Solid) { into[i] = local; _globals[i] = p * local.Matrix; continue; }
                             }
@@ -2668,7 +2715,6 @@ namespace FFXU.Runtime
                             tGlobal += t2 - t1;
                             if (global is { } g)
                             {
-                                if (hasOffset) g = g * retargetOffset;
                                 var local = new Pose(SplitPose(p, g));
                                 if (local.Solid)
                                 {
@@ -2952,6 +2998,12 @@ namespace FFXU.Runtime
         internal Transform? ActorRawBoneTransform(ushort slot, int rawElement)
         {
             if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || rawElement < 0) return null;
+            if (n.Bones != null)
+            {
+                var raw = n.Bones.RawElements;
+                for (int i = 0; i < raw.Length; i++)
+                    if (raw[i] == rawElement) return n.Bones.BoneTransform(i);
+            }
             string wanted = "SkeletonNode_" + rawElement;
             foreach (var t in n.Instance.Root.GetComponentsInChildren<Transform>(true))
                 if (t.name == wanted) return t;
