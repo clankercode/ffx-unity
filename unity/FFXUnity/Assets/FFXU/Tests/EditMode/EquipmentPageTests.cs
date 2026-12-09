@@ -465,6 +465,10 @@ namespace FFXU.Tests
             Assert.That(page.Preview.Stage.Backdrop, Is.Not.EqualTo(resultsStage.Backdrop));
             resultsStage.Release();
             Assert.That(page.Preview.Stage.Backdrop.b, Is.EqualTo(0.16f).Within(1e-4f));
+
+            // Shutdown order: Application.quitting disposes SpoilsModelStage before Ui.OnDestroy disposes EquipmentPage.
+            page.Preview.Stage.Dispose();
+            Assert.DoesNotThrow(() => page.Dispose(), "Release after Dispose must not throw ObjectDisposedException");
         }
     }
 }
