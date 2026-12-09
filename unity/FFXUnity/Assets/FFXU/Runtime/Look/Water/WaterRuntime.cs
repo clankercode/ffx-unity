@@ -544,6 +544,15 @@ namespace FFXU.Runtime.Looks.Water
             return BlendMode(src, dst);
         }
 
+        /// <summary>
+        /// Lane B201 review: the mirror texture's clear colour. A camera's <see cref="Camera.backgroundColor"/> is an sRGB
+        /// value (StateView3D stores the look's background as <c>.gamma</c>), and URP turns it to the active colour space
+        /// before clearing (<c>CoreUtils.ConvertSRGBToActiveColorSpace</c>), as it did for the old mirror camera. A
+        /// RenderGraph texture's <c>clearColor</c> is written as given, so the pass must convert it the same way.
+        /// </summary>
+        internal static Color MirrorClear(Color background, ColorSpace space) =>
+            space == ColorSpace.Linear ? background.linear : background;
+
         internal static float BlendMode(int src, int dst) =>
             dst == (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha
                 ? src == (int)UnityEngine.Rendering.BlendMode.One ? 0 : src == (int)UnityEngine.Rendering.BlendMode.SrcAlpha ? 1 : 2
@@ -660,7 +669,8 @@ namespace FFXU.Runtime.Looks.Water
             }
 
             _mirrorSize = size;
-            _mirrorPass!.Prepare(cam, cullResults, mask, size, main.backgroundColor, view, oblique, mirrorEye);
+            _mirrorPass!.Prepare(cam, cullResults, mask, size, MirrorClear(main.backgroundColor, QualitySettings.activeColorSpace),
+                view, oblique, mirrorEye);
             mainData.scriptableRenderer.EnqueuePass(_mirrorPass);
             MirrorFrame = Time.frameCount;
             return true;
