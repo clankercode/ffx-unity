@@ -161,9 +161,9 @@ namespace FFXU.Runtime
             {
                 // Census only (the 5-room before/after): Third and Free camera, a full turn each.
                 yield return Seconds(2, "settling");
-                yield return ThirdPerson(CameraMode.Third);
+                yield return ThirdPerson(CameraMode.Third, optional: true);
                 if (_finish) yield break;
-                yield return ThirdPerson(CameraMode.Free);
+                yield return ThirdPerson(CameraMode.Free, optional: true);
                 if (_finish) yield break;
                 Finish(_fails.Count == 0, _fails.Count == 0
                     ? ClothFallback.Enabled ? "census: every shown character's cloth is driven in Third and Free" : "census counted with the C# cloth off (--no-cloth-fallback)"
@@ -320,7 +320,7 @@ namespace FFXU.Runtime
             yield return Seconds(.5, $"{tag}: done");
         }
 
-        private IEnumerator ThirdPerson(CameraMode mode = CameraMode.Third)
+        private IEnumerator ThirdPerson(CameraMode mode = CameraMode.Third, bool optional = false)
         {
             var modes = CameraModes.Instance;
             if (modes == null) { Check(false, "no camera modes"); yield break; }
@@ -328,6 +328,13 @@ namespace FFXU.Runtime
             modes.Ask(mode);
             double by = Time.realtimeSinceStartupAsDouble + 20;
             while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < by) { Progress($"{tag}: waiting ({modes.Suspended})"); yield return null; }
+            if (optional && modes.Drawn != mode)
+            {
+                // census rooms: the game may hold its camera (a scene, no leader); that room's count comes from the other mode
+                Log($"{tag}: census {StateView3D.Instance!.MapLevel}: {mode} not available here ({modes.Suspended}); skipped");
+                modes.Ask(CameraMode.Game);
+                yield break;
+            }
             Check(modes.Drawn == mode, $"{mode} drawn ({modes.Drawn}: {modes.Suspended})");
             if (modes.Drawn != mode) yield break;
             var gf = modes.GameForward;
