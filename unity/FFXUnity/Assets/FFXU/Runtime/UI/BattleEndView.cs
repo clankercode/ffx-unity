@@ -56,6 +56,18 @@ namespace FFXU.Runtime.UI
         private readonly ItemRow[] _items = new ItemRow[MaxItems];
         private readonly MenuList _gear, _held;
         private readonly List<string> _gearNames = new(), _heldNames = new();
+        // Lane B182 (owner report 2026-12-09 22:00): whom each piece won is for, right-aligned in its row, and a card
+        // with the hovered piece's kind, stats and abilities from the native records (ffxu_battle_end_gear).
+        private readonly List<string> _gearOwners = new();
+        private readonly List<ushort> _gearIds = new();
+        private readonly byte[] _gearRecords = new byte[WonGearCard.RecordBytes * 6];
+        private int _gearRecordCount;
+        private readonly VisualElement _card;
+        private readonly Label _cardName, _cardKind, _cardStats, _cardFormula;
+        private readonly Label[] _cardRows = new Label[WonGearCard.Rows];
+        private readonly List<string> _cardLines = new();
+        private readonly Func<int, string> _abilityName;
+        private int _hoverRow = -1, _cardRow = -1, _cardKey = -1;
         private readonly List<bool> _heldEnabled = new();
         private readonly GearSpoil _named = new() { Used = true };
         private readonly string[] _wornName = new string[HeldRows], _wornBy = new string[HeldRows], _wornText = new string[HeldRows];
@@ -250,6 +262,9 @@ namespace FFXU.Runtime.UI
             _gearColumn.AddToClassList(GearColumnClass);
             _gear = ui.Menu(_gearColumn, "spoils-gear");
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
+            // the pointer over a row of the gear won shows its card (the rows' own hover only moves the game's cursor)
+            _gear.Root.RegisterCallback<PointerMoveEvent>(e => _hoverRow = GearRowAt(e.position));
+            _gear.Root.RegisterCallback<PointerLeaveEvent>(_ => _hoverRow = -1);
 
             // Lane B107: 3D spoil preview tray strictly below the equipment text rows.
             _weaponModelLookup = LookupWeaponModel;
@@ -263,6 +278,16 @@ namespace FFXU.Runtime.UI
             _gear.Root.RegisterCallback<GeometryChangedEvent>(_ => { if (_open) ApplySpoilModelsLayout(); });
 
             _full = Ui.Label(_panel, "br-full");
+
+            _abilityName = id => _lastText != null ? _lastText.Kernel(id) : "";
+            _card = Box(_root, "br-gear-card");
+            _card.style.position = Position.Absolute;
+            _cardName = Ui.Label(_card, "br-card-name");
+            _cardKind = Ui.Label(_card, "br-card-kind");
+            _cardStats = Ui.Label(_card, "br-card-stats");
+            _cardFormula = Ui.Label(_card, "br-card-formula");
+            for (int i = 0; i < _cardRows.Length; i++) _cardRows[i] = Ui.Label(_card, "br-card-ability");
+            Ui.Show(_card, false);
 
             var hint = Box(_panel, "br-hint");
             _hint = Ui.Label(hint, "br-hint-key");
@@ -316,7 +341,11 @@ namespace FFXU.Runtime.UI
                 _open = open;
                 Ui.Show(_root, open);
                 if (open) { openingStart = System.Diagnostics.Stopwatch.GetTimestamp(); Restart(); }
-                else { _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels(); }
+                else
+                {
+                    _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels();
+                    _hoverRow = _cursorRow = _cardRow = _cardKey = -1; _gearRecordCount = 0; Ui.Show(_card, false);
+                }
             }
             if (!open)
             {
@@ -382,10 +411,20 @@ namespace FFXU.Runtime.UI
             _heldActive = _exchange && (_picked ? _side == 1 : _side == 0);
             bool wonActive = _exchange && (_picked ? _side == 0 : _side == 1);
             int scope = (int)state << 2 | _side << 1 | (_picked ? 1 : 0);
-            _gearNames.Clear();
-            foreach (var g in e.GearSpoils) if (g.Used) _gearNames.Add(text.Gear(g));
+            _gearNames.Clear(); _gearOwners.Clear(); _gearIds.Clear();
+            foreach (var g in e.GearSpoils)
+            {
+                if (!g.Used) continue;
+                _gearNames.Add(text.Gear(g));
+                // (the battle's names are cached: this allocates nothing per update)
+                _gearOwners.Add(OwnerName(s, text, g.Character));
+                _gearIds.Add(g.Id);
+            }
             _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
-                !_exchange || wonActive ? null : _otherSide);
+                !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
+            _gearRecordCount = _gearNames.Count == 0 || Staged != null ? 0
+                : (GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0);
+            _cursorRow = wonActive && e.CursorWon >= 0 ? e.CursorWon : -1;
             Ui.Show(_noGear, _gearNames.Count == 0);
             _lastText = text;
             long spoilsStart = openingStart != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -468,6 +507,86 @@ namespace FFXU.Runtime.UI
                 : _picked ? "Click the piece to swap it with" : "Click a list, then a piece of gear");
             if (openingStart != 0)
                 FirstOpenMs = (System.Diagnostics.Stopwatch.GetTimestamp() - openingStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        private int _cursorRow = -1;
+        private readonly string[] _ownerNames = new string[7];
+        private int _ownerNamesVersion = -1;
+        private string _ownerLanguage;
+
+        /// <summary>Whom a piece is for, by the party's names (kept per character: the save's names decode once).</summary>
+        private string OwnerName(Snapshot s, UiText text, int character)
+        {
+            if ((uint)character >= (uint)_ownerNames.Length) return "";
+            int version = BattleData.Shared.NamesVersion;
+            if (version != _ownerNamesVersion || !ReferenceEquals(text.Language, _ownerLanguage))
+            {
+                _ownerNamesVersion = version; _ownerLanguage = text.Language;
+                Array.Clear(_ownerNames, 0, _ownerNames.Length);
+            }
+            return _ownerNames[character] ??= BattleHudView.Name(s, text, character);
+        }
+
+        private int GearRowAt(Vector2 position)
+        {
+            for (int i = 0; i < _gear.ShownRows; i++)
+                if (_gear.RowBound(i).Contains(position)) return i;
+            return -1;
+        }
+
+        /// <summary>For the checks: the row whose card shows (-1 none), and its lines.</summary>
+        internal int CardRow => _card.style.display.value == DisplayStyle.Flex ? _cardRow : -1;
+        internal string CardText => _cardName.text + "|" + _cardKind.text + "|" + _cardStats.text + "|" + _cardFormula.text
+            + "|" + _cardRows[0].text + "|" + _cardRows[1].text + "|" + _cardRows[2].text + "|" + _cardRows[3].text;
+        internal int GearRecordCount => _gearRecordCount;
+        /// <summary>For the checks: as if the pointer were over gear row <paramref name="row"/> (-1 off).</summary>
+        internal void HoverGearRowForTest(int row) => _hoverRow = row;
+        internal string GearOwnerText(int row) => _gear.RowCount(row);
+
+        /// <summary>
+        /// Shows the card of the gear row under the pointer (or, in the exchange, under the game's cursor on the gear
+        /// won) beside the column, its text rebuilt only when the row or its record changes.
+        /// </summary>
+        private void SyncCard()
+        {
+            int row = _hoverRow >= 0 && _hoverRow < _gearIds.Count ? _hoverRow
+                : _cursorRow >= 0 && _cursorRow < _gearIds.Count ? _cursorRow : -1;
+            int index = row >= 0 ? WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]) : -1;
+            if (index < 0) { Ui.Show(_card, false); _cardRow = -1; _cardKey = -1; return; }
+            var r = WonGearCard.Read(_gearRecords, index);
+            int key = row << 24 ^ r.Id << 8 ^ r.Slots ^ r.Ability0 * 31 ^ r.Ability1 * 37 ^ r.Ability2 * 41 ^ r.Ability3 * 43;
+            if (key != _cardKey || row != _cardRow)
+            {
+                _cardKey = key; _cardRow = row;
+                Ui.Text(_cardName, _gearNames[row]);
+                Ui.Text(_cardKind, WonGearCard.KindLine(in r, _gearOwners[row]));
+                string stats = WonGearCard.StatsLine(in r), formula = WonGearCard.FormulaLine(in r);
+                Ui.Text(_cardStats, stats); Ui.Show(_cardStats, stats.Length > 0);
+                Ui.Text(_cardFormula, formula); Ui.Show(_cardFormula, formula.Length > 0);
+                WonGearCard.AbilityLines(in r, _abilityName, _cardLines);
+                for (int i = 0; i < _cardRows.Length; i++)
+                {
+                    bool shown = i < _cardLines.Count;
+                    Ui.Show(_cardRows[i], shown);
+                    if (shown)
+                    {
+                        Ui.Text(_cardRows[i], _cardLines[i]);
+                        _cardRows[i].EnableInClassList("br-card-empty", _cardLines[i].StartsWith("·", StringComparison.Ordinal));
+                    }
+                }
+            }
+            Ui.Show(_card, true);
+            // beside the gear won, level with the row; inside the screen whatever the column's place
+            var rowBox = _gear.RowBound(row);
+            var col = _gearColumn.worldBound;
+            float w = _card.layout.width > 1f ? _card.layout.width : 300f, h = _card.layout.height > 1f ? _card.layout.height : 160f;
+            var screen = _root.worldBound;
+            float x = col.xMin - w - 10f;
+            if (x < screen.xMin + 4f) x = col.xMax + 10f;
+            float y = Mathf.Clamp(rowBox.yMin, screen.yMin + 4f, Mathf.Max(screen.yMin + 4f, screen.yMax - h - 4f));
+            var local = _root.WorldToLocal(new Vector2(x, y));
+            if (Math.Abs(_card.style.left.value.value - local.x) > 0.5f) _card.style.left = local.x;
+            if (Math.Abs(_card.style.top.value.value - local.y) > 0.5f) _card.style.top = local.y;
         }
 
         private int LookupWeaponModel(long key)
@@ -685,6 +804,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _count; i++) _rows[i].Tick(dt, k, i);
             _gil.Tick(dt, k);
 
+            SyncCard();
             bool wantModels = SpoilsModelRules.Active() && !SpoilsModelStage.SuppressRender;
             if (wantModels != _modelsEnabledLast) ApplySpoilModelsLayout();
             if (_itemCountShown > 0 && _itemIconAtlasVersion != ItemIcons.AtlasVersion)
