@@ -1545,6 +1545,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        smoothly, with no one-frame collapse or tongue spike, and nothing steps at 30 Hz.
      - A room with high-detail field models on (Settings or `--high-detail-field-models=on`): the same.
 
+197. **Pyreflies cost far less in crowded rooms and big deaths** (B202 smoke-cost, 83c22cae).
+     - Remastered, Pyreflies on: Zanarkand Ruins (zkrn03, about 75 flies), Macalania Woods, a big fiend's death
+       (Ochu) and the opening campfire: flies and their ribbons look the same as in 115 at ×1, ×2, ×4 and paused,
+       and the F3 frame time is lower (zkrn03 about 3.4 ms less main-thread work).
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
