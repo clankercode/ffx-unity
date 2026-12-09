@@ -11,6 +11,8 @@ using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -309,6 +311,14 @@ namespace FFXU.Runtime.SelfTests
                     if (_done) yield break;
                     Debug.Log("ffx selftest items: Back from TargetSelect -> ItemListUse OK");
                 }
+            }
+
+            // 4b. Long aeon target list (>5 aeons, e.g. devsave=105 Renaming Card 0x206d): scroll with keys, wheel, pad, and scrollbar.
+            int renameSlot = FindUsableItemSlot(page.State, 0x206d);
+            if (renameSlot >= 0)
+            {
+                yield return VerifyAeonTargetScroll(host, page, renameSlot);
+                if (_done) yield break;
             }
 
             // 5. Sort Items: mouse-click Sort tab directly from ItemListUse -> Manual swap -> Back drops pick -> Auto sort.
@@ -799,6 +809,111 @@ namespace FFXU.Runtime.SelfTests
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
+        }
+
+        private IEnumerator VerifyAeonTargetScroll(GameHost host, ItemsPage page, int renameSlot)
+        {
+            yield return ScrollSlotIntoView(host, page, renameSlot);
+            if (_done) yield break;
+            if (!page.ClickGridCellForTest(renameSlot))
+            {
+                Finish(false, $"click on Renaming Card slot {renameSlot} refused");
+                yield break;
+            }
+            yield return WaitUntil(() => page.State.Focus == ItemsFocus.TargetSelect && page.State.InputReady,
+                "Renaming Card aeon target list opens");
+            if (_done) yield break;
+            yield return WaitSeconds(0.25);
+
+            int total = page.Model.TargetTotal;
+            Debug.Log($"ffx selftest items: aeon target list open total={total} aeons={page.Model.TargetAeons} "
+                + $"win={page.Model.TargetWindow.FirstLine}..+{page.Model.TargetWindow.VisibleLines} scrollText='{page.Model.TargetScrollText}'");
+            if (!page.Model.TargetAeons || total <= 5)
+            {
+                // Still verify cancel back cleanly if save has <=5 aeons.
+                page.ClickBackForTest();
+                yield return WaitUntil(() => page.State.Focus == ItemsFocus.ItemListUse && page.State.InputReady,
+                    "Back from aeon target list");
+                yield break;
+            }
+
+            yield return Capture("10-aeons-top-remastered.png");
+            int first0 = page.Model.TargetWindow.FirstLine;
+
+            // 1) Keyboard Down past row 5 (to row 6), 2) Wheel Down (to row 7), 3) Virtual pad D-pad Down (to row 8+).
+            using var vinput = new SelfTestInput("FFXU items aeon keyboard", "FFXU items aeon pad");
+            for (int step = 0; step < Math.Min(total - 1, 6); step++)
+            {
+                int prev = page.State.TargetCursor;
+                host.TapUpdates(DownScan);
+                yield return WaitUntil(() => page.State.TargetCursor != prev && page.State.InputReady,
+                    $"aeon key Down step {step}");
+                if (_done) yield break;
+            }
+            if (page.State.TargetCursor < 5)
+            {
+                Finish(false, $"aeon target cursor did not move past 5 (cursor={page.State.TargetCursor})");
+                yield break;
+            }
+
+            // Wheel Down moves cursor further and keeps it visible in TargetWindow.
+            if (page.State.TargetCursor + 1 < total)
+            {
+                int prev = page.State.TargetCursor;
+                page.WheelForTest(DownScan);
+                yield return WaitUntil(() => page.State.TargetCursor != prev && page.State.InputReady,
+                    "aeon wheel Down");
+                if (_done) yield break;
+            }
+
+            // Pad D-pad Down moves cursor further (or wraps if at last).
+            {
+                int prev = page.State.TargetCursor;
+                yield return vinput.TapPad(GamepadButton.DpadDown, SelfTestInput.GameHoldSeconds);
+                yield return WaitUntil(() => page.State.TargetCursor != prev && page.State.InputReady,
+                    "aeon pad D-pad Down");
+                if (_done) yield break;
+            }
+
+            yield return WaitSeconds(0.2);
+            int cur = page.State.TargetCursor;
+            bool curVisible = false;
+            for (int i = 0; i < page.Model.Targets.Count; i++)
+                if (page.Model.Targets[i].RowIndex == cur && page.Model.Targets[i].Selected) curVisible = true;
+            if (!curVisible)
+            {
+                Finish(false, $"aeon target cursor {cur} not visible in TargetWindow ({page.Model.TargetWindow.FirstLine}..+{page.Model.TargetWindow.VisibleLines})");
+                yield break;
+            }
+            if (page.Model.TargetWindow.CanScroll && cur >= page.Model.TargetWindow.VisibleLines && page.Model.TargetWindow.FirstLine <= first0)
+            {
+                Finish(false, $"aeon TargetWindow did not scroll for cursor {cur} (first={page.Model.TargetWindow.FirstLine})");
+                yield break;
+            }
+
+            yield return Capture("11-aeons-scrolled-remastered.png");
+            LiveLook.Set(true, "items aeon scroll");
+            yield return WaitSeconds(0.2);
+            yield return Capture("12-aeons-scrolled-classic.png");
+            LiveLook.Set(false, "items aeon scroll");
+            yield return WaitSeconds(0.15);
+
+            // Mouse scrollbar seek override back to top while cursor stays at bottom.
+            if (page.Model.TargetWindow.CanScroll)
+            {
+                page.SeekTargetForTest(0);
+                yield return WaitSeconds(0.15);
+                if (page.Model.TargetWindow.FirstLine != 0)
+                {
+                    Finish(false, $"aeon scrollbar seek(0) stayed at {page.Model.TargetWindow.FirstLine}");
+                    yield break;
+                }
+            }
+
+            Debug.Log($"ffx selftest items: aeon target scroll OK total={total} reachedCursor={cur} scrollText='{page.Model.TargetScrollText}'");
+            page.ClickBackForTest();
+            yield return WaitUntil(() => page.State.Focus == ItemsFocus.ItemListUse && page.State.InputReady,
+                "Back from aeon target list");
         }
 
         private static int FindUsableItemSlot(ItemsState s, ushort id)
