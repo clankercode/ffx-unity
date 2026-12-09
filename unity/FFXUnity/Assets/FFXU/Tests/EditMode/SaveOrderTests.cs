@@ -28,7 +28,8 @@ namespace FFXU.Tests.EditMode
         [TearDown]
         public void TearDown() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
-        private static DateTime At(int minute) => new DateTime(2026, 12, 10, 0, minute, 0, DateTimeKind.Utc);
+        // in the past, so a real save made now is always newer
+        private static DateTime At(int minute) => new DateTime(2020, 1, 2, 0, minute, 0, DateTimeKind.Utc);
         private static long Ticks(int minute) => At(minute).Ticks;
 
         private static SaveEntry QuickAt(int minute, long sequence) => new SaveEntry
