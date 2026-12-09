@@ -92,7 +92,7 @@ namespace FFXU.Runtime.UI
             if (root == null || e == null) return e;
             int at = FirstGameUiIndex(root);
             if (at >= 0) root.Insert(at, e);
-            else AddUnderFront(root, e);
+            else AddUnderBattleModal(root, e);
             return e;
         }
 
@@ -104,7 +104,7 @@ namespace FFXU.Runtime.UI
             var root = e?.parent;
             if (root == null || IsFront(e) || IsModalGameWindow(e)) return false;
             int at = FirstGameUiIndex(root);
-            if (at < 0) return PlaceUnderFront(e);
+            if (at < 0) return PlaceUnderBattleModal(e);
             if (root.IndexOf(e) < at) return false;
             e.PlaceBehind(root[at]);
             return true;
@@ -118,11 +118,11 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Adds a non-front battle feedback element (battle pops, target marks) to <paramref name="root"/> just behind
-        /// the first modal game window (Scan) or front-tier layer, so it paints over the standing battle HUD while
+        /// Adds a battle feedback element (damage pops, target marks) to <paramref name="root"/> just behind the
+        /// first modal battle game window (Scan) or front-tier layer, so it paints over the standing battle HUD while
         /// staying under Scan, the Esc menu, toasts, bug report and developer panels.
         /// </summary>
-        internal static VisualElement AddUnderFront(VisualElement root, VisualElement e)
+        internal static VisualElement AddUnderBattleModal(VisualElement root, VisualElement e)
         {
             if (root == null || e == null) return e;
             int first = FirstFeedbackCeilingIndex(root);
@@ -132,10 +132,10 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Moves an already-attached non-front feedback element just behind the first modal game window (Scan) or
-        /// front-tier sibling when it landed after one.
+        /// Moves an already-attached battle feedback element just behind the first modal battle game window (Scan)
+        /// or front-tier sibling when it landed after one.
         /// </summary>
-        internal static bool PlaceUnderFront(VisualElement e)
+        internal static bool PlaceUnderBattleModal(VisualElement e)
         {
             var root = e?.parent;
             if (root == null || IsFront(e) || IsModalGameWindow(e)) return false;
@@ -149,6 +149,40 @@ namespace FFXU.Runtime.UI
         {
             for (int i = 0; i < root.childCount; i++)
                 if (IsModalGameWindow(root[i]) || IsFront(root[i])) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// Adds a non-front overlay or full-screen modal (name entry) to <paramref name="root"/> just behind the
+        /// first front-tier layer, so it paints over the game's UI while staying under the Esc menu, toasts, bug
+        /// report and developer panels even before the menu is ever opened.
+        /// </summary>
+        internal static VisualElement AddUnderFront(VisualElement root, VisualElement e)
+        {
+            if (root == null || e == null) return e;
+            int first = FirstFrontIndex(root);
+            if (first >= 0) root.Insert(first, e);
+            else root.Add(e);
+            return e;
+        }
+
+        /// <summary>
+        /// Moves an already-attached non-front element just behind the first front-tier sibling when it landed after one.
+        /// </summary>
+        internal static bool PlaceUnderFront(VisualElement e)
+        {
+            var root = e?.parent;
+            if (root == null || IsFront(e)) return false;
+            int first = FirstFrontIndex(root);
+            if (first < 0 || root.IndexOf(e) < first) return false;
+            e.PlaceBehind(root[first]);
+            return true;
+        }
+
+        private static int FirstFrontIndex(VisualElement root)
+        {
+            for (int i = 0; i < root.childCount; i++)
+                if (IsFront(root[i])) return i;
             return -1;
         }
 

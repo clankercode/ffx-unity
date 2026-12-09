@@ -282,8 +282,9 @@ namespace FFXU.Runtime.Effects.Remaster
         }
 
         /// <summary>
-        /// How many pyreflies a fiend's body releases: the approved dozen up to a Dingo-sized body, then three more
-        /// for every world unit of the body sampler's radius, capped so a crowd of big deaths stays within budget.
+        /// How many pyreflies a fiend's body releases: the approved dozen up to <see cref="CountRadius"/> bulk radius,
+        /// then <see cref="FliesPerRadius"/> more for every world unit beyond it, capped at <see cref="MaxFlies"/> so
+        /// a crowd of big deaths stays within budget.
         /// </summary>
         public static int CountForRadius(float radius)
         {
