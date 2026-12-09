@@ -62,10 +62,7 @@ namespace FFXU.Runtime
         private sealed class SlotTransition
         {
             public float RawWeight;
-            public float Scale = 1f;
             public float Seed;
-            public bool Active;
-            public int LastTick;
         }
 
         private byte[] _buffer = new byte[256];
@@ -80,7 +77,6 @@ namespace FFXU.Runtime
         private double _lastGameTime = -1.0;
         private string _lastLevel = "";
         private bool _lastInBattle;
-        private int _tickSeq;
 
         /// <summary>Diagnostic count of currently petrified slots (for self-tests).</summary>
         public int StoneSlotCount
@@ -144,8 +140,24 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>True when <paramref name="slot"/> is currently petrified according to the game.</summary>
-        public bool IsPetrified(ushort slot) => _cur.Count > 0 && _cur.TryGetValue(slot, out var e) && e.IsStone;
+        /// <summary>True when <paramref name="slot"/> is currently petrified according to the game (battle-only, respects <c>--no-petrify-look</c>).</summary>
+        public bool IsPetrified(ushort slot) => !_disabled && _lastInBattle && RawIsPetrified(slot);
+
+        /// <summary>True when <paramref name="slot"/> was petrified on the immediately preceding update (prevents ragdoll on same-update shatter).</summary>
+        public bool WasPetrified(ushort slot) => !_disabled && _lastInBattle && _prev.Count > 0 && _prev.TryGetValue(slot, out var e) && e.IsStone;
+
+        /// <summary>Raw game Petrify status ignoring <c>--no-petrify-look</c> (for diagnostic self-tests and A/B benchmarks).</summary>
+        internal bool RawIsPetrified(ushort slot) => _cur.Count > 0 && _cur.TryGetValue(slot, out var e) && e.IsStone;
+
+        /// <summary>True when any slot currently reports raw game Petrify status (ignores <c>--no-petrify-look</c>).</summary>
+        internal bool HasRawStone => StoneSlotCount > 0;
+
+        /// <summary>True while any slot has an active Remastered stone transition.</summary>
+        public bool HasActiveTransitions => !_disabled && _transitions.Count > 0;
+
+        /// <summary>True when <paramref name="hsv"/> and <paramref name="stone"/> match the default cleared shader state.</summary>
+        public static bool IsDefault(Vector4 hsv, Vector4 stone) =>
+            NearlyEqual(hsv, DefaultHsv) && NearlyEqual(stone, Vector4.zero);
 
         /// <summary>Current smoothed Remastered stone weight (0..1) for <paramref name="slot"/>.</summary>
         public float StoneWeightOf(ushort slot) =>
@@ -157,7 +169,6 @@ namespace FFXU.Runtime
         /// </summary>
         public void BeginFrame(bool inBattle, string level, double gameTime, bool paused, bool cut)
         {
-            _tickSeq++;
             bool levelChanged = !string.Equals(_lastLevel, level, StringComparison.Ordinal);
             bool leftBattle = _lastInBattle && !inBattle;
             if (levelChanged || leftBattle)
@@ -203,8 +214,7 @@ namespace FFXU.Runtime
             {
                 ushort slot = kv.Key;
                 var tr = kv.Value;
-                bool wantStone = inBattle && IsPetrified(slot);
-                tr.Active = wantStone;
+                bool wantStone = inBattle && RawIsPetrified(slot);
                 if (wantStone)
                 {
                     tr.RawWeight = dt > 0f
@@ -219,7 +229,6 @@ namespace FFXU.Runtime
                     if (tr.RawWeight <= 1e-4f)
                         _drop.Add(slot);
                 }
-                tr.LastTick = _tickSeq;
             }
             for (int i = 0; i < _drop.Count; i++)
                 _transitions.Remove(_drop[i]);
@@ -227,7 +236,11 @@ namespace FFXU.Runtime
 
         private float ComputeGameDt(double gameTime, bool paused, bool cut)
         {
-            if (paused) return 0f;
+            if (paused)
+            {
+                _lastGameTime = gameTime;
+                return 0f;
+            }
             if (_lastGameTime < 0.0 || cut)
             {
                 _lastGameTime = gameTime;
@@ -252,7 +265,8 @@ namespace FFXU.Runtime
             bool cut,
             float invScale,
             out Vector4 hsvScale,
-            out Vector4 stoneParams)
+            out Vector4 stoneParams,
+            int holderSlot = -1)
         {
             if (_disabled)
             {
@@ -298,6 +312,28 @@ namespace FFXU.Runtime
                 float w = Smooth(tr.RawWeight);
                 stoneParams = new Vector4(w, 1f, Mathf.Clamp(invScale, 0.2f, 2.5f), tr.Seed);
             }
+            else if (holderSlot >= 0 && holderSlot != slot
+                && _transitions.TryGetValue((ushort)holderSlot, out var holderTr) && holderTr.RawWeight > 1e-4f)
+            {
+                // In Remastered, held weapons and armour (e.g. forearm shield) petrify with their holder
+                // so bright blue shields do not float on a stone arm; Classic stays per-instance faithful.
+                float w = Smooth(holderTr.RawWeight);
+                stoneParams = new Vector4(w, 1f, Mathf.Clamp(invScale, 0.2f, 2.5f), holderTr.Seed);
+                if (hsvScale.w < 0f)
+                {
+                    ushort hSlot = (ushort)holderSlot;
+                    Entry hCur = default;
+                    Entry hPrev = default;
+                    bool hasHCur = _cur.TryGetValue(hSlot, out hCur);
+                    bool hasHPrev = !cut && _prev.TryGetValue(hSlot, out hPrev);
+                    if (hasHCur && hCur.HsvEnabled && hCur.HsvValid)
+                        hsvScale = (hasHPrev && hPrev.HsvEnabled && hPrev.HsvValid)
+                            ? Vector4.Lerp(hPrev.Hsv, hCur.Hsv, Mathf.Clamp01(blend))
+                            : hCur.Hsv;
+                    else if (hasHCur && hCur.IsStone)
+                        hsvScale = FallbackStoneHsv;
+                }
+            }
             else
             {
                 stoneParams = Vector4.zero;
@@ -317,10 +353,11 @@ namespace FFXU.Runtime
             float blend,
             bool cut,
             ref Vector4 appliedHsv,
-            ref Vector4 appliedStone)
+            ref Vector4 appliedStone,
+            int holderSlot = -1)
         {
-            float invScale = StoneInvScaleOf(model);
-            Evaluate(slot, inBattle, classic, blend, cut, invScale, out var hsv, out var stone);
+            float invScale = (!classic && inBattle && _transitions.Count > 0) ? StoneInvScaleOf(model) : 1f;
+            Evaluate(slot, inBattle, classic, blend, cut, invScale, out var hsv, out var stone, holderSlot);
             if (NearlyEqual(hsv, appliedHsv) && NearlyEqual(stone, appliedStone))
                 return;
             WriteModel(model, _block, hsv, stone);

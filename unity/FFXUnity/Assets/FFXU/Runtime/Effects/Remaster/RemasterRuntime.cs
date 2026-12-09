@@ -144,7 +144,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     var se = _pendingShatters[i];
                     double due = se.Update + 0.5;
                     if (_clock.Shown < due && due - _clock.Shown < 90) { _pendingShatters[keptShatters++] = se; continue; }
-                    if (_clock.Shown - due > 90) continue;
+                    if (Math.Abs(_clock.Shown - due) >= 90) continue;
                     if (_master && !Looks.LiveLook.Classic)
                         _stoneCrumble.Spawn(se, world);
                 }

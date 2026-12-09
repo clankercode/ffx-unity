@@ -215,12 +215,20 @@ namespace FFXU.Runtime.Effects.Remaster
                     {
                         c.Pos.y = ground;
                         if (c.Vel.y < -3f)
+                        {
                             c.Vel.y = -c.Vel.y * BounceRestitution;
+                            c.Vel.x *= FloorFriction;
+                            c.Vel.z *= FloorFriction;
+                            c.AngVel *= AngularDampOnBounce;
+                        }
                         else
+                        {
                             c.Vel.y = 0f;
-                        c.Vel.x *= FloorFriction;
-                        c.Vel.z *= FloorFriction;
-                        c.AngVel *= AngularDampOnBounce;
+                            float drag = Mathf.Exp(-7.5f * dt);
+                            c.Vel.x *= drag;
+                            c.Vel.z *= drag;
+                            c.AngVel *= drag;
+                        }
                     }
 
                     float angSpeed = c.AngVel.magnitude;

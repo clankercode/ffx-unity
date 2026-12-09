@@ -99,12 +99,12 @@ Shader "FFXU/Remaster/StoneChunk"
                 float3 lit = min(albedo * light, 1.0);
 
                 float3 viewDir = GetWorldSpaceNormalizeViewDir(i.positionWS);
-                float rim = pow(1.0 - saturate(dot(n, viewDir)), 3.0);
+                float rim = pow(max(1.0 - saturate(dot(n, viewDir)), 1e-6), 3.0);
                 lit = saturate(lit + float3(0.09, 0.095, 0.09) * rim);
 
                 float depth = -TransformWorldToView(i.positionWS).z;
                 float t = saturate((depth - _ffx_fog.x) / max(_ffx_fog.y - _ffx_fog.x, 0.01));
-                lit = lerp(lit, _ffx_fog_colour, min(pow(t, max(_ffx_fog.z, 0.001)), _ffx_fog.w));
+                lit = lerp(lit, _ffx_fog_colour, min(pow(max(t, 1e-6), max(_ffx_fog.z, 0.001)), _ffx_fog.w));
 
                 return float4(OutputColour(lit), 1.0);
             }

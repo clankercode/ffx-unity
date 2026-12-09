@@ -72,6 +72,7 @@ namespace FFXU.Runtime
         private int _monsterStoneShots;
         private double _petrifyFirstSeen = -1;
         private bool _cureSubmitted;
+        private bool _sawShatterEvent;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -192,7 +193,7 @@ namespace FFXU.Runtime
                 }
                 return;
             }
-            if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 5) return;
 
             var text = BattleData.Shared.Text;
             if (text == null) return;
@@ -246,12 +247,22 @@ namespace FFXU.Runtime
         private void TickWaitPetrify(GameHost host, Interop.FfxGame game, Snapshot s, StateView3D world, double now)
         {
             // Check if a shatter happened immediately (e.g. Petrify Grenade on a vulnerable monster).
-            if (_mode == "monster" && StoneBursts() > 0)
+            if (_mode == "monster")
             {
-                Debug.Log($"ffx selftest petrify: monster shattered directly! bursts={StoneBursts()} chunks={StoneChunks()}");
-                _step = Step.CaptureShatter;
-                _stepSince = now;
-                return;
+                bool evShatter = false;
+                var events = s.Effects.Events;
+                for (int i = 0; i < events.Count; i++)
+                {
+                    if (StoneCrumble.IsShatterEvent(events[i])) { evShatter = true; break; }
+                }
+                if (StoneBursts() > 0 || evShatter)
+                {
+                    _sawShatterEvent = true;
+                    Debug.Log($"ffx selftest petrify: monster shatter detected! bursts={StoneBursts()} chunks={StoneChunks()} classic={Looks.LiveLook.Classic} disabled={_expectDisabled}");
+                    _step = Step.CaptureShatter;
+                    _stepSince = now;
+                    return;
+                }
             }
 
             // Look for a petrified target (party member in party mode, monster in monster mode).
@@ -262,7 +273,7 @@ namespace FFXU.Runtime
                 bool wantSide = _mode == "monster" ? b.Monster : !b.Monster;
                 if (!wantSide || b.Slot < 0) continue;
                 ushort slot = (ushort)b.Slot;
-                if (world.IsSlotPetrified(slot) || b.Stone)
+                if (world.StoneLook.RawIsPetrified(slot) || b.Stone)
                 {
                     float w = world.StoneLook.StoneWeightOf(slot);
                     if (w > 0.05f && w < 0.95f) _sawMidRamp = true;
@@ -273,7 +284,7 @@ namespace FFXU.Runtime
                     // Petrified monsters shatter quickly (typically <1.5s), so capture immediately as soon as stone shows.
                     if (_mode == "monster")
                     {
-                        if (_monsterStoneShots < 6 && (_monsterStoneShots == 0 || w >= 0.45f || Looks.LiveLook.Classic || _expectDisabled))
+                        if (_monsterStoneShots < 10 && (_monsterStoneShots == 0 || w >= 0.35f || Looks.LiveLook.Classic || _expectDisabled))
                         {
                             int idx = _monsterStoneShots++;
                             string lookTag = _expectDisabled ? "before" : (Looks.LiveLook.Classic ? "classic" : "remastered");
@@ -302,7 +313,7 @@ namespace FFXU.Runtime
 
             // In Classic or --no-petrify-look monster mode, StoneCrumble does not run: finish once monster stone shots are captured and monster shatters/clears.
             if (_mode == "monster" && _monsterStoneShots > 0 && (Looks.LiveLook.Classic || _expectDisabled)
-                && !world.IsSlotPetrified(_stoneSlot))
+                && !world.StoneLook.RawIsPetrified(_stoneSlot))
             {
                 Finish(true, $"monster stone captured in {(Looks.LiveLook.Classic ? "classic" : "before")} ({_monsterStoneShots} shots, bursts={StoneBursts()})");
                 return;
@@ -320,7 +331,7 @@ namespace FFXU.Runtime
                 }
                 return;
             }
-            if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 5) return;
 
             if (_mode == "monster")
             {
@@ -342,7 +353,13 @@ namespace FFXU.Runtime
 
             if (m.BattleTarget.Open)
             {
-                // Ensure target is a monster (Side == 1); BattleData.PickTarget picks the first live monster.
+                if (m.BattleTarget.Character >= 0x14)
+                {
+                    host.TapUpdates(Confirm, 1);
+                    _tapAt = s.Update;
+                    _nextTap = now + 0.5;
+                    return;
+                }
                 for (int i = 0; i < view.BattlerCount; i++)
                 {
                     var b = view.Battlers[i];
@@ -362,15 +379,18 @@ namespace FFXU.Runtime
 
             if (m.BattleDepth > 0)
             {
-                int idx = FindListCell(view.List, text, "Petrify Grenade", "Break");
+                int idx = FindListCell(view.List, text, "Petrify Grenade", "Break", "Use");
                 if (idx >= 0)
                 {
                     int key = CommandList.Step(view.List.Cursor, idx, view.List.Columns, view.List.Count);
+                    if (key == 0)
+                        Debug.Log($"ffx selftest petrify: choosing '{text.Kernel(view.List.Cells[idx].Id)}' at depth={m.BattleDepth} idx={idx}");
                     host.TapUpdates(key == 0 ? Confirm : key, 1);
                     _tapAt = s.Update;
-                    _nextTap = now + 0.35;
+                    _nextTap = now + (key == 0 ? 0.35 : 0.12);
                     return;
                 }
+                LogList(view.List, text, $"depth{m.BattleDepth}-char{m.BattleCharacter}");
                 _noPetrifyChars.Add(m.BattleCharacter);
                 host.TapUpdates(Cancel, 1);
                 _tapAt = s.Update;
@@ -378,10 +398,11 @@ namespace FFXU.Runtime
                 return;
             }
 
-            // Depth 0: prefer Use (Rikku's Petrify Grenade) or Black Magic (Break); pass turn for others.
+            // Depth 0: prefer Use, Special (contains Rikku's Use), or Black Magic (Break); pass turn for others.
             if (!_noPetrifyChars.Contains(m.BattleCharacter))
             {
                 int row = Row(m, "Use");
+                if (row < 0) row = Row(m, "Special");
                 if (row < 0) row = Row(m, "Black Magic");
                 if (row >= 0)
                 {
@@ -481,7 +502,7 @@ namespace FFXU.Runtime
 
         private void TickCure(GameHost host, Snapshot s, StateView3D world, double now)
         {
-            if (!world.IsSlotPetrified(_stoneSlot))
+            if (!world.StoneLook.RawIsPetrified(_stoneSlot))
             {
                 _step = Step.WaitCureClear;
                 _stepSince = now;
@@ -497,7 +518,7 @@ namespace FFXU.Runtime
                 return;
             }
             if (m.BattleWindow == 0 || view.ActingActor != BattleView.NoActor || text == null) return;
-            if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 5) return;
 
             if (m.BattleTarget.Open)
             {
@@ -552,7 +573,7 @@ namespace FFXU.Runtime
 
         private void TickWaitCureClear(Snapshot s, StateView3D world, double now)
         {
-            bool pet = world.IsSlotPetrified(_stoneSlot);
+            bool pet = world.StoneLook.RawIsPetrified(_stoneSlot);
             float w = world.StoneLook.StoneWeightOf(_stoneSlot);
             if (!pet && w > 0.05f && w < 0.95f) _sawCureMidRamp = true;
             if (!pet && w <= 0.001f)
@@ -589,28 +610,20 @@ namespace FFXU.Runtime
             var m = s.Menus;
             var view = BattleData.Shared.View;
             if (m.BattleWindow == 0 || view.ActingActor != BattleView.NoActor) return;
-            if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 5) return;
 
-            if (_mode == "monster")
+            if (m.BattleTarget.Open && _stoneBattler >= 0)
             {
-                // Attack the petrified monster to shatter it!
-                if (m.BattleTarget.Open && _stoneBattler >= 0)
-                {
+                if (m.BattleTarget.Character == _stoneBattler)
+                    host.TapUpdates(Confirm, 1);
+                else
                     BattleData.Shared.PickTarget?.Invoke(_stoneBattler, true);
-                    _tapAt = s.Update;
-                    _nextTap = now + 0.5;
-                    return;
-                }
-                int atk = Row(m, "Attack");
-                DriveToRowAndConfirm(host, s, m, atk >= 0 ? atk : 0, now);
-            }
-            else
-            {
-                // Party mode: keep defending so Basilisk hits and shatters the petrified character.
-                host.TapUpdates(Triangle, 1);
                 _tapAt = s.Update;
-                _nextTap = now + 0.35;
+                _nextTap = now + 0.5;
+                return;
             }
+            int atk = Row(m, "Attack");
+            DriveToRowAndConfirm(host, s, m, atk >= 0 ? atk : 0, now);
         }
 
         private void TickCaptureShatter(Snapshot s, StateView3D world, double now)
@@ -620,17 +633,23 @@ namespace FFXU.Runtime
             if (chunks > _shatterChunksPeak) _shatterChunksPeak = chunks;
             if (RagdollDirector.Instance is { Bodies: { Count: > 0 } }) _shatterHadRagdoll = true;
 
-            if (_shotDir != null && _shatterShots < 16 && (_shatterFrames == 1 || _shatterFrames % 4 == 0))
+            if (_shotDir != null && _shatterShots < 16 && (_shatterFrames <= 10 || _shatterFrames % 3 == 0))
             {
                 int idx = _shatterShots++;
-                StartCoroutine(CaptureAndAdvance($"shatter-{idx:D2}.png", () => { }));
+                string prefix = _mode == "monster"
+                    ? (_expectDisabled ? "monster-before-shatter" : (Looks.LiveLook.Classic ? "monster-classic-shatter" : "monster-remastered-shatter"))
+                    : "shatter";
+                StartCoroutine(CaptureAndAdvance($"{prefix}-{idx:D2}.png", () => { }));
                 return;
             }
 
             if ((_shatterFrames > 15 && chunks == 0) || now - _stepSince > 3.5)
             {
-                bool ok = StoneBursts() > 0 && _shatterChunksPeak > 0 && !_shatterHadRagdoll;
-                Finish(ok, $"shatter verified (bursts={StoneBursts()}, peakChunks={_shatterChunksPeak}, frames={_shatterFrames}, ragdoll={_shatterHadRagdoll})");
+                bool expectCrumble = !Looks.LiveLook.Classic && !_expectDisabled;
+                bool ok = expectCrumble
+                    ? (StoneBursts() > 0 && _shatterChunksPeak > 0 && !_shatterHadRagdoll)
+                    : (_sawShatterEvent && StoneBursts() == 0 && !_shatterHadRagdoll);
+                Finish(ok, $"shatter verified (bursts={StoneBursts()}, peakChunks={_shatterChunksPeak}, frames={_shatterFrames}, ragdoll={_shatterHadRagdoll}, classic={Looks.LiveLook.Classic}, disabled={_expectDisabled})");
             }
         }
 

@@ -112,14 +112,15 @@ fn note_enable(map: &mut HashMap<u32, HsvRecord>, instance: u32, enabled: bool) 
     if instance == 0 {
         return;
     }
-    if let Some(rec) = map.get_mut(&instance) {
-        rec.enabled = enabled;
-        if !enabled {
-            rec.param = [0.0, 0.0, 0.0, -1.0];
-        }
+    if !enabled {
+        map.remove(&instance);
         return;
     }
-    if enabled && map.len() < MAX_TRACKED {
+    if let Some(rec) = map.get_mut(&instance) {
+        rec.enabled = true;
+        return;
+    }
+    if map.len() < MAX_TRACKED {
         map.insert(
             instance,
             HsvRecord {
@@ -136,6 +137,10 @@ fn note_param(map: &mut HashMap<u32, HsvRecord>, instance: u32, param: [f32; 4])
     }
     if let Some(rec) = map.get_mut(&instance) {
         rec.param = param;
+        return;
+    }
+    // Skip creating a record for reset sentinels (param[3] < 0) on untracked instances.
+    if param[3] < 0.0 {
         return;
     }
     if map.len() < MAX_TRACKED {
@@ -159,7 +164,7 @@ pub fn register(table: &mut Table) {
 
 fn on_enable_hsv(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let instance = args.stack.first().copied().unwrap_or(0);
-    let on = (args.stack.get(1).copied().unwrap_or(0) & 0xff) != 0;
+    let on = args.stack.get(1).copied().unwrap_or(0) != 0;
     if instance != 0 {
         note_enable(&mut live_map(), instance, on);
     }
@@ -256,19 +261,21 @@ pub fn encode_into(
         }
     }
 
-    // VFX stone lock (`g_EtChr +0x17` bit 0).
-    for k in 0..ET_CHRS {
-        let rec = ET_CHR.wrapping_add(k * ET_CHR_SIZE);
-        let Some(chr) = u32_at(read, rec) else {
-            break;
-        };
-        if chr == 0 {
-            continue;
-        }
-        if (u8_at(read, rec.wrapping_add(ET_CHR_STONE)).unwrap_or(0) & 1) != 0
-            && let Some(slot) = slot_of(base, count, chr)
-        {
-            stone_flags[slot] |= FLAG_STONE_ET;
+    // VFX stone lock (`g_EtChr +0x17` bit 0), only while a battle runs.
+    if in_battle {
+        for k in 0..ET_CHRS {
+            let rec = ET_CHR.wrapping_add(k * ET_CHR_SIZE);
+            let Some(chr) = u32_at(read, rec) else {
+                break;
+            };
+            if chr == 0 {
+                continue;
+            }
+            if (u8_at(read, rec.wrapping_add(ET_CHR_STONE)).unwrap_or(0) & 1) != 0
+                && let Some(slot) = slot_of(base, count, chr)
+            {
+                stone_flags[slot] |= FLAG_STONE_ET;
+            }
         }
     }
 
@@ -540,6 +547,9 @@ mod tests {
         note_enable(&mut hsv, 0xbbbb_0001, true);
         note_param(&mut hsv, 0xbbbb_0001, [0.0, -256.0, 0.0, 256.0]);
         note_enable(&mut hsv, 0xbbbb_0001, false);
+        assert!(hsv.is_empty(), "disabling HSV removes map entry");
+        note_param(&mut hsv, 0xbbbb_0002, [0.0, 0.0, 0.0, -1.0]);
+        assert!(hsv.is_empty(), "reset sentinel on untracked instance is not inserted");
 
         let mut out = Vec::new();
         assert!(!encode_into(&|a, b| m.read(a, b), 50, &mut hsv, &mut out));
@@ -555,6 +565,8 @@ mod tests {
         m.put(b1 + BTL_IN_BATTLE, &[1]);
         m.put(b1 + BTL_STONE, &[1]);
         m.u16(b1 + BTL_STATUS1, 4);
+        m.u32(ET_CHR, chr1);
+        m.put(ET_CHR + ET_CHR_STONE, &[1]);
 
         let mut hsv = HashMap::new();
         let mut out = Vec::new();
