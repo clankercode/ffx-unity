@@ -45,6 +45,10 @@ public sealed class RealDataIsolation
     private static string _root = "";
     private static string _testDir = "";
     private static Dictionary<string, string> _settingsBefore = new();
+    private static DateTime _testStartUtc;
+
+    /// <summary>When the run's baseline was taken (UTC), for <see cref="RealDataSnapshot.LivePlayerSince"/>.</summary>
+    internal static DateTime RunStartUtc { get; private set; }
 
     /// <summary>The real data folder as it was before the run (Unity's own files excluded).</summary>
     internal static Dictionary<string, string> Baseline { get; private set; } = new();
@@ -62,6 +66,7 @@ public sealed class RealDataIsolation
         Paths.SetDataForTest(dir);
         ResetRuntime();
         _settingsBefore = RealDataSnapshot.Settings();
+        _testStartUtc = DateTime.UtcNow;
     }
 
     internal static void AfterTest()
@@ -82,8 +87,11 @@ public sealed class RealDataIsolation
                 DeleteQuietly(testDir);
             }
         }
-        Assert.That(RealDataSnapshot.Lines(after), Is.EqualTo(RealDataSnapshot.Lines(_settingsBefore)),
-            "a test changed the machine's real settings files");
+        string[] now = RealDataSnapshot.Lines(after), before = RealDataSnapshot.Lines(_settingsBefore);
+        if (!Same(now, before) && RealDataSnapshot.LivePlayerSince(_testStartUtc) is { } live)
+            Assert.Inconclusive("the real settings changed while a live FFXU player was writing the real data folder ("
+                + live + "); the change cannot be told apart from the player's own save");
+        Assert.That(now, Is.EqualTo(before), "a test changed the machine's real settings files");
     }
 
     [OneTimeTearDown]
@@ -109,13 +117,24 @@ public sealed class RealDataIsolation
                 DeleteQuietly(root);
             }
         }
-        Assert.That(RealDataSnapshot.Lines(after), Is.EqualTo(RealDataSnapshot.Lines(Baseline)),
-            "the EditMode run changed the machine's real data folder");
+        string[] now = RealDataSnapshot.Lines(after), before = RealDataSnapshot.Lines(Baseline);
+        if (!Same(now, before) && RealDataSnapshot.LivePlayerSince(RunStartUtc) is { } live)
+            Assert.Inconclusive("the real data folder changed while a live FFXU player was writing it (" + live
+                + "); the change cannot be told apart from the player's own saves");
+        Assert.That(now, Is.EqualTo(before), "the EditMode run changed the machine's real data folder");
+    }
+
+    internal static bool Same(string[] a, string[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++) if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
+        return true;
     }
 
     private static void EnsureRun()
     {
         if (_root.Length != 0) return;
+        RunStartUtc = DateTime.UtcNow;
         Baseline = RealDataSnapshot.All();
         _root = Path.Combine(Path.GetTempPath(), "ffxu-editmode-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
@@ -204,7 +223,10 @@ namespace FFXU.Tests
     /// <para>Unity's own runner/editor files (<c>TestResults*.xml</c>, <c>PerformanceTestResults.json</c>,
     /// <c>Player*.log</c>, <c>prefs</c> and <c>Unity/</c>) are excluded so sibling Unity checks, builds and tmc players
     /// sharing the box do not trip the guard. A concurrent non-isolated process writing directly to FFXU's own real data
-    /// files (e.g. a pre-B125 lane or an active player on the default folder) can still trip it.</para>
+    /// files (e.g. a pre-B125 lane) can still trip it. A live player on the default folder (the owner playing a
+    /// progress build while a release runs) writes its own saves and settings; when <c>Player.log</c> was written
+    /// during the window, a changed snapshot is reported Inconclusive with the reason instead of a false failure
+    /// (<see cref="LivePlayerSince"/>).</para>
     /// </summary>
     internal static class RealDataSnapshot
     {
@@ -236,6 +258,23 @@ namespace FFXU.Tests
                 Add(map, relative);
             }
             return map;
+        }
+
+        /// <summary>
+        /// A short description of a live FFXU player using the real data folder since <paramref name="sinceUtc"/>
+        /// (its <c>Player.log</c> written in that window), or null. EditMode never writes <c>Player.log</c>.
+        /// </summary>
+        public static string LivePlayerSince(DateTime sinceUtc)
+        {
+            try
+            {
+                var log = new FileInfo(Path.Combine(Paths.RealData, "Player.log"));
+                if (!log.Exists || sinceUtc == default) return null;
+                return log.LastWriteTimeUtc >= sinceUtc.AddSeconds(-1)
+                    ? "Player.log written at " + log.LastWriteTimeUtc.ToString("HH:mm:ss") + " UTC"
+                    : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         }
 
         public static string[] Lines(Dictionary<string, string> map)
@@ -371,8 +410,23 @@ namespace FFXU.Tests
         [Test]
         public void TheRealDataFolderIsUnchangedByTheRun()
         {
-            Assert.That(RealDataSnapshot.Lines(RealDataSnapshot.All()),
-                Is.EqualTo(RealDataSnapshot.Lines(RealDataIsolation.Baseline)));
+            string[] now = RealDataSnapshot.Lines(RealDataSnapshot.All());
+            string[] before = RealDataSnapshot.Lines(RealDataIsolation.Baseline);
+            if (!RealDataIsolation.Same(now, before)
+                && RealDataSnapshot.LivePlayerSince(RealDataIsolation.RunStartUtc) is { } live)
+                Assert.Inconclusive("the real data folder changed while a live FFXU player was writing it (" + live
+                    + "); the change cannot be told apart from the player's own saves");
+            Assert.That(now, Is.EqualTo(before));
+        }
+
+        [Test]
+        public void NoLivePlayerIsSeenBeforeTheEpochOrInTheFarFuture()
+        {
+            Assert.That(RealDataSnapshot.LivePlayerSince(default), Is.Null);
+            Assert.That(RealDataSnapshot.LivePlayerSince(DateTime.UtcNow.AddYears(1)), Is.Null);
+            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "a" }), Is.True);
+            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "b" }), Is.False);
+            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "a", "b" }), Is.False);
         }
 
         [Test]

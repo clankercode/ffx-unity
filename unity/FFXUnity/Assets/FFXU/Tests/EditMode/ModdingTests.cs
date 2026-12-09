@@ -92,7 +92,10 @@ namespace FFXU.Tests
 
             public ModFireState ReadFireState() => FireState;
 
-            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire)
+            public FFXU.Runtime.UI.Blitz.BlitzState Blitz;
+            public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => Blitz;
+
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null)
             {
                 FireTunings[modId] = (brightness, warmth, weaponFire);
                 FireState = new ModFireState(
@@ -101,7 +104,9 @@ namespace FFXU.Tests
                     FireState.Active,
                     FireState.WeaponActive,
                     brightness ?? FireState.Brightness,
-                    warmth ?? FireState.Warmth);
+                    warmth ?? FireState.Warmth,
+                    bladeFire ?? FireState.BladeFire,
+                    gearFire ?? FireState.GearFire);
                 return null;
             }
 
@@ -252,7 +257,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 7\n", "API 7")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 8\n", "API 8")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -823,7 +828,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 7));
+            Write("b-api2", "", Toml("b-api2", 8));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -834,7 +839,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 7"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 8"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -949,7 +954,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(6));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(7));
         }
 
         [Test]
@@ -1836,7 +1841,13 @@ ffxu.on('update', function() show('upd') end)");
                 "local bad1, e1 = ffxu.fire.tune({ brightness = 99 })\n" +
                 "ffxu.log('bad1:' .. tostring(bad1) .. ':' .. tostring(e1))\n" +
                 "local bad2, e2 = ffxu.fire.tune({ unknown = 1 })\n" +
-                "ffxu.log('bad2:' .. tostring(bad2) .. ':' .. tostring(e2))\n",
+                "ffxu.log('bad2:' .. tostring(bad2) .. ':' .. tostring(e2))\n" +
+                "ffxu.log('kinds:' .. tostring(st2.blade_fire) .. ':' .. tostring(st2.gear_fire))\n" +
+                "local ok3 = ffxu.fire.tune({ gear_fire = false })\n" +
+                "local st3 = ffxu.fire.state()\n" +
+                "ffxu.log('gear:' .. tostring(ok3) .. ':' .. tostring(st3.blade_fire) .. ':' .. tostring(st3.gear_fire))\n" +
+                "local bad3, e3 = ffxu.fire.tune({ blade_fire = 1 })\n" +
+                "ffxu.log('bad3:' .. tostring(bad3) .. ':' .. tostring(e3))\n",
                 Toml("fire-tuner", api: 5));
             Write("api4-check", "ffxu.log('f4:' .. tostring(ffxu.fire))", Toml("api4-check", api: 4));
 
@@ -1850,6 +1861,10 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(logs, Does.Contain("st2:false:1.25:1.125"));
             Assert.That(logs, Does.Contain("bad1:false:brightness must be a number in 0.5..1.5"));
             Assert.That(logs, Does.Contain("bad2:false:unknown fire option 'unknown'"));
+            // lane B178: per kind, Remastered flames or the game's own sprites
+            Assert.That(logs, Does.Contain("kinds:true:true"));
+            Assert.That(logs, Does.Contain("gear:true:true:false"));
+            Assert.That(logs, Does.Contain("bad3:false:blade_fire must be true or false"));
             Assert.That(_services.FireTunings.ContainsKey("fire-tuner"), Is.True);
 
             // Disabling the mod clears its tuning back to defaults.
@@ -1861,6 +1876,71 @@ ffxu.on('update', function() show('upd') end)");
             // API 4 mods do not see ffxu.fire.
             Assert.That(host.Find("api4-check").Running, Is.True);
             Assert.That(_services.Logs("api4-check"), Does.Contain("f4:nil"));
+        }
+
+        // ---- API version 7: ffxu.blitz (lane B180) -------------------------------------------------------------
+
+        [Test]
+        public void Api7ReadsTheBlitzMatchAndTeamMenusReadOnlyAndAnApi6ModHasNoBlitz()
+        {
+            var st = new FFXU.Runtime.UI.Blitz.BlitzState();
+            st.Flags = FFXU.Runtime.UI.Blitz.BlitzState.FlagActive | FFXU.Runtime.UI.Blitz.BlitzState.FlagBall
+                | FFXU.Runtime.UI.Blitz.BlitzState.FlagPassMenu | FFXU.Runtime.UI.Blitz.BlitzState.FlagActionMenu;
+            st.ScoreA = 1; st.ScoreB = 2; st.Clock = 120; st.HalfLength = 300; st.Holder = 1; st.PassTarget = 3;
+            st.BallX = 4; st.BallY = -1; st.BallZ = 8;
+            st.SlotMask = (1 << 1) | (1 << 3) | (1 << 9);
+            st.X[3] = 10; st.Y[3] = -2; st.Z[3] = 5;
+            st.YawMask = 1 << 3; st.Yaw[3] = 1.5f;
+            st.HolderHp = 119; st.TechCount = 2;
+            st.TechId[0] = 40; st.TechCost[0] = 30; st.TechFlags[0] = FFXU.Runtime.UI.Blitz.BlitzState.TechShoot;
+            st.TechId[1] = 41; st.TechCost[1] = 4;
+            st.TechFlags[1] = FFXU.Runtime.UI.Blitz.BlitzState.TechShoot | FFXU.Runtime.UI.Blitz.BlitzState.TechAffordable;
+            _services.Blitz = st;
+            Write("blitz-read",
+                "local s = ffxu.blitz.state()\n" +
+                "ffxu.log('m:' .. tostring(s.match) .. ':' .. s.score_ours .. '-' .. s.score_theirs .. ':' .. s.seconds_left .. ':' .. s.menu .. ':' .. s.pass_target .. ':b=' .. s.ball.x .. ',' .. s.ball.z)\n" +
+                "ffxu.log('w:' .. #s.swimmers .. ':' .. s.swimmers[2].slot .. ':' .. s.swimmers[2].x .. ':' .. s.swimmers[2].facing .. ':' .. tostring(s.swimmers[3].ours) .. ':' .. tostring(s.swimmers[1].facing))\n" +
+                "ffxu.log('t:' .. s.holder_hp .. ':' .. #s.techs .. ':' .. s.techs[1].cost .. ':' .. tostring(s.techs[1].offered) .. ':' .. tostring(s.techs[2].offered) .. ':' .. s.techs[2].kind)\n" +
+                "ffxu.log('ro:' .. tostring(pcall(function() s.score_ours = 9 end)) .. ':' .. tostring(pcall(function() s.techs[1].cost = 0 end)))\n" +
+                "ffxu.log('p:' .. tostring(s.players))",
+                Toml("blitz-read", api: 7));
+            Write("api6-check", "ffxu.log('b6:' .. tostring(ffxu.blitz))", Toml("api6-check", api: 6));
+            var host = Load();
+            Assert.That(host.Find("blitz-read").Running, Is.True, host.Find("blitz-read").Error);
+            var logs = _services.Logs("blitz-read");
+            Assert.That(logs, Does.Contain("m:true:1-2:180:pass:3:b=4,8"));
+            Assert.That(logs, Does.Contain("w:3:3:10:1.5:false:nil"), "slot order, ours, a facing only where the game gave one");
+            Assert.That(logs, Does.Contain("t:119:2:30:false:true:shoot"), "the technique the game leaves off is not offered");
+            Assert.That(logs, Does.Contain("ro:false:false"));
+            Assert.That(logs, Does.Contain("p:nil"));
+            Assert.That(_services.Logs("api6-check"), Does.Contain("b6:nil"), "API 1-6 mods see no ffxu.blitz");
+
+            // our holder with 0 techniques equipped still exposes holder_hp and an empty read-only techs table;
+            // without FlagBall, ball is nil
+            st.Flags = FFXU.Runtime.UI.Blitz.BlitzState.FlagActive;
+            st.HolderHp = 86; st.TechCount = 0;
+            File.WriteAllText(Path.Combine(_dir, "blitz-read", "main.lua"),
+                "local s = ffxu.blitz.state()\n" +
+                "ffxu.log('z:' .. s.holder_hp .. ':' .. #s.techs .. ':' .. tostring(s.ball) .. ':' .. tostring(pcall(function() s.techs[1] = 1 end)))");
+            host.Reload("blitz-read");
+            Assert.That(_services.Logs("blitz-read"), Does.Contain("z:86:0:nil:false"));
+
+            // the team menus: players with their marks and stat rows, no match fields; outside both, nil
+            var menus = new FFXU.Runtime.UI.Blitz.BlitzState();
+            menus.Flags = FFXU.Runtime.UI.Blitz.BlitzState.FlagSetUp;
+            menus.Player[0] = 7; menus.Mark[0] = 9; menus.Player[9] = 30;
+            menus.Setup[(int)FFXU.Runtime.UI.Blitz.BlitzState.SetupStat.EN * 16 + 0] = 12;
+            menus.Setup[(int)FFXU.Runtime.UI.Blitz.BlitzState.SetupStat.AT * 16 + 9] = 15;
+            _services.Blitz = menus;
+            File.WriteAllText(Path.Combine(_dir, "blitz-read", "main.lua"),
+                "local s = ffxu.blitz.state()\n" +
+                "ffxu.log('s:' .. tostring(s.team_menus) .. ':' .. tostring(s.match) .. ':' .. #s.players .. ':' .. s.players[1].player .. ':' .. s.players[1].mark .. ':' .. s.players[1].en .. ':' .. s.players[2].slot .. ':' .. s.players[2].at .. ':' .. tostring(s.players[2].mark) .. ':' .. tostring(s.swimmers))");
+            host.Reload("blitz-read");
+            Assert.That(_services.Logs("blitz-read"), Does.Contain("s:true:false:2:7:9:12:9:15:nil:nil"));
+            _services.Blitz = new FFXU.Runtime.UI.Blitz.BlitzState();
+            File.WriteAllText(Path.Combine(_dir, "blitz-read", "main.lua"), "ffxu.log('n:' .. tostring(ffxu.blitz.state()))");
+            host.Reload("blitz-read");
+            Assert.That(_services.Logs("blitz-read"), Does.Contain("n:nil"));
         }
 
         [Test]
