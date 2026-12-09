@@ -71,6 +71,8 @@ namespace FFXU.Runtime.DebugTools
         private string _modelName = "";
         private Matrix4x4 _view = Matrix4x4.identity;
         private Matrix4x4 _projection = Matrix4x4.identity;
+        private Vector3 _eye;
+        private float _near = 0.02f, _far = 100f;
         private float _spinAge;
         private bool _ready, _failed, _drawnOnce, _renderRequested, _disposed;
         private int _drawnFrame = -1, _rpFrame = -1, _requestedFrame = -1;
@@ -284,7 +286,10 @@ namespace FFXU.Runtime.DebugTools
             var eye = centre + CameraDir * distance;
             _view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
             _view.SetRow(2, -_view.GetRow(2));
-            _projection = Matrix4x4.Perspective(Fov, 1f, Mathf.Max(0.02f, distance - radius * 2f), distance + radius * 2f);
+            _eye = eye;
+            _near = Mathf.Max(0.02f, distance - radius * 2f);
+            _far = distance + radius * 2f;
+            _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
 
             _draws.Clear();
             foreach (var part in model.Parts)
@@ -389,7 +394,9 @@ namespace FFXU.Runtime.DebugTools
             cmd.ClearRenderTarget(true, true, Backdrop.linear);
             var rect = new Rect(0, 0, _target.width, _target.height);
             cmd.SetViewport(rect);
-            cmd.SetViewProjectionMatrices(_view, _projection);
+            var globals = OffscreenCameraGlobals.Perspective(_view, _projection, _eye, _near, _far,
+                _target.width, _target.height, _target.antiAliasing);
+            OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
             for (int d = 0; d < _draws.Count; d++)
             {
                 var draw = _draws[d];

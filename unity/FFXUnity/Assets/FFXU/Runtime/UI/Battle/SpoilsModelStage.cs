@@ -61,6 +61,9 @@ namespace FFXU.Runtime.UI.Battle
             public Transform? Pivot;
             public Matrix4x4 View;
             public Matrix4x4 Projection;
+            public Vector3 Eye;
+            public float Near;
+            public float Far;
             public readonly List<DrawCall> Draws = new();
         }
 
@@ -402,7 +405,10 @@ namespace FFXU.Runtime.UI.Battle
             var eye = centre + CameraDir * distance;
             slot.View = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
             slot.View.SetRow(2, -slot.View.GetRow(2));
-            slot.Projection = Matrix4x4.Perspective(Fov, 1f, Mathf.Max(0.01f, distance - radius * 1.5f), distance + radius * 1.5f);
+            slot.Eye = eye;
+            slot.Near = Mathf.Max(0.01f, distance - radius * 1.5f);
+            slot.Far = distance + radius * 1.5f;
+            slot.Projection = Matrix4x4.Perspective(Fov, 1f, slot.Near, slot.Far);
 
             CollectDraws(slot, model);
             HideFromWorld();
@@ -548,7 +554,9 @@ namespace FFXU.Runtime.UI.Battle
                 var rect = new Rect((i % Columns) * stride, (i / Columns) * stride, _cellPixels, _cellPixels);
                 cmd.SetViewport(rect);
                 cmd.EnableScissorRect(rect);
-                cmd.SetViewProjectionMatrices(slot.View, slot.Projection);
+                var globals = OffscreenCameraGlobals.Perspective(slot.View, slot.Projection, slot.Eye, slot.Near, slot.Far,
+                    _target.width, _target.height, _target.antiAliasing);
+                OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
                 for (int d = 0; d < slot.Draws.Count; d++)
                 {
                     var draw = slot.Draws[d];

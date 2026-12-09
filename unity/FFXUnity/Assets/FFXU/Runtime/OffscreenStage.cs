@@ -6,16 +6,17 @@ using UnityEngine;
 namespace FFXU.Runtime
 {
     /// <summary>
-    /// The results screen's spoils, the encounter editor's preview and the CTB portraits draw models into their own
-    /// render textures from <see cref="UnityEngine.Rendering.RenderPipelineManager.beginContextRendering"/>. That event
-    /// fires for every render the pipeline makes, not only the world's. Remastered's water mirror makes one each frame,
-    /// before the world camera's, through <c>SubmitRenderRequest</c>, with <see cref="GL.invertCulling"/> on, because a
-    /// mirror flips handedness. A stage that drew there had its own models culled inside out: front faces culled, back
-    /// faces drawn. Classic has no mirror, so the same model looked right there and "flipped faces" on F7 (lane B160:
-    /// the results-screen equipment, a moomba's spoil, a fiend in the encounter editor, all in rooms with water).
+    /// The results screen's spoils, the encounter editor's preview, the party picker and the CTB portraits draw models
+    /// into their own render textures from <see cref="UnityEngine.Rendering.RenderPipelineManager.beginContextRendering"/>.
+    /// That event fires for every render the pipeline makes, not only the world camera's. Historically (before lane
+    /// B201 moved the Remastered water mirror into an in-RenderGraph pass on <see cref="StateView3D.ClassicCamera"/>
+    /// using command-buffer <c>SetInvertCulling</c>), the mirror ran a separate <c>SubmitRenderRequest</c> with
+    /// <see cref="GL.invertCulling"/> enabled, causing stages that drew there to cull front faces inside out (lane
+    /// B160). Keeping this gate prevents any future offscreen or inverted camera submission from hijacking stage draws.
     /// <para>The rule: a stage draws only in a render that is not inverted, and, while the world camera is on, only in
     /// the render that has the world camera. When the world camera rests (Blur/Dim backdrop), any non-inverted render
-    /// may carry the draw.</para>
+    /// may carry the draw. Because <c>beginContextRendering</c> executes before URP's per-camera setup, every stage
+    /// also sets its own URP camera globals through <see cref="OffscreenCameraGlobals"/> (lane B204).</para>
     /// </summary>
     internal static class OffscreenStage
     {
