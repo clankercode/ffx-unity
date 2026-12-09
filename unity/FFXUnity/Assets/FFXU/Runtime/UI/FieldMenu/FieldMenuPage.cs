@@ -139,7 +139,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Show(_panel, show);
         }
 
-        public void Render(Snapshot s, FfxGame? game, UiText text) => Render(s, text);
+        /// <summary>Lane B196: virtual so a page that reads its own native record (<see cref="ExtraMenuPage"/>) fetches it first.</summary>
+        public virtual void Render(Snapshot s, FfxGame? game, UiText text) => Render(s, text);
         public virtual void SyncLook() { }
         public virtual void Pump(GameHost host, Snapshot s, bool blocked, double now) { }
 

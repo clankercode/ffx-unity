@@ -346,6 +346,9 @@ namespace FFXU.Runtime.UI
             // lane B33 (cloister-skip): Ask (default) offers the panel on entering an unfinished Cloister of Trials; Off hides it
             Choice(3, "Cloister of Trials", () => Cloister.CloisterRules.AskEnabled ? "Ask" : "Off",
                 _ => _prefs.CloisterSkipAsk = !_prefs.CloisterSkipAsk, "cloister-skip");
+            // lane B196 (aeon-tutorial): Skip (default) skips a story tutorial as it opens; Show plays it with a Skip button
+            Choice(3, "Story tutorials", () => _prefs.AutoSkipTutorials ? "Skip" : "Show",
+                _ => _prefs.AutoSkipTutorials = !_prefs.AutoSkipTutorials, "tutorial-skip");
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
             // lane B14 (save-anywhere)
             Choice(3, "Save anywhere", () => _prefs.AnywhereSaves ? "On" : "Off · pure run", _ => _prefs.AnywhereSaves = !_prefs.AnywhereSaves);

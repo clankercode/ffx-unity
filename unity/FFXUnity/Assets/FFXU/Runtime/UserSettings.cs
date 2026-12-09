@@ -202,6 +202,12 @@ namespace FFXU.Runtime
         // Command line: --skip-fmv=on|off.
         public bool SkipFmvButton = true;
 
+        // lane B196 (aeon-tutorial): "Story tutorials: Show / Skip" on the Game page. True (the default, "Skip"): a story
+        // tutorial (the game's tutorial controller, menu slot 0x16: the sphere grid, aeons, customize) is skipped as it
+        // opens, leaving the state the tutorial leaves; false ("Show"): it plays, with a "Skip tutorial" button (End, L3).
+        // Automated runs show them unless asked. Command line: --tutorial-skip=on|off.
+        public bool AutoSkipTutorials = true;
+
         // lane B61 (background-power): "In the background: Full speed / Save power" on the Display page. False (the
         // default, Save power): minimized or hidden, Unity's frame runs at 10 Hz and draws one picture a second, and behind
         // another window it is capped at UnfocusedFrameLimit (BackgroundPower); the game, its sound and its clock never
@@ -372,6 +378,7 @@ namespace FFXU.Runtime
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
+            run.AutoSkipTutorials = Switch(arg("tutorial-skip"), !automated && AutoSkipTutorials);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
