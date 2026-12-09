@@ -383,29 +383,51 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void PickerCadenceQuantizesAt30HzFreezesWhenPausedAndSkipsInactiveStripThumbnails()
+        public void PickerCadencePosesEveryClockMoveFreezesWhenPausedAndSkipsInactiveStripThumbnails()
         {
-            long q0 = PickerCadence.Quantize(0.0);
-            long qSame = PickerCadence.Quantize(0.010); // 10 ms < 33.3 ms -> same 30 Hz step
-            long qNext = PickerCadence.Quantize(0.034); // 34 ms > 33.3 ms -> next 30 Hz step
-            Assert.That(qSame, Is.EqualTo(q0));
-            Assert.That(qNext, Is.EqualTo(q0 + 1));
+            long k0 = PickerCadence.PoseKey(0.0);
+            long kHeld = PickerCadence.PoseKey(0.0);   // the blended clock did not move (no game time passed)
+            long k144 = PickerCadence.PoseKey(1.0 / 144.0); // one displayed frame at 144 fps (inside a 30 Hz step)
+            long k100 = PickerCadence.PoseKey(0.010);  // one displayed frame at 100 fps (inside a 30 Hz step)
 
             // Undrawn cell always poses once regardless of pause or strip mode.
-            Assert.That(PickerCadence.ShouldPose(hasDrawn: false, animateOnlyMarked: true, isMarked: false, paused: true, q0, q0), Is.True);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: false, animateOnlyMarked: true, isMarked: false, paused: true, k0, k0), Is.True);
 
             // Once drawn: paused never re-poses.
-            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: true, paused: true, q0, qNext), Is.False);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: true, paused: true, k0, k100), Is.False);
 
-            // Member strip mode (animateOnlyMarked=true): inactive thumbnail never re-poses even when time advances;
-            // active (marked) member re-poses ONLY when quantized 30 Hz tick advances.
-            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: false, paused: false, q0, qNext), Is.False);
-            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: true, paused: false, q0, qSame), Is.False);
-            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: true, paused: false, q0, qNext), Is.True);
+            // Member strip mode (animateOnlyMarked=true): an inactive thumbnail never re-poses even when time advances.
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: false, paused: false, k0, k100), Is.False);
+            // review (B171): the active member re-poses on every frame its clock moves (smooth at 60-144 fps), not
+            // only when a 30 Hz step passes; it rests only while the clock holds.
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: true, paused: false, k0, k144), Is.True);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: true, paused: false, k0, k100), Is.True);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: true, isMarked: true, paused: false, k0, kHeld), Is.False);
 
-            // Full card mode (animateOnlyMarked=false): all members animate at 30 Hz and skip intermediate frames.
-            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: false, paused: false, q0, qSame), Is.False);
-            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: false, paused: false, q0, qNext), Is.True);
+            // Full card mode (animateOnlyMarked=false): every member animates smoothly the same way.
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: false, paused: false, k0, k144), Is.True);
+            Assert.That(PickerCadence.ShouldPose(hasDrawn: true, animateOnlyMarked: false, isMarked: false, paused: false, k0, kHeld), Is.False);
+        }
+
+        [Test]
+        public void PickerActiveMemberPosesOnEveryDisplayedFrameAt144Hz()
+        {
+            // review (B171): simulate 1 s of 144 fps frames over a 30 Hz game clock blended between updates (the stage's
+            // ReserveIdle.Clock gives a fresh blended time every frame). The active strip member must re-pose on every
+            // frame (144 poses), never hold one pose for several frames as a 30 Hz quantum did (30 poses).
+            long last = long.MinValue;
+            int poses = 0;
+            for (int frame = 0; frame < 144; frame++)
+            {
+                double t = frame / 144.0;
+                long key = PickerCadence.PoseKey(t);
+                if (PickerCadence.ShouldPose(hasDrawn: frame > 0, animateOnlyMarked: true, isMarked: true, paused: false, last, key))
+                {
+                    poses++;
+                    last = key;
+                }
+            }
+            Assert.That(poses, Is.EqualTo(144));
         }
     }
 }

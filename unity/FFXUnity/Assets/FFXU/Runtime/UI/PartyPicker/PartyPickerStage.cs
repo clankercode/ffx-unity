@@ -471,7 +471,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal Mark MarkOf(int cell) => (uint)cell < MaxCells ? _marks[cell] : Mark.None;
 
         /// <summary>
-        /// Each frame while open: poses ONLY dirty members (at 30 Hz, active-only on the strip, frozen while paused)
+        /// Each frame while open: poses ONLY dirty members (each frame the clock moves, active-only on the strip, frozen while paused)
         /// and skips rendering completely when no cell changed. Does nothing while shut.
         /// </summary>
         internal void Tick(GameStateView? view, ClassicLibrary? library, bool paused = false)
@@ -516,7 +516,7 @@ namespace FFXU.Runtime.UI.PartyPicker
 
                 bool isMarked = _marks[i] != Mark.None;
                 double sampleT = t + _phase[i];
-                long quant = PickerCadence.Quantize(sampleT);
+                long quant = PickerCadence.PoseKey(sampleT);
                 bool poseNow = PickerCadence.ShouldPose(_cellDrawn[i], _animateOnlyMarked, isMarked, effectivePaused,
                     _cellPoseQuant[i], quant);
                 if (poseNow)
@@ -1069,14 +1069,17 @@ namespace FFXU.Runtime.UI.PartyPicker
 
     /// <summary>
     /// Lane B171: pose/render cadence and dirty-cell decision for <see cref="PartyPickerStage"/> (pure, for the tests).
-    /// Matches FFX's 30 Hz clock so uncapped displays do not re-pose/re-draw 8x per game update, freezes while paused,
-    /// and animates only the active member on the compact member strip.
+    /// An animated member re-poses whenever its blended clock time moves (every displayed frame at 60-144 fps, never
+    /// stepping at the game's 30 Hz: every 3D animation is drawn smooth); it rests while paused or while the clock
+    /// holds, and on the compact member strip only the active member animates (the others pose once and stay clean).
     /// </summary>
     public static class PickerCadence
     {
-        public const double PoseHz = 30.0;
-
-        public static long Quantize(double seconds) => (long)Math.Floor(seconds * PoseHz + 1e-6);
+        /// <summary>
+        /// The key a cell's last pose was taken at: the exact sample time (bits), so any clock movement re-poses.
+        /// Review (B171): this was a 30 Hz quantum, which held the active member's pose for 2-5 frames at 60-144 fps.
+        /// </summary>
+        public static long PoseKey(double seconds) => BitConverter.DoubleToInt64Bits(seconds);
 
         public static bool ShouldPose(
             bool hasDrawn,
