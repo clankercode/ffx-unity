@@ -55,6 +55,17 @@ namespace FFXU.Runtime.UI.Battle
         // Leak check: render textures alive at each close by name (now, at the close before, at the first close).
         private Dictionary<string, int> _rtNow = new(), _rtPrev = new(), _rtFirst = new();
         private string _costSummary = "";
+        // Lane B182 (--drops-3d-fill): every frame from the results opening until all is counted (the owner's
+        // "framey while it fills and the S.Lv bars rise"): the work, the screen's own Render/Tick share, GC.
+        private bool _fill;
+        private ProfilerRecorder _fMain, _fRender, _fGpu, _fPresentWait, _fTargetWait;
+        private readonly List<double> _fillMain = new(4096), _fillRenderThread = new(4096), _fillGpu = new(4096),
+            _fillGap = new(4096), _fillView = new(4096);
+        private readonly List<(double Ms, uint State, double At)> _fillWorst = new();
+        private long _fillGcLast, _fillGcBytes, _fillViewLast;
+        private int _fillGcFrames;
+        private double _fillStarted, _fillStateSince;
+        private uint _fillState = uint.MaxValue;
         private SurveyProceduralItems? _procItems;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -68,6 +79,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             _started = _entered = _progressAt = Time.realtimeSinceStartupAsDouble;
             _cost = GameSettings.Flag("drops-3d-cost");
+            _fill = GameSettings.Flag("drops-3d-fill");
             _leakTarget = GameSettings.Int("drops-3d-leak", 0);
             // Read the time limit once. A leak check runs whole battles one after another (about 25 s each at x1 on a
             // busy box), so its limit grows with their number; 280 s is for the modes that fight one battle.
@@ -161,6 +173,11 @@ namespace FFXU.Runtime.UI.Battle
                 }
 
                 // Phase 1: fight until BattleEnd opens.
+                case 1 when end.Open && view.Open && _fill:
+                    StartFill(view, now);
+                    _phase = 50;
+                    _entered = now;
+                    break;
                 case 1 when end.Open && view.Open:
                     _firstOpenMs = view.FirstOpenMs;
                     _firstOpenSpoilsMs = view.FirstOpenSpoilsMs;
@@ -212,6 +229,19 @@ namespace FFXU.Runtime.UI.Battle
                     }
                     break;
                 }
+
+                // Phase 50 (--drops-3d-fill): sample every frame until everything is counted; Confirm only when the
+                // game waits between pages (never inside a count, which it would skip).
+                case 50:
+                    if (!end.Open) { Finish(false, "results closed during the fill measurement"); break; }
+                    SampleFill(view, end.State, now);
+                    if (end.State != _fillState) { _fillState = end.State; _fillStateSince = now; }
+                    var fr = BattleData.Shared.Results;
+                    bool countingNow = end.State >= 0xb && end.State <= 0xd || end.State >= 0x14 && end.State <= 0x18;
+                    if (fr.Done && end.State >= 0x1a && now - _fillStateSince > 0.5) { EndFill(view, classic); break; }
+                    if (now - _fillStarted > 40) { EndFill(view, classic); break; }
+                    if (!countingNow && now - _fillStateSince > 1.2 && now >= _nextTap) Tap(host, now, 1.2);
+                    break;
 
                 // Phase 3: capture live real battle drop screenshot.
                 case 3 when now - _entered > 0.4:
@@ -734,6 +764,73 @@ namespace FFXU.Runtime.UI.Battle
             e.Top = Math.Max(0, Math.Min(3, v.GearCount - 6));
             view.Staged = e;
             view.StagedView = v;
+        }
+
+        private void StartFill(BattleEndView view, double now)
+        {
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            _fMain = Recorder(ProfilerCategory.Internal, "CPU Main Thread Frame Time");
+            _fRender = Recorder(ProfilerCategory.Internal, "CPU Render Thread Frame Time");
+            _fGpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
+            _fPresentWait = Recorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            _fTargetWait = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            _fillStarted = _fillStateSince = now;
+            _fillGcLast = AllocatedBytes();
+            _fillViewLast = view.RenderTicks + view.TickTicks;
+            _firstOpenMs = view.FirstOpenMs;
+            Debug.Log($"ffx drops-3d: fill measurement started (firstOpen {F(_firstOpenMs)} ms)");
+        }
+
+        private void SampleFill(BattleEndView view, uint state, double now)
+        {
+            _fillGap.Add(Time.unscaledDeltaTime * 1000.0);
+            long gc = AllocatedBytes();
+            if (gc > _fillGcLast) { _fillGcBytes += gc - _fillGcLast; _fillGcFrames++; }
+            if (gc >= 0) _fillGcLast = gc;
+            long viewNow = view.RenderTicks + view.TickTicks;
+            _fillView.Add((viewNow - _fillViewLast) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+            _fillViewLast = viewNow;
+            if (_fMain.Valid && _fMain.Count > 0 && _fMain.LastValue > 0)
+            {
+                double w1 = _fPresentWait.Valid && _fPresentWait.Count > 0 ? Math.Max(0.0, _fPresentWait.LastValue * 1e-6) : 0.0;
+                double w2 = _fTargetWait.Valid && _fTargetWait.Count > 0 ? Math.Max(0.0, _fTargetWait.LastValue * 1e-6) : 0.0;
+                double work = Math.Max(0.0, _fMain.LastValue * 1e-6 - w1 - w2);
+                _fillMain.Add(work);
+                _fillWorst.Add((work, state, now - _fillStarted));
+            }
+            if (_fRender.Valid && _fRender.Count > 0 && _fRender.LastValue > 0) _fillRenderThread.Add(_fRender.LastValue * 1e-6);
+            if (_fGpu.Valid && _fGpu.Count > 0 && _fGpu.LastValue > 0) _fillGpu.Add(_fGpu.LastValue * 1e-6);
+        }
+
+        private void EndFill(BattleEndView view, bool classic)
+        {
+            _fillWorst.Sort((a, b) => b.Ms.CompareTo(a.Ms));
+            var worst = new System.Text.StringBuilder();
+            for (int i = 0; i < Math.Min(5, _fillWorst.Count); i++)
+                worst.Append(i == 0 ? "" : ", ").Append(F(_fillWorst[i].Ms)).Append(" ms @").Append(F(_fillWorst[i].At))
+                    .Append(" s state 0x").Append(_fillWorst[i].State.ToString("x"));
+            int over = 0;
+            foreach (var w in _fillWorst) if (w.Ms > 16.7) over++;
+            int frames = _fillGap.Count;
+            double worstMain = _fillMain.Count > 0 ? Max(_fillMain) : 0, worstView = _fillView.Count > 0 ? Max(_fillView) : 0;
+            double worstGap = frames > 0 ? Max(_fillGap) : 0;
+            var m = Stats(_fillMain); var r = Stats(_fillRenderThread); var g = Stats(_fillGpu); var gap = Stats(_fillGap); var v = Stats(_fillView);
+            _costSummary = $"fill {Screen.width}x{Screen.height} {frames} frames {F(Time.realtimeSinceStartupAsDouble - _fillStarted)} s "
+                + $"(firstOpen {F(_firstOpenMs)} ms): main-work {Fmt(m)} / worst {F(worstMain)} ms ({over} over 16.7 ms), "
+                + $"results view {Fmt(v)} / worst {F(worstView)} ms, render {Fmt(r)}, gpu {Fmt(g)}, "
+                + $"frame-gap {Fmt(gap)} / worst {F(worstGap)} ms, GC {F(_fillGcBytes / (double)Math.Max(1, frames))} B/frame "
+                + $"({_fillGcFrames} frame(s) with any); worst frames: {worst}";
+            Debug.Log("ffx drops-3d: " + _costSummary);
+            foreach (var rec in new[] { _fMain, _fRender, _fGpu, _fPresentWait, _fTargetWait }) if (rec.Valid) rec.Dispose();
+            Finish(true, $"{BuildSummary(classic)}; {_costSummary}");
+        }
+
+        private static double Max(List<double> values)
+        {
+            double m = double.MinValue;
+            foreach (var x in values) if (x > m) m = x;
+            return m;
         }
 
         private static (double Mean, double P95, double P99) Stats(List<double> values)
