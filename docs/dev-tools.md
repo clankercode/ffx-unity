@@ -419,9 +419,10 @@ F12's Save now still writes the game's book).
 is now in the Anywhere book), talk to the sphere (Confirm; a walk to it if that brings no choice) and save on the
 Classic tab, then on the Anywhere tab; Esc → Saves
 must list the Anywhere tab newest first with the sphere's Save 1 above the older quick save. Then the reverse: load
-Classic Save 1 and save at the sphere on the Anywhere tab. Pictures: `save-books-classic-tab-after-anywhere`,
-`save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`, `save-books-anywhere-tab-after-classic`; 400 s
-limit (`--selftest-timeout=S`).
+Classic Save 1 and save at the sphere on the Anywhere tab. Finally, enter a battle, load the Anywhere quick save from
+battle (load-anywhere), and save on the Classic tab at the sphere (verifying book isolation and no Classic `.png`).
+Pictures: `save-books-classic-tab-after-anywhere`, `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`,
+`save-books-anywhere-tab-after-classic`, `save-books-classic-tab-after-battle-load`; 400 s limit (`--selftest-timeout=S`).
 
 ## Room animation check
 
