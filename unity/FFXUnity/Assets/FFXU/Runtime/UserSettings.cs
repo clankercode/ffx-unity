@@ -248,6 +248,12 @@ namespace FFXU.Runtime
         // Command line: --vanilla-sphere-grid-bg=on|off.
         public bool VanillaSphereGridBackground;
 
+        // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
+        // game's other plateless lines are clear semibold text with an outline and a shadow, nothing behind them (the
+        // owner, 2026-12-09). True: Remastered draws B154's soft dark band behind them again. Classic never has it.
+        // Command line: --subtitle-background=on|off (MessageView.SubtitleBackgroundArg).
+        public bool SubtitleBackground;
+
         // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies". On by default (the owner,
         // 2026-12-07: "fsr3 should be on by default for movies (60fps + upscaling)"); Remastered only (Classic always
         // plays the game's 30 fps exactly). Live AMD FSR 3 optical flow + frame interpolation at 720p before FSR 1

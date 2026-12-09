@@ -1097,8 +1097,11 @@ flag test. `BlitzRadar` draws the whole-pool radar beside the game's HUD, rotate
 and 13, or target keeper slot 5 in `bltz0005`) so the opponents' goal is always on the left edge (orange bar) and ours
 on the right edge (blue bar), sized up to 27% / 400 px and clamped clear of the top-right stat rows and bottom-right
 clock at 16:9, 21:9 and 4:3 in both looks (B175). The game's choice windows (Breakthrough, Action Commands, Pass) keep
-the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate; in the
-Remastered look a feathered dark band (no edges) sits behind them for contrast, in Classic they stay bare.
+the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate, in battle too (lane B184: the
+battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). Lane B184: they are clear semibold
+text (Lato Semibold, with the CJK families' bold faces as fallbacks) with a 2 px dark outline and a soft drop shadow,
+nothing behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for
+one run) brings back B154's feathered dark band in Remastered; Classic never has it.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
@@ -1125,6 +1128,10 @@ Remastered look a feathered dark band (no edges) sits behind them for contrast, 
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
+  Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
+  the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
+  draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
+  `--blitz-cost=S`, the test line's frame cost is measured too (`cost subtitle-band` or `cost subtitle-clear`).
 
 ## Character rig maps (lane B156)
 
@@ -1217,3 +1224,31 @@ for it.
   changes (`hokanBlends`), unblended motion snaps (`unblendedSnaps`), and the worst frame's bone step vs the game's
   motion.
 - Tests: `tools/unity.sh test EditMode Retarget`.
+
+### Clip overrides (lane B172)
+
+A pack's clip in place of a game motion (docs/modding.md, API 6) plays in `ClipLayerJob`, after the retarget in the
+pose batch. With nothing registered the batch does no clip work at all. The clip's turn is made in the canonical frame
+and taken into each model's own bone frame (`RetargetRig.ClipAlign`: identity for the stand-in, a half turn about x for
+the game's y-down models).
+
+- **`--selftest-game-frames`** with a clip on screen appends a `clip:` summary per case and writes
+  `DIR/LABEL-clip.csv`: per drawn frame and clip-layered character, the update, alpha, motion, the game frame drawn,
+  the clip frame and clip time (s), the fade weight, the step gap and the pose error. PASS needs:
+  - `worstGap` ≤ 0.01 clip frames: each drawn frame's clip step equals the game's step scaled to the clip
+    (frames ÷ the motion's length), through both loops' wraps;
+  - `backward` 0;
+  - `worstPose` ≤ 0.05°: each tracked bone's drawn local against the clip's own pose at that clip frame (the managed
+    sampler), on frames without a fade.
+
+  `still` counts frames the clip stood while the game moved.
+- A run with the sample pack on the stand-in, devsave 7 at ×1/×2/×4 and 60/144 fps:
+
+```sh
+tools/test-box.sh (not published) run --headless --fresh --timeout 300 -- --devsave=7 --anim-standin=c001 --mods \
+  --mods-dir=<box copy of samples/mods> --selftest-game-frames=clips --frames-seconds=6 \
+  --frames-plan=7@1@60,7@2@60,7@4@60,7@1@144,7@2@144,7@4@144
+```
+
+- `tools/make-wave-clip.py [out]` writes the sample's clip (an original wave from sines).
+- Tests: `tools/unity.sh test EditMode "ClipOverride|Modding"`.
