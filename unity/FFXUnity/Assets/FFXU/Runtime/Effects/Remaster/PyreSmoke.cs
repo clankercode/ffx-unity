@@ -1221,12 +1221,10 @@ namespace FFXU.Runtime.Effects.Remaster
                         float l0 = d0.magnitude, l1 = d1.magnitude;
                         if (l0 > 1e-5f && l1 > 1e-5f)
                         {
-                            float cos = Mathf.Clamp(Vector3.Dot(d0, d1) / (l0 * l1), -1f, 1f);
-                            if (cos < 0.999999f)
-                            {
-                                float turn = Mathf.Acos(cos);
-                                if (turn > 1e-3f) half = Mathf.Min(half, 0.3f * (l0 + l1) / turn);
-                            }
+                            var u0 = d0 / l0;
+                            var u1 = d1 / l1;
+                            float turn = Mathf.Atan2(Vector3.Cross(u0, u1).magnitude, Vector3.Dot(u0, u1));
+                            if (turn > 1e-3f) half = Mathf.Min(half, 0.3f * (l0 + l1) / turn);
                         }
                     }
                 }
