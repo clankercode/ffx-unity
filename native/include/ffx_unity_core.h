@@ -150,8 +150,9 @@ double ffxu_speed_running(ffxu_game *g);
  * from the game's own markers (native/ffx-unity-core/src/minigame.rs), so the frontend can run it at x1.
  * Low byte: 0 none, 1 a field worker polls the raw pad in a loop (the Jecht Shot, the Thunder Plains'
  * lightning), 2 an Overdrive window is open, 3 a map where the game's speed booster stays off (blitzball,
- * the chase of Sin, Home's escape), 4 battle magic where the booster stays off. For 1, bits 8..15 hold the
- * controller and bits 16..31 the worker. 0 without a game. */
+ * the chase of Sin, Home's escape), 4 battle magic where the booster stays off, 5 a field worker runs a game
+ * clock (lane B170: chocobo races, butterflies, cactuars), 6 a blitzball match's event (any match map). For 1
+ * and 5, bits 8..15 hold the controller and bits 16..31 the worker. 0 without a game. */
 uint32_t ffxu_minigame_state(ffxu_game *g);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)

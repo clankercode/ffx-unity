@@ -680,8 +680,13 @@ namespace FFXU.Runtime.Cameras
         private static bool MappedEye(Api.Actor a, out Vector3 eye)
         {
             eye = default;
-            return StateView3D.Instance?.RigView(a.Slot) is { Mapped: true } rig
-                && rig.SocketFrame(Animation.CanonicalRig.SocketHead, out eye, out _);
+            if (StateView3D.Instance?.RigView(a.Slot) is { Mapped: true } rig
+                && rig.SocketFrame(Animation.CanonicalRig.SocketHead, out eye, out _))
+            {
+                Animation.RigReadAudit.NoteCameraEyeMapped();
+                return true;
+            }
+            return false;
         }
 
         private int EyeBone(Api.Actor a, out bool skinned)

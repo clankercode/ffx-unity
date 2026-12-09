@@ -20,6 +20,10 @@ namespace FFXU.Runtime.Animation
     {
         /// <summary>True when the rig maps answer the named lookups (a replacement): readers take their named path.</summary>
         bool Mapped { get; }
+        /// <summary>True when a non-classic replacement model is shown (e.g. stand-in or pack model): classic-only passes like LoopSubdivider and PS2 vertex cloth skip it.</summary>
+        bool IsReplacement { get; }
+        /// <summary>The shown model's instance root transform (null while no instance is attached).</summary>
+        Transform? RootTransform { get; }
         /// <summary>The game model's map (what the snapshot's elements mean); null in classic.</summary>
         RigMap? GameMap { get; }
         /// <summary>The shown model's map; null in classic.</summary>
@@ -27,6 +31,8 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>The shown model's node for canonical bone <paramref name="name"/> (null: none, or classic).</summary>
         Transform? Bone(string name);
+        /// <summary>The posed node for socket <paramref name="socket"/> or canonical bone <paramref name="bone"/> (null: none, or classic).</summary>
+        Transform? PosedSocketNode(string socket, string bone);
         /// <summary>The nodes of chain <paramref name="name"/> on the shown model, root first (none in classic).</summary>
         int ChainNodes(string name, List<Transform> into);
         /// <summary>Socket <paramref name="name"/>'s frame in the world as drawn this frame (false: none, or classic).</summary>
@@ -43,11 +49,37 @@ namespace FFXU.Runtime.Animation
         /// <summary>The driven bones in a <c>BodyOverride</c>'s order (<see cref="StateView3D.Skeleton"/>).</summary>
         bool Skeleton(List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests);
         /// <summary>
+        /// The game's pose at the newest update in <see cref="Skeleton"/>'s bone order (each bone in its parent's space;
+        /// on a replacement, the retargeted pose of the shown skeleton so a recorded run cycle feeds back cleanly).
+        /// </summary>
+        bool GamePose(Vector3[] position, Quaternion[] rotation, Vector3[] scale);
+        /// <summary>The bone or rigid part nearest the root that the game poses this update (<see cref="StateView3D.PosedPart"/>).</summary>
+        Transform? PosedPart(Actor a);
+        /// <summary>
         /// Where the game has element <paramref name="element"/> in the world, blended as drawn (today's
         /// <see cref="StateView3D.GameBonePose"/>): ragdolls and their grips stay in the game skeleton's space whatever
         /// is shown (spec §4.5).
         /// </summary>
         bool GameElementPose(Actor a, Actor? previous, float alpha, int element, out Vector3 position, out Quaternion rotation);
+        /// <summary>
+        /// The index in <paramref name="bodyElements"/> of the driven bone that holds a prop bound to game element
+        /// <paramref name="element"/> (-1 when none matches directly and callers should pick the nearest bone).
+        /// </summary>
+        int BoneIndexForElement(int element, IReadOnlyList<int> bodyElements);
+        /// <summary>
+        /// The grip of a held weapon (its root at <paramref name="gameWeaponPos"/>/<paramref name="gameWeaponRot"/> in the
+        /// game's pose) expressed in <paramref name="handBone"/>'s frame: on Classic, the game element's frame; on a
+        /// replacement, carried onto the shown socket/bone so the grip matches <c>PlaceOnSockets</c> even when taken up
+        /// while lying on the floor.
+        /// </summary>
+        bool RagdollGameGrip(Actor holder, Actor? previous, float alpha, int parentBone, int handElement,
+            Transform handBone, Vector3 gameWeaponPos, Quaternion gameWeaponRot, out Vector3 gripAt, out Quaternion gripTurn);
+        /// <summary>
+        /// Where a held weapon lands once handed back to the game (un-overridden pose at the game's root): on Classic,
+        /// the game's own weapon placement unchanged; on a replacement, carried onto the shown model's pre-override socket.
+        /// </summary>
+        bool WeaponReturnTarget(Actor holder, Actor? previous, float alpha, int parentBone,
+            Vector3 gameWeaponPos, Quaternion gameWeaponRot, out Vector3 targetPos, out Quaternion targetRot);
     }
 
     /// <summary>How the seam is driven this session.</summary>
@@ -79,6 +111,59 @@ namespace FFXU.Runtime.Animation
     }
 
     /// <summary>
+    /// Lane B173: lightweight zero-allocation counters recording which §2.3 readers went through <see cref="IRigView"/>
+    /// (total and mapped/replacement reads) for live verification and self-tests.
+    /// </summary>
+    internal static class RigReadAudit
+    {
+        public static int RagdollModels, RagdollModelsMapped;
+        public static int RagdollGrips, RagdollGripsMapped;
+        public static int RagdollRuns, RagdollRunsMapped;
+        public static int ClothChainUpdates, ClothChainGameUpdates, ClothChainPhysicsUpdates;
+        public static int PortraitHeads, PortraitHeadsMapped;
+        public static int PortraitBodies, PortraitBodiesMapped;
+        public static int BodySamplers, BodySamplersMapped;
+        public static int LoopSubdividerSkipped;
+        public static int CameraEyesMapped, GroundShadowsMapped, SocketsPlaced;
+
+        public static void NoteRagdollModel(bool mapped) { RagdollModels++; if (mapped) RagdollModelsMapped++; }
+        public static void NoteRagdollGrip(bool mapped) { RagdollGrips++; if (mapped) RagdollGripsMapped++; }
+        public static void NoteRagdollRun(bool mapped) { RagdollRuns++; if (mapped) RagdollRunsMapped++; }
+        public static void NoteClothChain(bool gameMode)
+        {
+            ClothChainUpdates++;
+            if (gameMode) ClothChainGameUpdates++; else ClothChainPhysicsUpdates++;
+        }
+        public static void NotePortraitHead(bool mapped) { PortraitHeads++; if (mapped) PortraitHeadsMapped++; }
+        public static void NotePortraitBody(bool mapped) { PortraitBodies++; if (mapped) PortraitBodiesMapped++; }
+        public static void NoteBodySampler(bool mapped) { BodySamplers++; if (mapped) BodySamplersMapped++; }
+        public static void NoteLoopSubdividerSkipped() { LoopSubdividerSkipped++; }
+        public static void NoteCameraEyeMapped() { CameraEyesMapped++; }
+        public static void NoteGroundShadowMapped() { GroundShadowsMapped++; }
+        public static void NoteSocketPlaced() { SocketsPlaced++; }
+
+        public static void Reset()
+        {
+            RagdollModels = RagdollModelsMapped = 0;
+            RagdollGrips = RagdollGripsMapped = 0;
+            RagdollRuns = RagdollRunsMapped = 0;
+            ClothChainUpdates = ClothChainGameUpdates = ClothChainPhysicsUpdates = 0;
+            PortraitHeads = PortraitHeadsMapped = 0;
+            PortraitBodies = PortraitBodiesMapped = 0;
+            BodySamplers = BodySamplersMapped = 0;
+            LoopSubdividerSkipped = 0;
+            CameraEyesMapped = GroundShadowsMapped = SocketsPlaced = 0;
+        }
+
+        public static string Summary() =>
+            $"rig-readers: ragdollModels={RagdollModels}(mapped={RagdollModelsMapped}) ragdollGrips={RagdollGrips}(mapped={RagdollGripsMapped}) "
+            + $"ragdollRuns={RagdollRuns}(mapped={RagdollRunsMapped}) clothChains={ClothChainUpdates}(game={ClothChainGameUpdates},phys={ClothChainPhysicsUpdates}) "
+            + $"portraitHeads={PortraitHeads}(mapped={PortraitHeadsMapped}) portraitBodies={PortraitBodies}(mapped={PortraitBodiesMapped}) "
+            + $"bodySamplers={BodySamplers}(mapped={BodySamplersMapped}) loopSkipped={LoopSubdividerSkipped} "
+            + $"cameraEyesMapped={CameraEyesMapped} groundShadowsMapped={GroundShadowsMapped} sockets={SocketsPlaced}";
+    }
+
+    /// <summary>
     /// The named side of the seam: a shown model read through its rig map, the game's elements through the game model's.
     /// Built once per attached instance, only for a replacement (or <see cref="RigSeam.Identity"/>); never in Classic.
     /// </summary>
@@ -91,6 +176,8 @@ namespace FFXU.Runtime.Animation
         private readonly Dictionary<int, (string Name, int Element)> _via = new Dictionary<int, (string, int)>();
 
         public bool Mapped => true;
+        public bool IsReplacement => false;
+        public Transform? RootTransform => _classic.RootTransform;
         public RigMap? GameMap { get; }
         public RigMap? ShownMap { get; }
         public RigMap Game => GameMap!;
@@ -258,8 +345,19 @@ namespace FFXU.Runtime.Animation
         public bool[]? SkinnedElements(int count) => _classic.SkinnedElements(count);
         public bool Skeleton(List<Transform> bones, List<int> parents, List<int> elements, List<Matrix4x4> rests) =>
             _classic.Skeleton(bones, parents, elements, rests);
+        public bool GamePose(Vector3[] position, Quaternion[] rotation, Vector3[] scale) =>
+            _classic.GamePose(position, rotation, scale);
+        public Transform? PosedPart(Actor a) => _classic.PosedPart(a);
         public bool GameElementPose(Actor a, Actor? previous, float alpha, int element, out Vector3 position, out Quaternion rotation) =>
             StateView3D.GameBonePose(a, previous, alpha, element, out position, out rotation);
+        public int BoneIndexForElement(int element, IReadOnlyList<int> bodyElements) =>
+            _classic.BoneIndexForElement(element, bodyElements);
+        public bool RagdollGameGrip(Actor holder, Actor? previous, float alpha, int parentBone, int handElement,
+            Transform handBone, Vector3 gameWeaponPos, Quaternion gameWeaponRot, out Vector3 gripAt, out Quaternion gripTurn) =>
+            _classic.RagdollGameGrip(holder, previous, alpha, parentBone, handElement, handBone, gameWeaponPos, gameWeaponRot, out gripAt, out gripTurn);
+        public bool WeaponReturnTarget(Actor holder, Actor? previous, float alpha, int parentBone,
+            Vector3 gameWeaponPos, Quaternion gameWeaponRot, out Vector3 targetPos, out Quaternion targetRot) =>
+            _classic.WeaponReturnTarget(holder, previous, alpha, parentBone, gameWeaponPos, gameWeaponRot, out targetPos, out targetRot);
     }
 
     /// <summary>

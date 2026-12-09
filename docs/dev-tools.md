@@ -1059,13 +1059,44 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
 
+## Mini-games at x1 (lanes B163, B170)
+
+While a timed mini-game runs, the game's speed drops to x1 with a toast ("Game speed ×1 for the mini-game") and comes
+back 2 s after it ends, unless the player changed it meanwhile; the setting is never written (`PauseView.TickMinigame`,
+`MinigameSpeed`). The native observer (`native/ffx-unity-core/src/minigame.rs`, `ffxu_minigame_state`) reads the
+reason from the game's own markers, read-only, in this order: 1 a field worker in a raw-pad loop (the Jecht Shot, the
+Thunder Plains), 2 an Overdrive window, 3 a map the game's speed booster leaves alone (blitzball pool 62 and 355, the
+chase of Sin 385, Home's escape), 4 battle magic the booster leaves alone, 5 a game clock (a worker in a loop that sets
+a window's digits with `MsgSetValue` and then waits: the Calm Lands trainer and race, Remiem, the butterfly and cactuar
+hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_clock_loop`), 6 a blitzball match or
+tutorial drill event (`bltz0000`, `bltz0002`, `bltz0005`, `bltz0006`; real matches play in map 62 under reason 3, while
+the tutorial drills jump from map 355 to map 356 `bltz0006`, outside the booster's table).
+
+- `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
+  [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]
+  [--minigame-battle=F,G,N] [--minigame-walk] [--minigame-seconds=S]`: logs the map, speed and state once a second
+  (`ffx selftest minigame: tick ...`). With a talk it walks to the worker (or to a game-space point, retrying while a
+  scene holds control), talks, and answers each choice window with the next row of `--minigame-rows` (0 first) and
+  other waiting windows with Confirm. `REASON` passes once that reason dropped the speed to x1 and the speed came back
+  after the game; `--minigame-leave` warps out 5 s after the drop. `none` passes after S seconds (default 30) with no
+  hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball drop:
+  `--devsave=28 --minigame-warp=62,0 --minigame-expect=3` (real match) or `--minigame-warp=356,0 --minigame-expect=6`
+  (tutorial drill; a match ignores the warp out, so it runs to the timeout).
+  No developer save starts a clock game in one talk; reason 5 is covered by the native tests.
+- `--minigame-profile[=b163]`: the observer logs its time per update every 600 updates (`ffxu minigame profile (...)`:
+  mean, p50, p99, max in ns); `=b163` reads only B163's markers, the "before" of a cost comparison.
+
 ## Blitzball (lane B154)
 
-During a blitzball match (Atel event `bltz0000` in room 62, `bltz0002` for later matches), the native reader
+During a blitzball match (Atel event `bltz0000` in room 62; `bltz0002` in room 352 is an unused stub whose shipped
+message table contains `Msg Missing` placeholders), the native reader
 `ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v1, 384 bytes) gives the score, clock, holder, decision
 bytes, the 16 swimmers' and the ball's positions and four stat rows. It reads them through the event's own variable table,
-so both script layouts work. Outside a `bltz` event it returns 0 and costs one flag test. `BlitzRadar` draws the
-whole-pool radar from it beside the game's HUD. The game's choice windows (Breakthrough, Action Commands, Pass) keep
+so all three script layouts (`bltz0000`, `bltz0002`, `bltz0005`) work. Outside a `bltz` event it returns 0 and costs one
+flag test. `BlitzRadar` draws the whole-pool radar beside the game's HUD, rotated from the keepers' positions (slots 5
+and 13, or target keeper slot 5 in `bltz0005`) so the opponents' goal is always on the left edge (orange bar) and ours
+on the right edge (blue bar), sized up to 27% / 400 px and clamped clear of the top-right stat rows and bottom-right
+clock at 16:9, 21:9 and 4:3 in both looks (B175). The game's choice windows (Breakthrough, Action Commands, Pass) keep
 the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate; in the
 Remastered look a feathered dark band (no edges) sits behind them for contrast, in Classic they stay bare.
 
@@ -1138,10 +1169,17 @@ spec §4.5, §4.7), so a replacement model can be shown later without the reader
 - **`--rig-seam=identity`** (Remastered only; Classic ignores it): until content packs replace models, every character
   is shown through its own rig map as a replacement would be, so the named paths run live: the first-person eye on
   the `Head` socket, ground shadows from `Foot.L`/`Foot.R`/`Hips`/`Chest`/`Head`, held props on sockets.
-- **Readers moved:** ragdoll grips and nearest bone (`RagdollDirector.GamePose`), the camera's eye and body size
-  (`CameraModes`), ground-shadow sampling (`GroundShadowView.SampleCasterModel`), and the blink (`ProceduralBlink`
-  reads the first joint of the shown model's `Eyelid.L`/`Eyelid.R` chains; a model without a map does not blink).
-  Ragdoll bodies, cloth, portraits and `BodySampler` are lane 8.
+- **Readers moved:** ragdoll grips, bodies, plans, run cycles and weapon hand-back (`RagdollModels`, `RagdollPlan`,
+  `RagdollDirector`), cloth modes and unmapped helper chains (`ClothChains`, `ClothView`), CTB and fiend portraits
+  (`BattlePortraits`, `PortraitFraming`, `PortraitBody.Sample`), `BodySampler` (`PyreSmoke`), `GameFramesMovers`, the
+  camera's eye and body size (`CameraModes`), ground-shadow sampling (`GroundShadowView`), and the blink
+  (`ProceduralBlink`). Classic-only `LoopSubdivider` is skipped on replacement models.
+- **`--anim-cloth=game|physics|off`** overrides the cloth mode of replacement models' unmapped hair/cloth chains
+  (`ClothChainDriver`: `Physics` game-clock Verlet springs, `Game` following `ClothView`'s PS2 cloth simulation, or
+  `Off`).
+- **`--selftest-anim-readers`** (battle default with `--devsave=12 --battle=34,0,0 --anim-standin=all`, or field with
+  `--anim-readers-field --devsave=7 --anim-standin=all`; `--anim-readers-shots=DIR` for stills) exercises every §2.3
+  reader on replacements and prints the `RigReadAudit` summary.
 - **Census:** `FFXU_RIG_CENSUS_DIR=<cache>/chr tools/unity.sh test EditMode RigMap` loads every map and counts it
   against spec §2.4 (856 maps, 259 party and NPC people); without the variable the test is ignored.
 - A model without a usable map keeps its classic path and logs once:

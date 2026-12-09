@@ -97,25 +97,45 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private static readonly Dictionary<string, RagdollModel> ByName = new();
 
         /// <summary>
-        /// The model of the character in <paramref name="slot"/>, made the first time it is asked for (reads the
-        /// model's meshes: allocates then, never after). Null while no model is attached there.
+        /// The model of the character in <paramref name="slot"/>, made the first time it is asked for through
+        /// <see cref="Animation.IRigView"/> (reads the shown model's meshes: allocates then, never after). Null while no
+        /// model is attached there.
         /// </summary>
         public static RagdollModel? Of(StateView3D world, ushort slot, string name, List<Transform> bones, List<int> parents, List<int> elements,
             List<Matrix4x4> rests)
         {
-            if (!world.Skeleton(slot, bones, parents, elements, rests) || world.ActorModel(slot) is not { } instance) return null;
-            if (ByName.TryGetValue(name, out var known) && known.Bones == bones.Count) return known;
+            var rig = world.RigView(slot);
+            if (rig == null || !rig.Skeleton(bones, parents, elements, rests)) return null;
+            return Of(rig, name, bones, parents, elements, rests, world.ActorModel(slot));
+        }
+
+        /// <summary>
+        /// Direct <see cref="Animation.IRigView"/> entry point (also used by EditMode tests). A non-replacement rig with
+        /// <paramref name="classicModel"/> measures the model's stored meshes (review B173: not the renderers' current
+        /// smoothed or draped ones), as before the seam.
+        /// </summary>
+        internal static RagdollModel? Of(Animation.IRigView rig, string name, List<Transform> bones, List<int> parents, List<int> elements,
+            List<Matrix4x4> rests, ClassicLibrary.Instance? classicModel = null)
+        {
+            if (bones.Count == 0 && !rig.Skeleton(bones, parents, elements, rests)) return null;
+            if (rig.RootTransform == null) return null;
+            string key = rig.IsReplacement ? name + "#replacement" : name;
+            if (ByName.TryGetValue(key, out var known) && known.Bones == bones.Count) return known;
             var bind = new Matrix4x4[bones.Count];
             var skin = new SkinMoment[bones.Count];
             RagdollPlan? plan = null;
-            if (bones.Count > 1 && RagdollPlan.Measure(instance, bones, parents, rests, bind, skin, out float size))
+            if (bones.Count > 1 && RagdollPlan.Measure(rig, bones, parents, rests, bind, skin, out float size, classicModel))
                 plan = RagdollPlan.Build(parents.ToArray(), bind, skin, size);
             var model = new RagdollModel(name, plan is { Bodies: { Length: > 1 } } ? plan : null, bind);
-            ByName[name] = model;
+            ByName[key] = model;
+            Animation.RigReadAudit.NoteRagdollModel(rig.Mapped);
             Debug.Log(model.Plan is { } p
-                ? $"ffx ragdolls: {name}: {bones.Count} bones, {p.Bodies.Length} bodies, size {p.Size:F1}"
+                ? $"ffx ragdolls: {name}{(rig.IsReplacement ? " (replacement)" : "")}: {bones.Count} bones, {p.Bodies.Length} bodies, size {p.Size:F1}"
                 : $"ffx ragdolls: {name}: no ragdoll ({bones.Count} bones; no readable skin)");
             return model;
         }
+
+        /// <summary>For EditMode tests: clear cached plans.</summary>
+        internal static void ResetForTest() => ByName.Clear();
     }
 }

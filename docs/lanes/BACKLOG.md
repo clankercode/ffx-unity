@@ -737,7 +737,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   sweep 3/3, flan battle +0.03 ms GPU. Follow-ups: winding tests for the other culled procedural boxes
   (`Footprints.Box`, `GroundShadowView.CreateBoxMesh`, `FireReplacement.MakeUnitCube`, `FarScenerySkirt`; all correct
   by hand), a misplaced `<summary>` at `ClassicMaterials.cs:65-81`.
-- **Blitzball radar turned and bigger.** **Lane B175 `blitz-radar-2`** (agy), in review (Opus medium).
+- **Blitzball radar turned and bigger.** **Lane B175 `blitz-radar-2`** (agy; brief
+  `docs/lanes/briefs/B175-blitz-radar-2.md`). **Landed ed1525dc** (owner check 164; Opus-medium review: land with
+  follow-ups, 1 fix 8550240b: the turn snaps to the pool's goal axis, so a keeper leaving his goal no longer tilts the
+  plot). The opponents' goal is always on the left: keepers stay at z −580 (ours) and +580 (theirs) in both halves,
+  so the teams don't swap ends; checked against a live goal. Goal bars in team colours; plot 1.42× (300 pt, 27% width,
+  max 400), clear of the stat boxes and clock at 16:9, 4:3, 21:9, Classic square. Text findings, not FFXU bugs:
+  `bltz0002` (map 352, an unused copy) is 68/68 "Msg Missing" placeholders in the game's own files; kana names are
+  devsave + `--language=jp` (B171). Blitz|UiText|Message 77/77. Follow-ups: the blitz self-test times out in half 2;
+  a picture with five stat rows top right; no picture of the fixed build (8550240b) yet: the review's live run took
+  none, so owner check 164 is its first look.
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 
@@ -800,6 +809,14 @@ and room). Grouped by cause; started lanes first.
   game's 1, which was 0.5 in every room). Follow-ups: Thunder Plains holds ×1 for the whole area (owner's call);
   chocobo races, butterfly hunt, Remiem, cactuar/aeon rides not detected; the 20-room texture-video leak loop not run
   (no devsave in control in such a room); the video decodes while minimized (~0.02 ms).
+  **Mini-games ×1, part 2: lane B170 `minigames-1x`** (Opus; brief `docs/lanes/briefs/B170-minigames-1x.md`).
+  **Landed d27668ca** (owner check 165; agy Neon review: land with follow-ups, 2 native fixes: the blitzball
+  tutorial drills `bltz0006` (map 356) count, and stopped, paused or battle-suspended workers no longer hold ×1).
+  Reason 5, a game clock: a running worker that sets window digits with `MsgSetValue` then waits; the census finds
+  10 (Calm Lands courses, Remiem, both butterfly zones, all cactuars), 0 false positives over 329 events and 361
+  monster scripts. Reason 6, a blitzball match (map 62 live). Native 397/0/2, 40/40, sweep 3/3. Follow-ups: four
+  reaction games with no clock (mtgz0700 ring throw, bvyt1100 conveyor, sins0500 icicles, maca0100/0200 escape);
+  a devsave that reaches a clock game for `--selftest-minigame`; Thunder Plains area-wide ×1 still the owner's call.
   The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
   the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
   **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
@@ -1325,6 +1342,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   lane 7 hand IK for big NPCs' held props (n050/f099 14-15 units off), lane 8 sockets read pre-override globals and
   a non-uniform root scale (`RetargetRig.cs:510`), host cadence in battle at ×4 (late updates, `update_ms` p95
   32-50 ms), the `StateView3D.cs:2008` prop-previous guard nit, the devsave-7 room-warp "leader did not walk" flake.
+  **B173 `anim-readers-2` landed aa77f3cf** (lane 8; agy lane; Opus-medium review: land with follow-ups, 1 fix +
+  1 test 6c410166: classic ragdoll plans measure the stored meshes again, not the renderer's smoothed/draped mesh).
+  Every §2.3 bone reader on `IRigView`: ragdolls, grip and run cycle, CTB portraits, `BodySampler`/pyreflies,
+  `GameFramesMovers`, `GroundShadowView`, `LoopSubdivider`; `RetargetRigView` for stand-ins; `ClothChains` (unmapped
+  helpers follow cloth or the nearest bone; never on Classic); `BodyOverride` blended before socket reads; the
+  non-uniform root scale and the `ElementFrame` nit fixed. Filtered EditMode 277/0/2, sweep 3/3 exact, live x-boss
+  stand-in battle PASS, stand-in work 2.361 ms vs Classic 2.912. Follow-ups (lanes 9-10): FindTip, aeon bounds and
+  weapon part count still read `ActorModel`; Classic-equal fixtures should give the renderer a different mesh; x-boss
+  hand-back 0.23 vs x-left 0.03; content packs need cloth-chain tables before Game cloth mode can follow PS2 points.
 
 ## Remaster look
 

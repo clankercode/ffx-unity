@@ -189,6 +189,10 @@ namespace FFXU.Runtime
                     if (GameSettings.Flag("game-movie-decode")) Environment.SetEnvironmentVariable("FFXU_GAME_MOVIE_DECODE", "1");
                     // --movie-speed-cap=N (diagnostics, B18's measurement): the highest speed a full-screen movie plays at
                     if (GameSettings.Arg("movie-speed-cap") is { } cap) Environment.SetEnvironmentVariable("FFXU_MOVIE_SPEED_CAP", cap);
+                    // --minigame-profile[=b163] (diagnostics, lane B170): the mini-game observer logs its time per update;
+                    // =b163 reads only B163's markers (the cost's before)
+                    if (GameSettings.Arg("minigame-profile") is { Length: > 0 } mp) Environment.SetEnvironmentVariable("FFXU_MINIGAME_PROFILE", mp);
+                    else if (GameSettings.Flag("minigame-profile")) Environment.SetEnvironmentVariable("FFXU_MINIGAME_PROFILE", "1");
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's

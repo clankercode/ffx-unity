@@ -155,7 +155,8 @@ namespace FFXU.Runtime.Animation
         /// rests in C by <see cref="RigMap.UnityRotation"/>). K is the shown instance root's place under the node root.
         /// </summary>
         public static RetargetRig Build(RigMap game, IReadOnlyList<string?> shownNames, NativeBoneDesc[] descs,
-            Quaternion alignRotation, float alignScale, Vector3 alignOffset, HipsScaling hips = HipsScaling.LegLength)
+            Quaternion alignRotation, float alignScale, Vector3 alignOffset, HipsScaling hips = HipsScaling.LegLength,
+            IReadOnlyList<(string ChainName, int[] BoneIndices)>? shownChains = null)
         {
             int n = descs.Length;
             var bones = new RetargetBone[n];
@@ -201,6 +202,40 @@ namespace FFXU.Runtime.Animation
                 bones[b].Slot = Slot(gb.Element);
                 bones[b].Offset = math.normalize(math.mul(math.inverse(restC), boneC));
                 mapped++;
+            }
+            // Lane B173: optional chain mapping (e.g. Tail, Hair.0, Cloth.0) when both the shown model and game map carry the chain.
+            if (shownChains != null)
+            {
+                float chainEps = Mathf.Max(1e-3f, game.Height * 1e-3f);
+                for (int c = 0; c < shownChains.Count; c++)
+                {
+                    var (chainName, indices) = shownChains[c];
+                    if (!game.TryChain(chainName, out var gChain) || gChain.Elements.Length == 0
+                        || gChain.RestRotations.Length != gChain.Elements.Length) continue;
+                    int count = Math.Min(indices.Length, gChain.Elements.Length);
+                    for (int k = 0; k < count; k++)
+                    {
+                        int b = indices[k];
+                        if (b < 0 || b >= n || bones[b].Slot >= 0) continue;
+                        quaternion restC = math.normalize((quaternion)RigMap.UnityRotation(gChain.RestRotations[k]));
+                        quaternion boneC = math.mul(rA, gRot[b]);
+                        bones[b].Slot = Slot(gChain.Elements[k]);
+                        bones[b].Offset = math.normalize(math.mul(math.inverse(restC), boneC));
+                        mapped++;
+                        if (k + 1 < count && indices[k + 1] >= 0 && indices[k + 1] < n
+                            && gChain.RestPositions.Length == gChain.Elements.Length
+                            && Vector3.Distance(gChain.RestPositions[k], gChain.RestPositions[k + 1]) >= chainEps
+                            && IsAncestor(descs, b, indices[k + 1]))
+                        {
+                            float3 local = math.rotate(math.inverse(gRot[b]), gPos[indices[k + 1]] - gPos[b]);
+                            if (math.lengthsq(local) >= 1e-12f)
+                            {
+                                bones[b].AimSlot = Slot(gChain.Elements[k + 1]);
+                                bones[b].AimLocal = local;
+                            }
+                        }
+                    }
+                }
             }
             // aims: the first canonical target mapped on both sides whose game rest is not on this bone's joint
             float eps = Mathf.Max(1e-3f, game.Height * 1e-3f);
@@ -650,6 +685,20 @@ namespace FFXU.Runtime.Animation
                 cache.CurOf = a;
                 _via[element] = cache;
             }
+            else if (previous != null && !cache.HasPrev)
+            {
+                var prevElem = RetargetRig.Decode(previous, element);
+                RetargetElement prevVia;
+                if (!batchFresh || !PastValid || cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out _, out prevVia))
+                    prevVia = RetargetRig.Decode(previous, cache.Via);
+                cache.HasPrev = prevElem.Has != 0 && prevElem.Hidden == 0 && prevVia.Has != 0 && prevVia.Hidden == 0;
+                if (cache.HasPrev)
+                {
+                    cache.PrevElem = prevElem;
+                    RelativePose(prevVia, prevElem, out cache.PrevRelPos, out cache.PrevRelRot);
+                }
+                _via[element] = cache;
+            }
             if (!cache.HasCur || !MappedFrame(cache.Via, shown, out var viaPos, out var viaRot)) return false;
             Vector3 relPos;
             Quaternion relRot;
@@ -663,9 +712,16 @@ namespace FFXU.Runtime.Animation
                 relPos = cache.CurRelPos;
                 relRot = cache.CurRelRot;
             }
-            float rootScale = shown.InstanceRoot != null && shown.InstanceRoot.parent != null
-                ? shown.InstanceRoot.parent.lossyScale.x : 1f;
-            position = viaPos + viaRot * (relPos * rootScale);
+            var holderRoot = shown.InstanceRoot != null ? shown.InstanceRoot.parent : null;
+            if (holderRoot != null)
+            {
+                Vector3 localOffset = (Quaternion.Inverse(holderRoot.rotation) * viaRot) * relPos;
+                position = viaPos + holderRoot.TransformVector(localOffset);
+            }
+            else
+            {
+                position = viaPos + viaRot * relPos;
+            }
             rotation = viaRot * relRot;
             return true;
         }

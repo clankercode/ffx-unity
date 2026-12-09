@@ -1261,6 +1261,31 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Seymour, Kimahri's hair and the aeons look as before or better: no holes where a thin part turns away.
      Result:
 
+164. **Blitzball radar: their goal on the left, and bigger** (lane B175 `blitz-radar-2`; landed ed1525dc; next build).
+     Your report from the B170 run.
+     - In a blitzball match, the goal you score in is on the radar's left and your own on the right, in both halves.
+       Coloured bars mark each goal.
+     - The radar is about 1.4× bigger and stays clear of the stat boxes and the clock, at 16:9 and your other sizes.
+     - When a keeper swims out, the radar doesn't tilt. Classic (F7) keeps the square look.
+     Result:
+
+165. **Mini-games at ×1 when the speed is up: clocks and blitzball** (lane B170 `minigames-1x`; landed d27668ca;
+     next build). Your request: drop to ×1 for timed mini-games (B163 did Jecht Shot and Thunder Plains).
+     - At ×2, play a Calm Lands chocobo course, the Remiem race, a Macalania butterfly hunt, a cactuar hide-and-seek,
+       a blitzball match and the blitzball tutorial drills. Each shows the toast, runs at ×1 while it's on, and goes
+       back to ×2 about 2 s after it ends (blitzball's half-time and results menus too).
+     - Walking, shops and battles (Thunder Plains random battles too) stay at ×2.
+     Result:
+
+166. **Animation layer, part 8: everything reads the stand-ins' bones** (lane B173 `anim-readers-2`; landed
+     aa77f3cf; next build). A developer tool, like 159. Start with `--anim-standin=all` on devsave 12 with
+     `--battle=34,0,0`, then devsave 7 in the field.
+     - The turn-order portraits frame the stand-ins' heads; pyreflies rise from their bodies when one falls.
+     - A falling stand-in ragdolls with its weapon in its hand, lies on the floor, and gets back up holding it.
+     - Shadows sit under the stand-ins' feet; cloth and hair follow them.
+     - Without the switch, both looks (F7) are as in the last build.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
