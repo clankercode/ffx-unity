@@ -22,6 +22,7 @@ Shader "FFXU/Look/RemasterFire"
             #pragma fragment Frag
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/FFXU/Runtime/Shaders/RoomSceneryClip.hlsl"
 
             float _FireTime;
             float _FireGamma;
@@ -211,6 +212,7 @@ Shader "FFXU/Look/RemasterFire"
 
             float4 Frag(VOut i) : SV_Target
             {
+                RoomSceneryClip(i.cs);
                 float kind = i.a.w;
                 float3 col = kind < 0.5 ? EvalFlame(i.a, i.b, i.c)
                            : kind < 1.5 ? EvalEmber(i.a, i.b)
@@ -240,6 +242,7 @@ Shader "FFXU/Look/RemasterFire"
             #pragma fragment FragLight
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/FFXU/Runtime/Shaders/RoomSceneryClip.hlsl"
 
             TEXTURE2D_FLOAT(_FireSceneDepth);
             float _FireTime;
@@ -281,6 +284,7 @@ Shader "FFXU/Look/RemasterFire"
 
             half4 FragLight(Varyings i) : SV_Target
             {
+                RoomSceneryClip(i.cs);
                 float rawDepth;
                 float3 worldPos = ReconstructScenePos(i, rawDepth);
                 // Ignore skybox / far plane pixels.
@@ -346,6 +350,7 @@ Shader "FFXU/Look/RemasterFire"
             #pragma fragment FragSmoke
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Assets/FFXU/Runtime/Shaders/RoomSceneryClip.hlsl"
 
             float _FireTime;
             float _FireGamma;
@@ -411,6 +416,7 @@ Shader "FFXU/Look/RemasterFire"
 
             float4 FragSmoke(VOut i) : SV_Target
             {
+                RoomSceneryClip(i.cs);
                 float u = i.a.x;
                 float v = i.a.y;
                 float seed = i.a.z;

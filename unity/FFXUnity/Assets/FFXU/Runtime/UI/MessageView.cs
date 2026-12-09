@@ -511,6 +511,45 @@ namespace FFXU.Runtime.UI
             Mathf.Clamp(y / 448f * view.y - size.y - 16, 8, Mathf.Max(8, view.y - size.y - 8)));
 
         /// <summary>
+        /// Lane B164 (water-edges): true for borderless floating text windows (FFX's <c>yiWindowDrawPop</c>, Kind 1 or
+        /// 2, drawn with no plate/box — e.g. place names on S.S. Winno / S.S. Liki travel route maps). Excludes Window 0
+        /// bottom cutscene subtitles, battle windows, and interactive choice menus.
+        /// </summary>
+        internal static bool IsBorderlessLabel(bool battle, int window, FFXU.Interop.MessageWindowFrame frame, int optionCount) =>
+            !battle && optionCount == 0 && frame.Known && (frame.Kind == 1 || frame.Kind == 2)
+            && (window > 0 || frame.Anchor != 4);
+
+        /// <summary>
+        /// Lane B164 (water-edges): places a borderless PS2 field label at <c>(x, y)</c> in 512x448 coordinates mapped
+        /// into the 16:9 painting rectangle inside <paramref name="view"/> (so route-map place names stay aligned to
+        /// the 16:9 2D map overlay at 21:9 and narrower aspects) using the game's <paramref name="anchor"/> (0 TL,
+        /// 1 BL, 2 TR, 3 BR, 4 centre).
+        /// </summary>
+        internal static Vector2 AnchorBorderless(Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect)
+        {
+            float scaleX = Mathf.Min(1f, MapLayers.HorizontalScale(windowAspect));
+            float paintW = view.x * scaleX;
+            float paintLeft = (view.x - paintW) * 0.5f;
+            float scaleY = Viewport.LayerScaleY(Viewport.For(windowAspect));
+            float paintH = view.y * scaleY;
+            float paintTop = (view.y - paintH) * 0.5f;
+            float px = paintLeft + x / 512f * paintW;
+            float py = paintTop + y / 448f * paintH;
+            float left, top;
+            switch (anchor)
+            {
+                case 1: left = px; top = py - size.y; break;
+                case 2: left = px - size.x; top = py; break;
+                case 3: left = px - size.x; top = py - size.y; break;
+                case 4: left = px - size.x * 0.5f; top = py - size.y * 0.5f; break;
+                default: left = px; top = py; break;
+            }
+            return new Vector2(
+                Mathf.Clamp(left, 8, Mathf.Max(8, view.x - size.x - 8)),
+                Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
+        }
+
+        /// <summary>
         /// Lane B47: maps a TO message window's placed rectangle (<c>g_Windows[i] +0x28..+0x34</c>, in the game's
         /// 512x416 PS2 UI coordinates) into <paramref name="view"/>, aligning the corner or centre chosen by
         /// <paramref name="anchor"/> (0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right, 4 centre). Used for
@@ -891,17 +930,28 @@ namespace FFXU.Runtime.UI
                 // Lane B154: no plate where the game draws none (its window kind), in every room
                 w.SetBare(!OldPlace && IsBare(snap.World.Battle, frame, layout.Options.Length));
                 w.SyncBand();
-                switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
+                // Lane B164: outside blitzball, place borderless field labels (route-map place names on
+                // swin02/slik00) inside the centred 16:9 painting rect so they stay aligned at 21:9.
+                w.Borderless = !OldPlace && !blitz && IsBorderlessLabel(snap.World.Battle, m.Window, frame, layout.Options.Length);
+                if (w.Borderless)
                 {
-                    case FramePlace.Rect:
-                        w.UseFrameRect = true;
-                        w.FrameX0 = frame.RectX0; w.FrameY0 = frame.RectY0;
-                        w.FrameX1 = frame.RectX1; w.FrameY1 = frame.RectY1;
-                        w.FrameAnchor = frame.Anchor;
-                        break;
-                    case FramePlace.Point:
-                        w.UseFrameRect = false;
-                        break;
+                    w.UseFrameRect = false;
+                    w.FrameAnchor = frame.Anchor;
+                }
+                else
+                {
+                    switch (FramePlacement(snap.World.Battle && !OldPlace, frame, m.State))
+                    {
+                        case FramePlace.Rect:
+                            w.UseFrameRect = true;
+                            w.FrameX0 = frame.RectX0; w.FrameY0 = frame.RectY0;
+                            w.FrameX1 = frame.RectX1; w.FrameY1 = frame.RectY1;
+                            w.FrameAnchor = frame.Anchor;
+                            break;
+                        case FramePlace.Point:
+                            w.UseFrameRect = false;
+                            break;
+                    }
                 }
                 w.SyncTight();
                 w.Place();
@@ -1023,7 +1073,7 @@ namespace FFXU.Runtime.UI
             private readonly Func<Rect> _partyRect;
             internal string[] Options = Array.Empty<string>();
             internal int X, Y;
-            internal bool UseFrameRect;
+            internal bool UseFrameRect, Borderless;
             internal float FrameX0, FrameY0, FrameX1, FrameY1;
             internal ushort FrameAnchor;
             /// <summary>The script's anchor for a field window (<see cref="AnchorCorner"/>), -1 unknown or battle.</summary>
@@ -1180,6 +1230,7 @@ namespace FFXU.Runtime.UI
                 Fade.Reset();
                 Shown = false;
                 UseFrameRect = false;
+                Borderless = false;
                 PointAnchor = -1;
                 _tight = false;
                 SetBare(false);
@@ -1222,12 +1273,16 @@ namespace FFXU.Runtime.UI
                 var size = Panel.layout.size;
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
-                var at = UseFrameRect
-                    ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
-                    : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
-                    : Anchor(view, size, X, Y);
+                float windowAspect = Screen.height > 0 ? Screen.width / (float)Screen.height : MapLayers.PaintingAspect;
+                if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) windowAspect = cam.aspect;
+                var at = Borderless
+                    ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect)
+                    : UseFrameRect
+                        ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
+                        : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
+                        : Anchor(view, size, X, Y);
                 // lane B167: a right-anchored bare name tag kept a little off its row's first digit (Remastered)
-                if (!UseFrameRect && IsBlitzAnchor(PointAnchor))
+                if (!Borderless && !UseFrameRect && IsBlitzAnchor(PointAnchor))
                     at.x = Mathf.Max(EdgeMargin, at.x - BareNameGap(Bare, PointAnchor, BandWanted()));
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)

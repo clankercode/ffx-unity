@@ -29,6 +29,7 @@ Shader "FFXU/Classic/Water"
         _MultiTexBlend("Water texture blend", Float) = .128
         _HasCube("Has cube", Float) = 0
         _WaterClarity("Water clarity (lane R11, Remastered)", Vector) = (0,0,0,0)
+        [HideInInspector] _WaterOuterSea("Outer sea surround (lane B164)", Float) = 0
         _SceneTan("Projection half tangents", Vector) = (.5,.375,0,0)
         _LayerRect("Layer pixel rectangle", Vector) = (0,0,512,448)
         _LayerUV("Layer UV rectangle", Vector) = (0,0,1,1)
