@@ -13,6 +13,14 @@
 //! event scripts finds them only in the Jecht Shot (swin00, swin02) and the Thunder Plains' lightning (kami00,
 //! kami03), each inside a loop that polls them once an update. So the field marker is a worker whose PC is inside
 //! such a loop. Nothing is written to the game.
+//!
+//! Lane B170 (minigames-1x) adds the field games that run against a clock, and the later blitzball matches. Every
+//! timed field game shows its clock the same way: one worker loops setting a window's digits (`MsgSetValue`,
+//! native `0x009e`, and no other native) and then waiting 3 frames. The census finds that loop in exactly ten
+//! workers of the 329 events: the Calm Lands trainer (nagi00), the Remiem race (lmyt00), the butterfly hunt (mcfr01,
+//! mcfr02) and the cactuar hunt (bika00-03, hiku15, ssbt03). A blitzball match runs its event `bltz0000`,
+//! `bltz0002` or `bltz0005` ([`crate::blitz::Layout::of_event`]); the later matches play in map 352, which the
+//! booster's table leaves out.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -38,9 +46,18 @@ pub const OVERDRIVE: u8 = 2;
 pub const BOOSTER_MAP: u8 = 3;
 /// In battle, the magic on show is one where the booster stays off (a timed command's reels or gauge).
 pub const BOOSTER_MAGIC: u8 = 4;
+/// A field worker runs a game clock: a loop that sets a window's digits and waits (chocobo races, butterflies,
+/// cactuars).
+pub const CLOCK: u8 = 5;
+/// A blitzball match's event runs (any match map, including 352 that the booster's table leaves out).
+pub const BLITZ: u8 = 6;
 
 /// `PadIsHeldRaw` and `PadIsPressedRaw`.
 pub const RAW_PAD_NATIVES: [u16; 2] = [0x0050, 0x0051];
+/// `WaitFrames`.
+pub const WAIT_FRAMES: u16 = 0x0000;
+/// `MsgSetValue` (window, slot, kind, value): a number shown in a message window.
+pub const MSG_SET_VALUE: u16 = 0x009e;
 
 /// `g_CurrentMapNo`, the map the booster checks.
 const CURRENT_MAP_NO: u32 = 0x012f_bc40;
@@ -60,6 +77,10 @@ pub struct Inputs {
     /// [`crate::overdrive::Window::kind`].
     pub overdrive: u8,
     pub raw_pad: bool,
+    /// A worker is inside a game-clock loop ([`clock_loops`]).
+    pub clock: bool,
+    /// A blitzball match's event runs.
+    pub blitz: bool,
 }
 
 /// Which mini-game runs ([`NONE`] for none): the game's own markers, in this order.
@@ -79,15 +100,18 @@ pub fn reason(i: &Inputs) -> u8 {
     {
         return BOOSTER_MAGIC;
     }
+    if i.clock {
+        return CLOCK;
+    }
+    if i.blitz {
+        return BLITZ;
+    }
     NONE
 }
 
-/// The code ranges (code offsets, end exclusive) of every loop that calls a raw-pad native: a backward branch to
-/// one of its worker's labels, from the label to the branch's end.
-#[must_use]
-pub fn raw_pad_loops(script: &Script) -> Vec<Range<u32>> {
-    let func = by_name("func").unwrap_or(0xff);
-    let func_facc = by_name("func_facc").unwrap_or(0xff);
+/// Every backward branch of every worker as a loop: its decoded code and the loop's first and last instruction
+/// indexes, handed to `keep`; the kept loops' code ranges (code offsets, end exclusive) come back.
+fn loops_where(script: &Script, mut keep: impl FnMut(&[ffx_script::Instr]) -> bool) -> Vec<Range<u32>> {
     let mut out = Vec::new();
     for w in script.workers() {
         let Ok(code) = script.decode(w.range.clone()) else {
@@ -105,16 +129,43 @@ pub fn raw_pad_loops(script: &Script) -> Vec<Range<u32>> {
                 continue;
             }
             let start = code.partition_point(|i| i.offset < target);
-            let polls = code[start..=k].iter().any(|i| {
-                (i.opcode == func || i.opcode == func_facc)
-                    && i.operand.is_some_and(|n| RAW_PAD_NATIVES.contains(&n))
-            });
-            if polls {
+            if keep(&code[start..=k]) {
                 out.push(target..ins.offset + ins.len());
             }
         }
     }
     out
+}
+
+/// The native an instruction calls (`func` / `func_facc`), if any.
+fn native_of(ins: &ffx_script::Instr) -> Option<u16> {
+    let func = by_name("func").unwrap_or(0xff);
+    let func_facc = by_name("func_facc").unwrap_or(0xff);
+    if ins.opcode == func || ins.opcode == func_facc { ins.operand } else { None }
+}
+
+/// The code ranges (code offsets, end exclusive) of every loop that calls a raw-pad native: a backward branch to
+/// one of its worker's labels, from the label to the branch's end.
+#[must_use]
+pub fn raw_pad_loops(script: &Script) -> Vec<Range<u32>> {
+    loops_where(script, |body| body.iter().any(|i| native_of(i).is_some_and(|n| RAW_PAD_NATIVES.contains(&n))))
+}
+
+/// The code ranges of every game-clock loop: a loop whose head, from its label to its first `WaitFrames`, calls
+/// `MsgSetValue` at least once and no other native (it draws the clock, then waits).
+#[must_use]
+pub fn clock_loops(script: &Script) -> Vec<Range<u32>> {
+    loops_where(script, |body| {
+        let mut digits = false;
+        for n in body.iter().filter_map(native_of) {
+            match n {
+                WAIT_FRAMES => return digits,
+                MSG_SET_VALUE => digits = true,
+                _ => return false,
+            }
+        }
+        false
+    })
 }
 
 /// A worker inside one of `loops` (its PC as a code offset).
@@ -123,8 +174,8 @@ pub fn inside(loops: &[Range<u32>], pc_offset: u32) -> bool {
     loops.iter().any(|r| r.contains(&pc_offset))
 }
 
-/// The newest update's [`reason`] (low byte) and, for [`RAW_PAD`], the controller (bits 8..15) and worker
-/// (bits 16..31) found in the loop.
+/// The newest update's [`reason`] (low byte) and, for [`RAW_PAD`] and [`CLOCK`], the controller (bits 8..15) and
+/// worker (bits 16..31) found in the loop.
 static STATE: AtomicU32 = AtomicU32::new(0);
 
 /// The newest update's mini-game: [`reason`] in the low byte; see [`STATE`].
@@ -133,10 +184,17 @@ pub fn state() -> u32 {
     STATE.load(Ordering::Acquire)
 }
 
+/// One script block's loops, parsed once.
+#[derive(Default)]
+struct BlockLoops {
+    raw_pad: Box<[Range<u32>]>,
+    clock: Box<[Range<u32>]>,
+}
+
 #[derive(Default)]
 struct Watch {
-    /// Raw-pad loops by script block (address, length), parsed once.
-    loops: HashMap<(u32, u32), Arc<[Range<u32>]>>,
+    /// Raw-pad and clock loops by script block (address, length), parsed once.
+    loops: HashMap<(u32, u32), Arc<BlockLoops>>,
     workers: Vec<LiveWorker>,
     last: u32,
 }
@@ -156,14 +214,30 @@ fn worker_block(mem: &ArenaMem, arena: &Arena, address: u32) -> Option<(u32, u32
     Some((blk, hdr_len.max(code_off.saturating_add(code_len))))
 }
 
+/// `g_EventName`: the running event's name (`bl/bltz0002`).
+const EVENT_NAME: u32 = 0x023c_bc60;
+
+/// Whether a blitzball match's event runs: the game's `bltz` flag and a match event's name.
+fn blitz_event<S: crate::battle::Source>(src: &S) -> bool {
+    let mut flag = [0u8; 1];
+    if !src.read(crate::blitz::BLTZ_FLAG, &mut flag) || flag[0] == 0 {
+        return false;
+    }
+    let mut name = [0u8; 32];
+    src.read(EVENT_NAME, &mut name) && crate::blitz::Layout::of_event(&name).is_some()
+}
+
+/// The first worker inside a raw-pad loop and the first inside a clock loop: (controller, index) each.
+type Found = (Option<(u32, u16)>, Option<(u32, u16)>);
+
 impl Watch {
-    /// The first worker inside a raw-pad loop: (controller, index).
-    fn raw_pad(&mut self, arena: &Arc<Arena>) -> Option<(u32, u16)> {
+    fn scan(&mut self, arena: &Arc<Arena>) -> Found {
         self.workers.clear();
         read_workers_arena(arena, &mut self.workers);
         let mem = ArenaMem {
             arena: Arc::clone(arena),
         };
+        let (mut raw, mut clock) = (None, None);
         for w in &self.workers {
             let Some(off) = w.pc_offset else { continue };
             let Some(key) = worker_block(&mem, arena, w.address) else {
@@ -173,24 +247,31 @@ impl Watch {
                 if self.loops.len() >= 32 {
                     self.loops.clear();
                 }
-                let found: Arc<[Range<u32>]> = crate::atel_view::parse_script_from_arena(arena, key.0, key.1)
-                    .map(|s| raw_pad_loops(&s))
-                    .unwrap_or_default()
-                    .into();
-                self.loops.insert(key, found);
+                let found = crate::atel_view::parse_script_from_arena(arena, key.0, key.1)
+                    .map(|s| BlockLoops {
+                        raw_pad: raw_pad_loops(&s).into(),
+                        clock: clock_loops(&s).into(),
+                    })
+                    .unwrap_or_default();
+                self.loops.insert(key, Arc::new(found));
             }
-            if self.loops.get(&key).is_some_and(|l| inside(l, off)) {
-                return Some((w.controller, w.index));
+            let Some(l) = self.loops.get(&key) else { continue };
+            if raw.is_none() && inside(&l.raw_pad, off) {
+                raw = Some((w.controller, w.index));
+                break;
+            }
+            if clock.is_none() && inside(&l.clock, off) {
+                clock = Some((w.controller, w.index));
             }
         }
-        None
+        (raw, clock)
     }
 
     fn step(&mut self, arena: &Arc<Arena>) -> u32 {
         let mem = ArenaMem {
             arena: Arc::clone(arena),
         };
-        let raw = self.raw_pad(arena);
+        let (raw, clock) = self.scan(arena);
         let in_battle = ffx_battle::state::bridge::STATUS.get(&mem) == 1;
         let handle = ffx_system::instance::bridge::MAGIC_HANDLE.get(&mem);
         let inputs = Inputs {
@@ -203,9 +284,15 @@ impl Watch {
             window_control: ffx_system::btl::bridge::WINDOW_CONTROL.get(&mem),
             overdrive: crate::overdrive::window().kind,
             raw_pad: raw.is_some(),
+            clock: clock.is_some(),
+            blitz: blitz_event(arena),
         };
         let r = reason(&inputs);
-        let (ctrl, index) = if r == RAW_PAD { raw.unwrap_or((0, 0)) } else { (0, 0) };
+        let (ctrl, index) = match r {
+            RAW_PAD => raw.unwrap_or((0, 0)),
+            CLOCK => clock.unwrap_or((0, 0)),
+            _ => (0, 0),
+        };
         u32::from(r) | (ctrl & 0xff) << 8 | u32::from(index) << 16
     }
 }
@@ -361,6 +448,128 @@ mod tests {
         assert_eq!(found, ["kami0000", "kami0300", "swin0000", "swin0200"]);
     }
 
+    /// The cactuar hunt's clock (bika00 w30 e8): sets three digits, waits 3 frames, counts down, loops.
+    fn clock_shape(head_native: Option<u16>) -> (Vec<u8>, Range<u32>, u32) {
+        let mut a = Asm::default();
+        a.op("end", None);
+        let e1 = a.at();
+        a.op("pushimm", Some(2)).op("func_facc", Some(0x006a));
+        let l0 = a.at();
+        if let Some(n) = head_native {
+            a.op("pushimm", Some(2)).op("func_facc", Some(n));
+        }
+        for slot in 0..3 {
+            a.op("pushimm", Some(2)).op("pushimm", Some(slot)).op("pushimm", Some(44)).op("pushv", Some(slot));
+            a.op("func_facc", Some(MSG_SET_VALUE));
+        }
+        a.op("pushimm", Some(3)).op("func_facc", Some(WAIT_FRAMES));
+        let wait_pc = a.at();
+        a.op("pushv", Some(0)).op("pushimm", Some(1)).op("sub", None).op("popv", Some(0));
+        a.op("pushv", Some(0)).op("popa_jz", Some(1));
+        a.op("jmp", Some(0));
+        let end = a.at();
+        let l1 = a.at();
+        a.op("pushimm", Some(2)).op("func_facc", Some(0x006b)).op("end", None);
+        (block(&a.0, &[0, e1], &[l0, l1]), l0..end, wait_pc)
+    }
+
+    #[test]
+    fn a_loop_that_draws_a_clock_and_waits_is_a_game_clock() {
+        let (bytes, body, wait_pc) = clock_shape(None);
+        let s = Script::parse(bytes).expect("script");
+        // B163's marker misses it: the cactuar, butterfly and chocobo games never poll the raw pad
+        assert!(raw_pad_loops(&s).is_empty());
+        let loops = clock_loops(&s);
+        assert_eq!(loops, vec![body.clone()]);
+        assert!(inside(&loops, wait_pc), "a worker waiting out the clock's 3 frames is in the game");
+        assert!(!inside(&loops, body.end), "the window's close after the loop is not");
+        assert!(!inside(&loops, 0));
+    }
+
+    #[test]
+    fn a_loop_that_does_more_than_draw_digits_before_it_waits_is_not_a_clock() {
+        // MsgOpen, a pad read or a motion call ahead of the wait: an ordinary script loop
+        for other in [0x006a, 0x004d, 0x005f] {
+            let (bytes, ..) = clock_shape(Some(other));
+            assert!(clock_loops(&Script::parse(bytes).unwrap()).is_empty(), "native {other:#06x}");
+        }
+        // a loop that only waits draws nothing
+        let mut a = Asm::default();
+        let l0 = a.at();
+        a.op("pushimm", Some(1)).op("func_facc", Some(WAIT_FRAMES)).op("jmp", Some(0));
+        assert!(clock_loops(&Script::parse(block(&a.0, &[0], &[l0])).unwrap()).is_empty());
+        // digits drawn only after the wait (a counter shown once a tick, head is just the wait)
+        let mut a = Asm::default();
+        let l0 = a.at();
+        a.op("pushimm", Some(1)).op("func_facc", Some(WAIT_FRAMES));
+        a.op("pushimm", Some(2)).op("pushimm", Some(0)).op("pushimm", Some(44)).op("pushimm", Some(0));
+        a.op("func_facc", Some(MSG_SET_VALUE)).op("jmp", Some(0));
+        assert!(clock_loops(&Script::parse(block(&a.0, &[0], &[l0])).unwrap()).is_empty());
+    }
+
+    /// Every event script of the game: the clock loop is in exactly these ten workers (the census the rule rests on).
+    #[test]
+    fn only_the_timed_field_games_run_a_clock_loop() {
+        let test = "minigame::only_the_timed_field_games_run_a_clock_loop";
+        let Some(game_dir) = crate::test_support::game_dir(test) else { return };
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        let table = importer.map_table();
+        let mut found: Vec<String> = Vec::new();
+        let mut events = 0;
+        for e in table.levels.iter().flat_map(|l| l.events.iter()) {
+            let Ok(raw) = importer.read(&e.script) else { continue };
+            let Ok(c) = ffx_script::Container::parse(raw) else { continue };
+            events += 1;
+            let loops = clock_loops(&c.script);
+            for (k, w) in c.script.workers().iter().enumerate() {
+                if loops.iter().any(|r| w.range.contains(&r.start)) {
+                    found.push(format!("{} w{k}", e.name.to_ascii_lowercase()));
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        assert!(events > 300, "read {events} event scripts");
+        assert_eq!(
+            found,
+            [
+                "bika0000 w30", "bika0100 w35", "bika0200 w45", "bika0300 w48", "hiku1500 w34", "lmyt0000 w35",
+                "mcfr0100 w37", "mcfr0200 w26", "nagi0000 w82", "ssbt0300 w30",
+            ]
+        );
+    }
+
+    #[derive(Default)]
+    struct Mem(HashMap<u32, u8>);
+    impl crate::battle::Source for Mem {
+        fn read(&self, addr: u32, out: &mut [u8]) -> bool {
+            for (i, b) in out.iter_mut().enumerate() {
+                *b = self.0.get(&(addr + i as u32)).copied().unwrap_or(0);
+            }
+            true
+        }
+    }
+    fn event(flag: u8, name: &[u8]) -> Mem {
+        let mut m = Mem::default();
+        m.0.insert(crate::blitz::BLTZ_FLAG, flag);
+        for (i, &b) in name.iter().enumerate() {
+            m.0.insert(EVENT_NAME + i as u32, b);
+        }
+        m
+    }
+
+    #[test]
+    fn a_blitzball_match_is_its_event_not_the_bltz_flag_alone() {
+        assert!(blitz_event(&event(1, b"bl/bltz0000")), "Luca's first match");
+        assert!(blitz_event(&event(1, b"bl/bltz0002")), "the later matches (map 352)");
+        assert!(blitz_event(&event(1, b"bl/bltz0005")), "the tutorial");
+        assert!(!blitz_event(&event(0, b"bl/bltz0002")), "flag down: the event is unloading");
+        assert!(!blitz_event(&event(1, b"bl/bltz0200")), "the team menus are not a match");
+        // the game sets the flag for a few other events too (maps 0x17, 0x5d, 0x123)
+        assert!(!blitz_event(&event(1, b"kino/kino0400")));
+        assert!(!blitz_event(&event(1, b"genk/genk1000")));
+    }
+
     fn base() -> Inputs {
         Inputs {
             map: 94,
@@ -389,5 +598,22 @@ mod tests {
         assert_eq!(reason(&Inputs { battle_window_open: true, window_control: 1, ..magic }), NONE);
         assert_eq!(reason(&Inputs { in_battle: false, ..magic }), NONE);
         assert_eq!(reason(&Inputs { magic: Some(0x100), ..magic }), NONE);
+    }
+
+    #[test]
+    fn game_clocks_and_blitzball_matches_are_mini_games() {
+        // the later blitzball matches play in map 352: the booster's table misses them, the event does not
+        let later = Inputs { map: 352, ..base() };
+        assert_eq!(reason(&later), NONE, "B163 alone");
+        assert_eq!(reason(&Inputs { blitz: true, ..later }), BLITZ);
+        // map 62 (the first match) keeps its booster reason
+        assert_eq!(reason(&Inputs { map: 62, blitz: true, ..base() }), BOOSTER_MAP);
+        // the Calm Lands (map 0xdf) with the trainer's clock running
+        let calm = Inputs { map: 0xdf, ..base() };
+        assert_eq!(reason(&calm), NONE, "walking the Calm Lands");
+        assert_eq!(reason(&Inputs { clock: true, ..calm }), CLOCK);
+        // the older reasons come first
+        assert_eq!(reason(&Inputs { clock: true, raw_pad: true, ..calm }), RAW_PAD);
+        assert_eq!(reason(&Inputs { clock: true, blitz: true, ..calm }), CLOCK);
     }
 }
