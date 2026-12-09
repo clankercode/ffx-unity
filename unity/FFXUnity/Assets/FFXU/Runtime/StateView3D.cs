@@ -345,6 +345,7 @@ namespace FFXU.Runtime
             BenchProbe.End("pose/actors_total", actorsProbe);
             AfterActors?.Invoke(this, view);
             if (_directSocketProps.Count > 0) PlaceOnSockets(_directSocketProps);
+            if (_replacementClothCount > 0) TickReplacementCloth(view);
             NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -681,6 +682,7 @@ namespace FFXU.Runtime
             n.Bones = CreateBoneDriver(n.Instance!, n.GameModel, n.Model);
             n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed);
             n.RetargetView = null;
+            n.ClothChains = null;
             n.MappedTried = WantsMappedView();
             n.MappedView = n.MappedTried ? CreateMappedView(n) : null;
             if (n.MappedTried) AttachIdentityRetarget(n);
@@ -812,8 +814,10 @@ namespace FFXU.Runtime
             n.MappedTried = true;
             n.MappedView = null;
             n.RetargetView = new Animation.RetargetRigView(n, driver, driver.Retarget);
+            n.ClothChains = Animation.ClothChainDriver.Create(driver, rig, n.RetargetView);
             Debug.Log($"ffx retarget: {n.GameModel} shown as the stand-in humanoid ({rig.Mapped} mapped of {bones.Length} bones, "
-                + $"{rig.Elements.Length} game elements read, hips {Animation.StandInHumanoid.HipsMode} x{rig.HipsScale:F4})");
+                + $"{rig.Elements.Length} game elements read, hips {Animation.StandInHumanoid.HipsMode} x{rig.HipsScale:F4}"
+                + (n.ClothChains != null ? $", {n.ClothChains.ChainCount} cloth/hair chain(s)" : "") + ")");
             return true;
         }
 
@@ -1494,6 +1498,8 @@ namespace FFXU.Runtime
             public Animation.RigMappedView? MappedView;
             /// <summary>Lane B173: the rig view of a retargeted replacement (e.g. stand-in humanoid); active in either look.</summary>
             public Animation.RetargetRigView? RetargetView;
+            /// <summary>Lane B173: cloth/hair chain driver on a replacement model (null on Classic: zero cost).</summary>
+            public Animation.ClothChainDriver? ClothChains;
             /// <summary>Whether <see cref="MappedView"/> was asked for (a node attached in Classic is asked on its first
             /// Remastered frame with the seam on).</summary>
             public bool MappedTried;
@@ -1565,6 +1571,7 @@ namespace FFXU.Runtime
             bool standIns = Animation.StandInHumanoid.Active;
             _socketProps.Clear();
             _directSocketProps.Clear();
+            _replacementClothCount = 0;
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
                 ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
                     !view.Cut && view.Previous != null, actorAlpha, reserveCur.World.Paused || reserveCur.Menus.EscMenu)
@@ -1732,6 +1739,7 @@ namespace FFXU.Runtime
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
                         bones.Retarget != null && (bones.RetargetAlways || !Looks.LiveLook.Classic));
+                if (n.ClothChains != null) _replacementClothCount++;
                 if (bones.RigidCount > 0)
                 {
                     long tRigid = BenchProbe.Begin();
@@ -1975,6 +1983,39 @@ namespace FFXU.Runtime
         private readonly List<ActorNode> _socketProps = new(8);
         private readonly List<ActorNode> _directSocketProps = new(4);
         private readonly HashSet<string> _socketLogged = new(StringComparer.OrdinalIgnoreCase);
+        private int _replacementClothCount;
+        private double _clothLastGameTime = double.NaN;
+
+        /// <summary>
+        /// Lane B173: ticks cloth/hair chains on active replacement models after PoseBatch and AfterActors (ragdolls).
+        /// Never runs on Classic (_replacementClothCount == 0). Uses the game clock so chains pause with the game and
+        /// reset cleanly on room cuts.
+        /// </summary>
+        private void TickReplacementCloth(GameStateView view)
+        {
+            var cur = view.Current;
+            if (cur == null) return;
+            bool paused = cur.World.Paused || cur.Menus.EscMenu;
+            double drawnTime = view.Previous is { } prev && !view.Cut
+                ? prev.GameTime + (cur.GameTime - prev.GameTime) * view.Alpha
+                : cur.GameTime;
+            float dt = 0f;
+            if (!paused && !view.Cut && !double.IsNaN(_clothLastGameTime))
+            {
+                double delta = drawnTime - _clothLastGameTime;
+                if (delta > 0.0 && delta < 0.25) dt = (float)delta;
+                else if (delta == 0.0) dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            }
+            _clothLastGameTime = drawnTime;
+            float alpha = view.Cut ? 1f : view.Alpha;
+            var clothView = Effects.EffectsRuntime.Instance?.Cloth;
+            foreach (var kv in _actors)
+            {
+                var n = kv.Value;
+                if (n.ClothChains == null || n.Root == null || !n.Root.activeInHierarchy) continue;
+                n.ClothChains.Tick(n.Frame, kv.Key, dt, alpha, view.Cut, clothView, n.Root.transform);
+            }
+        }
 
         /// <summary>
         /// Lane B166: a prop's root at <paramref name="rootAt"/>/<paramref name="rootTurn"/>, gripped in the frame of the
@@ -2233,6 +2274,7 @@ namespace FFXU.Runtime
             if (n.Instance == null) { Destroy(n.Root); return; }
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
+            n.ClothChains?.Reset();
             n.Frame = null; n.FramePrevious = null; // lane B166: a pooled node answers no socket from its last room
             _actorPool.Add((n.PoolKey, n));
             // trimmed after this frame's rents: dropping the oldest here can destroy the model the new room is about to claim

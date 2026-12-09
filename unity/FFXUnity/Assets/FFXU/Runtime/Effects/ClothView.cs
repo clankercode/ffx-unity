@@ -202,7 +202,10 @@ namespace FFXU.Runtime.Effects
                 // its 0xa portrait) is drawn by its skin, not at the game's cloth points (which are in battle world space).
                 // lane B116: swapped high-detail field models (c00x -> c10x) have different cloth topology and stay on
                 // static skinning (draped rest pose) without matching c00x PS2 cloth segments or polluting _unmatched.
+                // lane B173: replacement models (StandInHumanoid / content packs) drive their own cloth chains through
+                // ClothChainDriver and never bind classic PS2 cloth vertex surfaces or pollute _unmatched.
                 if (model != null && (world.IsModelSwapped(a.Slot)
+                    || world.RigView(a.Slot) is { IsReplacement: true }
                     || (model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || (!f.Shown && world.IsPortraitReserveSlot(a.Slot))))))
                 {
                     foreach (var item in model.Cloth)
@@ -325,6 +328,105 @@ namespace FFXU.Runtime.Effects
         }
         private Frame _last, _lastPrev;
         private bool _lastLate;
+
+        /// <summary>
+        /// Lane B173: reads one simulated PS2 cloth vertex of actor <paramref name="slot"/> in world space, blended
+        /// between the last two cloth frames at <paramref name="alpha"/>, for <c>ClothMode.Game</c> chains on a
+        /// replacement model. Zero allocations.
+        /// </summary>
+        internal bool TrySamplePoint(int slot, int ps2Model, int ps2Piece, int vertexIndex, float alpha,
+            out Vector3 worldPos, out float weight)
+        {
+            worldPos = default;
+            weight = 0f;
+            var cur = _last;
+            if (cur == null || !cur.Valid || vertexIndex < 0) return false;
+            int ci = -1;
+            for (int i = 0; i < cur.Segments.Count; i++)
+            {
+                var s = cur.Segments[i];
+                if (s.Actor == slot && s.Model == ps2Model && s.Piece == ps2Piece && vertexIndex < s.Count)
+                { ci = i; break; }
+            }
+            if (ci < 0) return false;
+            var c = cur.Segments[ci];
+            Vector3 q = cur.Position(c, vertexIndex);
+            float w = cur.Weight(c, vertexIndex);
+            if (!Finite(q) || float.IsNaN(w) || float.IsInfinity(w)) return false;
+            var prev = _lastPrev;
+            if (prev != null && prev.Valid && alpha < 1f)
+            {
+                for (int i = 0; i < prev.Segments.Count; i++)
+                {
+                    var ps = prev.Segments[i];
+                    if (ps.Actor == slot && ps.Model == ps2Model && ps.Piece == ps2Piece && ps.Count == c.Count)
+                    {
+                        Vector3 pq = prev.Position(ps, vertexIndex);
+                        float pw = prev.Weight(ps, vertexIndex);
+                        if (Finite(pq) && !float.IsNaN(pw) && !float.IsInfinity(pw))
+                        {
+                            float t = Mathf.Clamp01(alpha);
+                            q = Vector3.Lerp(pq, q, t);
+                            w = Mathf.Lerp(pw, w, t);
+                        }
+                        break;
+                    }
+                }
+            }
+            worldPos = q;
+            weight = w;
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B173: samples the weighted average world-space motion of actor <paramref name="slot"/>'s simulated PS2
+        /// cloth vertices between the last two frames (for auto-bound <c>ClothMode.Game</c> chains without explicit
+        /// vertex tables). False when the actor has no simulated cloth segments in the current frame. Zero allocations.
+        /// </summary>
+        internal bool TrySampleActorClothMotion(int slot, float alpha, out Vector3 deltaWorld, out float maxMove)
+        {
+            deltaWorld = Vector3.zero;
+            maxMove = 0f;
+            var cur = _last;
+            var prev = _lastPrev;
+            if (cur == null || !cur.Valid || prev == null || !prev.Valid) return false;
+            Vector3 sum = Vector3.zero;
+            float totalW = 0f;
+            bool anySeg = false;
+            for (int i = 0; i < cur.Segments.Count; i++)
+            {
+                var c = cur.Segments[i];
+                if (c.Actor != slot || c.Count == 0) continue;
+                anySeg = true;
+                int pi = -1;
+                for (int j = 0; j < prev.Segments.Count; j++)
+                {
+                    var p = prev.Segments[j];
+                    if (p.Actor == slot && p.Instance == c.Instance && p.Model == c.Model && p.Piece == c.Piece && p.Count == c.Count)
+                    { pi = j; break; }
+                }
+                if (pi < 0) continue;
+                var ps = prev.Segments[pi];
+                int step = Math.Max(1, c.Count / 16);
+                for (int k = 0; k < c.Count; k += step)
+                {
+                    float w = cur.Weight(c, k);
+                    if (w <= 0f || float.IsNaN(w) || float.IsInfinity(w)) continue;
+                    Vector3 q = cur.Position(c, k);
+                    Vector3 pq = prev.Position(ps, k);
+                    if (!Finite(q) || !Finite(pq)) continue;
+                    Vector3 d = q - pq;
+                    float m = d.magnitude;
+                    if (m > 20f) continue; // ignore warp/cut jumps
+                    sum += d * w;
+                    totalW += w;
+                    if (m > maxMove) maxMove = m;
+                }
+            }
+            if (!anySeg) return false;
+            if (totalW > 1e-5f) deltaWorld = sum / totalW;
+            return true;
+        }
 
         /// <summary>Per-update cloth summary for one actor (diagnostic trace).</summary>
         internal void TraceActor(int slot, ClassicLibrary.Instance model, Vector3 actorPos, System.Text.StringBuilder sb)
