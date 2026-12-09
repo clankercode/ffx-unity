@@ -798,7 +798,9 @@ namespace FFXU.Runtime.Effects
             {
                 // an edge between two pins follows the skin, not the cloth
                 if (t.Pinned[t.EdgeA[e]] && t.Pinned[t.EdgeB[e]]) continue;
-                float rest = t.EdgeLen[e] * st.Scale;
+                // against the longer of its rest length and the skinned mesh's own edge this frame: the skin stretches
+                // in some poses (shoulders), and cloth that follows it is not over-stretched
+                float rest = Mathf.Max(t.EdgeLen[e] * st.Scale, Vector3.Distance(st.Skin[t.EdgeA[e]], st.Skin[t.EdgeB[e]]));
                 if (rest <= 1e-6f) continue;
                 stretch = Mathf.Max(stretch, Vector3.Distance(st.X[t.EdgeA[e]], st.X[t.EdgeB[e]]) / rest);
             }
