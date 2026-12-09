@@ -151,7 +151,7 @@ namespace FFXU.Runtime
         private static int _allocDepth;
         private static readonly System.Collections.Generic.Dictionary<string, Span> Spans = new(System.StringComparer.Ordinal);
         private static int _frames, _updateFrames, _betweenFrames;
-        internal static void Reset() { Spans.Clear(); _frames = 0; _updateFrames = 0; _betweenFrames = 0; }
+        internal static void Reset() { Spans.Clear(); _frames = 0; _updateFrames = 0; _betweenFrames = 0; _allocDepth = 0; }
 
         /// <summary>Clears recorded samples while keeping already-allocated span buffers (warmed during settle).</summary>
         internal static void ClearSamples()
@@ -205,13 +205,10 @@ namespace FFXU.Runtime
         {
             if (!On || start == 0) return;
             long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            long bytes = Allocs && _allocDepth > 0 ? Allocation.AllocCounter.Since(AllocStack[--_allocDepth]) : 0;
             var span = GetOrAdd(name);
             span.ThisFrame += ticks;
-            if (Allocs && _allocDepth > 0)
-            {
-                long bytes = Allocation.AllocCounter.Since(AllocStack[--_allocDepth]);
-                if (bytes > 0) span.Bytes += bytes;
-            }
+            if (bytes > 0) span.Bytes += bytes;
         }
 
         /// <summary>Lane B77: adds accumulated Stopwatch ticks for <paramref name="name"/> (avoids per-item lookup in inner loops).</summary>
