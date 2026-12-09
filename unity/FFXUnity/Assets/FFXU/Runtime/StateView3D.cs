@@ -1075,6 +1075,7 @@ namespace FFXU.Runtime
                 }
                 if (TakeStaged(key, a.Id) is not { } staged) continue;
                 if (already != null) ReleaseNode(already);
+                Effects.ClothView.ResetBindings(staged.Instance!);
                 SetLayer(staged.Root, HiddenLayer);
                 staged.Root.SetActive(false);
                 _claimed[a.Slot] = staged;
@@ -1103,6 +1104,7 @@ namespace FFXU.Runtime
             {
                 if (_actors.TryGetValue(pair.Key, out var held) && held != pair.Value) ReleaseNode(held);
                 _actors[pair.Key] = pair.Value;
+                _actorClothRevision++;
             }
             _claimed.Clear();
         }
@@ -1591,6 +1593,10 @@ namespace FFXU.Runtime
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
             { Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
         }
+        /// <summary>Lane B188: bumped whenever an actor slot changes instance, attaches a mesh, swaps pool key, or changes detail mesh.</summary>
+        internal int ActorClothRevision => _actorClothRevision;
+        private int _actorClothRevision;
+
         private void SyncActorDetailMeshes()
         {
             if (Looks.LiveLook.ClassicOnly) return;
@@ -1606,6 +1612,7 @@ namespace FFXU.Runtime
             foreach (var n in _claimed.Values)
                 if (n.Instance != null && !n.View.IsReplacement && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
             _detailMeshSyncPending = !allReady;
+            _actorClothRevision++;
         }
         private void UpdateActors(GameStateView view)
         {
@@ -1670,6 +1677,7 @@ namespace FFXU.Runtime
                     if (n != null) ReleaseNode(n);
                     n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
+                    _actorClothRevision++;
                 }
                 // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
                 // spare as ready; claim it, or the first frame draws the room without this character.
@@ -1680,6 +1688,7 @@ namespace FFXU.Runtime
                     else if (n != staged) Destroy(n.Root);
                     n = staged;
                     _actors[a.Slot] = n;
+                    _actorClothRevision++;
                 }
                 n.Seen = true;
                 // the room's first frame attaches every load that already finished; later frames stay at three so play does not hitch
@@ -1694,10 +1703,14 @@ namespace FFXU.Runtime
                         SyncAttachedDetailMesh(n);
                         n.Instance.Root.SetActive(true);
                         attaches++;
+                        _actorClothRevision++;
                     }
                 }
                 else if (n.Instance != null && !n.Instance.Root.activeSelf)
+                {
                     n.Instance.Root.SetActive(true);
+                    _actorClothRevision++;
+                }
                 if (n.Instance == null && n.Loading == null && visual.Length != 0)
                 {
                     // Request both visual (c10x) and low (c00x for retargeting) in parallel so imports overlap.
@@ -1898,7 +1911,7 @@ namespace FFXU.Runtime
                     _deathFades.Remove(pair.Key);
                     _missing.Add(pair.Key);
                 }
-            foreach (var slot in _missing) { ReleaseNode(_actors[slot]); _actors.Remove(slot); }
+            foreach (var slot in _missing) { ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -2366,6 +2379,7 @@ namespace FFXU.Runtime
             n.Fader?.Dispose();
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
+            Effects.ClothView.ResetBindings(n.Instance);
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();

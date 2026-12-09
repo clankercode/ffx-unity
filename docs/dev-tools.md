@@ -256,6 +256,15 @@ also logs the biggest main-thread profiler markers on the slow frames after a pr
 unpinned with `--live-look-start=classic` (everything resident, switched off) it gives what keeping the Remastered
 parts loaded costs in Classic.
 
+`--selftest-look-switch-mesh=DIR` (lane B188, dev builds) switches looks repeatedly with F7 (`--lsm-switches=N`,
+default 100; `--lsm-jump=MAP,ENT`, default `127,0` for `mihn08`; `--lsm-extra-rooms=MAP1,MAP2`, default `18,70`;
+`--lsm-battle=F,G,N`; `--lsm-high-detail=on|off`) across paused/free-camera, standing and walking at ×1 and ×2,
+High-detail field model swaps (including cross-room pooled `c001` from `mihn07` into `mihn08`), mid-transition room
+changes, and post-battle return. Every switch frame and settled frame is audited for wild vertices via `SkinnedMeshRenderer.BakeMesh`
+bounds/edge lengths and bone/bindpose checks, live `ClothView` `MaterialPropertyBlock` (`_ClothBase`) and `_ffx_cloth`
+atlas range/distance checks, map/foliage mesh bounds checks, and same-look rendered-frame pixel diff checks; any bad
+frame is saved to `DIR/BAD_*.png` and fails the run.
+
 ### The wipe view (designed, not built)
 
 A dev-menu "Look wipe" that splits the screen at a draggable line, Classic left, Remastered right, needs both looks in
