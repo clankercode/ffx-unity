@@ -742,8 +742,14 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   x-boss self-test PASS, sweep 3/3. No follow-ups.
 - **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
 - **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
-- **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).
-  **Lane B190 `speed-fixes`** (Opus medium).
+- **Blitzball dropped to ×1; battle intro music stuttered above ×1** (owner 2026-12-10). **Lane B190
+  `speed-fixes`** (Opus medium). **Landed b09cf352** (owner check 178, check 165 updated; agy Neon review: land, 2
+  fixes with tests). Blitzball: FFXU's booster-map rule fired in the blitzball pool; it now skips while the game's
+  blitzball flag is set (`minigame.rs` `BLITZ_HOLDS=false`). Music: the B95 load hold and the foliage reveal hold
+  paused the whole mix on every short hold; `DeferredAudioHold` pauses only after 0.25 s (`--load-hold-audio-delay`).
+  Review fixes: pause count only for real native pauses + non-finite delay guard (77526621), reveal audio released
+  when a follow-up room's hold is refused (03446d3f). Native 443/0/2, EditMode 96/96, blitzball ×2 match + drill
+  PASS, Sin icicles still ×1, music gaps 2 → 0 in 10 battles, sweep 3/3. No follow-ups.
 - **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
 - **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
 - **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's

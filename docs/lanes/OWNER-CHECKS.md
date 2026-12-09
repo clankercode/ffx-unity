@@ -1271,9 +1271,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 165. **Mini-games at ×1 when the speed is up: clocks and blitzball** (lane B170 `minigames-1x`; landed d27668ca;
      next build). Your request: drop to ×1 for timed mini-games (B163 did Jecht Shot and Thunder Plains).
-     - At ×2, play a Calm Lands chocobo course, the Remiem race, a Macalania butterfly hunt, a cactuar hide-and-seek,
-       a blitzball match and the blitzball tutorial drills. Each shows the toast, runs at ×1 while it's on, and goes
-       back to ×2 about 2 s after it ends (blitzball's half-time and results menus too).
+     - At ×2, play a Calm Lands chocobo course, the Remiem race, a Macalania butterfly hunt and a cactuar
+       hide-and-seek. Each shows the toast, runs at ×1 while it's on, and goes back to ×2 about 2 s after it ends.
+       Blitzball matches and drills now stay at ×2 (B190, check 178).
      - Walking, shops and battles (Thunder Plains random battles too) stay at ×2.
      Result:
 
@@ -1374,6 +1374,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        the Anywhere book; Left/Right or a click switches to Classic, and "New save" there writes a game save.
      - After a Classic load, a sphere can save on the Anywhere tab too. Left is Anywhere, Right is Classic.
      - Title › Load: "Copy autosave to a new slot" works even when a numbered save is newer.
+     Result:
+
+178. **Blitzball at your speed; battle intro music without a stutter** (B190 speed-fixes, b09cf352; build 108). Your
+     reports 2026-12-10 (blitzball at ×1; mihn00_b intro music).
+     - At ×2, play a blitzball match and the tutorial drills: no "Game speed ×1" toast; ×2 throughout, half-time and
+       results too.
+     - At ×2 and ×4, start a dozen battles (e.g. Mi'ihen Highroad): each battle's intro music plays cleanly, with no
+       fade out and back in.
+     - Other timed mini-games still drop to ×1 with the toast and give your speed back afterwards.
      Result:
 
 ## Done
