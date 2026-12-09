@@ -84,7 +84,7 @@ namespace FFXU.Tests.EditMode
             if (before != null)
             {
                 var b = RetargetRig.Decode(before, e);
-                if (b.Has != 0 && b.Hidden == 0 && dec.Hidden == 0) dec = RetargetJob.Blend(b, dec, alpha);
+                if (b.Has != 0 && dec.Has != 0) dec = RetargetJob.Blend(b, dec, alpha);
             }
             return (dec.Position, dec.Rotation);
         }
