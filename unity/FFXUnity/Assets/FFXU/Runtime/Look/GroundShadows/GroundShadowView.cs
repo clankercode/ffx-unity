@@ -48,7 +48,7 @@ namespace FFXU.Runtime.Looks
         /// bone driver poses it, or, failing that, the bone of the same meaning (an unposed attach point would hold the
         /// shadow's foot at rest).</summary>
         internal static Transform? Named(Animation.IRigView rig, string socket, string bone) =>
-            rig is Animation.RigMappedView mapped ? mapped.PosedSocketNode(socket, bone) : rig.Bone(bone);
+            rig.PosedSocketNode(socket, bone) ?? rig.Bone(bone);
 
         private sealed class CasterCache
         {
@@ -239,7 +239,7 @@ namespace FFXU.Runtime.Looks
                             var warmRoot = world.ActorRoot(wa.Slot);
                             if (warmRoot == null) continue;
                             _bonePositions.Clear();
-                            if (world.Skeleton(wa.Slot, _bones, _parents, _elements, _rests))
+                            if (world.RigView(wa.Slot) is { } warmRig && warmRig.Skeleton(_bones, _parents, _elements, _rests))
                             {
                                 for (int b = 0; b < _bones.Count; b++)
                                     if (_bones[b] != null) _bonePositions.Add(_bones[b].position);

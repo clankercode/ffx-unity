@@ -23,9 +23,12 @@ namespace FFXU.Runtime.Animation
         public ClassicRigView(GameObject root) { Root = root; }
 
         public bool Mapped => false;
+        public bool IsReplacement => false;
+        public Transform? RootTransform => Instance != null ? Instance.Root.transform : null;
         public RigMap? GameMap => null;
         public RigMap? ShownMap => null;
         public Transform? Bone(string name) => null;
+        public Transform? PosedSocketNode(string socket, string bone) => null;
         public int ChainNodes(string name, List<Transform> into) => 0;
         public bool SocketFrame(string name, out Vector3 position, out Quaternion rotation)
         {
@@ -83,8 +86,44 @@ namespace FFXU.Runtime.Animation
             return true;
         }
 
+        public bool GamePose(Vector3[] position, Quaternion[] rotation, Vector3[] scale)
+        {
+            if (Instance == null || Bones == null) return false;
+            Bones.Present(position, rotation, scale);
+            return true;
+        }
+
+        public Transform? PosedPart(Actor a) =>
+            Instance == null || Bones == null || Root == null ? null : Bones.PosedPart(a, Root.transform);
+
         public bool GameElementPose(Actor a, Actor? previous, float alpha, int element, out Vector3 position, out Quaternion rotation) =>
             StateView3D.GameBonePose(a, previous, alpha, element, out position, out rotation);
+
+        public int BoneIndexForElement(int element, IReadOnlyList<int> bodyElements)
+        {
+            for (int i = 0; i < bodyElements.Count; i++)
+                if (bodyElements[i] == element) return i;
+            return -1;
+        }
+
+        public bool RagdollGameGrip(Actor holder, Actor? previous, float alpha, int parentBone, int handElement,
+            Transform handBone, Vector3 gameWeaponPos, Quaternion gameWeaponRot, out Vector3 gripAt, out Quaternion gripTurn)
+        {
+            gripAt = default; gripTurn = Quaternion.identity;
+            if (!GameElementPose(holder, previous, alpha, handElement, out var handAt, out var handTurn)) return false;
+            var inverse = Quaternion.Inverse(handTurn);
+            gripAt = inverse * (gameWeaponPos - handAt);
+            gripTurn = inverse * gameWeaponRot;
+            return true;
+        }
+
+        public bool WeaponReturnTarget(Actor holder, Actor? previous, float alpha, int parentBone,
+            Vector3 gameWeaponPos, Quaternion gameWeaponRot, out Vector3 targetPos, out Quaternion targetRot)
+        {
+            targetPos = gameWeaponPos;
+            targetRot = gameWeaponRot;
+            return true;
+        }
 
         // main thread only (every reader runs there)
         private static readonly List<SkinnedMeshRenderer> Scratch = new List<SkinnedMeshRenderer>();

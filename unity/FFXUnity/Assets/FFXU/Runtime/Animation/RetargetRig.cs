@@ -507,9 +507,16 @@ namespace FFXU.Runtime.Animation
                 relPos = cache.CurRelPos;
                 relRot = cache.CurRelRot;
             }
-            float rootScale = shown.InstanceRoot != null && shown.InstanceRoot.parent != null
-                ? shown.InstanceRoot.parent.lossyScale.x : 1f;
-            position = viaPos + viaRot * (relPos * rootScale);
+            var holderRoot = shown.InstanceRoot != null ? shown.InstanceRoot.parent : null;
+            if (holderRoot != null)
+            {
+                Vector3 localOffset = (Quaternion.Inverse(holderRoot.rotation) * viaRot) * relPos;
+                position = viaPos + holderRoot.TransformVector(localOffset);
+            }
+            else
+            {
+                position = viaPos + viaRot * relPos;
+            }
             rotation = viaRot * relRot;
             return true;
         }
