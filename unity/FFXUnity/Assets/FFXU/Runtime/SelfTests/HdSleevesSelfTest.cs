@@ -171,6 +171,13 @@ namespace FFXU.Runtime
                 yield break;
             }
             yield return Seconds(2, "settling");
+            if (GameSettings.Int("sleeves-cost-only", 0) is int only && only > 0)
+            {
+                // the cost alone (an --exclusive run must stay short)
+                yield return Cost(only);
+                Finish(_fails.Count == 0, _fails.Count == 0 ? "cost measured" : string.Join("; ", _fails));
+                yield break;
+            }
             var party = Party();
             Log($"room {StateView3D.Instance!.MapLevel}, high-detail {ModelDetailSettings.HighDetailFieldEnabled}, party: " +
                 string.Join(", ", party.ConvertAll(p => $"{p.Actor.Model}→{p.Visual}#{p.Actor.Slot}")));
@@ -183,7 +190,32 @@ namespace FFXU.Runtime
             yield return ThirdPerson(CameraMode.Free);
             if (_finish) yield break;
 
-            // ---- 2. accuracy against the game's own cloth, ×1 ×2 ×4 ----
+            // ---- 2. pictures and clips (before any long walk: kino07 starts a scene after a while) ----
+            var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in (GameSettings.Arg("sleeves-models") ?? "").Split(',')) if (m.Trim().Length > 0) wanted.Add(m.Trim());
+            // In the game's camera kino07 culls Yuna (the bug's own case): shoot in the Third camera, which shows her and
+            // keeps the game running (Free holds it); CameraModes leaves the camera to CloseUp.
+            var modesP = CameraModes.Instance;
+            modesP?.Ask(CameraMode.Third);
+            double byP = Time.realtimeSinceStartupAsDouble + 10;
+            while (modesP != null && modesP.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < byP) { Progress("pictures: waiting for Third"); yield return null; }
+            yield return Seconds(.5, "pictures: Third");
+            var shownNow = Party();
+            Log($"pictures: wanted {(wanted.Count == 0 ? "all" : string.Join(",", wanted))}, shown " +
+                string.Join(",", shownNow.ConvertAll(p => p.Actor.Model)) + (_dir == null ? " (no --sleeves-dir: no files)" : $" -> {_dir}"));
+            int pictured = 0;
+            foreach (var p in shownNow)
+            {
+                if (wanted.Count > 0 && !wanted.Contains(p.Actor.Model)) continue;
+                pictured++;
+                yield return Pictures(p.Actor.Slot, p.Actor.Model, p.Visual);
+                if (_finish) yield break;
+            }
+            Check(pictured > 0, $"pictures: a wanted party member was on screen ({pictured})");
+            modesP?.Ask(CameraMode.Game);
+            yield return Seconds(.5, "pictures: back to the game camera");
+
+            // ---- 3. accuracy against the game's own cloth, ×1 ×2 ×4 ----
             foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
             foreach (double speed in new[] { 1.0, 2.0, 4.0 })
             {
@@ -217,31 +249,6 @@ namespace FFXU.Runtime
             GameHost.Instance!.Game!.SetSpeed(1);
             ClothFallback.Forced.Clear();
             yield return Seconds(1, "back to the game's cloth");
-
-            // ---- 3. pictures and clips ----
-            var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var m in (GameSettings.Arg("sleeves-models") ?? "").Split(',')) if (m.Trim().Length > 0) wanted.Add(m.Trim());
-            // In the game's camera kino07 culls Yuna (the bug's own case): shoot in the Third camera, which shows her and
-            // keeps the game running (Free holds it); CameraModes leaves the camera to CloseUp.
-            var modesP = CameraModes.Instance;
-            modesP?.Ask(CameraMode.Third);
-            double byP = Time.realtimeSinceStartupAsDouble + 10;
-            while (modesP != null && modesP.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < byP) { Progress("pictures: waiting for Third"); yield return null; }
-            yield return Seconds(.5, "pictures: Third");
-            var shownNow = Party();
-            Log($"pictures: wanted {(wanted.Count == 0 ? "all" : string.Join(",", wanted))}, shown " +
-                string.Join(",", shownNow.ConvertAll(p => p.Actor.Model)) + (_dir == null ? " (no --sleeves-dir: no files)" : $" -> {_dir}"));
-            int pictured = 0;
-            foreach (var p in shownNow)
-            {
-                if (wanted.Count > 0 && !wanted.Contains(p.Actor.Model)) continue;
-                pictured++;
-                yield return Pictures(p.Actor.Slot, p.Actor.Model, p.Visual);
-                if (_finish) yield break;
-            }
-            Check(pictured > 0, $"pictures: a wanted party member was on screen ({pictured})");
-            modesP?.Ask(CameraMode.Game);
-            yield return Seconds(.5, "pictures: back to the game camera");
 
             // ---- 4. live switches ----
             yield return Switches();
@@ -316,11 +323,12 @@ namespace FFXU.Runtime
                 while (Time.realtimeSinceStartupAsDouble < end && !_finish)
                 {
                     double left = end - Time.realtimeSinceStartupAsDouble;
-                    int ph = left > 4 ? 0 : left > 2.8 ? 1 : left > 1.6 ? 2 : 3;
+                    int ph = left > 3.8 ? 0 : left > 2.1 ? 1 : 2;
                     if (ph != phase)
                     {
                         phase = ph;
-                        _input.Press(ph switch { 0 => new[] { Key.LeftArrow }, 1 => new[] { Key.UpArrow }, 2 => new[] { Key.RightArrow }, _ => Array.Empty<Key>() });
+                        // a walk one way, a turn and a walk back (no forward walk: it reaches the room's scene trigger)
+                        _input.Press(ph switch { 0 => new[] { Key.LeftArrow }, 1 => new[] { Key.RightArrow }, _ => Array.Empty<Key>() });
                     }
                     world.CloseUp = (Chest() + eyeOffset, Chest());
                     Progress($"{tag}: clip {name}");
@@ -452,18 +460,26 @@ namespace FFXU.Runtime
             var gfxWaitRec = Recorder("Gfx.WaitForPresentOnGfxThread");
             var renderRec = Recorder("CPU Render Thread Frame Time");
             var gpuRec = Recorder("GPU Frame Time");
+            ProfilerRecorder gcRec;
+            try { gcRec = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame", 1); } catch { gcRec = default; }
             var timings = new FrameTiming[1];
             var party = Party();
+            // The real case: the Third camera, where the game culls characters for its own camera and only those run on
+            // the C# cloth (nothing forced); "off" is the bug (their cloth in its bind pose).
+            var modes = CameraModes.Instance;
+            modes?.Ask(CameraMode.Third);
+            double by = Time.realtimeSinceStartupAsDouble + 10;
+            while (modes != null && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < by) { Progress("cost: waiting for Third"); yield return null; }
+            string camera = modes?.Drawn.ToString() ?? "none";
             try
             {
                 foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
                 {
                     ClothFallback.Forced.Clear();
-                    if (on) foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
                     ClothFallback.Enabled = on;
                     yield return Seconds(1.5, $"cost {name}: warm");
                     var main = new List<double>(4096); var render = new List<double>(4096); var gpu = new List<double>(4096);
-                    var cloth = new List<double>(4096);
+                    var cloth = new List<double>(4096); var gc = new List<double>(4096);
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
@@ -481,11 +497,12 @@ namespace FFXU.Runtime
                         }
                         if (g > 0) gpu.Add(g);
                         cloth.Add(EffectsRuntime.Instance!.ClothCpu.Last);
+                        if (gcRec.Valid && gcRec.Count > 0) gc.Add(gcRec.LastValue);
                         Progress($"cost {name}");
                     }
                     Log(FormattableString.Invariant(
-                        $"cost {name} ({party.Count} party, {Cloth.FallbackShown.Surfaces} C# surfaces, {Cloth.FallbackShown.Slots} free slots, {main.Count} frames, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}): ") +
-                        $"main work {Stat(main)}, render {Stat(render)}, gpu {Stat(gpu)}, cloth tick {Stat(cloth)}");
+                        $"cost {name} ({camera} camera, {party.Count} party, {Cloth.FallbackShown.Surfaces} C# surfaces, {Cloth.FallbackShown.Slots} free slots, {main.Count} frames, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}): ") +
+                        $"main work {Stat(main)}, render {Stat(render)}, gpu {Stat(gpu)}, cloth tick {Stat(cloth)}, GC bytes/frame {Bytes(gc)}");
                 }
             }
             finally
@@ -495,9 +512,11 @@ namespace FFXU.Runtime
                 if (gfxWaitRec.Valid) gfxWaitRec.Dispose();
                 if (renderRec.Valid) renderRec.Dispose();
                 if (gpuRec.Valid) gpuRec.Dispose();
+                if (gcRec.Valid) gcRec.Dispose();
                 ClothFallback.Forced.Clear();
                 ClothFallback.Enabled = true;
                 Application.targetFrameRate = 60;
+                modes?.Ask(CameraMode.Game);
             }
         }
 
@@ -505,6 +524,16 @@ namespace FFXU.Runtime
         {
             try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, name, 1); }
             catch { return default; }
+        }
+
+        /// <summary>Mean and p95 bytes allocated per frame (the whole frame, all systems).</summary>
+        private static string Bytes(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            double sum = 0;
+            foreach (double x in v) sum += x;
+            v.Sort();
+            return FormattableString.Invariant($"{sum / v.Count:F0} (p95 {v[Math.Min(v.Count - 1, (int)Math.Ceiling(.95 * v.Count) - 1)]:F0})");
         }
 
         private static string Stat(List<double> v)
