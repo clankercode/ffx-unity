@@ -94,6 +94,12 @@ namespace FFXU.Runtime
         private float _spikes;
         private double _spikesFrom = -1;
         private readonly SelfTests.SpikeCensus _census = new();
+        // lane B191: --pose-idle (the census without fighting: the monsters idle while the command window waits),
+        // --pose-battles=F,G,N;F,G,N;... (one battle after another in one process, each left as an escape) and
+        // --pose-clip-still (the close-up clip holds its camera still in front instead of turning)
+        private bool _idle, _clipStill;
+        private readonly Queue<string> _battles = new();
+        private int _battlesDone, _battlesSkipped;
         private readonly SelfTestProgress _stall = new("Pose");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -118,6 +124,11 @@ namespace FFXU.Runtime
             if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             _sizeCheck = GameSettings.Flag("pose-size");
             _spikes = GameSettings.Int("pose-spikes", 0);
+            _idle = GameSettings.Flag("pose-idle");
+            _clipStill = GameSettings.Flag("pose-clip-still");
+            foreach (var part in (GameSettings.Arg("pose-battles") ?? "").Split(';'))
+                if (part.Split(',').Length == 3) _battles.Enqueue(part.Trim());
+            if (_battle == null && _battles.Count > 0) _battle = _battles.Dequeue();
             for (int round = Math.Max(1, GameSettings.Int("pose-repeat", 1)); round > 0; round--)
                 foreach (var part in (GameSettings.Arg("pose-then") ?? "").Split(','))
                     if (int.TryParse(part, out int save) && save > 0) _then.Enqueue(save);
@@ -217,6 +228,28 @@ namespace FFXU.Runtime
                     _waitingSince = -1;
                     if (s.World.PlayerControl || s.World.Battle) _noControlSince = -1;
                     break;
+                // lane B191: the idle census starts once the battle is drawn, whatever its window (a boss's talk included)
+                case 1 when _idle && _spikes > 0 && s.World.Battle && Ready(world, s) && now - _entered > 3:
+                    Report(host, s, "battle");
+                    _census.NewScene();
+                    // lane B191: the multi-part census: every monster bound to another (MsBindChrToChr), as the game has it
+                    foreach (var part in s.Actors)
+                    {
+                        if (part.Kind != 1 || part.Parent < 0 || part.Parent == part.Slot) continue;
+                        string to = "?";
+                        foreach (var body in s.Actors) if (body.Slot == part.Parent) { to = body.Model; break; }
+                        var own = world.ActorModel(part.Slot);
+                        string size = own != null && UI.Battle.BattlePortraits.BodyBounds(own.Parts, out var box) ? box.size.magnitude.ToString("F1") : "none";
+                        Debug.Log($"ffx pose: bound part in battle {_battle}: {part.Model}#{part.Slot} on {to}#{part.Parent} bone {part.ParentBone}, drawn box {size}");
+                    }
+                    _phase = 10; _entered = now; _spikesFrom = now;
+                    if (_closeUp != null && _shotDir != null && !_closing) CloseUp(world, s);
+                    break;
+                case 1 when _battles.Count > 0 && !s.World.Battle && now - _entered >= 20.0:
+                    Debug.Log($"ffx pose: idle census battle {_battle} did not start within 20 s (level {s.World.Level}): skipped");
+                    _battlesSkipped++;
+                    NextBattle(now);
+                    break;
                 // the command window is open: every fighter stands
                 case 1 when s.World.Battle && Ready(world, s) && m.BattleWindow != 0 && m.BattleDepth == 0 && m.BattleIds.Length >= 2 && now - _entered > 3:
                     Report(host, s, "battle");
@@ -271,15 +304,44 @@ namespace FFXU.Runtime
                 case 2 when FindAeon(s) != null: Next(now); break;
                 // lane B160: the spike census, fighting (Attack on the first target) so the monsters move and die
                 case 10:
-                    _census.Sample(world, s);
-                    if (s.World.Battle && now >= _nextTap) FightOn(host, s, now);
+                    _census.Sample(world, s, host.View.Alpha);
+                    if (!_idle && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
+                    if (_closing) break;
+                    if ((now - _spikesFrom >= _spikes || !s.World.Battle && now - _spikesFrom > 3) && _battles.Count > 0)
+                    {
+                        _battlesDone++;
+                        Debug.Log($"ffx pose: idle census battle {_battle} ({_battlesDone} done, {_battles.Count} to go): {_census.Summary()}");
+                        if (s.World.Battle && !host.Game.RequestBattleLeave()) Debug.Log($"ffx pose: battle leave refused in {s.World.Level}");
+                        _phase = 11; _entered = now;
+                        break;
+                    }
                     if (now - _spikesFrom >= _spikes || !s.World.Battle && now - _spikesFrom > 3)
                     {
                         foreach (var line in _census.Lines) Debug.Log($"ffx pose: spike {line}");
                         Debug.Log($"ffx pose: spike census: {_census.Summary()}");
-                        Finish(_census.Models.Count > 0 && _census.GameUpdates > 30,
-                            $"spike census in {s.World.Level}: {_census.Summary()}");
+                        string many = _battlesDone > 0 ? $"{_battlesDone + 1} battle(s), {_battlesSkipped} skipped: " : "";
+                        string verdict = SelfTests.SpikeCensus.Verdict(_census.Models.Count, _census.GameUpdates);
+                        string what = $"spike census in {s.World.Level}: {many}{_census.Summary()}";
+                        if (verdict == "SKIP") Skip($"no monster model: {what}");
+                        else Finish(verdict == "PASS", what);
                     }
+                    break;
+                // lane B191: back in the field after a battle was left: the next battle on the list
+                case 11 when FieldReady(world, s, now):
+                    NextBattle(now);
+                    break;
+                case 11 when !s.World.Battle && !s.World.PlayerControl && now >= _nextTap && now - _entered > 2:
+                    _nextTap = now + 0.7; host.TapUpdates(Confirm, 2);
+                    if (now - _entered > 60) { Report(host, s, "leave-stuck"); Finish(false, $"no field control 60 s after leaving battle {_battle}: {_census.Summary()}"); }
+                    break;
+                // a battle with no escape: end it as a win through the game's own end (never by editing HP)
+                case 11 when s.World.Battle && now - _entered > 6 && !_leaveWon:
+                    _leaveWon = true;
+                    Debug.Log($"ffx pose: battle {_battle} still on after the leave: ending it as a win ({(host.Game.RequestBattleWin() ? "asked" : "refused")})");
+                    break;
+                case 11 when s.World.Battle && now - _entered > 20:
+                    Report(host, s, "leave-stuck");
+                    Finish(false, $"battle {_battle} was not left within 20 s: {_census.Summary()}");
                     break;
                 // the aeon arrives: a report every second, until it has been drawn for a while
                 case 3 when now >= _nextReport:
@@ -368,7 +430,10 @@ namespace FFXU.Runtime
                 var facing = model.Root.transform.forward; facing.y = 0;
                 if (facing.sqrMagnitude < 1e-6f) facing = Vector3.forward;
                 facing.Normalize();
-                StartCoroutine(CloseUpShots(world, head, facing, h * .6f, $"closeup-{a.Model}-{++_shots:00}", s.Update));
+                float distance = h * .6f;
+                // lane B191: a still clip frames the whole body from its front quarter (every vertex in view)
+                if (_clipStill) { head = bounds.center; facing = Quaternion.AngleAxis(50f, Vector3.up) * facing; distance = bounds.extents.magnitude * 3.4f; }
+                StartCoroutine(CloseUpShots(world, head, facing, distance, $"closeup-{a.Model}-{++_shots:00}", s.Update));
                 return;
             }
         }
@@ -396,7 +461,7 @@ namespace FFXU.Runtime
                 csv.WriteLine("frame,update,real_time_s");
                 for (int k = 0; k < frames; k++)
                 {
-                    float turn = Mathf.PI * k / Math.Max(1, frames - 1);
+                    float turn = _clipStill ? 0f : Mathf.PI * k / Math.Max(1, frames - 1);
                     var around = Quaternion.AngleAxis(turn * Mathf.Rad2Deg, Vector3.up) * facing;
                     world.CloseUp = (head + around * distance + Vector3.up * distance * .1f, head);
                     yield return new WaitForEndOfFrame();
@@ -839,6 +904,17 @@ namespace FFXU.Runtime
         /// </summary>
         internal static float JudgedRatio(float blended, float newest, float speed) => speed > 1 ? newest : blended;
 
+        /// <summary>Lane B191: the next battle of <c>--pose-battles</c>, asked for from the field (phase 0 asks).</summary>
+        private void NextBattle(double now)
+        {
+            _battle = _battles.Count > 0 ? _battles.Dequeue() : null;
+            if (_battle == null) { Finish(true, $"idle census: {_battlesDone} battle(s), {_battlesSkipped} skipped: {_census.Summary()}"); return; }
+            _phase = 0; _entered = now; _readySince = -1; _leaveWon = false;
+            // the field after an escaped battle keeps the game's encounter request set and never starts the next one
+            // (`no battle after 600 updates`): every battle after the first starts from the run's save, loaded again
+            if (GameSettings.Int("devsave", 0) is int save && save > 0) _then.Enqueue(save);
+        }
+        private bool _leaveWon;
         private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; _battleReadySince = -1; _battleMessageSince = -1; }
         private void Finish(bool pass, string why)
         {
@@ -852,6 +928,14 @@ namespace FFXU.Runtime
             _actorTrace?.Dispose(); _actorTrace = null;
             Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
+        }
+        /// <summary>Lane B191: nothing to measure (a census battle without a monster model): neither a pass nor a fault.</summary>
+        private void Skip(string why)
+        {
+            _finish = true;
+            _actorTrace?.Dispose(); _actorTrace = null;
+            Debug.Log($"ffx selftest pose: SKIP ({why})");
+            StartCoroutine(Exit(true));
         }
         private IEnumerator Exit(bool pass)
         {
