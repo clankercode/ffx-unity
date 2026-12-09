@@ -28,7 +28,7 @@ namespace FFXU.Runtime.SelfTests
         private bool _techsOpened, _techMoved, _techMovedShot, _techsDone;
         private int _techCancels;
         private bool _markHover, _markHoverShot, _markOpened, _markMoved, _markMovedShot, _markDone;
-        private bool _techCardShot, _passRingShot;
+        private bool _techCardShot, _techEquippedShot, _passRingShot;
         private readonly HashSet<string> _menuSized = new HashSet<string>();
         // the arrows against the game's facing: the worst lag in the last second, and over the run
         private float _lagSecond, _lagRun;
@@ -158,6 +158,15 @@ namespace FFXU.Runtime.SelfTests
                     + $" techs {state.TechCount}: {ui.BlitzCards.TechText.Replace('\n', '/')}");
                 yield return Capture("techcard");
                 if (_sizes.Count > 0 && _menuSized.Add("techcard")) yield return Sizes(host, "-techcard");
+                if (state.TechCount > 0) _techEquippedShot = true;
+            }
+            if (!_techEquippedShot && ui.BlitzCards.TechsShown && state.TechCount > 0)
+            {
+                _techEquippedShot = true;
+                Log($"tech card (equipped): holder {state.Holder} hp {state.HolderHp} pass {state.PassBase} shoot {state.ShootBase}"
+                    + $" techs {state.TechCount}: {ui.BlitzCards.TechText.Replace('\n', '/')}");
+                yield return Capture("techcard-equipped");
+                if (_sizes.Count > 0 && _menuSized.Add("techcard-equipped")) yield return Sizes(host, "-techcard-equipped");
             }
             if (!_passRingShot && radar.PassRingSlot >= 0)
             {
