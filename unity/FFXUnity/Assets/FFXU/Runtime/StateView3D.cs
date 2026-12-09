@@ -1073,10 +1073,26 @@ namespace FFXU.Runtime
             LayerTransforms.Clear();
         }
 
+        private Looks.ModelDetail.ClothRetargetMap? BuildClothRetarget(string gameModel, string visualModel)
+        {
+            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) || _library == null)
+                return null;
+            var lowPath = _library.Path("chr", gameModel);
+            var highPath = _library.Path("chr", visualModel);
+            if (lowPath == null || highPath == null) return null;
+            var skel = Looks.ModelDetail.ModelRetarget.Build(
+                gameModel, lowPath, visualModel, highPath,
+                Looks.ModelDetail.ModelDetailSettings.RetargetFingers,
+                Looks.ModelDetail.ModelDetailSettings.RetargetJaw);
+            return Looks.ModelDetail.HighDetailClothRetarget.GetOrBuild(gameModel, lowPath, visualModel, highPath, skel);
+        }
+
         private void StartStage(string key, ClassicLibrary.Asset asset, bool drapeCloth)
         {
             if (!_staging.TryGetValue(key, out var list)) _staging[key] = list = new();
-            list.Add(asset.Instantiate(transform, _cancel.Token, drapeCloth));
+            var (gameModel, visual) = SplitPoolKey(key);
+            var clothRetarget = drapeCloth ? BuildClothRetarget(gameModel, visual) : null;
+            list.Add(asset.Instantiate(transform, _cancel.Token, drapeCloth, clothRetarget));
         }
 
         private void DrainStaging()
@@ -1627,7 +1643,10 @@ namespace FFXU.Runtime
                     var visualLoad = _library!.Load("chr", visual);
                     bool lowReady = !swapped || _library.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
                     if (lowReady && visualLoad?.IsCompletedSuccessfully == true && visualLoad.Result != null)
-                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, swapped);
+                    {
+                        var clothRetarget = swapped ? BuildClothRetarget(a.Model, visual) : null;
+                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, swapped, clothRetarget);
+                    }
                 }
                 if (n.Instance == null && visual.Length != 0 && !_library!.Failed("chr", visual) && f.Shown) pending++;
                 // lane R5: a body someone else poses (a ragdoll) may stay drawn while the game hides it, at its own place.
@@ -2453,8 +2472,10 @@ namespace FFXU.Runtime
             internal bool RetargetActive;
             /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
             internal bool LastReusedPast { get; set; }
+            internal Looks.ModelDetail.SkeletonRetargetMap? RetargetMap { get; }
             public BoneDriver(ClassicLibrary.Instance instance, Looks.ModelDetail.SkeletonRetargetMap? retarget = null)
             {
+                RetargetMap = retarget;
                 var root = instance.Root.transform;
                 InstanceRoot = root;
                 var bones = new List<(Transform, int, int, Matrix4x4, Matrix4x4, bool)>();
@@ -2469,14 +2490,20 @@ namespace FFXU.Runtime
                     int element = rawElement;
                     Matrix4x4 retargetOffset = Matrix4x4.identity;
                     bool hasOffset = false;
+                    Quaternion restRot = t.localRotation;
                     if (retarget != null && rawElement >= 0)
                     {
                         if (!retarget.TryMap(rawElement, out element, out retargetOffset, out hasOffset))
                             element = -1;
+                        if (element < 0 && retarget.RestRotationOverrides.TryGetValue(rawElement, out Quaternion fixedRot))
+                        {
+                            restRot = fixedRot;
+                            t.localRotation = fixedRot;
+                        }
                     }
                     i = bones.Count; map.Add(t, i);
                     _boneElements[t] = element;
-                    bones.Add((t, parent, element, Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale), retargetOffset, hasOffset));
+                    bones.Add((t, parent, element, Matrix4x4.TRS(t.localPosition, restRot, t.localScale), retargetOffset, hasOffset));
                     return i;
                 }
                 foreach (var p in instance.Parts)
@@ -3039,6 +3066,27 @@ namespace FFXU.Runtime
         internal bool IsModelSwapped(ushort slot) =>
             _actors.TryGetValue(slot, out var n) && !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
         internal string? VisualModelName(ushort slot) => _actors.TryGetValue(slot, out var n) ? n.Model : null;
+        internal Looks.ModelDetail.SkeletonRetargetMap? ActorRetargetMap(ushort slot) =>
+            _actors.TryGetValue(slot, out var n) ? n.Bones?.RetargetMap : null;
+        internal Transform? ActorRawBoneTransform(ushort slot, int rawElement)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || rawElement < 0) return null;
+            string wanted = "SkeletonNode_" + rawElement;
+            foreach (var t in n.Instance.Root.GetComponentsInChildren<Transform>(true))
+                if (t.name == wanted) return t;
+            return null;
+        }
+        internal void ActorClothStats(ushort slot, out int activeSurfaces, out int activeDisplacements)
+        {
+            activeSurfaces = 0; activeDisplacements = 0;
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null) return;
+            foreach (var b in n.Instance.Cloth)
+            {
+                if (b.Base == int.MinValue) continue;
+                if (b.DisplacementGroup != null) activeDisplacements++;
+                else activeSurfaces++;
+            }
+        }
         internal bool TryResolveSnapshotElement(ushort slot, Transform? bone, out int element)
         {
             if (bone != null && _actors.TryGetValue(slot, out var n) && n.Bones != null && n.Bones.TryMappedElement(bone, out element))
