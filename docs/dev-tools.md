@@ -416,7 +416,8 @@ or the tabs, so a Classic save can be made after an Anywhere load and the revers
 F12's Save now still writes the game's book).
 
 `--selftest-save-books --devsave=7` (fresh data folder, `--language=en --assume-focus`): quick save, load it (the game
-is now in the Anywhere book), walk back to the sphere and save on the Classic tab, then on the Anywhere tab; Esc → Saves
+is now in the Anywhere book), talk to the sphere (Confirm; a walk to it if that brings no choice) and save on the
+Classic tab, then on the Anywhere tab; Esc → Saves
 must list the Anywhere tab newest first with the sphere's Save 1 above the older quick save. Then the reverse: load
 Classic Save 1 and save at the sphere on the Anywhere tab. Pictures: `save-books-classic-tab-after-anywhere`,
 `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`, `save-books-anywhere-tab-after-classic`; 400 s

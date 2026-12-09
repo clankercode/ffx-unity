@@ -13,9 +13,10 @@ namespace FFXU.Runtime
     /// <summary>
     /// Lane B187 (the owner, 2026-12-10): every save kind after every load, and one order in the Anywhere tab.
     /// <c>--selftest-save-books --devsave=7</c> (Besaid, beside the save sphere; a fresh <c>--data-dir</c>):
-    /// quick save → load it (the game is then in the Anywhere book) → walk back to the sphere → save on the Classic tab
+    /// quick save → load it (the game is then in the Anywhere book) → talk to the sphere beside the start (Confirm,
+    /// else walk to it) → save on the Classic tab
     /// (a Classic save after an Anywhere load) → save again on the Anywhere tab → Esc → Saves: the Anywhere tab lists
-    /// newest first, the numbered save above the older quick save. Then the reverse: load the Classic save, walk to the
+    /// newest first, the numbered save above the older quick save. Then the reverse: load the Classic save, talk to the
     /// sphere, save on the Anywhere tab. Each step fails within its own limit and says where.
     /// </summary>
     [DefaultExecutionOrder(1100)]
@@ -139,25 +140,17 @@ namespace FFXU.Runtime
             int before = Count(folder);
             yield return Settled(host, ui, 30);
             if (_done) yield break;
-            var ctrl = Field.ClickToMove.ClickToMoveController.Instance;
-            if (ctrl == null) { Finish(false, "no click-to-move controller"); yield break; }
-            ctrl.WarmUpNow();
-            yield return Until(() => { ctrl.WarmUpNow(); return ctrl.HasNav && ctrl.TalkTargetCount > 0; }, 10);
+            // every step starts beside the sphere (the developer save's place; a load puts the party back there):
+            // Confirm talks to it, as the save self-test does. Walk to it only if that brought no choice.
+            yield return Tap(game, ConfirmScan);
+            double until = Time.realtimeSinceStartupAsDouble + 3;
+            while (!_done && !HasFirstChoice(host) && ui.OwnedSaveKind != 2 && Time.realtimeSinceStartupAsDouble < until) yield return null;
             if (_done) yield break;
-            // the sphere: the talk target nearest the place the developer save starts at
-            TalkTargetInfo sphere = default; float best = float.PositiveInfinity;
-            for (int i = 0; i < ctrl.TalkTargetCount; i++)
+            if (!HasFirstChoice(host) && ui.OwnedSaveKind != 2)
             {
-                var t = ctrl.GetTalkTarget(i);
-                float d = Vector3.Distance(RoomMap.MapData.World(t.PosX, t.PosY, t.PosZ), sphereSide);
-                if (d < best) { best = d; sphere = t; }
+                yield return Walk(host, ui, sphereSide);
+                if (_done) yield break;
             }
-            int confirms = ctrl.ConfirmsSent;
-            if (!ctrl.StartWalkToTalkTarget(sphere)) { Finish(false, $"the walk to talk worker {sphere.WorkerId} did not start"); yield break; }
-            Log($"walking to talk worker {sphere.WorkerId} ({best:F0} units from the starting place)");
-            yield return Until(() => !ctrl.IsWalking, 40);
-            if (_done) yield break;
-            if (ctrl.ConfirmsSent == confirms) { Finish(false, $"the walk ended without talking to the sphere ({ctrl.LastStopReason})"); yield break; }
 
             _step = $"the sphere's choice ({book} save {when})";
             yield return Until(() => HasFirstChoice(host) || ui.OwnedSaveKind == 2, 10);
@@ -186,7 +179,31 @@ namespace FFXU.Runtime
             string written = Path.Combine(folder, $"ffx_{before + 1:D3}");
             if (!File.Exists(written) || !SaveLibrary.IsGood(File.ReadAllBytes(written)))
             { Finish(false, $"the {book} save is not a good save: {written}"); yield break; }
-            Log($"a {book} save at the sphere {when}: {Path.GetFileName(written)} ({ui.SaveNotice})");
+            Log($"{(classic ? "a" : "an")} {book} save at the sphere {when}: {Path.GetFileName(written)} ({ui.SaveNotice})");
+        }
+
+        /// <summary>Walks to the talk target nearest the starting place (the sphere) and talks to it.</summary>
+        private IEnumerator Walk(GameHost host, Ui ui, Vector3 sphereSide)
+        {
+            var ctrl = Field.ClickToMove.ClickToMoveController.Instance;
+            if (ctrl == null) { Finish(false, "no click-to-move controller"); yield break; }
+            ctrl.WarmUpNow();
+            yield return Until(() => { ctrl.WarmUpNow(); return ctrl.HasNav && ctrl.TalkTargetCount > 0; }, 10);
+            if (_done) yield break;
+            TalkTargetInfo sphere = default; float best = float.PositiveInfinity;
+            for (int i = 0; i < ctrl.TalkTargetCount; i++)
+            {
+                var t = ctrl.GetTalkTarget(i);
+                float d = Vector3.Distance(RoomMap.MapData.World(t.PosX, t.PosY, t.PosZ), sphereSide);
+                if (d < best) { best = d; sphere = t; }
+            }
+            int confirms = ctrl.ConfirmsSent;
+            if (!ctrl.StartWalkToTalkTarget(sphere)) { Finish(false, $"the walk to talk worker {sphere.WorkerId} did not start"); yield break; }
+            Log($"Confirm brought no choice: walking to talk worker {sphere.WorkerId} ({best:F0} units from the starting place)");
+            yield return Until(() => !ctrl.IsWalking, 40);
+            if (_done) yield break;
+            if (ctrl.ConfirmsSent == confirms && !HasFirstChoice(host) && ui.OwnedSaveKind != 2)
+                Finish(false, $"the walk ended without talking to the sphere ({ctrl.LastStopReason})");
         }
 
         private static int Count(string folder)
