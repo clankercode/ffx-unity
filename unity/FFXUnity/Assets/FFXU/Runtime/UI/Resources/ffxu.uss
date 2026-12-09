@@ -204,6 +204,39 @@
     background-color: rgba(0, 0, 0, 0.55);
     border-color: rgba(255, 255, 255, 0.6);
 }
+/* lane B180 (blitz-ui-3): the holder's techniques beside the play menu, the team menus' player cards */
+.blitz-card {
+    position: absolute;
+    min-width: 230px;
+    max-width: 420px;
+    padding: 8px 12px 10px 12px;
+    background-color: rgba(8, 20, 40, 0.80);
+    border-color: rgba(150, 210, 255, 0.55);
+    border-width: 1px;
+    border-radius: 8px;
+}
+.blitz-card-head {
+    color: rgb(240, 246, 255);
+    font-size: 18px;
+    -unity-font-style: bold;
+    margin-bottom: 4px;
+}
+.blitz-card-row {
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 1px 6px 1px 6px;
+    border-left-width: 3px;
+    border-left-color: rgba(0, 0, 0, 0);
+}
+.blitz-card-name { color: rgb(230, 238, 245); font-size: 17px; margin-right: 18px; }
+.blitz-card-value { color: rgb(255, 224, 133); font-size: 17px; -unity-text-align: middle-right; }
+.blitz-card-off > Label { color: rgb(130, 140, 145); }
+.blitz-card-on { border-left-color: #f3c787; background-color: rgba(33, 70, 77, 0.9); }
+/* lane B180: lines a game window marks past its rows (shown, never picked) keep the game's colours */
+.message-row-extra { opacity: 1; border-left-color: rgba(0, 0, 0, 0); }
+.message-row-extra:hover, .message-row-extra:active { background-color: rgba(0, 0, 0, 0); }
+/* lane B180: a window that lays its rows in columns (Set Techs) */
+.message-grid .ui-row { padding-left: 4px; padding-right: 4px; }
 /* lane B154: a window the game draws without a plate (its kinds 1 and 2: names, logs, prompts, subtitles):
    bare text, outlined and shadowed so it reads over any scene */
 .ui-panel.message-bare {
