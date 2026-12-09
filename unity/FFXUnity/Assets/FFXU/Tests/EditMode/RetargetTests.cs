@@ -342,7 +342,7 @@ namespace FFXU.Tests.EditMode
             ("RightUpperLeg", new Vector3(-0.85f, -9.7f, 0)), ("RightLowerLeg", new Vector3(-0.85f, -5.4f, 0)), ("RightFoot", new Vector3(-0.85f, -0.9f, 0)),
         };
 
-        private static RigMap GameMap()
+        internal static RigMap GameMap()
         {
             var bones = new List<(string, int)>();
             for (int i = 0; i < GameRest.Length; i++) bones.Add((GameRest[i].Name, i));
@@ -362,7 +362,7 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>The game's person at rest, then with the left arm raised (shoulder turned 60° about the body's front).</summary>
-        private static Actor GamePerson(float raise, Vector3 hipsShift)
+        internal static Actor GamePerson(float raise, Vector3 hipsShift)
         {
             var a = new Actor { Slot = 1, Id = 3, Model = "c900", Drawn = true, Alpha = 1f };
             a.World = Game(Vector3.zero, Quaternion.identity, Vector3.one * .001f);

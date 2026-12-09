@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 5; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 6; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -352,6 +352,104 @@ ffxu.log("fires=" .. st.active .. " weapon_fires=" .. st.weapon_active)
 ffxu.fire.tune({ brightness = 1.15, warmth = 1.05, weapon_fire = true })
 ```
 
+## API version 6
+
+`api = 6` in `mod.toml` (lane B172). Everything in API 1 to 5 stays; `ffxu.anim` lets a content pack play its own
+clips in place of the game's motions, on characters drawn through the person rig (the stand-in, `--anim-standin=c001`,
+or any replacement mapped to the canonical person rig). The game still decides which motion plays, when, how fast and
+where the character stands: a clip turns bones only. Hips and root translation, root motion and the motion's events
+stay the game's. The Classic look never plays a clip.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.anim.override(motion, spec)` | plays a clip in place of `motion`; returns the registration's id, or `nil, why` |
+| `ffxu.anim.clear(id)` | removes one of this mod's registrations; `true` when one went |
+| `ffxu.anim.rig(model)` | read-only `{ model, kind, bones, sockets }`: the canonical bones and sockets `model`'s rig map has, or `nil, why` |
+| `ffxu.anim.socket(slot, name)` | read-only `{ x, y, z, qx, qy, qz, qw }`: socket `name` (`"Hand.R"`) of drawn character `slot` this frame, world space, or `nil, why` |
+
+`motion` is `"model:number"` (`"c001:0x1040"`, `"c001:4160"`) or the whole `Actor.Motion` number
+(`0x00011040`): the motion's character, as the game names its models (kind letter and three digits, `ch_create_name`),
+and the motion's number. NPCs play shared sets, so a registration covers whoever plays that motion. `spec`:
+
+- `asset` (required): a `*.clip.json` inside the mod's folder, relative (`clips/wave.clip.json`); no `..`, no path
+  out of the folder, no symlink anywhere between the file and the folder, 4 MiB at most;
+- `blend` (0): the cross-fade into and out of the clip in game frames (1/30 s), `0..240`; 0 blends as the game does
+  (below);
+- `mask` (all tracks): a list of canonical bones that take the clip (`{ "RightUpperArm", "RightLowerArm" }`); the
+  clip's other tracks still shape the masked bones' chain, but leave those bones to the game;
+- `loop` (the clip's own `loop`): `true` wraps the clip, `false` holds its last frame.
+
+A registration is refused, with an error in the log and over the game (the mod runs on), for an unknown option, a
+motion that names no character, a missing or unreadable clip, a path outside the folder, a link, an oversize file, a
+clip that is not on the person rig or has a bone the rig doesn't know, a mask bone the clip has no track for, another
+mod's motion, or over 64 registrations from one mod (256 and 2^20 rotation keys over all mods).
+
+A **reload clears the mod's registrations first**, then runs the script again; a stopped, failed or disabled mod's
+registrations go too. A character that was playing a cleared clip fades back to the game's pose over 4 game frames
+(or the registration's `blend`).
+
+### How a clip plays
+
+- **In step with the game.** The clip's time comes from the game's own motion frame, blended between the game's two
+  updates at the drawn moment exactly like the rest of the pose: the game's motion span (its start and length) is
+  stretched over the whole clip, so one loop of the game's motion is one loop of the clip at every game speed (×1 to
+  ×8) and every frame rate. A clip's `fps` is used only for a motion with no span.
+- **Blending as the game does.** When the game changes motion it cross-fades over its hokan frames; the layer
+  fades from the pose it drew last toward the new target with the game's own weight (`1 − HokanLeft / max(1, Hokan)`,
+  1 once the game's blend is done). A cut (a room change, a battle start, a load) snaps; a motion the game
+  changes without a blend (hokan ≤ 1) snaps; a last loop the game parks counts as finished.
+- **Rotations only, on the canonical rig.** Each track is the bone's turn away from its rest in the canonical frame
+  (Unity's: y up, the character facing +z, its right +x); the drawn bone's global is `Q · rest global`. A model whose
+  bones hang in another frame (the game's own models come in y-down) gets the same turn in its own, so one clip reads
+  the same on every model. A bone without a track rides its parent. `hips_position` is read and kept for tools, never
+  applied.
+
+### The clip file
+
+```json
+{
+  "format": 1,
+  "rig": "person",
+  "fps": 30,
+  "frames": 2,
+  "loop": true,
+  "tracks": [
+    { "bone": "RightUpperArm", "rotations": [0, 0, 0.5736, 0.8192,  0, 0, 0.6428, 0.7660] },
+    { "bone": "RightLowerArm", "rotations": [0, 0, 0.7071, 0.7071,  0, 0, 0.8192, 0.5736] }
+  ]
+}
+```
+
+A two-frame clip that lifts the right arm and bends the forearm (x, y, z, w per frame; `hips_position`, x, y, z per
+frame, is optional).
+
+`format` 1, `rig` `"person"`, `fps` in `(0, 240]`, `frames` `1..3600`, `1..64` tracks, each `bone` one of the
+person bones (`Hips`, `Spine`, `Chest`, `UpperChest`, `Neck`, `Head`, `Jaw`, `LeftEye`, `RightEye`,
+`Left/RightShoulder`, `Left/RightUpperArm`, `Left/RightLowerArm`, `Left/RightHand`, `Left/RightUpperLeg`,
+`Left/RightLowerLeg`, `Left/RightFoot`, `Left/RightToes`) once, and `rotations` four numbers per frame (unit
+quaternions; they are normalised).
+
+### Motions on party members and battlers
+
+Each `ffxu.state.party[i]` and `ffxu.state.battlers[i]` gains, while a drawn character stands for it (nil otherwise):
+`slot`, `motion` (the whole `Actor.Motion`), `motion_frame`, `motion_speed` and `motion_done` (the game's blend into
+the motion has finished: bit `0x10000` of its flags). `motion_frame` is read when asked for, so it is always the
+current update's frame and costs nothing while unread. Event `motion(slot, motion, frame)` fires once per drawn
+character whose motion changed in a game update (never while no mod handles it). API 1 to 5 mods see none of this.
+
+```lua
+-- the whole of a pack that waves instead of Tidus's idle
+local id, why = ffxu.anim.override("c001:0x1040", { asset = "clips/wave.clip.json", blend = 6, loop = true })
+if not id then ffxu.log("no wave: " .. why) end
+ffxu.on("motion", function(slot, motion, frame)
+  ffxu.log(string.format("slot %d now plays 0x%08x", slot, motion))
+end)
+```
+
+The repo's `samples/mods/anim-wave` is this pack, with its clip made by `tools/make-wave-clip.py` (an original
+wave from a few sines, no game data). Try it on the stand-in:
+`--mods --mods-dir=<folder holding anim-wave> --anim-standin=c001 --devsave=7`.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -369,12 +467,13 @@ between frames.
 
 ## Examples
 
-The repo's `samples/mods/` holds three; they are not shipped into the data folder. Copy a folder into `<data>/mods/`
+The repo's `samples/mods/` holds four; they are not shipped into the data folder. Copy a folder into `<data>/mods/`
 to try it.
 
 - `hello-ffxu`: a panel with the map's name, each party member's HP and the game speed, redrawn when it changes (API 1).
 - `battle-log`: a toast at each battle's start and end, the end with its length and the party's HP (API 1).
 - `widgets`: a window with every API 2 element, plus HP bars following each party member in battle (API 2).
+- `anim-wave`: an original wave clip in place of Tidus's field idle and walk, on the person stand-in (API 6).
 
 ```lua
 -- the whole of a mod that plays battles at x1 and puts the speed back after
@@ -391,7 +490,11 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests`: API 5's `ffxu.fire` reads, bounded tuning, unload reset, and absence from API 4 mods; API 4's reads (read-only, charged, absent from API 3 mods); API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
+- EditMode `ModdingTests`: API 6's `ffxu.anim` (registration and clearing, every refusal with its overlay error, a
+  link out of the folder, another mod's motion, a reload that clears first and swaps the clip, rig and socket reads,
+  the motion fields and event, absence from API 5 mods); `ClipOverrideTests`: the registry, the sampler's stretch
+  and loop, the hokan weights, cuts, the fixed blend at ×4, the batch's clip layer on the stand-in (Classic
+  bit-equal, a fade-out without a jump); API 5's `ffxu.fire` reads, bounded tuning, unload reset, and absence from API 4 mods; API 4's reads (read-only, charged, absent from API 3 mods); API 2's windows (every element, the spec checks, changed-only marks, clicks), the UI budget,
   images inside the folder, the store across reloads, its cap and its file, key binds and their refusals, the battlers
   (read-only, unscanned enemies hidden), API 2's events, bundled mods, an API 1 mod without API 2; and API 1's: the TOML
   subset, `mod.toml` (good, each missing field, a wrong api), the sandbox (each
