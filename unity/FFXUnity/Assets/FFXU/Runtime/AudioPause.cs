@@ -76,7 +76,7 @@ namespace FFXU.Runtime
     /// Lane B190 (speed-fixes): a short game hold that pauses the sound only once it has lasted
     /// <see cref="DelaySeconds"/>. The room-load hold (B95) and the foliage reveal hold hold the game's update boundary
     /// while FFXU finishes a room; each also paused the whole mix. A battle's load engages the room-load hold again and
-    /// again for 10-30 ms each (the owner's build-104 log, ×2: six holds in a row while mihn00_a loaded), so the battle's
+    /// again for 10-30 ms each (the owner's build-104 log, ×2: six holds in a row while mihn00_b loaded), so the battle's
     /// intro music faded out and back in six times: the stutter. The update hold alone already keeps any new voice or
     /// cutscene from starting unseen; the sound is paused only when a hold runs long enough for what already plays to
     /// matter. Pure when given a callback, for the EditMode tests.
