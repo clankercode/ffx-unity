@@ -557,10 +557,14 @@ namespace FFXU.Runtime.Effects
                 }
                 else
                 {
-                    bool contiguous = interp && prev != null && st.Initialized && st.LastUpdate == prev.Update
-                        && (bonePosCur - st.LastBonePos).sqrMagnitude <= 100f;
-                    bool snap = !contiguous;
-                    Vector3 filteredLocal = FilterClusterDisplacement(st.FilteredLocal, targetLocal, snap, cluster.IsUpright ? 0.30f : 0.40f);
+                    // review B185: several game updates can land between two drawn frames (x2/x4, low fps, hitches);
+                    // the filter stays continuous across that gap and steps once per elapsed update.
+                    int steps = interp && prev != null && (bonePosCur - st.LastBonePos).sqrMagnitude <= 100f
+                        ? ClusterFilterSteps(st.Initialized, st.LastUpdate, cur.Update)
+                        : 0;
+                    bool snap = steps <= 0;
+                    float response = ClusterFilterResponse(cluster.IsUpright ? 0.30f : 0.40f, steps);
+                    Vector3 filteredLocal = FilterClusterDisplacement(st.FilteredLocal, targetLocal, snap, response);
                     curWorld = boneRotCur * filteredLocal;
                     prevWorld = snap ? curWorld : st.CurWorld;
 
@@ -596,6 +600,27 @@ namespace FFXU.Runtime.Effects
             if (len <= 1e-6f) return Vector3.zero;
             float soft = maxDisp * len / (maxDisp + len);
             return rawWorld * (soft / len);
+        }
+
+        /// <summary>Largest game-update gap the cluster filter bridges without snapping (x4 at 30 fps and hitches).</summary>
+        internal const int MaxClusterFilterGap = 8;
+
+        /// <summary>
+        /// Review B185: game updates elapsed since the filter last stepped, or 0 to snap (never stepped, clock went
+        /// back, or a gap longer than <see cref="MaxClusterFilterGap"/>).
+        /// </summary>
+        internal static int ClusterFilterSteps(bool initialized, uint lastUpdate, uint currentUpdate)
+        {
+            if (!initialized || currentUpdate <= lastUpdate) return 0;
+            uint gap = currentUpdate - lastUpdate;
+            return gap <= MaxClusterFilterGap ? (int)gap : 0;
+        }
+
+        /// <summary>Review B185: a per-update smoothing response compounded over <paramref name="steps"/> updates.</summary>
+        internal static float ClusterFilterResponse(float perUpdate, int steps)
+        {
+            float r = Mathf.Clamp01(perUpdate);
+            return steps <= 1 ? r : 1f - Mathf.Pow(1f - r, steps);
         }
 
         /// <summary>

@@ -254,5 +254,27 @@ namespace FFXU.Tests.EditMode
             Vector3 d = PartyHairSolver.StepChain(ref st, back, root, restTip, Vector3.zero, colliders, 1f / 60f, 1.0 / 60.0, 0, snap: false);
             Assert.That(d.magnitude, Is.LessThan(0.15f), "rest tip inside collider must not pop outward at rest");
         }
+
+        [Test]
+        public void ClusterFilterBridgesMultiUpdateGapsAtHighSpeeds()
+        {
+            // review B185: at x2/x4 (or a hitch) two or more game updates land between drawn frames; the filter must
+            // keep smoothing across that gap instead of snapping to the raw PS2 displacement every frame.
+            Assert.That(ClothView.ClusterFilterSteps(true, 100, 101), Is.EqualTo(1));
+            Assert.That(ClothView.ClusterFilterSteps(true, 100, 102), Is.EqualTo(2), "x2: two updates per frame");
+            Assert.That(ClothView.ClusterFilterSteps(true, 100, 104), Is.EqualTo(4), "x4: four updates per frame");
+            Assert.That(ClothView.ClusterFilterSteps(false, 0, 104), Is.EqualTo(0), "never stepped: snap");
+            Assert.That(ClothView.ClusterFilterSteps(true, 104, 100), Is.EqualTo(0), "clock went back: snap");
+            Assert.That(ClothView.ClusterFilterSteps(true, 100, 100 + ClothView.MaxClusterFilterGap + 1), Is.EqualTo(0));
+
+            // Four single-update steps and one four-update step reach the same filtered value.
+            Vector3 target = new Vector3(0.3f, 0f, 0f);
+            Vector3 stepped = Vector3.zero;
+            for (int i = 0; i < 4; i++)
+                stepped = ClothView.FilterClusterDisplacement(stepped, target, false, ClothView.ClusterFilterResponse(0.3f, 1));
+            Vector3 once = ClothView.FilterClusterDisplacement(Vector3.zero, target, false, ClothView.ClusterFilterResponse(0.3f, 4));
+            Assert.That((stepped - once).magnitude, Is.LessThan(1e-5f));
+            Assert.That(once.x, Is.LessThan(target.x), "a four-update gap still smooths, never snaps");
+        }
     }
 }
