@@ -96,6 +96,7 @@ namespace FFXU.Runtime.Operations
         {
             var host = GameHost.Instance;
             if (host == null || !host.Started || host.Game == null) return;
+            if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
             var keys = Keyboard.current;
             var pad = Gamepad.current;
             // a focus flap (a window manager handing the focus away) forgets a half tap; an open menu stays open

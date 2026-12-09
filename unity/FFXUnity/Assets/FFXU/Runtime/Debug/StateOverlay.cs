@@ -57,7 +57,7 @@ namespace FFXU.Runtime
             var host = GameHost.Instance;
             if (host == null || host.Game is not { } game) return;
             var keys = Keyboard.current;
-            if (host.Focused && FfxuKeys.Pressed(keys, FfxuAction.DeveloperPanel))
+            if (!BugReports.Active && host.Focused && FfxuKeys.Pressed(keys, FfxuAction.DeveloperPanel))
             {
                 bool shift = keys.leftShiftKey.isPressed || keys.rightShiftKey.isPressed;
                 SetMode(host, shift && !_compact, !shift && !_full);
