@@ -229,10 +229,12 @@ namespace FFXU.Runtime.SelfTests
             int serial = ++_waitSerial;
             double worst = 0, worstOwn = 0, ownMax = 0;
             int framesAfter = -1, frames = 0;
+            var spikes = measureFirst ? new List<(int idx, double ms, double own, bool open, int ready, long draws, long fb)>(32) : null;
             while (true)
             {
                 long ownBefore = own + PartyPickerStage.DrawTicks;
                 yield return null;
+                bool open = picker.CardsOpen && picker.State.Mode == PickerMode.Select && picker.State.InputReady;
                 if (measureFirst && main.Valid && main.Count > 0)
                 {
                     // the recorder's last value is the frame before this one; the picker's own time is this frame's
@@ -241,9 +243,9 @@ namespace FFXU.Runtime.SelfTests
                     double mine = (own + PartyPickerStage.DrawTicks - ownBefore) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                     ownMax = Math.Max(ownMax, mine);
                     if (frame > worst) { worst = frame; worstOwn = mine; }
+                    spikes!.Add((frames, frame, mine, open, CountReady(picker), picker.Stage.Draws, picker.Stage.FallbackDraws));
                     frames++;
                 }
-                bool open = picker.CardsOpen && picker.State.Mode == PickerMode.Select && picker.State.InputReady;
                 // the first open counts until every member is posed and drawn, and a few frames past it
                 if (open && framesAfter < 0 && AllReady(picker)) framesAfter = 0;
                 if (framesAfter >= 0 && ++framesAfter > 10) break;
@@ -257,11 +259,19 @@ namespace FFXU.Runtime.SelfTests
                 main.Dispose(); wait.Dispose();
                 PartyPickerView.RenderCost = null; PartyPickerView.PumpCost = null;
                 _firstOpenWorst = worst;
+                spikes!.Sort((a, b) => b.ms.CompareTo(a.ms));
+                string top = "";
+                for (int k = 0; k < Math.Min(3, spikes.Count); k++)
+                {
+                    var sp = spikes[k];
+                    top += string.Format(CultureInfo.InvariantCulture, " [f{0}:{1:F2}ms own={2:F2} open={3} rdy={4} dr={5} fb={6}]",
+                        sp.idx, sp.ms, sp.own, sp.open ? 1 : 0, sp.ready, sp.draws, sp.fb);
+                }
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx selftest picker: first open: worst main-thread work {0:F2} ms over {1} frames (all {2} members posed and drawn); "
                     + "the picker's own work {3:F2} ms at most in a frame (that frame's worst {4:F2} ms: picker {5:F2}); "
                     + "staging {6:F2} ms in all for {7} models already staged before the open of {8}; draw recording {9:F2} ms in all; "
-                    + "stage draws {10} (fallback {11}){12}; in all: show {13:F2} present {14:F2} tick {15:F2} ms; members readied while shut {16} (warmDraws {17})",
+                    + "stage draws {10} (fallback {11}){12}; in all: show {13:F2} present {14:F2} tick {15:F2} ms; members readied while shut {16} (warmDraws {17}); top3:{18}",
                     worst, frames, picker.Model.Rows.Count, ownMax, worst, worstOwn,
                     (PartyPickerStage.StageTicks - stage0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency,
                     staged0, picker.Model.Rows.Count,
@@ -269,7 +279,7 @@ namespace FFXU.Runtime.SelfTests
                     picker.Stage.Draws, picker.Stage.FallbackDraws,
                     PartyPickerStage.Suppress ? " [--no-picker-3d]" : "",
                     Ms(PartyPickerView.ShowTicks - show0), Ms(PartyPickerView.PresentTicks - present0), Ms(PartyPickerStage.TickTicks - tick0),
-                    picker.Stage.WarmPoses, picker.Stage.WarmDraws));
+                    picker.Stage.WarmPoses, picker.Stage.WarmDraws, top));
             }
         }
 

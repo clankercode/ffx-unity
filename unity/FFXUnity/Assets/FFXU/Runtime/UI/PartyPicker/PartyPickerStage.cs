@@ -807,11 +807,14 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
-            if (_disposed || !_renderRequested || _drawnFrame == Time.frameCount || cameras.Count == 0) return;
+            if (_disposed || cameras.Count == 0) return;
             // review (B160): never inside the water mirror's inverted render (members inside out), only the world's
             if (!OffscreenStage.Allow(cameras)) return;
-            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            // Always record that URP is actively rendering cameras, even on clean frames where !_renderRequested,
+            // so TickCore does not fall back to synchronous ExecuteCommandBuffer on the next dirty frame.
             _rpFrame = Time.frameCount;
+            if (!_renderRequested || _drawnFrame == Time.frameCount) return;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             EnsureTargets();
             if (BuildCommands())
             {
