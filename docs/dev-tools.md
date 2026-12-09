@@ -1247,7 +1247,12 @@ placed players) are shown in place, never picked. Cutscene lines in the game's s
 battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). Lane B184: they are clear semibold
 text (Lato Semibold, with the CJK families' bold faces as fallbacks) with a 2 px dark outline and a soft drop shadow,
 nothing behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for
-one run) brings back B154's feathered dark band in Remastered; Classic never has it.
+one run) brings back B154's feathered dark band in Remastered; Classic never has it. Lane B200 (the owner, genk13:
+"semibold or heavier ... stroke is okay but should only be outside. no shadow"): in Remastered they are Lato Bold with
+the dark stroke outside the glyph only and no shadow (`MessageView.HeavyStyle`). UI Toolkit centres
+`-unity-text-outline` on the glyph's edge, so the body label draws the stroke (a dark face and a 3.5 px dark outline)
+and a sibling label (`.message-fill`, inside `.message-body`) draws the whole white glyph over it. Classic keeps B184's
+semibold, outlined and shadowed text.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
@@ -1279,6 +1284,7 @@ one run) brings back B154's feathered dark band in Remastered; Classic never has
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
+  Lane B200: `--blitz-ui-scale=P` (80..130) sets the Interface scale for the run's pictures (not saved).
   Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
