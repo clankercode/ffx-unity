@@ -220,6 +220,7 @@ namespace FFXU.Runtime.DebugTools
 
             TickOpen();
 
+            if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
             var kb = Keyboard.current;
             var focused = _layer?.panel?.focusController?.focusedElement;
             bool typing = focused is TextField || (focused is VisualElement ve && ve.GetFirstAncestorOfType<TextField>() != null);

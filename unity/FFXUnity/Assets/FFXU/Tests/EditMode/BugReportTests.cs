@@ -131,5 +131,58 @@ namespace FFXU.Tests
             Assert.That(checkedFiles, Is.GreaterThanOrEqualTo(3), "expected BugReports, TextEditorView, and EditorUi");
             Assert.That(missing, Is.Empty, "every runtime file creating a multiline TextField must go through UiTextFields.ConfigureMultiline or EditorUi.StyleTextField");
         }
+
+        [Test]
+        public void BugReportKeyAllowedWorksOverOverlaysUnlessUnfocusedBindingOrTextFocused()
+        {
+            Assert.That(FfxuKeys.BugReportKeyAllowed(focused: true, bindingKey: false, textFocused: false), Is.True,
+                "Insert works over any overlay (enlarged map, room graph, menus) when focused and not typing or binding");
+            Assert.That(FfxuKeys.BugReportKeyAllowed(focused: false, bindingKey: false, textFocused: false), Is.False, "unfocused window");
+            Assert.That(FfxuKeys.BugReportKeyAllowed(focused: true, bindingKey: true, textFocused: false), Is.False, "Settings > Controls binding");
+            Assert.That(FfxuKeys.BugReportKeyAllowed(focused: true, bindingKey: false, textFocused: true), Is.False, "visible text field focused");
+        }
+
+        [Test]
+        public void BugReportLayerMovesAboveEveryFrontOverlay()
+        {
+            var root = new VisualElement();
+            var pause = UiOrder.AddFront(root, new VisualElement { name = "pause-layer" });
+            var report = UiOrder.AddFront(root, new VisualElement { name = "pc-report-layer" });
+            var graph = UiOrder.AddFront(root, new VisualElement { name = "room-graph-layer" });
+            var launcher = UiOrder.AddFront(root, new VisualElement { name = "launcher-layer" });
+            var ops = UiOrder.AddFront(root, new VisualElement { name = "operations-layer" });
+
+            Assert.That(root.IndexOf(report), Is.LessThan(root.IndexOf(graph)), "pre-built report layer starts behind later overlays");
+            Assert.That(UiOrder.Forward(report), Is.True);
+            Assert.That(root.IndexOf(report), Is.GreaterThan(root.IndexOf(pause)));
+            Assert.That(root.IndexOf(report), Is.GreaterThan(root.IndexOf(graph)));
+            Assert.That(root.IndexOf(report), Is.GreaterThan(root.IndexOf(launcher)));
+            Assert.That(root.IndexOf(report), Is.GreaterThan(root.IndexOf(ops)));
+            Assert.That(UiOrder.Forward(report), Is.False, "second Forward is a zero-cost no-op");
+        }
+
+        [Test]
+        public void AllCapturingOverlaysYieldInputWhileBugReportsIsActive()
+        {
+            string runtimeDir = Path.Combine(Application.dataPath, "FFXU/Runtime");
+            string[] overlays =
+            {
+                Path.Combine("Map", "MapView.cs"),
+                Path.Combine("UI", "PauseView.cs"),
+                Path.Combine("UI", "Ui.cs"),
+                Path.Combine("Debug", "RoomGraph", "RoomGraphView.cs"),
+                Path.Combine("Debug", "Launcher", "DebugLauncher.cs"),
+                Path.Combine("Operations", "OperationsMenu.cs"),
+                Path.Combine("Debug", "TestHelper", "TestHelper.cs"),
+                Path.Combine("Debug", "AtelView", "AtelView.cs"),
+                Path.Combine("Debug", "Editors", "GameEditorWindow.cs"),
+                Path.Combine("Debug", "StateOverlay.cs"),
+            };
+            foreach (string rel in overlays)
+            {
+                string src = File.ReadAllText(Path.Combine(runtimeDir, rel));
+                Assert.That(src, Does.Contain("BugReports.Active"), $"{rel} must yield input while BugReports.Active is true");
+            }
+        }
     }
 }
