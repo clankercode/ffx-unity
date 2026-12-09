@@ -954,6 +954,49 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ClassicBareToggleStillUpdatesTheSubtitleFont()
+        {
+            // review of lane B200: in Classic Heavy is always false, so SyncStyle must still re-apply the font when
+            // Bare toggles between plated (Regular) and bare (Semibold) on a reused window
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            UnityEngine.TextCore.Text.FontAsset semi = null, bold = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+                host = new UnityEngine.GameObject("Classic bare font test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                semi = UnityEngine.ScriptableObject.CreateInstance<UnityEngine.TextCore.Text.FontAsset>();
+                bold = UnityEngine.ScriptableObject.CreateInstance<UnityEngine.TextCore.Text.FontAsset>();
+                var semiDef = new UnityEngine.UIElements.StyleFontDefinition(UnityEngine.UIElements.FontDefinition.FromSDFFont(semi));
+                var boldDef = new UnityEngine.UIElements.StyleFontDefinition(UnityEngine.UIElements.FontDefinition.FromSDFFont(bold));
+                ui.SetSubtitleFontsForTest(semiDef, boldDef);
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+
+                view.ShowForTest("Plated first.", 256, 448, bare: false);
+                Assert.That(view.BodyFontForTest(15).keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Null), "plated: inherit Regular");
+
+                view.ShowForTest("Bare in Classic.", 256, 448, bare: true);
+                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(semi), "Classic bare: Lato Semibold");
+
+                view.ShowForTest("Plated again.", 256, 448, bare: false);
+                Assert.That(view.BodyFontForTest(15).keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Null), "back to plated: Regular");
+
+                view.ShowForTest("Bare again.", 256, 448, bare: true);
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(bold), "F7 Remastered bare: Lato Bold");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+                if (semi != null) UnityEngine.Object.DestroyImmediate(semi);
+                if (bold != null) UnityEngine.Object.DestroyImmediate(bold);
+            }
+        }
+
+        [Test]
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
