@@ -702,6 +702,25 @@ namespace FFXU.Tests
             };
             var uwLayout = RagdollFloor.ComputeArena(underwaterParty, underwaterParty, underwaterParty[0]);
             Assert.That(uwLayout.PartyFloorY, Is.EqualTo(37f).Within(1e-3f));
+
+            // Fallen fighter itself mid-jump (16) while grounded allies stand at 0: floor stays at 0.
+            var fallenJumper = new List<Vector3>
+            {
+                new Vector3(0f, 16f, 0f),
+                new Vector3(20f, 0f, 0f),
+                new Vector3(-20f, 0f, 0f),
+            };
+            var fallenJumpLayout = RagdollFloor.ComputeArena(fallenJumper, fallenJumper, fallenJumper[0]);
+            Assert.That(fallenJumpLayout.PartyFloorY, Is.EqualTo(0f).Within(1e-3f));
+
+            // Off-screen outlier > 40 units below fallen fighter is ignored.
+            var outlierParty = new List<Vector3>
+            {
+                new Vector3(0f, 50f, 0f),
+                new Vector3(20f, -10000f, 0f),
+            };
+            var outlierLayout = RagdollFloor.ComputeArena(outlierParty, outlierParty, outlierParty[0]);
+            Assert.That(outlierLayout.PartyFloorY, Is.EqualTo(50f).Within(1e-3f));
         }
 
         [Test]
@@ -713,46 +732,67 @@ namespace FFXU.Tests
             var tris = new List<int>();
             try
             {
-            ClassicLibrary.Part MakeQuad(string name, float cx, float cz, float y, float halfSize, int renderQueue, bool flipDown = false)
+            ClassicLibrary.Part MakeQuad(
+                string name, float cx, float cz, float y, float halfSize, int renderQueue,
+                bool flipDown = false, int dobjKind = 0, string? shaderName = null,
+                bool alphaTest = false, float? zWrite = null, float? dstBlend = null,
+                Vector3? localScale = null)
             {
                 var go = new GameObject(name); scene.Owned.Add(go);
+                if (localScale.HasValue) go.transform.localScale = localScale.Value;
                 var mf = go.AddComponent<MeshFilter>();
                 var mr = go.AddComponent<MeshRenderer>();
-                var shader = Shader.Find("Hidden/InternalErrorShader") ?? Shader.Find("Sprites/Default");
-                var mat = new Material(shader) { renderQueue = renderQueue };
+                var shader = (shaderName != null ? Shader.Find(shaderName) : null)
+                    ?? Shader.Find("FFXU/Classic/Map")
+                    ?? Shader.Find("Hidden/InternalErrorShader")
+                    ?? Shader.Find("Sprites/Default");
+                var mat = new Material(shader) { name = name, renderQueue = renderQueue };
+                if (alphaTest) mat.EnableKeyword("FFX_ALPHA_TEST");
+                if (zWrite.HasValue && mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", zWrite.Value);
+                if (dstBlend.HasValue && mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", dstBlend.Value);
                 ownedAssets.Add(mat);
                 mr.sharedMaterial = mat;
                 var mesh = new Mesh();
                 ownedAssets.Add(mesh);
+                float sx = localScale.HasValue ? localScale.Value.x : 1f;
+                float sy = localScale.HasValue ? localScale.Value.y : 1f;
+                float sz = localScale.HasValue ? localScale.Value.z : 1f;
                 mesh.SetVertices(new[]
                 {
-                    new Vector3(cx - halfSize, y, cz - halfSize),
-                    new Vector3(cx - halfSize, y, cz + halfSize),
-                    new Vector3(cx + halfSize, y, cz + halfSize),
-                    new Vector3(cx + halfSize, y, cz - halfSize),
+                    new Vector3((cx - halfSize) / sx, y / sy, (cz - halfSize) / sz),
+                    new Vector3((cx - halfSize) / sx, y / sy, (cz + halfSize) / sz),
+                    new Vector3((cx + halfSize) / sx, y / sy, (cz + halfSize) / sz),
+                    new Vector3((cx + halfSize) / sx, y / sy, (cz - halfSize) / sz),
                 });
                 // Left-handed Unity CW = upward normal (+Y)
                 mesh.SetTriangles(flipDown ? new[] { 0, 2, 1, 0, 3, 2 } : new[] { 0, 1, 2, 0, 2, 3 }, 0);
                 mesh.RecalculateBounds();
                 mf.sharedMesh = mesh;
-                return new ClassicLibrary.Part(mr, mesh, default, 0, 0);
+                var meta = dobjKind != 0 ? RagdollFloor.MakeTestMeshExtras(dobjKind) : default;
+                return new ClassicLibrary.Part(mr, mesh, meta, 0, 0);
             }
 
-            // 1. Flat raised ground slightly above party feet (like kino03: party 300.0, visible mesh 300.48) + overhead roof.
+            // 1. Flat raised ground slightly above party feet (kino03: party 300.0, visible mesh 300.48),
+            // rejecting FFXU renderQueue=2000 sky (DobjKind=1), alpha-test foliage, no-ZWrite decals, blended and water.
             var party = new List<Vector3> { new Vector3(190f, 300.0f, 3150f), new Vector3(225f, 300.0f, 3140f) };
             var flatParts = new List<ClassicLibrary.Part>
             {
                 MakeQuad("ridge", 200f, 3145f, 300.48f, 100f, 2000),
+                MakeQuad("sky-shell", 200f, 3145f, 301.0f, 100f, 2000, dobjKind: 1),
+                MakeQuad("foliage-card", 200f, 3145f, 301.1f, 100f, 2000, alphaTest: true),
+                MakeQuad("no-zwrite-decal", 200f, 3145f, 301.2f, 100f, 2000, zWrite: 0f),
+                MakeQuad("blended-overlay", 200f, 3145f, 301.3f, 100f, 2000, dstBlend: 1f),
+                MakeQuad("water-surface", 200f, 3145f, 301.4f, 100f, 2000, shaderName: "FFXU/Classic/Water"),
                 MakeQuad("roof-above-party", 200f, 3145f, 306.0f, 100f, 2000),
-                MakeQuad("transparent-water", 200f, 3145f, 301.2f, 100f, 3000),
+                MakeQuad("transparent-layer", 200f, 3145f, 301.2f, 100f, 3000),
             };
             var flatSample = RagdollFloor.SampleVisibleFloor(flatParts, party, new Vector3(207f, 300f, 3145f), 80f, 300.0f, verts, tris);
             Assert.That(flatSample.HasGround, Is.True);
-            Assert.That(flatSample.PartyGroundY, Is.EqualTo(300.48f).Within(1e-2f), "snapped to opaque ground, ignoring transparent/roof");
+            Assert.That(flatSample.PartyGroundY, Is.EqualTo(300.48f).Within(1e-2f), "snapped to solid opaque ground only");
             Assert.That(flatSample.Uneven, Is.False, "flat ridge needs no extra MeshCollider");
             Assert.That(tris.Count, Is.EqualTo(0));
 
-            // 2. Stepped/raised deck next to party (like slik02: deck 50.0, bow stairs 55.0): builds raised local mesh.
+            // 2. Stepped/raised deck next to party (slik02: deck 50.0, bow stairs 55.0): builds raised local mesh.
             var deckParty = new List<Vector3> { new Vector3(0f, 50.0f, 120f) };
             var steppedParts = new List<ClassicLibrary.Part>
             {
@@ -766,8 +806,90 @@ namespace FFXU.Tests
             Assert.That(stepSample.PartyGroundY, Is.EqualTo(50.0f).Within(1e-2f));
             Assert.That(stepSample.MaxGroundY, Is.EqualTo(55.0f).Within(1e-2f));
             Assert.That(stepSample.TriangleCount, Is.EqualTo(2), "keeps only the 2 raised upward-facing stair triangles");
+            Assert.That(verts.Count, Is.EqualTo(tris.Count), "no unreferenced dead vertices");
 
-            // 3. Underwater swimmers high above seabed (lchb08: party 510, pool floor 500): HasGround false, stays at 510.
+            // 3. Stepped party formation: member A at 50, member B on raised platform at 54; B's floor must NOT be
+            // discarded as overhead, and mild slope [100.0, 101.2] picks minimum (100.0) so A is never embedded.
+            var steppedParty = new List<Vector3> { new Vector3(0f, 50.0f, 0f), new Vector3(30f, 54.0f, 0f) };
+            var steppedFloorParts = new List<ClassicLibrary.Part>
+            {
+                MakeQuad("lower-step", 0f, 0f, 50.0f, 10f, 2000),
+                MakeQuad("upper-step", 30f, 0f, 54.0f, 10f, 2000),
+            };
+            var steppedPartySample = RagdollFloor.SampleVisibleFloor(steppedFloorParts, steppedParty, new Vector3(15f, 50f, 0f), 80f, 50.0f, verts, tris);
+            Assert.That(steppedPartySample.HasGround, Is.True);
+            Assert.That(steppedPartySample.PartyGroundY, Is.EqualTo(50.0f).Within(1e-2f));
+            Assert.That(steppedPartySample.Uneven, Is.True, "upper step under member B is preserved as raised terrain");
+            Assert.That(steppedPartySample.TriangleCount, Is.EqualTo(2));
+
+            var slopeParty = new List<Vector3> { new Vector3(0f, 100.0f, 0f), new Vector3(30f, 101.2f, 0f) };
+            var slopeParts = new List<ClassicLibrary.Part>
+            {
+                MakeQuad("slope-low", 0f, 0f, 100.0f, 10f, 2000),
+                MakeQuad("slope-high", 30f, 0f, 101.2f, 10f, 2000),
+            };
+            var slopeSample = RagdollFloor.SampleVisibleFloor(slopeParts, slopeParty, new Vector3(15f, 100f, 0f), 80f, 100.0f, verts, tris);
+            Assert.That(slopeSample.HasGround, Is.True);
+            Assert.That(slopeSample.PartyGroundY, Is.EqualTo(100.0f).Within(1e-2f), "takes minimum across grounded feet");
+
+            // 4. Dense flat mesh (> MaxLocalTriangles) preceding raised steps must NOT crowd out raised steps.
+            var denseGo = new GameObject("dense-flat"); scene.Owned.Add(denseGo);
+            var denseMf = denseGo.AddComponent<MeshFilter>();
+            var denseMr = denseGo.AddComponent<MeshRenderer>();
+            var denseShader = Shader.Find("FFXU/Classic/Map") ?? Shader.Find("Hidden/InternalErrorShader") ?? Shader.Find("Sprites/Default");
+            var denseMat = new Material(denseShader) { name = "dense-flat", renderQueue = 2000 };
+            ownedAssets.Add(denseMat);
+            denseMr.sharedMaterial = denseMat;
+            var denseMesh = new Mesh();
+            ownedAssets.Add(denseMesh);
+            const int grid = 36; // 36*36*2 = 2592 flat triangles (> 2048 cap)
+            var dVerts = new Vector3[(grid + 1) * (grid + 1)];
+            var dTris = new int[grid * grid * 6];
+            for (int gz = 0; gz <= grid; gz++)
+                for (int gx = 0; gx <= grid; gx++)
+                    dVerts[gz * (grid + 1) + gx] = new Vector3((gx - grid * 0.5f) * 2f, 0f, (gz - grid * 0.5f) * 2f);
+            int ti = 0;
+            for (int gz = 0; gz < grid; gz++)
+                for (int gx = 0; gx < grid; gx++)
+                {
+                    int v0 = gz * (grid + 1) + gx;
+                    dTris[ti++] = v0; dTris[ti++] = v0 + grid + 1; dTris[ti++] = v0 + grid + 2;
+                    dTris[ti++] = v0; dTris[ti++] = v0 + grid + 2; dTris[ti++] = v0 + 1;
+                }
+            denseMesh.SetVertices(dVerts);
+            denseMesh.SetTriangles(dTris, 0);
+            denseMesh.RecalculateBounds();
+            denseMf.sharedMesh = denseMesh;
+            var denseParts = new List<ClassicLibrary.Part>
+            {
+                new ClassicLibrary.Part(denseMr, denseMesh, default, 0, 0),
+                MakeQuad("raised-step-after-dense", 0f, 30f, 5.0f, 8f, 2000),
+            };
+            var denseSample = RagdollFloor.SampleVisibleFloor(denseParts, new List<Vector3> { Vector3.zero }, Vector3.zero, 80f, 0f, verts, tris);
+            Assert.That(denseSample.HasGround, Is.True);
+            Assert.That(denseSample.Uneven, Is.True, "raised step kept despite >2048 flat triangles ahead of it");
+            Assert.That(denseSample.TriangleCount, Is.EqualTo(2));
+            Assert.That(verts.Count, Is.EqualTo(6), "no dead vertices from flat mesh");
+
+            // 5. Negative-scale mirrored map part produces upward MeshCollider triangles that catch Raycast and a Rig.
+            var mirrorParts = new List<ClassicLibrary.Part>
+            {
+                MakeQuad("mirror-base", 0f, 0f, 10.0f, 30f, 2000, flipDown: true, localScale: new Vector3(-1f, 1f, 1f)),
+                MakeQuad("mirror-step", 0f, 30f, 15.0f, 20f, 2000, flipDown: true, localScale: new Vector3(-1f, 1f, 1f)),
+            };
+            var mirrorSample = RagdollFloor.SampleVisibleFloor(mirrorParts, new List<Vector3> { new Vector3(0f, 10f, 0f) }, new Vector3(0f, 10f, 15f), 80f, 10f, verts, tris);
+            Assert.That(mirrorSample.HasGround && mirrorSample.Uneven && mirrorSample.TriangleCount == 2, Is.True);
+            var colGo = new GameObject("mirror-col"); scene.Owned.Add(colGo);
+            var colMesh = new Mesh(); ownedAssets.Add(colMesh);
+            colMesh.SetVertices(verts);
+            colMesh.SetTriangles(tris, 0, true);
+            var mc = colGo.AddComponent<MeshCollider>();
+            mc.sharedMesh = colMesh;
+            Physics.SyncTransforms();
+            Assert.That(mc.Raycast(new Ray(new Vector3(0f, 20f, 30f), Vector3.down), out var hit, 15f), Is.True, "downward ray hits mirrored step");
+            Assert.That(hit.point.y, Is.EqualTo(15f).Within(1e-2f));
+
+            // 6. Underwater swimmers high above seabed (lchb08: party 510, pool floor 500): HasGround false, stays at 510.
             var swimParty = new List<Vector3> { new Vector3(-20f, 510.0f, 0f) };
             var poolParts = new List<ClassicLibrary.Part> { MakeQuad("pool-bottom", 0f, 0f, 500.0f, 80f, 2000) };
             var swimSample = RagdollFloor.SampleVisibleFloor(poolParts, swimParty, new Vector3(-20f, 510f, 0f), 80f, 510.0f, verts, tris);
@@ -787,6 +909,8 @@ namespace FFXU.Tests
             float lift = RagdollFloor.RescueLift(floorY: 300f, hipsY: 296f, lowestY: 292f, rigSize: 18f);
             Assert.That(292f + lift, Is.GreaterThanOrEqualTo(300.5f - 1e-4f), "lowest capsule lifted clear of floor");
             Assert.That(296f + lift, Is.GreaterThanOrEqualTo(300f + 0.15f * 18f - 1e-4f), "hips above floor");
+            // Already well above floor: clamped to 0 (never negative).
+            Assert.That(RagdollFloor.RescueLift(floorY: 300f, hipsY: 310f, lowestY: 305f, rigSize: 18f), Is.EqualTo(0f));
         }
     }
 }

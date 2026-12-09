@@ -10,6 +10,7 @@ using FFXU.Runtime.Battle.Ragdolls;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using Unity.Collections;
+using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -61,6 +62,10 @@ namespace FFXU.Runtime
         private (double StepMs, double FollowMs, long Steps) _costSplit;
         private (long Frame, int Steps, double StepMs) _costSlowest;
         private int _costPhase;
+        private ProfilerRecorder _recMain, _recWait, _recGfxWait, _recRender, _recGpu;
+        private readonly FrameTiming[] _frameTimings = new FrameTiming[1];
+        private readonly List<double> _onMain = new(2048), _onRender = new(2048), _onGpu = new(2048), _onGap = new(2048);
+        private readonly List<double> _offMain = new(2048), _offRender = new(2048), _offGpu = new(2048), _offGap = new(2048);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -80,6 +85,7 @@ namespace FFXU.Runtime
             _started = Time.realtimeSinceStartupAsDouble;
             RagdollDirector.Forced = true;
             if (_clipDir != null || _costSeconds > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = FrameRate; }
+            if (_costSeconds > 0) StartCostRecorders();
             if (_clipDir != null) { _clip = new ClipWriter(Path.GetFullPath(_clipDir)); StartCoroutine(ClipFrames()); }
         }
 
@@ -509,6 +515,7 @@ namespace FFXU.Runtime
                     Progress("frame time, ragdolls on, uncapped");
                     if (now - _since < .5) break;
                     _costOnMs += dt; _costFrames++;
+                    SampleCostFrame(dt, _onMain, _onRender, _onGpu, _onGap);
                     if (now - _since < _costSeconds + .5) break;
                     RagdollDirector.Forced = false;
                     _costPhase = 3; _since = now;
@@ -518,10 +525,13 @@ namespace FFXU.Runtime
                     Progress("frame time, ragdolls off, uncapped");
                     if (now - _since < 1) break;
                     _costOffMs += dt; _costOffFrames++;
+                    SampleCostFrame(dt, _offMain, _offRender, _offGpu, _offGap);
                     if (now - _since < _costSeconds + 1) break;
                     double on = _costOnMs / Math.Max(1, _costFrames), off = _costOffMs / Math.Max(1, _costOffFrames);
                     Debug.Log($"ffx selftest ragdolls: cost at {Screen.width}x{Screen.height} on {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), uncapped: "
                         + $"ragdolls on {on:F3} ms a frame ({_costFrames} frames, {1000 / on:F0} fps), off {off:F3} ms ({_costOffFrames} frames, {1000 / off:F0} fps)");
+                    Debug.Log($"ffx selftest ragdolls: work on  (3 KO, {StateView3D.Instance?.MapLevel}, {_onGap.Count} frames): mainWork {CostStat(_onMain)}, render {CostStat(_onRender)}, gpu {CostStat(_onGpu)}, gap {CostStat(_onGap)}");
+                    Debug.Log($"ffx selftest ragdolls: work off (0 KO, {StateView3D.Instance?.MapLevel}, {_offGap.Count} frames): mainWork {CostStat(_offMain)}, render {CostStat(_offRender)}, gpu {CostStat(_offGpu)}, gap {CostStat(_offGap)}");
                     Next(Step.Done, now);
                     break;
             }
@@ -757,10 +767,67 @@ namespace FFXU.Runtime
             }
         }
 
+        private void StartCostRecorders()
+        {
+            _recMain = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+            _recWait = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+            _recGfxWait = TryRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            _recRender = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            _recGpu = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
+        }
+
+        private void DisposeCostRecorders()
+        {
+            if (_recMain.Valid) _recMain.Dispose();
+            if (_recWait.Valid) _recWait.Dispose();
+            if (_recGfxWait.Valid) _recGfxWait.Dispose();
+            if (_recRender.Valid) _recRender.Dispose();
+            if (_recGpu.Valid) _recGpu.Dispose();
+        }
+
+        private static ProfilerRecorder TryRecorder(ProfilerCategory cat, string name)
+        {
+            try { return ProfilerRecorder.StartNew(cat, name, 1); }
+            catch { return default; }
+        }
+
+        private void SampleCostFrame(float dtMs, List<double> mainOut, List<double> renderOut, List<double> gpuOut, List<double> gapOut)
+        {
+            gapOut.Add(dtMs);
+            double m = _recMain.Valid && _recMain.Count > 0 && _recMain.LastValue > 0 ? _recMain.LastValue * 1e-6 : -1;
+            double wPresent = _recWait.Valid && _recWait.Count > 0 && _recWait.LastValue >= 0 ? _recWait.LastValue * 1e-6 : 0;
+            double wGfx = _recGfxWait.Valid && _recGfxWait.Count > 0 && _recGfxWait.LastValue >= 0 ? _recGfxWait.LastValue * 1e-6 : 0;
+            if (m > 0) mainOut.Add(Math.Max(0.0, m - Math.Max(wPresent, wGfx)));
+            if (_recRender.Valid && _recRender.Count > 0 && _recRender.LastValue > 0) renderOut.Add(_recRender.LastValue * 1e-6);
+            double g = _recGpu.Valid && _recGpu.Count > 0 && _recGpu.LastValue > 0 ? _recGpu.LastValue * 1e-6 : -1;
+            if (g <= 0)
+            {
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, _frameTimings) > 0 && _frameTimings[0].gpuFrameTime > 0)
+                    g = _frameTimings[0].gpuFrameTime;
+            }
+            if (g > 0) gpuOut.Add(g);
+        }
+
+        private static string CostStat(List<double> values)
+        {
+            if (values.Count == 0) return "n/a";
+            double sum = 0;
+            for (int i = 0; i < values.Count; i++) sum += values[i];
+            values.Sort();
+            double mean = sum / values.Count;
+            double p95 = values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.95 * values.Count) - 1)];
+            double p99 = values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.99 * values.Count) - 1)];
+            return FormattableString.Invariant($"{mean:F3} ms (p95 {p95:F3}, p99 {p99:F3})");
+        }
+
+        private void OnDestroy() => DisposeCostRecorders();
+
         private void Finish(bool pass, string why)
         {
             if (_finish) return;
             _finish = true;
+            DisposeCostRecorders();
             RagdollDirector.SimulatedKo = 0;
             RagdollDirector.SimulatedHiddenWeapon = -1;
             foreach (var v in _verdicts) Debug.Log($"ffx selftest ragdolls: {v}");
