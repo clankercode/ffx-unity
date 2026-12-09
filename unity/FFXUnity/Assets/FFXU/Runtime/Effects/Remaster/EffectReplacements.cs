@@ -60,6 +60,23 @@ namespace FFXU.Runtime.Effects.Remaster
     }
 
     /// <summary>
+    /// Lane B197: a recreated effect that stands in for some of an effect's draws, not all of them (the field
+    /// pyreflies: the wisp cards of a program that also draws orbs or models). It sees each capture the frames show
+    /// before its draws are gone through (<see cref="Capture"/>), and is asked per draw (<see cref="SkipsDraw"/>).
+    /// Registered with <see cref="EffectReplacements.RegisterDrawFilter"/>; ticked every frame with a null id.
+    /// </summary>
+    public abstract class EffectDrawFilter : EffectReplacement
+    {
+        /// <summary>
+        /// The capture to show was chosen (a new one, or the same one again after a look switch): its draws, the
+        /// stable effect id of each (null: none) and the room's level. Called only while the filter is switched on.
+        /// </summary>
+        public abstract void Capture(Effects.EffectDrawView.Frame frame, Func<int, string> idOf, string level);
+        /// <summary>Whether the classic draw <paramref name="draw"/> of the last <see cref="Capture"/> is hidden.</summary>
+        public abstract bool SkipsDraw(int draw);
+    }
+
+    /// <summary>
     /// The seam between the game's effects and FFXU's own. A replacement is registered under a key:
     /// <list type="bullet">
     /// <item>an effect's stable id as <c>EffectView</c> gives it: <c>bsil00-fp15</c> (a map's field program) or
@@ -86,6 +103,8 @@ namespace FFXU.Runtime.Effects.Remaster
 
         private static readonly Dictionary<string, Entry> Entries = new();
         private static readonly List<Entry> Ordered = new();
+        // lane B197: the per-draw replacements, each with its switch
+        private static readonly List<(EffectDrawFilter Filter, string Setting)> Filters = new();
         private static readonly Dictionary<string, bool> Settings = new();
         private static readonly Dictionary<string, string> FootstepKeys = new();
         // the events whose classic draws are skipped: owner keys, the newest RememberedEvents of them
@@ -129,6 +148,63 @@ namespace FFXU.Runtime.Effects.Remaster
             Entries.Add(key, entry); Ordered.Add(entry);
         }
 
+        /// <summary>
+        /// Lane B197: registers a per-draw replacement under <paramref name="setting"/> (its switch, as for
+        /// <see cref="Register"/>). Registering the same filter again changes nothing.
+        /// </summary>
+        public static void RegisterDrawFilter(EffectDrawFilter filter, string setting)
+        {
+            if (filter == null) throw new ArgumentNullException(nameof(filter));
+            if (string.IsNullOrEmpty(setting)) throw new ArgumentException("a setting is needed", nameof(setting));
+            foreach (var f in Filters) if (ReferenceEquals(f.Filter, filter)) return;
+            Filters.Add((filter, setting));
+        }
+
+        /// <summary>Lane B197: removes (and kills) a per-draw replacement; the caller disposes it.</summary>
+        public static bool UnregisterDrawFilter(EffectDrawFilter filter)
+        {
+            for (int i = 0; i < Filters.Count; i++)
+            {
+                if (!ReferenceEquals(Filters[i].Filter, filter)) continue;
+                Filters.RemoveAt(i);
+                filter.Kill();
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Lane B197: whether <paramref name="filter"/> is registered.</summary>
+        public static bool IsDrawFilterRegistered(EffectDrawFilter filter)
+        {
+            foreach (var f in Filters) if (ReferenceEquals(f.Filter, filter)) return true;
+            return false;
+        }
+
+        private static bool FilterOn(string setting) => Master && IsEnabled(setting);
+
+        /// <summary>
+        /// Lane B197, the host's call (EffectDrawView): the capture to show was chosen; each per-draw replacement
+        /// that is switched on sees it before its draws are gone through.
+        /// </summary>
+        public static void CaptureDraws(Effects.EffectDrawView.Frame frame, Func<int, string> idOf, string level)
+        {
+            for (int i = 0; i < Filters.Count; i++)
+                if (FilterOn(Filters[i].Setting)) Filters[i].Filter.Capture(frame, idOf, level);
+        }
+
+        /// <summary>Lane B197, the host's call: whether a per-draw replacement hides the shown capture's draw <paramref name="draw"/>.</summary>
+        public static bool SkipsDraw(int draw)
+        {
+            for (int i = 0; i < Filters.Count; i++)
+            {
+                var f = Filters[i];
+                if (!FilterOn(f.Setting) || !f.Filter.SkipsDraw(draw)) continue;
+                SkippedDraws++;
+                return true;
+            }
+            return false;
+        }
+
         public static bool Unregister(string key)
         {
             if (key == null || !Entries.TryGetValue(key, out var entry)) return false;
@@ -146,6 +222,7 @@ namespace FFXU.Runtime.Effects.Remaster
             Settings[setting] = on;
             if (on) return;
             foreach (var entry in Ordered) if (entry.Setting == setting) { entry.Handler.Kill(); entry.Active = false; }
+            foreach (var f in Filters) if (f.Setting == setting) f.Filter.Kill();
         }
         public static bool IsEnabled(string setting) => !Settings.TryGetValue(setting, out bool on) || on;
         public static bool IsRegistered(string key) => key != null && Entries.ContainsKey(key);
@@ -172,6 +249,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 if (!Master) return false;
                 foreach (var entry in Ordered) if (IsEnabled(entry.Setting)) return true;
+                foreach (var f in Filters) if (IsEnabled(f.Setting)) return true;
                 return false;
             }
         }
@@ -187,6 +265,12 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (!first) text.Append(", ");
                 text.Append(entry.Key); first = false;
             }
+            foreach (var f in Filters)
+            {
+                if (!IsEnabled(f.Setting)) continue;
+                if (!first) text.Append(", ");
+                text.Append(f.Filter.GetType().Name); first = false;
+            }
             return text.Append(')').ToString();
         }
 
@@ -194,6 +278,8 @@ namespace FFXU.Runtime.Effects.Remaster
         public static void Reset()
         {
             foreach (var entry in Ordered) { entry.Handler.Kill(); entry.Handler.Dispose(); }
+            foreach (var f in Filters) { f.Filter.Kill(); f.Filter.Dispose(); }
+            Filters.Clear();
             Entries.Clear(); Ordered.Clear(); Settings.Clear(); Taken.Clear(); TakenOrder.Clear(); FootstepKeys.Clear();
             _lastTaken = 0;
             SkipWeaponFire = false;
@@ -321,6 +407,9 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (!earlier) entry.Handler.Tick(null, c);
                 last = entry.Handler;
             }
+            // lane B197: the per-draw replacements, once a frame while on
+            for (int i = 0; i < Filters.Count; i++)
+                if (FilterOn(Filters[i].Setting)) Filters[i].Filter.Tick(null, c);
         }
 
         /// <summary>
@@ -337,6 +426,7 @@ namespace FFXU.Runtime.Effects.Remaster
         public static void KillAll()
         {
             foreach (var entry in Ordered) { entry.Handler.Kill(); entry.Active = false; }
+            foreach (var f in Filters) f.Filter.Kill();
         }
     }
 }
