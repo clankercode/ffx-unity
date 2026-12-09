@@ -538,6 +538,7 @@ namespace FFXU.Tests.EditMode
             var gr = new Unity.Collections.NativeArray<quaternion>(n, Unity.Collections.Allocator.TempJob);
             var gp = new Unity.Collections.NativeArray<float3>(globalsPos, Unity.Collections.Allocator.TempJob);
             var gs = new Unity.Collections.NativeArray<float3>(n, Unity.Collections.Allocator.TempJob);
+            var over = new Unity.Collections.NativeArray<NativePose>(n, Unity.Collections.Allocator.TempJob);
             try
             {
                 for (int i = 0; i < n; i++)
@@ -554,14 +555,14 @@ namespace FFXU.Tests.EditMode
                 new ClipLayerJob
                 {
                     Tasks = tasks, Bones = bones, Clips = clips, Track = track, ClipGlobal = clipGlobal, Last = last, From = from,
-                    Flags = flags, Output = output, GlobalRotation = gr, GlobalPosition = gp, GlobalScale = gs,
+                    Flags = flags, Output = output, OverridePoses = over, GlobalRotation = gr, GlobalPosition = gp, GlobalScale = gs,
                 }.Run(1);
                 return (gr[3], gp[3], output[3]);
             }
             finally
             {
                 tasks.Dispose(); bones.Dispose(); clips.Dispose(); track.Dispose(); clipGlobal.Dispose(); last.Dispose();
-                from.Dispose(); flags.Dispose(); output.Dispose(); gr.Dispose(); gp.Dispose(); gs.Dispose();
+                from.Dispose(); flags.Dispose(); output.Dispose(); over.Dispose(); gr.Dispose(); gp.Dispose(); gs.Dispose();
             }
         }
 
