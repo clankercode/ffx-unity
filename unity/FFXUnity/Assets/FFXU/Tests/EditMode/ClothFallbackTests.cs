@@ -217,6 +217,69 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        /// <summary>
+        /// Host stalls (frames of 0.1-0.3 s, below a cut) never step more than <see cref="ClothFallback.MaxStepSeconds"/>:
+        /// the substeps stay at most 1/60 s, so the cloth hangs where a smooth 60 fps run leaves it and nothing stretches.
+        /// </summary>
+        [Test]
+        public void StallFramesStepAtMostTheSubstepCap()
+        {
+            Assert.AreEqual(ClothFallback.MaxStepSeconds, ClothFallback.StepSeconds(0.3f));
+            Assert.AreEqual(0.05f, ClothFallback.StepSeconds(0.05f));
+            Assert.AreEqual(0f, ClothFallback.StepSeconds(-1f));
+            Assert.That(ClothFallback.MaxStepSeconds, Is.LessThan(ClothFallback.CutSeconds));
+            var t = Sheet(3, 5);
+            var smooth = Rig(t, out var b1);
+            var stalled = Rig(t, out var b2);
+            for (int f = 0; f < 240; f++) Step(smooth, 1f / 60f);
+            for (int f = 0; f < 16; f++)
+            {
+                Step(stalled, 0.3f);
+                Assert.That(MaxEdgeStretch(stalled), Is.LessThan(1.15f), $"stall frame {f}");
+            }
+            float most = 0f;
+            for (int i = 0; i < t.Count; i++) most = Mathf.Max(most, Vector3.Distance(smooth.X[i], stalled.X[i]));
+            Assert.That(most, Is.LessThan(0.35f), $"stalled run hangs {most:F3} units from the smooth one");
+            JobStep(stalled, 0.3f);
+            Assert.That(MaxEdgeStretch(stalled), Is.LessThan(1.15f), "the job caps the step too");
+        }
+
+        /// <summary>A 0.5 s frame (a host stall below none of the caps) never integrates more than 1/60 s at once.</summary>
+        [Test]
+        public void AHalfSecondFrameNeverStepsMoreThanASixtieth()
+        {
+            foreach (float dt in new[] { 0.5f, 0.3f, 0.134f, 1f / 30f, 1f / 144f })
+            {
+                float sim = ClothFallback.StepSeconds(dt);
+                int steps = ClothFallback.Substeps(sim);
+                Assert.That(sim / steps, Is.LessThanOrEqualTo(ClothFallback.MaxSubstep + 1e-6f), $"{dt} s frame: {steps} × {sim / steps:F4} s");
+                Assert.That(steps, Is.LessThanOrEqualTo(ClothFallback.MaxSubsteps));
+            }
+            Assert.AreEqual(ClothFallback.MaxStepSeconds, ClothFallback.StepSeconds(0.5f), "0.5 s simulates the capped time; the rest is dropped");
+        }
+
+        /// <summary>
+        /// Off screen then back (ClothView stops a skipped surface; its next frame starts again): the restart, after the
+        /// body moved far while unseen, settles in that one frame without stretch or flying slots.
+        /// </summary>
+        [Test]
+        public void ComingBackOnScreenSettlesInOneFrame()
+        {
+            var t = Sheet(3, 5);
+            var st = Rig(t, out var bone);
+            for (int f = 0; f < 60; f++) Step(st, 1f / 60f);
+            st.Running = false;                      // skipped: off screen
+            bone.position += new Vector3(30f, 0f, 5f);  // walked on while unseen
+            JobStep(st, 1f / 60f);
+            Assert.IsTrue(st.Snapped, "the first frame back starts again");
+            Assert.That(MaxEdgeStretch(st), Is.LessThan(1.1f));
+            Assert.That(st.MaxSpeed, Is.LessThan(1f), "a restart has no velocity");
+            for (int i = 0; i < t.Count; i++) Assert.That(Vector3.Distance(st.X[i], bone.position), Is.LessThan(10f), $"slot {i} hangs at the body");
+            JobStep(st, 1f / 60f);
+            Assert.IsFalse(st.Snapped);
+            Assert.That(MaxEdgeStretch(st), Is.LessThan(1.1f), "the frame after keeps its length");
+        }
+
         /// <summary>One frame through the Burst job, as ClothView steps it.</summary>
         private static void JobStep(ClothFallback.State st, float dt, bool snap = false)
         {

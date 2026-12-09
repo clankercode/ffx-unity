@@ -369,6 +369,8 @@ namespace FFXU.Runtime
             float gameYaw = Mathf.Atan2(gf.x, gf.y) * Mathf.Rad2Deg;
             int culledSeen = 0, culledDriven = 0, bindPose = 0, frames = 0;
             var names = new HashSet<string>();
+            int reentries = Cloth.FallbackReentries;
+            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
             for (int i = 0; i < 12 && !_finish; i++)
             {
                 modes.OrbitYaw = gameYaw + i * 30;
@@ -385,9 +387,15 @@ namespace FFXU.Runtime
             }
             Log($"{tag}: census {StateView3D.Instance!.MapLevel}: {frames} frames; {culledSeen} character-frames hidden by the game's camera with cloth, {culledDriven} of them " +
                 $"driven by the C# cloth; {bindPose} cloth surface-frames of shown characters in their bind pose; C# cloth {(ClothFallback.Enabled ? "on" : "off")}; {string.Join(", ", names)}");
+            reentries = Cloth.FallbackReentries - reentries;
+            Log($"{tag}: orbit {StateView3D.Instance!.MapLevel}: {reentries} C# cloth surfaces came back on screen and started again; " +
+                $"peak stretch {Cloth.FallbackPeakStretch:F2}, peak speed {Cloth.FallbackPeakSpeed:F0} units/s");
             // With --no-cloth-fallback the census only counts (the "before" numbers).
             if (ClothFallback.Enabled)
             {
+                // turning away and back restarts the surface in the frame it is seen: settled, nothing flies or stretches
+                Check(Cloth.FallbackPeakSpeed < 400f, $"{tag}: no wild slot while orbiting ({Cloth.FallbackPeakSpeed:F0} units/s, {reentries} re-entries)");
+                Check(StretchedShare() < MaxStretchedShare, $"{tag}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps while orbiting");
                 Check(culledDriven == culledSeen, $"{tag}: every camera-culled character's cloth is driven ({culledDriven} of {culledSeen})");
                 Check(bindPose == 0, $"{tag}: no shown character's cloth in its bind pose ({bindPose})");
             }
@@ -423,6 +431,8 @@ namespace FFXU.Runtime
                     if (item.Fallback is not { Running: true }) all = false;
                 }
                 if (!any || f.Actor.Drawn) continue;
+                // off the drawing camera (B35's padded box): the C# cloth is skipped and nobody sees it
+                if (Cloth.SkipsOffScreen(f.Root.Origin)) continue;
                 seen++;
                 if (all) { driven++; who = $"{f.Actor.Model}#{f.Actor.Slot}"; }
             }
