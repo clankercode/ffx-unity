@@ -503,8 +503,8 @@ and in six times. Now each such hold pauses the sound only once it has lasted 0.
 `Runtime/AudioPause.cs`); the update hold alone keeps any new voice or scene from starting unseen. The Esc menu and
 "Pause while minimized" still pause the sound at once. `--load-hold-audio-delay=S` sets the delay for one run (0: the
 old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
-pauses and the output's underruns from the request until 2 s after the battle drew (`startPauses`, `startUnderruns` on
-each battle line) and fails on any.
+pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
+(`startPauses`, `startUnderruns` on each battle line), and fails on any.
 
 ## Master and Background volume
 
