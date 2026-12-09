@@ -727,6 +727,48 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-10 (builds 105/109)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
+- **KO bodies sink into the ground** (kino02 0207, Sinspawn Gui). **Lane B192 `ko-ragdoll`** (agy; brief
+  `docs/lanes/briefs/B192-ko-ragdoll.md`). **Landed 40c05759** (owner check 186; Opus-high review: land with
+  follow-ups, 1 diagnostics commit). The floor box sits under the arena (sampled from opaque, upward-facing map
+  triangles near the party's feet, outliers over 40 u ignored), and raised arenas get a terrain MeshCollider seen only
+  by the ragdoll bodies. Lowest bone 0.00/−0.01 above the floor, 0 rescues on b34, Ochu, Luca ×4; Classic unchanged;
+  248/248, sweep 3/3, ragdolls 0.369 ms falling / 0.241 lying, 0 B per frame. Follow-ups:
+  1. the first KO of a battle stalls 16-19 ms on x-left (5-9 on x-boss), almost all reading the map's triangles on
+     that frame: sample the arena at battle load or the first command window, or read with
+     `Mesh.AcquireReadOnlyMeshData` in a job;
+  2. the `below` branch (`RagdollDirector.cs:597-615`) drops the box without resampling or keeping the terrain;
+  3. after a full rebuild mid-battle, lying bodies keep a stale `Floor`;
+  4. a missing material counts as opaque ground (`RagdollFloor.cs:435`);
+  5. the marker Y can step at ledges;
+  6. no live 20-battle leak run of the terrain mesh;
+  7. no lying-underwater picture (Echuilles found no ground and fell back to the party's feet);
+  8. the aeon Arrive step fails on Luca (pre-existing on ffxu-dev).
+- **Grass on the Moonflow North Bank Road** (genk16 0350, "probably shouldn't have grass"). **Lane B199
+  `flora-rooms`** (Opus; brief `docs/lanes/briefs/B199-flora-rooms.md`). **Landed 99e6176f** (owner check 187;
+  Opus-high review: land with follow-ups, 1 fix 023b4321: the grass mask's lower hue edge 46-56°, not the lane's
+  52-62°, which cut sunlit yellow-green grass by 13-28% in Besaid). Ground materials must read as vegetation
+  (green share, cyan stone, cracked or smooth stone rejected) and sky-less, windless rooms get no ground grass; no
+  room lists. Census of 224 rooms: outdoor grassy rooms 29→22, indoor 3→0; genk16, kino04, guad00/06, dome03/07,
+  bjyt10, lchb13/14 bare; liked rooms keep 94-100% of their blades. 70/70, sweep 3/3, cost flat in bsvr00.
+  Follow-ups:
+  1. a census check listing kept ground grass within 10% of a threshold (Mi'ihen FineGrain, bsil03, mihn04);
+  2. mixed grass/dirt verge textures get no blades: grow sparse grass from the per-texel mask instead;
+  3. the indoor gate could test the ceiling's material (leaves vs rock) if a green sky-less canopy room is wanted;
+  4. `FoliageRules.MeasureTexture` allocates ~80 KB per material at room load: pool the buffers;
+  5. `tools/foliage-census.py` has no indoor gate (lchb13 3 mats offline, 0 at runtime);
+  6. mask changes should report the visible blade share, not only CPU blade counts.
+- **Subtitle letters too thin to read** (genk13 0339, 3440×1440, UI 0.80). **Lane B200 `subtitle-weight`** (agy;
+  brief `docs/lanes/briefs/B200-subtitle-weight.md`). **Landed 502129c9** (owner check 188; agy Neon review: land,
+  4 fixes: button pills on the stroke layer, Classic bare/plated font switch, fill layer in the same layout pass as
+  the text and hidden with an empty line, CJK bold fallbacks). B184's centred 2 px outline covered half of each
+  stem; Remastered bare lines now draw a dark stroke layer grown outward under a white Lato Bold fill, no shadow.
+  Classic keeps B184. 237/237, 10 live x-boss runs (CJK, battle, Al Bhed, band). Follow-ups:
+  1. during the ~150 ms window fade the fill briefly shows over the stroke at partial alpha;
+  2. the lane's cost was measured hidden on x-boss, not x-left `--exclusive` (no per-frame work added).
+
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/`.

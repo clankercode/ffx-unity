@@ -61,6 +61,7 @@ namespace FFXU.Runtime.SelfTests
         private double _speed = 1, _matchSpeed = 1;
         private double _costSeconds;
         private readonly List<Vector2Int> _sizes = new();
+        private float _uiScale;
         private bool _sizesDone, _costInDone, _costing;
         // lane B167: the sizes once more on the half-time set-up menu (room 347) and each results screen (room 212), the
         // windows held still (keyed by room and visit), so one run of the recipe pictures every blitzball window
@@ -157,6 +158,9 @@ namespace FFXU.Runtime.SelfTests
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
             _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
             _sizesOnBare = GameSettings.Flag("blitz-sizes-bare");
+            // lane B200: --blitz-ui-scale=P (80..130): the Interface scale for this run's pictures, not saved
+            int uiScale = GameSettings.Int("blitz-ui-scale", 0);
+            if (uiScale >= 80 && uiScale <= 130) _uiScale = uiScale / 100f;
             // lane B180: walk the half-time team menus with the game's cursor and check the match's cards and arrows
             _menus = GameSettings.Flag("blitz-menus");
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
@@ -193,6 +197,12 @@ namespace FFXU.Runtime.SelfTests
             }
             if (host?.View.Current is not { } first) { Finish(false, "no field room within 150 s"); yield break; }
             Log($"start: map {first.World.Map} event {first.World.Event} story {first.World.Story} ctl {first.World.PlayerControl}");
+            if (_uiScale > 0 && Ui.Instance is { } scaled)
+            {
+                UserSettings.Current.UiScale = _uiScale;
+                scaled.SetScale(_uiScale);
+                Log($"ui scale {_uiScale:0.##}");
+            }
             // the radar's cost outside a match: it must be one string test a frame
             if (_costSeconds > 0) yield return MeasureCost("outside", host, Math.Min(_costSeconds, 10));
             bool warped = _warpMap < 0;
