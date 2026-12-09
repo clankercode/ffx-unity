@@ -33,6 +33,22 @@ namespace FFXU.Runtime.Looks.Foliage
         public float Ragged;
         /// <summary>The share of kept texels that are green (hue 70-170°), and green or yellow-green (45-170°).</summary>
         public float GreenShare, YellowGreenShare;
+        /// <summary>
+        /// Lane B199: ground vegetation colour shares over kept texels (s &gt; 0.18, v &gt; 0.08):
+        /// <see cref="VegGreenShare"/> is true vegetation hue (56-120°, excluding 45-56° tan dirt/bronze and
+        /// 120-180° cyan/aqua marble/crystal); <see cref="CyanShare"/> is aqua/cyan hue (120-180°).
+        /// </summary>
+        public float VegGreenShare, CyanShare;
+        /// <summary>
+        /// Lane B199: cracked-rock/flagstone and smooth-painted-surface discrimination from the 64x64 probe:
+        /// <see cref="DarkCreviceShare"/> is kept texels sunk &gt; 0.055 below their local mean and &lt; 0.65 * meanLum;
+        /// <see cref="DeepDarkShare"/> is kept texels below 0.50 * meanLum;
+        /// <see cref="DarkTailRatio"/> is p10 / p50 of kept luminance;
+        /// <see cref="FineGrain"/> is RMS(lum - blur3x3) over kept texels.
+        /// </summary>
+        public float DarkCreviceShare, DeepDarkShare, DarkTailRatio, FineGrain;
+        /// <summary>True once <see cref="FoliageRules.MeasureTexture"/> populated texture statistics.</summary>
+        public bool TextureMeasured;
         /// <summary>The kept texels' mean colour's saturation (0..1) and mean sRGB channels (0..1).</summary>
         public float Saturation, MeanR, MeanG, MeanB;
         /// <summary>
@@ -71,7 +87,9 @@ namespace FFXU.Runtime.Looks.Foliage
         public const float MinCutShare = .15f, MinRagged = 3, MinGreenish = .35f, GrassUpright = .6f, GrassGreenish = .6f,
             GrassMaxHeight = 4.5f, FrondSaturation = .25f, SeaPlantSaturation = .18f, SeaPlantGreenish = .25f,
             GroundGreenish = .45f, GroundGreen = .15f, GroundSaturation = .35f, GroundMaxUpright = .35f,
-            GroundMaxAxisStructure = .42f, GroundMaxMirrorSymmetry = .50f, GroundMinBandShare = .10f;
+            GroundMaxAxisStructure = .42f, GroundMaxMirrorSymmetry = .50f, GroundMinBandShare = .10f,
+            GroundVegGreen = .45f, GroundMaxCyan = .25f, GroundMaxDarkCrevice = .082f,
+            GroundMinDarkTailRatio = .60f, GroundMaxDeepDark = .045f, GroundMinFineGrain = .018f;
 
         /// <summary>
         /// Lane B100: a made floor (rug, mat, awning, carpet, marble trim) rather than grass: straight sharp bands along
@@ -82,6 +100,16 @@ namespace FFXU.Runtime.Looks.Foliage
         public static bool IsMadeFloor(in FoliageMeasures m) =>
             (m.AxisStructure >= GroundMaxAxisStructure && m.BandShare >= GroundMinBandShare)
             || m.MirrorSymmetry >= GroundMaxMirrorSymmetry;
+
+        /// <summary>
+        /// Lane B199: cracked stone, mossy boulders, green flagstones, carved/ornate floor tiles, or smooth painted
+        /// surfaces rather than organic grassy ground. Real grass has fine blade grain (&gt;= 0.018) and a continuous
+        /// luminance distribution without a network of sunk dark crevices between brighter stone plates.
+        /// </summary>
+        public static bool IsCrackedOrSmoothNonGrass(in FoliageMeasures m) =>
+            m.DarkCreviceShare >= GroundMaxDarkCrevice
+            || (m.TextureMeasured && m.DarkTailRatio < GroundMinDarkTailRatio && m.DeepDarkShare >= GroundMaxDeepDark)
+            || (m.TextureMeasured && m.FineGrain < GroundMinFineGrain);
 
         public static FoliageKind Classify(in FoliageMeasures m)
         {
@@ -94,9 +122,12 @@ namespace FFXU.Runtime.Looks.Foliage
             if (m.UnderWater && m.Cut && m.CutShare > MinCutShare && m.Ragged > MinRagged
                 && (m.Saturation > SeaPlantSaturation || m.YellowGreenShare > SeaPlantGreenish))
                 return FoliageKind.SeaPlant;
-            if (!m.Cut && m.YellowGreenShare > GroundGreenish && m.GreenShare > GroundGreen
+            bool vegOk = m.TextureMeasured
+                ? (m.VegGreenShare >= GroundVegGreen && m.CyanShare < GroundMaxCyan)
+                : (m.YellowGreenShare > GroundGreenish && m.CyanShare < GroundMaxCyan);
+            if (!m.Cut && vegOk && m.GreenShare > GroundGreen
                 && m.Saturation > GroundSaturation && m.UprightShare < GroundMaxUpright
-                && !IsMadeFloor(m))
+                && !IsMadeFloor(m) && !IsCrackedOrSmoothNonGrass(m))
                 return FoliageKind.Ground;
             return FoliageKind.None;
         }
@@ -111,7 +142,7 @@ namespace FFXU.Runtime.Looks.Foliage
             int n = size * size;
             if (texels.Length < n || n == 0) return;
             byte cut = (byte)Mathf.Clamp(Mathf.RoundToInt(cutoff * 255), 1, 255);
-            int kept = 0, edge = 0, green = 0, yellow = 0;
+            int kept = 0, edge = 0, green = 0, yellow = 0, vegGreen = 0, cyan = 0;
             float r = 0, g = 0, b = 0;
             var rowSum = new float[size];
             var colSum = new float[size];
@@ -142,6 +173,8 @@ namespace FFXU.Runtime.Looks.Foliage
                     {
                         if (hue >= 70 && hue < 170) green++;
                         else if (hue >= 45 && hue < 70) yellow++;
+                        if (hue >= 56 && hue < 120) vegGreen++;
+                        else if (hue >= 120 && hue < 180) cyan++;
                     }
                     r += c.r; g += c.g; b += c.b;
                 }
@@ -150,10 +183,64 @@ namespace FFXU.Runtime.Looks.Foliage
             int k = Mathf.Max(1, kept);
             m.GreenShare = green / (float)k;
             m.YellowGreenShare = (green + yellow) / (float)k;
+            m.VegGreenShare = vegGreen / (float)k;
+            m.CyanShare = cyan / (float)k;
+            m.TextureMeasured = true;
             m.MeanR = r / k / 255f; m.MeanG = g / k / 255f; m.MeanB = b / k / 255f;
             Color.RGBToHSV(new Color(m.MeanR, m.MeanG, m.MeanB), out _, out float sat, out _);
             m.Saturation = sat;
             float meanLum = lumSum / k;
+            // Lane B199: normalized luminance stats (dark crevices, dark tail ratio, fine blade grain) on the probe tile
+            if (kept > 0)
+            {
+                float meanNorm = meanLum * (1f / 255f);
+                var normLum = new float[n];
+                var keptLum = new float[kept];
+                int ki = 0;
+                int deepDark = 0;
+                float halfMean = meanNorm * .50f;
+                for (int i = 0; i < n; i++)
+                {
+                    if (keptMask[i])
+                    {
+                        float nl = lumMap[i] * (1f / 255f);
+                        normLum[i] = nl;
+                        keptLum[ki++] = nl;
+                        if (nl < halfMean) deepDark++;
+                    }
+                    else
+                    {
+                        normLum[i] = meanNorm;
+                    }
+                }
+                Array.Sort(keptLum);
+                float p10 = keptLum[Mathf.Clamp((int)(kept * .10f), 0, kept - 1)];
+                float p50 = keptLum[kept / 2];
+                m.DarkTailRatio = p50 > 1e-4f ? p10 / p50 : 1f;
+                m.DeepDarkShare = deepDark / (float)kept;
+                var blurTmp = new float[n];
+                var blurFine = new float[n];
+                var blurBroad = new float[n];
+                int broadRad = Math.Max(1, Math.Min(3, size / 16));
+                BoxBlurWrap(normLum, blurTmp, blurFine, size, 1);
+                BoxBlurWrap(normLum, blurTmp, blurBroad, size, broadRad);
+                double fineSq = 0;
+                int crevices = 0;
+                float darkCut = meanNorm * .65f;
+                for (int i = 0; i < n; i++)
+                {
+                    if (!keptMask[i]) continue;
+                    float df = normLum[i] - blurFine[i];
+                    fineSq += df * df;
+                    if (normLum[i] < blurBroad[i] - .055f && normLum[i] < darkCut) crevices++;
+                }
+                m.FineGrain = (float)Math.Sqrt(fineSq / kept);
+                m.DarkCreviceShare = crevices / (float)kept;
+            }
+            else
+            {
+                m.DarkTailRatio = 1f; m.DeepDarkShare = 0f; m.FineGrain = 0f; m.DarkCreviceShare = 0f;
+            }
             float totVar = lumSqSum / k - meanLum * meanLum;
             if (totVar > 1e-3f)
             {
@@ -225,6 +312,32 @@ namespace FFXU.Runtime.Looks.Foliage
                 e += d * d * weight[i];
             }
             return e;
+        }
+
+        /// <summary>Separable wrapping box blur over ±<paramref name="rad"/> texels (for dark-crevice and grain measures).</summary>
+        private static void BoxBlurWrap(float[] src, float[] tmp, float[] dst, int size, int rad)
+        {
+            float invW = 1f / (2 * rad + 1);
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                for (int x = 0; x < size; x++)
+                {
+                    float s = 0f;
+                    for (int k = -rad; k <= rad; k++) s += src[row + (x + k + size) % size];
+                    tmp[row + x] = s * invW;
+                }
+            }
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                for (int x = 0; x < size; x++)
+                {
+                    float s = 0f;
+                    for (int k = -rad; k <= rad; k++) s += tmp[((y + k + size) % size) * size + x];
+                    dst[row + x] = s * invW;
+                }
+            }
         }
 
         /// <summary>The upright share, the height and the triangle count of a set of triangles (any space; y is up).</summary>

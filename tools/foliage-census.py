@@ -170,7 +170,7 @@ def texture_measures(image, cutoff):
                     edge += 1
                     break
     ragged = edge / math.sqrt(max(1, len(kept)))
-    green = yellow = 0
+    green = yellow = veg_green = cyan = 0
     mean = [0.0, 0.0, 0.0]
     for r, g, b, _ in kept:
         h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
@@ -180,6 +180,10 @@ def texture_measures(image, cutoff):
                 green += 1
             elif 45 <= hue < 70:
                 yellow += 1
+            if 56 <= hue < 120:
+                veg_green += 1
+            elif 120 <= hue < 180:
+                cyan += 1
         mean[0] += r
         mean[1] += g
         mean[2] += b
@@ -204,6 +208,43 @@ def texture_measures(image, cutoff):
             col_cnt[x] += 1
     mean_lum = lum_sum / n
     tot_var = lum_sq / n - mean_lum * mean_lum
+    # Lane B199: normalized luminance stats (dark crevices, dark tail ratio, fine blade grain)
+    if kept:
+        mean_norm = mean_lum / 255.0
+        norm_lum = [lum_map[i] / 255.0 if alpha[i] else mean_norm for i in range(64 * 64)]
+        kept_lum = sorted(lum_map[i] / 255.0 for i in range(64 * 64) if alpha[i])
+        p10 = kept_lum[min(len(kept_lum) - 1, int(len(kept_lum) * 0.10))]
+        p50 = kept_lum[len(kept_lum) // 2]
+        dark_tail_ratio = p10 / p50 if p50 > 1e-4 else 1.0
+        deep_dark_share = sum(1 for x in kept_lum if x < mean_norm * 0.50) / len(kept_lum)
+
+        def box_blur_wrap(arr, rad):
+            w = 2 * rad + 1
+            tmp = [0.0] * (64 * 64)
+            for y in range(64):
+                row = y * 64
+                for x in range(64):
+                    tmp[row + x] = sum(arr[row + (x + k) % 64] for k in range(-rad, rad + 1)) / w
+            dst = [0.0] * (64 * 64)
+            for y in range(64):
+                row = y * 64
+                for x in range(64):
+                    dst[row + x] = sum(tmp[((y + k) % 64) * 64 + x] for k in range(-rad, rad + 1)) / w
+            return dst
+
+        b_fine = box_blur_wrap(norm_lum, 1)
+        b_broad = box_blur_wrap(norm_lum, 3)
+        fine_sq = sum((norm_lum[i] - b_fine[i]) ** 2 for i in range(64 * 64) if alpha[i])
+        fine_grain = math.sqrt(fine_sq / len(kept_lum))
+        dark_cut = mean_norm * 0.65
+        dark_crevice_share = sum(
+            1 for i in range(64 * 64) if alpha[i] and norm_lum[i] < b_broad[i] - 0.055 and norm_lum[i] < dark_cut
+        ) / len(kept_lum)
+    else:
+        dark_tail_ratio = 1.0
+        deep_dark_share = 0.0
+        fine_grain = 0.0
+        dark_crevice_share = 0.0
     if tot_var > 1e-3:
         rows = [row_sum[i] / row_cnt[i] if row_cnt[i] else mean_lum for i in range(64)]
         cols = [col_sum[i] / col_cnt[i] if col_cnt[i] else mean_lum for i in range(64)]
@@ -260,6 +301,12 @@ def texture_measures(image, cutoff):
         "ragged": round(ragged, 2),
         "green_share": round(green / n, 3),
         "yellow_green_share": round((green + yellow) / n, 3),
+        "veg_green_share": round(veg_green / n, 3),
+        "cyan_share": round(cyan / n, 3),
+        "dark_crevice_share": round(dark_crevice_share, 3),
+        "deep_dark_share": round(deep_dark_share, 3),
+        "dark_tail_ratio": round(dark_tail_ratio, 3),
+        "fine_grain": round(fine_grain, 3),
         "mean_rgb": [round(c / n) for c in mean],
         "axis_structure": round(axis_structure, 3),
         "mirror_symmetry": round(mirror_symmetry, 3),
@@ -315,13 +362,21 @@ def classify(m):
     # underwater coral, anemones, sea fans and kelp: often one-sided and pink/red/purple/cyan
     if m.get("underwater") and cut and cut_share > .15 and ragged > 3 and (saturation > .18 or greenish > .25):
         return "sea-plant"
-    # ground grass: a level, uncut organic surface whose texture is mostly green and saturated (not cloth, rug, or sand)
+    # ground grass: a level, uncut organic vegetation surface (not cloth, rug, sand, dirt, aqua marble, or cracked stone)
     green = m["texture"]["green_share"] if m["texture"] else 0
+    veg_green = m["texture"].get("veg_green_share", greenish) if m["texture"] else 0
+    cyan_share = m["texture"].get("cyan_share", 0) if m["texture"] else 0
+    dark_crevice = m["texture"].get("dark_crevice_share", 0) if m["texture"] else 0
+    deep_dark = m["texture"].get("deep_dark_share", 0) if m["texture"] else 0
+    dark_tail = m["texture"].get("dark_tail_ratio", 1.0) if m["texture"] else 1.0
+    fine_grain = m["texture"].get("fine_grain", 1.0) if m["texture"] else 1.0
     axis_struct = m["texture"].get("axis_structure", 0) if m["texture"] else 0
     mirror_sym = m["texture"].get("mirror_symmetry", 0) if m["texture"] else 0
     band = m["texture"].get("band_share", 0) if m["texture"] else 0
     made_floor = (axis_struct >= .42 and band >= .10) or mirror_sym >= .50
-    if not cut and greenish > .45 and green > .15 and saturation > .35 and upright < .35 and not made_floor:
+    cracked_or_smooth = dark_crevice >= .082 or (dark_tail < .60 and deep_dark >= .045) or fine_grain < .018
+    if (not cut and veg_green >= .45 and cyan_share < .25 and green > .15 and saturation > .35
+            and upright < .35 and not made_floor and not cracked_or_smooth):
         return "ground-grass"
     return "other"
 
