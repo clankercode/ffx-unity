@@ -767,8 +767,10 @@ namespace FFXU.Tests.EditMode
         {
             // B169 item 2: battle transitions, room warps, unblended motion changes (hokan <= 1) and clip-span cuts snap
             // at every Span; blended motion changes (hokan > 1) blend smoothly.
-            var sField = new Snapshot { World = new World { Map = 17, Level = "bsvr00", Battle = false } };
-            var sBattle = new Snapshot { World = new World { Map = 17, Level = "bsvr00", Battle = true } };
+            // review: a battle start or end changes the level (/map/... <-> /btlmap/...); the flag alone is no cut
+            // (GameFramesTests.TheBattleFlagAloneIsNoCut)
+            var sField = new Snapshot { World = new World { Map = 17, Level = "/map/bsvr/bsvr00/", Battle = false } };
+            var sBattle = new Snapshot { World = new World { Map = 17, Level = "/btlmap/bsvr/bsvr00_a/", Battle = true } };
             var sWarp = new Snapshot { World = new World { Map = 104, Level = "luca01", Battle = false } };
             Assert.IsTrue(GameStateView.IsCut(sField, sBattle, 1f), "battle start is a cut at x1");
             Assert.IsTrue(GameStateView.IsCut(sField, sBattle, GameStateView.MostTicks), "battle start is a cut at x4 widened Span");

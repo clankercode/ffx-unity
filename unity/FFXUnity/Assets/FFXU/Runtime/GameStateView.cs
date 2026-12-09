@@ -187,7 +187,9 @@ public sealed class GameStateView
     {
         if (p == null || c == null || ReferenceEquals(p, c))
             return false;
-        if (p.World.Map != c.World.Map || p.World.Level != c.World.Level || p.World.Battle != c.World.Battle)
+        // not World.Battle (review B169): the game's battle status turns on while the field level is still drawn
+        // (reading the battle), so a flip alone is no cut; the battle map's level change is the cut
+        if (p.World.Map != c.World.Map || p.World.Level != c.World.Level)
             return true;
         if (!p.Camera.Valid || !c.Camera.Valid)
             return false;

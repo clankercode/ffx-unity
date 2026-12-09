@@ -121,6 +121,25 @@ public sealed class GameFramesTests
         Assert.IsFalse(GameStateView.IsCut(CameraAt(0), CameraAt(0, 60), GameStateView.MostTicks));
     }
 
+    [Test]
+    public void TheBattleFlagAloneIsNoCut()
+    {
+        // review (B169): g_BtlStatus turns non-zero (8/10, MsBtlReadFile) while the field level is still drawn, a few
+        // updates before the battle map loads; cutting there snapped Classic's camera, props, cloth and ragdolls one
+        // update early. The real battle start and end change the level (/map/... <-> /btlmap/...), which is the cut.
+        var field = CameraAt(0);
+        field.World.Map = 70; field.World.Level = "/map/bsil/bsil00/";
+        var reading = CameraAt(0);
+        reading.World.Map = 70; reading.World.Level = "/map/bsil/bsil00/"; reading.World.Battle = true;
+        var arena = CameraAt(0);
+        arena.World.Map = 70; arena.World.Level = "/btlmap/bsil/bsil07_a/"; arena.World.Battle = true;
+        Assert.IsFalse(GameStateView.IsCut(field, reading, 1), "the battle flag on the same level, x1");
+        Assert.IsFalse(GameStateView.IsCut(field, reading, GameStateView.MostTicks), "the battle flag on the same level, x4");
+        Assert.IsFalse(GameStateView.IsCut(reading, field, GameStateView.MostTicks), "the flag off on the same level");
+        Assert.IsTrue(GameStateView.IsCut(reading, arena, 1), "the battle map loaded");
+        Assert.IsTrue(GameStateView.IsCut(arena, field, GameStateView.MostTicks), "back on the field map");
+    }
+
     // ---- GameStateView.TicksBetween ---------------------------------------------------------------------------------
 
     private static Snapshot At(double gameTime) => new Snapshot { GameTime = gameTime };
