@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Live-game integration test for optional AP share:
+//! 1. Verifies AP share defaults to disabled (`ffxu_ap_share() == 0`).
+//! 2. Wins a Besaid battle (`devsave 11`, battle `3,0,0`) with AP share OFF and
+//!    without swapping: reserve party members receive 0 AP.
+//! 3. Enables AP share (`ffxu_set_ap_share(g, 1)`) and wins the same battle
+//!    without swapping: every active and joined reserve party member receives
+//!    AP, while unjoined characters still receive 0 AP.
+//!
+//! Skipped without `FFX_GAME_DIR`. Own test binary because the host boots once
+//! per process.
+
+use std::ffi::{CStr, CString, c_char};
+use std::path::Path;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct Game {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct Buf {
+    ptr: *const u8,
+    len: u32,
+}
+
+#[allow(unused_extern_crates)]
+extern crate ffx_unity_core;
+unsafe extern "C" {
+    fn ffxu_start(
+        dir: *const c_char,
+        documents: *const c_char,
+        error: *mut c_char,
+        cap: u32,
+    ) -> *mut Game;
+    fn ffxu_stop(g: *mut Game, timeout: f64) -> i32;
+    fn ffxu_is_running(g: *mut Game) -> i32;
+    fn ffxu_state(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
+    fn ffxu_snapshot_update(g: *mut Game) -> i64;
+    fn ffxu_request_devsave(g: *mut Game, n: i64) -> i32;
+    fn ffxu_request_battle(g: *mut Game, field: i64, group: i64, formation: i64) -> i32;
+    fn ffxu_request_results(g: *mut Game, buf: *mut c_char, cap: u32) -> i32;
+    fn ffxu_save_availability(g: *mut Game) -> i32;
+    fn ffxu_set_speed(g: *mut Game, speed: f64) -> f64;
+    fn ffxu_set_focus(g: *mut Game, focused: i32);
+    fn ffxu_scan_input(g: *mut Game, scan: i64, down: i32);
+    fn ffxu_battle_view(g: *mut Game, out: *mut Buf) -> i32;
+    fn ffxu_set_ap_share(g: *mut Game, enabled: i32);
+    fn ffxu_ap_share() -> i32;
+}
+
+fn text(g: *mut Game, f: unsafe extern "C" fn(*mut Game, *mut c_char, u32) -> i32) -> String {
+    let mut bytes = vec![0; 8192];
+    let len = unsafe { f(g, bytes.as_mut_ptr(), 8192) };
+    assert!((0..8192).contains(&len));
+    unsafe { CStr::from_ptr(bytes.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn wait_for(g: *mut Game, seconds: u64, what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while !ready() {
+        assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{what}: {}", text(g, ffxu_state));
+        assert!(Instant::now() < deadline, "{what}: {}", text(g, ffxu_state));
+        sleep(Duration::from_millis(15));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Growth {
+    next_ap: i32,
+    ap: u32,
+    slv: u8,
+}
+
+impl Growth {
+    fn gained_over(self, before: Self) -> bool {
+        self.slv > before.slv || (self.slv == before.slv && self.ap > before.ap)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct View {
+    in_battle: bool,
+    battle_active: bool,
+    active_party: Vec<u8>,
+    reserve_party: Vec<u8>,
+    has_monsters: bool,
+    growth: Vec<Growth>,
+}
+
+fn view(g: *mut Game) -> View {
+    let mut out = Buf {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+    assert_eq!(unsafe { ffxu_battle_view(g, &mut out) }, 1);
+    let b = unsafe { std::slice::from_raw_parts(out.ptr, out.len as usize) }.to_vec();
+    assert_eq!(&b[..4], b"FXBV");
+    let u16_at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
+    let u32_at = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+    let header = usize::from(u16_at(6));
+    let count = usize::from(b[30]);
+    let turns = usize::from(b[31]);
+    let gear_rows = usize::from(u16_at(34));
+    let size = usize::from(b[40]);
+    let chars = usize::from(b[41]);
+    let gear_row_size = usize::from(b[43]);
+    let window_rows = usize::from(b[48]);
+    let cells = usize::from(u16_at(64)) * usize::from(b[66]);
+    let compare = if b[68] != 0 { usize::from(b[69]) } else { 0 };
+    let reserve_count = usize::from(b[71]);
+    let target_bytes = 4 * (usize::from(b[72]) + usize::from(b[73]));
+
+    let mut active_party = Vec::new();
+    let mut has_monsters = false;
+    for i in 0..count {
+        let r = &b[header + i * size..][..size];
+        let idx = r[0];
+        if idx < 8 {
+            active_party.push(idx);
+        } else if idx >= 20 {
+            has_monsters = true;
+        }
+    }
+
+    let g_at = header + count * size + 8 * turns;
+    let growth = (0..chars)
+        .map(|c| {
+            let o = g_at + 12 * c;
+            Growth {
+                next_ap: u32_at(o).cast_signed(),
+                ap: u32_at(o + 4),
+                slv: b[o + 8],
+            }
+        })
+        .collect();
+
+    let mut reserve_at = g_at
+        + 12 * chars
+        + 4 * window_rows
+        + gear_rows * gear_row_size
+        + cells
+        + compare
+        + target_bytes;
+    let mut reserve_party = Vec::new();
+    for _ in 0..reserve_count {
+        assert!(reserve_at + 24 <= b.len());
+        reserve_party.push(b[reserve_at]);
+        let statuses = usize::from(b[reserve_at + 6]);
+        reserve_at += 24;
+        for _ in 0..statuses {
+            assert!(reserve_at < b.len());
+            let n = usize::from(b[reserve_at]);
+            reserve_at += 1 + n;
+        }
+    }
+
+    View {
+        in_battle: b[12] != 0,
+        battle_active: (b[75] & 2) != 0,
+        active_party,
+        reserve_party,
+        has_monsters,
+        growth,
+    }
+}
+
+fn tap_confirm(g: *mut Game) {
+    let update = || unsafe { ffxu_snapshot_update(g) };
+    let from = update();
+    unsafe { ffxu_scan_input(g, 0x1c, 1) };
+    wait_for(g, 5, "confirm held", || update() >= from + 2);
+    unsafe { ffxu_scan_input(g, 0x1c, 0) };
+    wait_for(g, 5, "confirm released", || update() >= from + 4);
+}
+
+fn fight_besaid_battle(g: *mut Game, label: &str) -> (Vec<u8>, Vec<u8>, Vec<Growth>, Vec<Growth>) {
+    let before = view(g).growth;
+    assert_eq!(before.len(), 18);
+    assert_eq!(unsafe { ffxu_request_battle(g, 3, 0, 0) }, 1);
+    wait_for(g, 90, &format!("{label}: enter battle"), || {
+        let v = view(g);
+        v.in_battle && v.battle_active && v.has_monsters && !v.active_party.is_empty()
+    });
+    let started = view(g);
+    let active = started.active_party.clone();
+    let reserve = started.reserve_party.clone();
+    eprintln!("{label}: active={active:?} reserve={reserve:?}");
+    assert!(
+        !reserve.is_empty(),
+        "{label}: expected reserve party members on devsave 11, got active={active:?} reserve={reserve:?}"
+    );
+
+    // Confirm through attacks and the battle results screen until back in free field control.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut left_battle = false;
+    while Instant::now() < deadline {
+        assert_eq!(unsafe { ffxu_is_running(g) }, 1, "{label}: {}", text(g, ffxu_state));
+        let v = view(g);
+        if !v.in_battle {
+            left_battle = true;
+            if unsafe { ffxu_save_availability(g) } == 1 {
+                break;
+            }
+            // Wait briefly for the fade/results transition before sending another confirm.
+            sleep(Duration::from_millis(200));
+            if unsafe { ffxu_save_availability(g) } == 1 {
+                break;
+            }
+        }
+        tap_confirm(g);
+        sleep(Duration::from_millis(80));
+    }
+    assert!(
+        left_battle && unsafe { ffxu_save_availability(g) } == 1,
+        "{label}: did not finish battle and results screen: {}",
+        text(g, ffxu_state)
+    );
+    let from = unsafe { ffxu_snapshot_update(g) };
+    wait_for(g, 10, &format!("{label}: settle after results"), || {
+        let cur = unsafe { ffxu_snapshot_update(g) };
+        cur >= from + 5
+    });
+    let after = view(g).growth;
+    (active, reserve, before, after)
+}
+
+#[test]
+fn ap_share_gives_reserve_and_active_party_ap_only_when_enabled() {
+    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
+        eprintln!("SKIP: ap_share live test (FFX_GAME_DIR is unset)");
+        return;
+    };
+    assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
+    assert_eq!(unsafe { ffxu_ap_share() }, 0, "AP share must default to off");
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let scratch = root
+        .join(".scratch/native")
+        .join(format!("ap-share-{}", std::process::id()));
+    let docs = scratch.join("documents");
+    let ini = docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster");
+    std::fs::create_dir_all(&ini).unwrap();
+    std::fs::write(docs.join(".ffxu-sandbox"), "FFX Unity private documents v1\n").unwrap();
+    std::fs::write(ini.join("GameSetting.ini"), "Language=en\r\n").unwrap();
+
+    let dir_c = CString::new(dir).unwrap();
+    let docs_c = CString::new(docs.to_str().unwrap()).unwrap();
+    let mut error = [0; 512];
+    let g = unsafe { ffxu_start(dir_c.as_ptr(), docs_c.as_ptr(), error.as_mut_ptr(), 512) };
+    assert!(
+        !g.is_null(),
+        "{}",
+        unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy()
+    );
+    struct Cleanup(*mut Game, std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            unsafe {
+                ffxu_set_ap_share(std::ptr::null_mut(), 0);
+                ffxu_stop(self.0, 10.0);
+            }
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+    let guard = Cleanup(g, scratch.clone());
+
+    let state = || -> serde_json::Value { serde_json::from_str(&text(g, ffxu_state)).unwrap() };
+    wait_for(g, 60, "boot", || {
+        state()["event_frame"].as_u64().is_some_and(|n| n > 5)
+            && unsafe { ffxu_snapshot_update(g) } > 30
+    });
+    unsafe {
+        ffxu_set_focus(g, 1);
+        ffxu_set_speed(g, 4.0);
+    }
+    // devsave 11 (Besaid falls): 5 joined party members (3 active + 2 reserve) and 3 unjoined (Auron, Rikku, Seymour).
+    assert_eq!(unsafe { ffxu_request_devsave(g, 11) }, 1);
+    wait_for(g, 60, "devsave 11", || {
+        let s = state();
+        s["story"].as_u64().is_some_and(|st| st > 100)
+            && s["event_frame"].as_u64().is_some_and(|n| n > 45)
+            && unsafe { ffxu_save_availability(g) } == 1
+    });
+    let _ = text(g, ffxu_request_results);
+
+    // 1. Vanilla (AP share OFF): reserve party members get 0 AP.
+    let (active_off, reserve_off, before_off, after_off) = fight_besaid_battle(g, "ap-share OFF");
+    assert!(
+        active_off.iter().any(|&c| after_off[usize::from(c)].gained_over(before_off[usize::from(c)])),
+        "at least one active party member should gain AP with AP share off"
+    );
+    for &r in &reserve_off {
+        let i = usize::from(r);
+        assert_eq!(
+            after_off[i], before_off[i],
+            "reserve member {r} must gain 0 AP while AP share is off"
+        );
+    }
+
+    // 2. AP share ON: every active AND joined reserve party member gets AP; unjoined members stay at 0 gain.
+    unsafe { ffxu_set_ap_share(g, 1) };
+    assert_eq!(unsafe { ffxu_ap_share() }, 1);
+
+    let (active_on, reserve_on, before_on, after_on) = fight_besaid_battle(g, "ap-share ON");
+    for &c in active_on.iter().chain(reserve_on.iter()) {
+        let i = usize::from(c);
+        assert!(
+            after_on[i].gained_over(before_on[i]),
+            "party member {c} must gain AP with AP share on (before={:?}, after={:?})",
+            before_on[i],
+            after_on[i]
+        );
+    }
+    for c in 0u8..8 {
+        if !active_on.contains(&c) && !reserve_on.contains(&c) {
+            let i = usize::from(c);
+            assert_eq!(
+                after_on[i], before_on[i],
+                "unjoined character {c} must NOT gain AP with AP share on"
+            );
+        }
+    }
+
+    unsafe { ffxu_set_ap_share(g, 0) };
+    assert_eq!(unsafe { ffxu_ap_share() }, 0);
+    assert_eq!(unsafe { ffxu_stop(g, 10.0) }, 1);
+    std::mem::forget(guard);
+    std::fs::remove_dir_all(scratch).unwrap();
+}

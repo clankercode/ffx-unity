@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.Saves;
+using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine.InputSystem;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -140,6 +141,7 @@ namespace FFXU.Runtime.UI
         internal PickupFeed Pickups => _pickups;
         private bool? _pickupToasts;
         private bool? _messageSkipFast;
+        private bool? _apShare;
         private long _decoded = -1;
         private int _lookRevision = Looks.LiveLook.Revision;
         private bool _reportedFailure, _startup;
@@ -379,7 +381,11 @@ namespace FFXU.Runtime.UI
             if (RoomMap.MapView.Active) why.Append("map; ");
             if (StateOverlay.FullOpen) why.Append("F12 tools; ");
             if (GameHost.Instance is not { Started: true } host) why.Append("no running game; ");
-            else if (host.Captured) why.Append("input captured; ");
+            else
+            {
+                if (host.Captured) why.Append("input captured; ");
+                if (host.View.Current is { SphereGrid: { Open: true } }) why.Append("sphere-grid; ");
+            }
             if (Battle?.End is { Open: true }) why.Append("spoils; ");
             if (Battle is { ReserveOpen: true }) why.Append("battle-party; ");
             for (int i = 0; i < _menus.Count; i++)
@@ -392,6 +398,7 @@ namespace FFXU.Runtime.UI
                 || _field is { FormationOpen: true } or { PickerOpen: true } or { AnyPageOpen: true }
                 || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
+            if (host.View.Current is { SphereGrid: { Open: true } }) return true;
             if (Battle?.End is { Open: true } || Battle is { ReserveOpen: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
                 if (_menus[i].Shown) return true;
@@ -426,6 +433,9 @@ namespace FFXU.Runtime.UI
             // lane B98 (msg-skip): push the Fast/Classic setting into the native core on startup and live changes.
             bool msgSkipFast = MessageSkip.Active;
             if (_messageSkipFast != msgSkipFast) { _messageSkipFast = msgSkipFast; game.SetMessageSkip(msgSkipFast); }
+            // Optional full-party AP share: push Off/On into the native core on startup and live changes.
+            bool apShare = ApShare.Active;
+            if (_apShare != apShare) { _apShare = apShare; game.SetApShare(apShare); }
             try
             {
                 if (!_startup)
@@ -537,8 +547,10 @@ namespace FFXU.Runtime.UI
                 // lane B30: the field menu's backdrop, under its windows. It waits for the Esc menu's warm-up (the
                 // two share the one capture) and steps aside while the Esc menu, a save screen or name entry is up.
                 bool fieldMenuOverlay = Pause.Blocking || _saveScreen != 0 || NameEntry.Open;
-                _fieldBackdrop.Tick(Pause.Warm && FieldMenuBackdrop.Shows(s, Looks.LiveLook.Classic, fieldMenuOverlay),
-                    fieldMenuOverlay || Looks.LiveLook.Classic);
+                bool vanillaGridBg = SphereGridBackgroundRules.Active();
+                bool onSphereGrid = s.SphereGrid != null && s.SphereGrid.Open;
+                _fieldBackdrop.Tick(Pause.Warm && FieldMenuBackdrop.Shows(s, Looks.LiveLook.Classic, fieldMenuOverlay, vanillaGridBg),
+                    fieldMenuOverlay || Looks.LiveLook.Classic || (vanillaGridBg && onSphereGrid));
                 // lane B50: the battle results' glass/blur/dim backdrop, over its pre-fade overworld/battle capture.
                 Battle.End.TickBackdrop(s, Pause.Warm, Looks.LiveLook.Classic, fieldMenuOverlay);
                 // Game message windows are added to the root as they appear, so they would paint over the menu.
@@ -552,7 +564,7 @@ namespace FFXU.Runtime.UI
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
                     if (!saveBlocking) _menus[i].Pump(host, now, Pause.Blocking);
-                _field.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open, now);
+                _field.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen, now);
                 Shop.Pump(host, s, Pause.Blocking || saveBlocking || NameEntry.Open, now);
             }
             catch (Exception e)
