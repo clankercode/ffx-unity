@@ -153,6 +153,285 @@ namespace FFXU.Tests.EditMode
             var rhs = ModelRetarget.MirrorX(t) * ModelRetarget.MirrorX(b);
             for (int i = 0; i < 16; i++)
                 Assert.AreEqual(lhs[i], rhs[i], 1e-4f);
+
+            // Lane B158: MirrorX(Quaternion) must agree with MirrorX(Matrix4x4.Rotate(q)).
+            var q = Quaternion.Euler(37f, -112f, 64f);
+            var mq = ModelRetarget.MirrorX(q);
+            var mm = ModelRetarget.MirrorX(Matrix4x4.Rotate(q)).rotation;
+            Assert.Less(Quaternion.Angle(mq, mm), 1e-3f);
+            Assert.Less(Quaternion.Angle(ModelRetarget.MirrorX(mq), q), 1e-3f);
+        }
+
+        [Test]
+        public void ModelRetargetDisambiguatesHeadFromWristAndReleasesLegacyDummyJaw()
+        {
+            // Synthetic rig combining Tidus/Yuna/Lulu (lateral wrists with many unmatched finger bones)
+            // and Auron/Kimahri/Lulu/Seymour (legacy unskinned dummy jaw directly under Head).
+            var low = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(low, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);                        // root
+            AddBone(low, 1, 0, new Vector3(0f, -12f, 0f), Quaternion.identity, skinned: true);             // head
+            AddBone(low, 2, 1, new Vector3(0f, -11.5f, 0.4f), Quaternion.identity, skinned: true);         // low jaw (leaf)
+            AddBone(low, 3, 0, new Vector3(-4f, -8f, 0f), Quaternion.identity, skinned: true);             // L wrist
+            AddBone(low, 4, 3, new Vector3(-4.2f, -7.5f, 0.2f), Quaternion.identity, skinned: true);       // L finger
+
+            var high = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(high, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);                       // root
+            AddBone(high, 1, 0, new Vector3(0f, -12f, 0f), Quaternion.identity, skinned: true);            // head
+            AddBone(high, 2, 1, new Vector3(0f, -11.5f, 0.4f), Quaternion.identity, skinned: false);       // legacy dummy jaw (sk=0)
+            // faceRoot sits slightly offset from head with its own facial coordinate frame (so Pass 1 does not match it).
+            AddBone(high, 3, 1, new Vector3(0f, -12.25f, 0.08f), Quaternion.Euler(0f, 90f, 0f), skinned: true);
+            // real jaw under faceRoot with opposite local orientation (dot = -1) + 3 skinned lip/chin children
+            AddBone(high, 4, 3, new Vector3(0f, -11.3f, 0.55f), Quaternion.Euler(0f, 180f, 0f), skinned: true);
+            AddBone(high, 5, 4, new Vector3(0f, -11.1f, 0.7f), Quaternion.identity, skinned: true);
+            AddBone(high, 6, 4, new Vector3(0.2f, -11.2f, 0.65f), Quaternion.identity, skinned: true);
+            AddBone(high, 7, 4, new Vector3(-0.2f, -11.2f, 0.65f), Quaternion.identity, skinned: true);
+            AddBone(high, 8, 0, new Vector3(-4f, -8f, 0f), Quaternion.identity, skinned: true);            // L wrist
+            // Add 24 facial skinned bones under faceRoot (elem 3).
+            int nextElem = 9;
+            for (int i = 0; i < 24; i++)
+                AddBone(high, nextElem++, 3, new Vector3((i % 5 - 2) * 0.1f, -12.3f - (i / 5) * 0.1f, 0.5f), Quaternion.identity, skinned: true);
+            // Add 26 unmatched lateral skinned finger bones under L wrist (elem 8) — more than head if midline weren't checked!
+            for (int i = 0; i < 26; i++)
+                AddBone(high, nextElem++, 8, new Vector3(-4.2f - (i % 5) * 0.1f, -7.5f + (i / 5) * 0.1f, 0.2f), Quaternion.identity, skinned: true);
+
+            var map = ModelRetarget.BuildFromBones("c006", low, "c106", high, retargetFingers: true, retargetJaw: true);
+            Assert.AreEqual(1, map.HeadHighElement, "Head must be the midline head, never a lateral wrist.");
+            Assert.AreEqual(1, map.HeadLowElement);
+            Assert.AreEqual(4, map.JawHighElement, "Real jaw under faceRoot must be mapped.");
+            Assert.AreEqual(2, map.JawLowElement);
+            Assert.IsTrue(map.HighToLowElement.TryGetValue(4, out int jawLow) && jawLow == 2);
+            Assert.IsFalse(map.HighToLowElement.ContainsKey(2), "Legacy dummy jaw directly under head must be released.");
+            Assert.IsTrue(map.HighOffsets.TryGetValue(4, out var jawOff), "Opposite-rest jaw must receive a rest-frame offset.");
+            Assert.Greater(Quaternion.Angle(Quaternion.identity, jawOff.rotation), 170f);
+        }
+
+        [Test]
+        public void ModelRetargetJawOffsetCompensatesTiltedHeadBindPose()
+        {
+            // Seymour c008->c108 case: high head matches low head in Pass 2 (chain) with a 10.55 deg bind-pose tilt.
+            // Jaw offset must be computed in head-local space so jaw-to-faceRoot angle is 0.0 deg at rest.
+            var low = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(low, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            AddBone(low, 1, 0, new Vector3(0f, -17.46f, -0.10f), Quaternion.identity, skinned: true);
+            AddBone(low, 2, 1, new Vector3(0f, -17.66f, -0.20f), Quaternion.Euler(0f, 0f, -12f), skinned: true);
+
+            var high = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(high, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            // High head shifted 0.06 (misses Pass 1, matched by Pass 2 chain) and tilted 10.55 deg from low head.
+            Quaternion headTilt = Quaternion.Euler(0f, 0f, 10.55f);
+            AddBone(high, 1, 0, new Vector3(0.06f, -17.46f, -0.10f), headTilt, skinned: true,
+                localOverride: (new Vector3(0f, -17.46f, -0.10f), headTilt));
+            // faceRoot under tilted head + jaw with opposite orientation + 24 facial skinned bones.
+            AddBone(high, 3, 1, new Vector3(0.06f, -18.23f, -0.34f), headTilt * Quaternion.Euler(0f, 90f, 0f), skinned: true);
+            AddBone(high, 4, 3, new Vector3(0.06f, -17.90f, -0.44f), headTilt * Quaternion.Euler(0f, 180f, 0f), skinned: true);
+            AddBone(high, 5, 4, new Vector3(0.06f, -17.80f, -0.30f), headTilt, skinned: true);
+            AddBone(high, 6, 4, new Vector3(0.20f, -17.85f, -0.35f), headTilt, skinned: true);
+            int nextElem = 7;
+            for (int i = 0; i < 24; i++)
+                AddBone(high, nextElem++, 3, new Vector3((i % 5 - 2) * 0.1f, -18.3f - (i / 5) * 0.1f, -0.3f), headTilt, skinned: true);
+
+            var map = ModelRetarget.BuildFromBones("c008", low, "c108", high, retargetFingers: true, retargetJaw: true);
+            Assert.AreEqual(4, map.JawHighElement);
+            Assert.AreEqual(2, map.JawLowElement);
+            Assert.IsTrue(map.HighOffsets.TryGetValue(4, out var jawOffU));
+
+            // Simulate BoneDriver at rest: headHigh = lowHeadCur, faceRoot = headHigh * faceRootLocalU,
+            // highJawCur = lowJawCur * jawOffU -> highJawLocal must equal highJawRestLocal (0.0 deg error!).
+            Matrix4x4 lowHeadU = ModelRetarget.MirrorX(low[1].World);
+            Matrix4x4 lowJawU = ModelRetarget.MirrorX(low[2].World);
+            Matrix4x4 faceRootLocalU = ModelRetarget.MirrorX(high[1].World.inverse * high[3].World);
+            Matrix4x4 highJawCurU = lowJawU * jawOffU;
+            Matrix4x4 faceRootCurU = lowHeadU * faceRootLocalU;
+            Quaternion liveJawLocalU = (faceRootCurU.inverse * highJawCurU).rotation;
+            Assert.Less(Quaternion.Angle(map.HighJawRestLocal, liveJawLocalU), 0.05f,
+                "Jaw local rotation at rest must match HighJawRestLocal even when high/low heads differ by 10.55 deg.");
+        }
+
+        [Test]
+        public void ModelRetargetRepairsRolledEyeballGimbalAndSparesNeutralEyes()
+        {
+            Quaternion pitchRot = Quaternion.Euler(0f, 90f, 0f);
+            Quaternion neutralYaw = Quaternion.Inverse(pitchRot);
+            // Kimahri c104 bug: yaw bone exported rolled ~129 deg away from Inverse(pitch).
+            Quaternion rolledYaw = Quaternion.Euler(129f, -90f, 0f);
+
+            var low = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(low, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            AddBone(low, 1, 0, new Vector3(0f, -12f, 0f), Quaternion.identity, skinned: true);
+
+            var high = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(high, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            AddBone(high, 1, 0, new Vector3(0f, -12f, 0f), Quaternion.identity, skinned: true);
+            AddBone(high, 2, 1, new Vector3(0f, -12.25f, 0.08f), Quaternion.Euler(0f, 90f, 0f), skinned: true); // faceRoot
+            // Rolled left eyeball gimbal (elems 3 -> 4 -> 5)
+            AddBone(high, 3, 2, new Vector3(0.4f, -12.6f, 0.5f), rolledYaw, skinned: true, localOverride: (new Vector3(0.4f, -0.35f, 0.42f), rolledYaw));
+            AddBone(high, 4, 3, new Vector3(0.4f, -12.6f, 0.5f), pitchRot, skinned: true, localOverride: (Vector3.zero, pitchRot));
+            AddBone(high, 5, 4, new Vector3(0.4f, -12.6f, 0.5f), Quaternion.identity, skinned: true, localOverride: (Vector3.zero, Quaternion.identity));
+            // Neutral right eyeball gimbal (elems 6 -> 7 -> 8)
+            AddBone(high, 6, 2, new Vector3(-0.4f, -12.6f, 0.5f), neutralYaw, skinned: true, localOverride: (new Vector3(-0.4f, -0.35f, 0.42f), neutralYaw));
+            AddBone(high, 7, 6, new Vector3(-0.4f, -12.6f, 0.5f), pitchRot, skinned: true, localOverride: (Vector3.zero, pitchRot));
+            AddBone(high, 8, 7, new Vector3(-0.4f, -12.6f, 0.5f), Quaternion.identity, skinned: true, localOverride: (Vector3.zero, Quaternion.identity));
+            int nextElem = 9;
+            for (int i = 0; i < 24; i++)
+                AddBone(high, nextElem++, 2, new Vector3((i % 5 - 2) * 0.1f, -12.2f, 0.4f), Quaternion.identity, skinned: true);
+
+            var map = ModelRetarget.BuildFromBones("c004", low, "c104", high, retargetFingers: true, retargetJaw: true);
+            Assert.AreEqual(1, map.EyeballRestFixes, "Exactly one rolled eyeball gimbal should be repaired.");
+            Assert.IsTrue(map.RestRotationOverrides.TryGetValue(3, out var fixedRot), "Rolled eyeball yaw bone must get neutral rest override.");
+            Assert.IsFalse(map.RestRotationOverrides.ContainsKey(6), "Already-neutral eyeball yaw bone must not be touched.");
+            Assert.Less(Quaternion.Angle(fixedRot, ModelRetarget.MirrorX(neutralYaw)), 1e-2f);
+        }
+
+        [Test]
+        public void ModelRetargetMapsCoherentFingerChainsForFlippedThumbsTuckedWristAndKimahriGripBones()
+        {
+            var low = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(low, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            // Tucked wrist near midline (x = 0.18, like Auron c003->c103 H[168]) with an intermediate low palm hub (56/104)
+            AddBone(low, 1, 0, new Vector3(0.18f, -6f, 1.0f), Quaternion.identity, skinned: true);
+            AddBone(low, 2, 1, new Vector3(0.18f, -5.9f, 1.0f), Quaternion.identity, skinned: true); // low palm hub (>=3 skinned kids)
+            // Right wrist with 11+ descendants: 5 finger roots + 5 skinned grip bones (like Kimahri c004 28/55)
+            AddBone(low, 20, 0, new Vector3(-4.0f, -6f, 0.5f), Quaternion.identity, skinned: true);
+
+            var high = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(high, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            AddBone(high, 1, 0, new Vector3(0.18f, -6f, 1.0f), Quaternion.identity, skinned: true);
+            AddBone(high, 20, 0, new Vector3(-4.0f, -6f, 0.5f), Quaternion.identity, skinned: true);
+
+            // Add 5 finger chains on tucked wrist (1): high 3-phalanx fingers have slightly shifted bases and tilted local axes
+            // (so they belong to the finger pass, not Pass 1), and thumb (f=0) sits at exact low pos with 180-deg flipped axes
+            // (verifying Pass 2's orientation guard does not steal it without an offset).
+            int lowNext = 3, highNext = 3;
+            var lowThumbElems = new int[5];
+            var highThumbElems = new int[5];
+            for (int f = 0; f < 5; f++)
+            {
+                float zOff = 1.2f + f * 0.25f;
+                int lf0 = lowNext++;
+                int lf1 = lowNext++;
+                lowThumbElems[f] = lf0;
+                AddBone(low, lf0, 2, new Vector3(0.25f, -5.7f, zOff), Quaternion.identity, skinned: true);
+                AddBone(low, lf1, lf0, new Vector3(0.25f, -5.3f, zOff), Quaternion.identity, skinned: true);
+
+                Quaternion hfRot = f == 0 ? Quaternion.Euler(0f, 180f, 0f) : Quaternion.Euler(0f, 25f, 0f);
+                float baseShift = f == 0 ? 0f : 0.08f;
+                int hf0 = highNext++;
+                int hf1 = highNext++;
+                int hf2 = highNext++;
+                highThumbElems[f] = hf0;
+                AddBone(high, hf0, 1, new Vector3(0.25f, -5.7f + baseShift, zOff), hfRot, skinned: true);
+                AddBone(high, hf1, hf0, new Vector3(0.25f, -5.5f + baseShift, zOff), hfRot, skinned: true);
+                AddBone(high, hf2, hf1, new Vector3(0.25f, -5.3f + baseShift, zOff), hfRot, skinned: true);
+            }
+
+            // Add 5 finger chains + 5 skinned grip bones (matched 1:1) on Kimahri-style right wrist (20).
+            int lowRNext = 21, highRNext = 21;
+            for (int g = 0; g < 5; g++)
+            {
+                int ge = lowRNext++;
+                int hge = highRNext++;
+                Vector3 gp = new Vector3(-4.0f, -6.1f - g * 0.15f, 0.5f);
+                AddBone(low, ge, 20, gp, Quaternion.identity, skinned: true);
+                AddBone(high, hge, 20, gp, Quaternion.identity, skinned: true);
+            }
+            var lowRFingers = new int[5];
+            var highRFingers = new int[5];
+            for (int f = 0; f < 5; f++)
+            {
+                float zOff = 0.7f + f * 0.25f;
+                int lf0 = lowRNext++;
+                int lf1 = lowRNext++;
+                lowRFingers[f] = lf0;
+                AddBone(low, lf0, 20, new Vector3(-4.2f, -5.7f, zOff), Quaternion.identity, skinned: true);
+                AddBone(low, lf1, lf0, new Vector3(-4.2f, -5.3f, zOff), Quaternion.identity, skinned: true);
+
+                Quaternion hfRot = Quaternion.Euler(0f, 25f, 0f);
+                int hf0 = highRNext++;
+                int hf1 = highRNext++;
+                int hf2 = highRNext++;
+                highRFingers[f] = hf0;
+                AddBone(high, hf0, 20, new Vector3(-4.2f, -5.62f, zOff), hfRot, skinned: true);
+                AddBone(high, hf1, hf0, new Vector3(-4.2f, -5.42f, zOff), hfRot, skinned: true);
+                AddBone(high, hf2, hf1, new Vector3(-4.2f, -5.22f, zOff), hfRot, skinned: true);
+            }
+
+            var map = ModelRetarget.BuildFromBones("c004", low, "c104", high, retargetFingers: true, retargetJaw: true);
+            Assert.AreEqual(30, map.FingerMatches, "All 30 phalanxes across both wrists (15 + 15) must map via finger pass.");
+            // Flipped thumb on tucked wrist must map to low thumb WITH a rest offset (not stolen without offset by Pass 2).
+            Assert.IsTrue(map.HighToLowElement.TryGetValue(highThumbElems[0], out int mappedThumb));
+            Assert.AreEqual(lowThumbElems[0], mappedThumb);
+            Assert.IsTrue(map.HighOffsets.TryGetValue(highThumbElems[0], out var thumbOff));
+            Assert.Greater(Quaternion.Angle(Quaternion.identity, thumbOff.rotation), 170f);
+            // Kimahri-style right wrist fingers must map coherently 1:1.
+            for (int f = 0; f < 5; f++)
+            {
+                Assert.IsTrue(map.HighToLowElement.TryGetValue(highRFingers[f], out int lf));
+                Assert.AreEqual(lowRFingers[f], lf, $"Right finger {f} root must map to matching low finger.");
+            }
+        }
+
+        [Test]
+        public void HighDetailClothRetargetBarycentricProjectionAndEvalTriangle()
+        {
+            Vector3 a = new Vector3(0f, 0f, 0f);
+            Vector3 b = new Vector3(2f, 0f, 0f);
+            Vector3 c = new Vector3(0f, 2f, 0f);
+
+            // Interior point elevated along +Z normal by 0.25.
+            float d2 = HighDetailClothRetarget.ClosestPointOnTriangle(new Vector3(0.5f, 0.5f, 0.25f), a, b, c, out float u, out float v, out float w);
+            Assert.AreEqual(0.0625f, d2, 1e-5f);
+            Assert.AreEqual(0.5f, u, 1e-4f);
+            Assert.AreEqual(0.25f, v, 1e-4f);
+            Assert.AreEqual(0.25f, w, 1e-4f);
+
+            // Evaluate after translating and rotating triangle by 90 deg around X (normal moves from +Z to -Y).
+            var rot = Quaternion.Euler(90f, 0f, 0f);
+            Vector3 shift = new Vector3(10f, 3f, -2f);
+            Vector3 qa = shift + rot * a, qb = shift + rot * b, qc = shift + rot * c;
+            var bind = new ClothRetargetMap.TriBind(0, 1, 2, u, v, w, 0.25f);
+            HighDetailClothRetarget.EvalTriangle(qa, qb, qc, 1f, 0.5f, 0.5f, bind, out var outPos, out float outW);
+            Vector3 expected = shift + rot * new Vector3(0.5f, 0.5f, 0.25f);
+            Assert.Less(Vector3.Distance(expected, outPos), 1e-4f);
+            Assert.AreEqual(0.75f, outW, 1e-4f);
+
+            // Exterior vertex clamping.
+            float dv2 = HighDetailClothRetarget.ClosestPointOnTriangle(new Vector3(-1f, -1f, 0f), a, b, c, out u, out v, out w);
+            Assert.AreEqual(2f, dv2, 1e-5f);
+            Assert.AreEqual(1f, u, 1e-5f);
+            Assert.AreEqual(0f, v, 1e-5f);
+            Assert.AreEqual(0f, w, 1e-5f);
+        }
+
+        private static void AddBone(
+            Dictionary<int, ModelRetarget.GltfBone> dict,
+            int elem,
+            int parentElem,
+            Vector3 worldPos,
+            Quaternion worldRot,
+            bool skinned,
+            (Vector3 pos, Quaternion rot)? localOverride = null)
+        {
+            var world = Matrix4x4.TRS(worldPos, worldRot, Vector3.one);
+            Vector3 lp;
+            Quaternion lr;
+            if (localOverride.HasValue)
+            {
+                lp = localOverride.Value.pos;
+                lr = localOverride.Value.rot;
+            }
+            else if (parentElem >= 0 && dict.TryGetValue(parentElem, out var pb))
+            {
+                var loc = pb.World.inverse * world;
+                lp = loc.GetColumn(3);
+                lr = loc.rotation;
+            }
+            else
+            {
+                lp = worldPos;
+                lr = worldRot;
+            }
+            var local = Matrix4x4.TRS(lp, lr, Vector3.one);
+            dict[elem] = new ModelRetarget.GltfBone(elem, parentElem, lp, lr, local, world, skinned);
         }
 
         [Test]
