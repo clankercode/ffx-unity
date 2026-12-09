@@ -1413,6 +1413,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - F7 to Classic and back: hair motion stops in Classic and comes back in Remastered.
      Result:
 
+182. **Aeon preview card when summoning** (B189 aeon-preview, 013abbe8; build 110). Your report mihn02 0058.
+     - In any battle where Yuna has aeons, open Summon (and Grand Summon if you have it). Moving over an aeon shows
+       a card: its name, a turning 3D model or live portrait, HP/MP/Overdrive bars, 8 stats, Special Attack and
+       Overdrive. Magus Sisters show all three sisters.
+     - Keyboard, pad and mouse hover all move the card; no overlap at 4:3 or 1280×720.
+     - F7 to Classic: the card turns navy like the other Classic windows.
+     - The card hides when you summon, close the list, the battle ends or you press Esc.
+     - Equip › Weapon/Armor: the compare pane is still beside the list.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

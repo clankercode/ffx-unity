@@ -750,7 +750,12 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   B185 hair's merge: both edit one line in `ClassicLibrary.ApplyInstanceMeshes` (keep B185's hair block, then
   `SwapSkinnedMesh`, set HairInfo only if the swap succeeds); keep both `ClothView` field blocks; clear B185's
   `_clusterFilters` per slot when `ActorClothRevision` changes.
-- **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
+- **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high). **Landed
+  013abbe8** (owner check 182; agy Neon review: land with follow-ups, 3 fixes: Magus Sisters 0x30ff broke the whole
+  preview, preview fallback trap 0.199 → 0.014 ms/frame + dispose/hidden-tick, STATUS_ROM cache + FXAE buffer
+  reuse). Native 460/0/3, EditMode 256/256, live 9/9 cards both looks, GearComparePane PASS, sweep 3/3.
+  Follow-ups: a live Magus Sisters card on a devsave that has them; compare against the native Aeons screen; Lua
+  `battle.aeons()`.
 - **Blitzball dropped to ×1; battle intro music stuttered above ×1** (owner 2026-12-10). **Lane B190
   `speed-fixes`** (Opus medium). **Landed b09cf352** (owner check 178, check 165 updated; agy Neon review: land, 2
   fixes with tests). Blitzball: FFXU's booster-map rule fired in the blitzball pool; it now skips while the game's
