@@ -67,7 +67,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Gamepad action bar items below the on-screen keyboard grid.</summary>
-        internal enum OskAction { Space, Backspace, Default, NextPage, Confirm }
+        internal enum OskAction { Space, Backspace, Default, NextPage, Cancel, Confirm }
 
         internal sealed class OskPage
         {
@@ -143,6 +143,13 @@ namespace FFXU.Runtime.UI
             if (session.target < 0) return "Enter Password";
             if (!string.IsNullOrWhiteSpace(session.default_name)) return $"Name {session.default_name}";
             return "Enter Name";
+        }
+
+        internal static string RenameTitle(NameEntrySession session)
+        {
+            if (!string.IsNullOrWhiteSpace(session.default_name)) return $"Rename {session.default_name}";
+            if (!string.IsNullOrWhiteSpace(session.current_name)) return $"Rename {session.current_name}";
+            return "Rename Character";
         }
 
         internal static string InitialText(NameEntrySession session)
