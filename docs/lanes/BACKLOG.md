@@ -775,7 +775,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   looks, sweep 3/3. Follow-ups: the enemy-aeon kill is not run live (needs an HP-write test hook or a devsave near
   that kill); `AeonKoSelfTest` needs `--language=en` (match by kernel id); dissolve smoothness at ×2/×4 and a
   20-battle leak run not measured; `PyreSmoke.SmokeWidthScale` hardcodes 12f; magic 279's opaque white quads.
-- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
+- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`. **Landed
+  783cbd4e** (owner check 183; agy Neon review: land with follow-ups, 5 fixes: Set-Up HP read next EXP (v62 → v60)
+  and Tidus/Wakka shown as #0/#1, spurious MessageView row lines on blank tails (482-table census, non-blitz menus
+  pixel-identical), Mark card over the choice window + Classic look + only pass/shoot techs, Mod API 7 `holder_hp`/
+  `techs` with 0 techs + `ball` guard, live equipped-tech capture). Native 455 + clippy clean, EditMode 202/202,
+  `--blitz-menus` x-boss PASS both looks, sweep 3/3. Follow-ups: nudge the Mark card down when the game's `w0` tech
+  line is open (Graav); Set Techs cell text sits high in its row.
+- **Battle fire: Lulu's Fire, Auron's flame sword, Dual Horn** (owner 2026-12-09 2002/2010/2225/2233). **Lane B178
+  `battle-fire`** (Opus). **Landed 2a69d7f8** (owner check 184; agy Neon review: land, 3 fixes: turning weapon fire
+  or the fire look off now restores the game's sprites, weapon swaps/rebuilds leave no stale fire + zero-length
+  blades keep blade style, elongation cached per model + bool-only `IsWeaponShown`). Lead merge kept both sides of
+  `ModdingTests` (B180's `ReadBlitzState` + B178's `blade_fire`/`gear_fire`). EditMode 354/354, native 456/0/3,
+  sweep 3/3, cost within noise. Follow-up: on long blades the 4 plumes read as separate cones; denser sheet or
+  Classic blades if the owner prefers.
 - **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
   own Neon session; left for it.
 
