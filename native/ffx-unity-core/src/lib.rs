@@ -9,6 +9,7 @@ mod audio;
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
 mod buses; // lane B24 (audio-buses)
+mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod cloth_note;
@@ -53,6 +54,7 @@ mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod sensor; // lane B48 (sensor)
 mod shop; // lane B102 (shop)
+mod skeleton_bounds; // lane B195 (cutscene-smooth): native fast path for updateBoundsFromSkeleton
 mod snapshots;
 mod spoil_gear; // lane B182 (menus-2): the results screen's gear won, with abilities
 mod state;
