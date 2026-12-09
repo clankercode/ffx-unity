@@ -260,23 +260,20 @@ namespace FFXU.Runtime
                     ui.Pause.Open(host, game, false);
                     Next(Phase.BattleHome, now); break;
                 case Phase.BattlePage when page.Listed && elapsed > .7:
-                    if (!Button(page, 0, "Load · Not in battle", false) || !Button(page, 5, "Quick save · Not in battle", false)
-                        || !Button(page, 6, "Load the latest quick save · Not in battle", false)) break;
+                    // lane B148: Load works in battle (the battle is left first); saving stays off
+                    if (!Button(page, 0, "Load", true) || !Button(page, 5, "Quick save · Not in battle", false)
+                        || !Button(page, 6, "Load the latest quick save", true)) break;
                     if (!page.SelectForTest(false, false, _undoId)) break;
                     Next(Phase.BattleShot, now); break;
                 case Phase.BattleShot when elapsed > 1:
-                    if (!Button(page, 0, "Load · Not in battle", false) || !Button(page, 1, "Keep as a save", true)) break;
+                    if (!Button(page, 0, "Load", true) || !Button(page, 1, "Keep as a save", true)) break;
                     if (ui.BattleHudShown) { Fail("the battle's turn order, gauges and commands show through the Saves page"); break; }
                     if (ui.SaveNoticeShown) { Fail($"a notice from before the page covers it in battle: '{ui.SaveNotice}'"); break; }
                     Debug.Log("ffx selftest: ok   in battle the HUD is off screen under the Esc menu, and no older notice covers the page");
                     Shot("saves-menu-battle");
                     Next(Phase.BattleKeep, now); break;
                 case Phase.BattleKeep when elapsed > .7:
-                    page.PressForTest(0);
-                    Keys(ui, up: true); // no usable button on the bar: the list keeps the cursor
-                    if (page.Confirming || page.ZoneName != "List") { Fail($"a disabled Load or bar could be reached in battle (zone {page.ZoneName})"); break; }
-                    Keys(ui, confirm: true); // the first usable action is Keep as a save
-                    Keys(ui, confirm: true);
+                    page.PressForTest(1); // Keep as a save (Load is usable in battle since lane B148)
                     Next(Phase.BattleKeeping, now); break;
                 case Phase.BattleKeeping when page.Listed && elapsed > 1 && page.Selected != null:
                     if (!Kept(page, 2, _undoId, "Before loading Save 1", "Q-3")) break;
@@ -320,7 +317,7 @@ namespace FFXU.Runtime
                     if (page.Status != "Deleted." || File.Exists(deleted) || File.Exists(deleted + ".json") || File.Exists(deleted + ".png")
                         || Length(deleted + ".bak") != SaveLibrary.SaveSize)
                     { Fail($"after Delete in battle: status '{page.Status}', file {Length(deleted)}, backup {Length(deleted + ".bak")}"); break; }
-                    Debug.Log("ffx selftest: ok   in battle: Keep as a save, Rename and Delete worked; Load and Quick save were off with the reason");
+                    Debug.Log("ffx selftest: ok   in battle: Keep as a save, Rename and Delete worked; Load was on, Quick save off with the reason");
                     Keys(ui, back: true);
                     if (ui.Pause.Screen != "Home" || ui.Pause.Cursor != (int)PauseView.HomeRow.Saves || ui.SavesPageOpen)
                     { Fail($"Back from the page: menu {ui.Pause.Screen}, cursor {ui.Pause.Cursor}, page open {ui.SavesPageOpen}"); break; }
@@ -329,7 +326,7 @@ namespace FFXU.Runtime
                 case Phase.BattleQuit when elapsed > .3:
                     if (ui.Pause.RowCountForTest != 2) { Fail("the Quit page offers Quick save and quit in battle"); break; }
                     ui.Pause.Resume();
-                    Finish(true, FieldSummary + "; in battle (" + s.World.Level + "): Load and Quick save disabled with 'Not in battle', "
+                    Finish(true, FieldSummary + "; in battle (" + s.World.Level + "): Load enabled (B148), Quick save disabled with 'Not in battle', "
                         + "Keep as a save, Rename and Delete worked, and the pure-run setting hid Quick save and Keep only");
                     break;
 

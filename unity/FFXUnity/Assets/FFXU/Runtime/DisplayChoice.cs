@@ -2,6 +2,7 @@
 // Width/Height 0 and WindowMode/Monitor -1 mean Current: leave whatever the window opened at.
 using System;
 using System.Globalization;
+using UnityEngine;
 
 namespace FFXU.Runtime
 {
@@ -30,6 +31,9 @@ namespace FFXU.Runtime
 
         internal static DisplayChoice FromSaved(int width, int height, int windowMode, int monitor) =>
             new DisplayChoice(width, height, windowMode, monitor, false, false, false);
+
+        internal DisplayChoice WithWindowMode(int windowMode) =>
+            new DisplayChoice(Width, Height, windowMode, Monitor, SizeFromCommandLine, ModeFromCommandLine, MonitorFromCommandLine);
 
         /// <summary>
         /// The size, mode and monitor this run uses. A command-line value replaces the saved one for the run only.
@@ -119,12 +123,12 @@ namespace FFXU.Runtime
         /// <summary>This run was started with a size: nothing it does, including a drag, is written over the saved choice.</summary>
         internal void CommandLine(int width, int height) { _cli = true; _cliW = width; _cliH = height; }
         /// <summary>The player chose Current: keep that, and don't save the size the window already has.</summary>
-        internal void HoldCurrent(int width, int height)
+        internal void HoldCurrent(int width, int height, double now = 0)
         {
             _opened = true;
             _openW = width;
             _openH = height;
-            _openSince = 0;
+            _openSince = now;
             SavedWidth = SavedHeight = 0;
             _pending = false;
             _expect = false;
@@ -238,6 +242,123 @@ namespace FFXU.Runtime
             if (now >= _until) { Pending = false; return false; }
             if (now <= _appliedAt) return false;
             _appliedAt = now;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Lane B155 (f11-movie-fill): remembers the last windowed size and position, and computes the next mode and
+    /// target resolution when F11 toggles between windowed and borderless fullscreen. Pure, for EditMode tests.
+    /// </summary>
+    internal struct FullscreenToggle
+    {
+        internal const int DefaultWindowedWidth = 1280, DefaultWindowedHeight = 720;
+
+        internal bool HasLastWindowed;
+        internal int LastWindowedWidth, LastWindowedHeight;
+        internal bool HasLastWindowedPosition;
+        internal int LastWindowedX, LastWindowedY;
+        internal bool RestorePositionPending;
+        private double _restorePositionUntil;
+
+        internal static bool IsFullscreen(FullScreenMode mode) =>
+            mode == FullScreenMode.FullScreenWindow || mode == FullScreenMode.ExclusiveFullScreen;
+
+        /// <summary>Remembers a live windowed size and position whenever the window is in windowed mode.</summary>
+        internal void ObserveWindowed(int width, int height, bool windowed, bool hasPosition, int x, int y)
+        {
+            if (!windowed || width < 320 || height < 240) return;
+            HasLastWindowed = true;
+            LastWindowedWidth = width;
+            LastWindowedHeight = height;
+            if (hasPosition)
+            {
+                HasLastWindowedPosition = true;
+                LastWindowedX = x;
+                LastWindowedY = y;
+            }
+        }
+
+        internal readonly struct Target
+        {
+            internal readonly int Width, Height;
+            /// <summary>Settings › Display index: 0 borderless, 1 windowed.</summary>
+            internal readonly int WindowMode;
+            internal readonly FullScreenMode ScreenMode;
+            internal readonly bool RestorePosition;
+            internal readonly int RestoreX, RestoreY;
+
+            internal Target(int width, int height, int windowMode, FullScreenMode screenMode,
+                bool restorePosition, int restoreX, int restoreY)
+            {
+                Width = width;
+                Height = height;
+                WindowMode = windowMode;
+                ScreenMode = screenMode;
+                RestorePosition = restorePosition;
+                RestoreX = restoreX;
+                RestoreY = restoreY;
+            }
+        }
+
+        /// <summary>
+        /// Computes the target mode and size when F11 is pressed:
+        /// windowed → borderless fullscreen at the monitor's size (keeping the current windowed size and place);
+        /// fullscreen → windowed at the last windowed size (falling back to the saved size, then a safe default) and place.
+        /// </summary>
+        internal Target Toggle(FullScreenMode currentMode, int screenW, int screenH,
+            int monitorW, int monitorH, int savedWidth, int savedHeight,
+            bool hasPosition, int posX, int posY, double now)
+        {
+            if (!IsFullscreen(currentMode))
+            {
+                ObserveWindowed(screenW, screenH, windowed: true, hasPosition, posX, posY);
+                RestorePositionPending = false;
+                int w = monitorW >= 320 ? monitorW : Math.Max(320, screenW);
+                int h = monitorH >= 240 ? monitorH : Math.Max(240, screenH);
+                return new Target(w, h, windowMode: 0, FullScreenMode.FullScreenWindow, false, 0, 0);
+            }
+
+            int targetW, targetH;
+            if (HasLastWindowed && LastWindowedWidth >= 320 && LastWindowedHeight >= 240)
+            {
+                targetW = LastWindowedWidth;
+                targetH = LastWindowedHeight;
+            }
+            else if (savedWidth >= 320 && savedHeight >= 240)
+            {
+                targetW = savedWidth;
+                targetH = savedHeight;
+            }
+            else
+            {
+                targetW = DefaultWindowedWidth;
+                targetH = DefaultWindowedHeight;
+                if (monitorW >= 320 && monitorH >= 240 && (targetW >= monitorW || targetH >= monitorH))
+                {
+                    targetW = Math.Max(320, (monitorW * 3) / 4);
+                    targetH = Math.Max(240, (monitorH * 3) / 4);
+                }
+            }
+
+            bool restore = HasLastWindowedPosition;
+            RestorePositionPending = restore;
+            _restorePositionUntil = restore ? now + WindowApply.ExpireSeconds : 0;
+            return new Target(targetW, targetH, windowMode: 1, FullScreenMode.Windowed,
+                restore, LastWindowedX, LastWindowedY);
+        }
+
+        /// <summary>
+        /// True once the window has settled back into Windowed mode and should be moved to its remembered place.
+        /// </summary>
+        internal bool ShouldRestorePosition(bool applyPending, FullScreenMode currentMode, double now, out int x, out int y)
+        {
+            x = LastWindowedX;
+            y = LastWindowedY;
+            if (!RestorePositionPending) return false;
+            if (now >= _restorePositionUntil) { RestorePositionPending = false; return false; }
+            if (applyPending || IsFullscreen(currentMode)) return false;
+            RestorePositionPending = false;
             return true;
         }
     }

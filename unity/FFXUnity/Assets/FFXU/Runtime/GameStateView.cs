@@ -656,5 +656,31 @@ public sealed class GameStateView
         ActorsRebuildCount++;
         return view;
     }
+
+    /// <summary>
+    /// Lane B146: <paramref name="a"/> (one of <see cref="Current"/>'s characters) as it is drawn this frame: its
+    /// frame in <see cref="Actors"/>, whose <see cref="ActorFrame.Previous"/> is the update the models blend from at
+    /// <see cref="Alpha"/>. False when it is not among this frame's characters (then <paramref name="frame"/> is
+    /// default).
+    /// </summary>
+    public bool FrameOf(Actor a, out ActorFrame frame)
+    {
+        var list = Actors();
+        for (int i = 0; i < list.Count; i++)
+        {
+            var f = list[i];
+            if (ReferenceEquals(f.Actor, a)) { frame = f; return true; }
+        }
+        frame = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Lane B146: where <paramref name="a"/> stands as drawn this frame, in field space: its position blended from
+    /// the update before at <see cref="Alpha"/>, as its model is (no blend at a cut or a warp, or for a character
+    /// that is not among <see cref="Current"/>'s).
+    /// </summary>
+    public Vector3 DrawnPosition(Actor a) =>
+        FrameOf(a, out var f) && f.Previous is { } p ? Vector3.Lerp(p.Position, a.Position, f.Alpha) : a.Position;
 }
 }
