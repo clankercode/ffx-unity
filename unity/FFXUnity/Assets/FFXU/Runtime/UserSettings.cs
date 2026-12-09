@@ -148,7 +148,7 @@ namespace FFXU.Runtime
         // High; an old settings.json's WaterQuality is ignored.)
         public Looks.Water.WaterLook Water = Looks.Water.WaterLook.ClearReflections;
 
-        // Lane B116 (hands-smooth): "Smooth hands: On / Off" (default On) and "High-detail field models (experimental)"
+        // Lane B116 (hands-smooth): "Smooth hands: On / Off" (default On) and "High-detail field models"
         // (default Off) on the Graphics page. Remastered only (--look=classic keeps the game's meshes); live-switchable.
         // High-detail field models applies to field rooms only; battle always uses the normal battle models.
         // Command line: --smooth-hands=on|off, --high-detail-field-models=on|off.
