@@ -820,6 +820,18 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   13-43 µs. Not seen live: the conveyor's return to ×2 (the self-test can't steer), the ring throw and an active
   patrol (bytecode census and unit tests only).
 
+- **Menus part 2: abilities size, slider wheel, settings page memory, results counts, won-gear card, equipment
+  preview** (owner reports 2026-12-09). **Lane B182 `menus-2`** (Opus; brief `docs/lanes/briefs/B182-menus-2.md`).
+  **Landed 1dd82c2f** (owner check 176; agy Neon review: land, 5 fixes with tests). New read-only native export
+  `ffxu_battle_end_gear` (`spoil_gear.rs`, 20-byte records). Review fixes: per-update `Vec` and partial-record copy
+  in `spoil_gear` (28a547fd), hover card stale after a Gear Exchange swap or a language change (1b733922),
+  `CountFollow` starving at ×4 and stalling in float at high fps (97f92630), equipment preview drawn behind Esc and
+  other menus and not disposed (f2fa1909), `ObjectDisposedException` at player shutdown (3ad4f95a). Native 440/0/3,
+  clippy clean, filtered EditMode 272/272, x-boss drops-3d + equipment-page self-tests PASS (0 exceptions), sweep
+  3/3. Follow-ups: about 25 KB/frame of garbage during the results screen comes from LateUpdate scripts / SRP, not
+  `BattleEndView` (find and cut it); `EquipmentPreview` uses one slot of the 6-slot results atlas (~1.6 MB while the
+  page is open; a single-slot stage would cut it 6×).
+
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 
 Read-only copies with saves and pictures: `.scratch/owner-2026-12-08/reports/` (folder per report, named by time
