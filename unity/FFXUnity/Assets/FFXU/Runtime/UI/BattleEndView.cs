@@ -35,8 +35,6 @@ namespace FFXU.Runtime.UI
         private const int ConfirmKey = 0x1c, UpKey = 0xc8, DownKey = 0xd0, LeftKey = 0xcb, RightKey = 0xcd;
         private const int CancelAction = 0x2d, SelectAction = 0x31;
         private const int MaxItems = 8, MaxPips = 4, HeldRows = 6, ScrollStep = 5;
-        /// <summary>The easing's time constant: settled in about 120 ms, about 40 ms behind a steady count.</summary>
-        private const float EaseTime = 0.04f, MaxLag = 0.15f, SkipStep = 0.35f;
         private const float PanelIn = 0.22f, RowIn = 0.26f, RowStagger = 0.06f, PipPop = 0.2f, PipStagger = 0.07f;
         private const float FlashTime = 0.45f, LandPop = 0.22f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
@@ -124,6 +122,13 @@ namespace FFXU.Runtime.UI
         /// (the fill check reads them each frame: what the screen's own work costs while it fills).</summary>
         internal long RenderTicks { get; private set; }
         internal long TickTicks { get; private set; }
+        /// <summary>Lane B182: how far the counts moved in the last frame (summed, each in its own units) and whether any
+        /// was still behind the game's at that frame's start: the fill check's measure of even motion.</summary>
+        internal double LastMotion { get; private set; }
+        internal bool LastBehind { get; private set; }
+        /// <summary>Lane B182: with <see cref="CountAllocations"/> on, the managed bytes allocated inside Render and Tick.</summary>
+        internal long OwnAllocated { get; private set; }
+        internal static bool CountAllocations;
         internal double FirstOpenSpoilsMs { get; private set; }
         /// <summary>Survey-only mode (0 default/shipped; 1 shows 2D item category badges for the survey comparison shot).</summary>
         internal int SurveyItemOption;
@@ -190,6 +195,7 @@ namespace FFXU.Runtime.UI
 
         internal BattleEndView(VisualElement root, Ui ui)
         {
+            CountFollow.Legacy = GameSettings.Flag("results-legacy");
             var safe = BattleLayout.Container(root);
             // Lane B50: full-screen dimmer layer placed under battle-safe so the panel, rows, gear exchange and text
             // always paint sharp on top; PcMenuBackdrop inserts its still at root[0], behind this layer. Its dim is
@@ -326,8 +332,13 @@ namespace FFXU.Runtime.UI
         internal void Render(Snapshot s, UiText text)
         {
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            long bytes = CountAllocations ? FFXU.Runtime.Allocation.AllocCounter.TotalBytes() : -1;
             try { RenderOpen(s, text); }
-            finally { RenderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
+            finally
+            {
+                RenderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
+                if (bytes >= 0) OwnAllocated += Math.Max(0, FFXU.Runtime.Allocation.AllocCounter.TotalBytes() - bytes);
+            }
         }
 
         private void RenderOpen(Snapshot s, UiText text)
@@ -777,14 +788,18 @@ namespace FFXU.Runtime.UI
         {
             if (!_open) return;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            long bytes = CountAllocations ? FFXU.Runtime.Allocation.AllocCounter.TotalBytes() : -1;
             try { TickOpen(dt); }
-            finally { TickTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
+            finally
+            {
+                TickTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
+                if (bytes >= 0) OwnAllocated += Math.Max(0, FFXU.Runtime.Allocation.AllocCounter.TotalBytes() - bytes);
+            }
         }
 
         private void TickOpen(float dt)
         {
             dt = Mathf.Clamp(dt, 0f, 0.1f);
-            float k = 1f - Mathf.Exp(-dt / EaseTime);
             // (the panel fades out with the glass behind it; over the gradient, as in Classic, it stays as it was)
             if (FadesPanelOnClose(_closing, _hadBackdropThisOpen))
             {
@@ -801,8 +816,11 @@ namespace FFXU.Runtime.UI
                 _root.style.opacity = e;
                 _panel.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(16f * (1f - e))));
             }
-            for (int i = 0; i < _count; i++) _rows[i].Tick(dt, k, i);
-            _gil.Tick(dt, k);
+            // Lane B182: the counts move at their own speed every frame (CountFollow); the fill check reads how evenly
+            double motion = 0; bool behind = false;
+            for (int i = 0; i < _count; i++) _rows[i].Tick(dt, i, ref motion, ref behind);
+            _gil.Tick(dt, ref motion, ref behind);
+            LastMotion = motion; LastBehind = behind;
 
             SyncCard();
             bool wantModels = SpoilsModelRules.Active() && !SpoilsModelStage.SuppressRender;
@@ -924,41 +942,17 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// A value that follows the game's at 30 Hz: eased, snapped on a skip (one step over <see cref="SkipStep"/>)
-        /// and never more than <see cref="MaxLag"/> behind.
-        /// </summary>
-        private struct Eased
-        {
-            internal float Shown, Target, Since;
-            internal bool Fresh => Shown < 0f;
-
-            internal void Reset() { Shown = -1f; Target = 0f; Since = 0f; }
-
-            internal void Aim(float target)
-            {
-                if (Shown < 0f || Math.Abs(target - Target) > SkipStep) Shown = target;
-                if (target != Target) Since = 0f;
-                Target = target;
-            }
-
-            internal void Step(float dt, float k)
-            {
-                if (Shown < 0f || Shown == Target) return;
-                Since += dt;
-                Shown = Since >= MaxLag || Math.Abs(Target - Shown) < 0.0005f ? Target : Shown + (Target - Shown) * k;
-            }
-        }
-
-        /// <summary>
-        /// "+N unit" as masked text: a dim copy, and a bright copy in a clip whose width follows the count's progress,
-        /// with a glint at the sweep's edge. It pops once when the count lands.
+        /// "+N unit" as masked text: a dim copy, and a bright copy in a clip that uncovers it as the count goes in, with
+        /// a glint at the sweep's edge. It pops once when the count lands. Lane B182: the clip keeps the text's width
+        /// and slides (a translate, its copy sliding back the other way), so the sweep needs no layout pass per frame;
+        /// its progress follows the count at the count's own speed (<see cref="CountFollow"/>).
         /// </summary>
         private sealed class Amount
         {
             internal readonly VisualElement Root;
             private readonly VisualElement _clip, _edge;
             private readonly Label _dim, _lit;
-            private Eased _sweep;
+            private readonly CountFollow _sweep = new();
             private long _value = -1;
             private float _set = -1f, _pop = LandPop, _width;
             private bool _full;
@@ -971,14 +965,15 @@ namespace FFXU.Runtime.UI
                 _clip = Box(Root, "br-amount-clip");
                 _lit = Ui.Label(_clip, "br-amount-lit");
                 _edge = Box(_clip, "br-amount-edge");
-                // The bright copy keeps the full width inside its narrower clip, so the two copies line up. The clip
-                // is sized from the text's own width: a share of the element's would sweep past the text wherever
-                // the element is laid out wider than its text.
+                // The bright copy and its clip keep the text's own width (a share of the element's would sweep past
+                // the text wherever the element is laid out wider than it); only their translates move per frame.
                 _dim.RegisterCallback<GeometryChangedEvent>(e =>
                 {
                     _width = e.newRect.width;
                     _lit.style.width = _width;
+                    if (!CountFollow.Legacy) _clip.style.width = _width;
                     _set = -1f;
+                    Show();
                 });
                 Reset();
             }
@@ -989,6 +984,7 @@ namespace FFXU.Runtime.UI
                 _set = -1f;
                 _pop = LandPop;
                 Root.style.scale = new StyleScale(new Scale(Vector3.one));
+                _clip.style.translate = new StyleTranslate(new Translate(new Length(-100000f), new Length(0f)));
             }
 
             internal void Render(long value, string unit, float progress)
@@ -1006,21 +1002,35 @@ namespace FFXU.Runtime.UI
                 Show();
             }
 
-            /// <summary>Sizes the bright copy's clip to the sweep and shows the glint while it is under way.</summary>
+            /// <summary>Slides the bright copy's clip to the sweep and shows the glint while it is under way.</summary>
             private void Show()
             {
                 float p = _sweep.Shown;
                 if (p < 0f || _width <= 0f || Math.Abs(p - _set) <= 0.0005f) return;
                 _set = p;
-                _clip.style.width = p * _width;
-                Ui.Show(_edge, p > 0.002f && p < 0.998f);
+                if (CountFollow.Legacy)
+                {
+                    // (--results-legacy: the clip's width as before lane B182, a layout pass per frame)
+                    _clip.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(0f)));
+                    _clip.style.width = p * _width;
+                }
+                else
+                {
+                    float hidden = (1f - p) * _width;
+                    _clip.style.translate = new StyleTranslate(new Translate(new Length(-hidden), new Length(0f)));
+                    _lit.style.translate = new StyleTranslate(new Translate(new Length(hidden), new Length(0f)));
+                }
+                Visible(_edge, p > 0.002f && p < 0.998f);
             }
 
-            internal void Tick(float dt, float k)
+            internal void Tick(float dt, ref double motion, ref bool behind)
             {
                 if (_sweep.Fresh) return;
-                _sweep.Step(dt, k);
+                float was = _sweep.Shown;
+                if (was != _sweep.Target) behind = true;
+                _sweep.Step(dt);
                 float p = _sweep.Shown;
+                motion += Math.Abs(p - was);
                 Show();
                 if (p >= 1f && !_full) _pop = 0f;
                 _full = p >= 1f;
@@ -1040,7 +1050,7 @@ namespace FFXU.Runtime.UI
             private readonly float[] _pipAge = new float[MaxPips];
             private readonly Label _name, _level, _more, _next;
             private readonly Amount _ap;
-            private Eased _bar;
+            private readonly CountFollow _bar = new();
             private string _language;
             private int _character = -1, _names = -1, _levels = -1, _gained, _shownPips;
             private long _nextValue = long.MinValue;
@@ -1106,7 +1116,7 @@ namespace FFXU.Runtime.UI
                 _levelUp = m.LevelUp;
             }
 
-            internal void Tick(float dt, float k, int index)
+            internal void Tick(float dt, int index, ref double motion, ref bool behind)
             {
                 if (_in < 1f)
                 {
@@ -1120,22 +1130,32 @@ namespace FFXU.Runtime.UI
                         Root.style.translate = new StyleTranslate(new Translate(new Length(-28f * (1f - e)), new Length(0f)));
                     }
                 }
-                _ap.Tick(dt, k);
+                _ap.Tick(dt, ref motion, ref behind);
                 if (_flashAge < FlashTime)
                 {
                     _flashAge = Mathf.Min(FlashTime, _flashAge + dt);
                     _flash.style.opacity = 0.38f * (1f - _flashAge / FlashTime);
                 }
                 if (_bar.Fresh) return;
-                _bar.Step(dt, k);
+                float was = _bar.Shown;
+                if (was != _bar.Target) behind = true;
+                _bar.Step(dt);
                 float v = _bar.Shown;
+                motion += Math.Abs(v - was);
                 int whole = Math.Max(0, Math.Min((int)(v + 0.0001f), _gained));
                 if (whole != _shownPips) Pips(whole);
                 float width = Mathf.Clamp01(v - whole);
                 if (Math.Abs(width - _setFill) > 0.0005f)
                 {
                     _setFill = width;
-                    _fill.style.width = Length.Percent(width * 100f);
+                    // Lane B182: the fill keeps the bar's width and slides in from the left (a translate, clipped by
+                    // the bar), so a rising bar needs no layout pass per frame
+                    if (CountFollow.Legacy)
+                    {
+                        _fill.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(0f)));
+                        _fill.style.width = Length.Percent(width * 100f);
+                    }
+                    else _fill.style.translate = new StyleTranslate(new Translate(Length.Percent((width - 1f) * 100f), new Length(0f)));
                 }
                 int popping = Math.Min(_shownPips, MaxPips);
                 for (int i = 0; i < popping; i++)
