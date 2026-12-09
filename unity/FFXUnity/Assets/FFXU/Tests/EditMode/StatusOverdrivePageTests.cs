@@ -409,11 +409,45 @@ namespace FFXU.Tests
             var stDriver = new StatusDriver();
             var st = MakeStatusState();
             st.IsFallback = true;
-            Assert.That(stDriver.RequestConfirm(st), Is.False);
-            Assert.That(stDriver.RequestCancel(st), Is.False);
+            Assert.That(stDriver.RequestConfirm(st, 1.0), Is.False);
+            Assert.That(stDriver.RequestCancel(st, 1.0), Is.False);
             st.IsFallback = false;
-            Assert.That(stDriver.RequestConfirm(st), Is.True);
+            Assert.That(stDriver.RequestConfirm(st, 1.0), Is.True);
             Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(StatusDriver.ScanConfirm));
+        }
+
+        [Test]
+        public void DoubleOrFastClicksSendOneTapNotTwo()
+        {
+            // Status: a double click on "Abilities ›" (or Back) is one Confirm (or Cancel), never two: a second
+            // Confirm on page 0 would close it and open page 1, a second Cancel in a sub-page would close Status.
+            var stDriver = new StatusDriver();
+            var st = MakeStatusState();
+            Assert.That(stDriver.RequestConfirm(st, 1.0), Is.True);
+            Assert.That(stDriver.RequestConfirm(st, 1.05), Is.False, "second click while the first is pending");
+            Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(StatusDriver.ScanConfirm));
+            Assert.That(stDriver.RequestConfirm(st, 1.2), Is.False, "second click while the tap settles");
+            for (int i = 0; i < StatusDriver.SettleUpdates + 2; i++)
+            {
+                st.Update++;
+                Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(0));
+            }
+            Assert.That(stDriver.RequestCancel(st, 1.6), Is.False, "fast click inside the hold");
+            Assert.That(stDriver.RequestCancel(st, 1.0 + StatusDriver.CommitHoldSeconds + 0.01), Is.True);
+            Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(StatusDriver.ScanCancel));
+
+            // Overdrive: a slow double click on Back (the second after focus already left the list) is one Cancel,
+            // not a second one that closes the Overdrive page.
+            var odDriver = new OverdriveDriver();
+            var od = MakeOverdriveState(OverdriveFocus.ModesList);
+            Assert.That(odDriver.RequestCancel(od, 5.0), Is.True);
+            Assert.That(odDriver.NextScan(od, true, false, false, 5.0), Is.EqualTo(OverdriveDriver.ScanCancel));
+            od.Update += OverdriveDriver.SettleUpdates;
+            od.Focus = OverdriveFocus.Bar;
+            Assert.That(odDriver.RequestCancel(od, 5.3), Is.False, "second Back inside the hold");
+            Assert.That(odDriver.NextScan(od, true, false, false, 5.3), Is.EqualTo(0));
+            Assert.That(odDriver.RequestCancel(od, 5.0 + OverdriveDriver.CommitHoldSeconds + 0.01), Is.True);
+            Assert.That(odDriver.NextScan(od, true, false, false, 6.1), Is.EqualTo(OverdriveDriver.ScanCancel));
         }
     }
 }

@@ -44,6 +44,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private uint _lastSentUpdate;
         private bool _lastWasCommit;
         private double _commitAt;
+        private double _cancelAt = double.NegativeInfinity;
         private byte _commitMode;
         private OverdriveFocus _commitFocus;
 
@@ -99,6 +100,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Clear();
             _sentAny = false;
             _lastWasCommit = false;
+            _cancelAt = double.NegativeInfinity;
         }
 
         /// <summary>Clicks tab 0 (Overdrives) or 1 (Overdrive Modes).</summary>
@@ -132,10 +134,15 @@ namespace FFXU.Runtime.UI.FieldMenu
             return true;
         }
 
-        /// <summary>Sends a single Back/Cancel press (from list -> bar, from bar -> closes Overdrive page).</summary>
+        /// <summary>
+        /// Sends a single Back/Cancel press (from list -> bar, from bar -> closes Overdrive page). Refused while a
+        /// Cancel is pending or within <see cref="CommitHoldSeconds"/> of the last one sent, so a double click on Back
+        /// is one step back, never a second press that closes the page.
+        /// </summary>
         public bool RequestCancel(OverdriveMenuState state, double now)
         {
             if (state == null || !state.Open || state.IsFallback) return false;
+            if (_goal == GoalKind.Cancel || now - _cancelAt < CommitHoldSeconds) return false;
             BeginGoal(GoalKind.Cancel, -1, 0, false, state, now);
             return true;
         }
@@ -232,6 +239,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _waiting = true;
             _sentAny = true;
             _lastSentUpdate = state.Update;
+            if (_goal == GoalKind.Cancel) _cancelAt = now;
             if (isCommit)
             {
                 _lastWasCommit = true;
@@ -360,33 +368,39 @@ namespace FFXU.Runtime.UI.FieldMenu
 
     /// <summary>
     /// Minimal single-tap driver for Triangle › Status page buttons ("Abilities ›" / "Next Page ›" = Confirm,
-    /// "Back" = Cancel; lane B29).
+    /// "Back" = Cancel; lane B29). One request at a time: a click while a tap is pending or settling, or within
+    /// <see cref="CommitHoldSeconds"/> of the last accepted one, is refused, so a double click is one tap (a second
+    /// Cancel in a sub-page would close Status; a second Confirm would skip a page).
     /// </summary>
     public sealed class StatusDriver
     {
         public const int ScanConfirm = 0x1c;
         public const int ScanCancel = 0x2d;
         public const int SettleUpdates = 5;
+        public const double CommitHoldSeconds = 1.0;
 
         private int _pendingScan;
         private uint _sentAt;
         private bool _waiting;
+        private bool _accepted;
+        private double _acceptedAt;
 
         public bool Busy => _pendingScan != 0;
 
         public void Clear() { _pendingScan = 0; _waiting = false; }
 
-        public bool RequestConfirm(StatusPageState state)
-        {
-            if (state == null || !state.Open || state.IsFallback) return false;
-            _pendingScan = ScanConfirm;
-            return true;
-        }
+        public bool RequestConfirm(StatusPageState state, double now) => Request(state, ScanConfirm, now);
 
-        public bool RequestCancel(StatusPageState state)
+        public bool RequestCancel(StatusPageState state, double now) => Request(state, ScanCancel, now);
+
+        private bool Request(StatusPageState state, int scan, double now)
         {
             if (state == null || !state.Open || state.IsFallback) return false;
-            _pendingScan = ScanCancel;
+            if (_pendingScan != 0 || _waiting) return false;
+            if (_accepted && now - _acceptedAt < CommitHoldSeconds) return false;
+            _pendingScan = scan;
+            _accepted = true;
+            _acceptedAt = now;
             return true;
         }
 
@@ -397,11 +411,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Clear();
                 return 0;
             }
-            if (_pendingScan == 0) return 0;
-            if (_waiting)
+            if (_pendingScan == 0)
             {
-                if (unchecked(state.Update - _sentAt) < SettleUpdates) return 0;
-                _waiting = false;
+                if (_waiting && unchecked(state.Update - _sentAt) >= SettleUpdates) _waiting = false;
                 return 0;
             }
             if (!state.InputReady) return 0;
