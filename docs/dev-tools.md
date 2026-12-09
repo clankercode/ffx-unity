@@ -1064,8 +1064,9 @@ reason from the game's own markers, read-only, in this order: 1 a field worker i
 Thunder Plains), 2 an Overdrive window, 3 a map the game's speed booster leaves alone (blitzball pool 62 and 355, the
 chase of Sin 385, Home's escape), 4 battle magic the booster leaves alone, 5 a game clock (a worker in a loop that sets
 a window's digits with `MsgSetValue` and then waits: the Calm Lands trainer and race, Remiem, the butterfly and cactuar
-hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_clock_loop`), 6 a blitzball match event
-(`bltz0000`, `bltz0002`, `bltz0005`; the later matches play in map 352, outside the booster's table).
+hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_clock_loop`), 6 a blitzball match or
+tutorial drill event (`bltz0000`, `bltz0002`, `bltz0005`, `bltz0006`; real matches play in map 62 under reason 3, while
+the tutorial drills jump from map 355 to map 356 `bltz0006`, outside the booster's table).
 
 - `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
   [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]
@@ -1075,7 +1076,8 @@ hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_cl
   other waiting windows with Confirm. `REASON` passes once that reason dropped the speed to x1 and the speed came back
   after the game; `--minigame-leave` warps out 5 s after the drop. `none` passes after S seconds (default 30) with no
   hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball drop:
-  `--devsave=28 --minigame-warp=352,0 --minigame-expect=6` (a match ignores the warp out, so it runs to the timeout).
+  `--devsave=28 --minigame-warp=62,0 --minigame-expect=3` (real match) or `--minigame-warp=356,0 --minigame-expect=6`
+  (tutorial drill; a match ignores the warp out, so it runs to the timeout).
   No developer save starts a clock game in one talk; reason 5 is covered by the native tests.
 - `--minigame-profile[=b163]`: the observer logs its time per update every 600 updates (`ffxu minigame profile (...)`:
   mean, p50, p99, max in ns); `=b163` reads only B163's markers, the "before" of a cost comparison.
