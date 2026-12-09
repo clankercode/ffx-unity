@@ -101,9 +101,11 @@ namespace FFXU.Runtime.Effects
         internal sealed class Binding
         {
             public Renderer Renderer;
-            public int Submesh, Instance, Base = int.MinValue;
+            public int Submesh, Instance, Base = int.MinValue, Mode;
             public Surface Surface;
             public Material Material;
+            /// <summary>Lane B158: non-null for swapped high-detail non-cloth hair driven by c00x cloth displacement.</summary>
+            public Looks.ModelDetail.ClothRetargetMap.DisplacementGroup DisplacementGroup;
         }
 
         internal static void Bind(ClassicLibrary.Instance model, Renderer renderer, MeshExtras meta, Material[] materials, Surface[] surfaces, int[] primitives)
@@ -126,6 +128,47 @@ namespace FFXU.Runtime.Effects
             if (model.Cloth.Count != 0) renderer.sharedMaterials = materials;
         }
 
+        /// <summary>
+        /// Lane B158: binds <c>ClassicCloth</c> in displacement mode onto non-cloth submeshes of swapped high-detail
+        /// models whose <c>c00x</c> counterpart simulates them as cloth (e.g. Wakka <c>c005 -> c105</c> hair).
+        /// </summary>
+        internal static void BindDisplacement(
+            ClassicLibrary.Instance model,
+            Renderer renderer,
+            MeshExtras meta,
+            Material[] materials,
+            int meshIndex,
+            int[] primitives,
+            Looks.ModelDetail.ClothRetargetMap retarget)
+        {
+            if (!Enabled || retarget == null || retarget.DisplacementTargets.Count == 0) return;
+            if (!_shader) _shader = Resources.Load<Shader>("ClassicCloth");
+            if (!_shader) return;
+            bool changed = false;
+            for (int i = 0; i < primitives.Length; i++)
+            {
+                if (!retarget.TryGetDisplacementTarget(meshIndex, primitives[i], out var group))
+                    continue;
+                var m = new Material(materials[i]);
+                int queue = m.renderQueue;
+                m.shader = _shader;
+                m.renderQueue = queue;
+                m.SetFloat("_ClothUV", 2f);
+                materials[i] = m;
+                model.Cloth.Add(new Binding
+                {
+                    Renderer = renderer,
+                    Submesh = i,
+                    Instance = (int)(meta.Instance ?? -1),
+                    Surface = new Surface(0, 0, 0, group.TotalSlots, 2),
+                    Material = m,
+                    DisplacementGroup = group,
+                });
+                changed = true;
+            }
+            if (changed) renderer.sharedMaterials = materials;
+        }
+
         internal static void Unbind(List<Binding> bindings)
         {
             foreach (var item in bindings) UnityEngine.Object.Destroy(item.Material);
@@ -135,6 +178,7 @@ namespace FFXU.Runtime.Effects
         private readonly Frame[] _frames = { new Frame(), new Frame() };
         private readonly MaterialPropertyBlock _block = new();
         private readonly HashSet<(string model, int instance, int piece, int ps2, int count)> _unmatched = new();
+        private readonly Dictionary<Looks.ModelDetail.ClothRetargetMap.DisplacementGroup, int> _dispOffsets = new();
         private Texture2D _texture;
         private Vector4[] _texels = new Vector4[Width * 8];
         private bool[] _matched = new bool[64];
@@ -200,22 +244,19 @@ namespace FFXU.Runtime.Effects
                 var model = world.ActorModel(a.Slot);
                 // lane R5 / B85: a body posed away from the game's place (a ragdoll, or a reserve party member staged for
                 // its 0xa portrait) is drawn by its skin, not at the game's cloth points (which are in battle world space).
-                // lane B116: swapped high-detail field models (c00x -> c10x) have different cloth topology and stay on
-                // static skinning (draped rest pose) without matching c00x PS2 cloth segments or polluting _unmatched.
-                if (model != null && (world.IsModelSwapped(a.Slot)
-                    || (model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || (!f.Shown && world.IsPortraitReserveSlot(a.Slot))))))
+                if (model != null && model.Cloth.Count != 0
+                    && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || (!f.Shown && world.IsPortraitReserveSlot(a.Slot))))
                 {
-                    foreach (var item in model.Cloth)
-                    {
-                        if (item.Base == int.MinValue) continue;
-                        item.Base = int.MinValue;
-                        item.Renderer.GetPropertyBlock(_block, item.Submesh);
-                        _block.SetVector(BaseId, Vector4.zero);
-                        item.Renderer.SetPropertyBlock(_block, item.Submesh);
-                    }
+                    DisableActorCloth(model);
                     continue;
                 }
                 if (model == null || !f.Shown) continue;
+                if (world.IsModelSwapped(a.Slot))
+                {
+                    if (TickSwappedActor(a, f.Previous, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
+                        characters++;
+                    continue;
+                }
                 bool any = false;
                 if (model.Cloth.Count == 0 && cur == null) continue;
                 bool measure = MeasureMotion;
@@ -252,9 +293,10 @@ namespace FFXU.Runtime.Effects
                         }
                         any = true; segments++; vertices += c.Count;
                     }
-                    if (item.Base != offset)
+                    if (item.Base != offset || item.Mode != 0)
                     {
                         item.Base = offset;
+                        item.Mode = 0;
                         item.Renderer.GetPropertyBlock(_block, item.Submesh);
                         // One extra flag distinguishes a disabled surface from a negative base (First > next).
                         _block.SetVector(BaseId, new Vector4(ci >= 0 ? offset : 0, ci >= 0 ? 1 : 0, 0, 0));
@@ -290,6 +332,201 @@ namespace FFXU.Runtime.Effects
             if (fresh && moving > 0) MovingUpdates++;
             if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
             Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
+        }
+
+        private void DisableActorCloth(ClassicLibrary.Instance model)
+        {
+            foreach (var item in model.Cloth)
+            {
+                if (item.Base == int.MinValue && item.Mode == 0) continue;
+                item.Base = int.MinValue;
+                item.Mode = 0;
+                item.Renderer.GetPropertyBlock(_block, item.Submesh);
+                _block.SetVector(BaseId, Vector4.zero);
+                item.Renderer.SetPropertyBlock(_block, item.Submesh);
+            }
+        }
+
+        /// <summary>
+        /// Lane B158: drives swapped high-detail <c>c10x</c> cloth and hair submeshes from the low-poly <c>c00x</c>
+        /// actor's live PS2 cloth simulation (barycentric surface transfer + bone-local displacement transfer).
+        /// </summary>
+        private bool TickSwappedActor(
+            Api.Actor a,
+            Api.Actor prevActor,
+            GameStateView view,
+            ClassicLibrary.Instance model,
+            Frame cur,
+            Frame prev,
+            ref int next,
+            ref int segments,
+            ref int vertices,
+            ref int weighted)
+        {
+            var cr = model.ClothRetarget;
+            if (cr == null || cur == null || model.Cloth.Count == 0)
+            {
+                DisableActorCloth(model);
+                return false;
+            }
+
+            bool interp = prevActor != null && prev != null && view.Interpolates(prevActor, a);
+            bool any = false;
+            _dispOffsets.Clear();
+
+            foreach (var item in model.Cloth)
+            {
+                if (item.DisplacementGroup != null)
+                {
+                    var group = item.DisplacementGroup;
+                    if (!_dispOffsets.TryGetValue(group, out int dispOffset))
+                    {
+                        dispOffset = UploadDisplacementGroup(a, prevActor, interp, cur, prev, group, ref next, ref segments, ref vertices, ref weighted);
+                        _dispOffsets[group] = dispOffset;
+                    }
+                    int offset = dispOffset >= 0 ? dispOffset : int.MinValue;
+                    int mode = dispOffset >= 0 ? 1 : 0;
+                    if (item.Base != offset || item.Mode != mode)
+                    {
+                        item.Base = offset;
+                        item.Mode = mode;
+                        item.Renderer.GetPropertyBlock(_block, item.Submesh);
+                        _block.SetVector(BaseId, dispOffset >= 0 ? new Vector4(dispOffset, 1, 1, 0) : Vector4.zero);
+                        item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                    }
+                    if (dispOffset >= 0) any = true;
+                    continue;
+                }
+
+                int ci = -1;
+                Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer xfer = null;
+                if (cr.TryGetSurface(item.Surface, out xfer))
+                    ci = cur.Find(a.Slot, -1, xfer.LowSurface);
+
+                int dirOffset = int.MinValue;
+                if (ci >= 0 && xfer != null)
+                {
+                    _matched[ci] = true;
+                    int pi = interp ? prev.Find(a.Slot, -1, xfer.LowSurface) : -1;
+                    var c = cur.Segments[ci];
+                    var p = pi >= 0 ? prev.Segments[pi] : c;
+                    var pFrame = pi >= 0 ? prev : cur;
+                    var binds = xfer.Binds;
+                    dirOffset = next - item.Surface.First;
+                    Grow(ref _texels, 2 * (next + binds.Length));
+                    for (int k = 0; k < binds.Length; k++, next++)
+                    {
+                        var b = binds[k];
+                        int ca = Math.Min(b.A, c.Count - 1), cb = Math.Min(b.B, c.Count - 1), cc = Math.Min(b.C, c.Count - 1);
+                        Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle(
+                            cur.Position(c, ca), cur.Position(c, cb), cur.Position(c, cc),
+                            cur.Weight(c, ca), cur.Weight(c, cb), cur.Weight(c, cc),
+                            b, out var q, out float w);
+
+                        int pa = Math.Min(b.A, p.Count - 1), pb = Math.Min(b.B, p.Count - 1), pc = Math.Min(b.C, p.Count - 1);
+                        Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle(
+                            pFrame.Position(p, pa), pFrame.Position(p, pb), pFrame.Position(p, pc),
+                            pFrame.Weight(p, pa), pFrame.Weight(p, pb), pFrame.Weight(p, pc),
+                            b, out var old, out float wb);
+
+                        if (!Finite(q)) { q = Vector3.zero; w = 0f; }
+                        if (!Finite(old)) { old = q; wb = w; }
+                        _texels[2 * next] = Texel(old, wb);
+                        _texels[2 * next + 1] = Texel(q, w);
+                        if (w > 0f) weighted++;
+                    }
+                    any = true;
+                    segments++;
+                    vertices += binds.Length;
+                }
+
+                if (item.Base != dirOffset || item.Mode != 0)
+                {
+                    item.Base = dirOffset;
+                    item.Mode = 0;
+                    item.Renderer.GetPropertyBlock(_block, item.Submesh);
+                    _block.SetVector(BaseId, ci >= 0 ? new Vector4(dirOffset, 1, 0, 0) : Vector4.zero);
+                    item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                }
+            }
+
+            return any;
+        }
+
+        private int UploadDisplacementGroup(
+            Api.Actor a,
+            Api.Actor prevActor,
+            bool interp,
+            Frame cur,
+            Frame prev,
+            Looks.ModelDetail.ClothRetargetMap.DisplacementGroup group,
+            ref int next,
+            ref int segments,
+            ref int vertices,
+            ref int weighted)
+        {
+            if (group.LowBoneElement < 0 || group.LowBoneElement >= a.Bones.Count || group.TotalSlots <= 0)
+                return -1;
+
+            bool anySeg = false;
+            for (int si = 0; si < group.Segments.Length; si++)
+            {
+                if (cur.Find(a.Slot, -1, group.Segments[si].LowSurface) >= 0) { anySeg = true; break; }
+            }
+            if (!anySeg) return -1;
+
+            int baseOffset = next;
+            Grow(ref _texels, 2 * (next + group.TotalSlots));
+            Array.Clear(_texels, 2 * baseOffset, 2 * group.TotalSlots);
+
+            Matrix4x4 mCur = StateView3D.GameBone(a, group.LowBoneElement);
+            Matrix4x4 mPrev = interp && prevActor != null && group.LowBoneElement < prevActor.Bones.Count
+                ? StateView3D.GameBone(prevActor, group.LowBoneElement)
+                : mCur;
+
+            for (int si = 0; si < group.Segments.Length; si++)
+            {
+                var seg = group.Segments[si];
+                int ci = cur.Find(a.Slot, -1, seg.LowSurface);
+                if (ci < 0) continue;
+                _matched[ci] = true;
+                int pi = interp ? prev.Find(a.Slot, -1, seg.LowSurface) : -1;
+                var c = cur.Segments[ci];
+                var p = pi >= 0 ? prev.Segments[pi] : c;
+                var pFrame = pi >= 0 ? prev : cur;
+                int count = Math.Min(c.Count, seg.RestInBoneUnity.Length);
+                for (int j = 0; j < count; j++)
+                {
+                    Vector3 refCur = mCur.MultiplyPoint3x4(seg.RestInBoneUnity[j]);
+                    Vector3 qCur = cur.Position(c, j);
+                    float wCur = cur.Weight(c, j);
+                    Vector3 dCur = wCur > 0f && Finite(qCur) ? ClampDisplacement(qCur - refCur, 2.0f) : Vector3.zero;
+                    if (wCur > 0f && !Finite(qCur)) wCur = 0f;
+
+                    int pj = Math.Min(j, p.Count - 1);
+                    Vector3 refPrev = pi >= 0 ? mPrev.MultiplyPoint3x4(seg.RestInBoneUnity[j]) : refCur;
+                    Vector3 qPrev = pFrame.Position(p, pj);
+                    float wPrev = pFrame.Weight(p, pj);
+                    Vector3 dPrev = wPrev > 0f && Finite(qPrev) ? ClampDisplacement(qPrev - refPrev, 2.0f) : Vector3.zero;
+                    if (wPrev > 0f && !Finite(qPrev)) wPrev = 0f;
+
+                    int slot = baseOffset + seg.SlotOffset + j;
+                    _texels[2 * slot] = Texel(dPrev, wPrev);
+                    _texels[2 * slot + 1] = Texel(dCur, wCur);
+                    if (wCur > 0f) weighted++;
+                }
+                segments++;
+                vertices += count;
+            }
+
+            next += group.TotalSlots;
+            return baseOffset;
+        }
+
+        private static Vector3 ClampDisplacement(Vector3 d, float maxLen)
+        {
+            float sq = d.sqrMagnitude;
+            return sq > maxLen * maxLen ? d * (maxLen / Mathf.Sqrt(sq)) : d;
         }
 
         /// <summary>
