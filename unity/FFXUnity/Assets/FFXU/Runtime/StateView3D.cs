@@ -47,6 +47,9 @@ namespace FFXU.Runtime
         private readonly HiddenParts _hidden = new(); // lane B22
         /// <summary>Lane B22, for before/after pictures: <c>--no-hidden-parts</c> draws every part, as before.</summary>
         private readonly bool _noHiddenParts = GameSettings.Flag("no-hidden-parts");
+        private readonly VfxActorDraws _vfxActors = new(); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+        /// <summary>Lane B181, for before/after pictures: <c>--no-vfx-actors</c> hides VFX-drawn actors when <c>Actor.Drawn</c> is false.</summary>
+        private readonly bool _noVfxActors = GameSettings.Flag("no-vfx-actors");
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
@@ -1638,7 +1641,12 @@ namespace FFXU.Runtime
             SyncActorDetailMeshes();
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
-            if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
+            // lane B181: characters drawn/faded through PhyreScene_DrawMostVFX (aeon KO, dismiss, summon)
+            if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState)
+            {
+                _hidden.Read(game, view.Decoded, drawnState.Update);
+                if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
+            }
             bool inBattle = IsBattleSnapshot(view.Current);
             uint gameUpdate = view.Current?.Update ?? 0;
             int magic = view.Current?.Effects.Magic ?? 0;
@@ -1735,8 +1743,16 @@ namespace FFXU.Runtime
                 // while the CTB bar shows its avatar, so off-camera enemy/party avatars keep animating without drawing
                 // into the main camera, shadows, outlines, or cloth.
                 var over = n.Override;
-                float forced = view.Current is { } current ? ForcedFade(a.Slot, current.Update, actorAlpha) : -1f;
-                bool shown = f.Shown || over is { KeepShown: true } || forced > 0f;
+                var previous = !view.Cut && f.Previous is { } p && view.Interpolates(p, a) ? p : null;
+                bool vfxDrawn = !_noVfxActors && _vfxActors.IsDrawn(a.Slot)
+                    && a.Hidden == 0 && (a.Flags2 & 0x20u) == 0 && !GameStateView.ZeroSize(a.World);
+                bool prevShown = previous != null && (GameStateView.Drawn(previous) || (!_noVfxActors && _vfxActors.WasDrawn(a.Slot)));
+                float vfxOpacity = _noVfxActors ? 1f : _vfxActors.Opacity(a.Slot, prevShown, f.Alpha, view.Cut);
+                // review (B181): a body the game dissolves in its own VFX pass (an aeon's departure) follows the game's
+                // alpha alone; a fallback death fade never hides it under the game's dissolve
+                float forced = view.Current is { } current ? YieldToGame(ForcedFade(a.Slot, current.Update, actorAlpha), vfxDrawn) : -1f;
+                bool shown = ((f.Shown || vfxDrawn) && vfxOpacity > VfxActorDraws.ZeroThreshold)
+                    || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
                 bool portraitOnly = !shown && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
                     && n.Instance != null && !HideCharacters
@@ -1806,8 +1822,8 @@ namespace FFXU.Runtime
                 {
                     // The game's actor alpha is the body's own fade. Only interpolate it between two snapshots of
                     // the same actor; at a cut or a new actor the current update is the truth.
-                    var previous = !view.Cut && f.Previous is { } p && view.Interpolates(p, a) ? p : null;
                     float opacity = ActorFader.Opacity(a, previous, f.Alpha, view.Cut);
+                    if (!_noVfxActors) opacity = Mathf.Min(opacity, vfxOpacity);
                     if (forced >= 0f) opacity = Mathf.Min(opacity, forced);
                     if (opacity >= .999f)
                     {
@@ -3027,6 +3043,15 @@ namespace FFXU.Runtime
             float elapsed = (update - fade.start) + Mathf.Clamp01(subUpdate);
             return elapsed >= fade.updates ? 0f : 1f - elapsed / fade.updates;
         }
+
+        /// <summary>
+        /// Review (B181): a fallback death fade (<paramref name="forced"/>, -1 none) as it applies to a body the game
+        /// hands to its VFX pass (<paramref name="vfxDrawn"/>): not at all, the game's own dissolve is its fade.
+        /// </summary>
+        internal static float YieldToGame(float forced, bool vfxDrawn) => vfxDrawn ? -1f : forced;
+
+        /// <summary>Review (B181): whether the game draws <paramref name="slot"/> in its VFX pass this update (its own dissolve).</summary>
+        internal bool GameDissolves(ushort slot) => !_noVfxActors && _vfxActors.IsDrawn(slot);
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
 

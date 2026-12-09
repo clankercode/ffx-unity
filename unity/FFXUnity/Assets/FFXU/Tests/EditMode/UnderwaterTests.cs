@@ -450,5 +450,21 @@ namespace FFXU.Tests.EditMode
         [TestCase(-1f, false, StateView3D.OwnModeNear)]
         public void TheGameCameraDrawsWithTheGamesNearPlane(float gameNear, bool gameCamera, float expected) =>
             Assert.AreEqual(expected, StateView3D.NearFor(gameNear, gameCamera), 1e-6f);
+
+        [Test]
+        public void TargetOutlineShaderProvidesGridWarpPassesForUnderwaterDistortion()
+        {
+            var shader = Resources.Load<Shader>("TargetOutline");
+            Assert.IsNotNull(shader, "TargetOutline shader is in Resources");
+            Assert.IsTrue(shader.isSupported, "TargetOutline shader compiles and is supported");
+            var mat = new Material(shader);
+            try
+            {
+                Assert.That(mat.passCount, Is.GreaterThanOrEqualTo(7), "passes 0..6 including GridWarp and GridWarpPoint");
+                Assert.That(mat.GetPassName(5), Is.EqualTo("GridWarp"));
+                Assert.That(mat.GetPassName(6), Is.EqualTo("GridWarpPoint"));
+            }
+            finally { Object.DestroyImmediate(mat); }
+        }
     }
 }

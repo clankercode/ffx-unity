@@ -759,7 +759,17 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   Review fixes: pause count only for real native pauses + non-finite delay guard (77526621), reveal audio released
   when a follow-up room's hold is refused (03446d3f). Native 443/0/2, EditMode 96/96, blitzball ×2 match + drill
   PASS, Sin icicles still ×1, music gaps 2 → 0 in 10 battles, sweep 3/3. No follow-ups.
-- **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
+- **Outlines underwater, pyrefly counts, the Scan window, aeon KO** (owner reports 2026-12-09) and **enemy aeon's
+  pyreflies too early, body vanishes** (mihn00_a 2330). **Lane B181 `battle-visuals-2`** (agy). **Landed 74f94a20**
+  (owner check 180; Opus-high review: land with follow-ups, 1 fix 7e11a7a1). Target and talk outlines follow the
+  underwater warp; pyreflies count from the body's bulk; one paint order for overlays (mod windows under the game UI,
+  Scan on its own layer); a read-only native export of the actors the game hands to its VFX pass keeps an aeon's body
+  through its KO dissolve. Review fix: B160's fallback death fired during the killing spell and its forced fade hid
+  Belgemine's aeon under the game's own departure dissolve (magic 161); fallback deaths now wait for the game's own
+  end of the body (cap 150 updates), with 6 tests. Native 438/0/3, filters 146/146, Valefor KO self-test PASS both
+  looks, sweep 3/3. Follow-ups: the enemy-aeon kill is not run live (needs an HP-write test hook or a devsave near
+  that kill); `AeonKoSelfTest` needs `--language=en` (match by kernel id); dissolve smoothness at ×2/×4 and a
+  20-battle leak run not measured; `PyreSmoke.SmokeWidthScale` hardcodes 12f; magic 279's opaque white quads.
 - **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
 - **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
   own Neon session; left for it.
