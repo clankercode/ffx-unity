@@ -8,6 +8,7 @@ using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks.ModelDetail;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests.EditMode
 {
@@ -264,6 +265,34 @@ namespace FFXU.Tests.EditMode
             {
                 Object.DestroyImmediate(meshBadBinds);
                 Object.DestroyImmediate(meshB);
+                Object.DestroyImmediate(meshA);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void RefusedSkinnedMeshSwapKeepsOldMeshAndLogsOnce()
+        {
+            var root = new GameObject("RefuseHost");
+            var b0 = new GameObject("Bone0"); b0.transform.SetParent(root.transform, false);
+            var b1 = new GameObject("Bone1"); b1.transform.SetParent(root.transform, false);
+            var smr = root.AddComponent<SkinnedMeshRenderer>();
+            var meshA = MakeSkinnedMesh("RefuseA", boneCount: 2, clothVerts: 4, blendShapes: 0);
+            var meshBad = MakeSkinnedMesh("RefuseBad", boneCount: 3, clothVerts: 4, blendShapes: 0);
+            try
+            {
+                smr.bones = new[] { b0.transform, b1.transform };
+                smr.sharedMesh = meshA;
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("ffx mesh swap: refused RefuseBad"));
+                Assert.That(ClassicLibrary.SwapSkinnedMesh(smr, meshBad), Is.False);
+                Assert.That(ClassicLibrary.SwapSkinnedMesh(smr, meshBad), Is.False);
+                Assert.That(ClassicLibrary.SwapSkinnedMesh(smr, meshBad), Is.False);
+                LogAssert.NoUnexpectedReceived();
+                Assert.That(smr.sharedMesh, Is.SameAs(meshA), "a refused swap keeps the old mesh drawing");
+            }
+            finally
+            {
+                Object.DestroyImmediate(meshBad);
                 Object.DestroyImmediate(meshA);
                 Object.DestroyImmediate(root);
             }
