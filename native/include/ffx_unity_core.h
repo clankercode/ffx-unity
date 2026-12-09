@@ -73,6 +73,11 @@ int32_t ffxu_set_battle_party(ffxu_game *g, const uint8_t *party, uint32_t len);
  * battle-overdrive replay does. Refused (0) unless the process runs a
  * --selftest-* check. The result appears in ffxu_request_results. */
 int32_t ffxu_selfcheck_full_gauge(ffxu_game *g, uint32_t actor);
+/* Self-checks only: unlocks all four of Wakka's Slots commands (0x3074..=0x3077:
+ * Element, Attack, Status, Aurochs Reels) in g_SaveData's shared command flags.
+ * Refused (0) unless the process runs --selftest-overdrive. The result appears
+ * in ffxu_request_results. */
+int32_t ffxu_selfcheck_unlock_wakka_reels(ffxu_game *g);
 /* Developer shortcut (lane B92): ends the active battle as a victory through
  * the game's own end-of-battle path (Native_7034_BtlSetEndForced(2)). Result
  * appears in ffxu_request_results. */

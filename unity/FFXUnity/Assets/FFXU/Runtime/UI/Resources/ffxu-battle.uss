@@ -211,6 +211,7 @@
 .od-classic .od-zone { background-color: #d23c2a; }
 .od-classic .od-marker { border-radius: 0; background-color: #fff27a; }
 .od-classic .od-hint { color: #c9cde8; }
+.od-classic.od-hit .od-hint { color: #fff27a; }
 /* Bushido: the sequence, the pressed ones lit, the next one ringed */
 .od-keys { flex-direction: row; flex-wrap: wrap; justify-content: center; }
 .od-key {
@@ -240,6 +241,71 @@
 .od-classic .od-arrow-on { background-color: #fff27a; }
 .od-classic .od-fill { background-color: #6f4fd8; }
 .od-classic .od-level { color: #ffffff; }
+/* Wakka's Slots: three mechanical drums, per-reel status pills, urgency timer, and combo banner */
+.od-slots-panel { top: 14%; width: 560px; padding: 12px 22px 12px 22px; }
+.od-time-warn { color: #ffb854; }
+.od-time-crit { color: #ff6e5a; }
+.od-slots-status-row { flex-direction: row; justify-content: space-between; margin-bottom: 8px; }
+.od-slots-pill {
+    flex-grow: 1; flex-basis: 0; flex-direction: row; align-items: center; justify-content: space-between;
+    height: 28px; margin: 0 6px; padding: 2px 10px; border-radius: 4px;
+    background-color: rgba(9, 26, 33, 0.90); border-width: 1px; border-color: #355860;
+}
+.od-slots-pill-first { margin-left: 0; }
+.od-slots-pill-last { margin-right: 0; }
+.od-slots-pill-num { margin: 0; padding: 0; font-size: 11px; color: #84c8ba; -unity-font-style: bold; }
+.od-slots-pill-badge { margin: 0; padding: 0; font-size: 13px; color: #b1dccc; -unity-font-style: bold; }
+.od-slots-pill-wait { opacity: 0.65; }
+.od-slots-pill-active { background-color: rgba(46, 36, 16, 0.92); border-width: 2px; border-color: #ffd27a; }
+.od-slots-pill-active .od-slots-pill-num { color: #ffe1aa; }
+.od-slots-pill-active .od-slots-pill-badge { color: #ffd27a; }
+.od-slots-pill-locked { background-color: rgba(18, 50, 56, 0.92); border-color: #84c8ba; }
+.od-slots-pill-locked .od-slots-pill-badge { color: #f4f5ec; }
+.od-slots-pill-matched { background-color: rgba(74, 54, 16, 0.95); border-width: 2px; border-color: #ffe48a; }
+.od-slots-pill-matched .od-slots-pill-num { color: #fff3c8; }
+.od-slots-pill-matched .od-slots-pill-badge { color: #ffe48a; }
+.od-slots-drums {
+    position: relative; height: 238px; overflow: hidden; border-radius: 6px;
+    background-color: rgba(6, 18, 24, 0.96); border-width: 1px; border-color: #355860;
+}
+.od-slots-canvas { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.od-slots-fallback-row {
+    position: absolute; left: 4px; right: 4px; top: 79px; height: 78px;
+    flex-direction: row; align-items: center; justify-content: space-between;
+}
+.od-slots-fallback-label {
+    flex-grow: 1; flex-basis: 0; margin: 0 6px; padding: 0; font-size: 16px; color: #ffffff;
+    -unity-font-style: bold; -unity-text-align: middle-center;
+    -unity-text-outline-width: 1px; -unity-text-outline-color: #091820;
+}
+.od-slots-fallback-first { margin-left: 0; }
+.od-slots-fallback-last { margin-right: 0; }
+.od-slots-outcome {
+    margin: 8px 0 0 0; padding: 4px 12px; font-size: 18px; color: #f4f5ec; -unity-font-style: bold;
+    -unity-text-align: middle-center; background-color: rgba(9, 26, 33, 0.88);
+    border-radius: 4px; border-width: 1px; border-color: #426a70;
+}
+.od-slots-outcome-good { color: #ffe48a; background-color: rgba(64, 48, 16, 0.92); border-color: #ffd27a; }
+.od-slots-outcome-miss { color: #ffa08c; border-color: #b0698f; }
+.od-slots-panel.od-missed .od-hint { color: rgba(216, 224, 232, 0.72); }
+/* Classic look overrides for Wakka's Slots */
+.od-classic .od-time-warn { color: #fff27a; }
+.od-classic .od-time-crit { color: #ff6e5a; }
+.od-classic .od-slots-pill { border-radius: 0; background-color: rgba(6, 10, 30, 0.90); border-color: #5a5f88; }
+.od-classic .od-slots-pill-num { color: #9aa0c8; }
+.od-classic .od-slots-pill-badge { color: #c9cde8; }
+.od-classic .od-slots-pill-active { background-color: rgba(34, 44, 104, 0.95); border-color: #fff27a; }
+.od-classic .od-slots-pill-active .od-slots-pill-num { color: #ffffff; }
+.od-classic .od-slots-pill-active .od-slots-pill-badge { color: #fff27a; }
+.od-classic .od-slots-pill-locked { background-color: rgba(20, 28, 72, 0.92); border-color: #c9cde8; }
+.od-classic .od-slots-pill-locked .od-slots-pill-badge { color: #ffffff; }
+.od-classic .od-slots-pill-matched { background-color: rgba(46, 54, 118, 0.95); border-color: #fff27a; }
+.od-classic .od-slots-pill-matched .od-slots-pill-num { color: #ffffff; }
+.od-classic .od-slots-pill-matched .od-slots-pill-badge { color: #fff27a; }
+.od-classic .od-slots-drums { border-radius: 0; background-color: rgba(4, 6, 20, 0.96); border-color: #8a8fb8; }
+.od-classic .od-slots-outcome { border-radius: 0; background-color: rgba(6, 10, 30, 0.92); border-color: #8a8fb8; color: #ffffff; }
+.od-classic .od-slots-outcome-good { color: #fff27a; background-color: rgba(34, 44, 104, 0.95); border-color: #fff27a; }
+.od-classic .od-slots-outcome-miss { color: #ff9c8a; border-color: #c96a6a; }
 
 /* ---- lane B48: Sensor (aiming target HP, affinities, help) and Scan (Libra) window ---- */
 #targets .ui-row { overflow: hidden; padding-left: 6px; padding-right: 8px; }

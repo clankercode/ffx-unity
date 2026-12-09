@@ -162,6 +162,22 @@ namespace FFXU.Runtime.SelfTests
                     for (int i = 0; i < 30 && !ui.Pause.Blocking; i++) yield return null;
                     if (!ui.Pause.Blocking) { Finish(false, "the Esc menu didn't open"); yield break; }
                     yield return new WaitForSeconds(1);
+                    // lane B182: --settings-page=N picks page N, shuts Settings and opens it again: it must come back on N
+                    if (_scene == "settings" && GameSettings.Int("settings-page", -1) is int want and >= 0)
+                    {
+                        ui.Pause.Options.SetCategory(want);
+                        yield return new WaitForSeconds(0.3f);
+                        ui.Pause.BackForTest();
+                        for (int i = 0; i < 60 && ui.Pause.Blocking; i++) yield return null;
+                        if (ui.Pause.Blocking) { Finish(false, "Settings didn't close"); yield break; }
+                        yield return new WaitForSeconds(0.5f);
+                        ui.Pause.OpenSettings();
+                        for (int i = 0; i < 30 && !ui.Pause.Blocking; i++) yield return null;
+                        yield return new WaitForSeconds(1);
+                        Debug.Log($"ffx selftest aspects: settings reopened on page {ui.Pause.Options.Category} (asked {want})");
+                        if (ui.Pause.Options.Category != want)
+                        { Finish(false, $"Settings reopened on page {ui.Pause.Options.Category}, not {want}"); yield break; }
+                    }
                     hold = false; // the menu holds the game itself
                     break;
                 case "fieldmenu":
