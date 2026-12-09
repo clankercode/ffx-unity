@@ -12,15 +12,16 @@ using Object = UnityEngine.Object;
 namespace FFXU.Runtime.UI.PartyPicker
 {
     /// <summary>
-    /// Lane B150: the party picker's 3D members. Each member's own model (from the game's <c>PLAYER_MODELS</c>) stands
-    /// in its battle idle (lane B145's <see cref="ReserveIdle"/> clip), sampled by the game's clock blended between
-    /// updates, so it follows the game's speed and holds still while the game is paused. The members draw into one
-    /// supersampled MSAA canvas (a cell each, no Unity camera, one command buffer on <c>beginContextRendering</c>, the
-    /// way <see cref="SpoilsModelStage"/> does), and lane B87's <c>PortraitOutline</c> pass resolves each cell into a
-    /// single-sampled atlas, outlining the member under the game's cursor as battle marks its target.
+    /// Lane B150 + E33 visual polish &amp; equipped gear: the party picker's 3D ensemble stage. Each member's own model
+    /// (<c>PLAYER_MODELS</c>) stands in its battle idle (<see cref="ReserveIdle"/>) wearing its currently equipped
+    /// weapon (attachment point <c>0x0e</c>) and armour (attachment point <c>0x0f</c>), posed smoothly on every
+    /// displayed frame the game clock moves.
     /// <para>
-    /// Each model and clip is loaded once (asynchronously, so no open hitches) and kept parked, inactive, while the
-    /// picker is shut: nothing is posed, drawn or allocated then, and the render targets are released.
+    /// Renders into a 4x MSAA transparent linear HDR canvas (cleared to RGBA 0) via one <see cref="CommandBuffer"/> on
+    /// <c>beginContextRendering</c> (gated by <see cref="OffscreenStage.Allow"/> with a synchronous fallback when the
+    /// world camera rests under Blur/Dim), and resolves dirty cells through <c>PartyPickerComposite.shader</c> into a
+    /// straight-alpha RGBA atlas with soft ground contact shadows, painterly backlit hero aura, refined silhouette rim,
+    /// chiaroscuro 3-point studio lighting, and smooth focus dolly/turn-in. Nothing is posed, drawn or held while shut.
     /// </para>
     /// </summary>
     internal sealed class PartyPickerStage : IDisposable
@@ -31,15 +32,21 @@ namespace FFXU.Runtime.UI.PartyPicker
         private const int Gutter = 2;
         private const int ShowcaseLayer = 31;
         private const float Fov = 18f;
-        /// <summary>A cell's width over its height: a standing figure.</summary>
-        internal const float CellAspect = 0.68f;
-        /// <summary>The most models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
+        /// <summary>A cell's width over its height: wide enough for standing poses plus equipped swords, staves and lances.</summary>
+        internal const float CellAspect = 0.78f;
+        /// <summary>The most character models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
         internal const int MaxKept = 12;
+        /// <summary>The most equipped weapon/armour instances kept across party members.</summary>
+        internal const int MaxKeptGear = 20;
         internal const string StageName = "FFXU party picker stage";
         internal const string CanvasName = "FFXU party picker canvas";
         internal const string AtlasName = "FFXU party picker atlas";
+        private const int PointWeapon = 0x0e;
+        private const int PointArmour = 0x0f;
+        private const float PointOffsetScale = 100f;
+        private const float FocusSpeed = 7.5f;
 
-        /// <summary>The outline each cell gets: none, the game's cursor (battle's target colour), or the pointer's hover.</summary>
+        /// <summary>The mark each cell gets: none, the game's cursor, or the pointer's hover.</summary>
         internal enum Mark : byte { None, Cursor, Hover }
 
         private struct DrawCall
@@ -47,6 +54,33 @@ namespace FFXU.Runtime.UI.PartyPicker
             public Renderer Renderer;
             public Material Material;
             public int Submesh, Pass, Queue;
+        }
+
+        private readonly struct AttachSpec
+        {
+            public readonly int Element;
+            public readonly Vector3 LocalOffset;
+            public AttachSpec(int element, Vector3 localOffset) { Element = element; LocalOffset = localOffset; }
+        }
+
+        private readonly struct MemberPoints
+        {
+            public readonly AttachSpec Weapon;
+            public readonly AttachSpec Armour;
+            public MemberPoints(AttachSpec weapon, AttachSpec armour) { Weapon = weapon; Armour = armour; }
+        }
+
+        private sealed class GearPiece
+        {
+            public string Key = "";
+            public string Model = "";
+            public Task<ClassicLibrary.Asset?>? Load;
+            public Task<ClassicLibrary.Instance?>? Make;
+            public ClassicLibrary.Instance? Instance;
+            public bool Failed, SkinRecalcActive;
+            public readonly List<DrawCall> Draws = new();
+            public readonly List<SkinnedMeshRenderer> Skins = new();
+            public int LastUsed;
         }
 
         private sealed class Member
@@ -57,11 +91,20 @@ namespace FFXU.Runtime.UI.PartyPicker
             public ClassicLibrary.Instance? Instance;
             public StateView3D.BoneDriver? Bones;
             public ReserveIdle.Clip? Clip;
-            public bool ClipKnown, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive;
+            public bool ClipKnown, Failed, Framed, Warm, WarmDrawn, SkinRecalcActive, ArmHidden;
             public readonly List<DrawCall> Draws = new();
             public readonly List<SkinnedMeshRenderer> Skins = new();
+            /// <summary>Every <c>SkeletonNode_N</c> transform (skinned and unskinned leaf attach bones) by element id.</summary>
+            public readonly Dictionary<int, Transform> AllBones = new();
+            /// <summary>Unskinned <c>SkeletonNode_N</c> transforms (parent-before-child) not driven by <see cref="Bones"/>.</summary>
+            public readonly List<(Transform Target, int Element)> ExtraBones = new();
+            public GearPiece? Weapon;
+            public GearPiece? Armour;
+            public string WantWeapon = "";
+            public string WantArmour = "";
             public Vector3 Centre;
             public float HalfHeight;
+            public float FloorV = 0.08f;
             public int LastUsed;
         }
 
@@ -73,27 +116,57 @@ namespace FFXU.Runtime.UI.PartyPicker
         private static readonly int ColourScale = Shader.PropertyToID("_ffx_colour_scale");
         private static readonly int ShadowId = Shader.PropertyToID("_FfxuShadow");
         private static readonly int SeeFromId = Shader.PropertyToID("_ffxu_see_from");
+        private static readonly int ThresholdId = Shader.PropertyToID("_AlphaThreshold");
         private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
             PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"),
-            PoColour = Shader.PropertyToID("_PoColour"), PoParams = Shader.PropertyToID("_PoParams");
+            PoColour = Shader.PropertyToID("_PoColour"), PoParams = Shader.PropertyToID("_PoParams"),
+            PoState = Shader.PropertyToID("_PoState"), PoFloor = Shader.PropertyToID("_PoFloor");
+
         private static readonly Vector4 NoFog = new(65536f, 65537f, 1f, 0f);
-        private static readonly Vector4 StudioAmbient = new(0.48f, 0.48f, 0.52f, 0f);
-        private static readonly Vector4[] StudioColours =
-        {
-            new(0.82f, 0.78f, 0.70f, 0f),
-            new(0.28f, 0.34f, 0.42f, 0f),
-            Vector4.zero,
-        };
-        /// <summary>From the front (a staged model faces -Z, as on the loading screen), a little to one side and above.</summary>
-        private static readonly Vector3 ViewDir = (Quaternion.AngleAxis(20f, Vector3.up) * new Vector3(0f, 0.08f, -1f)).normalized;
+        // Chiaroscuro 3-point studio lighting: sculptural warm key, cool slate-indigo rim, subtle warm bounce fill.
+        private static readonly Vector4 StudioAmbientBase = new(0.24f, 0.25f, 0.30f, 0f);
+        private static readonly Vector4 StudioAmbientFocus = new(0.30f, 0.29f, 0.33f, 0f);
+        private static readonly Vector4 KeyBase = new(0.94f, 0.89f, 0.82f, 0f);
+        private static readonly Vector4 KeyFocus = new(1.16f, 1.07f, 0.94f, 0f);
+        private static readonly Vector4 RimBase = new(0.46f, 0.58f, 0.78f, 0f);
+        private static readonly Vector4 RimFocus = new(0.62f, 0.76f, 0.98f, 0f);
+        private static readonly Vector4 FillBase = new(0.16f, 0.14f, 0.13f, 0f);
+        private static readonly Vector4 FillFocus = new(0.24f, 0.19f, 0.14f, 0f);
+
+        /// <summary>Warm champagne-gold cursor highlight (Remastered E33 palette).</summary>
+        private static readonly Color CursorGold = new Color32(244, 206, 128, 215);
+        /// <summary>Classic PS2 gold cursor highlight.</summary>
+        private static readonly Color CursorClassic = new Color32(255, 224, 118, 225);
+        /// <summary>Cool pearl-ivory hover highlight.</summary>
+        private static readonly Color HoverPearl = new Color32(210, 232, 244, 165);
+
+        /// <summary>Base front-three-quarter view direction used for consistent framing.</summary>
+        private static readonly Vector3 FrameViewDir = (Quaternion.AngleAxis(14f, Vector3.up) * new Vector3(0f, 0.06f, -1f)).normalized;
         /// <summary>Where the stage stands: far from any room, on a layer the world camera never draws.</summary>
         private static readonly Vector3 StageAt = new(0f, -20000f, 0f);
-        /// <summary>The outline width, in pixels of a cell 170 px wide.</summary>
-        internal const float OutlineWidth = 2.2f;
+        /// <summary>Refined silhouette rim width, in pixels of a cell 200 px wide.</summary>
+        internal const float OutlineWidth = 1.75f;
+
+        // Verified fallback attachment points (0x0e weapon, 0x0f armour) from FFX .chr tables for c001..c008.
+        private static readonly Dictionary<string, MemberPoints> FallbackPoints = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c001"] = new MemberPoints(new AttachSpec(50, Vector3.zero), new AttachSpec(13, new Vector3(-1.6f, 0f, 0.8f))),
+            ["c002"] = new MemberPoints(new AttachSpec(24, Vector3.zero), new AttachSpec(38, new Vector3(-2.5f, -0.1f, 0.4f))),
+            ["c003"] = new MemberPoints(new AttachSpec(63, Vector3.zero), new AttachSpec(77, new Vector3(-1.5f, 0f, 0f))),
+            ["c004"] = new MemberPoints(new AttachSpec(36, Vector3.zero), new AttachSpec(52, new Vector3(0.7f, 0f, 1.0f))),
+            ["c005"] = new MemberPoints(new AttachSpec(57, Vector3.zero), new AttachSpec(73, new Vector3(-1.0f, 0f, 0f))),
+            ["c006"] = new MemberPoints(new AttachSpec(121, Vector3.zero), new AttachSpec(96, new Vector3(0f, -0.3f, 0.9f))),
+            ["c007"] = new MemberPoints(new AttachSpec(8, Vector3.zero), new AttachSpec(43, new Vector3(-1.6f, 0f, 0.4f))),
+            ["c008"] = new MemberPoints(new AttachSpec(113, Vector3.zero), new AttachSpec(-1, Vector3.zero)),
+        };
 
         private readonly Dictionary<string, Member> _kept = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, GearPiece> _keptGear = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, MemberPoints> _pointsCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly Member?[] _cells = new Member?[MaxCells];
         private readonly Mark[] _marks = new Mark[MaxCells];
+        private readonly bool[] _greyed = new bool[MaxCells];
+        private readonly float[] _focus = new float[MaxCells];
         private readonly float[] _phase = new float[MaxCells];
         private readonly bool[] _cellCanvasDirty = new bool[MaxCells];
         private readonly bool[] _cellAtlasDirty = new bool[MaxCells];
@@ -101,34 +174,58 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly long[] _cellPoseQuant = new long[MaxCells];
         private readonly Member?[] _atlasCellMember = new Member?[MaxCells];
         private readonly Mark[] _atlasCellMark = new Mark[MaxCells];
+        private readonly bool[] _atlasCellGreyed = new bool[MaxCells];
         private readonly string[] _prefetchModels = new string[MaxCells];
+        private readonly string[] _prefetchWeapons = new string[MaxCells];
+        private readonly string[] _prefetchArmours = new string[MaxCells];
         private int _prefetchCount;
         private readonly List<Material> _materials = new();
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
         private readonly Vector4[] _studioDirs = new Vector4[3];
-        private readonly List<string> _evict = new();
+        private readonly Vector4[] _studioColours = new Vector4[3];
+        private readonly MaterialPropertyBlock _armBlock = new();
 
         private GameObject? _stage;
         private RenderTexture? _canvas, _atlas;
         private CommandBuffer? _commands;
-        private Material? _outline;
+        private Material? _composite;
+        private bool _compositeIsTransparent;
         private MaterialPropertyBlock? _props;
         private CancellationTokenSource _cancel = new();
         private ReserveIdle.Clock _clock;
         private int _cellCount, _cellW, _cellH, _use;
-        private bool _open, _renderRequested, _disposed, _outlineTried, _outlinePipelineWarmed;
-        private bool _atlasNeedsClear = true, _animateOnlyMarked, _allLoaded;
+        private bool _open, _renderRequested, _disposed, _compositeTried, _outlinePipelineWarmed;
+        private bool _atlasNeedsClear = true, _animateOnlyMarked, _allLoaded, _classicLook;
         private int _drawnFrame = -1, _rpFrame = -1, _requestedFrame = -1;
         private Color _backdrop = new Color32(10, 30, 40, 255);
         private Color _atlasBackdrop;
+        private Member? _lastWarmMember;
 
         internal bool Open => _open;
         internal RenderTexture? Atlas => _atlas;
         internal int CellCount => _cellCount;
         internal int KeptCount => _kept.Count;
+        internal int KeptGearCount => _keptGear.Count;
         internal int LiveInstances
         {
             get { int n = 0; foreach (var m in _kept.Values) if (m.Instance != null) n++; return n; }
+        }
+        /// <summary>Number of currently displayed cells that have at least one equipped gear piece loaded and drawn.</summary>
+        internal int ReadyGearCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < _cellCount; i++)
+                {
+                    var m = _cells[i];
+                    if (m == null) continue;
+                    if ((m.Weapon != null && m.Weapon.Instance != null && m.Weapon.Draws.Count > 0)
+                        || (m.Armour != null && m.Armour.Instance != null && m.Armour.Draws.Count > 0))
+                        n++;
+                }
+                return n;
+            }
         }
         /// <summary>For the checks: frames drawn, poses applied and draws made from <see cref="Tick"/> (no camera).</summary>
         internal long Draws { get; private set; }
@@ -160,8 +257,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>
-        /// Early field warm-up (called once on a calm frame before Triangle opens): loads <c>PortraitOutline</c> and
-        /// executes a single 4×4 temporary RT pass to compile its GPU PSO, then frees the temp RTs immediately so
+        /// Early field warm-up (called once on a calm frame before Triangle opens): loads <c>PartyPickerComposite</c>
+        /// and executes a single 4x4 temporary RT pass to compile its GPU PSO, then frees the temp RTs immediately so
         /// <see cref="Atlas"/> stays null while shut.
         /// </summary>
         internal void WarmOutlinePipeline()
@@ -169,12 +266,13 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (_disposed || Suppress || _outlinePipelineWarmed) return;
             _outlinePipelineWarmed = true;
             EnsureOutline();
-            if (_outline == null || _props == null) return;
+            if (_composite == null || _props == null) return;
             RenderTexture? tmpCanvas = null, tmpAtlas = null;
             CommandBuffer? cmd = null;
             try
             {
-                var desc = new RenderTextureDescriptor(4, 4, PortraitOutlineMask.ResolveCanvasFormat(), PortraitOutlineMask.ResolveDepthFormat())
+                var fmt = PortraitOutlineMask.ResolveCanvasFormat();
+                var desc = new RenderTextureDescriptor(4, 4, fmt, PortraitOutlineMask.ResolveDepthFormat())
                 {
                     msaaSamples = PortraitOutlineMask.TargetMsaa,
                     bindMS = false,
@@ -184,24 +282,26 @@ namespace FFXU.Runtime.UI.PartyPicker
                 desc.msaaSamples = PortraitOutlineMask.ResolveMsaa(SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc), PortraitOutlineMask.TargetMsaa);
                 tmpCanvas = new RenderTexture(desc) { hideFlags = HideFlags.HideAndDontSave };
                 tmpCanvas.Create();
-                tmpAtlas = new RenderTexture(4, 4, 0, PortraitOutlineMask.ResolveAtlasFormat()) { antiAliasing = 1, hideFlags = HideFlags.HideAndDontSave };
+                tmpAtlas = new RenderTexture(4, 4, 0, fmt) { antiAliasing = 1, hideFlags = HideFlags.HideAndDontSave };
                 tmpAtlas.Create();
-                cmd = new CommandBuffer { name = "FFXU picker outline warmup" };
+                cmd = new CommandBuffer { name = "FFXU picker composite warmup" };
                 var store = tmpCanvas.antiAliasing > 1 ? RenderBufferStoreAction.StoreAndResolve : RenderBufferStoreAction.Store;
                 cmd.SetRenderTarget(tmpCanvas, RenderBufferLoadAction.DontCare, store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-                cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(_backdrop.linear));
+                cmd.ClearRenderTarget(true, true, Color.clear);
                 cmd.SetRenderTarget(tmpAtlas, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-                cmd.ClearRenderTarget(false, true, _backdrop.linear);
+                cmd.ClearRenderTarget(false, true, Color.clear);
                 cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
                 _props.Clear();
                 _props.SetTexture(PoSource, tmpCanvas);
                 _props.SetVector(PoRect, new Vector4(0f, 0f, 1f, 1f));
-                _props.SetVector(PoTexel, new Vector4(0.25f, 0.25f, 1f, 0.5f));
+                _props.SetVector(PoTexel, new Vector4(0.25f, 0.25f, 1.5f, 0.5f));
                 _props.SetVector(PoBack, _backdrop.linear);
-                _props.SetVector(PoColour, BattleTargetOutline.Warm.linear);
+                _props.SetVector(PoColour, CursorGold.linear);
                 _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, 0f));
+                _props.SetVector(PoState, new Vector4(1f, 1f, 0f, 0.45f));
+                _props.SetVector(PoFloor, new Vector4(0.08f, 0.30f, 0.045f, 0.22f));
                 cmd.SetViewport(new Rect(0, 0, 4, 4));
-                cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, _props);
+                cmd.DrawProcedural(Matrix4x4.identity, _composite, 0, MeshTopology.Triangles, 3, 1, _props);
                 var prev = RenderTexture.active;
                 Graphics.ExecuteCommandBuffer(cmd);
                 RenderTexture.active = prev;
@@ -215,11 +315,12 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>
-        /// Starts loading <paramref name="models"/> (and their idles) in the background, before the picker opens: the
-        /// Triangle menu's option list calls this, spreading model activation, framing, RT creation and 1-member-per-frame
-        /// warm draws across frames so the member select's first open frame has no hitch.
+        /// Starts loading <paramref name="models"/> (and their equipped weapons/armours and idles) in the background,
+        /// before the picker opens, spreading activation, framing, RT creation and 1-member-per-frame warm draws across
+        /// frames so the member select's first open frame has no hitch.
         /// </summary>
-        internal void Prefetch(ClassicLibrary? library, IReadOnlyList<string> models, Color backdrop)
+        internal void Prefetch(ClassicLibrary? library, IReadOnlyList<string> models, Color backdrop,
+            IReadOnlyList<string>? weapons = null, IReadOnlyList<string>? armours = null)
         {
             if (_disposed || Suppress || library == null || !library.Open) return;
             if (_backdrop != backdrop) { _backdrop = backdrop; _atlasNeedsClear = true; }
@@ -227,10 +328,24 @@ namespace FFXU.Runtime.UI.PartyPicker
             _prefetchCount = count;
             for (int i = 0; i < count; i++)
             {
-                _prefetchModels[i] = models[i];
-                if (models[i].Length > 0) Keep(models[i]);
+                string model = models[i];
+                string wep = weapons != null && i < weapons.Count ? weapons[i] : "";
+                string arm = armours != null && i < armours.Count ? armours[i] : "";
+                _prefetchModels[i] = model;
+                _prefetchWeapons[i] = wep;
+                _prefetchArmours[i] = arm;
+                if (model.Length > 0)
+                {
+                    var m = Keep(model);
+                    AssignGear(m, wep, arm);
+                }
             }
-            for (int i = count; i < MaxCells; i++) _prefetchModels[i] = "";
+            for (int i = count; i < MaxCells; i++)
+            {
+                _prefetchModels[i] = "";
+                _prefetchWeapons[i] = "";
+                _prefetchArmours[i] = "";
+            }
             if (!_allLoaded) Advance(library);
             if (!_open) WarmOneStep();
         }
@@ -243,15 +358,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             WarmOneStep();
         }
 
-        /// <summary>
-        /// While the Triangle option list is up (not open, prefetching), does one small unit of work per frame:
-        /// (1) load outline shader, (2) activate + pose + frame 1 member (left active on ShowcaseLayer), (3) allocate
-        /// canvas/atlas RTs once all members are framed, (4) warm-draw 1 member into its cell of the atlas (warming
-        /// skinning buffers and character shader PSOs). Counted in <see cref="WarmPoses"/> / <see cref="WarmDraws"/>.
-        /// </summary>
         private void WarmOneStep()
         {
-            if (!_outlineTried)
+            if (!_compositeTried)
             {
                 EnsureOutline();
                 return;
@@ -266,12 +375,13 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (m.Warm)
                 {
                     if (!m.Instance.Root.activeSelf) m.Instance.Root.SetActive(true);
+                    SetGearActive(m, true);
                     continue;
                 }
                 m.Warm = true;
                 var root = m.Instance.Root;
                 root.SetActive(true);
-                if (m.Clip != null) m.Bones.Play(m.Clip, 0f);
+                PlayPose(m, 0f);
                 if (!m.Framed) Frame(m);
                 SetSkinRecalc(m, false);
                 WarmPoses++;
@@ -285,8 +395,6 @@ namespace FFXU.Runtime.UI.PartyPicker
                 return;
             }
 
-            // Warm-draw one member per frame into its exact cell (cell 0 with Cursor outline, rest with None)
-            // so GPU skinning buffers and character shader PSOs are ready before the first open frame.
             for (int i = 0; i < _prefetchCount; i++)
             {
                 string name = _prefetchModels[i];
@@ -296,13 +404,13 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (!_atlasNeedsClear && _atlasBackdrop == _backdrop && ReferenceEquals(_atlasCellMember[i], m) && _atlasCellMark[i] == warmMark)
                     continue;
                 if (!m.Instance.Root.activeSelf) m.Instance.Root.SetActive(true);
+                SetGearActive(m, true);
+                PoseGear(m);
                 WarmDrawCell(i, m, warmMark);
                 return;
             }
             if (_lastWarmMember != null) { SetSkinRecalc(_lastWarmMember, false); _lastWarmMember = null; }
         }
-
-        private Member? _lastWarmMember;
 
         private void WarmDrawCell(int cell, Member m, Mark mark)
         {
@@ -313,20 +421,22 @@ namespace FFXU.Runtime.UI.PartyPicker
             var cmd = _commands;
             cmd.Clear();
             HideFromWorld();
-            var back = _backdrop.linear;
+            var clearColor = _compositeIsTransparent ? Color.clear : PortraitOutlineMask.BackdropClearColor(_backdrop.linear);
+            var atlasClear = _compositeIsTransparent ? Color.clear : _backdrop.linear;
             var store = _canvas.antiAliasing > 1 ? RenderBufferStoreAction.StoreAndResolve : RenderBufferStoreAction.Store;
             cmd.SetRenderTarget(_canvas, RenderBufferLoadAction.DontCare, store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-            cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(back));
+            cmd.ClearRenderTarget(true, true, clearColor);
 
             BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var seeFrom);
-            DrawMemberToCanvas(cmd, cell, m);
+            float focus = mark == Mark.Cursor ? 1f : 0f;
+            DrawMemberToCanvas(cmd, cell, m, focus, _prefetchCount);
             cmd.DisableScissorRect();
 
             if (_atlasNeedsClear || _atlasBackdrop != _backdrop)
             {
                 cmd.SetRenderTarget(_atlas, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store,
                     RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-                cmd.ClearRenderTarget(false, true, back);
+                cmd.ClearRenderTarget(false, true, atlasClear);
                 Array.Clear(_atlasCellMember, 0, _atlasCellMember.Length);
                 _atlasNeedsClear = false;
                 _atlasBackdrop = _backdrop;
@@ -336,7 +446,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 cmd.SetRenderTarget(_atlas, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store,
                     RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             }
-            ResolveCellToAtlas(cmd, cell, mark, back);
+            ResolveCellToAtlas(cmd, cell, m, mark, false, focus, _backdrop.linear);
             EndStudioGlobals(cmd, fog, ambient, scale, shadow, seeFrom);
 
             var prev = RenderTexture.active;
@@ -344,23 +454,38 @@ namespace FFXU.Runtime.UI.PartyPicker
             RenderTexture.active = prev;
             _atlasCellMember[cell] = m;
             _atlasCellMark[cell] = mark;
+            _atlasCellGreyed[cell] = false;
             m.WarmDrawn = true;
             WarmDraws++;
         }
 
         internal void EnsureOutline()
         {
-            if (_outlineTried) return;
-            _outlineTried = true;
-            var shader = Resources.Load<Shader>("PortraitOutline");
-            if (shader != null && shader.isSupported) _outline = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            if (_compositeTried) return;
+            _compositeTried = true;
+            var shader = Resources.Load<Shader>("PartyPickerComposite");
+            if (shader != null && shader.isSupported)
+            {
+                _composite = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+                _compositeIsTransparent = true;
+            }
+            else
+            {
+                var fallback = Resources.Load<Shader>("PortraitOutline");
+                if (fallback != null && fallback.isSupported)
+                {
+                    _composite = new Material(fallback) { hideFlags = HideFlags.HideAndDontSave };
+                    _compositeIsTransparent = false;
+                }
+            }
             _props ??= new MaterialPropertyBlock();
         }
 
-        internal void SetBackdrop(Color backdrop)
+        internal void SetBackdrop(Color backdrop, bool classic = false)
         {
-            if (_backdrop == backdrop) return;
+            if (_backdrop == backdrop && _classicLook == classic) return;
             _backdrop = backdrop;
+            _classicLook = classic;
             _atlasNeedsClear = true;
             for (int i = 0; i < _cellCount; i++)
             {
@@ -391,22 +516,36 @@ namespace FFXU.Runtime.UI.PartyPicker
             for (int i = 0; i < MaxCells; i++)
             {
                 Member? want = i < n && rows[i].Model.Length > 0 ? Keep(rows[i].Model) : null;
-                if (want != null) want.LastUsed = _use;
-                bool cellChanged = !ReferenceEquals(_cells[i], want);
+                bool gearChanged = false;
+                if (want != null)
+                {
+                    want.LastUsed = _use;
+                    string wep = rows[i].WeaponModel ?? "";
+                    string arm = rows[i].ArmourModel ?? "";
+                    gearChanged = AssignGear(want, wep, arm);
+                }
+                bool cellChanged = !ReferenceEquals(_cells[i], want) || gearChanged;
                 if (cellChanged) { _cells[i] = want; changed = true; }
                 if (i >= n)
                 {
                     _marks[i] = Mark.None;
+                    _greyed[i] = false;
+                    _focus[i] = 0f;
                     _cellCanvasDirty[i] = false;
                     _cellAtlasDirty[i] = false;
                     _cellDrawn[i] = false;
                     _cellPoseQuant[i] = long.MinValue;
                     continue;
                 }
+                bool grey = rows[i].Greyed;
+                bool greyChanged = _greyed[i] != grey;
+                _greyed[i] = grey;
+                if (!_open || cellChanged) _focus[i] = TargetFocus(_marks[i], grey);
                 // members do not breathe in step
                 _phase[i] = rows.Count > i ? rows[i].Character * 0.37f : 0f;
-                bool matchesAtlas = _atlas != null && !_atlasNeedsClear && _atlasBackdrop == _backdrop
-                    && want != null && want.Framed && ReferenceEquals(_atlasCellMember[i], want) && _atlasCellMark[i] == _marks[i];
+                bool matchesAtlas = !gearChanged && !greyChanged && _atlas != null && !_atlasNeedsClear && _atlasBackdrop == _backdrop
+                    && want != null && want.Framed && ReferenceEquals(_atlasCellMember[i], want)
+                    && _atlasCellMark[i] == _marks[i] && _atlasCellGreyed[i] == grey;
                 if (matchesAtlas)
                 {
                     _cellDrawn[i] = true;
@@ -416,7 +555,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 else
                 {
                     allAlreadyInAtlas = false;
-                    if (cellChanged || !_open || !_cellDrawn[i])
+                    if (cellChanged || greyChanged || !_open || !_cellDrawn[i])
                     {
                         _cellDrawn[i] = false;
                         _cellCanvasDirty[i] = want != null;
@@ -435,26 +574,31 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
             if (changed)
             {
-                foreach (var m in _kept.Values)
-                    if (m.Instance != null)
-                    {
-                        bool need = InCells(m);
-                        if (m.Instance.Root.activeSelf != need) m.Instance.Root.SetActive(need);
-                        if (!need) SetSkinRecalc(m, false);
-                    }
+                SyncActiveInstances();
                 Trim();
             }
             if (library != null && !_allLoaded) Advance(library);
+        }
+
+        private static float TargetFocus(Mark mark, bool greyed)
+        {
+            if (mark == Mark.Cursor) return 1f;
+            if (mark == Mark.Hover && !greyed) return 0.42f;
+            return 0f;
         }
 
         internal void SetMark(int cell, Mark mark)
         {
             if ((uint)cell >= MaxCells || _marks[cell] == mark) return;
             _marks[cell] = mark;
+            if (_animateOnlyMarked || !_cellDrawn[cell])
+                _focus[cell] = TargetFocus(mark, _greyed[cell]);
             var m = _cells[cell];
             if (m == null) return;
             bool matchesAtlas = _atlas != null && !_atlasNeedsClear && _atlasBackdrop == _backdrop
-                && ReferenceEquals(_atlasCellMember[cell], m) && _atlasCellMark[cell] == mark;
+                && ReferenceEquals(_atlasCellMember[cell], m) && _atlasCellMark[cell] == mark
+                && _atlasCellGreyed[cell] == _greyed[cell]
+                && Mathf.Abs(_focus[cell] - TargetFocus(mark, _greyed[cell])) < 0.002f;
             if (matchesAtlas)
             {
                 _cellDrawn[cell] = true;
@@ -471,8 +615,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal Mark MarkOf(int cell) => (uint)cell < MaxCells ? _marks[cell] : Mark.None;
 
         /// <summary>
-        /// Each frame while open: poses ONLY dirty members (each frame the clock moves, active-only on the strip, frozen while paused)
-        /// and skips rendering completely when no cell changed. Does nothing while shut.
+        /// Each frame while open: poses ONLY dirty members (each frame the clock moves, active-only on the strip, frozen
+        /// while paused), smoothly interpolates E33 focus dolly/lighting, positions attached gear on posed bones, and
+        /// skips rendering completely when no cell changed. Does nothing while shut.
         /// </summary>
         internal void Tick(GameStateView? view, ClassicLibrary? library, bool paused = false)
         {
@@ -496,16 +641,17 @@ namespace FFXU.Runtime.UI.PartyPicker
                 t = _clock.Advance(view.Previous?.GameTime ?? cur.GameTime, cur.GameTime, !view.Cut && view.Previous != null,
                     view.Cut ? 1f : view.Alpha, effectivePaused);
             }
+            float dt = Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.05f);
             bool anyReady = false;
             bool anyDirty = false;
-            bool needFullAtlas = _atlas == null || _atlasNeedsClear || _atlasBackdrop != _backdrop || _outline == null;
+            bool needFullAtlas = _atlas == null || _atlasNeedsClear || _atlasBackdrop != _backdrop || _composite == null;
             for (int i = 0; i < _cellCount; i++)
             {
                 var m = _cells[i];
                 if (m == null || m.Instance == null || m.Bones == null || !m.ClipKnown) continue;
                 if (!m.Framed)
                 {
-                    if (m.Clip != null) m.Bones.Play(m.Clip, 0f);
+                    PlayPose(m, 0f);
                     Frame(m);
                     _cellCanvasDirty[i] = true;
                     _cellAtlasDirty[i] = true;
@@ -515,6 +661,25 @@ namespace FFXU.Runtime.UI.PartyPicker
                 anyReady = true;
 
                 bool isMarked = _marks[i] != Mark.None;
+                float wantFocus = TargetFocus(_marks[i], _greyed[i]);
+                if (_animateOnlyMarked || effectivePaused || !_cellDrawn[i])
+                {
+                    if (Mathf.Abs(_focus[i] - wantFocus) > 1e-4f)
+                    {
+                        _focus[i] = wantFocus;
+                        _cellCanvasDirty[i] = true;
+                        _cellAtlasDirty[i] = true;
+                    }
+                }
+                else if (Mathf.Abs(_focus[i] - wantFocus) > 0.002f)
+                {
+                    float next = Mathf.Lerp(_focus[i], wantFocus, 1f - Mathf.Exp(-FocusSpeed * dt));
+                    if (Mathf.Abs(next - wantFocus) < 0.003f) next = wantFocus;
+                    _focus[i] = next;
+                    _cellCanvasDirty[i] = true;
+                    _cellAtlasDirty[i] = true;
+                }
+
                 double sampleT = t + _phase[i];
                 long quant = PickerCadence.PoseKey(sampleT);
                 bool poseNow = PickerCadence.ShouldPose(_cellDrawn[i], _animateOnlyMarked, isMarked, effectivePaused,
@@ -524,12 +689,20 @@ namespace FFXU.Runtime.UI.PartyPicker
                     if (m.Clip != null)
                     {
                         float seconds = (float)(sampleT % m.Clip.Length);
-                        m.Bones.Play(m.Clip, seconds);
+                        PlayPose(m, seconds);
                         Poses++;
+                    }
+                    else
+                    {
+                        PoseGear(m);
                     }
                     _cellPoseQuant[i] = quant;
                     _cellCanvasDirty[i] = true;
                     _cellAtlasDirty[i] = true;
+                }
+                else if (_cellCanvasDirty[i])
+                {
+                    PoseGear(m);
                 }
 
                 bool cellDirty = needFullAtlas || _cellCanvasDirty[i] || _cellAtlasDirty[i] || !_cellDrawn[i];
@@ -550,7 +723,6 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _renderRequested = false;
                 return;
             }
-            // no context rendering last frame (the world camera rests under the menu's blur): draw from here
             bool rpActive = _rpFrame >= Time.frameCount - 1;
             if (!rpActive && _requestedFrame > 0 && _requestedFrame < Time.frameCount && _drawnFrame < Time.frameCount)
             {
@@ -571,8 +743,7 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         /// <summary>
         /// Shut: stops posing and drawing. When <paramref name="releaseTargets"/> is true (Triangle menu closed, back in
-        /// the field), also parks every model inactive and releases the render targets; when false (returning to the
-        /// Triangle option list), keeps warmed targets and instances ready so the next open has zero allocation hitch.
+        /// the field), also parks every model &amp; gear inactive and releases the render targets.
         /// </summary>
         internal void Hide(bool releaseTargets = true)
         {
@@ -584,6 +755,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 _cells[i] = null;
                 _marks[i] = Mark.None;
+                _greyed[i] = false;
+                _focus[i] = 0f;
                 _cellCanvasDirty[i] = false;
                 _cellAtlasDirty[i] = false;
                 _cellDrawn[i] = false;
@@ -594,6 +767,11 @@ namespace FFXU.Runtime.UI.PartyPicker
                 SetSkinRecalc(m, false);
                 if (releaseTargets && m.Instance != null) m.Instance.Root.SetActive(false);
             }
+            foreach (var g in _keptGear.Values)
+            {
+                SetGearSkinRecalc(g, false);
+                if (releaseTargets && g.Instance != null) g.Instance.Root.SetActive(false);
+            }
             if (releaseTargets)
             {
                 _prefetchCount = 0;
@@ -603,11 +781,26 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private static void SetSkinRecalc(Member m, bool enable)
         {
-            if (m.SkinRecalcActive == enable) return;
-            m.SkinRecalcActive = enable;
-            for (int i = 0; i < m.Skins.Count; i++)
+            if (m.SkinRecalcActive != enable)
             {
-                var skin = m.Skins[i];
+                m.SkinRecalcActive = enable;
+                for (int i = 0; i < m.Skins.Count; i++)
+                {
+                    var skin = m.Skins[i];
+                    if (skin != null) skin.forceMatrixRecalculationPerRender = enable;
+                }
+            }
+            if (m.Weapon != null) SetGearSkinRecalc(m.Weapon, enable);
+            if (m.Armour != null) SetGearSkinRecalc(m.Armour, enable);
+        }
+
+        private static void SetGearSkinRecalc(GearPiece g, bool enable)
+        {
+            if (g.SkinRecalcActive == enable) return;
+            g.SkinRecalcActive = enable;
+            for (int i = 0; i < g.Skins.Count; i++)
+            {
+                var skin = g.Skins[i];
                 if (skin != null) skin.forceMatrixRecalculationPerRender = enable;
             }
         }
@@ -616,6 +809,46 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             for (int i = 0; i < _cellCount; i++) if (ReferenceEquals(_cells[i], m)) return true;
             return false;
+        }
+
+        private bool GearInUse(GearPiece g)
+        {
+            for (int i = 0; i < _cellCount; i++)
+            {
+                var m = _cells[i];
+                if (m != null && (ReferenceEquals(m.Weapon, g) || ReferenceEquals(m.Armour, g))) return true;
+            }
+            return false;
+        }
+
+        private void SyncActiveInstances()
+        {
+            foreach (var m in _kept.Values)
+            {
+                bool need = _open && InCells(m);
+                if (m.Instance != null)
+                {
+                    if (m.Instance.Root.activeSelf != need) m.Instance.Root.SetActive(need);
+                    if (!need) SetSkinRecalc(m, false);
+                }
+            }
+            foreach (var g in _keptGear.Values)
+            {
+                bool need = _open && GearInUse(g);
+                if (g.Instance != null)
+                {
+                    if (g.Instance.Root.activeSelf != need) g.Instance.Root.SetActive(need);
+                    if (!need) SetGearSkinRecalc(g, false);
+                }
+            }
+        }
+
+        private static void SetGearActive(Member m, bool active)
+        {
+            if (m.Weapon?.Instance != null && m.Weapon.Instance.Root.activeSelf != active)
+                m.Weapon.Instance.Root.SetActive(active);
+            if (m.Armour?.Instance != null && m.Armour.Instance.Root.activeSelf != active)
+                m.Armour.Instance.Root.SetActive(active);
         }
 
         private Member Keep(string model)
@@ -629,7 +862,47 @@ namespace FFXU.Runtime.UI.PartyPicker
             return m;
         }
 
-        /// <summary>Past <see cref="MaxKept"/>, destroys the models longest unused that no cell shows.</summary>
+        private GearPiece? KeepGear(string holderModel, string gearModel)
+        {
+            if (string.IsNullOrEmpty(gearModel)) return null;
+            string key = holderModel + ":" + gearModel;
+            if (!_keptGear.TryGetValue(key, out var g))
+            {
+                g = new GearPiece { Key = key, Model = gearModel, LastUsed = _use };
+                _keptGear.Add(key, g);
+                _allLoaded = false;
+            }
+            g.LastUsed = _use;
+            return g;
+        }
+
+        private bool AssignGear(Member m, string weaponModel, string armourModel)
+        {
+            bool changed = false;
+            if (!string.Equals(m.WantWeapon, weaponModel, StringComparison.Ordinal))
+            {
+                m.WantWeapon = weaponModel;
+                m.Weapon = KeepGear(m.Model, weaponModel);
+                changed = true;
+            }
+            else if (m.Weapon != null)
+            {
+                m.Weapon.LastUsed = _use;
+            }
+            if (!string.Equals(m.WantArmour, armourModel, StringComparison.Ordinal))
+            {
+                m.WantArmour = armourModel;
+                m.Armour = KeepGear(m.Model, armourModel);
+                changed = true;
+            }
+            else if (m.Armour != null)
+            {
+                m.Armour.LastUsed = _use;
+            }
+            return changed;
+        }
+
+        /// <summary>Past <see cref="MaxKept"/> / <see cref="MaxKeptGear"/>, destroys the longest-unused models/gear.</summary>
         private void Trim()
         {
             while (_kept.Count > MaxKept)
@@ -637,9 +910,23 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Member? oldest = null;
                 foreach (var m in _kept.Values)
                     if (!InCells(m) && (oldest == null || m.LastUsed < oldest.LastUsed)) oldest = m;
-                if (oldest == null) return;
+                if (oldest == null) break;
                 Destroy(oldest);
                 _kept.Remove(oldest.Model);
+            }
+            while (_keptGear.Count > MaxKeptGear)
+            {
+                GearPiece? oldest = null;
+                foreach (var g in _keptGear.Values)
+                    if (!GearInUse(g) && (oldest == null || g.LastUsed < oldest.LastUsed)) oldest = g;
+                if (oldest == null) break;
+                foreach (var m in _kept.Values)
+                {
+                    if (ReferenceEquals(m.Weapon, oldest)) { m.Weapon = null; m.WantWeapon = ""; }
+                    if (ReferenceEquals(m.Armour, oldest)) { m.Armour = null; m.WantArmour = ""; }
+                }
+                DestroyGear(oldest);
+                _keptGear.Remove(oldest.Key);
             }
         }
 
@@ -675,13 +962,53 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (m.Load.IsCompletedSuccessfully && m.Load.Result is { } asset)
                 {
                     EnsureStage();
-                    m.Make = asset.Instantiate(_stage!.transform, _cancel.Token);
+                    m.Make = asset.Instantiate(_stage!.transform, _cancel.Token, drapeCloth: true);
                 }
                 else m.Failed = true;
-                // the idle's clip reads off the main thread meanwhile
                 if (!m.ClipKnown && ReserveIdle.TryFor(m.Model, 0, out var early)) { m.Clip = early; m.ClipKnown = true; }
             }
+            foreach (var g in _keptGear.Values)
+            {
+                if (g.Failed || g.Instance != null) continue;
+                pending = true;
+                if (g.Make != null)
+                {
+                    if (!g.Make.IsCompleted) continue;
+                    var done = g.Make;
+                    g.Make = null;
+                    if (done.IsCompletedSuccessfully && done.Result is { } inst)
+                    {
+                        StageGear(g, inst);
+                        MarkGearDirty(g);
+                    }
+                    else g.Failed = true;
+                    continue;
+                }
+                if (library.Failed("chr", g.Model)) { g.Failed = true; continue; }
+                g.Load ??= library.Load("chr", g.Model, quiet: true);
+                if (g.Load == null || !g.Load.IsCompleted) continue;
+                if (g.Load.IsCompletedSuccessfully && g.Load.Result is { } asset)
+                {
+                    EnsureStage();
+                    g.Make = asset.Instantiate(_stage!.transform, _cancel.Token);
+                }
+                else g.Failed = true;
+            }
             _allLoaded = !pending;
+        }
+
+        private void MarkGearDirty(GearPiece g)
+        {
+            for (int i = 0; i < _cellCount; i++)
+            {
+                var m = _cells[i];
+                if (m == null) continue;
+                if (ReferenceEquals(m.Weapon, g) || ReferenceEquals(m.Armour, g))
+                {
+                    _cellCanvasDirty[i] = true;
+                    _cellAtlasDirty[i] = true;
+                }
+            }
         }
 
         private void EnsureStage()
@@ -710,18 +1037,44 @@ namespace FFXU.Runtime.UI.PartyPicker
             root.localRotation = Quaternion.Euler(0f, 0f, 180f); // the exporter's FlipXY, as StateView3D
             root.localScale = Vector3.one;
             m.Bones = new StateView3D.BoneDriver(model);
-            m.Draws.Clear();
-            m.Skins.Clear();
+            IndexAllBones(m, root);
+            m.ArmHidden = false;
+            CollectDraws(model, m.Draws, m.Skins);
             m.SkinRecalcActive = false;
+            if (m.Draws.Count == 0) m.Failed = true;
+            model.Root.SetActive(_open && InCells(m));
+            HideFromWorld();
+        }
+
+        private void StageGear(GearPiece g, ClassicLibrary.Instance model)
+        {
+            EnsureStage();
+            g.Instance = model;
+            var root = model.Root.transform;
+            foreach (var t in model.Root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = ShowcaseLayer;
+            root.SetParent(_stage!.transform, false);
+            root.localPosition = Vector3.zero;
+            root.localRotation = Quaternion.identity;
+            root.localScale = Vector3.one;
+            CollectDraws(model, g.Draws, g.Skins);
+            g.SkinRecalcActive = false;
+            if (g.Draws.Count == 0) g.Failed = true;
+            model.Root.SetActive(_open && GearInUse(g));
+            HideFromWorld();
+        }
+
+        private void CollectDraws(ClassicLibrary.Instance model, List<DrawCall> draws, List<SkinnedMeshRenderer> skins)
+        {
+            draws.Clear();
+            skins.Clear();
             foreach (var part in model.Parts)
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
                 part.Renderer.shadowCastingMode = ShadowCastingMode.Off;
-                // enabled only for cells being redrawn this frame (clean cells skip skinning entirely)
                 if (part.Renderer is SkinnedMeshRenderer skin)
                 {
                     skin.forceMatrixRecalculationPerRender = false;
-                    m.Skins.Add(skin);
+                    skins.Add(skin);
                 }
                 part.Renderer.GetSharedMaterials(_materials);
                 int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
@@ -730,31 +1083,180 @@ namespace FFXU.Runtime.UI.PartyPicker
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
-                    m.Draws.Add(new DrawCall { Renderer = part.Renderer, Material = material, Submesh = i, Pass = pass < 0 ? 0 : pass, Queue = material.renderQueue });
+                    draws.Add(new DrawCall { Renderer = part.Renderer, Material = material, Submesh = i, Pass = pass < 0 ? 0 : pass, Queue = material.renderQueue });
                 }
             }
             _materials.Clear();
-            for (int i = 1; i < m.Draws.Count; i++)
+            for (int i = 1; i < draws.Count; i++)
             {
-                var key = m.Draws[i];
+                var key = draws[i];
                 int j = i - 1;
-                while (j >= 0 && m.Draws[j].Queue > key.Queue) { m.Draws[j + 1] = m.Draws[j]; j--; }
-                m.Draws[j + 1] = key;
+                while (j >= 0 && draws[j].Queue > key.Queue) { draws[j + 1] = draws[j]; j--; }
+                draws[j + 1] = key;
             }
-            if (m.Draws.Count == 0) m.Failed = true;
-            model.Root.SetActive(_open && InCells(m));
-            HideFromWorld();
+        }
+
+        private MemberPoints PointsOf(string model)
+        {
+            if (_pointsCache.TryGetValue(model, out var cached)) return cached;
+            AttachSpec wep = new AttachSpec(-1, Vector3.zero);
+            AttachSpec arm = new AttachSpec(-1, Vector3.zero);
+            bool foundAny = false;
+            if (GameHost.Instance?.Game is { } game)
+            {
+                var pts = game.ClassicCharacterPoints(model);
+                for (int i = 0; i < pts.Length; i++)
+                {
+                    var p = pts[i];
+                    if (p.element < 0) continue;
+                    // glTFast mirrors X; PS2 attachment point kind 1 offsets scale by data_scale (100) into bone units.
+                    Vector3 off = p.kind == 1 && p.offset != null && p.offset.Length >= 3
+                        ? new Vector3(-p.offset[0] * PointOffsetScale, p.offset[1] * PointOffsetScale, p.offset[2] * PointOffsetScale)
+                        : Vector3.zero;
+                    if (p.id == PointWeapon) { wep = new AttachSpec(p.element, off); foundAny = true; }
+                    else if (p.id == PointArmour) { arm = new AttachSpec(p.element, off); foundAny = true; }
+                }
+            }
+            if (!foundAny && FallbackPoints.TryGetValue(model, out var fb))
+            {
+                wep = fb.Weapon;
+                arm = fb.Armour;
+            }
+            var spec = new MemberPoints(wep, arm);
+            _pointsCache[model] = spec;
+            return spec;
         }
 
         /// <summary>
-        /// Frames a member once, from its first posed frame: its bones' height (feet to head) with room above for hair,
-        /// so every member stands the same way in its card at its own height.
+        /// Indexes every <c>SkeletonNode_N</c> transform under <paramref name="root"/> (including unskinned leaf
+        /// weapon/armour sockets skipped by <see cref="StateView3D.BoneDriver"/>) and synthesizes Wakka's pruned
+        /// <c>56 -> 57</c> weapon chain under his right palm (<c>SkeletonNode_50</c>) when absent from the glTF.
+        /// </summary>
+        private static void IndexAllBones(Member m, Transform root)
+        {
+            m.AllBones.Clear();
+            m.ExtraBones.Clear();
+            const string prefix = "SkeletonNode_";
+            var all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                var t = all[i];
+                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
+                if (!m.AllBones.ContainsKey(elem)) m.AllBones.Add(elem, t);
+                if (m.Bones != null && m.Bones.ElementTransform(elem) == null)
+                    m.ExtraBones.Add((t, elem));
+            }
+            // Wakka (c005): Phyre prunes unskinned leaf bones 56 and 57 under right palm SkeletonNode_50; recreate them
+            // so ReserveIdle's clip samples place his blitzball accurately in his right hand.
+            if (string.Equals(m.Model, "c005", StringComparison.OrdinalIgnoreCase)
+                && !m.AllBones.ContainsKey(57) && m.AllBones.TryGetValue(50, out var palm))
+            {
+                if (!m.AllBones.TryGetValue(56, out var b56))
+                {
+                    var go56 = new GameObject("SkeletonNode_56") { layer = ShowcaseLayer, hideFlags = HideFlags.HideAndDontSave };
+                    b56 = go56.transform;
+                    b56.SetParent(palm, false);
+                    m.AllBones[56] = b56;
+                    m.ExtraBones.Add((b56, 56));
+                }
+                var go57 = new GameObject("SkeletonNode_57") { layer = ShowcaseLayer, hideFlags = HideFlags.HideAndDontSave };
+                var b57 = go57.transform;
+                b57.SetParent(b56, false);
+                m.AllBones[57] = b57;
+                m.ExtraBones.Add((b57, 57));
+            }
+        }
+
+        private void PlayPose(Member m, float seconds)
+        {
+            if (m.Bones != null && m.Clip != null)
+            {
+                m.Bones.Play(m.Clip, seconds);
+                for (int i = 0; i < m.ExtraBones.Count; i++)
+                {
+                    var (target, elem) = m.ExtraBones[i];
+                    if (target == null || elem < 0 || elem >= m.Clip.Bones) continue;
+                    m.Clip.Sample(elem, seconds, out var p, out var r, out _);
+                    target.SetLocalPositionAndRotation(p, r);
+                    // Unskinned weapon sockets often store (0,0,0) rest scale; keep unit scale so children never collapse.
+                    target.localScale = Vector3.one;
+                }
+            }
+            PoseGear(m);
+        }
+
+        /// <summary>
+        /// Places <paramref name="m"/>'s equipped weapon (point 0x0e) and armour (point 0x0f) onto its posed skeleton
+        /// bones without inheriting bone scale (some weapon bones have 0 rest scale), and hides Rikku's (c007) part 1
+        /// forearm while her claw is equipped (matching FFX's <c>MsHideArm(6, 1)</c>).
+        /// </summary>
+        private void PoseGear(Member m)
+        {
+            if (m.Bones == null || m.Instance == null) return;
+            var pts = PointsOf(m.Model);
+            bool hasWeapon = PositionGearPiece(m, m.Weapon, pts.Weapon);
+            PositionGearPiece(m, m.Armour, pts.Armour);
+            if (string.Equals(m.Model, "c007", StringComparison.OrdinalIgnoreCase))
+                ApplyRikkuArmHide(m, hasWeapon);
+        }
+
+        private static bool PositionGearPiece(Member m, GearPiece? g, AttachSpec spec)
+        {
+            if (g == null || g.Instance == null || g.Draws.Count == 0 || spec.Element < 0 || m.Bones == null)
+                return false;
+            Transform? bone = m.Bones.ElementTransform(spec.Element);
+            if (bone == null) m.AllBones.TryGetValue(spec.Element, out bone);
+            if (bone == null) return false;
+            var pos = bone.position;
+            var rot = bone.rotation;
+            if (!float.IsFinite(pos.x + pos.y + pos.z)) return false;
+            if (spec.LocalOffset.sqrMagnitude > 0f)
+                pos += rot * spec.LocalOffset;
+            var t = g.Instance.Root.transform;
+            t.SetPositionAndRotation(pos, rot);
+            t.localScale = Vector3.one;
+            return true;
+        }
+
+        private void ApplyRikkuArmHide(Member m, bool hide)
+        {
+            if (m.ArmHidden == hide || m.Instance == null) return;
+            m.ArmHidden = hide;
+            foreach (var part in m.Instance.Parts)
+            {
+                var r = part.Renderer;
+                if (r == null) continue;
+                var ids = part.SubmeshModels;
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    if (ids[i] != 1) continue;
+                    r.GetPropertyBlock(_armBlock, i);
+                    if (hide)
+                    {
+                        _armBlock.SetFloat(ThresholdId, HiddenParts.CutAll);
+                    }
+                    else
+                    {
+                        var mat = i < r.sharedMaterials.Length ? r.sharedMaterials[i] : null;
+                        _armBlock.SetFloat(ThresholdId, mat != null && mat.HasProperty(ThresholdId) ? mat.GetFloat(ThresholdId) : 0f);
+                    }
+                    r.SetPropertyBlock(_armBlock, i);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Frames a member once, from its own body bones' extent (long weapons must not shrink the character).
         /// </summary>
         private void Frame(Member m)
         {
-            if (m.Bones == null || m.Bones.BoneCount == 0) { m.Framed = true; m.HalfHeight = 1; m.Centre = StageAt; return; }
-            // the bones' extent up and across the view (the skin, hair and props reach past the bones: margins)
-            var across = Vector3.Cross(Vector3.up, ViewDir).normalized;
+            if (m.Bones == null || m.Bones.BoneCount == 0)
+            {
+                m.Framed = true; m.HalfHeight = 1f; m.Centre = StageAt; m.FloorV = 0.08f;
+                return;
+            }
+            var across = Vector3.Cross(Vector3.up, FrameViewDir).normalized;
             float lo = float.MaxValue, hi = float.MinValue, left = float.MaxValue, right = float.MinValue;
             Vector3 sum = Vector3.zero;
             int n = 0;
@@ -769,25 +1271,35 @@ namespace FFXU.Runtime.UI.PartyPicker
                 left = Mathf.Min(left, x); right = Mathf.Max(right, x);
                 sum += p; n++;
             }
-            if (n == 0 || !(hi - lo > 1e-3f)) { m.Framed = true; m.HalfHeight = 1; m.Centre = StageAt; return; }
+            if (n == 0 || !(hi - lo > 1e-3f))
+            {
+                m.Framed = true; m.HalfHeight = 1f; m.Centre = StageAt; m.FloorV = 0.08f;
+                return;
+            }
             var (centreY, centreX, half) = PickerFraming.Fit(lo, hi, left, right, CellAspect);
             var mid = sum / n;
             mid += across * (centreX - Vector3.Dot(mid, across));
             m.Centre = new Vector3(mid.x, centreY, mid.z);
             m.HalfHeight = half;
+            // Normalized V height of the feet inside the cell, used to anchor the soft ground contact shadow.
+            float bottom = centreY - half;
+            m.FloorV = Mathf.Clamp((lo - bottom) / Mathf.Max(1e-3f, 2f * half), 0.04f, 0.16f);
             m.Framed = true;
             Version++;
         }
 
         private void EnsureTargets()
         {
-            int w = Mathf.Clamp(Mathf.RoundToInt(Screen.height * 0.16f), 96, 256);
-            int h = Mathf.RoundToInt(w / CellAspect);
+            int h = Mathf.Clamp(Mathf.RoundToInt(Screen.height * 0.48f), 220, 520);
+            int w = Mathf.RoundToInt(h * CellAspect);
             int cw = Columns * (w + Gutter), ch = RowsOfCells * (h + Gutter);
             if (_canvas != null && _atlas != null && _canvas.width == cw && _canvas.height == ch) return;
             ReleaseTargets();
             _cellW = w; _cellH = h;
-            var desc = new RenderTextureDescriptor(cw, ch, PortraitOutlineMask.ResolveCanvasFormat(), PortraitOutlineMask.ResolveDepthFormat())
+            EnsureOutline();
+            var canvasFmt = PortraitOutlineMask.ResolveCanvasFormat();
+            var atlasFmt = _compositeIsTransparent ? canvasFmt : PortraitOutlineMask.ResolveAtlasFormat();
+            var desc = new RenderTextureDescriptor(cw, ch, canvasFmt, PortraitOutlineMask.ResolveDepthFormat())
             {
                 msaaSamples = PortraitOutlineMask.TargetMsaa,
                 bindMS = false,
@@ -797,21 +1309,17 @@ namespace FFXU.Runtime.UI.PartyPicker
             desc.msaaSamples = PortraitOutlineMask.ResolveMsaa(SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc), PortraitOutlineMask.TargetMsaa);
             _canvas = new RenderTexture(desc) { name = CanvasName, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
             _canvas.Create();
-            _atlas = new RenderTexture(cw, ch, 0, PortraitOutlineMask.ResolveAtlasFormat())
+            _atlas = new RenderTexture(cw, ch, 0, atlasFmt)
             { name = AtlasName, antiAliasing = 1, useMipMap = false, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
             _atlas.Create();
             _commands ??= new CommandBuffer { name = "FFXU party picker" };
-            EnsureOutline();
             Version++;
         }
 
         private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
             if (_disposed || cameras.Count == 0) return;
-            // review (B160): never inside the water mirror's inverted render (members inside out), only the world's
             if (!OffscreenStage.Allow(cameras)) return;
-            // Always record that URP is actively rendering cameras, even on clean frames where !_renderRequested,
-            // so TickCore does not fall back to synchronous ExecuteCommandBuffer on the next dirty frame.
             _rpFrame = Time.frameCount;
             if (!_renderRequested || _drawnFrame == Time.frameCount) return;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -832,7 +1340,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private bool BuildCommands()
         {
             if (_canvas == null || _atlas == null || _commands == null || _cellCount == 0) return false;
-            bool clearAtlas = _atlasNeedsClear || _atlasBackdrop != _backdrop || _outline == null;
+            bool clearAtlas = _atlasNeedsClear || _atlasBackdrop != _backdrop || _composite == null;
             int dirtyCount = 0;
             for (int i = 0; i < _cellCount; i++)
             {
@@ -850,11 +1358,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             var cmd = _commands;
             cmd.Clear();
             HideFromWorld();
+            var back = _backdrop.linear;
+            var clearColor = _compositeIsTransparent ? Color.clear : PortraitOutlineMask.BackdropClearColor(back);
+            var atlasClear = _compositeIsTransparent ? Color.clear : back;
             var store = _canvas.antiAliasing > 1 ? RenderBufferStoreAction.StoreAndResolve : RenderBufferStoreAction.Store;
             cmd.SetRenderTarget(_canvas, RenderBufferLoadAction.DontCare, store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-            var back = _backdrop.linear;
-            // coverage starts at 0: the outline reads it from the models' own draws (no colour key)
-            cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(back));
+            cmd.ClearRenderTarget(true, true, clearColor);
 
             BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var seeFrom);
 
@@ -864,17 +1373,16 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (!_cellCanvasDirty[i]) continue;
                 var m = _cells[i];
                 if (m == null || !m.Framed || m.Draws.Count == 0) continue;
-                DrawMemberToCanvas(cmd, i, m);
+                DrawMemberToCanvas(cmd, i, m, _focus[i], _cellCount);
                 drawn++;
             }
             cmd.DisableScissorRect();
 
-            // resolve ONLY dirty cells into the atlas (preserving clean cells via LoadAction.Load)
             if (clearAtlas)
             {
                 cmd.SetRenderTarget(_atlas, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store,
                     RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
-                cmd.ClearRenderTarget(false, true, back);
+                cmd.ClearRenderTarget(false, true, atlasClear);
                 Array.Clear(_atlasCellMember, 0, _atlasCellMember.Length);
                 _atlasNeedsClear = false;
                 _atlasBackdrop = _backdrop;
@@ -885,7 +1393,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             }
 
-            if (_outline != null && _props != null)
+            if (_composite != null && _props != null)
             {
                 cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.identity);
                 for (int i = 0; i < _cellCount; i++)
@@ -893,12 +1401,13 @@ namespace FFXU.Runtime.UI.PartyPicker
                     if (!_cellAtlasDirty[i]) continue;
                     var m = _cells[i];
                     if (m == null || !m.Framed || m.Draws.Count == 0) continue;
-                    ResolveCellToAtlas(cmd, i, _marks[i], back);
+                    ResolveCellToAtlas(cmd, i, m, _marks[i], _greyed[i], _focus[i], back);
                     _cellCanvasDirty[i] = false;
                     _cellAtlasDirty[i] = false;
                     _cellDrawn[i] = true;
                     _atlasCellMember[i] = m;
                     _atlasCellMark[i] = _marks[i];
+                    _atlasCellGreyed[i] = _greyed[i];
                 }
             }
             else
@@ -912,6 +1421,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     _cellDrawn[i] = true;
                     _atlasCellMember[i] = _cells[i];
                     _atlasCellMark[i] = _marks[i];
+                    _atlasCellGreyed[i] = _greyed[i];
                 }
             }
 
@@ -931,16 +1441,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             Shader.GetGlobalVectorArray(LightColours, _roomColours);
             cmd.SetGlobalFloat(LinearOut, 1f);
             cmd.SetGlobalVector(FogId, NoFog);
-            cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVector(ColourScale, Vector4.one);
             cmd.SetGlobalVector(ShadowId, Vector4.zero);
             cmd.SetGlobalVector(SeeFromId, Vector4.zero);
-            var right = Vector3.Cross(Vector3.up, ViewDir).normalized;
-            _studioDirs[0] = (ViewDir + .45f * Vector3.up + .40f * right).normalized;
-            _studioDirs[1] = (-ViewDir + .30f * Vector3.up - .60f * right).normalized;
-            _studioDirs[2] = Vector4.zero;
-            cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
-            cmd.SetGlobalVectorArray(LightColours, StudioColours);
         }
 
         private void EndStudioGlobals(CommandBuffer cmd, Vector4 fog, Vector4 ambient, Vector4 scale,
@@ -956,38 +1459,125 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
         }
 
-        private void DrawMemberToCanvas(CommandBuffer cmd, int cell, Member m)
+        /// <summary>Ensemble arc yaw &amp; heroic pitch for cell <paramref name="cell"/> of <paramref name="count"/>.</summary>
+        private Vector3 CellViewDir(int cell, int count, float focus)
+        {
+            float baseYaw;
+            if (_animateOnlyMarked || count <= 1)
+            {
+                baseYaw = 14f;
+            }
+            else
+            {
+                // Left-of-center companions angle slightly right; right-of-center angle slightly left (E33 semicircle).
+                float u = 2f * cell / (count - 1) - 1f;
+                baseYaw = 12f - u * 13f;
+            }
+            float yaw = Mathf.Lerp(baseYaw, 6f, focus);
+            float pitch = _animateOnlyMarked ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus);
+            return (Quaternion.AngleAxis(yaw, Vector3.up) * new Vector3(0f, pitch, -1f)).normalized;
+        }
+
+        private void ApplyCellLighting(CommandBuffer cmd, Vector3 viewDir, float focus)
+        {
+            var right = Vector3.Cross(Vector3.up, viewDir).normalized;
+            // Key light: sculptural warm spotlight from upper front-right.
+            _studioDirs[0] = (viewDir + 0.55f * Vector3.up + 0.45f * right).normalized;
+            // Rim light: crisp cool back-left separation light.
+            _studioDirs[1] = (-viewDir + 0.35f * Vector3.up - 0.65f * right).normalized;
+            // Subtle warm floor bounce from lower-left.
+            _studioDirs[2] = (viewDir * 0.4f - 0.50f * Vector3.up - 0.55f * right).normalized;
+
+            _studioColours[0] = Vector4.Lerp(KeyBase, KeyFocus, focus);
+            _studioColours[1] = Vector4.Lerp(RimBase, RimFocus, focus);
+            _studioColours[2] = Vector4.Lerp(FillBase, FillFocus, focus);
+
+            cmd.SetGlobalVector(AmbientId, Vector4.Lerp(StudioAmbientBase, StudioAmbientFocus, focus));
+            cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
+            cmd.SetGlobalVectorArray(LightColours, _studioColours);
+        }
+
+        private void DrawMemberToCanvas(CommandBuffer cmd, int cell, Member m, float focus, int count)
         {
             var rect = new Rect(cell % Columns * (_cellW + Gutter), cell / Columns * (_cellH + Gutter), _cellW, _cellH);
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
-            float distance = m.HalfHeight / Mathf.Tan(Fov * .5f * Mathf.Deg2Rad);
-            var eye = m.Centre + ViewDir * distance;
-            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(m.Centre - eye, Vector3.up), Vector3.one).inverse;
-            view.SetRow(2, -view.GetRow(2)); // a camera looks along -z
-            var projection = Matrix4x4.Perspective(Fov, CellAspect, distance * .3f, distance * 2.5f);
+
+            var viewDir = CellViewDir(cell, count, focus);
+            ApplyCellLighting(cmd, viewDir, focus);
+
+            float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
+            float distance = m.HalfHeight * dolly / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
+            // Slight upward focus shift on hero dolly so head room stays generous while stepping forward.
+            var centre = m.Centre + new Vector3(0f, m.HalfHeight * 0.02f * focus, 0f);
+            var eye = centre + viewDir * distance;
+            var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
+            view.SetRow(2, -view.GetRow(2)); // camera looks along -z
+            var projection = Matrix4x4.Perspective(Fov, CellAspect, distance * 0.25f, distance * 3.0f);
             cmd.SetViewProjectionMatrices(view, projection);
-            for (int d = 0; d < m.Draws.Count; d++)
+
+            DrawList(cmd, m.Draws);
+            if (m.Weapon != null && m.Weapon.Instance != null && m.Weapon.Draws.Count > 0)
+                DrawList(cmd, m.Weapon.Draws);
+            if (m.Armour != null && m.Armour.Instance != null && m.Armour.Draws.Count > 0)
+                DrawList(cmd, m.Armour.Draws);
+        }
+
+        private static void DrawList(CommandBuffer cmd, List<DrawCall> draws)
+        {
+            for (int d = 0; d < draws.Count; d++)
             {
-                var draw = m.Draws[d];
+                var draw = draws[d];
                 if (CachedDraws.Gone(draw.Renderer, draw.Material) || !draw.Renderer.enabled || !draw.Renderer.gameObject.activeInHierarchy) continue;
                 cmd.DrawRenderer(draw.Renderer, draw.Material, draw.Submesh, draw.Pass);
             }
         }
 
-        private void ResolveCellToAtlas(CommandBuffer cmd, int cell, Mark mark, Color back)
+        private void ResolveCellToAtlas(CommandBuffer cmd, int cell, Member m, Mark mark, bool greyed, float focus, Color back)
         {
-            if (_canvas == null || _outline == null || _props == null) return;
+            if (_canvas == null || _composite == null || _props == null) return;
             float cw = _canvas.width, ch = _canvas.height;
-            float width = Mathf.Max(1f, OutlineWidth * _cellW / 170f);
+            float width = Mathf.Max(1.1f, OutlineWidth * _cellW / 200f);
             float x = cell % Columns * (_cellW + Gutter), y = cell / Columns * (_cellH + Gutter);
-            var colour = mark switch
+            Color rimColor = mark switch
             {
-                Mark.Cursor => BattleTargetOutline.Warm,
-                Mark.Hover => BattleTargetOutline.HoverColour,
+                Mark.Cursor => _classicLook ? CursorClassic : CursorGold,
+                Mark.Hover => HoverPearl,
                 _ => Color.clear,
             };
-            var linear = colour.linear; linear.a = colour.a;
+            var linear = rimColor.linear;
+            linear.a = rimColor.a;
+
+            float dim, desat, shadowStr, auraStr;
+            if (greyed)
+            {
+                dim = mark == Mark.Cursor ? 0.52f : 0.40f;
+                desat = 0.72f;
+                shadowStr = 0.24f;
+                auraStr = mark == Mark.Cursor ? 0.12f : 0f;
+            }
+            else if (mark == Mark.Cursor)
+            {
+                dim = Mathf.Lerp(0.84f, 1.07f, focus);
+                desat = Mathf.Lerp(0.10f, 0f, focus);
+                shadowStr = _animateOnlyMarked ? 0.34f : 0.56f;
+                auraStr = _animateOnlyMarked ? 0.12f : 0.26f * focus;
+            }
+            else if (mark == Mark.Hover)
+            {
+                dim = 0.96f;
+                desat = 0.04f;
+                shadowStr = _animateOnlyMarked ? 0.28f : 0.44f;
+                auraStr = _animateOnlyMarked ? 0.06f : 0.11f;
+            }
+            else
+            {
+                dim = _animateOnlyMarked ? 0.80f : 0.78f;
+                desat = _animateOnlyMarked ? 0.12f : 0.14f;
+                shadowStr = _animateOnlyMarked ? 0.22f : 0.36f;
+                auraStr = 0f;
+            }
+
             _props.Clear();
             _props.SetTexture(PoSource, _canvas);
             _props.SetVector(PoRect, new Vector4(x / cw, y / ch, _cellW / cw, _cellH / ch));
@@ -995,10 +1585,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             _props.SetVector(PoBack, back);
             _props.SetVector(PoColour, linear);
             _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, 0f));
+            _props.SetVector(PoState, new Vector4(focus, dim, desat, shadowStr));
+            _props.SetVector(PoFloor, new Vector4(m.FloorV, 0.30f, 0.045f, auraStr));
             var rect = new Rect(x, y, _cellW, _cellH);
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
-            cmd.DrawProcedural(Matrix4x4.identity, _outline, 0, MeshTopology.Triangles, 3, 1, _props);
+            cmd.DrawProcedural(Matrix4x4.identity, _composite, 0, MeshTopology.Triangles, 3, 1, _props);
             cmd.DisableScissorRect();
         }
 
@@ -1034,10 +1626,30 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Make = null;
             if (m.Instance != null) { m.Instance.DisposeCloth(); DestroyObject(m.Instance.Root); m.Instance = null; }
             m.Bones = null;
+            m.Weapon = null;
+            m.Armour = null;
             m.Draws.Clear();
+            m.Skins.Clear();
+            m.AllBones.Clear();
+            m.ExtraBones.Clear();
         }
 
-        /// <summary>Destroys every model, render target and the stage (play stopping, the UI going away).</summary>
+        private void DestroyGear(GearPiece g)
+        {
+            if (g.Make != null && SynchronizationContext.Current != null)
+            {
+                g.Make.ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully && t.Result is { } made) { made.DisposeCloth(); DestroyObject(made.Root); }
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+            g.Make = null;
+            if (g.Instance != null) { g.Instance.DisposeCloth(); DestroyObject(g.Instance.Root); g.Instance = null; }
+            g.Draws.Clear();
+            g.Skins.Clear();
+        }
+
+        /// <summary>Destroys every model, gear instance, render target and the stage (play stopping, the UI going away).</summary>
         public void Dispose()
         {
             if (_disposed) return;
@@ -1049,8 +1661,10 @@ namespace FFXU.Runtime.UI.PartyPicker
             _cancel.Dispose();
             foreach (var m in _kept.Values) Destroy(m);
             _kept.Clear();
+            foreach (var g in _keptGear.Values) DestroyGear(g);
+            _keptGear.Clear();
             if (_commands != null) { _commands.Release(); _commands = null; }
-            if (_outline != null) { DestroyObject(_outline); _outline = null; }
+            if (_composite != null) { DestroyObject(_composite); _composite = null; }
             if (_stage != null) { DestroyObject(_stage); _stage = null; }
         }
 
@@ -1075,10 +1689,6 @@ namespace FFXU.Runtime.UI.PartyPicker
     /// </summary>
     public static class PickerCadence
     {
-        /// <summary>
-        /// The key a cell's last pose was taken at: the exact sample time (bits), so any clock movement re-poses.
-        /// Review (B171): this was a 30 Hz quantum, which held the active member's pose for 2-5 frames at 60-144 fps.
-        /// </summary>
         public static long PoseKey(double seconds) => BitConverter.DoubleToInt64Bits(seconds);
 
         public static bool ShouldPose(
@@ -1099,12 +1709,12 @@ namespace FFXU.Runtime.UI.PartyPicker
     /// <summary>Lane B150: frames a posed member from its bones' extent (pure, for the tests).</summary>
     public static class PickerFraming
     {
-        /// <summary>Head room above the top bone (hair, raised hands), as a share of the bones' height.</summary>
-        public const float Top = 0.22f;
-        /// <summary>Room below the lowest bone (the soles).</summary>
-        public const float Bottom = 0.06f;
-        /// <summary>Room each side of the widest bones (hands, props), as a share of the bones' height.</summary>
-        public const float Side = 0.16f;
+        /// <summary>Head room above the top bone (hair, raised hands, tall weapons like Brotherhood), as a share of the bones' height.</summary>
+        public const float Top = 0.34f;
+        /// <summary>Room below the lowest bone (the soles &amp; ground contact shadow).</summary>
+        public const float Bottom = 0.08f;
+        /// <summary>Room each side of the widest bones (hands, equipped gear), as a share of the bones' height.</summary>
+        public const float Side = 0.20f;
 
         /// <summary>
         /// The view's centre (height, across) and half-height for bones spanning <paramref name="lo"/>..<paramref name="hi"/>

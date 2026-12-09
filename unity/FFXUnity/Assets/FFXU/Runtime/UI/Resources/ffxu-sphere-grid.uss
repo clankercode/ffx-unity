@@ -1,0 +1,977 @@
+/* FFXU: Upgraded Sphere Grid HUD, floating node/character labels, inspector & route preview card,
+   unobtrusive zoom/region controls, and clickable game list panels.
+   Remastered obsidian-teal & champagne-gold by default; .sg-classic switches to PS2 square-corner navy. */
+
+.sg-root {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    overflow: hidden;
+}
+
+/* Canvas receives pointer drag/wheel/click for panning, zooming, hovering & selecting nodes. */
+.sg-canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+}
+
+/* Pooled world-space floating label layer (characters, zoomed node values, region watermarks). */
+.sg-labels {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    overflow: hidden;
+}
+
+/* ---- World-space character name badges ---- */
+.sg-chr-tag {
+    position: absolute;
+    left: 0;
+    top: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 2px 8px 2px 6px;
+    background-color: rgba(8, 16, 26, 0.86);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.45);
+    border-radius: 10px;
+}
+
+.sg-chr-tag:hover {
+    background-color: rgba(18, 42, 56, 0.94);
+    border-color: #f0c97a;
+}
+
+.sg-chr-tag-active {
+    background-color: rgba(14, 34, 48, 0.94);
+    border-width: 1.5px;
+    border-color: #f0c97a;
+}
+
+.sg-chr-tag-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    margin-right: 5px;
+    flex-shrink: 0;
+}
+
+.sg-chr-tag-name {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #eef5f0;
+    white-space: nowrap;
+}
+
+.sg-chr-tag-active > .sg-chr-tag-name {
+    color: #ffe6b3;
+}
+
+/* ---- World-space zoomed-in node micro-labels ---- */
+.sg-node-tag {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 84px;
+    margin: 0;
+    padding: 0 3px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: rgba(240, 246, 250, 0.92);
+    -unity-text-outline-width: 1.2px;
+    -unity-text-outline-color: rgba(4, 10, 18, 0.95);
+    -unity-text-align: middle-center;
+    white-space: nowrap;
+}
+
+.sg-node-tag-lit {
+    color: #ffe8b0;
+}
+
+.sg-node-tag-lock {
+    color: #f0a8a8;
+}
+
+/* ---- World-space character region watermarks ---- */
+.sg-region-tag {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 112px;
+    margin: 0;
+    padding: 3px 10px;
+    font-size: 16px;
+    letter-spacing: 2px;
+    -unity-font-style: bold;
+    background-color: rgba(6, 12, 22, 0.52);
+    border-width: 1px;
+    border-radius: 12px;
+    -unity-text-align: middle-center;
+    white-space: nowrap;
+}
+
+/* ---- Top HUD Bar: Active Character + Party Switcher + Sphere Stock ---- */
+.sg-topbar {
+    position: absolute;
+    left: 18px;
+    right: 18px;
+    top: 14px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background-color: rgba(9, 20, 30, 0.86);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.34);
+    border-top-width: 2px;
+    border-top-color: #e8c47a;
+    border-radius: 6px;
+}
+
+.sg-hero {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    margin-right: 8px;
+}
+
+.sg-hero-accent {
+    width: 4px;
+    height: 28px;
+    border-radius: 2px;
+    margin-right: 8px;
+    flex-shrink: 0;
+}
+
+.sg-hero-col {
+    flex-direction: column;
+}
+
+.sg-hero-row {
+    flex-direction: row;
+    align-items: center;
+}
+
+.sg-hero-name {
+    margin: 0;
+    padding: 0;
+    font-size: 18px;
+    -unity-font-style: bold;
+    color: #f6e6c4;
+    white-space: nowrap;
+}
+
+.sg-slv-pill {
+    margin-left: 8px;
+    padding: 1px 6px;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #ffe4a3;
+    background-color: rgba(232, 196, 122, 0.16);
+    border-width: 1px;
+    border-color: rgba(232, 196, 122, 0.45);
+    border-radius: 10px;
+    white-space: nowrap;
+}
+
+.sg-mode-pill {
+    margin-left: 6px;
+    padding: 1px 6px;
+    font-size: 11px;
+    color: #a8dcd0;
+    background-color: rgba(132, 200, 186, 0.14);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.32);
+    border-radius: 9px;
+    white-space: nowrap;
+}
+
+/* Clickable party switcher pills */
+.sg-party-bar {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    overflow: visible;
+}
+
+.sg-party-pill {
+    flex-direction: row;
+    align-items: center;
+    margin: 2px;
+    padding: 2px 6px;
+    background-color: rgba(12, 28, 40, 0.68);
+    border-width: 1px;
+    border-color: rgba(110, 160, 170, 0.28);
+    border-radius: 12px;
+    flex-shrink: 0;
+}
+
+.sg-party-pill:hover {
+    background-color: rgba(28, 58, 72, 0.90);
+    border-color: #84c8ba;
+}
+
+.sg-party-pill-active {
+    background-color: rgba(34, 64, 78, 0.92);
+    border-color: #f0c97a;
+}
+
+.sg-party-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.sg-party-name {
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+    color: #d8e8e4;
+    white-space: nowrap;
+}
+
+.sg-party-pill-active > .sg-party-name {
+    color: #ffe6b3;
+    -unity-font-style: bold;
+}
+
+.sg-party-slv {
+    margin: 0 0 0 4px;
+    padding: 0;
+    font-size: 11px;
+    color: #8fc4bc;
+    white-space: nowrap;
+}
+
+/* Compact basic sphere stock readout on top right */
+.sg-stock-bar {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    margin-left: 6px;
+}
+
+.sg-stock-chip {
+    flex-direction: row;
+    align-items: center;
+    margin: 1px 0 1px 3px;
+    padding: 2px 5px;
+    background-color: rgba(8, 18, 28, 0.72);
+    border-width: 1px;
+    border-color: rgba(90, 132, 145, 0.30);
+    border-radius: 4px;
+}
+
+.sg-stock-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    margin-right: 3px;
+}
+
+.sg-stock-text {
+    margin: 0;
+    padding: 0;
+    font-size: 11px;
+    color: #dcebe6;
+    white-space: nowrap;
+}
+
+.sg-stock-zero {
+    opacity: 0.42;
+}
+
+/* ---- Active Sweep / Action Progress Banner ---- */
+.sg-sweep-banner {
+    position: absolute;
+    top: 72px;
+    left: 0;
+    right: 0;
+    flex-direction: row;
+    justify-content: center;
+}
+
+.sg-sweep-pill {
+    flex-direction: row;
+    align-items: center;
+    padding: 7px 14px;
+    background-color: rgba(12, 30, 42, 0.94);
+    border-width: 1px;
+    border-color: #f0c97a;
+    border-left-width: 4px;
+    border-left-color: #4ce0a0;
+    border-radius: 6px;
+}
+
+.sg-sweep-text {
+    margin: 0 14px 0 0;
+    padding: 0;
+    font-size: 15px;
+    -unity-font-style: bold;
+    color: #f6e6c4;
+    white-space: nowrap;
+}
+
+.sg-sweep-stop {
+    padding: 3px 10px;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #ffdede;
+    background-color: rgba(145, 42, 48, 0.85);
+    border-width: 1px;
+    border-color: rgba(240, 120, 120, 0.7);
+    border-radius: 4px;
+}
+
+.sg-sweep-stop:hover {
+    background-color: rgba(185, 54, 62, 0.95);
+    border-color: #ffbbbb;
+}
+
+/* ---- Status Notice Toast (transient feedback after sweep/move/error) ---- */
+.sg-toast-host {
+    position: absolute;
+    top: 72px;
+    left: 0;
+    right: 0;
+    flex-direction: row;
+    justify-content: center;
+}
+
+.sg-toast {
+    padding: 6px 14px;
+    background-color: rgba(10, 26, 36, 0.92);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.55);
+    border-left-width: 3px;
+    border-left-color: #e8c47a;
+    border-radius: 5px;
+}
+
+.sg-toast-text {
+    margin: 0;
+    padding: 0;
+    font-size: 14px;
+    color: #f4ebd2;
+    white-space: nowrap;
+}
+
+/* ---- Right Dock: Game List Panel (Command / Items / Confirm / Help) ---- */
+.sg-panel {
+    position: absolute;
+    right: 18px;
+    top: 74px;
+    width: 340px;
+    max-height: 500px;
+    padding: 10px 12px 12px 12px;
+    background-color: rgba(10, 24, 34, 0.92);
+    border-width: 1px;
+    border-color: rgba(102, 162, 168, 0.45);
+    border-top-width: 3px;
+    border-top-color: #84c8ba;
+    border-radius: 4px 4px 10px 4px;
+    overflow: hidden;
+}
+
+.sg-panel-wide {
+    width: 460px;
+    max-width: 52%;
+}
+
+.sg-panel-compact {
+    width: auto;
+    max-width: 240px;
+    padding: 4px 10px;
+    border-top-width: 1px;
+    background-color: rgba(9, 20, 30, 0.72);
+}
+
+.sg-panel-header {
+    margin: 0 0 6px 4px;
+    padding: 0;
+    font-size: 13px;
+    letter-spacing: 1px;
+    -unity-font-style: bold;
+    color: #a8dcd0;
+}
+
+.sg-panel-rows {
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.sg-panel-rows-multi {
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+
+.sg-panel-row {
+    flex-direction: row;
+    align-items: center;
+    padding: 5px 8px;
+    margin-bottom: 1px;
+    border-left-width: 3px;
+    border-left-color: rgba(0, 0, 0, 0);
+    border-radius: 3px;
+}
+
+.sg-panel-row-col2 {
+    width: 50%;
+}
+
+.sg-panel-row-col3 {
+    width: 33.33%;
+}
+
+.sg-panel-row-col4 {
+    width: 25%;
+}
+
+.sg-panel-row:hover {
+    background-color: rgba(36, 76, 88, 0.65);
+}
+
+.sg-panel-row-selected {
+    background-color: rgba(32, 72, 82, 0.92);
+    border-left-color: #f0c97a;
+}
+
+.sg-panel-row-locked {
+    opacity: 0.48;
+}
+
+.sg-panel-mark {
+    width: 18px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    color: #f0c97a;
+}
+
+.sg-panel-label {
+    flex-grow: 1;
+    flex-shrink: 1;
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    color: #f0f4ee;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sg-panel-row-selected > .sg-panel-label {
+    color: #ffe6b3;
+    -unity-font-style: bold;
+}
+
+.sg-panel-qty {
+    margin: 0 0 0 8px;
+    padding: 0;
+    font-size: 14px;
+    color: #b4d8d2;
+    flex-shrink: 0;
+}
+
+/* ---- Node Inspector & Route / Sweep Preview Card (Left-Side or Right-Side Dock) ---- */
+.sg-inspector {
+    position: absolute;
+    left: 18px;
+    top: 74px;
+    width: 356px;
+    max-width: 44%;
+    padding: 12px 14px;
+    background-color: rgba(9, 21, 31, 0.92);
+    border-width: 1px;
+    border-color: rgba(232, 196, 122, 0.42);
+    border-top-width: 3px;
+    border-top-color: #e8c47a;
+    border-radius: 4px 4px 12px 4px;
+    overflow: hidden;
+}
+
+.sg-insp-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.sg-insp-title-wrap {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.sg-insp-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    margin-right: 8px;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.55);
+    flex-shrink: 0;
+}
+
+.sg-insp-title {
+    margin: 0;
+    padding: 0;
+    font-size: 19px;
+    -unity-font-style: bold;
+    color: #f6e6c4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sg-insp-close {
+    margin-left: 8px;
+    padding: 1px 7px;
+    font-size: 15px;
+    color: #9ec2c0;
+    background-color: rgba(20, 44, 56, 0.65);
+    border-width: 1px;
+    border-color: rgba(110, 160, 170, 0.35);
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.sg-insp-close:hover {
+    color: #ffffff;
+    border-color: #f0c97a;
+    background-color: rgba(42, 78, 92, 0.9);
+}
+
+.sg-insp-sub {
+    margin: 0 0 8px 0;
+    padding: 0;
+    font-size: 13px;
+    color: #b4d4d0;
+    white-space: normal;
+}
+
+.sg-insp-rule {
+    height: 1px;
+    margin-top: 6px;
+    margin-bottom: 8px;
+    background-color: rgba(132, 200, 186, 0.24);
+}
+
+.sg-insp-section {
+    margin: 0 0 4px 0;
+    padding: 0;
+    font-size: 12px;
+    letter-spacing: 1px;
+    -unity-font-style: bold;
+    color: #84c8ba;
+}
+
+.sg-insp-cost {
+    margin: 0 0 4px 0;
+    padding: 0;
+    font-size: 15px;
+    -unity-font-style: bold;
+    color: #eef5f0;
+    white-space: normal;
+}
+
+.sg-insp-cost-warn {
+    color: #f29a86;
+}
+
+.sg-insp-sweep-detail {
+    margin: 0 0 6px 0;
+    padding: 0;
+    font-size: 13px;
+    color: #c6e2dc;
+    white-space: normal;
+}
+
+.sg-insp-spheres {
+    margin: 0 0 8px 0;
+    padding: 0;
+    font-size: 12px;
+    color: #d6c89e;
+    white-space: normal;
+}
+
+.sg-insp-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+.sg-btn {
+    padding: 6px 12px;
+    margin-right: 6px;
+    margin-bottom: 4px;
+    font-size: 14px;
+    -unity-font-style: bold;
+    color: #f4f6f0;
+    background-color: rgba(24, 58, 72, 0.92);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.55);
+    border-radius: 5px;
+}
+
+.sg-btn:hover {
+    background-color: rgba(38, 86, 102, 0.96);
+    border-color: #f0c97a;
+    color: #ffe6b3;
+}
+
+.sg-btn-primary {
+    background-color: rgba(38, 88, 76, 0.94);
+    border-color: #6fe0a8;
+    color: #f2fff7;
+}
+
+.sg-btn-primary:hover {
+    background-color: rgba(48, 114, 96, 0.98);
+    border-color: #f0c97a;
+    color: #ffffff;
+}
+
+.sg-btn-gold {
+    background-color: rgba(94, 72, 32, 0.92);
+    border-color: #f0c97a;
+    color: #fff3d2;
+}
+
+.sg-btn-gold:hover {
+    background-color: rgba(126, 96, 40, 0.96);
+    border-color: #ffe8a8;
+    color: #ffffff;
+}
+
+.sg-btn-disabled {
+    opacity: 0.42;
+}
+
+/* ---- Hover Tooltip (lightweight floating card near cursor) ---- */
+.sg-hover {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: 280px;
+    padding: 5px 10px;
+    background-color: rgba(7, 16, 26, 0.92);
+    border-width: 1px;
+    border-color: rgba(132, 200, 186, 0.52);
+    border-radius: 5px;
+}
+
+.sg-hover-title {
+    margin: 0;
+    padding: 0;
+    font-size: 14px;
+    -unity-font-style: bold;
+    color: #f6e6c4;
+    white-space: nowrap;
+}
+
+.sg-hover-sub {
+    margin: 1px 0 0 0;
+    padding: 0;
+    font-size: 12px;
+    color: #a8d4ce;
+    white-space: normal;
+}
+
+/* ---- Bottom-Left Cursor Info & Hints Strip ---- */
+.sg-footer-left {
+    position: absolute;
+    left: 18px;
+    bottom: 14px;
+    max-width: 60%;
+    padding: 7px 14px;
+    background-color: rgba(9, 20, 30, 0.84);
+    border-width: 1px;
+    border-color: rgba(112, 168, 174, 0.30);
+    border-left-width: 3px;
+    border-left-color: #84c8ba;
+    border-radius: 5px;
+}
+
+.sg-footer-node {
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    -unity-font-style: bold;
+    color: #f4e6c2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sg-footer-help {
+    margin: 2px 0 0 0;
+    padding: 0;
+    font-size: 13px;
+    color: #c2ded8;
+    white-space: normal;
+}
+
+.sg-footer-hints {
+    margin: 4px 0 0 0;
+    padding: 0;
+    font-size: 11px;
+    color: #7ea8a8;
+    white-space: normal;
+}
+
+/* ---- Bottom-Right Unobtrusive Zoom & View Controls ---- */
+.sg-toolbar {
+    position: absolute;
+    right: 18px;
+    bottom: 14px;
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 6px;
+    background-color: rgba(9, 20, 30, 0.84);
+    border-width: 1px;
+    border-color: rgba(112, 168, 174, 0.34);
+    border-radius: 18px;
+}
+
+.sg-tool-btn {
+    padding: 4px 9px;
+    margin-left: 2px;
+    margin-right: 2px;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #d6eae6;
+    background-color: rgba(20, 44, 56, 0.65);
+    border-width: 1px;
+    border-color: rgba(110, 164, 172, 0.30);
+    border-radius: 12px;
+}
+
+.sg-tool-btn:hover {
+    background-color: rgba(36, 76, 90, 0.90);
+    border-color: #f0c97a;
+    color: #ffe6b3;
+}
+
+.sg-tool-btn-on {
+    background-color: rgba(88, 68, 30, 0.90);
+    border-color: #f0c97a;
+    color: #ffe8b0;
+}
+
+.sg-tool-zoom {
+    min-width: 44px;
+    margin: 0 3px;
+    padding: 0;
+    font-size: 12px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    color: #b4d8d2;
+    white-space: nowrap;
+}
+
+.sg-tool-sep {
+    width: 1px;
+    height: 16px;
+    margin-left: 4px;
+    margin-right: 4px;
+    background-color: rgba(112, 168, 174, 0.28);
+}
+
+/* =====================================================================
+   CLASSIC LOOK (.sg-classic): PS2 Navy, crisp square corners, yellow selection
+   ===================================================================== */
+.sg-classic .sg-topbar,
+.sg-classic .sg-panel,
+.sg-classic .sg-panel-compact,
+.sg-classic .sg-inspector,
+.sg-classic .sg-footer-left,
+.sg-classic .sg-toolbar,
+.sg-classic .sg-hover,
+.sg-classic .sg-sweep-pill,
+.sg-classic .sg-toast,
+.sg-classic .sg-chr-tag,
+.sg-classic .sg-party-pill,
+.sg-classic .sg-stock-chip,
+.sg-classic .sg-btn,
+.sg-classic .sg-tool-btn,
+.sg-classic .sg-slv-pill,
+.sg-classic .sg-mode-pill,
+.sg-classic .sg-insp-close,
+.sg-classic .sg-panel-row,
+.sg-classic .sg-region-tag {
+    border-radius: 0;
+}
+
+.sg-classic .sg-topbar,
+.sg-classic .sg-panel,
+.sg-classic .sg-inspector,
+.sg-classic .sg-footer-left,
+.sg-classic .sg-toolbar,
+.sg-classic .sg-hover,
+.sg-classic .sg-sweep-pill,
+.sg-classic .sg-toast {
+    background-color: rgba(10, 14, 42, 0.94);
+    border-color: #7c84b4;
+    border-top-color: #c9cde8;
+}
+
+.sg-classic .sg-panel-compact {
+    background-color: rgba(10, 14, 42, 0.84);
+    border-color: #7c84b4;
+    border-top-color: #7c84b4;
+}
+
+.sg-classic .sg-footer-left {
+    border-left-color: #c9cde8;
+}
+
+.sg-classic .sg-toast {
+    border-left-color: #fff27a;
+}
+
+.sg-classic .sg-hero-name,
+.sg-classic .sg-insp-title,
+.sg-classic .sg-footer-node,
+.sg-classic .sg-hover-title,
+.sg-classic .sg-panel-row-selected > .sg-panel-label,
+.sg-classic .sg-panel-mark,
+.sg-classic .sg-slv-pill,
+.sg-classic .sg-party-pill-active > .sg-party-name,
+.sg-classic .sg-chr-tag-active > .sg-chr-tag-name {
+    color: #fff27a;
+}
+
+.sg-classic .sg-slv-pill {
+    background-color: rgba(34, 46, 112, 0.85);
+    border-color: #9ea6d4;
+}
+
+.sg-classic .sg-mode-pill {
+    color: #d6dcf4;
+    background-color: rgba(24, 34, 86, 0.85);
+    border-color: #6c76ab;
+}
+
+.sg-classic .sg-panel-row:hover {
+    background-color: rgba(28, 40, 98, 0.78);
+}
+
+.sg-classic .sg-panel-row-selected,
+.sg-classic .sg-party-pill-active,
+.sg-classic .sg-tool-btn-on {
+    background-color: rgba(34, 46, 112, 0.96);
+    border-color: #fff27a;
+    border-left-color: #fff27a;
+}
+
+.sg-classic .sg-btn,
+.sg-classic .sg-tool-btn,
+.sg-classic .sg-party-pill,
+.sg-classic .sg-chr-tag,
+.sg-classic .sg-stock-chip {
+    background-color: rgba(16, 22, 62, 0.92);
+    border-color: #5c6496;
+}
+
+.sg-classic .sg-btn:hover,
+.sg-classic .sg-tool-btn:hover,
+.sg-classic .sg-party-pill:hover,
+.sg-classic .sg-chr-tag:hover {
+    background-color: rgba(34, 46, 112, 0.96);
+    border-color: #fff27a;
+}
+
+.sg-classic .sg-btn-primary {
+    background-color: rgba(20, 74, 68, 0.96);
+    border-color: #6fe0a8;
+    color: #efffef;
+}
+
+.sg-classic .sg-btn-primary:hover {
+    background-color: rgba(30, 102, 92, 0.98);
+    border-color: #fff27a;
+    color: #ffffff;
+}
+
+.sg-classic .sg-btn-gold {
+    background-color: rgba(96, 74, 24, 0.96);
+    border-color: #fff27a;
+    color: #fff9d6;
+}
+
+.sg-classic .sg-btn-gold:hover {
+    background-color: rgba(128, 98, 32, 0.98);
+    border-color: #fff9b0;
+    color: #ffffff;
+}
+
+.sg-classic .sg-insp-close {
+    color: #c8cee8;
+    background-color: rgba(18, 26, 72, 0.90);
+    border-color: #6c76ab;
+}
+
+.sg-classic .sg-insp-close:hover {
+    color: #fff27a;
+    background-color: rgba(34, 46, 112, 0.96);
+    border-color: #fff27a;
+}
+
+.sg-classic .sg-insp-rule {
+    background-color: rgba(124, 132, 180, 0.40);
+}
+
+.sg-classic .sg-tool-sep {
+    background-color: rgba(124, 132, 180, 0.42);
+}
+
+.sg-classic .sg-insp-section,
+.sg-classic .sg-panel-header {
+    color: #c9cde8;
+}
+
+.sg-classic .sg-footer-help,
+.sg-classic .sg-insp-sub,
+.sg-classic .sg-insp-sweep-detail {
+    color: #d4daf2;
+}
+
+.sg-classic .sg-hover-sub,
+.sg-classic .sg-tool-zoom,
+.sg-classic .sg-panel-qty {
+    color: #c4cce8;
+}
+
+.sg-classic .sg-footer-hints {
+    color: #9aa4cc;
+}
+
+.sg-classic .sg-insp-spheres {
+    color: #f4e69a;
+}
+
+.sg-classic .sg-party-name,
+.sg-classic .sg-stock-text {
+    color: #e2e6fa;
+}
+
+.sg-classic .sg-party-slv {
+    color: #a8b4e6;
+}

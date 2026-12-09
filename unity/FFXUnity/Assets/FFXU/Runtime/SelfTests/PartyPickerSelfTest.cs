@@ -331,13 +331,18 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitSeconds(0.3);
             if (picker.Stage.Poses == p0) { Finish(false, $"{name}: members not posed while open"); yield break; }
             Debug.Log($"ffx selftest picker: {name}: {m.Rows.Count} cards, selectable {st.Selectable}, cursor {st.Cursor}, "
-                + $"models [{string.Join(" ", ModelsOf(m))}]");
+                + $"gearReady {picker.Stage.ReadyGearCount}, models [{string.Join(" ", ModelsOf(m))}]");
             _passed.Add($"{name} cards");
         }
 
         private static IEnumerable<string> ModelsOf(PartyPickerModel m)
         {
-            foreach (var r in m.Rows) yield return $"{r.Name}:{r.Model}";
+            foreach (var r in m.Rows)
+            {
+                string gear = r.WeaponModel.Length > 0 || r.ArmourModel.Length > 0
+                    ? $"({r.WeaponModel}/{r.ArmourModel})" : "";
+                yield return $"{r.Name}:{r.Model}{gear}";
+            }
         }
 
         private IEnumerator KeyboardMove(GameHost host, PartyPickerView picker)
@@ -370,15 +375,21 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             _passed.Add("keyboard (game scans)");
 
-            // the same through real devices: the picker's UI must leave arrows and the D-pad to the game
+            // the same through real devices: arrows (both Up/Down and Left/Right) and D-pad (Up/Down and Left/Right)
             _input ??= new SelfTestInput("FFXU virtual picker keyboard", "FFXU virtual picker pad");
-            yield return DeviceMove(picker, "keyboard", () => _input.Tap(Key.DownArrow, SelfTestInput.GameHoldSeconds),
+            yield return DeviceMove(picker, "keyboard (up/down)", () => _input.Tap(Key.DownArrow, SelfTestInput.GameHoldSeconds),
                 () => _input.Tap(Key.UpArrow, SelfTestInput.GameHoldSeconds));
+            if (_done) yield break;
+            yield return DeviceMove(picker, "keyboard (left/right)", () => _input.Tap(Key.RightArrow, SelfTestInput.GameHoldSeconds),
+                () => _input.Tap(Key.LeftArrow, SelfTestInput.GameHoldSeconds));
             if (_done) yield break;
             _input.EnsurePad();
             yield return WaitSeconds(0.2);
-            yield return DeviceMove(picker, "pad", () => _input.TapPad(GamepadButton.DpadDown, SelfTestInput.GameHoldSeconds),
+            yield return DeviceMove(picker, "pad (up/down)", () => _input.TapPad(GamepadButton.DpadDown, SelfTestInput.GameHoldSeconds),
                 () => _input.TapPad(GamepadButton.DpadUp, SelfTestInput.GameHoldSeconds));
+            if (_done) yield break;
+            yield return DeviceMove(picker, "pad (left/right)", () => _input.TapPad(GamepadButton.DpadRight, SelfTestInput.GameHoldSeconds),
+                () => _input.TapPad(GamepadButton.DpadLeft, SelfTestInput.GameHoldSeconds));
             if (_done) yield break;
             _input.RemovePad();
         }
