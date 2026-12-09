@@ -675,10 +675,110 @@ namespace FFXU.Runtime
         /// </summary>
         private void Attach(ActorNode n, int seed)
         {
+            // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
+            if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             n.Bones = CreateBoneDriver(n.Instance!, n.GameModel, n.Model);
             n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed);
             n.MappedTried = WantsMappedView();
             n.MappedView = n.MappedTried ? CreateMappedView(n) : null;
+            if (n.MappedTried) AttachIdentityRetarget(n);
+        }
+
+        /// <summary>Lane B168: <c>--rig-seam=identity</c> also poses the game's own skeleton through the retarget
+        /// (Remastered only), so an identity rig must reproduce the game's pose (spec §7).</summary>
+        private static void AttachIdentityRetarget(ActorNode n)
+        {
+            if (!Animation.RigSeam.Identity || n.Bones == null || n.Instance == null || n.Bones.Retarget != null) return;
+            if (Animation.RetargetRig.IdentityOf(n.Bones.Descs, n.Instance.Root.transform.localRotation) is { Mapped: > 0 } identity)
+                n.Bones.Retarget = new Animation.RetargetState(identity);
+        }
+
+        /// <summary>
+        /// Lane B168 (<c>--anim-report</c>): the live checks. Identity rigs: each driven bone against the game's element in
+        /// the character's space, blended as drawn. The stand-in: its feet against the game's feet (foot slide, spec §8).
+        /// </summary>
+        private void ReportRetarget()
+        {
+            float now = Time.unscaledTime, dt = Time.unscaledDeltaTime;
+            foreach (var n in _actors.Values)
+            {
+                var b = n.Bones;
+                if (b?.Retarget is not { } st || !b.RetargetActive || n.Frame is not { } a || n.Root == null) continue;
+                var r = st.Report ??= new Animation.RetargetReport.Numbers { NextLog = now + 1f };
+                var toC = n.Root.transform.worldToLocalMatrix;
+                var prev = st.LastBlend ? n.FramePrevious : null;
+                float alpha = st.LastAlpha;
+                Matrix4x4 GameC(int e)
+                {
+                    var now0 = new Pose(GameRoot(a).inverse * GameBone(a, e));
+                    if (prev != null && e < prev.Bones.Count)
+                    {
+                        var before = new Pose(GameRoot(prev).inverse * GameBone(prev, e));
+                        if (before.Solid && now0.Solid) now0 = Pose.Interpolate(before, now0, alpha);
+                    }
+                    return now0.Solid ? Matrix4x4.TRS(now0.Position, now0.Rotation, Vector3.one) : Matrix4x4.zero;
+                }
+                if (st.Rig.Identity)
+                {
+                    var descs = b.Descs;
+                    for (int i = 0; i < descs.Length; i++)
+                    {
+                        int e = descs[i].Element;
+                        if (e < 0 || e >= a.Bones.Count) continue;
+                        var raw = RowMajor(a.Bones[e].Matrix);
+                        if (raw == Matrix4x4.identity || !new Pose(raw).Solid) continue;
+                        var drawn = toC * b.BoneTransform(i).localToWorldMatrix;
+                        var (ang, dist) = Animation.RetargetReport.Error(drawn, GameC(e));
+                        r.MaxAngle = Mathf.Max(r.MaxAngle, ang); r.MaxDistance = Mathf.Max(r.MaxDistance, dist);
+                        r.SumAngle += ang; r.Bones++;
+                    }
+                }
+                else if (st.GameMap is { } map && map.TryBone(Animation.CanonicalRig.LeftFoot, out var gl)
+                    && map.TryBone(Animation.CanonicalRig.RightFoot, out var gr)
+                    && st.Rig.ByName.TryGetValue(Animation.CanonicalRig.LeftFoot, out int dl)
+                    && st.Rig.ByName.TryGetValue(Animation.CanonicalRig.RightFoot, out int dr)
+                    && gl.Element < a.Bones.Count && gr.Element < a.Bones.Count)
+                {
+                    r.Left.Add(GameC(gl.Element).GetColumn(3), toC.MultiplyPoint3x4(b.BoneTransform(dl).position), dt);
+                    r.Right.Add(GameC(gr.Element).GetColumn(3), toC.MultiplyPoint3x4(b.BoneTransform(dr).position), dt);
+                }
+                r.Frames++;
+                if (now >= r.NextLog)
+                {
+                    r.NextLog = now + 1f;
+                    Debug.Log(Animation.RetargetReport.Line(n.GameModel, st.Rig.Identity, r,
+                        Animation.StandInHumanoid.Height * Animation.StandInHumanoid.UnitsPerMetre));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lane B168: replaces <paramref name="n"/>'s classic model by the stand-in humanoid, driven by the game's pose
+        /// through the game model's rig map. False (the classic model stays) when the game model has no usable map.
+        /// </summary>
+        private bool AttachStandIn(ActorNode n)
+        {
+            if (_library == null || n.Instance == null) return false;
+            var game = Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true));
+            if (game == null || game.Kind != Animation.RigKind.Person) return false;
+            n.Instance.DisposeCloth();
+            Destroy(n.Instance.Root);
+            n.Instance = Animation.StandInHumanoid.Build(n.Root.transform);
+            var driver = new BoneDriver(n.Instance);
+            var bones = new Transform[driver.BoneCount];
+            for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+            var rig = Animation.RetargetRig.Build(game, Animation.StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                Animation.StandInHumanoid.Alignment, Animation.StandInHumanoid.UnitsPerMetre, Vector3.zero,
+                Animation.StandInHumanoid.HipsMode);
+            driver.Retarget = new Animation.RetargetState(rig) { GameMap = game };
+            driver.RetargetAlways = true;
+            n.Bones = driver;
+            n.Blink = null;
+            n.MappedTried = true;
+            n.MappedView = null;
+            Debug.Log($"ffx retarget: {n.GameModel} shown as the stand-in humanoid ({rig.Mapped} mapped of {bones.Length} bones, "
+                + $"{rig.Elements.Length} game elements read, hips {Animation.StandInHumanoid.HipsMode} x{rig.HipsScale:F4})");
+            return true;
         }
 
         private static bool WantsMappedView() => Animation.RigSeam.Identity && !Looks.LiveLook.Classic;
@@ -1574,7 +1674,7 @@ namespace FFXU.Runtime
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
                 else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
                 n.Frame = a; n.FramePrevious = f.Previous; n.FrameAlpha = actorAlpha;
-                if (mappedSeam && !n.MappedTried) { n.MappedTried = true; n.MappedView = CreateMappedView(n); }
+                if (mappedSeam && !n.MappedTried) { n.MappedTried = true; n.MappedView = CreateMappedView(n); AttachIdentityRetarget(n); }
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
                 if (mappedSeam && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
@@ -1589,7 +1689,8 @@ namespace FFXU.Runtime
                 }
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
-                    _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over);
+                    _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
+                        bones.Retarget != null && (bones.RetargetAlways || !Looks.LiveLook.Classic));
                 if (bones.RigidCount > 0)
                 {
                     long tRigid = BenchProbe.Begin();
@@ -1604,6 +1705,7 @@ namespace FFXU.Runtime
             }
             posed += _poseBatch.Execute();
             _posedFrame = Time.frameCount;
+            if (_poseBatch.LastRetargeted > 0 && Animation.RetargetReport.On) ReportRetarget();
             if (_socketProps.Count > 0) PlaceOnSockets();
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
             float dt = Time.unscaledDeltaTime;
@@ -2135,6 +2237,13 @@ namespace FFXU.Runtime
             internal int BatchOffset { get; private set; }
             internal void AttachBatch(PoseBatch batch, int offset) { _batch = batch; BatchOffset = offset; HasBatchPose = true; }
             internal void DetachBatch() { _batch = null; BatchOffset = 0; }
+            /// <summary>Lane B168: the retarget that poses this driver's bones for a replacement (null: classic, always in
+            /// the Classic look unless <see cref="RetargetAlways"/>). Built only for a replacement or the identity check.</summary>
+            internal Animation.RetargetState? Retarget;
+            /// <summary>Lane B168: retargeted in either look (the stand-in); else only while the look is Remastered.</summary>
+            internal bool RetargetAlways;
+            /// <summary>Lane B168: whether the batch posed this driver by its retarget last frame.</summary>
+            internal bool RetargetActive;
             /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
             internal bool LastReusedPast { get; set; }
             public BoneDriver(ClassicLibrary.Instance instance, Looks.ModelDetail.SkeletonRetargetMap? retarget = null)
