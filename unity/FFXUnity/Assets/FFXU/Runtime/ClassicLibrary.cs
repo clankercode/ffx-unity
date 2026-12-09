@@ -328,6 +328,8 @@ namespace FFXU.Runtime
             private readonly Dictionary<Mesh, Mesh> _smoothedMeshes = new();
             private readonly Dictionary<Mesh, Task<Mesh?>> _smoothingTasks = new();
             private readonly Dictionary<Mesh, Mesh> _drapedMeshes = new();
+            // lane B185: cached per-target-mesh remastered party hair UV4/UV5 clones (owned by Asset).
+            private readonly Dictionary<Mesh, (Mesh Mesh, Looks.Hair.PartyHairMeshInfo? Info)> _hairMeshes = new();
             private readonly CancellationTokenSource _assetCancel = new();
             private bool _disposed;
             internal Asset(GltfImport import, GltfExtras extras, string kind, string name, TextureFetcher fetch)
@@ -474,7 +476,10 @@ namespace FFXU.Runtime
             {
                 if (_disposed || instance.Root == null) return true;
                 bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
+                var hairProfile = _kind == "chr" && !LiveLook.ClassicOnly ? Looks.Hair.PartyHairProfile.ForModel(_name) : null;
                 bool allReady = true;
+                instance.HairInfo = null;
+                instance.HairRenderer = null;
                 for (int i = 0; i < instance.Parts.Count; i++)
                 {
                     var part = instance.Parts[i];
@@ -496,6 +501,15 @@ namespace FFXU.Runtime
                     Mesh target = wantSwappedMesh
                         ? GetOrCreateDraped(baseMesh, part.ClothSubmeshes, part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget)
                         : baseMesh;
+                    if (hairProfile != null && part.Renderer is SkinnedMeshRenderer hairSmr)
+                    {
+                        target = GetOrCreateHairWeighted(target, hairSmr.sharedMaterials, part.ClothSubmeshes, hairProfile, out var hairInfo);
+                        if (hairInfo != null && (instance.HairInfo == null || hairInfo.WeightedVertices > instance.HairInfo.WeightedVertices))
+                        {
+                            instance.HairInfo = hairInfo;
+                            instance.HairRenderer = hairSmr;
+                        }
+                    }
                     if (part.Renderer is SkinnedMeshRenderer smr)
                     {
                         if (!ReferenceEquals(smr.sharedMesh, target)) smr.sharedMesh = target;
@@ -621,12 +635,38 @@ namespace FFXU.Runtime
                 return draped;
             }
 
+            private Mesh GetOrCreateHairWeighted(
+                Mesh source,
+                Material[]? materials,
+                bool[]? clothMask,
+                Looks.Hair.PartyHairProfile profile,
+                out Looks.Hair.PartyHairMeshInfo? info)
+            {
+                if (_hairMeshes.TryGetValue(source, out var cached))
+                {
+                    info = cached.Info;
+                    return cached.Mesh;
+                }
+                var weighted = Looks.Hair.PartyHairMeshPrep.Prepare(source, materials, clothMask, profile, mutateInPlace: false, out info);
+                if (info != null)
+                {
+                    Debug.Log($"ffx party-hair: prepared {_name} [{source.name}] ({profile.Key}): " +
+                        $"submeshes={info.HairSubmeshes.Length}, verts={info.WeightedVertices}");
+                }
+                _hairMeshes[source] = (weighted, info);
+                return weighted;
+            }
+
             public void Dispose()
             {
                 _disposed = true;
                 _assetCancel.Cancel();
                 _assetCancel.Dispose();
                 _smoothingTasks.Clear();
+                foreach (var pair in _hairMeshes)
+                    if (pair.Value.Mesh != null && !ReferenceEquals(pair.Value.Mesh, pair.Key))
+                        UnityEngine.Object.Destroy(pair.Value.Mesh);
+                _hairMeshes.Clear();
                 foreach (var pair in _drapedMeshes)
                     if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
                         UnityEngine.Object.Destroy(pair.Value);
@@ -648,6 +688,9 @@ namespace FFXU.Runtime
             internal readonly bool DrapeCloth;
             internal readonly ClothRetargetMap? ClothRetarget;
             internal bool AppliedSmooth;
+            // lane B185 (hair): prepared party hair metadata and target renderer (null on non-party / ClassicOnly).
+            internal Looks.Hair.PartyHairMeshInfo? HairInfo;
+            internal SkinnedMeshRenderer? HairRenderer;
             // lane B120 (clear-gaps): far-scenery bottom-rim skirt renderers and owned meshes
             internal readonly List<Renderer> Skirts = new();
             internal readonly List<Mesh> SkirtMeshes = new();
