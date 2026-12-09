@@ -868,6 +868,40 @@ namespace FFXU.Runtime.Effects
         /// replacement switched on or off is seen without waiting for a new capture.
         /// </summary>
         internal void RequestRebuild() => _pending = true;
+        internal bool PendingRebuildForTest => _pending;
+        internal int BuiltIndicesForTest => _usedIndices;
+
+        /// <summary>Review (B197), for EditMode tests: runs Build on Capture with synthetic owners and a dummy texture.</summary>
+        internal void BuildForTest(string level, uint[] ownerWords, Texture2D texture, bool bumpRevision = true)
+        {
+            _level = level;
+            int need = 4 + 4 * ownerWords.Length;
+            if (_owners.Bytes.Length < need) _owners.Bytes = new byte[need];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(0, 4), (uint)ownerWords.Length);
+            for (int i = 0; i < ownerWords.Length; i++)
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(4 + 4 * i, 4), ownerWords[i]);
+            _owners.Index(need, Capture.Draws.Count);
+            if (texture != null)
+            {
+                for (int i = 0; i < Capture.Draws.Count; i++)
+                {
+                    string t = Capture.Draws[i].Texture;
+                    if (!string.IsNullOrEmpty(t) && t != FrameBufferName && !_textures.ContainsKey(t))
+                        _textures[t] = texture;
+                }
+            }
+            if (bumpRevision) Revision++;
+            Build(Capture.Update, null);
+        }
+
+        internal void DisposeForTest()
+        {
+            foreach (var m in _materials.Values) CoreUtils.Destroy(m);
+            _materials.Clear();
+            _textures.Clear();
+            CoreUtils.Destroy(_mesh);
+            CoreUtils.Destroy(_atMesh);
+        }
 
         internal bool HasPass(int pass)
         {

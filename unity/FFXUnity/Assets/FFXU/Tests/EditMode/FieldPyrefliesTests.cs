@@ -157,8 +157,18 @@ public sealed class FieldPyrefliesTests
             if (ids[i] == "genk01-fp9" && frame.Draws[i].Texture == Genk01Orb) continue;
             if (EffectReplacements.SkipsDraw(i)) hidden++; else shown++;
         }
-        // a refused card is one draw here except fp7's (core + wisp): either way every refused card stays drawn
-        Assert.That(shown, Is.InRange(field.RefusedCards, field.RefusedCards + 1), "every refused card is drawn by the game: none goes missing");
+        // exact count: fp7's initial card has 2 draws (core + wisp) and every other card has 1 draw;
+        // refused cards stay drawn, tracked cards are hidden
+        int expectedHidden = 0, expectedShown = 0;
+        for (int i = 0; i < frame.Draws.Count; i++)
+        {
+            if (ids[i] == "genk01-fp9" && frame.Draws[i].Texture == Genk01Orb) continue;
+            if (field.SkipsDrawQuiet(i)) expectedHidden++; else expectedShown++;
+        }
+        Assert.That(hidden, Is.EqualTo(expectedHidden));
+        Assert.That(shown, Is.EqualTo(expectedShown));
+        // only the last refused cards (1 draw each) are left drawn; fp7's first card (2 draws) was accepted first
+        Assert.That(shown, Is.EqualTo(field.RefusedCards), "every refused card stays drawn: exact match");
         Assert.That(hidden + shown, Is.EqualTo(frame.Draws.Count - 1));
         Assert.That(PyreSmoke.MaxPlaced, Is.GreaterThanOrEqualTo(FieldPyreflies.Capacity + PyreflyCardTracker.MaxTracked), "the opening and the field fit in the pool together");
     }
@@ -354,5 +364,98 @@ public sealed class FieldPyrefliesTests
         tracker.Ingest(frame, i => ids[i], 10u, cut: false);
         Assert.That(tracker.ObservedCount, Is.EqualTo(4), "capped at maxObserved");
         Assert.That(tracker.DrawTracked(0), Is.False, "truncated unkeyed draw must NOT be hidden whole");
+    }
+
+    [Test]
+    public void BuildHidesExactlyTheTrackedDrawsAndMasterSwitchRequestsRebuild()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        var field = new FieldPyreflies(smoke, () => false);
+        EffectReplacements.RegisterDrawFilter(field, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+
+        var view = new EffectDrawView();
+        var dummyTex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+        try
+        {
+            var ids = new List<string>();
+            // draw 0: fp7 core (tracked -> hidden)
+            IntroFireTests.AddSyntheticPyreflyQuad(view.Capture, ids, "genk01-fp7", (0x101uL << 32) | 1u, Genk01Core, new Vector3(-1100f, 20f, -650f), 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+            // draw 1: fp7 wisp, 3 quads = 18 indices (tracked -> hidden)
+            for (int q = 0; q < 3; q++)
+                IntroFireTests.AddSyntheticPyreflyQuad(view.Capture, ids, "genk01-fp7", (0x101uL << 32) | 2u, Genk01Wisp, new Vector3(-1100f - q * 0.3f, 20f, -650f), 0.5f, new Color(0.2f, 0.8f, 0.6f, 0.4f), appendToLastDraw: q > 0);
+            // draw 2: fp9 pink orb, 1 quad = 6 indices (non-pyrefly -> KEPT)
+            IntroFireTests.AddSyntheticPyreflyQuad(view.Capture, ids, "genk01-fp9", (0x202uL << 32) | 1u, Genk01Orb, new Vector3(-1095f, 18f, -640f), 1.2f, new Color(0.9f, 0.3f, 0.6f, 0.8f));
+            // draw 3: fp9 wisp, 1 quad = 6 indices (tracked -> hidden)
+            IntroFireTests.AddSyntheticPyreflyQuad(view.Capture, ids, "genk01-fp9", (0x203uL << 32) | 1u, Genk01Wisp, new Vector3(-1090f, 22f, -645f), 0.9f, new Color(0.3f, 0.9f, 0.7f, 0.6f));
+            // draw 4: fp3 core-only glow, 1 quad = 6 indices (no wisp in fp3 -> KEPT)
+            IntroFireTests.AddSyntheticPyreflyQuad(view.Capture, ids, "genk01-fp3", (0x301uL << 32) | 1u, SharedCore, new Vector3(-1085f, 19f, -642f), 0.7f, new Color(0.8f, 0.7f, 0.4f, 0.8f));
+
+            uint[] owners = { (1u << 24) | 7u, (1u << 24) | 7u, (1u << 24) | 9u, (1u << 24) | 9u, (1u << 24) | 3u };
+
+            // Remastered: draws 0, 1, 3 hidden; draws 2 (fp9 orb) and 4 (fp3 glow) kept = 2 draws, 12 indices
+            view.BuildForTest("/map/genk/genk01/", owners, dummyTex);
+            Assert.That(view.Shown.Draws, Is.EqualTo(2), "Build keeps only the 2 non-pyrefly draws");
+            Assert.That(view.BuiltIndicesForTest, Is.EqualTo(12), "2 quads = 12 triangle indices uploaded");
+            Assert.That(view.Ids.Contains("genk01-fp7"), Is.False, "fp7 had only pyrefly draws: none shown");
+            Assert.That(view.Ids.Contains("genk01-fp9"), Is.True, "fp9's pink orb stays shown");
+            Assert.That(view.Ids.Contains("genk01-fp3"), Is.True, "fp3's core-only glow stays shown");
+            Assert.That(field.SkippedDraws, Is.EqualTo(0), "SkippedDraws lags by one Build (previous capture)");
+
+            // Effects: Classic (Master = false): all 5 draws restored = 7 quads = 42 indices
+            EffectReplacements.Master = false;
+            view.BuildForTest("/map/genk/genk01/", owners, dummyTex, bumpRevision: false);
+            Assert.That(view.Shown.Draws, Is.EqualTo(5), "Master off restores all 5 classic draws");
+            Assert.That(view.BuiltIndicesForTest, Is.EqualTo(42), "all 7 quads = 42 indices uploaded");
+            Assert.That(view.Ids.Contains("genk01-fp7"), Is.True);
+
+            // Effects: Remastered again (Master = true): pyrefly draws hidden again
+            EffectReplacements.Master = true;
+            view.BuildForTest("/map/genk/genk01/", owners, dummyTex, bumpRevision: false);
+            Assert.That(view.Shown.Draws, Is.EqualTo(2), "Master back on hides exactly the 3 tracked draws again");
+            Assert.That(view.BuiltIndicesForTest, Is.EqualTo(12));
+        }
+        finally
+        {
+            view.DisposeForTest();
+            Object.DestroyImmediate(dummyTex);
+        }
+    }
+
+    [Test]
+    public void MotionStaysBoundedAndMonotonicAcrossAlternatingHighSpeedAlphas()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        var field = new FieldPyreflies(smoke, () => false);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+
+        var snap = new PyreflyCardTracker.TrackedSnapshot[8];
+        var ctx = new EffectContext(1f / 60f, 0.0, null, null, true, null, Matrix4x4.identity);
+        field.EnterLevel("/map/genk/genk01/", smoke);
+
+        // Simulate ×2 / ×4 bursts: update steps by 1 or 2 each frame, viewAlpha alternating
+        float[] alphas = { 0.15f, 0.85f, 0.25f, 0.90f, 0.10f, 0.75f };
+        uint update = 100u;
+        float prevX = float.NegativeInfinity;
+        for (int step = 0; step < alphas.Length; step++)
+        {
+            update += (step & 1) == 0 ? 1u : 2u;
+            var cap = Genk01Capture(new Vector3(step * 0.8f, 0f, 0f));
+            field.Step(cap.Frame, i => cap.Ids[i], update, alphas[step], false, smoke, drawRevision: step + 1);
+            field.Place(smoke, alphas[step], in ctx);
+            int n = field.CopyTrackedSnapshot(snap);
+            Assert.That(n, Is.EqualTo(2));
+            // Fly position must lie on the segment [CardPrevPos, CardPos] and advance monotonically along +X
+            for (int i = 0; i < n; i++)
+            {
+                float minX = Mathf.Min(snap[i].CardPrevPos.x, snap[i].CardPos.x) - 1e-4f;
+                float maxX = Mathf.Max(snap[i].CardPrevPos.x, snap[i].CardPos.x) + 1e-4f;
+                Assert.That(snap[i].FlyPos.x, Is.InRange(minX, maxX), $"step {step} fly {i} on segment");
+            }
+            if (step > 0) Assert.That(snap[0].FlyPos.x, Is.GreaterThanOrEqualTo(prevX - 1e-4f), $"step {step} moves forward");
+            prevX = snap[0].FlyPos.x;
+        }
     }
 }
