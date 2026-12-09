@@ -760,6 +760,14 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   4. `FoliageRules.MeasureTexture` allocates ~80 KB per material at room load: pool the buffers;
   5. `tools/foliage-census.py` has no indoor gate (lchb13 3 mats offline, 0 at runtime);
   6. mask changes should report the visible blade share, not only CPU blade counts.
+- **Subtitle letters too thin to read** (genk13 0339, 3440×1440, UI 0.80). **Lane B200 `subtitle-weight`** (agy;
+  brief `docs/lanes/briefs/B200-subtitle-weight.md`). **Landed 502129c9** (owner check 188; agy Neon review: land,
+  4 fixes: button pills on the stroke layer, Classic bare/plated font switch, fill layer in the same layout pass as
+  the text and hidden with an empty line, CJK bold fallbacks). B184's centred 2 px outline covered half of each
+  stem; Remastered bare lines now draw a dark stroke layer grown outward under a white Lato Bold fill, no shadow.
+  Classic keeps B184. 237/237, 10 live x-boss runs (CJK, battle, Al Bhed, band). Follow-ups:
+  1. during the ~150 ms window fade the fill briefly shows over the stroke at partial alpha;
+  2. the lane's cost was measured hidden on x-boss, not x-left `--exclusive` (no per-frame work added).
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
