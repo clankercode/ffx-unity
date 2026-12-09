@@ -1221,6 +1221,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Without the switch, both looks (F7) are as in the last build, including the moment a battle starts.
      Result:
 
+160. **Missing scenery and widescreen pop-in** (lane B159 `missing-geometry`; landed 0a111edb; next build). Your
+     reports from ptkl02, cdsp02, lchb01 and ptkl16.
+     - Port Kilika (ptkl02), Remastered: the hut and the S.S. Winno are drawn, as in Classic; nothing see-through.
+     - The Oblitzerator fight (cdsp02), both looks: the crane's boom and the machine's back engines are there.
+     - Luca (lchb01) and the Kilika pier (ptkl16) at 21:9: the far-left flags and the people at the screen's edges
+       stay drawn, with no popping as the camera moves. At 16:9 nothing changes.
+     - Water rooms (Kilika woods klyt00, Besaid): the water's baked reflections still look as before.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

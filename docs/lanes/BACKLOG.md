@@ -727,7 +727,14 @@ and room). Grouped by cause; started lanes first.
   a pattern on Seymour's face). **Lane B158 `hd-faces`** (agy). Gates animation lane 6 (owner).
 - **Missing or too-eagerly culled geometry** (ptkl02 building and ship invisible in Remastered, see-through
   background; cdsp02 crane invisible in both looks; lchb01 flag pops at 21:9; ptkl16 NPC pops in at the pier).
-  **Lane B159 `missing-geometry`** (agy).
+  **Lane B159 `missing-geometry`** (agy). **Landed 0a111edb** (owner check 160; Opus-medium review, trial 1: land
+  with follow-ups, no fixes). Three shared causes: the water-reflection scan hid whole map renderers (now only meshes
+  that stay at the waterline), skinned models dropped their rigid parts (cdsp02 crane, stbv01, sins03), and actors
+  the game culls only for its own 16:9 frustum now show on wider windows (0x08 alone means frustum, per
+  `Ch_CullByDistance`). Census about 100 rooms at 16:9 and 21:9: water false hides 9 → 0, mixed-rigid 2 → 0,
+  widescreen drops 32 rooms → 0; sweep 3/3 exact; cost within noise. Follow-ups: hide reflections by submesh (the
+  znkd03/04 bridge mesh may double the planar mirror); the ptkl02 warp (8:16) times out in the census; sins03 `m131`
+  battle refused by an unported `_CIatan`; a live ×4 crane smoothness check.
 - **Battle** (**lane B160 `battle-fixes`**, Opus; brief `docs/lanes/briefs/B160-battle-fixes.md`): pyreflies on
   machina (lchb02) and on the Oblitzerator, which also faded after its death though a cutscene shows it next (cdsp02:
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with
