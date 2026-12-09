@@ -15,6 +15,7 @@ mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod cloth_note;
 mod dream; // lane B23 (screen-passes)
+mod fast_verify; // review of B195: --fast-paths-verify compares the fast paths with the game's functions
 mod editor_mod; // lane B138 (kernel-text-editor): the editor backend every editor shares
 mod kernel_editor; // lane B138 (kernel-text-editor)
 mod text_editor; // lane B138 (kernel-text-editor)
