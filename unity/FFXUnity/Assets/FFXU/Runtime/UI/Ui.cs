@@ -364,30 +364,33 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        internal static bool NeedsSubtitleFallbacks(bool hasSemibold, bool hasBold) => hasSemibold || hasBold;
+
         private void LoadCjkFonts(string language)
         {
             if (_cjkLoaded || _textFont == null || language is not ("jp" or "kr" or "ch")) return;
             _cjkLoaded = true;
             string[] families = { "Noto Sans CJK JP", "Yu Gothic", "Meiryo", "Noto Sans CJK KR", "Malgun Gothic", "Noto Sans CJK SC", "Microsoft YaHei" };
             var installed = new HashSet<string>(Font.GetOSInstalledFontNames(), StringComparer.OrdinalIgnoreCase);
+            bool haveSubtitle = NeedsSubtitleFallbacks(_subtitleFont != null, _subtitleBoldFont != null);
             foreach (string family in families)
             {
                 if (!installed.Contains(family)) continue;
                 var fallback = FontAsset.CreateFontAsset(family, "Regular", 60, 6, GlyphRenderMode.SDFAA);
                 if (fallback != null) _fontFallbacks.Add(fallback);
-                // lane B184: the family's bold face for the semibold subtitles (Noto Sans CJK, Yu Gothic, Meiryo,
-                // Malgun Gothic and Microsoft YaHei all have one); a family without it falls back to its regular face
-                if (_subtitleFont == null) continue;
+                // lane B184 / review of B200: the family's bold face for the subtitle faces (Lato Semibold and Bold);
+                // a family without it falls back to its regular face
+                if (!haveSubtitle) continue;
                 var boldFace = FontAsset.CreateFontAsset(family, "Bold", 60, 6, GlyphRenderMode.SDFAA);
                 if (boldFace != null) _subtitleFallbacks.Add(boldFace);
             }
             _textFont.fallbackFontAssetTable = _fontFallbacks;
-            if (_subtitleFont != null)
+            if (haveSubtitle)
             {
                 _subtitleFallbacks.AddRange(_fontFallbacks);
-                _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
+                if (_subtitleFont != null) _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
+                if (_subtitleBoldFont != null) _subtitleBoldFont.fallbackFontAssetTable = _subtitleFallbacks;
             }
-            if (_subtitleBoldFont != null) _subtitleBoldFont.fallbackFontAssetTable = _subtitleFallbacks;
         }
 
         internal MenuList Menu(VisualElement parent, string name, bool horizontal = false)
