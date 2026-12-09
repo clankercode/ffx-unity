@@ -80,8 +80,44 @@ namespace FFXU.Runtime.Animation
                 bones[i] = t;
             }
             int B(string name) { for (int i = 0; i < defs.Count; i++) if (defs[i].Name == name) return i; throw new ArgumentException(name); }
-            Vector3 P(string name) => defs[B(name)].At;
 
+            var go = new GameObject("Body");
+            go.transform.SetParent(root.transform, false);
+            var smr = go.AddComponent<SkinnedMeshRenderer>();
+            // review (B168): one mesh and one pair of materials for every stand-in, made once. A copy per build was never
+            // destroyed when the pool trimmed a node or a room changed (Destroy(root) frees no Mesh or Material).
+            if (_mesh == null)
+            {
+                _mesh = BuildMesh(defs);
+                var bind = new Matrix4x4[bones.Length];
+                for (int i = 0; i < bones.Length; i++) bind[i] = bones[i].worldToLocalMatrix * go.transform.localToWorldMatrix;
+                _mesh.bindposes = bind;
+            }
+            if (_materials == null || _materials[0] == null || _materials[1] == null)
+                _materials = new[] { Material(new Color(0.30f, 0.42f, 0.55f)), Material(new Color(0.86f, 0.70f, 0.58f)) };
+            var mesh = _mesh;
+            smr.sharedMesh = mesh;
+            smr.bones = bones;
+            smr.rootBone = bones[B("Hips")];
+            smr.localBounds = new Bounds(Vector3.zero, Vector3.one * 2.4f);
+            smr.sharedMaterials = _materials;
+
+            // as a glTF comes in: then turned and scaled into the game's character space (spec §4.2's alignment)
+            root.transform.localRotation = Alignment;
+            root.transform.localScale = Vector3.one * UnitsPerMetre;
+            var inst = new ClassicLibrary.Instance(root);
+            inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+            return inst;
+        }
+
+        private static Mesh? _mesh;
+        private static Material[]? _materials;
+
+        /// <summary>The stand-in's skinned mesh in its own (glTF-like) space: capsule limbs, a head and a ponytail.</summary>
+        private static Mesh BuildMesh(List<BoneDef> defs)
+        {
+            int B(string name) { for (int i = 0; i < defs.Count; i++) if (defs[i].Name == name) return i; throw new ArgumentException(name); }
+            Vector3 P(string name) => defs[B(name)].At;
             var body = new Parts();
             var skin = new Parts();
             body.Tube(P("Hips") + new Vector3(0, -0.06f, 0), P("Spine"), 0.13f, 0.125f, B("Hips"), B("Spine"));
@@ -104,26 +140,7 @@ namespace FFXU.Runtime.Animation
             body.Tube(P("Tail_1"), P("Tail_2"), 0.035f, 0.032f, B("Tail_1"), B("Tail_2"));
             body.Tube(P("Tail_2"), P("Tail_3"), 0.032f, 0.025f, B("Tail_2"), B("Tail_3"));
             body.Tube(P("Tail_3"), P("Tail_End"), 0.025f, 0.008f, B("Tail_3"), B("Tail_3"));
-
-            var go = new GameObject("Body");
-            go.transform.SetParent(root.transform, false);
-            var smr = go.AddComponent<SkinnedMeshRenderer>();
-            var mesh = Parts.Mesh(body, skin);
-            var bind = new Matrix4x4[bones.Length];
-            for (int i = 0; i < bones.Length; i++) bind[i] = bones[i].worldToLocalMatrix * go.transform.localToWorldMatrix;
-            mesh.bindposes = bind;
-            smr.sharedMesh = mesh;
-            smr.bones = bones;
-            smr.rootBone = bones[B("Hips")];
-            smr.localBounds = new Bounds(Vector3.zero, Vector3.one * 2.4f);
-            smr.sharedMaterials = new[] { Material(new Color(0.30f, 0.42f, 0.55f)), Material(new Color(0.86f, 0.70f, 0.58f)) };
-
-            // as a glTF comes in: then turned and scaled into the game's character space (spec §4.2's alignment)
-            root.transform.localRotation = Alignment;
-            root.transform.localScale = Vector3.one * UnitsPerMetre;
-            var inst = new ClassicLibrary.Instance(root);
-            inst.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
-            return inst;
+            return Parts.Mesh(body, skin);
         }
 
         /// <summary>The model's space (facing +z) to the game's character space (facing -z): half a turn about y.</summary>
