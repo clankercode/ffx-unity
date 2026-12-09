@@ -1,6 +1,8 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Looks.Underwater;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -20,6 +22,9 @@ namespace FFXU.Runtime.Field.ClickToMove
         private static readonly int MaskId = Shader.PropertyToID("_ToMask");
         private static readonly int TexelId = Shader.PropertyToID("_ToTexel");
         private static readonly int ColourId = Shader.PropertyToID("_ToColour");
+        private static readonly int WarpSrcId = Shader.PropertyToID("_ToWarpSrc");
+        private static readonly int WarpWobbleId = Shader.PropertyToID("_ToWarpWobble");
+        private static readonly int WarpWobbleTimeId = Shader.PropertyToID("_ToWarpWobbleTime");
 
         private static readonly Color RemasterColour = new Color(0.52f, 0.92f, 1.0f, 0.92f);
         private static readonly Color ClassicColour = new Color(1.0f, 0.86f, 0.46f, 0.90f);
@@ -180,7 +185,10 @@ namespace FFXU.Runtime.Field.ClickToMove
             {
                 public TalkHoverOutline Owner = null!;
                 public TextureHandle Mask;
+                public Mesh? DistortionGrid;
                 public Vector4 Texel;
+                public Vector4 Wobble;
+                public float WobbleTime;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
@@ -221,13 +229,55 @@ namespace FFXU.Runtime.Field.ClickToMove
                     });
                 }
 
+                var ringMask = mask;
+                var distortionGrid = EffectsRuntime.Instance?.Distortion is { Visible: true, Grid: { } g } ? g : null;
+                if (distortionGrid != null)
+                {
+                    Vector4 wobble = Vector4.zero;
+                    float wobbleTime = 0f;
+                    var uw = UnderwaterRuntime.Instance;
+                    if (uw != null && uw.Strength > 0.0001f)
+                    {
+                        var wp = uw.Params;
+                        if (wp.WobbleAmplitude > 0.0001f && wp.WobbleStart <= 0f)
+                        {
+                            wobble = new Vector4(wp.WobbleAmplitude, wp.WobbleWaves, wp.WobbleSpeed, uw.Strength);
+                            wobbleTime = (float)(uw.Clock % 1024.0);
+                        }
+                    }
+                    var warpedDesc = desc;
+                    warpedDesc.name = "FieldTalkOutlineMaskWarped";
+                    var warpedMask = graph.CreateTexture(warpedDesc);
+                    using (var b = graph.AddRasterRenderPass<Data>("FieldTalkOutlineWarp", out var d))
+                    {
+                        d.Owner = o;
+                        d.Mask = mask;
+                        d.DistortionGrid = distortionGrid;
+                        d.Wobble = wobble;
+                        d.WobbleTime = wobbleTime;
+                        b.UseTexture(mask);
+                        b.SetRenderAttachment(warpedMask, 0, AccessFlags.Write);
+                        b.AllowGlobalStateModification(true);
+                        b.SetRenderFunc(static (Data data, RasterGraphContext ctx) =>
+                        {
+                            var mat = data.Owner._material;
+                            if (mat == null) return;
+                            ctx.cmd.SetGlobalTexture(WarpSrcId, data.Mask);
+                            ctx.cmd.SetGlobalVector(WarpWobbleId, data.Wobble);
+                            ctx.cmd.SetGlobalFloat(WarpWobbleTimeId, data.WobbleTime);
+                            ctx.cmd.DrawMesh(data.DistortionGrid!, Matrix4x4.identity, mat, 0, 5);
+                        });
+                    }
+                    ringMask = warpedMask;
+                }
+
                 using (var b = graph.AddRasterRenderPass<Data>("FieldTalkOutlineRing", out var d))
                 {
                     d.Owner = o;
-                    d.Mask = mask;
+                    d.Mask = ringMask;
                     float scale = Mathf.Max(1f, desc.height / 1080f);
-                    d.Texel = new Vector4(1f / Mathf.Max(1, desc.width), 1f / Mathf.Max(1, desc.height), Width * scale, 0f);
-                    b.UseTexture(mask);
+                    d.Texel = new Vector4(1f / Math.Max(1, desc.width), 1f / Math.Max(1, desc.height), Width * scale, 0f);
+                    b.UseTexture(ringMask);
                     b.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
                     b.AllowGlobalStateModification(true);
                     b.SetRenderFunc(static (Data data, RasterGraphContext ctx) =>

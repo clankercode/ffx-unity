@@ -130,7 +130,7 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         internal static bool EvaluateJointSample(PathReliefMap relief, Vector2 uv, float edgeFactor, PathKind pathKind,
-            ref uint rng, out int plantKind, out float scale)
+            ref uint rng, out int plantKind, out float scale, bool allowFerns = true)
         {
             plantKind = 0;
             scale = 0f;
@@ -155,7 +155,7 @@ namespace FFXU.Runtime.Looks.Flora
             if (FloraRng.Next(ref rng) > edgeKeep) return false;
 
             float roll = FloraRng.Next(ref rng);
-            if (pathKind == PathKind.PavedStone && edgeFactor >= .45f && joint >= .52f && roll < .18f)
+            if (allowFerns && pathKind == PathKind.PavedStone && edgeFactor >= .45f && joint >= .52f && roll < .18f)
             {
                 plantKind = 2;
                 scale = Mathf.Lerp(.62f, 1.05f, FloraRng.Next(ref rng)) * Mathf.Lerp(.82f, 1.15f, edgeFactor);
@@ -176,10 +176,11 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>Pure worker-thread joint plant scatter (zero Unity object calls).</summary>
         internal static ComputedJointData? ComputeData(IReadOnlyList<ExtractedPathSource> sources,
             RoomMap.WalkGeometry? floor, float? waterLevel, bool highQuality, int maxItems = 9000,
-            Func<Vector3, bool>? groundFilter = null, float densityScale = 1f)
+            Func<Vector3, bool>? groundFilter = null, float densityScale = 1f, FloraBiome biome = FloraBiome.Forest)
         {
             var sw = Stopwatch.StartNew();
             if (sources == null || sources.Count == 0 || densityScale <= 0f) return null;
+            bool allowFerns = FloraBiomeRules.AllowsFerns(biome);
             float scale = Mathf.Clamp01(densityScale);
 
             float totalArea = 0f;
@@ -215,7 +216,7 @@ namespace FFXU.Runtime.Looks.Flora
                 }
                 int before = lists.Tufts.Count + lists.Moss.Count + lists.Ferns.Count;
                 Scatter(s.Verts, s.Uvs, s.Cols, s.Norms, s.Tris, s.ToWorld, s.Relief, s.Kind, baseDensity,
-                    floor, waterLevel, groundFilter, cap - runningCount, lists.Tufts, lists.Moss, lists.Ferns);
+                    floor, waterLevel, groundFilter, cap - runningCount, lists.Tufts, lists.Moss, lists.Ferns, allowFerns);
                 int after = lists.Tufts.Count + lists.Moss.Count + lists.Ferns.Count;
                 runningCount += after - before;
             }
@@ -278,7 +279,7 @@ namespace FFXU.Runtime.Looks.Flora
         internal static void Scatter(Vector3[] vertices, Vector2[] uvs, Color[]? colours, Vector3[]? normals, int[] triangles,
             Matrix4x4 localToWorld, PathReliefMap relief, PathKind pathKind, float density, RoomMap.WalkGeometry? floor,
             float? waterLevel, Func<Vector3, bool>? groundFilter, int budget,
-            List<JointItem> tufts, List<JointItem> moss, List<JointItem> ferns)
+            List<JointItem> tufts, List<JointItem> moss, List<JointItem> ferns, bool allowFerns = true)
         {
             if (density <= 0f || budget <= 0 || uvs == null || uvs.Length != vertices.Length) return;
             bool hasCol = colours != null && colours.Length == vertices.Length;
@@ -323,7 +324,7 @@ namespace FFXU.Runtime.Looks.Flora
 
                     var uv = uvs[i0] * wa + uvs[i1] * wb + uvs[i2] * wc;
                     float edge = PathEdgeFactor(pos, floor);
-                    if (!EvaluateJointSample(relief, uv, edge, pathKind, ref rng, out int plantKind, out float sc))
+                    if (!EvaluateJointSample(relief, uv, edge, pathKind, ref rng, out int plantKind, out float sc, allowFerns))
                         continue;
 
                     var col = hasCol ? (Vector4)(colours![i0] * wa + colours[i1] * wb + colours[i2] * wc) : Vector4.one;

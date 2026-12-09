@@ -733,12 +733,43 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
 - **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
   (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
 - **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
-  `saves-anywhere-2`** (Opus medium).
-- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
+  `saves-anywhere-2`** (Opus medium). **Landed 59766c88** (owner check 177; agy Neon review: land, 4 fixes with
+  tests). One order rule `SaveRules.NewestFirst` for every list (all kinds mixed, newest write first, stable ties);
+  the sphere's book tabs work after an Anywhere load and the save goes to the book on screen; Left/Right on the tabs
+  were swapped (pre-existing). Review fixes: an overwrite now always keeps its own book (27240d25), "Copy autosave
+  to a new slot" was disabled when a numbered save was newer (28285722), null and zone-less save times (ee8877c9),
+  live battle load-anywhere → sphere Classic save in `--selftest-save-books` (85674909). Save|Load|Quick 245/0/3,
+  x-boss self-test PASS, sweep 3/3. No follow-ups.
+- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy). **Landed
+  95b72133** (owner check 179; Opus-medium review: land with follow-ups, 1 fix e71d96cd: a refused mesh swap warns
+  once per mesh, no `smr.bones` copy per swap, + test). Cause: pooled actors kept stale `ClothView` bindings and
+  `_ClothBase` property blocks, and some look/detail swaps never rebuilt cloth; `ResetBindings` + `NeedsRebuild` on
+  actor/look/detail revisions; guarded `SwapSkinnedMesh` for smooth hands and foliage. 188 live switches, 0 bad
+  frames (4 before); EditMode 301/0/6; sweep 3/3. Follow-ups: (a) F7 press-1 cost against B75's 12-14 ms not
+  measured; (b) `SyncActorDetailMeshes` bumps the revision every frame while a smoothing worker is pending; (c) for
+  B185 hair's merge: both edit one line in `ClassicLibrary.ApplyInstanceMeshes` (keep B185's hair block, then
+  `SwapSkinnedMesh`, set HairInfo only if the swap succeeds); keep both `ClothView` field blocks; clear B185's
+  `_clusterFilters` per slot when `ActorClothRevision` changes.
 - **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
-- **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).
-  **Lane B190 `speed-fixes`** (Opus medium).
-- **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
+- **Blitzball dropped to ×1; battle intro music stuttered above ×1** (owner 2026-12-10). **Lane B190
+  `speed-fixes`** (Opus medium). **Landed b09cf352** (owner check 178, check 165 updated; agy Neon review: land, 2
+  fixes with tests). Blitzball: FFXU's booster-map rule fired in the blitzball pool; it now skips while the game's
+  blitzball flag is set (`minigame.rs` `BLITZ_HOLDS=false`). Music: the B95 load hold and the foliage reveal hold
+  paused the whole mix on every short hold; `DeferredAudioHold` pauses only after 0.25 s (`--load-hold-audio-delay`).
+  Review fixes: pause count only for real native pauses + non-finite delay guard (77526621), reveal audio released
+  when a follow-up room's hold is refused (03446d3f). Native 443/0/2, EditMode 96/96, blitzball ×2 match + drill
+  PASS, Sin icicles still ×1, music gaps 2 → 0 in 10 battles, sweep 3/3. No follow-ups.
+- **Outlines underwater, pyrefly counts, the Scan window, aeon KO** (owner reports 2026-12-09) and **enemy aeon's
+  pyreflies too early, body vanishes** (mihn00_a 2330). **Lane B181 `battle-visuals-2`** (agy). **Landed 74f94a20**
+  (owner check 180; Opus-high review: land with follow-ups, 1 fix 7e11a7a1). Target and talk outlines follow the
+  underwater warp; pyreflies count from the body's bulk; one paint order for overlays (mod windows under the game UI,
+  Scan on its own layer); a read-only native export of the actors the game hands to its VFX pass keeps an aeon's body
+  through its KO dissolve. Review fix: B160's fallback death fired during the killing spell and its forced fade hid
+  Belgemine's aeon under the game's own departure dissolve (magic 161); fallback deaths now wait for the game's own
+  end of the body (cap 150 updates), with 6 tests. Native 438/0/3, filters 146/146, Valefor KO self-test PASS both
+  looks, sweep 3/3. Follow-ups: the enemy-aeon kill is not run live (needs an HP-write test hook or a devsave near
+  that kill); `AeonKoSelfTest` needs `--language=en` (match by kernel id); dissolve smoothness at ×2/×4 and a
+  20-battle leak run not measured; `PyreSmoke.SmokeWidthScale` hardcodes 12f; magic 279's opaque white quads.
 - **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
 - **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
   own Neon session; left for it.
@@ -774,6 +805,16 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   the first subtitle after a load; kind-2 battle windows also lose their plate; `--subtitle-background` is missing
   from the combined settings view; no matching battle "before" picture; owner to say if Classic keeps the regular
   weight.
+- **Flora that fits the field, and flora back after a battle** (mihn00 1952/1959/2009). **Lane B179
+  `field-flora`** (agy; brief `docs/lanes/briefs/B179-field-flora.md`). **Landed b43e6822** (owner check 175;
+  Opus-high review: land with follow-ups, no fixes). A room biome (`FloraBiome`, Field vs Forest from wind shelter,
+  canopy and ground area; census of 156 outdoor rooms) gives Field rooms meadow tufts, grass clumps and wildflowers
+  instead of ferns; a visibility gate (`FoliageRuntime.cs:319-441`) defers the build while the room's parts are
+  hidden (Battle Results), polls every 2 frames, rebuilds once per part, 1.5 s real-time cap. EditMode 69/69,
+  x-boss foliage-return PASS (mihn00 0 ferns, 664 tufts, detail 2032), sweep 3/3. Follow-ups: a live rebuild (one
+  pop) not seen live; `--foliage-cutscene-check` ended before capture (cutscene flora by pictures only); klyt00
+  setup 33.7 → 51.3 ms (single samples, re-measure); indoor rooms with Ground materials count as Field
+  (`FloraBiome.cs:67`; bjyt10/dome03/dome07), owner's call in check 175.
 - **Destination arrow, bug reports over the map, legend** (lchb18, mihn00). **Lane B183 `minimap-2`** (agy; brief
   `docs/lanes/briefs/B183-minimap-2.md`). **Landed d1eb6f89** (owner check 172; Opus-high review: land with
   follow-ups, 1 fix 243f142a: name entry yields to the bug report, so one Ctrl+Enter no longer files the report and
@@ -809,6 +850,18 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   40/40, sweep 3/3; live x-boss conveyor drops to ×1 on the sign and holds, cloister room 182 stays ×2; scan
   13-43 µs. Not seen live: the conveyor's return to ×2 (the self-test can't steer), the ring throw and an active
   patrol (bytecode census and unit tests only).
+
+- **Menus part 2: abilities size, slider wheel, settings page memory, results counts, won-gear card, equipment
+  preview** (owner reports 2026-12-09). **Lane B182 `menus-2`** (Opus; brief `docs/lanes/briefs/B182-menus-2.md`).
+  **Landed 1dd82c2f** (owner check 176; agy Neon review: land, 5 fixes with tests). New read-only native export
+  `ffxu_battle_end_gear` (`spoil_gear.rs`, 20-byte records). Review fixes: per-update `Vec` and partial-record copy
+  in `spoil_gear` (28a547fd), hover card stale after a Gear Exchange swap or a language change (1b733922),
+  `CountFollow` starving at ×4 and stalling in float at high fps (97f92630), equipment preview drawn behind Esc and
+  other menus and not disposed (f2fa1909), `ObjectDisposedException` at player shutdown (3ad4f95a). Native 440/0/3,
+  clippy clean, filtered EditMode 272/272, x-boss drops-3d + equipment-page self-tests PASS (0 exceptions), sweep
+  3/3. Follow-ups: about 25 KB/frame of garbage during the results screen comes from LateUpdate scripts / SRP, not
+  `BattleEndView` (find and cut it); `EquipmentPreview` uses one slot of the 6-slot results atlas (~1.6 MB while the
+  page is open; a single-slot stage would cut it 6×).
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 

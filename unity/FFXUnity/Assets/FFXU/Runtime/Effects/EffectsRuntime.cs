@@ -24,6 +24,7 @@ namespace FFXU.Runtime.Effects
         private Remaster.RemasterRuntime _remaster; // lane R1: recreated effects
         private long _decoded = -1;
         private int _capture = -1, _pending = -1, _models = -1;
+        private int _clothActorRev = -1, _clothLookRev = -1, _clothDetailRev = -1;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -65,8 +66,20 @@ namespace FFXU.Runtime.Effects
                 Filter.Tick(s); Effects.Tick(s);
             }
             long mid = Stopwatch.GetTimestamp();
-            Cloth.Tick(host.Game, view, world, _pending != world.ModelsPending || _models != world.Posed.Models);
-            _pending = world.ModelsPending; _models = world.Posed.Models;
+            int actorRev = world.ActorClothRevision;
+            int lookRev = Looks.LiveLook.Revision;
+            int detailRev = Looks.ModelDetail.ModelDetailSettings.Revision;
+            bool clothRebuild = ClothView.NeedsRebuild(
+                _pending, world.ModelsPending,
+                _models, world.Posed.Models,
+                _clothActorRev, actorRev,
+                _clothLookRev, lookRev,
+                _clothDetailRev, detailRev);
+            if (Cloth.Tick(host.Game, view, world, clothRebuild))
+            {
+                _pending = world.ModelsPending; _models = world.Posed.Models;
+                _clothActorRev = actorRev; _clothLookRev = lookRev; _clothDetailRev = detailRev;
+            }
             long end = Stopwatch.GetTimestamp();
             AllocatedBytes = AllocCounter.Since(alloc);
             EffectCpu.Add((float)((mid-start)/(double)Stopwatch.Frequency));

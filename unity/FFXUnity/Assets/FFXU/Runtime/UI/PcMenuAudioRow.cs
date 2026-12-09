@@ -56,6 +56,9 @@ namespace FFXU.Runtime.UI
             _value = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
             _value.AddToClassList("pc-audio-value");
             Root.Add(_value);
+            // Lane B182 (owner 2026-12-09): the wheel anywhere over the row (the slider, its name or its value) steps
+            // it like Left/Right, up = louder; the Settings page under it doesn't scroll.
+            Root.RegisterCallback<WheelEvent>(OnWheel);
             FfxuKeys.DisableFocusRecursive(Root);
             parent.Add(Root);
             Refresh();
@@ -78,6 +81,26 @@ namespace FFXU.Runtime.UI
             if (_readMuted() && direction > 0) next = Mathf.Max(next, 0.05f);
             Set(next, false);
         }
+
+        /// <summary>The mouse wheel over the row: one 5 % step per notch, up = louder (the same step as Left/Right).
+        /// The event stops here so the page under it doesn't scroll too.</summary>
+        private void OnWheel(WheelEvent e)
+        {
+            if (Wheel(e.delta.y)) e.StopPropagation();
+        }
+
+        /// <summary>One wheel notch of <paramref name="deltaY"/>: a step, or nothing for a sideways scroll. True when it
+        /// was taken (a disabled row still takes it, so the page doesn't scroll from under the pointer).</summary>
+        internal bool Wheel(float deltaY)
+        {
+            int direction = WheelStep(deltaY);
+            if (direction == 0) return false;
+            Step(direction);
+            return true;
+        }
+
+        /// <summary>Wheel delta to a step: up (negative y in UI Toolkit) is +1, down is -1, none is 0.</summary>
+        internal static int WheelStep(float deltaY) => deltaY < 0 ? 1 : deltaY > 0 ? -1 : 0;
 
         /// <summary>Confirm or the speaker: mute keeps the level; unmute restores it (or 50 % if it was 0).</summary>
         internal void ToggleMute()

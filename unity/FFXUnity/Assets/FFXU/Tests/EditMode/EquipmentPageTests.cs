@@ -434,6 +434,41 @@ namespace FFXU.Tests
 
             page.Show(false);
             Assert.That(page.Open, Is.False);
+            page.Dispose();
+        }
+
+        [Test]
+        public void PreviewReleasesAcrossTwentyOpensPausesWhenBlockedAndIsolatesStage()
+        {
+            var root = new VisualElement();
+            using var page = new EquipmentPage(root, null);
+            var text = new FakeText();
+            for (int i = 0; i < 20; i++)
+            {
+                var s = MakeState(listOpen: true, altMode: (byte)(i % 2), cursor: (short)(i % 2));
+                s.CurrentPlayer = (byte)(i % 7);
+                page.RenderStagedForTest(s, text, classic: (i & 1) != 0);
+                Assert.That(page.Preview.Want, Is.GreaterThanOrEqualTo(0));
+                page.Preview.Pause();
+                Assert.That(page.Preview.Stage.RenderRequested, Is.False, "paused behind another menu");
+                page.Show(false);
+                Assert.That(page.Preview.Want, Is.EqualTo(-1));
+                Assert.That(page.Preview.Stage.ActiveInstanceCount, Is.EqualTo(0));
+                Assert.That(page.Preview.Stage.HasRenderTarget, Is.False);
+                Assert.That(page.Preview.Stage.RenderRequested, Is.False);
+            }
+
+            // Two SpoilsModelStage instances (Equipment preview and Results) keep independent backdrops and lifecycles.
+            using var resultsStage = new FFXU.Runtime.UI.Battle.SpoilsModelStage();
+            page.Preview.Stage.Backdrop = new UnityEngine.Color(0.04f, 0.05f, 0.16f, 1f);
+            resultsStage.Backdrop = new UnityEngine.Color(0.04f, 0.12f, 0.16f, 1f);
+            Assert.That(page.Preview.Stage.Backdrop, Is.Not.EqualTo(resultsStage.Backdrop));
+            resultsStage.Release();
+            Assert.That(page.Preview.Stage.Backdrop.b, Is.EqualTo(0.16f).Within(1e-4f));
+
+            // Shutdown order: Application.quitting disposes SpoilsModelStage before Ui.OnDestroy disposes EquipmentPage.
+            page.Preview.Stage.Dispose();
+            Assert.DoesNotThrow(() => page.Dispose(), "Release after Dispose must not throw ObjectDisposedException");
         }
     }
 }

@@ -1271,9 +1271,9 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 165. **Mini-games at ×1 when the speed is up: clocks and blitzball** (lane B170 `minigames-1x`; landed d27668ca;
      next build). Your request: drop to ×1 for timed mini-games (B163 did Jecht Shot and Thunder Plains).
-     - At ×2, play a Calm Lands chocobo course, the Remiem race, a Macalania butterfly hunt, a cactuar hide-and-seek,
-       a blitzball match and the blitzball tutorial drills. Each shows the toast, runs at ×1 while it's on, and goes
-       back to ×2 about 2 s after it ends (blitzball's half-time and results menus too).
+     - At ×2, play a Calm Lands chocobo course, the Remiem race, a Macalania butterfly hunt and a cactuar
+       hide-and-seek. Each shows the toast, runs at ×1 while it's on, and goes back to ×2 about 2 s after it ends.
+       Blitzball matches and drills now stay at ×2 (B190, check 178).
      - Walking, shops and battles (Thunder Plains random battles too) stay at ×2.
      Result:
 
@@ -1347,6 +1347,60 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - The conveyor returns to ×2 about 2 s after each station, after a restart at the sign and on the last floor
        (not yet seen live: the test can't steer the ride).
      - Other Bevelle cloister rooms, the cloister pedestals, shops and normal walking stay at ×2.
+     Result:
+
+175. **Field flora on Mi'ihen, and flora back after a battle** (B179 field-flora, b43e6822; build 108). Your reports
+     2026-12-09 mihn00 (1952, 1959, 2009).
+     - Mi'ihen Highroad in Remastered: meadow tufts, grass clumps and small wildflowers instead of ferns; Kilika and
+       Besaid jungle keep their ferns.
+     - After a battle or a cutscene the flora is still there (it waits for the room's parts to show, then builds).
+     - A rebuild may show one brief pop if the room's parts appear late (not yet seen live).
+     - Your call: three indoor rooms with ground textures (bjyt10, dome03, dome07) now get tufts instead of ferns.
+     Result:
+
+176. **Menus part 2** (B182 menus-2, 1dd82c2f; build 108). Your reports 2026-12-09.
+     - Triangle › Abilities: switch between a member with no abilities and one with many; the panel keeps one size.
+     - Settings › Audio: the mouse wheel over a volume slider steps it like the arrows (5 %), the page doesn't scroll.
+     - Settings reopens on the last page you used, from Esc and from the title, and after a restart.
+     - Win a battle at ×2 or ×4: AP, gil and S.Lv bars rise smoothly to the exact totals.
+     - Results: hover a won weapon or armour: a card shows its owner, Power/Crit and abilities.
+     - Triangle › Equipment, both looks: the highlighted piece turns in the lower-right tile and stops behind Esc.
+     Result:
+
+177. **Saves newest first, both books from a sphere** (B187 saves-anywhere-2, 59766c88; build 108). Your report
+     2026-12-10 mihn08 0019.
+     - Esc › Saves › Anywhere: the newest save is on top whatever its kind (slot, autosave, quick save).
+     - After any Anywhere load (quick load, the Anywhere tab, or load-anywhere in a battle), a save sphere opens on
+       the Anywhere book; Left/Right or a click switches to Classic, and "New save" there writes a game save.
+     - After a Classic load, a sphere can save on the Anywhere tab too. Left is Anywhere, Right is Classic.
+     - Title › Load: "Copy autosave to a new slot" works even when a numbered save is newer.
+     Result:
+
+178. **Blitzball at your speed; battle intro music without a stutter** (B190 speed-fixes, b09cf352; build 108). Your
+     reports 2026-12-10 (blitzball at ×1; mihn00_b intro music).
+     - At ×2, play a blitzball match and the tutorial drills: no "Game speed ×1" toast; ×2 throughout, half-time and
+       results too.
+     - At ×2 and ×4, start a dozen battles (e.g. Mi'ihen Highroad): each battle's intro music plays cleanly, with no
+       fade out and back in.
+     - Other timed mini-games still drop to ×1 with the toast and give your speed back afterwards.
+     Result:
+
+179. **No wild vertices on a look switch** (B188 look-switch-mesh, 95b72133; build 108). Your report 2026-12-09
+     mihn08 2348.
+     - Walk across Mi'ihen Highroad (mihn07 → mihn08) with high-detail field models on, at ×1 and ×2, walking and
+       paused, and press F7 again and again: no stretched vertices, no dark cloth ribbons.
+     - Press F7 while crossing a room exit and right after a battle (Besaid, Kilika, Mi'ihen): cloth, hands and
+       flora stay whole, with no one-frame spikes.
+     Result:
+
+180. **Battle visuals: outlines underwater, pyreflies, Scan, aeon KO** (B181 battle-visuals-2, 74f94a20; build 109).
+     Your reports 2026-12-09, and mihn00 2330.
+     - In an underwater battle, target outlines sit on the bodies as they wobble.
+     - A small fiend releases a few pyreflies, a big one many, from its body.
+     - The Scan window covers mod windows; pause, the bug report and toasts cover Scan.
+     - When your aeon is KO'd, it dissolves smoothly.
+     - When you beat Belgemine's aeon (Mi'ihen or later), the body stays through the game's own departure dissolve,
+       and the pyreflies start with that dissolve, not during your attack. Both looks. (Not run live here.)
      Result:
 
 ## Done

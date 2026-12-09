@@ -145,7 +145,7 @@ namespace FFXU.Runtime.UI
                     if (_popCount == _pops.Count)
                     {
                         var label = Ui.Label(_root, "ui-pop");
-                        UiOrder.PlaceUnderFront(label); // over battle HUD, under Esc menu / toasts / bug report
+                        UiOrder.PlaceUnderBattleModal(label); // over battle HUD, under Scan / Esc menu / toasts / bug report
                         _pops.Add(new Pop(label));
                     }
                     // several over one battler (the damage and "Overkill") stack instead of covering each other
@@ -477,6 +477,12 @@ namespace FFXU.Runtime.UI
             if (_safe.style.translate.value.x.value != at.x.value) _safe.style.translate = at;
             if (!covered) return;
             for (int i = 0; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
+        }
+
+        internal void Dispose()
+        {
+            _overdrive.Dispose();
+            if (Current == this) Current = null;
         }
 
         /// <summary>A battler's name as shown anywhere: in the player's language, lettered when fiends share it.</summary>
