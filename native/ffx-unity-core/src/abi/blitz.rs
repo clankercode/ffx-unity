@@ -6,9 +6,10 @@
 use super::with_game;
 use crate::game::Game;
 
-/// Copies the newest update's blitzball match record ("FXBZ", 384 bytes) into
-/// `out` (`cap` at least 384) and returns 384 while a match runs, or 0 without
-/// a game, without enough room, or while no match runs.
+/// Copies the newest update's blitzball record ("FXBZ" v2, 800 bytes) into
+/// `out` (`cap` at least 800) and returns 800 while a match or the team menus
+/// (`bltz0200`, lane B180) run, or 0 without a game, without enough room, or
+/// otherwise.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
     if out.is_null() || (cap as usize) < crate::blitz::BYTES {
@@ -20,7 +21,7 @@ pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) 
                 return 0;
             }
             let s = crate::blitz::state();
-            if (s.flags & crate::blitz::FLAG_ACTIVE) == 0 {
+            if (s.flags & (crate::blitz::FLAG_ACTIVE | crate::blitz::FLAG_SETUP)) == 0 {
                 return 0;
             }
             let encoded = crate::blitz::encode(&s);
@@ -31,8 +32,33 @@ pub unsafe extern "C" fn ffxu_blitz_state(g: *mut Game, out: *mut u8, cap: u32) 
     }
 }
 
-// Lane B167: the wire record is the 384 bytes `ffx_unity_blitz.h` and `BlitzState.WireBytes` (C#) read.
-const _: () = assert!(crate::blitz::BYTES == 384);
+/// Lane B180: entry `entry` of the game's macro dictionary `dict` (26 the
+/// blitzball players, 27 the techniques) as the game's encoded bytes, copied
+/// with a closing 0 into `buf` when `cap` exceeds its length. Returns the
+/// length, 0 when the dictionary isn't loaded or the entry is out of range, or
+/// -1 without a game. Read at the update boundary like the record (both
+/// dictionaries once, again when the game loads another).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, buf: *mut u8, cap: u32) -> i32 {
+    if g.is_null() {
+        return -1;
+    }
+    unsafe {
+        with_game(g, |_| {
+            let name = crate::blitz::name(dict, entry).unwrap_or_default();
+            if !buf.is_null() && (cap as usize) > name.len() {
+                // SAFETY: the caller passes at least `cap` writable bytes.
+                std::ptr::copy_nonoverlapping(name.as_ptr(), buf, name.len());
+                *buf.add(name.len()) = 0;
+            }
+            i32::try_from(name.len()).unwrap_or(-1)
+        })
+    }
+}
+
+// Lane B180: the wire record is the 800 bytes `ffx_unity_blitz.h` and `BlitzState.WireBytes` (C#) read; v1's
+// 384 bytes stay at its start.
+const _: () = assert!(crate::blitz::BYTES == 800 && crate::blitz::BYTES_V1 == 384);
 
 #[cfg(test)]
 mod tests {
@@ -40,15 +66,26 @@ mod tests {
     use crate::blitz::{encode, BlitzState, BYTES};
 
     #[test]
-    fn the_wire_record_is_384_bytes() {
-        assert_eq!(BYTES, 384);
-        assert_eq!(std::mem::size_of::<[u8; BYTES]>(), 384);
+    fn the_wire_record_is_800_bytes() {
+        assert_eq!(BYTES, 800);
+        assert_eq!(std::mem::size_of::<[u8; BYTES]>(), 800);
         let b = encode(&BlitzState::default());
-        assert_eq!(std::mem::size_of_val(&b), 384);
-        // the record says its own size, as the C# decoder checks it
+        assert_eq!(std::mem::size_of_val(&b), 800);
+        // the record says its own size and version, as the C# decoder checks them
         assert_eq!(usize::from(u16::from_le_bytes([b[6], b[7]])), std::mem::size_of_val(&b));
-        // the last field (the stat rows, i16[4][16] at 256) ends at the record's end
-        assert_eq!(256 + std::mem::size_of::<[[i16; 16]; 4]>(), BYTES);
+        assert_eq!(u16::from_le_bytes([b[4], b[5]]), 2);
+        // v1's last field (the stat rows, i16[4][16] at 256) ends where v2's block starts
+        assert_eq!(256 + std::mem::size_of::<[[i16; 16]; 4]>(), 384);
+        // v2's set-up stats (i16[8][16] at 524) end before the window messages (780..788)
+        assert_eq!(524 + std::mem::size_of::<[[i16; 16]; 8]>(), 780);
+    }
+
+    #[test]
+    fn a_name_without_a_game_is_refused() {
+        let mut out = [0u8; 8];
+        // SAFETY: a null game is refused before anything is read.
+        let n = unsafe { super::ffxu_blitz_name(std::ptr::null_mut(), 26, 0, out.as_mut_ptr(), 8) };
+        assert_eq!(n, -1);
     }
 
     #[test]
