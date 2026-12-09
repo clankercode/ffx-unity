@@ -42,7 +42,7 @@ namespace FFXU.Runtime
         private int _map, _entrance, _worker;
         private double _costSeconds;
         private Phase _phase;
-        private double _started, _phaseAt, _nextTap, _nextTalk, _tutorialAt, _probeAt, _stableAt, _skipRetryAt, _readyAt, _idleSince;
+        private double _started, _phaseAt, _nextTap, _nextTalk, _tutorialAt, _probeAt, _stableAt, _skipRetryAt, _readyAt, _idleSince, _nextStatus;
         private ulong _probe;
         private int _talks, _taps, _cancels, _shotsTaken, _steps, _jumpTries;
         private int _blankFrames;
@@ -134,8 +134,19 @@ namespace FFXU.Runtime
                         return;
                     }
                     Advance(host, game, s, now);
+                    if (now >= _nextStatus)
+                    {
+                        _nextStatus = now + 5;
+                        var st = new StringBuilder();
+                        st.Append($"ffx selftest tutorial: approach control={s.World.PlayerControl} battle={s.World.Battle}");
+                        st.Append($" mapChange={s.World.MapChange} loading={s.World.SceneLoading} mask=0x{s.Menus.MainMask:x}");
+                        foreach (var m in s.Messages)
+                            if (m.State != 0) st.Append($" [w{m.Window} st{m.State} len{m.Text.Length}]");
+                        st.Append(" workers ").Append(WorkersLine(game));
+                        Debug.Log(st.ToString());
+                    }
                     // The event's duel, room loads and dialogue are progress: only time with the field idle counts.
-                    if (!FieldReady(s) || AnyWaiting(s)) _idleSince = now;
+                    if (!FieldReady(s) || AnyWaiting(s) || (s.Menus.MainMask & ResultsBit) != 0) _idleSince = now;
                     else if (_idleSince == 0) _idleSince = now;
                     if (now - _idleSince > 60 || now - _phaseAt > 600)
                         Finish(false, $"no tutorial after {_talks} talks and {_taps} taps (story {s.World.Story})");
@@ -172,7 +183,8 @@ namespace FFXU.Runtime
         private void Advance(GameHost host, FFXU.Interop.FfxGame game, Snapshot s, double now)
         {
             if (s.World.Battle || s.World.MapChange || s.World.SceneLoading) return;
-            if (AnyWaiting(s))
+            bool results = (s.Menus.MainMask & ResultsBit) != 0; // the duel's results screen waits on Confirm
+            if (AnyWaiting(s) || results)
             {
                 if (now < _nextTap) return;
                 if (CutsceneSkip.HasChoice(s)) Debug.Log("ffx selftest tutorial: answering a choice with its first answer");
@@ -211,7 +223,8 @@ namespace FFXU.Runtime
             {
                 int o = 16 + i * 24;
                 int index = BitConverter.ToUInt16(_workers, o + 4);
-                if (_workers[o] != 0 || (index != _worker && index != 16 && index != 23 && index != 24)) continue;
+                if (_workers[o] != 0 || (index != _worker && index != 16 && index != 0 && index != 15)) continue;
+                if (BitConverter.ToUInt16(_workers, o + 6) <= 1 && index != _worker) continue; // idle (init or wait forever)
                 sb.Append($"w{index} lv{_workers[o + 1]} e{BitConverter.ToUInt16(_workers, o + 6)} wait{_workers[o + 2]}"
                     + $" f{_workers[o + 3]:x} off{BitConverter.ToUInt32(_workers, o + 12):x}; ");
             }
@@ -357,6 +370,9 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>The battle results screen's menu slot (0x11).</summary>
+        private const uint ResultsBit = 1u << 0x11;
+
         private static bool AnyWaiting(Snapshot s)
         {
             foreach (var m in s.Messages)
@@ -397,7 +413,7 @@ namespace FFXU.Runtime
         {
             Debug.Log("ffx selftest tutorial: STATE " + StateLine(s));
             Debug.Log($"ffx selftest tutorial: blank frames={_blankFrames} seconds={_blankSeconds:F3} longest={_blankLongest:F3}; " +
-                $"steps={_steps} taps={_taps} cancels={_cancels} skip={_skipResult} auto={SkipTutorialButton.Instance?.State.AutoDone}; " +
+                $"steps={_steps} taps={_taps} cancels={_cancels} skip={_skipResult} skipStarted={_skipStarted}; " +
                 $"page renders={ExtraMenuPage.Renders} mean={(ExtraMenuPage.Renders == 0 ? 0 : ExtraMenuPage.RenderMs / ExtraMenuPage.Renders):F4}ms");
             Shot(ui, "after");
             if (_tutorialAt == 0) { Finish(false, "the tutorial never opened"); return; }
