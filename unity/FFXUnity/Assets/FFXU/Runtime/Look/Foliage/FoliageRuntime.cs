@@ -606,7 +606,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 host.HoldPause(_revealPauseOwner, true, out bool refused);
                 if (refused)
                 {
+                    RevealAudio.End();
                     host.HoldPause(_revealPauseOwner, false);
+                    _revealHost = null;
                     _revealHold.ForceRelease(now);
                     _holdBlack = false;
                     Debug.LogWarning($"ffx foliage: reveal hold for {room} refused: {host.Game?.LastError}");

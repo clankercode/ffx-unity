@@ -399,6 +399,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void RefusedRevealHoldAfterDirectRoomSwitchReleasesDeferredAudio()
+        {
+            bool listener = false, native = false;
+            var shared = new AudioPauseHolds(on => listener = on, on => { native = on; return true; });
+            var revealOwner = new PauseHolds.Owner("foliage reveal");
+            var revealAudio = new DeferredAudioHold(on => shared.Hold(revealOwner, on));
+            var revealHold = new FFXU.Runtime.Looks.Foliage.FoliageRevealHold();
+
+            // Room A engages reveal hold and crosses DelaySeconds so audio is paused.
+            Assert.That(revealHold.Step(Ptkl00, settingUp: true, covered: true, allowed: true, now: 1.0),
+                Is.EqualTo(FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision.Hold));
+            revealAudio.Begin(1.0);
+            Assert.That(revealHold.Step(Ptkl00, settingUp: true, covered: true, allowed: true, now: 1.3),
+                Is.EqualTo(FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision.None));
+            revealAudio.Tick(1.3);
+            Assert.That(revealAudio.Held && native && listener, Is.True);
+
+            // Direct room switch to Room B returns Hold immediately without an intervening Release.
+            Assert.That(revealHold.Step(Ptkl01, settingUp: true, covered: true, allowed: true, now: 1.4),
+                Is.EqualTo(FFXU.Runtime.Looks.Foliage.FoliageRevealHold.Decision.Hold));
+
+            // If HoldPause is refused on Room B, ending revealAudio + ForceRelease must unpause sound cleanly.
+            revealAudio.End();
+            revealHold.ForceRelease(1.4);
+            Assert.That(revealHold.Holding, Is.False);
+            Assert.That(revealAudio.Held || native || listener || shared.Held, Is.False);
+        }
+
+        [Test]
         public void BenchAndShotFlagsDisableSpeculativePrefetchOnly()
         {
             Assert.That(MapPrefetch.IsBenchOrShotArgs(new[] { "FFXUnity", "--bench=besaid" }), Is.True);
