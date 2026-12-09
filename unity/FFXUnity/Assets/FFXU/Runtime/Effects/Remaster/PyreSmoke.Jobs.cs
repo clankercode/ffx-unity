@@ -212,11 +212,13 @@ namespace FFXU.Runtime.Effects.Remaster
 
         /// <summary>
         /// Lane B202 (<c>--fp-jobs-ab</c>): the same frame built both ways into the two buffers, compared; false when there
-        /// is nothing to build or no camera has been seen yet.
+        /// is nothing to build or no camera has been seen yet. <paramref name="maxPixels"/> is the largest move of a
+        /// vertex on the screen (the camera's own pixels), <paramref name="nearest"/> the screen point of the vertex
+        /// nearest the camera (for a crop of the closest fly).
         /// </summary>
-        internal bool CompareBuildsNow(out int vertices, out bool countsMatch, out float maxDiff)
+        internal bool CompareBuildsNow(out int vertices, out bool countsMatch, out float maxDiff, out float maxPixels, out Vector2 nearest)
         {
-            vertices = 0; countsMatch = false; maxDiff = 0;
+            vertices = 0; countsMatch = false; maxDiff = 0; maxPixels = 0; nearest = new Vector2(-1, -1);
             if (_builtCam == null || !HasAnyActive() || !Ready) return false;
             Hook();
             _vertexCount = _indexCount = 0;
@@ -228,11 +230,74 @@ namespace FFXU.Runtime.Effects.Remaster
             countsMatch = jv == _vertexCount && ji == _indexCount && culled == PlacedCulled;
             if (countsMatch)
             {
-                for (int i = 0; i < jv; i++) maxDiff = Math.Max(maxDiff, VertexDiff(_vertices[i], _jVertices[i]));
+                var cam = _builtCam;
+                Vector3 eye = cam.transform.position, forward = cam.transform.forward;
+                float pxPerUnit = cam.pixelHeight / (2f * Mathf.Tan(0.5f * cam.fieldOfView * Mathf.Deg2Rad));
+                float closest = float.MaxValue;
+                for (int i = 0; i < jv; i++)
+                {
+                    maxDiff = Math.Max(maxDiff, VertexDiff(_vertices[i], _jVertices[i]));
+                    var p = _vertices[i].Position;
+                    float dist = Mathf.Max(1f, (p - eye).magnitude);
+                    maxPixels = Math.Max(maxPixels, (_jVertices[i].Position - p).magnitude / dist * pxPerUnit);
+                    float depth = Vector3.Dot(p - eye, forward);
+                    if (depth > 0.5f && depth < closest)
+                    {
+                        var sp = cam.WorldToScreenPoint(p);
+                        if (sp.x >= 0 && sp.y >= 0 && sp.x < cam.pixelWidth && sp.y < cam.pixelHeight) { closest = depth; nearest = new Vector2(sp.x, sp.y); }
+                    }
+                }
                 for (int i = 0; i < ji; i++) if (_indices[i] != _jIndices[i]) { countsMatch = false; break; }
             }
             _meshDirty = true;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B202: the frame held (the game paused), a picture of the managed build and one of the Burst build, then
+        /// the two meshes compared; logged as <c>ffxu pyre-smoke jobs A/B</c>. False (with <paramref name="why"/>) when the
+        /// meshes differ beyond half a pixel or 2 %. Used by every PyreSmoke self-test (field, death bursts, opening).
+        /// </summary>
+        internal static System.Collections.IEnumerator JobsAb(string stem, Action<bool, string> done)
+        {
+            if (!(EffectReplacements.Find(EffectReplacements.DeathKey) is PyreSmoke smoke)) { done(false, "no PyreSmoke"); yield break; }
+            bool jobs = smoke.UseJobs;
+            smoke.ForceBuild(false);
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return AbShot(stem + "-managed.png");
+            smoke.ForceBuild(true);
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return AbShot(stem + "-jobs.png");
+            string name = System.IO.Path.GetFileName(stem);
+            if (smoke.CompareBuildsNow(out int verts, out bool same, out float diff, out float px, out var nearest))
+            {
+                string line = $"{name}: {verts} vertices, counts and indices {(same ? "match" : "DIFFER")}, largest attribute "
+                    + $"difference {diff:G4}, largest move {px:G3} px, nearest fly at {nearest.x:F0},{nearest.y:F0} (from the bottom)";
+                Debug.Log("ffxu pyre-smoke jobs A/B " + line);
+                smoke.ForceBuild(jobs);
+                yield return null;
+                done(same && diff <= 2e-2f && px <= 0.5f, line);
+            }
+            else
+            {
+                Debug.Log($"ffxu pyre-smoke jobs A/B {name}: nothing to build");
+                smoke.ForceBuild(jobs);
+                yield return null;
+                done(true, name + ": nothing to build");
+            }
+        }
+
+        private static System.Collections.IEnumerator AbShot(string path)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            var rgb = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+            rgb.SetPixels32(tex.GetPixels32());
+            rgb.Apply();
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path) ?? ".");
+            System.IO.File.WriteAllBytes(path, rgb.EncodeToPNG());
+            UnityEngine.Object.Destroy(rgb);
+            UnityEngine.Object.Destroy(tex);
         }
 
         /// <summary>The largest difference of two vertices' attributes, relative to the larger magnitude where it is above 1.</summary>

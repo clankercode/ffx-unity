@@ -184,7 +184,7 @@ namespace FFXU.Runtime.Looks.Fire
                 string map = FieldPyreflyArt.MapCodeOf(s.World.Level) ?? "?";
                 Census(effects.Draw, fire.FieldPyreflies, room.Label, s, tsv, summary, maxCards, maxFlies);
                 yield return Shot(Path.Combine(_outDir, $"{room.Label}-{map}-remastered.png"));
-                if (_jobsAb) yield return JobsAb(Path.Combine(_outDir, $"{room.Label}-{map}"));
+                if (_jobsAb) yield return PyreSmoke.JobsAb(Path.Combine(_outDir, $"{room.Label}-{map}"), (ok, line) => { Log("jobs A/B " + line); if (!ok) _failures.Add("jobs mesh differs: " + line); });
                 bool was = EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
                 EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);
                 effects.Draw.RequestRebuild();
@@ -407,28 +407,6 @@ namespace FFXU.Runtime.Looks.Fire
             foreach (double x in v) sum += x;
             mean = sum / v.Count;
             p95 = v[Math.Min(v.Count - 1, (int)(v.Count * 0.95))];
-        }
-
-        // lane B202 (--fp-jobs-ab): the held frame's mesh built by the managed reference and by the Burst jobs, a picture
-        // of each, and the two meshes compared
-        private IEnumerator JobsAb(string stem)
-        {
-            if (EffectReplacements.Find(EffectReplacements.DeathKey) is not PyreSmoke smoke) { _failures.Add("jobs A/B: no PyreSmoke"); yield break; }
-            bool jobs = smoke.UseJobs;
-            smoke.ForceBuild(false);
-            for (int i = 0; i < 3; i++) yield return null;
-            yield return Shot(stem + "-managed.png");
-            smoke.ForceBuild(true);
-            for (int i = 0; i < 3; i++) yield return null;
-            yield return Shot(stem + "-jobs.png");
-            if (smoke.CompareBuildsNow(out int verts, out bool same, out float diff))
-            {
-                Log($"jobs A/B {Path.GetFileName(stem)}: {verts} vertices, counts and indices {(same ? "match" : "DIFFER")}, largest attribute difference {diff:G4}");
-                if (!same || diff > 1e-2f) _failures.Add($"{Path.GetFileName(stem)}: jobs mesh differs (counts {(same ? "match" : "differ")}, largest {diff:G4})");
-            }
-            else Log($"jobs A/B {Path.GetFileName(stem)}: nothing to build");
-            smoke.ForceBuild(jobs);
-            yield return null;
         }
 
         private static IEnumerator Shot(string path)

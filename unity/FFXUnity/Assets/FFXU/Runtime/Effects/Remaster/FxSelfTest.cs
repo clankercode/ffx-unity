@@ -69,6 +69,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly float _every;
         private readonly int _wanted;
         private readonly double _deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 240);
+        // lane B202: --fx-jobs-ab, PyreSmoke's managed and Burst builds of the held frame
+        private readonly bool _jobsAb = GameSettings.Flag("fx-jobs-ab");
+        private bool _abStarted, _abDone, _abOk;
+        private string _abLine = "";
         private int _phase, _captured, _events, _fired, _frames, _pausedFrames;
         private bool _battleParsed;
         private (int field, int group, int formation) _battle;
@@ -208,10 +212,26 @@ namespace FFXU.Runtime.Effects.Remaster
                 bool ok = _runtime.Taken >= _wanted && EffectReplacements.SkippedDraws > 0 && handler != null && handler.Started >= _wanted && bodies
                     && _pausedFrames > 3 && _pauseDrift == 0 && EffectsRuntime.Instance.Draw.FxOwnerMisses == 0
                     && EffectsRuntime.Instance.Draw.FxEarlyDraws == 0;
+                // lane B202 (--fx-jobs-ab with --shot-dir): the held frame drawn by PyreSmoke's managed and Burst builds
+                if (ok && _jobsAb && _dir != null && handler is PyreSmoke && !_abStarted)
+                {
+                    _abStarted = true; _phase = 4;
+                    EffectsRuntime.Instance.StartCoroutine(PyreSmoke.JobsAb(Path.Combine(Path.GetFullPath(_dir), $"{Name}{(_tag == null ? "" : "-" + _tag)}-ab"),
+                        (abOk, line) => { _abOk = abOk; _abLine = line; _abDone = true; }));
+                    return;
+                }
                 // the cost is taken with the game still paused: nothing else in the frame changes meanwhile
                 if (ok && _cost > 0 && handler is PyreSmoke) { _summary = Summary(); _phase = 3; StartCost(); return; }
                 host.Game.SetPaused(false);
                 Finish(ok, Summary());
+                return;
+            }
+            if (_phase == 4)
+            {
+                if (!_abDone) return;
+                Debug.Log($"ffx selftest {Name}: jobs A/B {_abLine}");
+                if (!_abOk) { host.Game.SetPaused(false); Finish(false, "jobs A/B: " + _abLine); return; }
+                _phase = 2;
                 return;
             }
             if (_phase == 3 && Cost((PyreSmoke)EffectReplacements.Find(Key), now))
