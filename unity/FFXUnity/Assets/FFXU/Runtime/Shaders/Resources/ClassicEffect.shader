@@ -41,6 +41,10 @@ Shader "FFXU/Classic/Effect"
             #include "../RoomSceneryClip.hlsl"
             TEXTURE2D(_Tex);
             TEXTURE2D_X(_ffx_effect_copy);
+            // Lane B186: FrameBuffer (DTT) viewport/camera mapping bound by EffectRenderPasses.FrameBufferSample.
+            float4x4 _ffx_game_vp;
+            float4 _ffx_fb_params; // x: LayerScaleX, y: LayerScaleY, z: mode (0 direct, 1 game camera, 2 own camera)
+            float4 _ffx_fb_texel;  // xy: half-texel min UV, zw: 1 - half-texel max UV
             CBUFFER_START(UnityPerMaterial)
             float _Form,_AddressU,_AddressV,_TexSrgb;
             CBUFFER_END
@@ -50,11 +54,21 @@ Shader "FFXU/Classic/Effect"
             // it is, exactly: the branch takes it whole rather than a lerp's rounding.
             float _ffx_fx_t;
             struct Attributes { float3 p:POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; float3 p0:TEXCOORD1; float4 c0:TEXCOORD2; };
-            struct Varyings { float4 p:SV_POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; };
+            struct Varyings {
+                float4 p:SV_POSITION; float4 c:COLOR; float2 uv:TEXCOORD0;
+                #if FFX_FRAME_BUFFER
+                    float4 gameClip:TEXCOORD1;
+                #endif
+            };
             Varyings Vert(Attributes i) {
                 float3 p=i.p; float4 c=i.c;
                 if (_ffx_fx_t<1) { p=lerp(i.p0,i.p,_ffx_fx_t); c=lerp(i.c0,i.c,_ffx_fx_t); }
-                Varyings o; o.p=TransformObjectToHClip(p); o.c=c; o.uv=i.uv; return o;
+                Varyings o; o.p=TransformObjectToHClip(p); o.c=c; o.uv=i.uv;
+                #if FFX_FRAME_BUFFER
+                    // Project the un-blended capture vertex i.p (which matches i.uv) with the game's 16:9 camera.
+                    o.gameClip=mul(_ffx_game_vp,float4(i.p,1.0));
+                #endif
+                return o;
             }
             float Address(float v,float mode) {
                 if (mode<1.5) return frac(v);
@@ -65,14 +79,47 @@ Shader "FFXU/Classic/Effect"
                 RoomSceneryClip(i.p);
                 float4 t=1;
                 #if FFX_FRAME_BUFFER
-                    // Same copy as the distortion grid, and the same y-down UVs (v = 0 is the
-                    // top of the screen: the DTT copy's first row is the screen's top). Flip
-                    // only where that copy's v = 0 is the visual bottom. Vulkan's copy reads
-                    // v = 0 at the visual top: the grid flip proved that (save 4 inverted).
-                    float2 uv=i.uv;
-                    #if !UNITY_UV_STARTS_AT_TOP
-                        uv.y=1-uv.y;
-                    #endif
+                    // Lane B186: FXDR's FrameBuffer (DTT) UVs from KeDttSpr/KeDttMdl are y-up (v = 0 is the
+                    // bottom of the game's 16:9 frame, v = 1 is the top — opposite to the distortion grid's
+                    // y-down UVs). Vulkan/D3D11/Metal's copy has v = 0 at visual top (UNITY_UV_STARTS_AT_TOP),
+                    // while OpenGL's copy has v = 0 at visual bottom. Recover the game's distortion offset
+                    // against the projected 16:9 vertex and apply it around GetNormalizedScreenSpaceUV so every
+                    // aspect ratio (16:9, 21:9, 4:3, portrait), render scale, upscaler, MSAA mode, EffectBlend
+                    // frame, and camera mode samples the true point behind the effect.
+                    float2 scale=_ffx_fb_params.x>1e-4 && _ffx_fb_params.y>1e-4 ? _ffx_fb_params.xy : float2(1,1);
+                    float mode=_ffx_fb_params.z;
+                    float2 screenUv=GetNormalizedScreenSpaceUV(i.p);
+                    float2 uv;
+                    if (mode>0.5) {
+                        if (i.gameClip.w>1e-2) {
+                            float2 expectedUp=(i.gameClip.xy/i.gameClip.w)*0.5+0.5;
+                            float2 deltaUp=i.uv-expectedUp;
+                            if (!(abs(deltaUp.x)<=1.5 && abs(deltaUp.y)<=1.5)) {
+                                deltaUp=0;
+                            } else if (mode>1.5) {
+                                if (abs(deltaUp.x)>0.5 || abs(deltaUp.y)>0.5) deltaUp=0;
+                                else deltaUp=clamp(deltaUp,-0.25,0.25);
+                            }
+                            #if UNITY_UV_STARTS_AT_TOP
+                                float2 deltaScreen=float2(deltaUp.x*scale.x,-deltaUp.y*scale.y);
+                            #else
+                                float2 deltaScreen=float2(deltaUp.x*scale.x,deltaUp.y*scale.y);
+                            #endif
+                            uv=screenUv+deltaScreen;
+                        } else {
+                            // Behind or at the game camera's plane: local passthrough instead of sampling an invalid point.
+                            uv=screenUv;
+                        }
+                    } else {
+                        uv=0.5+(i.uv-0.5)*scale;
+                        #if UNITY_UV_STARTS_AT_TOP
+                            uv.y=1-uv.y;
+                        #endif
+                    }
+                    if (_ffx_fb_texel.z>_ffx_fb_texel.x && _ffx_fb_texel.w>_ffx_fb_texel.y)
+                        uv=clamp(uv,_ffx_fb_texel.xy,_ffx_fb_texel.zw);
+                    else
+                        uv=saturate(uv);
                     t=float4(SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,uv).rgb,1);
                 #elif FFX_TEXTURE
                     // The game uploads a file texture's stored rows (bottom first) and samples them at
