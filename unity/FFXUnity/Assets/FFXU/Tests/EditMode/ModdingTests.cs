@@ -2010,6 +2010,33 @@ ffxu.on('update', function() show('upd') end)");
         }
 
         [Test]
+        public void Api6AModReplacesItsOwnRegistrationUnderTheSameId()
+        {
+            // a mod that swaps its clip (from a later event) must not spend a new one of its 64 registrations each time,
+            // and must clear what it holds with the id it kept
+            Write("swap", @"
+                local id
+                for i = 1, 70 do
+                  id = ffxu.anim.override('c001:0x1040', { asset = i % 2 == 0 and 'clips/a.clip.json' or 'clips/b.clip.json' })
+                  if not id then ffxu.log('refused at ' .. i) break end
+                end
+                ffxu.log('ids ' .. tostring(id))
+                ffxu.log('cleared ' .. tostring(ffxu.anim.clear(id)))
+                local other = ffxu.anim.override('c001:0x1093', { asset = 'clips/a.clip.json' })
+                ffxu.log('other ' .. tostring(other))", Toml("swap", 6));
+            WriteClip("swap", "a.clip.json", WaveClip(4));
+            WriteClip("swap", "b.clip.json", WaveClip(8));
+            var host = Load();
+            Assert.That(host.Find("swap").Running, Is.True, host.Find("swap").Error);
+            var logs = _services.Logs("swap");
+            Assert.That(logs.Exists(l => l.StartsWith("refused", StringComparison.Ordinal)), Is.False, "70 swaps, never over the cap: " + string.Join(" | ", logs));
+            Assert.That(logs, Does.Contain("ids 1"));
+            Assert.That(logs, Does.Contain("cleared true"));
+            Assert.IsNull(FFXU.Runtime.Animation.ClipOverrides.For(0x00011040u), "cleared by the id it kept");
+            Assert.That(logs, Does.Contain("other 2"), "a new key takes a new id");
+        }
+
+        [Test]
         public void Api6RigSocketMotionFieldsAndTheMotionEvent()
         {
             _state.PartyMotion.Add(new ModMotion { Has = true, Slot = 1, Motion = 0x00011040, Frame = 12.5f, Speed = 1f, Done = true });
