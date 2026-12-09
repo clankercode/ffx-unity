@@ -128,9 +128,7 @@ namespace FFXU.Modding
             string full = Path.Combine(m.Folder, rel.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(full)) return Refuse(m, "override", $"{rel} is missing");
             if (!IsInsideFolder(m.Folder, full) || IsLink(m.Folder, full)) return Refuse(m, "override", $"{rel}: points outside the mod's folder");
-            long size;
-            try { size = new FileInfo(full).Length; }
-            catch (Exception e) { return Refuse(m, "override", $"{rel}: {e.Message}"); }
+            if (!RegularFile(full, out long size)) return Refuse(m, "override", $"{rel} is not a regular file");
             if (size > MaxClipBytes) return Refuse(m, "override", $"{rel} is over {MaxClipBytes >> 20} MiB");
             if (m.ClipIds.Count >= MaxClipOverrides) return Refuse(m, "override", $"a mod registers {MaxClipOverrides} clip overrides at most");
             req.Path = full;
@@ -272,6 +270,43 @@ namespace FFXU.Modding
 
         /// <summary>Whether <paramref name="path"/> or a folder between it and the mod's folder is a link (refused even
         /// when it points back inside).</summary>
+        /// <summary>
+        /// A regular file and its size. <c>File.Exists</c> says yes to a named pipe and its length reads 0, so one in a mod's
+        /// folder passed every check, and reading it held the game's thread at the open. The file is opened without blocking
+        /// and asked for its size, which only a regular file can give. Where there is no libc to ask (Windows), the managed
+        /// checks stand.
+        /// </summary>
+        public static bool RegularFile(string path, out long size)
+        {
+            size = 0;
+            if (Path.DirectorySeparatorChar != '/')
+            {
+                try { size = new FileInfo(path).Length; return File.Exists(path); }
+                catch (Exception) { return false; }
+            }
+            try
+            {
+                int fd = open(path, 0x80000 | 0x800);  // O_RDONLY | O_NONBLOCK | O_CLOEXEC
+                if (fd < 0) return false;
+                try { size = lseek(fd, 0, 2); return size >= 0; }  // SEEK_END
+                finally { close(fd); }
+            }
+            catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
+            {
+                try { size = new FileInfo(path).Length; return File.Exists(path); }
+                catch (Exception) { return false; }
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
+        private static extern int open(string path, int flags);
+
+        [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
+        private static extern int close(int fd);
+
+        [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
+        private static extern long lseek(int fd, long offset, int whence);
+
         private static bool IsLink(string folder, string path)
         {
             try
