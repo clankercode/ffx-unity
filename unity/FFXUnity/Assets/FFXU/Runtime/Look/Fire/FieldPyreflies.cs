@@ -35,6 +35,7 @@ namespace FFXU.Runtime.Looks.Fire
         // by program index: whether it has drawn the pyrefly wisp in this room. A glow core alone is not a pyrefly
         // (the shared 15456 sheet is also Bevelle's glyph glows and genk06's sphere): only a wisp program's cores are
         private bool[] _drewWisp = new bool[32];
+        private bool _anyWisp;
         private string? _lastId;
         private int _lastIdx = -1;
         private string? _level, _map;
@@ -49,7 +50,8 @@ namespace FFXU.Runtime.Looks.Fire
         {
             _explicitSmoke = smoke;
             _cutProvider = cutProvider;
-            _tracker = new PyreflyCardTracker(Capacity, MaxCards, evictWhenFull: false, ProgramOf, KindOf, 0x197u, allowUnkeyed: false);
+            _tracker = new PyreflyCardTracker(Capacity, MaxCards, evictWhenFull: false, ProgramOf, KindOf, 0x197u,
+                allowUnkeyed: false, mayMatchTexture: MayMatchTexture);
         }
 
         private PyreSmoke? Smoke => _explicitSmoke ?? EffectReplacements.Find(EffectReplacements.DeathKey) as PyreSmoke;
@@ -90,6 +92,8 @@ namespace FFXU.Runtime.Looks.Fire
             return idx;
         }
 
+        private bool MayMatchTexture(string? texture) => FieldPyreflyArt.Classify(_map, texture) != FieldPyreflyArt.Kind.Other;
+
         private PyreflyCardTracker.DrawKind KindOf(string? id, string? texture)
         {
             switch (FieldPyreflyArt.Classify(_map, texture))
@@ -117,6 +121,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (idx < 0) continue;
                 if (idx >= _drewWisp.Length) Array.Resize(ref _drewWisp, Math.Max(idx + 1, _drewWisp.Length * 2));
                 _drewWisp[idx] = true;
+                _anyWisp = true;
             }
         }
 
@@ -163,6 +168,7 @@ namespace FFXU.Runtime.Looks.Fire
             ClearAll(smoke);
             _programs.Clear();
             Array.Clear(_drewWisp, 0, _drewWisp.Length);
+            _anyWisp = false;
             _lastId = null;
             _lastIdx = -1;
             _level = level;
@@ -188,7 +194,8 @@ namespace FFXU.Runtime.Looks.Fire
                 _lastDrawCount = frame.Draws.Count;
                 _lastDrawRevision = drawRevision;
                 NoteWispPrograms(frame, idOf);
-                _tracker.RemapDraws(frame, idOf);
+                if (!_anyWisp && _tracker.ActiveCount == 0) _tracker.ClearDraws();
+                else _tracker.RemapDraws(frame, idOf);
                 _valid = true;
                 return;
             }
@@ -205,6 +212,12 @@ namespace FFXU.Runtime.Looks.Fire
             }
             else _captureAlpha = Mathf.Clamp01(viewAlpha);
             NoteWispPrograms(frame, idOf);
+            if (!_anyWisp && _tracker.ActiveCount == 0)
+            {
+                _tracker.ClearDraws();
+                _valid = true;
+                return;
+            }
             _tracker.Ingest(frame, idOf, captureUpdate, hardCut);
             if (!hardCut)
                 for (int i = 0; i < _tracker.RetiredCount; i++) smoke.ReleasePlaced(_tracker.RetiredHandle(i));
