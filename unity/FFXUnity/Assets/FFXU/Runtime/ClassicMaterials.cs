@@ -68,6 +68,15 @@ namespace FFXU.Runtime
         /// pass's blend, depth write and cull, the alpha test, and its alpha; every other character material stays opaque
         /// with the alpha test (the other <c>ALPHA_ENABLED</c> ones, hair cards among them, are left as they were).
         /// </summary>
+        /// <summary>
+        /// Lane B174: the face culling the game draws a character material with: its mapped pass's cull and front-face
+        /// order (<see cref="StateOf"/>), Back when the import wrote no passes. FFXU draws the material opaque with the
+        /// alpha test whatever the pass blends, but which faces show is the game's: a <c>DOUBLE_SIDED</c> variant (pass
+        /// cull <c>NONE</c>) is drawn from both sides (Off), so a two-sided body such as a flan's innards, wound inward,
+        /// shows its near wall and not only the far one.
+        /// </summary>
+        internal static CullMode CharacterCull(MaterialExtras x) => MapPass(x) == null ? CullMode.Back : StateOf(x, false).Cull;
+
         internal static bool IsCharacterGlass(MaterialExtras x) =>
             x.Switches.Contains("ALPHA_ENABLED") && x.Switches.Contains("SPECULAR_SUGIMOTO") && MapPass(x)?.Blend != null;
 
@@ -163,6 +172,9 @@ namespace FFXU.Runtime
             bool glass = character && IsCharacterGlass(x);
             if (glass) s = StateOf(x, false);
             else if (layer || character) s = StateOf(new MaterialExtras(), layer);
+            // lane B174: a character keeps FFXU's opaque, alpha-cut state but takes the game's own face culling from its
+            // mapped pass (the game's DOUBLE_SIDED variant is "cull NONE": the flans' innards, Seymour's robes, hair cards).
+            if (character && !glass) s.Cull = CharacterCull(x);
             if (layer) s.Cull = CullMode.Off;
             bool refract = water && x.Switches.Contains("REFRACTION_ENABLED");
             if (refract)
