@@ -34,6 +34,13 @@ namespace FFXU.Runtime
         /// battle-start check counts them.</summary>
         internal int NativePauses { get; private set; }
 
+        private void ApplyNativePause()
+        {
+            if (!_setNative(true)) return;
+            _nativeHeld = true;
+            NativePauses++;
+        }
+
         /// <summary>
         /// Adds or removes <paramref name="owner"/>. Flips Unity's listener pause and the native mix pause only
         /// on the first hold (0 to 1) and the last release (1 to 0). Returns whether the holder set changed.
@@ -46,8 +53,7 @@ namespace FFXU.Runtime
                 _setListener(on);
                 if (on)
                 {
-                    _nativeHeld = _setNative(true);
-                    NativePauses++;
+                    ApplyNativePause();
                 }
                 else
                 {
@@ -58,7 +64,7 @@ namespace FFXU.Runtime
             else if (on && !_nativeHeld && _holds.Held)
             {
                 // A hold began before the native audio bridge existed; apply it now if the bridge is ready.
-                _nativeHeld = _setNative(true);
+                ApplyNativePause();
             }
             return changed;
         }
@@ -68,7 +74,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal void SyncNative()
         {
-            if (_holds.Held && !_nativeHeld) _nativeHeld = _setNative(true);
+            if (_holds.Held && !_nativeHeld) ApplyNativePause();
         }
     }
 
@@ -96,7 +102,7 @@ namespace FFXU.Runtime
         internal DeferredAudioHold(Action<bool> set, double delay = DelaySeconds)
         {
             _set = set;
-            _delay = delay >= 0 ? delay : DelaySeconds;
+            _delay = double.IsFinite(delay) && delay >= 0 ? delay : DelaySeconds;
         }
 
         /// <summary>The delay a run uses: <c>--load-hold-audio-delay=S</c> or <see cref="DelaySeconds"/>.</summary>
@@ -104,7 +110,7 @@ namespace FFXU.Runtime
         {
             string? arg = GameSettings.Arg("load-hold-audio-delay");
             return arg != null && double.TryParse(arg, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double d) && d >= 0 ? d : DelaySeconds;
+                System.Globalization.CultureInfo.InvariantCulture, out double d) && double.IsFinite(d) && d >= 0 ? d : DelaySeconds;
         }
 
         /// <summary>The sound is paused by this hold.</summary>
