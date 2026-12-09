@@ -1349,6 +1349,24 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Other Bevelle cloister rooms, the cloister pedestals, shops and normal walking stay at ×2.
      Result:
 
+175. **Field flora on Mi'ihen, and flora back after a battle** (B179 field-flora, b43e6822; build 108). Your reports
+     2026-12-09 mihn00 (1952, 1959, 2009).
+     - Mi'ihen Highroad in Remastered: meadow tufts, grass clumps and small wildflowers instead of ferns; Kilika and
+       Besaid jungle keep their ferns.
+     - After a battle or a cutscene the flora is still there (it waits for the room's parts to show, then builds).
+     - A rebuild may show one brief pop if the room's parts appear late (not yet seen live).
+     - Your call: three indoor rooms with ground textures (bjyt10, dome03, dome07) now get tufts instead of ferns.
+     Result:
+
+176. **Menus part 2** (B182 menus-2, 1dd82c2f; build 108). Your reports 2026-12-09.
+     - Triangle › Abilities: switch between a member with no abilities and one with many; the panel keeps one size.
+     - Settings › Audio: the mouse wheel over a volume slider steps it like the arrows (5 %), the page doesn't scroll.
+     - Settings reopens on the last page you used, from Esc and from the title, and after a restart.
+     - Win a battle at ×2 or ×4: AP, gil and S.Lv bars rise smoothly to the exact totals.
+     - Results: hover a won weapon or armour: a card shows its owner, Power/Crit and abilities.
+     - Triangle › Equipment, both looks: the highlighted piece turns in the lower-right tile and stops behind Esc.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

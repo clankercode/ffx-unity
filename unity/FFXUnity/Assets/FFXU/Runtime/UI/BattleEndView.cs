@@ -35,8 +35,6 @@ namespace FFXU.Runtime.UI
         private const int ConfirmKey = 0x1c, UpKey = 0xc8, DownKey = 0xd0, LeftKey = 0xcb, RightKey = 0xcd;
         private const int CancelAction = 0x2d, SelectAction = 0x31;
         private const int MaxItems = 8, MaxPips = 4, HeldRows = 6, ScrollStep = 5;
-        /// <summary>The easing's time constant: settled in about 120 ms, about 40 ms behind a steady count.</summary>
-        private const float EaseTime = 0.04f, MaxLag = 0.15f, SkipStep = 0.35f;
         private const float PanelIn = 0.22f, RowIn = 0.26f, RowStagger = 0.06f, PipPop = 0.2f, PipStagger = 0.07f;
         private const float FlashTime = 0.45f, LandPop = 0.22f;
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
@@ -56,6 +54,21 @@ namespace FFXU.Runtime.UI
         private readonly ItemRow[] _items = new ItemRow[MaxItems];
         private readonly MenuList _gear, _held;
         private readonly List<string> _gearNames = new(), _heldNames = new();
+        // Lane B182 (owner report 2026-12-09 22:00): whom each piece won is for, right-aligned in its row, and a card
+        // with the hovered piece's kind, stats and abilities from the native records (ffxu_battle_end_gear).
+        private readonly List<string> _gearOwners = new();
+        private readonly List<ushort> _gearIds = new();
+        private readonly byte[] _gearRecords = new byte[WonGearCard.RecordBytes * 6];
+        private int _gearRecordCount;
+        private readonly VisualElement _card;
+        private readonly Label _cardName, _cardKind, _cardStats, _cardFormula;
+        private readonly Label[] _cardRows = new Label[WonGearCard.Rows];
+        private readonly List<string> _cardLines = new();
+        private readonly Func<int, string> _abilityName;
+        private int _hoverRow = -1, _cardRow = -1;
+        private bool _cardValid;
+        private WonGearCard.Record _cardRecord;
+        private string _cardLanguage, _cardNameKey, _cardOwnerKey;
         private readonly List<bool> _heldEnabled = new();
         private readonly GearSpoil _named = new() { Used = true };
         private readonly string[] _wornName = new string[HeldRows], _wornBy = new string[HeldRows], _wornText = new string[HeldRows];
@@ -108,6 +121,17 @@ namespace FFXU.Runtime.UI
         internal int VisibleSpoilTiles => _lastPlan.VisibleCount;
         internal bool ModelsShown => Shown(_modelsTray);
         internal double FirstOpenMs { get; private set; }
+        /// <summary>Lane B182: the Stopwatch ticks spent in <see cref="Render"/> and <see cref="Tick"/> since start
+        /// (the fill check reads them each frame: what the screen's own work costs while it fills).</summary>
+        internal long RenderTicks { get; private set; }
+        internal long TickTicks { get; private set; }
+        /// <summary>Lane B182: how far the counts moved in the last frame (summed, each in its own units) and whether any
+        /// was still behind the game's at that frame's start: the fill check's measure of even motion.</summary>
+        internal double LastMotion { get; private set; }
+        internal bool LastBehind { get; private set; }
+        /// <summary>Lane B182: with <see cref="CountAllocations"/> on, the managed bytes allocated inside Render and Tick.</summary>
+        internal long OwnAllocated { get; private set; }
+        internal static bool CountAllocations;
         internal double FirstOpenSpoilsMs { get; private set; }
         /// <summary>Survey-only mode (0 default/shipped; 1 shows 2D item category badges for the survey comparison shot).</summary>
         internal int SurveyItemOption;
@@ -174,6 +198,7 @@ namespace FFXU.Runtime.UI
 
         internal BattleEndView(VisualElement root, Ui ui)
         {
+            CountFollow.Legacy = GameSettings.Flag("results-legacy");
             var safe = BattleLayout.Container(root);
             // Lane B50: full-screen dimmer layer placed under battle-safe so the panel, rows, gear exchange and text
             // always paint sharp on top; PcMenuBackdrop inserts its still at root[0], behind this layer. Its dim is
@@ -246,6 +271,9 @@ namespace FFXU.Runtime.UI
             _gearColumn.AddToClassList(GearColumnClass);
             _gear = ui.Menu(_gearColumn, "spoils-gear");
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
+            // the pointer over a row of the gear won shows its card (the rows' own hover only moves the game's cursor)
+            _gear.Root.RegisterCallback<PointerMoveEvent>(e => _hoverRow = GearRowAt(e.position));
+            _gear.Root.RegisterCallback<PointerLeaveEvent>(_ => _hoverRow = -1);
 
             // Lane B107: 3D spoil preview tray strictly below the equipment text rows.
             _weaponModelLookup = LookupWeaponModel;
@@ -259,6 +287,16 @@ namespace FFXU.Runtime.UI
             _gear.Root.RegisterCallback<GeometryChangedEvent>(_ => { if (_open) ApplySpoilModelsLayout(); });
 
             _full = Ui.Label(_panel, "br-full");
+
+            _abilityName = id => _lastText != null ? _lastText.Kernel(id) : "";
+            _card = Box(_root, "br-gear-card");
+            _card.style.position = Position.Absolute;
+            _cardName = Ui.Label(_card, "br-card-name");
+            _cardKind = Ui.Label(_card, "br-card-kind");
+            _cardStats = Ui.Label(_card, "br-card-stats");
+            _cardFormula = Ui.Label(_card, "br-card-formula");
+            for (int i = 0; i < _cardRows.Length; i++) _cardRows[i] = Ui.Label(_card, "br-card-ability");
+            Ui.Show(_card, false);
 
             var hint = Box(_panel, "br-hint");
             _hint = Ui.Label(hint, "br-hint-key");
@@ -296,6 +334,18 @@ namespace FFXU.Runtime.UI
 
         internal void Render(Snapshot s, UiText text)
         {
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            long bytes = CountAllocations ? FFXU.Runtime.Allocation.AllocCounter.TotalBytes() : -1;
+            try { RenderOpen(s, text); }
+            finally
+            {
+                RenderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
+                if (bytes >= 0) OwnAllocated += Math.Max(0, FFXU.Runtime.Allocation.AllocCounter.TotalBytes() - bytes);
+            }
+        }
+
+        private void RenderOpen(Snapshot s, UiText text)
+        {
             var e = Staged ?? s.Menus.BattleEnd;
             var view = StagedView ?? BattleData.Shared.View;
             bool open = Staged != null || e.Open && (s.Menus.MainMask & BattleEndMask) != 0;
@@ -305,7 +355,11 @@ namespace FFXU.Runtime.UI
                 _open = open;
                 Ui.Show(_root, open);
                 if (open) { openingStart = System.Diagnostics.Stopwatch.GetTimestamp(); Restart(); }
-                else { _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels(); }
+                else
+                {
+                    _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels();
+                    _hoverRow = _cursorRow = _cardRow = -1; _cardValid = false; _gearRecordCount = 0; Ui.Show(_card, false);
+                }
             }
             if (!open)
             {
@@ -371,10 +425,20 @@ namespace FFXU.Runtime.UI
             _heldActive = _exchange && (_picked ? _side == 1 : _side == 0);
             bool wonActive = _exchange && (_picked ? _side == 0 : _side == 1);
             int scope = (int)state << 2 | _side << 1 | (_picked ? 1 : 0);
-            _gearNames.Clear();
-            foreach (var g in e.GearSpoils) if (g.Used) _gearNames.Add(text.Gear(g));
+            _gearNames.Clear(); _gearOwners.Clear(); _gearIds.Clear();
+            foreach (var g in e.GearSpoils)
+            {
+                if (!g.Used) continue;
+                _gearNames.Add(text.Gear(g));
+                // (the battle's names are cached: this allocates nothing per update)
+                _gearOwners.Add(OwnerName(s, text, g.Character));
+                _gearIds.Add(g.Id);
+            }
             _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
-                !_exchange || wonActive ? null : _otherSide);
+                !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
+            _gearRecordCount = _gearNames.Count == 0 || Staged != null ? 0
+                : (GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0);
+            _cursorRow = wonActive && e.CursorWon >= 0 ? e.CursorWon : -1;
             Ui.Show(_noGear, _gearNames.Count == 0);
             _lastText = text;
             long spoilsStart = openingStart != 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -457,6 +521,91 @@ namespace FFXU.Runtime.UI
                 : _picked ? "Click the piece to swap it with" : "Click a list, then a piece of gear");
             if (openingStart != 0)
                 FirstOpenMs = (System.Diagnostics.Stopwatch.GetTimestamp() - openingStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        private int _cursorRow = -1;
+        private readonly string[] _ownerNames = new string[7];
+        private int _ownerNamesVersion = -1;
+        private string _ownerLanguage;
+
+        /// <summary>Whom a piece is for, by the party's names (kept per character: the save's names decode once).</summary>
+        private string OwnerName(Snapshot s, UiText text, int character)
+        {
+            if ((uint)character >= (uint)_ownerNames.Length) return "";
+            int version = BattleData.Shared.NamesVersion;
+            if (version != _ownerNamesVersion || !ReferenceEquals(text.Language, _ownerLanguage))
+            {
+                _ownerNamesVersion = version; _ownerLanguage = text.Language;
+                Array.Clear(_ownerNames, 0, _ownerNames.Length);
+            }
+            return _ownerNames[character] ??= BattleHudView.Name(s, text, character);
+        }
+
+        private int GearRowAt(Vector2 position)
+        {
+            for (int i = 0; i < _gear.ShownRows; i++)
+                if (_gear.RowBound(i).Contains(position)) return i;
+            return -1;
+        }
+
+        /// <summary>For the checks: the row whose card shows (-1 none), and its lines.</summary>
+        internal int CardRow => _card.style.display.value == DisplayStyle.Flex ? _cardRow : -1;
+        internal string CardText => _cardName.text + "|" + _cardKind.text + "|" + _cardStats.text + "|" + _cardFormula.text
+            + "|" + _cardRows[0].text + "|" + _cardRows[1].text + "|" + _cardRows[2].text + "|" + _cardRows[3].text;
+        internal int GearRecordCount => _gearRecordCount;
+        /// <summary>For the checks: as if the pointer were over gear row <paramref name="row"/> (-1 off).</summary>
+        internal void HoverGearRowForTest(int row) => _hoverRow = row;
+        internal string GearOwnerText(int row) => _gear.RowCount(row);
+
+        /// <summary>
+        /// Shows the card of the gear row under the pointer (or, in the exchange, under the game's cursor on the gear
+        /// won) beside the column, its text rebuilt only when the row or its record changes.
+        /// </summary>
+        private void SyncCard()
+        {
+            int row = _hoverRow >= 0 && _hoverRow < _gearIds.Count ? _hoverRow
+                : _cursorRow >= 0 && _cursorRow < _gearIds.Count ? _cursorRow : -1;
+            int index = row >= 0 ? WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]) : -1;
+            if (index < 0) { Ui.Show(_card, false); _cardRow = -1; _cardValid = false; return; }
+            var r = WonGearCard.Read(_gearRecords, index);
+            string lang = _lastText?.Language;
+            string name = _gearNames[row], owner = _gearOwners[row];
+            bool same = _cardValid && row == _cardRow && WonGearCard.Same(in r, in _cardRecord)
+                && ReferenceEquals(lang, _cardLanguage) && name == _cardNameKey && owner == _cardOwnerKey;
+            if (!same)
+            {
+                _cardValid = true; _cardRow = row; _cardRecord = r;
+                _cardLanguage = lang; _cardNameKey = name; _cardOwnerKey = owner;
+                Ui.Text(_cardName, name);
+                Ui.Text(_cardKind, WonGearCard.KindLine(in r, owner));
+                string stats = WonGearCard.StatsLine(in r), formula = WonGearCard.FormulaLine(in r);
+                Ui.Text(_cardStats, stats); Ui.Show(_cardStats, stats.Length > 0);
+                Ui.Text(_cardFormula, formula); Ui.Show(_cardFormula, formula.Length > 0);
+                WonGearCard.AbilityLines(in r, _abilityName, _cardLines);
+                for (int i = 0; i < _cardRows.Length; i++)
+                {
+                    bool shown = i < _cardLines.Count;
+                    Ui.Show(_cardRows[i], shown);
+                    if (shown)
+                    {
+                        Ui.Text(_cardRows[i], _cardLines[i]);
+                        _cardRows[i].EnableInClassList("br-card-empty", _cardLines[i].StartsWith("·", StringComparison.Ordinal));
+                    }
+                }
+            }
+            Ui.Show(_card, true);
+            // beside the gear won, level with the row; inside the screen whatever the column's place
+            var rowBox = _gear.RowBound(row);
+            var col = _gearColumn.worldBound;
+            float w = _card.layout.width > 1f ? _card.layout.width : 300f, h = _card.layout.height > 1f ? _card.layout.height : 160f;
+            var screen = _root.worldBound;
+            float x = col.xMin - w - 10f;
+            if (x < screen.xMin + 4f) x = col.xMax + 10f;
+            x = Mathf.Clamp(x, screen.xMin + 4f, Mathf.Max(screen.xMin + 4f, screen.xMax - w - 4f));
+            float y = Mathf.Clamp(rowBox.yMin, screen.yMin + 4f, Mathf.Max(screen.yMin + 4f, screen.yMax - h - 4f));
+            var local = _root.WorldToLocal(new Vector2(x, y));
+            if (Math.Abs(_card.style.left.value.value - local.x) > 0.5f) _card.style.left = local.x;
+            if (Math.Abs(_card.style.top.value.value - local.y) > 0.5f) _card.style.top = local.y;
         }
 
         private int LookupWeaponModel(long key)
@@ -646,8 +795,19 @@ namespace FFXU.Runtime.UI
         internal void Tick(float dt)
         {
             if (!_open) return;
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            long bytes = CountAllocations ? FFXU.Runtime.Allocation.AllocCounter.TotalBytes() : -1;
+            try { TickOpen(dt); }
+            finally
+            {
+                TickTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
+                if (bytes >= 0) OwnAllocated += Math.Max(0, FFXU.Runtime.Allocation.AllocCounter.TotalBytes() - bytes);
+            }
+        }
+
+        private void TickOpen(float dt)
+        {
             dt = Mathf.Clamp(dt, 0f, 0.1f);
-            float k = 1f - Mathf.Exp(-dt / EaseTime);
             // (the panel fades out with the glass behind it; over the gradient, as in Classic, it stays as it was)
             if (FadesPanelOnClose(_closing, _hadBackdropThisOpen))
             {
@@ -664,9 +824,13 @@ namespace FFXU.Runtime.UI
                 _root.style.opacity = e;
                 _panel.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(16f * (1f - e))));
             }
-            for (int i = 0; i < _count; i++) _rows[i].Tick(dt, k, i);
-            _gil.Tick(dt, k);
+            // Lane B182: the counts move at their own speed every frame (CountFollow); the fill check reads how evenly
+            double motion = 0; bool behind = false;
+            for (int i = 0; i < _count; i++) _rows[i].Tick(dt, i, ref motion, ref behind);
+            _gil.Tick(dt, ref motion, ref behind);
+            LastMotion = motion; LastBehind = behind;
 
+            SyncCard();
             bool wantModels = SpoilsModelRules.Active() && !SpoilsModelStage.SuppressRender;
             if (wantModels != _modelsEnabledLast) ApplySpoilModelsLayout();
             if (_itemCountShown > 0 && _itemIconAtlasVersion != ItemIcons.AtlasVersion)
@@ -687,6 +851,10 @@ namespace FFXU.Runtime.UI
             _fadeOut = 1f;
             _closing = false;
             _hadBackdropThisOpen = false;
+            _hoverRow = _cursorRow = _cardRow = -1;
+            _cardValid = false;
+            _ownerNamesVersion = -1;
+            Ui.Show(_card, false);
             _root.style.opacity = 0f;
             for (int i = 0; i < _rows.Length; i++) _rows[i].Restart();
             _gil.Reset();
@@ -786,41 +954,17 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// A value that follows the game's at 30 Hz: eased, snapped on a skip (one step over <see cref="SkipStep"/>)
-        /// and never more than <see cref="MaxLag"/> behind.
-        /// </summary>
-        private struct Eased
-        {
-            internal float Shown, Target, Since;
-            internal bool Fresh => Shown < 0f;
-
-            internal void Reset() { Shown = -1f; Target = 0f; Since = 0f; }
-
-            internal void Aim(float target)
-            {
-                if (Shown < 0f || Math.Abs(target - Target) > SkipStep) Shown = target;
-                if (target != Target) Since = 0f;
-                Target = target;
-            }
-
-            internal void Step(float dt, float k)
-            {
-                if (Shown < 0f || Shown == Target) return;
-                Since += dt;
-                Shown = Since >= MaxLag || Math.Abs(Target - Shown) < 0.0005f ? Target : Shown + (Target - Shown) * k;
-            }
-        }
-
-        /// <summary>
-        /// "+N unit" as masked text: a dim copy, and a bright copy in a clip whose width follows the count's progress,
-        /// with a glint at the sweep's edge. It pops once when the count lands.
+        /// "+N unit" as masked text: a dim copy, and a bright copy in a clip that uncovers it as the count goes in, with
+        /// a glint at the sweep's edge. It pops once when the count lands. Lane B182: the clip keeps the text's width
+        /// and slides (a translate, its copy sliding back the other way), so the sweep needs no layout pass per frame;
+        /// its progress follows the count at the count's own speed (<see cref="CountFollow"/>).
         /// </summary>
         private sealed class Amount
         {
             internal readonly VisualElement Root;
             private readonly VisualElement _clip, _edge;
             private readonly Label _dim, _lit;
-            private Eased _sweep;
+            private readonly CountFollow _sweep = new();
             private long _value = -1;
             private float _set = -1f, _pop = LandPop, _width;
             private bool _full;
@@ -833,14 +977,15 @@ namespace FFXU.Runtime.UI
                 _clip = Box(Root, "br-amount-clip");
                 _lit = Ui.Label(_clip, "br-amount-lit");
                 _edge = Box(_clip, "br-amount-edge");
-                // The bright copy keeps the full width inside its narrower clip, so the two copies line up. The clip
-                // is sized from the text's own width: a share of the element's would sweep past the text wherever
-                // the element is laid out wider than its text.
+                // The bright copy and its clip keep the text's own width (a share of the element's would sweep past
+                // the text wherever the element is laid out wider than it); only their translates move per frame.
                 _dim.RegisterCallback<GeometryChangedEvent>(e =>
                 {
                     _width = e.newRect.width;
                     _lit.style.width = _width;
+                    if (!CountFollow.Legacy) _clip.style.width = _width;
                     _set = -1f;
+                    Show();
                 });
                 Reset();
             }
@@ -851,6 +996,7 @@ namespace FFXU.Runtime.UI
                 _set = -1f;
                 _pop = LandPop;
                 Root.style.scale = new StyleScale(new Scale(Vector3.one));
+                _clip.style.translate = new StyleTranslate(new Translate(new Length(-100000f), new Length(0f)));
             }
 
             internal void Render(long value, string unit, float progress)
@@ -868,21 +1014,35 @@ namespace FFXU.Runtime.UI
                 Show();
             }
 
-            /// <summary>Sizes the bright copy's clip to the sweep and shows the glint while it is under way.</summary>
+            /// <summary>Slides the bright copy's clip to the sweep and shows the glint while it is under way.</summary>
             private void Show()
             {
                 float p = _sweep.Shown;
                 if (p < 0f || _width <= 0f || Math.Abs(p - _set) <= 0.0005f) return;
                 _set = p;
-                _clip.style.width = p * _width;
-                Ui.Show(_edge, p > 0.002f && p < 0.998f);
+                if (CountFollow.Legacy)
+                {
+                    // (--results-legacy: the clip's width as before lane B182, a layout pass per frame)
+                    _clip.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(0f)));
+                    _clip.style.width = p * _width;
+                }
+                else
+                {
+                    float hidden = (1f - p) * _width;
+                    _clip.style.translate = new StyleTranslate(new Translate(new Length(-hidden), new Length(0f)));
+                    _lit.style.translate = new StyleTranslate(new Translate(new Length(hidden), new Length(0f)));
+                }
+                Visible(_edge, p > 0.002f && p < 0.998f);
             }
 
-            internal void Tick(float dt, float k)
+            internal void Tick(float dt, ref double motion, ref bool behind)
             {
                 if (_sweep.Fresh) return;
-                _sweep.Step(dt, k);
+                float was = _sweep.Shown;
+                if (was != _sweep.Target) behind = true;
+                _sweep.Step(dt);
                 float p = _sweep.Shown;
+                motion += Math.Abs(p - was);
                 Show();
                 if (p >= 1f && !_full) _pop = 0f;
                 _full = p >= 1f;
@@ -902,7 +1062,7 @@ namespace FFXU.Runtime.UI
             private readonly float[] _pipAge = new float[MaxPips];
             private readonly Label _name, _level, _more, _next;
             private readonly Amount _ap;
-            private Eased _bar;
+            private readonly CountFollow _bar = new();
             private string _language;
             private int _character = -1, _names = -1, _levels = -1, _gained, _shownPips;
             private long _nextValue = long.MinValue;
@@ -968,7 +1128,7 @@ namespace FFXU.Runtime.UI
                 _levelUp = m.LevelUp;
             }
 
-            internal void Tick(float dt, float k, int index)
+            internal void Tick(float dt, int index, ref double motion, ref bool behind)
             {
                 if (_in < 1f)
                 {
@@ -982,22 +1142,32 @@ namespace FFXU.Runtime.UI
                         Root.style.translate = new StyleTranslate(new Translate(new Length(-28f * (1f - e)), new Length(0f)));
                     }
                 }
-                _ap.Tick(dt, k);
+                _ap.Tick(dt, ref motion, ref behind);
                 if (_flashAge < FlashTime)
                 {
                     _flashAge = Mathf.Min(FlashTime, _flashAge + dt);
                     _flash.style.opacity = 0.38f * (1f - _flashAge / FlashTime);
                 }
                 if (_bar.Fresh) return;
-                _bar.Step(dt, k);
+                float was = _bar.Shown;
+                if (was != _bar.Target) behind = true;
+                _bar.Step(dt);
                 float v = _bar.Shown;
+                motion += Math.Abs(v - was);
                 int whole = Math.Max(0, Math.Min((int)(v + 0.0001f), _gained));
                 if (whole != _shownPips) Pips(whole);
                 float width = Mathf.Clamp01(v - whole);
                 if (Math.Abs(width - _setFill) > 0.0005f)
                 {
                     _setFill = width;
-                    _fill.style.width = Length.Percent(width * 100f);
+                    // Lane B182: the fill keeps the bar's width and slides in from the left (a translate, clipped by
+                    // the bar), so a rising bar needs no layout pass per frame
+                    if (CountFollow.Legacy)
+                    {
+                        _fill.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(0f)));
+                        _fill.style.width = Length.Percent(width * 100f);
+                    }
+                    else _fill.style.translate = new StyleTranslate(new Translate(Length.Percent((width - 1f) * 100f), new Length(0f)));
                 }
                 int popping = Math.Min(_shownPips, MaxPips);
                 for (int i = 0; i < popping; i++)
