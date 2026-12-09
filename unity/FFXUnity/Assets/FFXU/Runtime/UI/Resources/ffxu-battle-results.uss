@@ -183,3 +183,21 @@
     font-size: 11px; -unity-font-style: bold; -unity-text-align: middle-center;
     color: #091d24; border-width: 1px; border-color: rgba(255, 255, 255, 0.28);
 }
+
+/* lane B182: whom a piece won is for (right of its name), and the card of the piece under the pointer */
+#spoils-gear .ui-count { font-size: 15px; color: #9fbfb8; -unity-font-style: normal; margin-left: 8px; flex-shrink: 0; }
+#spoils-gear .ui-row-selected > .ui-count { color: #ffe1aa; }
+.br-gear-card {
+    width: 300px; padding: 9px 12px 10px 12px; flex-direction: column;
+    background-color: rgba(10, 28, 36, 0.96); border-width: 1px; border-color: #426a70; border-radius: 4px;
+    border-top-width: 3px; border-top-color: #84c8ba;
+}
+.br-card-name { font-size: 19px; color: #ffe1aa; -unity-font-style: bold; margin: 0 0 2px 0; white-space: normal; }
+.br-card-kind { font-size: 14px; color: #9fbfb8; margin: 0 0 6px 0; }
+.br-card-stats { font-size: 15px; color: #c4f2e2; margin: 0 0 2px 0; }
+.br-card-formula { font-size: 14px; color: #f3c787; margin: 0 0 4px 0; white-space: normal; }
+.br-card-ability {
+    font-size: 16px; color: #f4f5ec; margin: 0; padding: 3px 0 3px 4px;
+    border-top-width: 1px; border-top-color: rgba(52, 89, 96, 0.6);
+}
+.br-card-ability.br-card-empty { color: #7f9e9a; -unity-font-style: italic; }
