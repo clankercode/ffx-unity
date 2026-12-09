@@ -1059,6 +1059,33 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
 
+## Mini-games at x1 (lanes B163, B170)
+
+While a timed mini-game runs, the game's speed drops to x1 with a toast ("Game speed ×1 for the mini-game") and comes
+back 2 s after it ends, unless the player changed it meanwhile; the setting is never written (`PauseView.TickMinigame`,
+`MinigameSpeed`). The native observer (`native/ffx-unity-core/src/minigame.rs`, `ffxu_minigame_state`) reads the
+reason from the game's own markers, read-only, in this order: 1 a field worker in a raw-pad loop (the Jecht Shot, the
+Thunder Plains), 2 an Overdrive window, 3 a map the game's speed booster leaves alone (blitzball pool 62 and 355, the
+chase of Sin 385, Home's escape), 4 battle magic the booster leaves alone, 5 a game clock (a worker in a loop that sets
+a window's digits with `MsgSetValue` and then waits: the Calm Lands trainer and race, Remiem, the butterfly and cactuar
+hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_clock_loop`), 6 a blitzball match or
+tutorial drill event (`bltz0000`, `bltz0002`, `bltz0005`, `bltz0006`; real matches play in map 62 under reason 3, while
+the tutorial drills jump from map 355 to map 356 `bltz0006`, outside the booster's table).
+
+- `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
+  [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]
+  [--minigame-battle=F,G,N] [--minigame-walk] [--minigame-seconds=S]`: logs the map, speed and state once a second
+  (`ffx selftest minigame: tick ...`). With a talk it walks to the worker (or to a game-space point, retrying while a
+  scene holds control), talks, and answers each choice window with the next row of `--minigame-rows` (0 first) and
+  other waiting windows with Confirm. `REASON` passes once that reason dropped the speed to x1 and the speed came back
+  after the game; `--minigame-leave` warps out 5 s after the drop. `none` passes after S seconds (default 30) with no
+  hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball drop:
+  `--devsave=28 --minigame-warp=62,0 --minigame-expect=3` (real match) or `--minigame-warp=356,0 --minigame-expect=6`
+  (tutorial drill; a match ignores the warp out, so it runs to the timeout).
+  No developer save starts a clock game in one talk; reason 5 is covered by the native tests.
+- `--minigame-profile[=b163]`: the observer logs its time per update every 600 updates (`ffxu minigame profile (...)`:
+  mean, p50, p99, max in ns); `=b163` reads only B163's markers, the "before" of a cost comparison.
+
 ## Blitzball (lane B154)
 
 During a blitzball match (Atel event `bltz0000` in room 62; `bltz0002` in room 352 is an unused stub whose shipped
