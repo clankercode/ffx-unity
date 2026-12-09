@@ -671,21 +671,32 @@ namespace FFXU.Runtime
             }
         }
         private static float[] _blendWeightScratch = Array.Empty<float>();
-        private static readonly List<Matrix4x4> _bindposeScratch = new();
+        private static readonly HashSet<Mesh> _refusedSwaps = new();
 
         /// <summary>
         /// Lane B188: safely swaps <paramref name="smr"/>'s <c>sharedMesh</c> to <paramref name="target"/>, rejecting
-        /// null or bindpose-mismatched meshes and preserving active blend-shape weights across the swap.
+        /// null or bindpose-mismatched meshes and preserving active blend-shape weights across the swap. A refused swap
+        /// keeps the old mesh drawing and logs once per target mesh.
         /// </summary>
         internal static bool SwapSkinnedMesh(SkinnedMeshRenderer smr, Mesh? target)
         {
             if (smr == null || target == null) return false;
-            if (ReferenceEquals(smr.sharedMesh, target)) return true;
-            _bindposeScratch.Clear();
-            target.GetBindposes(_bindposeScratch);
-            int targetBinds = _bindposeScratch.Count;
-            if (targetBinds > 0 && smr.bones.Length != targetBinds) return false;
             var oldMesh = smr.sharedMesh;
+            if (ReferenceEquals(oldMesh, target)) return true;
+            int targetBinds = target.bindposeCount;
+            if (targetBinds > 0)
+            {
+                // The renderer's bones were set up for the mesh it draws; compare against that mesh's bindposes so
+                // the check does not copy smr.bones (a new array per read). Fall back to the bones when it has none.
+                int bones = oldMesh != null && oldMesh.bindposeCount > 0 ? oldMesh.bindposeCount : smr.bones.Length;
+                if (bones != targetBinds)
+                {
+                    if (_refusedSwaps.Add(target))
+                        Debug.LogWarning($"ffx mesh swap: refused {target.name} on {smr.name} " +
+                            $"({targetBinds} bindposes vs {bones} bones); keeping {(oldMesh != null ? oldMesh.name : "no mesh")}");
+                    return false;
+                }
+            }
             int saved = 0;
             if (oldMesh != null && oldMesh.blendShapeCount > 0)
             {
