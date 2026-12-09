@@ -768,6 +768,22 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   Classic keeps B184. 237/237, 10 live x-boss runs (CJK, battle, Al Bhed, band). Follow-ups:
   1. during the ~150 ms window fade the fill briefly shows over the stroke at partial alpha;
   2. the lane's cost was measured hidden on x-boss, not x-left `--exclusive` (no per-frame work added).
+- **Hair roots move off the scalp** (genk16_a 0346, Rikku's fringe). **Lane B198 `hair-roots`** (agy; brief
+  `docs/lanes/briefs/B198-hair-roots.md`). **Landed 0d8d9e22** (owner check 189; Opus-high review: land with
+  follow-ups, 3 fixes: root weights per vertex across hair materials, c001 1,124 and c105 840 torn pairs → 0 on all
+  14 models; field self-test waits for bound hair; clip camera follows the head). Roots were pinned only near the
+  model's single highest hair point; now each welded strand is pinned where it meets the opaque scalp (seams,
+  hairline bins, crown fans, Wakka's bandana line) and weighted by geodesic length. 83/83, sweep 3/3, hair +0.07-0.19
+  ms main, render/GPU flat. Follow-ups:
+  1. HD Lulu c106 has one root vertex at weight 0.274 in the player (from the in-game mesh chain, not the raw model;
+     pre-existing in the lane);
+  2. scalp contact is measured to opaque vertices, not triangles: use point-to-triangle distance;
+  3. new near-coincident pairs with weight gaps over 0.3 (c001 12, c102 28, c103 4, c107 1): look in a close-up;
+  4. prep runs on the main thread at model load (up to 27 ms per HD model): move it to the worker step;
+  5. name the inline thresholds with reasons;
+  6. B194 hd-sleeves will edit `HighDetailClothRetarget.ApplyDisplacementUvs` too: merge both sides;
+  7. Lulu c006's front strand tip has weight 0 (strands under 0.08 stay rigid by design): owner's call;
+  8. other field self-tests that sample party models right after `Settled()` may need the same wait.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
