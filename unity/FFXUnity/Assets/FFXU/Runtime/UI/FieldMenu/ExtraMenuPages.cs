@@ -104,7 +104,20 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal override void Build(Snapshot s, IFieldMenuText text, FieldMenuRows rows)
         {
             var st = State;
-            if (st.Aeon != 0xff && st.Aeon < s.Save.Members.Count) rows.Title = $"{Title} / {text.Member(s, st.Aeon)}";
+            if (st.Focus == ExtraMenusState.FocusAeonList)
+            {
+                int cmdIdx = st.Window[0].Present ? st.Window[0].Cursor : 0;
+                if (st.CommandCount > 1 && (uint)cmdIdx < st.CommandCount)
+                {
+                    byte kind = st.CommandKinds[cmdIdx];
+                    string cmd = Label(text, ExtraMenusState.LabelCommands + kind, kind < 3 ? CommandFallback[kind] : "");
+                    if (cmd.Length > 0) rows.Title = $"{Title} / {cmd}";
+                }
+            }
+            else if (st.Aeon != 0xff && st.Aeon < s.Save.Members.Count)
+            {
+                rows.Title = $"{Title} / {text.Member(s, st.Aeon)}";
+            }
             rows.Text = WithTutorial(Help(text), st.Tutorial);
             if (!st.Open || st.Slot != ExtraMenusState.SlotAeons)
             {
@@ -113,21 +126,41 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             switch (st.Focus)
             {
+                case ExtraMenusState.FocusAeonList:
+                    for (int i = 0; i < st.RowCount; i++)
+                    {
+                        int id = st.Rows[i].Id;
+                        if (id < s.Save.Members.Count)
+                        {
+                            var m = s.Save.Members[id];
+                            rows.Values.Add($"{text.Member(s, id)}    HP {m.Hp}/{m.MaxHp}    MP {m.Mp}/{m.MaxMp}");
+                        }
+                        else
+                        {
+                            rows.Values.Add($"#{id}");
+                        }
+                    }
+                    if (rows.Values.Count == 0) rows.Values.Add("—");
+                    rows.Active = st.AeonCount > 0 ? st.AeonPos : -1;
+                    break;
                 case ExtraMenusState.FocusAeonGrowth:
+                    rows.First = st.RowBase;
                     for (int i = 0; i < st.RowCount; i++)
                     {
                         var r = st.Rows[i];
+                        if (r.Id == 0 || r.Kind == 0) continue;
                         string name = text.Kernel(r.Id);
                         string cost = r.HasItem ? $"    {text.Kernel(r.Item)} ×{r.Need}" : "";
                         string mark = r.Kind == ExtraMenusRow.GrowLearnt ? "  (learnt)" : "";
                         rows.Values.Add(name + mark + cost);
                         rows.Enabled.Add(r.Kind == ExtraMenusRow.GrowLearnable);
                     }
-                    rows.Active = st.Cursor;
+                    if (rows.Values.Count == 0) rows.Values.Add("—");
+                    rows.Active = st.Cursor >= 0 ? st.Cursor - st.RowBase : -1;
                     break;
                 case ExtraMenusState.FocusAeonStats:
                 case ExtraMenusState.FocusAeonStatus:
-                    AddStats(s, text, rows);
+                    AddStats(s, text, rows, st.Focus == ExtraMenusState.FocusAeonStats);
                     if (st.Focus == ExtraMenusState.FocusAeonStats) rows.Active = st.Cursor;
                     break;
                 default:
@@ -141,7 +174,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
         }
 
-        private void AddStats(Snapshot s, IFieldMenuText text, FieldMenuRows rows)
+        private void AddStats(Snapshot s, IFieldMenuText text, FieldMenuRows rows, bool selectable)
         {
             var st = State;
             PartyMember? m = st.Aeon < s.Save.Members.Count ? s.Save.Members[st.Aeon] : null;
@@ -151,6 +184,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 string value = m == null ? "" : k == 0 ? $"{m.Hp}/{m.MaxHp}" : k == 1 ? $"{m.Mp}/{m.MaxMp}"
                     : k - 2 < m.Stats.Length ? m.Stats[k - 2].ToString() : "";
                 rows.Values.Add($"{name}    {value}");
+                if (selectable) rows.Enabled.Add((st.GrowMask & (1u << k)) != 0);
             }
         }
     }
@@ -180,11 +214,13 @@ namespace FFXU.Runtime.UI.FieldMenu
                 rows.Values.Add("…");
                 return;
             }
+            rows.First = st.RowBase;
             for (int i = 0; i < st.RowCount; i++)
             {
                 var r = st.Rows[i];
                 if (st.Focus == ExtraMenusState.FocusCustomizeList)
                 {
+                    if (r.Id == 0 || r.Kind == 0 || r.Kind == 0x11) continue;
                     string cost = r.HasItem ? $"    {text.Kernel(r.Item)} ×{r.Need}" : "";
                     rows.Values.Add(text.Kernel(r.Id) + cost);
                     rows.Enabled.Add(r.Kind == ExtraMenusRow.KaizouUsable);
@@ -201,7 +237,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                     rows.Enabled.Add(r.IsGear);
                 }
             }
-            rows.Active = st.Cursor;
+            if (rows.Values.Count == 0) rows.Values.Add("—");
+            rows.Active = st.Cursor >= 0 ? st.Cursor - st.RowBase : -1;
         }
     }
 

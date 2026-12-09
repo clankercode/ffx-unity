@@ -24,7 +24,7 @@ typedef struct ffxu_game ffxu_game;
  *    8 u32 update        12 u16 flags: 0x01 open, 0x02 tutorial (slot 0x16 active), 0x04 kana
  *   14 u8  slot (7 aeons, 9 customise, 0/0x14/0x17 other)
  *   15 u8  focus: 0 other, 1 aeon commands, 2 aeon status, 3 aeon growth list,
- *          4 aeon stats, 5 customise gear list, 6 customise ability list
+ *          4 aeon stats, 5 customise gear list, 6 customise ability list, 7 aeon list
  *   16 u32 the slot's control state (record +0x1c)   20 u32 g_TkMenuMainActiveMask
  *   24 i32 tutorial choice (g_TkMenuTutoChoice, -1 none)   28 u32 tutorial control state
  *   32 u8  aeon (battler 8..17, 0xff none)  33 u8 aeons listed  34 u8 its index
@@ -34,7 +34,7 @@ typedef struct ffxu_game ffxu_game;
  *          i16 first (+0x32), i16 cursor (+0x48), u32 state (+0x28).
  *          Aeons: 0 sub-command (rows), 1 status, 2 growth list, 3 stats.
  *          Customise: 0 gear list, 2 ability list.
- *   96 u8  help_len   97 u8 rows   98 u8 labels
+ *   96 u8  help_len   97 u8 rows   98 u8 labels   100 u16 row_base (first row index)
  *  104 u8[128] help (g_TkMenuHelpMessage, game-encoded)
  *  232 16 labels of 32 bytes (game-encoded, NUL-padded): 0..2 the aeon command
  *          rows (menu text 12), 3..12 the ten stat names (menu text 12, ids 0x10..0x19)

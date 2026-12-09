@@ -322,5 +322,55 @@ namespace FFXU.Tests
             Assert.That(prefs.WithOverrides(n => n == "tutorial-skip" ? "on" : null!, noFlag, true).AutoSkipTutorials, Is.True);
             Assert.That(prefs.WithOverrides(n => n == "tutorial-skip" ? "off" : null!, noFlag, false).AutoSkipTutorials, Is.False);
         }
+
+        [Test]
+        public void AeonsListShowsOwnedAeonsAndStatsRespectGrowMask()
+        {
+            var page = new AeonsPage(Root, null);
+            var st = AeonCommands();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.AeonCount = 2;
+            st.AeonPos = 0;
+            st.RowCount = 2;
+            st.Rows[0] = new ExtraMenusRow { Id = 8 };
+            st.Rows[1] = new ExtraMenusRow { Id = 9 };
+            CopyInto(st, page.State);
+            var rows = Build(page, Snap((1u << 7) | (1u << 0x16)));
+            Assert.That(rows.Title, Is.EqualTo("Aeons / Abilities"));
+            Assert.That(rows.Values, Is.EqualTo(new[] { "Valefor    HP 300/400    MP 20/30", "#9    HP 300/400    MP 20/30" }));
+            Assert.That(rows.Active, Is.EqualTo(0));
+
+            st.Focus = ExtraMenusState.FocusAeonStats;
+            st.GrowMask = 0b0000_000101u; // HP and Strength growable
+            CopyInto(st, page.State);
+            rows = Build(page, Snap((1u << 7) | (1u << 0x16)));
+            Assert.That(rows.Enabled.Count, Is.EqualTo(ExtraMenusState.Stats));
+            Assert.That(rows.Enabled[0], Is.True);
+            Assert.That(rows.Enabled[1], Is.False);
+            Assert.That(rows.Enabled[2], Is.True);
+        }
+
+        [Test]
+        public void CustomizeSkipsMissingSentinelsAndAppliesRowBaseOffset()
+        {
+            var page = new CustomizePage(Root, null);
+            var st = new ExtraMenusState();
+            st.Clear();
+            st.Flags = ExtraMenusState.FlagOpen | ExtraMenusState.FlagTutorial;
+            st.Slot = ExtraMenusState.SlotCustomize;
+            st.Focus = ExtraMenusState.FocusCustomizeList;
+            st.RowBase = 16;
+            st.Window[2] = new ExtraMenusWindow { Present = true, Rows = 80, First = 16, Cursor = 17 };
+            st.RowCount = 3;
+            st.Rows[0] = new ExtraMenusRow { Id = 0x8000, Kind = ExtraMenusRow.KaizouUsable, Item = 0x2010, Need = 4, Flags = ExtraMenusRow.FlagItem };
+            st.Rows[1] = new ExtraMenusRow { Id = 0x8001, Kind = ExtraMenusRow.KaizouShort, Item = 0x2011, Need = 99, Flags = ExtraMenusRow.FlagItem };
+            st.Rows[2] = new ExtraMenusRow { Id = 0, Kind = 0x11, Value = 0xff }; // missing-item sentinel
+            CopyInto(st, page.State);
+            Assert.That(page.State.RowBase, Is.EqualTo(16));
+            var rows = Build(page, Snap((1u << 9) | (1u << 0x16)));
+            Assert.That(rows.Values, Is.EqualTo(new[] { "k8000    k2010 ×4", "k8001    k2011 ×99" }));
+            Assert.That(rows.First, Is.EqualTo(16));
+            Assert.That(rows.Active, Is.EqualTo(1));
+        }
     }
 }
