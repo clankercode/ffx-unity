@@ -658,6 +658,32 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BlankTrailingLinesAfterRowMarksDoNotEmitSpuriousRowLines()
+        {
+            // review: 19 EN cloister/dialogue windows and 46 JP menus put {09:30} or full-width spaces on a new line
+            // before the next {10:3x}; that blank tail must not trigger RowLines or disable SetCells on a grid
+            var cloister = FFXU.Runtime.UI.MessageView.Layout("{09:30}{10:30}Touch glyph.\n{09:30}{10:31}Cancel.", 2, 0);
+            Assert.That(cloister.Options, Is.EqualTo(new[] { "Touch glyph.", "Cancel." }));
+            Assert.That(cloister.Lines, Is.Null, "blank control-code tail is not an extra display line");
+
+            var jpMenu = FFXU.Runtime.UI.MessageView.Layout("{09:30}Head\n\u3000\u3000{10:30}A\n\u3000\u3000{10:31}B", 2, 0);
+            Assert.That(jpMenu.Options, Is.EqualTo(new[] { "A", "B" }));
+            Assert.That(jpMenu.Lines, Is.Null, "full-width spaces before next mark are not an extra line");
+
+            var jpGrid = FFXU.Runtime.UI.MessageView.Layout(
+                "{09:30}Wait\n\u3000\u3000{10:30}End\n\u3000\u3000{10:31}01\u3000{10:33}03\n\u3000\u3000{10:32}02\u3000{10:34}04", 5, 0);
+            Assert.That(jpGrid.Lines, Is.Null, "a grid with full-width-space line indents keeps Lines null for SetCells");
+            Assert.That(jpGrid.Options.Length, Is.EqualTo(5));
+
+            // Save Sphere: greyed disabled line between Save and Cancel IS a real display-only line
+            var save = FFXU.Runtime.UI.MessageView.Layout(
+                "{09:30}{10:30}Save\n{0a:52}Play blitzball{0a:41}\n{10:31}Cancel", 2, 0);
+            Assert.That(save.Options, Is.EqualTo(new[] { "Save", "Cancel" }));
+            Assert.That(save.Lines, Is.Not.Null);
+            Assert.That(save.Lines!.Row, Is.EqualTo(new[] { 0, -1, 1 }));
+        }
+
+        [Test]
         public void TheRadarTextIsTheScoreAndTheClock()
         {
             Assert.That(BlitzRadar.ScoreText(2, 1), Is.EqualTo("<color=#60B0FF>2</color> – <color=#FF9648>1</color>"));
