@@ -325,9 +325,18 @@ namespace FFXU.Runtime.Animation
                 if (same)
                 {
                     f0 = previous!.MotionFrame;
-                    // the game's loop wrapped between the two updates: keep counting forward
-                    if (current.MotionLength > 0f && current.MotionSpeed >= 0f && f0 - f1 > current.MotionLength * 0.5f)
-                        f1 += current.MotionLength;
+                    // The game's loop may have wrapped between the two updates: keep counting forward, by the step nearest the
+                    // one the game makes (its speed over the span). A half-length rule took a short loop's step at a high game
+                    // speed for a step back, and stood still on a loop no longer than the step.
+                    float length = current.MotionLength;
+                    if (length > 0f && current.MotionSpeed >= 0f)
+                    {
+                        float want = Math.Max(0f, current.MotionSpeed) * span;
+                        float step = f1 - f0;
+                        if (step < 0f && want > step + length * 0.5f) { f1 += length; step += length; }
+                        float turns = step > 0f ? (float)Math.Round((want - step) / length) : 0f;
+                        if (turns > 0f) f1 += length * turns;
+                    }
                 }
                 else f0 = Math.Max(current.MotionStart, f1 - Math.Max(0f, current.MotionSpeed) * span);
                 float game = f0 + (f1 - f0) * alpha;
