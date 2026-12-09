@@ -1551,8 +1551,13 @@ namespace FFXU.Runtime
                 Rotation = Solid ? Quaternion.LookRotation(z * sign,y * sign) : Quaternion.identity;
             }
             public Pose(Vector3 pos, Vector3 scale, Quaternion rot) { Position=pos; Scale=scale; Rotation=rot; Solid=true; }
-            public static Pose Interpolate(Pose a, Pose b, float t) => a.Solid && b.Solid ? new(Vector3.Lerp(a.Position,b.Position,t),
-                Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t)) : b;
+            // lane B191: a bone mirrored between the two poses snaps to the nearer one instead of collapsing on the way
+            // (NativePose.OtherHand)
+            public static Pose Interpolate(Pose a, Pose b, float t) => !(a.Solid && b.Solid) ? b
+                : OtherHand(a, b) ? (t < 0.5f ? a : b)
+                : new(Vector3.Lerp(a.Position,b.Position,t), Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t));
+            internal static bool OtherHand(Pose a, Pose b) =>
+                (a.Scale.x * a.Scale.y * a.Scale.z < 0f) != (b.Scale.x * b.Scale.y * b.Scale.z < 0f);
         }
 
         /// <summary>

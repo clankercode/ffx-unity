@@ -211,6 +211,13 @@ namespace FFXU.Runtime.UI.Battle
             return -1;
         }
 
+        /// <summary>Lane B191: whether the turn bar lists <paramref name="battler"/> (it asks a picture only of those).</summary>
+        internal static bool Listed(CtbModel model, int battler)
+        {
+            for (int k = 0; k < model.Count; k++) if (model.Rows[k].Actor == battler) return true;
+            return false;
+        }
+
         private IEnumerator Save(Snapshot s, BattleHudView hud, BattleData data)
         {
             // a picture is read at the end of a frame, once the avatars of that frame are drawn
@@ -231,7 +238,7 @@ namespace FFXU.Runtime.UI.Battle
                 string name = text != null ? data.Name(s, text, b.Index) : b.Index.ToString();
                 // lane B191: a part that never takes a turn (Sinspawn Gui's arms) has no row in the turn bar: no picture
                 // is asked of it
-                if (!b.InOrder && portraits.CellOf(b.Index) < 0) { line.Append($"; {name} ({b.Index}): not in the turn bar"); continue; }
+                if (portraits.CellOf(b.Index) < 0 && !Listed(hud.Bar.Model, b.Index)) { line.Append($"; {name} ({b.Index}): not in the turn bar"); continue; }
                 int cell = portraits.CellOf(b.Index);
                 if (cell < 0 || !portraits.Ready(cell)) { missing++; line.Append($"; {name} ({b.Index}): no picture"); continue; }
                 var slug = new System.Text.StringBuilder();
