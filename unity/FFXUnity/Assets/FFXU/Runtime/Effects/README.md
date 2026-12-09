@@ -75,7 +75,7 @@ interpolated alone kinks at the triangles' diagonal, a saw-tooth at every trail 
 `--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and `--fx-sandbox-follow=K`.
 
 **Placed pyreflies & other scenes (lane B79).** Beside the age-driven death bursts, `PyreSmoke` exposes a lazily
-allocated, zero-GC placed-fly pool (`MaxPlaced = 128`, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,
+allocated, zero-GC placed-fly pool (`MaxPlaced = 256` since B197, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,
 `UpdatePlaced`, `ReleasePlaced`, `ClearPlaced(group)`) that shares the same mesh, ribbon emitter (`EmitRibbon`) and
 untouched shader without altering death-burst telemetry (`Started`, `FromBody`, `Showing`) or the synchronous burst
 fast path when no placed flies live. While placed flies are active, `Build()` defers to `beginCameraRendering`
@@ -85,7 +85,7 @@ callers registered after `PyreSmoke` incur zero frame lag. `Runtime/Look/Fire/Op
 1:1 per native card, grouping each pyrefly's draws by `(ProgIdx, hi32 = (uint)(draw.Key >> 32))` with a velocity-predicted
 nearest-centre fallback, 1-capture grace, `GameStateView.Alpha` smoothing, and hard-cut clearing.
 
-Survey notes for follow-up pyrefly lanes (not yet enabled beyond `znkd06-fp5/fp6/fp17`):
+Survey notes (B79; the field wisps are now B197's, below):
 - **Never match by bare texture stem (`14592` false-positive warning):** texture stems are PS2 GS VRAM TBP addresses
   that repeat across unrelated overlays; most overlays carrying TBP `14592` are fire, smoke or explosion sheets, not
   pyreflies. Always gate on explicit registered `<map>-fp<n>` effect IDs (or full effect context), never bare stem alone.
@@ -101,6 +101,23 @@ Survey notes for follow-up pyrefly lanes (not yet enabled beyond `znkd06-fp5/fp6
   skipping whole effect IDs would hide non-pyrefly visuals. Distinct ambient effects (Macalania Woods diamond motes,
   Farplane backdrop ribbon meshes, scrolling aurora curtains, Guadosalam glow orbs) are not wisp cards and need
   separate treatment.
+
+**Field and cutscene pyreflies (lane B197).** In Remastered every other field room's pyrefly cards are followed the
+same way: `Look/Fire/FieldPyreflies.cs` is an `EffectDrawFilter` (the per-draw seam beside whole-ID `Skips`:
+`EffectReplacements.RegisterDrawFilter`; `EffectDrawView.Build` calls `CaptureDraws` once and `SkipsDraw(i)` per draw).
+It reads each capture with its own `PyreflyCardTracker` (192 flies, no eviction: a card past the capacity stays the
+game's), places one `PyreSmoke` fly per card (group `0x197`, beside the opening's 64 in the 256-fly pool) and hides
+only that card's draws, so a mixed program (genk01-fp9/10's pink orbs and starbursts, bvyt05, sins05-07) keeps its
+other draws. A draw is pyrefly art by full path (`Look/Fire/FieldPyreflyArt.cs`): the map's own sheet in
+`map/<area>/<map>/fp/tex/` (znkd06, zkrn00, zkrn01: `14592`+`14496`; bvyt00: `14340`+`14272`; genk01: `14336`+`14944`)
+or the shared `dat_et/bat_eff/et_tex/` `16032` wisp with its `15456` core. Programs a whole-ID replacement owns (the
+opening's) stay with B79. Classic, `--pyreflies=classic` and Effects: Classic draw the game's cards.
+`--selftest-field-pyreflies=DIR` writes the census (`census.tsv`, `rooms.tsv`) and both looks' pictures.
+
+Left as the game's (follow-ups): Macalania Woods diamond motes (`mcfr*` `12864/13824/13888/13890/13920`), the
+Farplane's ribbon meshes (`ikai01` fp5-41), the aurora curtains (sins04/05/09, dome02, bvyt09), Guadosalam's orbs
+(`13856`/`13824` 128x64), the white glints that share genk01's file name (kino07-fp3, mihn00-fp4, lmyt01-fp0), the
+Echuilles sheet (`chr/mon/m114` `16128`), the 62 mixed `magic-*` battle overlays and `et_battle.bin` part 0x58.
 
 **A mod's replacement**, in short:
 
