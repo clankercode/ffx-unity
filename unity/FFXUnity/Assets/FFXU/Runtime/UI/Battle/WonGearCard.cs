@@ -47,16 +47,23 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>The record for the piece listed as <paramref name="id"/> among <paramref name="count"/>, or -1.</summary>
-        public static int Find(byte[] buffer, int count, ushort id)
+        public static int Find(byte[]? buffer, int count, ushort id)
         {
+            if (buffer == null || count <= 0) return -1;
             for (int i = 0; i < count && (i + 1) * RecordBytes <= buffer.Length; i++)
                 if (U16(buffer, i * RecordBytes) == id) return i;
             return -1;
         }
 
+        /// <summary>True when two records match in every field (no hash collisions on swap or language change).</summary>
+        public static bool Same(in Record a, in Record b) =>
+            a.Id == b.Id && a.Name == b.Name && a.Character == b.Character && a.Armor == b.Armor
+            && a.Formula == b.Formula && a.Power == b.Power && a.Crit == b.Crit && a.Slots == b.Slots
+            && a.Ability0 == b.Ability0 && a.Ability1 == b.Ability1 && a.Ability2 == b.Ability2 && a.Ability3 == b.Ability3;
+
         /// <summary>"Weapon" or "Armour", and whom it is for (empty name: the kind alone).</summary>
-        public static string KindLine(in Record r, string owner) =>
-            (r.Armor ? "Armour" : "Weapon") + (owner.Length > 0 ? " · for " + owner : "");
+        public static string KindLine(in Record r, string? owner) =>
+            (r.Armor ? "Armour" : "Weapon") + (!string.IsNullOrEmpty(owner) ? " · for " + owner : "");
 
         /// <summary>
         /// A weapon's power and crit bonus as the Equipment page says them ("Power 16 · Crit +3%"); armour shows

@@ -68,5 +68,28 @@ namespace FFXU.Tests
             WonGearCard.AbilityLines(in r, Name, lines);
             Assert.That(lines, Is.EqualTo(new[] { "· empty slot", "Ability 10" }));
         }
+
+        [Test]
+        public void SameDetectsEveryFieldChangeAndGuardsNullBuffers()
+        {
+            Assert.That(WonGearCard.Find(null, 1, 0x7000), Is.EqualTo(-1));
+            var b = new byte[WonGearCard.RecordBytes];
+            Put(b, 0, 0x7000, 10, 0, false, 1, 16, 3, 2, 0x8001, 0xff);
+            Assert.That(WonGearCard.Find(b, 0, 0x7000), Is.EqualTo(-1));
+            var baseRec = WonGearCard.Read(b, 0);
+            Assert.That(WonGearCard.Same(in baseRec, in baseRec), Is.True);
+            Assert.That(WonGearCard.KindLine(in baseRec, null), Is.EqualTo("Weapon"));
+
+            // Swapping a piece in exchange keeps the same slot id (0x7000), slots and abilities,
+            // while changing name, owner, kind, power, crit or formula: Same must report false.
+            var diff = baseRec; diff.Name = 11; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Character = 1; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Armor = true; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Formula = 2; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Power = 20; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Crit = 6; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Slots = 3; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Ability1 = 0x8002; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+        }
     }
 }
