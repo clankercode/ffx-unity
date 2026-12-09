@@ -17,7 +17,8 @@ namespace FFXU.Runtime
     /// else walk to it) → save on the Classic tab
     /// (a Classic save after an Anywhere load) → save again on the Anywhere tab → Esc → Saves: the Anywhere tab lists
     /// newest first, the numbered save above the older quick save. Then the reverse: load the Classic save, talk to the
-    /// sphere, save on the Anywhere tab. Each step fails within its own limit and says where.
+    /// sphere, save on the Anywhere tab. Finally, enter a battle, load the Anywhere quick save from inside the battle
+    /// (load-anywhere), and save on the Classic tab at the sphere. Each step fails within its own limit and says where.
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class SaveBooksTest : MonoBehaviour
@@ -77,12 +78,12 @@ namespace FFXU.Runtime
 
             // ---- 3. a Classic save at the sphere after the Anywhere load (the owner's report) ----
             yield return Wait(1.5);
-            yield return SphereSave(host, game, ui, sphereSide, classic: true, "after an Anywhere load");
+            yield return SphereSave(host, game, ui, sphereSide, classic: true, "after an Anywhere load", "after-anywhere");
             if (_done) yield break;
             if (!game.AnywhereActive) { Finish(false, "a Classic save moved the session out of the Anywhere book"); yield break; }
             // ---- 4. the same sphere, the Anywhere tab ----
             yield return Wait(1.5);
-            yield return SphereSave(host, game, ui, sphereSide, classic: false, "after an Anywhere load");
+            yield return SphereSave(host, game, ui, sphereSide, classic: false, "after an Anywhere load", "after-anywhere");
             if (_done) yield break;
 
             // ---- 5. Esc → Saves: the Anywhere tab newest first, kinds mixed ----
@@ -125,19 +126,42 @@ namespace FFXU.Runtime
             if (game.AnywhereActive) { Finish(false, "a Classic load left the game in the Anywhere book"); yield break; }
             Log("loaded Classic Save 1: the game is in the Classic book");
             yield return Wait(1.5);
-            yield return SphereSave(host, game, ui, sphereSide, classic: false, "after a Classic load");
+            yield return SphereSave(host, game, ui, sphereSide, classic: false, "after a Classic load", "after-classic");
             if (_done) yield break;
             if (game.AnywhereActive) { Finish(false, "an Anywhere save moved the session out of the Classic book"); yield break; }
-            Finish(true, "after an Anywhere load a sphere saved to both books; after a Classic load to the Anywhere book; the Anywhere tab lists newest first");
+
+            // ---- 7. load-anywhere from inside a battle, then a Classic save at the sphere ----
+            _step = "enter a battle";
+            yield return Settled(host, ui, 30);
+            if (_done) yield break;
+            if (!game.RequestBattle(8, 0, 4)) { Finish(false, $"the battle was not queued: {game.LastError}"); yield break; }
+            yield return Until(() => host.View.Current is { } s && s.World.Battle
+                && StateView3D.Instance?.MapLevel == s.World.Level && game.LoadAvailability == 3, 40);
+            if (_done) yield break;
+            yield return Wait(2);
+            Log($"in battle (load availability {game.LoadAvailability}): loading {quick[0].ShortName}");
+            _step = "load Anywhere quick save from battle";
+            if (!ui.LoadSave(quick[0])) { Finish(false, "the load from battle did not start"); yield break; }
+            yield return Until(() => !ui.SaveBusy && !LoadCover.Rule.Active, 60);
+            yield return Settled(host, ui, 60);
+            if (_done) yield break;
+            if (!game.AnywhereActive) { Finish(false, "load-anywhere from battle left the game in the Classic book"); yield break; }
+            Log($"loaded {quick[0].ShortName} from battle: the game is in the Anywhere book");
+            yield return Wait(1.5);
+            yield return SphereSave(host, game, ui, sphereSide, classic: true, "after a battle load", "after-battle-load");
+            if (_done) yield break;
+            if (!game.AnywhereActive) { Finish(false, "a Classic save after battle load moved the session out of the Anywhere book"); yield break; }
+            Finish(true, "after an Anywhere load (field or battle) a sphere saved to both books; after a Classic load to the Anywhere book; the Anywhere tab lists newest first");
         }
 
         /// <summary>Walks to the sphere, opens its save screen, picks the book's tab and makes a new save there.</summary>
-        private IEnumerator SphereSave(GameHost host, FfxGame game, Ui ui, Vector3 sphereSide, bool classic, string when)
+        private IEnumerator SphereSave(GameHost host, FfxGame game, Ui ui, Vector3 sphereSide, bool classic, string when, string shotTag)
         {
             string book = classic ? "Classic" : "Anywhere";
             _step = $"walk to the sphere for a {book} save {when}";
             string folder = classic ? _classic : _anywhere;
-            int before = Count(folder);
+            string otherFolder = classic ? _anywhere : _classic;
+            int before = Count(folder), otherBefore = Count(otherFolder);
             yield return Settled(host, ui, 30);
             if (_done) yield break;
             // every step starts beside the sphere (the developer save's place; a load puts the party back there):
@@ -170,15 +194,18 @@ namespace FFXU.Runtime
                 if (_done) yield break;
             }
             yield return Wait(0.5);
-            Shot($"save-books-{book.ToLowerInvariant()}-tab-{(game.AnywhereActive ? "after-anywhere" : "after-classic")}");
+            Shot($"save-books-{book.ToLowerInvariant()}-tab-{shotTag}");
             yield return Wait(0.3);
             _step = $"a new {book} save {when}";
             page.Submit(); // row 0: "New save"
             yield return Until(() => Count(folder) > before && ui.OwnedSaveKind == 0 && !ui.SaveBusy, 15);
             if (_done) yield break;
+            if (Count(otherFolder) != otherBefore) { Finish(false, $"the {book} save also wrote to the other book"); yield break; }
             string written = Path.Combine(folder, $"ffx_{before + 1:D3}");
             if (!File.Exists(written) || !SaveLibrary.IsGood(File.ReadAllBytes(written)))
             { Finish(false, $"the {book} save is not a good save: {written}"); yield break; }
+            if (classic && File.Exists(written + ".png"))
+            { Finish(false, $"a Classic save wrote a thumbnail: {written}.png"); yield break; }
             Log($"{(classic ? "a" : "an")} {book} save at the sphere {when}: {Path.GetFileName(written)} ({ui.SaveNotice})");
         }
 
