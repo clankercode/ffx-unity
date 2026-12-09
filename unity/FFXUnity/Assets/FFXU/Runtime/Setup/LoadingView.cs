@@ -318,6 +318,9 @@ namespace FFXU.Runtime.Setup
             var savedDraws = new List<(Renderer, Material, int, int)>(_draws);
             var savedView = _view;
             var savedProjection = _projection;
+            var savedEye = _eye;
+            var savedNear = _near;
+            var savedFar = _far;
             var savedStaged = _stagedAt;
             _model = model;
             _pivot = null;
@@ -336,6 +339,9 @@ namespace FFXU.Runtime.Setup
             _draws.AddRange(savedDraws);
             _view = savedView;
             _projection = savedProjection;
+            _eye = savedEye;
+            _near = savedNear;
+            _far = savedFar;
             _stagedAt = savedStaged;
             HideFromWorld();
         }
@@ -350,6 +356,9 @@ namespace FFXU.Runtime.Setup
             var savedDraws = new List<(Renderer, Material, int, int)>(_draws);
             var savedView = _view;
             var savedProjection = _projection;
+            var savedEye = _eye;
+            var savedNear = _near;
+            var savedFar = _far;
             var savedName = _modelName;
             var savedLabel = _modelLabel;
             var savedShown = ShowcaseShown;
@@ -377,6 +386,9 @@ namespace FFXU.Runtime.Setup
             _draws.AddRange(savedDraws);
             _view = savedView;
             _projection = savedProjection;
+            _eye = savedEye;
+            _near = savedNear;
+            _far = savedFar;
             _modelName = savedName;
             _modelLabel = savedLabel;
             _stagedAt = savedStaged;

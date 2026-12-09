@@ -812,7 +812,11 @@ namespace FFXU.Runtime.RoomMap
             _targets[0] = t.Scene.colorBuffer; _targets[1] = t.Aux.colorBuffer;
             cmd.SetRenderTarget(_targets, t.Scene.depthBuffer);
             cmd.SetViewport(viewport);
-            cmd.SetViewProjectionMatrices(view, projection);
+            float near = Mathf.Max(1f, f.Pose.Distance * .04f);
+            float far = f.Pose.Distance + Mathf.Max(f.Extent, 100f) * 3f + 500f;
+            var globals = OffscreenCameraGlobals.Perspective(view, projection, f.Pose.Eye, near, far,
+                t.Scene.width, t.Scene.height, msaaSamples: 1);
+            OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
             _slab = RoomParts == 0;
             if (_slab)
             {

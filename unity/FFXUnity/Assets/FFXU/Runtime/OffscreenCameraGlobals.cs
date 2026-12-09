@@ -17,8 +17,9 @@ namespace FFXU.Runtime
     /// <c>RenderPassEvent.BeforeRendering</c> or in <c>beginContextRendering</c>) would otherwise inherit whatever
     /// camera rendered previously — for example <c>_GlobalMipBias = (-1, 0.5)</c> when render scale is 50%, stale
     /// <c>_ScaledScreenParams</c>, stale <c>_ProjectionParams</c> / <c>_ZBufferParams</c>, or stale <c>_Time</c>.
-    /// URP's own <c>SetupRenderGraphCameraProperties</c> immediately restores every main-camera global before shadows,
-    /// prepasses and opaques run.</para>
+    /// URP's own <c>SetupRenderGraphCameraProperties</c> immediately restores the camera variables, matrices and time
+    /// before shadows and prepasses, and <c>DrawObjectsPass</c> restores <c>_ScaleBiasRt</c> and
+    /// <c>_AlphaToMaskAvailable</c> before opaques and transparents.</para>
     /// </summary>
     internal static class OffscreenCameraGlobals
     {
@@ -142,7 +143,7 @@ namespace FFXU.Runtime
                 WorldSpaceCameraPos = new Vector4(p.Eye.x, p.Eye.y, p.Eye.z, 0f);
                 ScreenParams = ScreenParamsOf(w, h);
                 ScreenSize = ScreenSizeOf(w, h);
-                ScreenSizeOverride = new Vector4(w, h, 0f, 0f);
+                ScreenSizeOverride = ScreenSize;
                 ProjectionParams = ProjectionParamsOf(p.Near, p.Far, yFlipped);
                 ZBufferParams = ZBufferParamsOf(p.Near, p.Far, reversedZ);
                 OrthoParams = OrthoParamsOf(p.Orthographic, p.OrthoSize, p.Aspect);
@@ -261,10 +262,10 @@ namespace FFXU.Runtime
             lastTimeParamsVec = new Vector4(lastTime, Mathf.Sin(lastTime), Mathf.Cos(lastTime), 0f);
         }
 
-        /// <summary>Computes the 6 frustum planes into caller-owned scratch arrays (zero allocation).</summary>
-        internal static void FillFrustumPlanes(in Matrix4x4 gpuProjection, in Matrix4x4 view, Plane[] planes, Vector4[] clipPlanes)
+        /// <summary>Computes the 6 frustum planes from the OpenGL-convention projection into caller-owned scratch arrays (zero allocation).</summary>
+        internal static void FillFrustumPlanes(in Matrix4x4 projection, in Matrix4x4 view, Plane[] planes, Vector4[] clipPlanes)
         {
-            var vp = gpuProjection * view;
+            var vp = projection * view;
             GeometryUtility.CalculateFrustumPlanes(vp, planes);
             int n = Mathf.Min(planes.Length, clipPlanes.Length);
             for (int i = 0; i < n; i++)
@@ -308,7 +309,7 @@ namespace FFXU.Runtime
 
             if (frustumScratch != null && clipPlanesScratch != null && frustumScratch.Length >= 6 && clipPlanesScratch.Length >= 6)
             {
-                FillFrustumPlanes(in r.GpuProjection, in r.View, frustumScratch, clipPlanesScratch);
+                FillFrustumPlanes(in r.Projection, in r.View, frustumScratch, clipPlanesScratch);
                 cmd.SetGlobalVectorArray(CameraWorldClipPlanesId, clipPlanesScratch);
             }
 
@@ -354,7 +355,7 @@ namespace FFXU.Runtime
 
             if (frustumScratch != null && clipPlanesScratch != null && frustumScratch.Length >= 6 && clipPlanesScratch.Length >= 6)
             {
-                FillFrustumPlanes(in r.GpuProjection, in r.View, frustumScratch, clipPlanesScratch);
+                FillFrustumPlanes(in r.Projection, in r.View, frustumScratch, clipPlanesScratch);
                 cmd.SetGlobalVectorArray(CameraWorldClipPlanesId, clipPlanesScratch);
             }
 
