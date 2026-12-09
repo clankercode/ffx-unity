@@ -49,6 +49,8 @@ namespace FFXU.Runtime
         public double p95_ms = -1;
         public double update_mean_ms = -1, update_p95_ms = -1, update_p99_ms = -1;
         public double between_mean_ms = -1, between_p95_ms = -1, between_p99_ms = -1;
+        // lane B202: bytes allocated inside the span a frame (--probe-alloc), -1 when not measured
+        public double alloc_bytes_per_frame = -1;
     }
 
     /// <summary>Lane B71: mean and percentiles of one per-frame series, in ms; samples 0 means unavailable.</summary>
@@ -141,17 +143,25 @@ namespace FFXU.Runtime
     public static class BenchProbe
     {
         internal static bool On;
+        // lane B202 (--probe-alloc): each span also adds the bytes the shared AllocCounter saw between its Begin and
+        // End (Boehm's process-wide total: worker threads count too, and small allocations show when a thread's free
+        // list refills, so read it as a mean over many frames). Off by default: a timed run pays nothing for it.
+        internal static bool Allocs = GameSettings.Flag("probe-alloc") && Allocation.AllocCounter.Available;
+        private static readonly long[] AllocStack = new long[32];
+        private static int _allocDepth;
         private static readonly System.Collections.Generic.Dictionary<string, Span> Spans = new(System.StringComparer.Ordinal);
         private static int _frames, _updateFrames, _betweenFrames;
-        internal static void Reset() { Spans.Clear(); _frames = 0; _updateFrames = 0; _betweenFrames = 0; }
+        internal static void Reset() { Spans.Clear(); _frames = 0; _updateFrames = 0; _betweenFrames = 0; _allocDepth = 0; }
 
         /// <summary>Clears recorded samples while keeping already-allocated span buffers (warmed during settle).</summary>
         internal static void ClearSamples()
         {
             _frames = 0; _updateFrames = 0; _betweenFrames = 0;
+            _allocDepth = 0;
             foreach (var span in Spans.Values)
             {
                 span.Ticks = 0;
+                span.Bytes = 0;
                 span.ThisFrame = 0;
                 span.Seen = false;
                 span.Series.Clear();
@@ -162,7 +172,7 @@ namespace FFXU.Runtime
 
         internal sealed class Span
         {
-            internal long Ticks, ThisFrame;
+            internal long Ticks, ThisFrame, Bytes;
             internal bool Seen;
             internal BenchSeries Series = new(BenchSamples.Capacity);
             // lane B76: the same samples split by the frame's kind (a 10 s window at up to 6500 fps)
@@ -184,13 +194,21 @@ namespace FFXU.Runtime
             return span;
         }
 
-        public static long Begin() => On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        public static long Begin()
+        {
+            if (!On) return 0;
+            if (Allocs && _allocDepth < AllocStack.Length) AllocStack[_allocDepth++] = Allocation.AllocCounter.TotalBytes();
+            return System.Diagnostics.Stopwatch.GetTimestamp();
+        }
 
         public static void End(string name, long start)
         {
             if (!On || start == 0) return;
             long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
-            GetOrAdd(name).ThisFrame += ticks;
+            long bytes = Allocs && _allocDepth > 0 ? Allocation.AllocCounter.Since(AllocStack[--_allocDepth]) : 0;
+            var span = GetOrAdd(name);
+            span.ThisFrame += ticks;
+            if (bytes > 0) span.Bytes += bytes;
         }
 
         /// <summary>Lane B77: adds accumulated Stopwatch ticks for <paramref name="name"/> (avoids per-item lookup in inner loops).</summary>
@@ -215,6 +233,7 @@ namespace FFXU.Runtime
         /// frame between's (false).</remarks>
         internal static void EndFrame(bool? update = null)
         {
+            _allocDepth = 0;
             _frames++;
             if (update == true) _updateFrames++;
             else if (update == false) _betweenFrames++;
@@ -240,6 +259,7 @@ namespace FFXU.Runtime
                 into.Add(new BenchCost
                 {
                     marker = "probe/" + kv.Key,
+                    alloc_bytes_per_frame = Allocs ? kv.Value.Bytes / (double)System.Math.Max(frames, 1) : -1,
                     ms_per_frame = kv.Value.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / System.Math.Max(frames, 1),
                     sampled_frames = kv.Value.Series.Count,
                     p95_ms = all.p95,
