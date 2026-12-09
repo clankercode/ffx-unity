@@ -16,6 +16,8 @@ namespace FFXU.Runtime.UI
     {
         internal static Ui Instance { get; private set; }
         internal MessageView Messages { get; private set; }
+        /// <summary>Lane B154: the whole-pool radar while a blitzball match runs.</summary>
+        internal Blitz.BlitzRadar Blitz { get; private set; }
         /// <summary>
         /// The game's text as the views draw it (the bound language, cached), for tests and checks. Named apart from
         /// <see cref="Text(Label, string)"/>.
@@ -115,6 +117,12 @@ namespace FFXU.Runtime.UI
             _saveController.Load(entry);
             return true;
         }
+
+        /// <summary>F12's developer save from anywhere (lane B148): a battle is left first, under the loading cover.
+        /// False while another save or load runs.</summary>
+        internal bool LoadDevSave(FfxGame game, int n) => _saveController.LoadDevSave(game, n);
+        /// <summary>A load waits for the game to allow it (a battle being left, a map change).</summary>
+        internal bool LoadWaiting => _saveController.LoadWaiting;
         internal SaveThumbnail SaveCapture { get; } = new();
         private System.Threading.Tasks.Task<byte[]?> _sphereThumbnail, _pauseThumbnail, _lastFieldThumbnail;
         private string _thumbnailLevel;
@@ -180,6 +188,7 @@ namespace FFXU.Runtime.UI
             var layer = new GameObject("FFXU game UI");
             layer.transform.SetParent(GameHost.Instance.transform, false);
             layer.AddComponent<Ui>();
+            layer.AddComponent<UiFollowers>();
             layer.AddComponent<UiSelfTest>();
         }
 
@@ -221,6 +230,9 @@ namespace FFXU.Runtime.UI
             Shop = new Shop.ShopView(root, this);
             Battle = new BattleMenuView(root, this);
             _legacySaves = new SaveLoadView(root, this);
+            // lane B154: the blitzball radar sits under the game's windows, in its own safe-area layer
+            var blitzLayer = UI.SafeArea.Attach(new VisualElement { name = "blitz-safe", pickingMode = PickingMode.Ignore }, root);
+            Blitz = new Blitz.BlitzRadar(blitzLayer);
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
             _pickups = new PickupFeed(root);
@@ -360,6 +372,8 @@ namespace FFXU.Runtime.UI
             if (NameEntry is { Open: true }) why.Append("name entry; ");
             if (Shop is { Open: true }) why.Append("shop; ");
             if (_field is { FormationOpen: true }) why.Append("formation; ");
+            if (_field is { PickerOpen: true }) why.Append("party-picker; ");
+            if (_field is { AnyPageOpen: true }) why.Append("field-page; ");
             if (_saveScreen != 0) why.Append($"save screen {_saveScreen}; ");
             if (_menuSaves) why.Append("Saves page; ");
             if (RoomMap.MapView.Active) why.Append("map; ");
@@ -374,7 +388,9 @@ namespace FFXU.Runtime.UI
         }
         private bool MenuUp()
         {
-            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true } || _field is { FormationOpen: true } || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true }
+                || _field is { FormationOpen: true } or { PickerOpen: true } or { AnyPageOpen: true }
+                || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
             if (Battle?.End is { Open: true } || Battle is { ReserveOpen: true }) return true;
             for (int i = 0; i < _menus.Count; i++)
@@ -452,6 +468,7 @@ namespace FFXU.Runtime.UI
                     _field.Render(s, game, _text);
                     Shop.Render(s, game, _text);
                     Battle.Render(s, _text);
+                    Blitz.Render(s, game, Pause.Blocking);
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                     if (MessageCost != null) messageCost = System.Diagnostics.Stopwatch.GetTimestamp() - renderBegan;
@@ -474,6 +491,7 @@ namespace FFXU.Runtime.UI
                 {
                     _hud.Place();
                     Battle.Place();
+                    _followersFrame = Time.frameCount;
                     _legacySaves.Render(s, Flash);
                 }
                 // A sphere's prompt/fade removes field control before the native save
@@ -500,12 +518,15 @@ namespace FFXU.Runtime.UI
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
                 if (!Pause.Blocking) _boosters.Render(s, Flash, now);
-                if (saveBlocking) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
+                if (saveBlocking || _saveController.LoadWaiting || Saves.LoadCover.Rule.Active) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 else
                 {
                     if (NameEntry.Open) Pause.CancelSkip(game, CutsceneSkip.StopReason.Ui);
                     Pause.Tick(host, game, s, _text);
                 }
+                // lane B154 review: the radar gives way to the Esc menu and its Saves page on the frame they open, while
+                // the game is held too (Blitz.Render runs only on a new game update)
+                Blitz.Cover(Pause.Blocking || _menuSaves || saveBlocking);
                 Cloister.Tick(host, game, s,
                     Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || RoomMap.MapView.Active || host.Captured,
                     now);
@@ -703,13 +724,15 @@ namespace FFXU.Runtime.UI
                 _saves.Operation(true, "Saving…");
                 StartQuickSave(game);
             };
-            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), KeepsProgress(), UnsavedProgress);
+            _saves.LoadPrompt = entry => SaveRules.LoadPrompt(SaveRules.PromptName(entry), KeepsProgress(), UnsavedProgress, LoadLeaves());
             _saveController.NumberedSaved += () => _progress.Saved(_saveScreen == 2 ? "sphere save" : "save", -1);
             _saveController.LoadQueued += () =>
             {
                 _progress.LoadQueued();
                 if (_menuSaves) Pause.Resume();
             };
+            // lane B148: a battle ends (a map change finishes) through the game's own updates, which the open menu holds
+            _saveController.WaitingOnGame += () => { if (_menuSaves) Pause.Resume(); };
             _saveController.QuickSaveDone += entry =>
             {
                 if (entry != null) _progress.Saved(entry.ShortName.Length != 0 ? $"quick save {entry.ShortName}" : "quick save", -1);
@@ -740,6 +763,16 @@ namespace FFXU.Runtime.UI
                 }
                 ShowNoticePicture(_saveController.LastPicture);
             };
+        }
+
+        /// <summary>Lane B148: what a load from here leaves ("this battle", "this cutscene"), for its prompt; empty in
+        /// free control and on the title.</summary>
+        private string LoadLeaves()
+        {
+            if (GameHost.Instance is not { Game: { } game } host) return "";
+            var s = host.View.Current;
+            bool menu = s != null && (s.Menus.MainMask != 0 || s.Menus.EscMenu);
+            return LoadRoute.Leaves(game.LoadAvailability, Media.MovieView.Instance is { PictureVisible: true }, menu);
         }
 
         /// <summary>"Undo a load": whether a load from the Saves page first keeps the current progress as a quick save.</summary>
@@ -894,10 +927,12 @@ namespace FFXU.Runtime.UI
                 RoomMap.MapView.StillSize = null;
                 RoomMap.MapView.StillScale = null;
             }
+            Messages?.Dispose(); // lane B154: the band's look listener
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
             Battle?.End?.Dispose();
+            _field?.Dispose();
             Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
@@ -1035,6 +1070,29 @@ namespace FFXU.Runtime.UI
         }
 
         internal static UnityEngine.Camera Camera => StateView3D.ClassicCamera;
+
+        /// <summary>Lane B146: the frame <see cref="LateUpdate"/> placed the battle UI in (the followers go after it).</summary>
+        private int _followersFrame = -1;
+
+        /// <summary>
+        /// Lane B146: what the battle UI puts over a battler (damage numbers, target hands), placed after the camera
+        /// and the models (<see cref="UiFollowers"/>), and only in a frame the battle UI was placed in.
+        /// </summary>
+        internal void PlaceFollowers()
+        {
+            if (_followersFrame != Time.frameCount || Pause.Blocking) return;
+            try
+            {
+                _hud.PlaceFollowers();
+                Battle.PlaceFollowers();
+            }
+            catch (Exception e)
+            {
+                if (_reportedFailure) return;
+                _reportedFailure = true;
+                Debug.LogException(e);
+            }
+        }
     }
 
     internal sealed class UiText
@@ -1043,7 +1101,7 @@ namespace FFXU.Runtime.UI
         internal string Language { get; private set; }
         private readonly Dictionary<string, string> _raw = new(), _decoded = new();
         private readonly Dictionary<(int, bool), string> _loc = new();
-        private readonly Dictionary<int, string> _kernel = new(), _grid = new();
+        private readonly Dictionary<int, string> _kernel = new(), _kernelHelp = new(), _grid = new();
         private readonly Dictionary<long, string> _gear = new();
         private int _glyphs;
 
@@ -1055,7 +1113,7 @@ namespace FFXU.Runtime.UI
             int glyphs = FFXU.Runtime.UI.Text.ButtonGlyphs.Version;
             if (ReferenceEquals(Game, game) && Language == code && _glyphs == glyphs) return;
             Game = game; Language = code; _glyphs = glyphs;
-            _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
+            _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _kernelHelp.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
             _help = default; _status = default;
         }
 
@@ -1089,6 +1147,13 @@ namespace FFXU.Runtime.UI
             if (Empty(id)) return "";
             if (!_kernel.TryGetValue(id, out var value)) _kernel[id] = value = MessageView.Clean(Game.KernelName(id, Language));
             return value.Length == 0 && hex ? $"0x{id:x4}" : value;
+        }
+
+        internal string KernelHelp(int id)
+        {
+            if (Empty(id)) return "";
+            if (!_kernelHelp.TryGetValue(id, out var value)) _kernelHelp[id] = value = MessageView.Clean(Game.KernelHelp(id, Language));
+            return value;
         }
 
         internal string Message(Snapshot snapshot, Message message)

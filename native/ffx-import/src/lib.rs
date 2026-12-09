@@ -36,6 +36,7 @@ pub mod gamedata;
 pub mod ids;
 pub mod maps;
 pub mod morph;
+pub mod rig;
 pub mod setup;
 pub mod sounds;
 pub mod texanim;
@@ -310,6 +311,8 @@ pub struct Importer {
     flash: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<flash::Movie>>>>,
     /// The map catalogue's table ([`Importer::map_table`]), read once.
     maps: std::sync::OnceLock<std::sync::Arc<maps::Table>>,
+    /// The archive-wide canonical rig maps ([`Importer::rig_catalog`]), built once.
+    rigs: std::sync::OnceLock<rig::RigCatalog>,
 }
 
 impl std::fmt::Debug for Importer {
@@ -349,6 +352,7 @@ impl Importer {
             events: std::sync::OnceLock::new(),
             flash: std::sync::Mutex::default(),
             maps: std::sync::OnceLock::new(),
+            rigs: std::sync::OnceLock::new(),
         })
     }
 
@@ -446,24 +450,37 @@ impl Importer {
             .map_err(|_| Error::Model(format!("{path}: not a character table")))
     }
 
-    /// The name of the battle command, item, monster ability or auto-ability
-    /// `id` (the menus' ids: `id >> 12` 2 an item, 3 a command, 4 and 6 a
-    /// monster's, 8 an auto-ability (equipment's `0x8000 + a_ability` ID,
-    /// lanes B80/B102); the low 12 bits the record) in `language`, encoded
-    /// (the kernel tables' first string; docs/formats/kernel.md in ffx-rust);
-    /// `None` for an id of another kind or without a record.
+    /// The name of the battle command, item, monster ability, auto-ability or
+    /// key item `id` (the menus' ids: `id >> 12` 2 an item, 3 a command, 4 and
+    /// 6 a monster's, 8 an auto-ability, 0xa a key item (`important.bin`, lane
+    /// B151); the low 12 bits the record) in `language`, encoded (the kernel
+    /// tables' first string; docs/formats/kernel.md in ffx-rust); `None` for
+    /// an id of another kind or without a record.
     #[must_use]
     pub fn kernel_name(&self, language: &str, id: u16) -> Option<Vec<u8>> {
+        self.kernel_string(language, id, 0)
+    }
+
+    /// The help description of a kernel record `id` (string index 2,
+    /// `NAME_HELP`'s `"description"`, lane B151) in `language`, encoded;
+    /// `None` for an id of another kind or without a record.
+    #[must_use]
+    pub fn kernel_help(&self, language: &str, id: u16) -> Option<Vec<u8>> {
+        self.kernel_string(language, id, 2)
+    }
+
+    fn kernel_string(&self, language: &str, id: u16, string_index: usize) -> Option<Vec<u8>> {
         let table = match id >> 12 {
             2 => "item",
             3 => "command",
             4 => "monmagic1",
             6 => "monmagic2",
             8 => "a_ability",
+            0xa => "important",
             _ => return None,
         };
         let t = self.kernel_table(language, table)?;
-        t.string(id & 0x0fff, 0).map(<[u8]>::to_vec)
+        t.string(id & 0x0fff, string_index).map(<[u8]>::to_vec)
     }
 
     /// The kernel table `table` (`item`, `w_name`...) of `language`, read
@@ -1250,10 +1267,17 @@ impl Importer {
     pub fn import_character(&self, model: &str, cache: &Path) -> Result<PathBuf> {
         let path = character_model_path(model).ok_or_else(|| Error::Missing(model.to_string()))?;
         let name = file_stem(&path);
-        none_without_meshes(
+        match none_without_meshes(
             self.import(&path, &cache.join("chr").join(format!("{name}.glb"))),
             || format!("{model} has no drawable meshes"),
-        )
+        ) {
+            Ok(glb) => {
+                // lane B156: canonical rig map, beside the classic character model
+                self.write_rig_map(&name, &glb);
+                Ok(glb)
+            }
+            r => r,
+        }
     }
 }
 
@@ -2410,6 +2434,30 @@ mod tests {
         let cs = imp.charset("us").unwrap();
         assert_ne!(cs.decode(&imp.kernel_name("us", 0x8000).unwrap()), "");
         assert_eq!(imp.kernel_name("us", 0x00ff), None);
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`), lane B152: a
+    /// command's description is the kernel's third string (Attack's is the
+    /// line the battle menu shows), Cure has one, an item and an
+    /// auto-ability too; ids of no table have none.
+    #[test]
+    fn describes_commands_from_the_players_archive() {
+        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
+            eprintln!("FFX_GAME_DIR is not set; skipping");
+            return;
+        };
+        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let cs = imp.charset("us").unwrap();
+        let help = |id| imp.kernel_help("us", id).map(|b| cs.decode(&b));
+        assert_eq!(help(0x3000).as_deref(), Some("Attack an enemy with equipped weapon."));
+        let cure = help(0x302b).unwrap();
+        assert!(cure.to_ascii_lowercase().contains("hp"), "{cure}");
+        assert!(!help(0x2000).unwrap().is_empty());
+        assert!(!help(0x8000).unwrap().is_empty());
+        assert_eq!(help(0x00ff), None);
+        assert_eq!(help(0x7000), None);
+        // the name and the description are different strings
+        assert_ne!(imp.kernel_name("us", 0x302b), imp.kernel_help("us", 0x302b));
     }
 
     /// On the player's game (skips without `FFX_GAME_DIR`): the opening's

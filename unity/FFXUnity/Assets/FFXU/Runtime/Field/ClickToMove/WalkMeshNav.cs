@@ -36,8 +36,11 @@ namespace FFXU.Runtime.Field.ClickToMove
         private readonly Vector3[] _centroids;
         private readonly bool[] _blocked;
         private readonly int _triCount;
-        private readonly Bounds _openBounds;
-        private readonly bool _hasOpen;
+        private Bounds _openBounds;
+        private bool _hasOpen;
+        // Lane B167: the triangles whose kind is a switch (0x30..0x3f) and the kind map they were last resolved with.
+        private readonly int[] _switchTris;
+        private readonly uint[] _kindMap = new uint[WalkMesh.SwitchKinds];
 
         // Reusable A* & funnel scratch buffers (zero allocation per query).
         private readonly float[] _gCost;
@@ -90,6 +93,11 @@ namespace FFXU.Runtime.Field.ClickToMove
             _hasOpen = anyOpen;
             _openBounds = bounds;
 
+            var switches = new List<int>();
+            for (int t = 0; t < _triCount; t++)
+                if (WalkMesh.IsSwitchKind(mesh.Kind(t))) switches.Add(t);
+            _switchTris = switches.ToArray();
+
             _gCost = new float[_triCount];
             _parent = new int[_triCount];
             _closedStamp = new int[_triCount];
@@ -106,6 +114,50 @@ namespace FFXU.Runtime.Field.ClickToMove
             a = _verts[_mesh.Triangles[o]];
             b = _verts[_mesh.Triangles[o + 1]];
             c = _verts[_mesh.Triangles[o + 2]];
+        }
+
+        /// <summary>How many triangles have a switch kind (0x30..0x3f), which <see cref="SetKindMap"/> resolves.</summary>
+        public int SwitchTriangleCount => _switchTris.Length;
+
+        /// <summary>
+        /// Lane B167: resolves the switch-kind triangles (0x30..0x3f) through the game's live kind map
+        /// (<c>g_ChrIdMapTable</c>, 16 entries; <see cref="WalkMesh.KindBlocksPlayer"/>), as the game does each step,
+        /// so a part of the room a script has closed (lchb13's dock, kinds 48-52) is not walked across and one it
+        /// has opened is. Rebuilds the open bounds only when a triangle changes. Returns whether one did.
+        /// </summary>
+        public bool SetKindMap(uint[] kindMap)
+        {
+            if (kindMap == null || kindMap.Length < WalkMesh.SwitchKinds || _switchTris.Length == 0) return false;
+            bool same = true;
+            for (int i = 0; i < WalkMesh.SwitchKinds; i++)
+                if (_kindMap[i] != kindMap[i]) { same = false; break; }
+            if (same) return false;
+            Array.Copy(kindMap, _kindMap, WalkMesh.SwitchKinds);
+
+            bool changed = false;
+            foreach (int t in _switchTris)
+            {
+                bool blocked = WalkMesh.KindBlocksPlayer((uint)_mesh.Kind(t), _kindMap);
+                if (blocked == _blocked[t]) continue;
+                _blocked[t] = blocked;
+                changed = true;
+            }
+            if (!changed) return false;
+
+            Bounds bounds = default;
+            bool anyOpen = false;
+            for (int t = 0; t < _triCount; t++)
+            {
+                if (_blocked[t]) continue;
+                GetTriangle(t, out Vector3 a, out Vector3 b, out Vector3 c);
+                if (!anyOpen) { bounds = new Bounds(a, Vector3.zero); anyOpen = true; }
+                else bounds.Encapsulate(a);
+                bounds.Encapsulate(b);
+                bounds.Encapsulate(c);
+            }
+            _hasOpen = anyOpen;
+            _openBounds = bounds;
+            return true;
         }
 
         public bool IsBlocked(int t) => (uint)t >= (uint)_triCount || _blocked[t];

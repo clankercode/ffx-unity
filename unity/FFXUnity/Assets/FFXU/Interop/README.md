@@ -108,7 +108,9 @@ recovery request, not a way to operate the original menu. `ShopState` (`ffxu_sho
 `"FXSH"` v1 snapshot into a caller-reused buffer (zero work while no shop is open). `FormationState`
 (`ffxu_formation_state`, `FfxGame.Formation.cs`, `native/include/ffx_unity_formation.h`) copies the
 Triangle-menu Formation page's 192-byte `"FXFM"` v1 snapshot into a caller-reused buffer (lock-free,
-zero work while Formation is closed). `WeaponModel` (`ffxu_weapon_model`, `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps a piece of gear's
+zero work while Formation is closed). `EquipmentState` (`ffxu_equipment_state`, `FfxGame.Equipment.cs`,
+`native/include/ffx_unity_equipment.h`) copies the Triangle-menu Equipment page's `"FXEQ"` v1 snapshot into a
+caller-reused buffer (lock-free, zero work while Equipment is closed). `WeaponModel` (`ffxu_weapon_model`, `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps a piece of gear's
 `w_name` + owner record to its `chr/wep/wNNN` 3D model number (zero when none). `ItemIcon` (`ffxu_item_icon`,
 `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps an item id (`0x2000..0x2fff`) to its 2D menu icon
 index on sheet `0x3dc0` from `item.bin` byte `+0x14` (`-1` when unavailable). The native library exports 189

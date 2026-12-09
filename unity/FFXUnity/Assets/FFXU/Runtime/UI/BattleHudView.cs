@@ -398,6 +398,15 @@ namespace FFXU.Runtime.UI
             }
             _overdrive.Place(GameHost.Instance?.View.Alpha ?? 1f);
             _cameraBar.Place(GameHost.Instance);
+        }
+
+        /// <summary>
+        /// Lane B146: the damage numbers over their battlers, each frame after <see cref="StateView3D"/> (100) and
+        /// <see cref="Cameras.CameraModes"/> (120) have placed the camera and posed the models (<see cref="UiFollowers"/>,
+        /// 125): projected with this frame's camera at the body's drawn place, not last frame's camera or the game's update.
+        /// </summary>
+        internal void PlaceFollowers()
+        {
             if (_popCount == 0 || Ui.Camera == null) return;
             var panelSize = new Vector2(_root.layout.width, _root.layout.height);
             if (!(panelSize.x > 0) || !(panelSize.y > 0)) return;
@@ -409,6 +418,8 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _popCount; i++)
             {
                 var p = _pops[i];
+                // lane B146: blend rising age/fade and re-read the body's drawn place each frame
+                p.Follow(GameHost.Instance?.View.Current);
                 var labelSize = new Vector2(p.Label.layout.width, p.Label.layout.height);
                 Vector2 pos;
                 if (p.HasActor)
@@ -622,6 +633,10 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>Lane B146: blends a damage number's age between its last two updates so its rise and fade never step at 30 Hz.</summary>
+        internal static float BlendedPopAge(int prevAge, int curAge, float alpha, bool cut, bool legacy) =>
+            !legacy && !cut && prevAge >= 0 && curAge > prevAge ? Mathf.Lerp(prevAge, curAge, alpha) : curAge;
+
         private sealed class Pop
         {
             internal readonly Label Label;
@@ -632,13 +647,26 @@ namespace FFXU.Runtime.UI
             internal bool HasActor;
             /// <summary>The anchor kept for this number's life (<see cref="PlaceNumber(UnityEngine.Camera, Vector3, bool, Bounds, Vector2, Rect, float, int, Vector2, ref sbyte)"/>).</summary>
             internal sbyte Anchor = -1;
-            private int _value = int.MinValue, _word = -1, _digits = -1, _age = -1;
+            private int _value = int.MinValue, _word = -1, _digits = -1, _age = -1, _prevAge = -1, _life;
             internal Pop(Label label) => Label = label;
+            /// <summary>Lane B146: <see cref="At"/>, <see cref="AgeRise"/> and fade updated for the drawn frame.</summary>
+            internal void Follow(Snapshot s)
+            {
+                if (HasActor && s != null && ActorOf(s, Battler) is { } a)
+                    At = (BattlerPoints.Legacy ? GameStateView.FieldPoint(a.Position) : StateView3D.BodyPoint(a)) + 14f * Vector3.up;
+                var view = GameHost.Instance?.View;
+                float age = BlendedPopAge(_prevAge, _age, view?.Alpha ?? 1f, view?.Cut ?? true, BattlerPoints.Legacy);
+                AgeRise = age * 1.2f;
+                Label.style.opacity = Mathf.Clamp01((_life - age) / 5f);
+            }
             internal void Update(Actor a, BattleNumber n, int above)
             {
                 // a pop is reused by list position: another battler, another value or a younger age is a new number
-                if (n.Battler != Battler || n.Value != _value || n.Word != _word || n.Age < _age) Anchor = -1;
+                bool isNew = n.Battler != Battler || n.Value != _value || n.Word != _word || n.Age < _age;
+                if (isNew) { Anchor = -1; _prevAge = n.Age; }
+                else if (n.Age > _age) _prevAge = _age;
                 _age = n.Age;
+                _life = n.Life;
                 Battler = n.Battler;
                 Above = above;
                 Ps2X = n.X;
@@ -653,7 +681,7 @@ namespace FFXU.Runtime.UI
                 if (a != null)
                 {
                     Slot = a.Slot;
-                    At = StateView3D.BodyPoint(a) + 14f * Vector3.up; // lane R5: where the body is drawn
+                    At = (BattlerPoints.Legacy ? GameStateView.FieldPoint(a.Position) : StateView3D.BodyPoint(a)) + 14f * Vector3.up; // lane R5: where the body is drawn
                 }
                 AgeRise = n.Age * 1.2f;
                 Label.style.opacity = Mathf.Clamp01((n.Life - n.Age) / 5f);

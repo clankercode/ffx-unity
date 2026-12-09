@@ -1,0 +1,234 @@
+// FFXU (lane B160, battle-fixes): monsters' bones that jump out and back for a frame.
+#nullable enable
+using System.Collections.Generic;
+using System.Text;
+using FFXU.Api;
+using UnityEngine;
+
+namespace FFXU.Runtime.SelfTests
+{
+    /// <summary>
+    /// Lane B160's census for "vertices go nuts for a frame" (owner klyt00_a, the Dinonix). Each game update it reads
+    /// every monster's bones as the game holds them (<see cref="Actor.Bones"/>, the element matrices) and, every drawn
+    /// frame, as FFXU poses them (the bone transforms). It reports two kinds of fault:
+    /// <list type="bullet">
+    /// <item><b>game</b>: a bone's matrix collapses (determinant near 0) or mirrors (sign flips) for an update and comes
+    /// back, or its place jumps out and back by more than <see cref="JumpShare"/> of the model's size: the game's own
+    /// data does it (the game shows it too, or the PS2's skinning hides it).</item>
+    /// <item><b>drawn</b>: a drawn bone does the same between frames while the game's did not: FFXU's blend makes it.</item>
+    /// <item><b>turn</b> (either side): a probe half the model's size off the bone, along its own axes, jumps out
+    /// and back, so a bone that spins, shrinks or mirrors for a frame counts even when its own place holds.</item>
+    /// </list>
+    /// Pure rules are static (<see cref="IsSpike"/>, <see cref="Flips"/>) for the EditMode tests.
+    /// </summary>
+    internal sealed class SpikeCensus
+    {
+        /// <summary>A jump counts when a bone leaves its neighbours' line by more than this share of the model's size.</summary>
+        internal const float JumpShare = 0.25f;
+
+        private sealed class Track
+        {
+            public string Model = "";
+            public Vector3[] GameA = System.Array.Empty<Vector3>(), GameB = System.Array.Empty<Vector3>();
+            public float[] DetA = System.Array.Empty<float>(), DetB = System.Array.Empty<float>();
+            public Vector3[] DrawnA = System.Array.Empty<Vector3>(), DrawnB = System.Array.Empty<Vector3>();
+            // probes: a point half the model's size off each bone, in the bone's own axes, so a bone that turns,
+            // shrinks or mirrors for a frame moves its probe even when the bone's own place holds still
+            public Vector3[] GameProbeA = System.Array.Empty<Vector3>(), GameProbeB = System.Array.Empty<Vector3>();
+            public Vector3[] DrawnProbeA = System.Array.Empty<Vector3>(), DrawnProbeB = System.Array.Empty<Vector3>();
+            public float[] DrawnDetA = System.Array.Empty<float>(), DrawnDetB = System.Array.Empty<float>();
+            public float[] GameUnit = System.Array.Empty<float>(), DrawnUnit = System.Array.Empty<float>();
+            public int GameSeen, DrawnSeen;
+            public float Size;
+        }
+
+        private readonly Dictionary<ushort, Track> _tracks = new();
+        private readonly List<Transform> _bones = new();
+        private readonly List<int> _parents = new(), _elements = new();
+        private readonly List<Matrix4x4> _rests = new();
+        // one sample's working arrays, reused (grown to the largest skeleton): no allocation per update or frame
+        private Vector3[] _now = System.Array.Empty<Vector3>(), _axes = System.Array.Empty<Vector3>(), _probe = System.Array.Empty<Vector3>();
+        private float[] _det = System.Array.Empty<float>();
+        private uint _lastUpdate = uint.MaxValue;
+        internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults;
+        internal readonly HashSet<string> Models = new();
+        internal readonly List<string> Lines = new();
+        // per model and kind ("m022 game turn"), and the motions the game faults fell in
+        private readonly SortedDictionary<string, int> _counts = new(System.StringComparer.Ordinal);
+        private readonly SortedDictionary<string, int> _motions = new(System.StringComparer.Ordinal);
+        private void Count(string key) => _counts[key] = _counts.TryGetValue(key, out int n) ? n + 1 : 1;
+
+        /// <summary>Whether <paramref name="b"/> left the line from <paramref name="a"/> to <paramref name="c"/> by more than <paramref name="limit"/>.</summary>
+        internal static bool IsSpike(Vector3 a, Vector3 b, Vector3 c, float limit)
+        {
+            var mid = (a + c) * 0.5f;
+            float out_ = (b - mid).magnitude, step = (c - a).magnitude;
+            return out_ > limit && out_ > 2f * step;
+        }
+
+        /// <summary>Whether a bone matrix's determinant went through a collapse or a mirror at <paramref name="b"/> and came back.</summary>
+        internal static bool Flips(float a, float b, float c)
+        {
+            static int Kind(float d) => Mathf.Abs(d) < 1e-6f ? 0 : d > 0 ? 1 : -1;
+            int ka = Kind(a), kb = Kind(b), kc = Kind(c);
+            return ka != 0 && ka == kc && kb != ka;
+        }
+
+        /// <summary>One frame: the game's bones when the update is new, FFXU's drawn bones always.</summary>
+        internal void Sample(StateView3D world, Snapshot s)
+        {
+            if (!s.World.Battle) return;
+            bool newUpdate = s.Update != _lastUpdate;
+            _lastUpdate = s.Update;
+            if (newUpdate) GameUpdates++;
+            DrawnFrames++;
+            foreach (var a in s.Actors)
+            {
+                if (a.Kind != 1 || !GameStateView.Drawn(a) || a.Bones.Count == 0) continue;
+                if (!_tracks.TryGetValue(a.Slot, out var t) || t.Model != a.Model)
+                    _tracks[a.Slot] = t = new Track { Model = a.Model };
+                Models.Add(a.Model);
+                if (newUpdate) SampleGame(t, a, s.Update);
+                if (world.Skeleton(a.Slot, _bones, _parents, _elements, _rests)) SampleDrawn(t, a, s.Update);
+            }
+        }
+
+        private void SampleGame(Track t, Actor a, uint update)
+        {
+            int n = a.Bones.Count;
+            if (t.GameA.Length != n)
+            {
+                t.GameA = new Vector3[n]; t.GameB = new Vector3[n]; t.DetA = new float[n]; t.DetB = new float[n];
+                t.GameProbeA = new Vector3[n]; t.GameProbeB = new Vector3[n]; t.GameUnit = new float[n]; t.GameSeen = 0;
+            }
+            Scratch(n);
+            var now = _now; var det = _det; var axes = _axes; var probe = _probe;
+            Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+            for (int i = 0; i < n; i++)
+            {
+                var m = a.Bones[i].Matrix;
+                now[i] = new Vector3(m[12], m[13], m[14]) * 1000f;
+                det[i] = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+                // the bone's (1,1,1) direction in model units: rows 0-2 are its axes
+                axes[i] = new Vector3(m[0] + m[4] + m[8], m[1] + m[5] + m[9], m[2] + m[6] + m[10]) * 1000f;
+                lo = Vector3.Min(lo, now[i]); hi = Vector3.Max(hi, now[i]);
+            }
+            float size = (hi - lo).magnitude;
+            if (size > t.Size) t.Size = size;
+            for (int i = 0; i < n; i++)
+            {
+                float len = axes[i].magnitude;
+                if (t.GameUnit[i] <= 0f && len > 1e-6f) t.GameUnit[i] = 0.5f * t.Size / len;
+                probe[i] = now[i] + axes[i] * t.GameUnit[i];
+            }
+            if (t.GameSeen >= 2)
+                for (int i = 0; i < n; i++)
+                {
+                    bool flip = Flips(t.DetA[i], t.DetB[i], det[i]);
+                    bool jump = IsSpike(t.GameA[i], t.GameB[i], now[i], JumpShare * t.Size);
+                    bool turn = !flip && !jump && t.GameUnit[i] > 0f
+                        && IsSpike(t.GameProbeA[i], t.GameProbeB[i], probe[i], JumpShare * t.Size);
+                    if (!flip && !jump && !turn) continue;
+                    GameFaults++;
+                    Count($"{t.Model} game {(flip ? "flip" : jump ? "jump" : "turn")}");
+                    if (!flip)
+                    {
+                        string motion = $"{t.Model} motion 0x{a.Motion:x}";
+                        _motions[motion] = _motions.TryGetValue(motion, out int m) ? m + 1 : 1;
+                    }
+                    // the collapses of rigid parts the game hides are many and alike: keep the lines for the rest
+                    if (Lines.Count < 60 && (!flip || GameFaults < 20))
+                        Lines.Add($"game {t.Model}#{a.Slot} update {update - 1} element {i} motion 0x{a.Motion:x} frame {a.MotionFrame:F1}: {(flip ? $"det {t.DetA[i]:G3} -> {t.DetB[i]:G3} -> {det[i]:G3}" : "")}{(jump ? $" jump {(t.GameB[i] - (t.GameA[i] + now[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}{(turn ? $" turn {(t.GameProbeB[i] - (t.GameProbeA[i] + probe[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}");
+                }
+            System.Array.Copy(t.GameB, t.GameA, n); System.Array.Copy(now, t.GameB, n);
+            System.Array.Copy(t.GameProbeB, t.GameProbeA, n); System.Array.Copy(probe, t.GameProbeB, n);
+            System.Array.Copy(t.DetB, t.DetA, n); System.Array.Copy(det, t.DetB, n);
+            t.GameSeen++;
+        }
+
+        private void SampleDrawn(Track t, Actor a, uint update)
+        {
+            int n = _bones.Count;
+            if (n == 0) return;
+            if (t.DrawnA.Length != n)
+            {
+                t.DrawnA = new Vector3[n]; t.DrawnB = new Vector3[n]; t.DrawnProbeA = new Vector3[n]; t.DrawnProbeB = new Vector3[n];
+                t.DrawnDetA = new float[n]; t.DrawnDetB = new float[n]; t.DrawnUnit = new float[n]; t.DrawnSeen = 0;
+            }
+            var root = _bones[0] != null ? _bones[0].root : null;
+            var toRoot = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+            Scratch(n);
+            var now = _now; var probe = _probe; var det = _det;
+            Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+            for (int i = 0; i < n; i++)
+            {
+                if (_bones[i] == null) return;
+                var m = toRoot * _bones[i].localToWorldMatrix;
+                now[i] = m.MultiplyPoint3x4(Vector3.zero);
+                probe[i] = m.MultiplyVector(Vector3.one);
+                det[i] = m.determinant;
+                lo = Vector3.Min(lo, now[i]); hi = Vector3.Max(hi, now[i]);
+            }
+            float size = (hi - lo).magnitude;
+            for (int i = 0; i < n; i++)
+            {
+                float len = probe[i].magnitude;
+                if (t.DrawnUnit[i] <= 0f && len > 1e-6f) t.DrawnUnit[i] = 0.5f * size / len;
+                probe[i] = now[i] + probe[i] * t.DrawnUnit[i];
+            }
+            if (t.DrawnSeen >= 2)
+                for (int i = 0; i < n; i++)
+                {
+                    bool jump = IsSpike(t.DrawnA[i], t.DrawnB[i], now[i], JumpShare * size);
+                    bool flip = !jump && Flips(t.DrawnDetA[i], t.DrawnDetB[i], det[i]);
+                    bool turn = !jump && !flip && t.DrawnUnit[i] > 0f
+                        && IsSpike(t.DrawnProbeA[i], t.DrawnProbeB[i], probe[i], JumpShare * size);
+                    if (!jump && !flip && !turn) continue;
+                    DrawnFaults++;
+                    Count($"{t.Model} drawn {(flip ? "flip" : jump ? "jump" : "turn")}");
+                    if (Lines.Count < 60)
+                        Lines.Add($"drawn {t.Model}#{a.Slot} at update {update} bone {i} ({_bones[i].name}, element {_elements[i]}): "
+                            + (jump ? $"out {(t.DrawnB[i] - (t.DrawnA[i] + now[i]) * 0.5f).magnitude:F3}"
+                                : flip ? $"det {t.DrawnDetA[i]:G3} -> {t.DrawnDetB[i]:G3} -> {det[i]:G3}"
+                                : $"turn {(t.DrawnProbeB[i] - (t.DrawnProbeA[i] + probe[i]) * 0.5f).magnitude:F3}")
+                            + $" of size {size:F3}");
+                }
+            System.Array.Copy(t.DrawnB, t.DrawnA, n); System.Array.Copy(now, t.DrawnB, n);
+            System.Array.Copy(t.DrawnProbeB, t.DrawnProbeA, n); System.Array.Copy(probe, t.DrawnProbeB, n);
+            System.Array.Copy(t.DrawnDetB, t.DrawnDetA, n); System.Array.Copy(det, t.DrawnDetB, n);
+            t.DrawnSeen++;
+        }
+
+        /// <summary>The working arrays hold at least <paramref name="n"/> bones (grown only, so a sample allocates nothing).</summary>
+        internal void Scratch(int n)
+        {
+            if (_now.Length >= n) return;
+            _now = new Vector3[n]; _axes = new Vector3[n]; _probe = new Vector3[n]; _det = new float[n];
+        }
+
+        /// <summary>For the checks: the working arrays (they only grow; the same arrays sample after sample).</summary>
+        internal Vector3[] ScratchArray => _now;
+
+        internal string Summary()
+        {
+            var sb = new StringBuilder();
+            sb.Append($"{Models.Count} monster model(s) [{string.Join(",", Models)}], {GameUpdates} update(s), {DrawnFrames} frame(s): ");
+            sb.Append($"{GameFaults} game fault(s), {DrawnFaults} drawn fault(s)");
+            if (_counts.Count > 0)
+            {
+                sb.Append(" [");
+                bool first = true;
+                foreach (var kv in _counts) { if (!first) sb.Append(", "); first = false; sb.Append(kv.Key).Append(' ').Append(kv.Value); }
+                sb.Append(']');
+            }
+            if (_motions.Count > 0)
+            {
+                sb.Append(" in [");
+                bool first = true;
+                foreach (var kv in _motions) { if (!first) sb.Append(", "); first = false; sb.Append(kv.Key).Append(" x").Append(kv.Value); }
+                sb.Append(']');
+            }
+            return sb.ToString();
+        }
+    }
+}

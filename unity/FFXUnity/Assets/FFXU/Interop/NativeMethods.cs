@@ -236,6 +236,9 @@ namespace FFXU.Interop
         internal static extern int ffxu_kernel_name(IntPtr g, long id, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_kernel_help(IntPtr g, long id, [MarshalAs(UnmanagedType.LPUTF8Str)] string language, [Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_classic_texture(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, long face, out Buffer result);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
