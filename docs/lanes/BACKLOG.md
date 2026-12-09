@@ -797,6 +797,19 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   3. `PetrifySelfTest` monster mode never threw a grenade (devsave 105) and the ×4 cure step never found Soft:
      harden the item driving or pin a party;
   4. not seen live: a cure mid-transition at ×4, Petrify → KO → Life, three bursts at once, twenty shatters.
+- **Ipiria's vertices glitch; Sinspawn Gui's head has no CTB portrait** (mihn04_b, kino02). **Lane B191
+  `battle-models`** (Opus; brief `docs/lanes/briefs/B191-battle-models.md`). **Landed de80ab4e** (owner check 191;
+  agy Gemini review: land with follow-ups, 2 fixes). The game mirrors some bones between updates; poses of opposite
+  hand now snap to the nearer one instead of lerping the signed scale through zero. The review found the lane's own
+  clips still exploding on Ipiria's tongue (a collapsed parent bone and its sheared child): collapsed bones and their
+  children now snap together (4640ad46), and the census can no longer excuse jumps or blow-ups as game-hidden
+  (9892d3d2). Ipiria and the lizard family m022/m025/m027/m239: 0 drawn faults at ×1/×2 in both looks. Parts under
+  5% of their body (Gui's head, the Mortiorchis) are pictured on the body at their anchor. Census of 224 battles: 216
+  PASS, 6 SKIP. 279/279, sweep 3/3, cost flat. Follow-ups:
+  1. battle 71-0-0 reaches the unported native 0x00638f50 (like `_CIatan` above);
+  2. m140 in battle 76-0-0 (ssbt03): same-hand turn faults at an idle loop seam, every 80 updates, another class;
+  3. `RetargetJob.Blend` still lerps signed scale: give retargeted models the same opposite-hand snap;
+  4. Ultima and Yojimbo never opened a command window in the multi-part portrait check.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

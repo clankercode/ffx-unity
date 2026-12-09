@@ -1500,6 +1500,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Watch other spells and summons that tint characters: the game's own tint now shows for every effect that uses
        it, not only Petrify. Tell me if any of them looks wrong.
 
+191. **Battle models hold together; small parts get a portrait** (B191 battle-models, de80ab4e; build 113). Your
+     reports mihn04_b (Ipiria's vertices glitching) and kino02 (Sinspawn Gui's head with no CTB portrait).
+     - Mi'ihen Oldroad, Ipiria, at ×1 and ×2 in both looks: watch its idle for about 10 s. No teal polygon or spike
+       shoots from its mouth, and the tail and tongue never pinch.
+     - Mushroom Rock Ridge, Sinspawn Gui, and Seymour Flux on Mt. Gagazet: Gui's head and the Mortiorchis each have
+       a proper picture in the CTB bar.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
