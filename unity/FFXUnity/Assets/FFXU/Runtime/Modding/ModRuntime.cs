@@ -960,6 +960,8 @@ namespace FFXU.Modding
             public float? Brightness;
             public float? Warmth;
             public bool? WeaponFire;
+            public bool? BladeFire;
+            public bool? GearFire;
         }
 
         private readonly List<FireTuningEntry> _fireTunings = new List<FireTuningEntry>(4);
@@ -970,9 +972,11 @@ namespace FFXU.Modding
             Runtime.Looks.Fire.FireLook.ActiveFires,
             Runtime.Looks.Fire.FireLook.ActiveWeaponFires,
             Runtime.Looks.Fire.FireLook.BrightnessScale,
-            Runtime.Looks.Fire.FireLook.WarmthScale);
+            Runtime.Looks.Fire.FireLook.WarmthScale,
+            Runtime.Looks.Fire.FireLook.BladeFireEnabled,
+            Runtime.Looks.Fire.FireLook.GearFireEnabled);
 
-        public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire)
+        public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null)
         {
             for (int i = 0; i < _fireTunings.Count; i++)
             {
@@ -988,6 +992,8 @@ namespace FFXU.Modding
                 Brightness = brightness,
                 Warmth = warmth,
                 WeaponFire = weaponFire,
+                BladeFire = bladeFire,
+                GearFire = gearFire,
             });
             ApplyFireTunings();
             return null;
@@ -1016,6 +1022,8 @@ namespace FFXU.Modding
                 if (t.Brightness.HasValue) Runtime.Looks.Fire.FireLook.BrightnessScale = t.Brightness.Value;
                 if (t.Warmth.HasValue) Runtime.Looks.Fire.FireLook.WarmthScale = t.Warmth.Value;
                 if (t.WeaponFire.HasValue) Runtime.Looks.Fire.FireLook.WeaponFireEnabled = t.WeaponFire.Value;
+                if (t.BladeFire.HasValue) Runtime.Looks.Fire.FireLook.BladeFireEnabled = t.BladeFire.Value;
+                if (t.GearFire.HasValue) Runtime.Looks.Fire.FireLook.GearFireEnabled = t.GearFire.Value;
             }
         }
 

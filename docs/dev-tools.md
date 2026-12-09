@@ -201,6 +201,13 @@ sets the campfire's reach for a whole run.
 game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--torch-bob-frames=N`,
 `--torch-bob-map=M,E`, `--torch-bob-campfire`) to `DIR/frames.jsonl` and `DIR/summary.txt`. Add `--torch-bob-clip` to
 save 60 fps JPEGs per speed under `DIR/clip-<phase>/` for `ffmpeg -framerate 60`.
+Lane B178, battle weapon fire: with `--battle=F,G,N`, `--party=HEX16` sets the party, `--give-firestrike=CHR[,CHR]`
+(save indices: 0 Tidus, 2 Auron, 5 Lulu; self-checks only, also under `--selftest-overdrive`) puts Firestrike on their
+equipped weapons, and `--torch-bob-weapon-shots=N` (`--torch-bob-weapon-gap=S`, `--torch-bob-attack` to confirm each
+turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's weapon-fire draws by owner with drawn and
+unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
+weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
+`blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
 
 **Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
 room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs

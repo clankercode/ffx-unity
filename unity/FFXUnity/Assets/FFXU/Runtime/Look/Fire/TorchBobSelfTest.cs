@@ -986,6 +986,7 @@ namespace FFXU.Runtime.Looks.Fire
                     root != null ? root.position.ToString("F2") : "-", root != null ? root.gameObject.layer : -1, isShown ? 1 : 0,
                     b.center.x, b.center.y, b.center.z, b.size.x, b.size.y, b.size.z, elong));
             }
+            fireRt.DescribeWeaponFires(sb);
             var fire = fireRt.Fire;
             if (fire == null) return (0, 0);
             var buf = new FireSource[1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources];
