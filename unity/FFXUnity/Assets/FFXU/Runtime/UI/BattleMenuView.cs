@@ -245,7 +245,8 @@ namespace FFXU.Runtime.UI
             _helpBox.AddToClassList("battle-help-box");
             safe.Add(_helpBox);
             _help = Ui.Label(_helpBox, "battle-help");
-            _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic);
+            var scanLayer = SafeArea.Attach(new VisualElement { name = UiOrder.ScanLayerName, pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform }, root);
+            _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic, scanLayer);
             _gear = new GearComparePane(safe, root);
             _end = new BattleEndView(root, ui);
             _status = new BattleStatusLine(root);
@@ -488,7 +489,7 @@ namespace FFXU.Runtime.UI
                 {
                     var mark = new VisualElement { pickingMode = PickingMode.Position };
                     mark.AddToClassList("target-mark");
-                    UiOrder.AddUnderFront(_root, mark); // over battle HUD, under Esc menu / toasts / bug report
+                    UiOrder.AddUnderBattleModal(_root, mark); // over battle HUD, under Scan / Esc menu / toasts / bug report
                     mark.RegisterCallback<PointerDownEvent>(e =>
                     {
                         if (e.button != 0) return;

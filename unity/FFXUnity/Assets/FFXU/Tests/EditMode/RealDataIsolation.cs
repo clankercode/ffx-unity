@@ -142,6 +142,7 @@ public sealed class RealDataIsolation
         MovieFrameGenRuntime.ResetForTest(null, false);
         MovieFrameGenResources.SetSupportedForTest(null);
         ModelDetailSettings.ResetForTest();
+        FFXU.Runtime.Looks.Hair.PartyHairSettings.ResetForTest();
         UpscalerRuntime.SetOverride(null);
         UpscalerRuntime.Apply(new UpscaleSettings());
         UpscalerRuntime.MovieTargetOverride = default;
