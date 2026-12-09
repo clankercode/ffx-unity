@@ -276,5 +276,15 @@ namespace FFXU.Tests.EditMode
             Assert.That((stepped - once).magnitude, Is.LessThan(1e-5f));
             Assert.That(once.x, Is.LessThan(target.x), "a four-update gap still smooths, never snaps");
         }
+
+        [Test]
+        public void ClusterFilterStateResetsWhenTheSlotIsReRented()
+        {
+            object first = new object(), second = new object();
+            Assert.That(ClothView.ClusterFilterKeepsState(true, first, first), Is.True);
+            Assert.That(ClothView.ClusterFilterKeepsState(true, first, second), Is.False, "another model on the slot");
+            Assert.That(ClothView.ClusterFilterKeepsState(false, first, first), Is.False);
+            Assert.That(ClothView.ClusterFilterKeepsState(true, null, second), Is.False);
+        }
     }
 }
