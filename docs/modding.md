@@ -342,8 +342,8 @@ fire state and safely tune its appearance for the lifetime of the mod. Tuning ap
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.fire.state()` | read-only table `{ enabled, weapon_fire, blade_fire, gear_fire, active, weapon_active, brightness, warmth }` |
-| `ffxu.fire.tune(options)` | applies bounded Remastered fire tuning (`brightness` in `0.5..1.5`, `warmth` in `0.75..1.25`, `weapon_fire` boolean; lane B178: `blade_fire` and `gear_fire` booleans switch the flame along a sword's blade and the flame on other weapons, each kind left to the game's own sprites when off); returns `true`, or `false, reason` on invalid keys/values |
+| `ffxu.fire.state()` | read-only table `{ enabled, weapon_fire, blade_fire, gear_fire, active, weapon_active, brightness, warmth }`; `weapon_active` counts the weapons being tracked, including ones hidden this frame or of a kind switched off, not only flames drawn |
+| `ffxu.fire.tune(options)` | applies bounded Remastered fire tuning (`brightness` in `0.5..1.5`, `warmth` in `0.75..1.25`, `weapon_fire` boolean; lane B178: `blade_fire` and `gear_fire` booleans switch the flame along a sword's blade and the flame on other weapons, each kind left to the game's own sprites when off; these two keys came within API 5 without a version bump, so an older build answers `false, reason` to them); returns `true`, or `false, reason` on invalid keys/values |
 | `ffxu.fire.reset()` | clears this mod's fire tuning immediately; returns `true` |
 
 ```lua
