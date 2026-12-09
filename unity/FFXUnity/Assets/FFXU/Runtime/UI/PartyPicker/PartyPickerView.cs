@@ -50,12 +50,25 @@ namespace FFXU.Runtime.UI.PartyPicker
         private bool _hasChangeKey;
         private VisualElement? _lastStripHost;
         private int _builtLook = -1, _hover = -1, _stageVersion = -1;
-        private bool _layoutDirty = true, _logged;
+        private bool _layoutDirty = true, _logged, _layerShown, _triangleOpen;
+        private int _warmStep;
+        private bool _warmDone;
         private float _laidOutWidth = -1, _laidOutHeight = -1;
         /// <summary>A card's height beyond its model (text, bars, padding, margin), measured once laid out.</summary>
         private float _chrome = 118f;
         private byte _owned;
         private GameHost? _lastHost;
+
+        private static readonly Type[] WarmJitTypes =
+        {
+            typeof(PartyPickerStage),
+            typeof(PartyPickerView),
+            typeof(PartyPickerModel),
+            typeof(PartyPickerDriver),
+            typeof(MemberStrip),
+            typeof(PickerLayout),
+            typeof(PickerFit),
+        };
 
         /// <summary>Main-thread cost hooks for the self-check (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost, PumpCost;
@@ -126,8 +139,64 @@ namespace FFXU.Runtime.UI.PartyPicker
 
             _strip = new MemberStrip(_stage, OnStripClick);
             if (sheet != null) _strip.Root.styleSheets.Add(sheet);
+            _layer.usageHints = UsageHints.DynamicTransform | UsageHints.DynamicColor;
             SyncLook();
-            Ui.Show(_layer, false);
+            SetLayerShown(false);
+        }
+
+        private void SetLayerShown(bool show)
+        {
+            _layerShown = show;
+            _layer.style.translate = show ? new Translate(0f, 0f) : new Translate(-100000f, 0f);
+            _layer.style.opacity = 1f;
+            _panel.pickingMode = show ? PickingMode.Position : PickingMode.Ignore;
+        }
+
+        /// <summary>
+        /// Lane B171: spreads one tiny warm-up step per early field frame (after PauseView.Warm finishes) so the
+        /// first open of the party picker does not pay Mono JIT, PortraitOutline PSO compilation, or first-time
+        /// UI Toolkit style/layout/mesh construction. Stage.Atlas remains null throughout.
+        /// </summary>
+        internal void WarmUpTick()
+        {
+            if (_warmDone || _shown != PickerMode.None || _layer.panel == null) return;
+            int step = _warmStep++;
+#if !ENABLE_IL2CPP
+            if (step < WarmJitTypes.Length)
+            {
+                PcMenuJit.CompileType(WarmJitTypes[step], null);
+                return;
+            }
+            step -= WarmJitTypes.Length;
+#endif
+            if (step == 0)
+            {
+                _stage.EnsureOutline();
+                return;
+            }
+            if (step == 1)
+            {
+                _stage.WarmOutlinePipeline();
+                return;
+            }
+            if (step == 2)
+            {
+                // Build UI Toolkit style resolution, text meshes and RenderChain once while effectively invisible
+                // (opacity > 0 so UI Toolkit does not cull it), then park off-screen on the next frame.
+                Ui.Text(_title, "Status");
+                Ui.Text(_prompt, "Choose a member");
+                Ui.Text(_hint, "Click a member to choose");
+                for (int i = 0; i < 7 && i < _slots.Length; i++)
+                    _slots[i].BindWarmSample();
+                _layer.style.translate = new Translate(0f, 0f);
+                _layer.style.opacity = 0.004f;
+                _panel.pickingMode = PickingMode.Ignore;
+                return;
+            }
+            for (int i = 0; i < _slots.Length; i++) _slots[i].Hide();
+            SetLayerShown(false);
+            _layoutDirty = true;
+            _warmDone = true;
         }
 
         internal void SyncLook()
@@ -146,7 +215,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// </summary>
         internal PickerMode Render(Snapshot s, FfxGame? game, UiText text, bool field, VisualElement? stripHost)
         {
-            if (!field && _shown == PickerMode.None && _owned == 0) return PickerMode.None;
+            if (!field && _shown == PickerMode.None && _owned == 0 && !_triangleOpen) return PickerMode.None;
             if (RenderCost == null) return RenderCore(s, game, text, field, stripHost);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             var shown = RenderCore(s, game, text, field, stripHost);
@@ -156,11 +225,13 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private PickerMode RenderCore(Snapshot s, FfxGame? game, UiText text, bool field, VisualElement? stripHost)
         {
-            int n = field && game != null && (s.Menus.MainMask & 0x20_005eu) != 0 ? game.PartyPickerState(_buffer) : 0;
+            bool triangleOpen = field && game != null && (s.Menus.MainMask & 0x20_005eu) != 0;
+            _triangleOpen = triangleOpen;
+            int n = triangleOpen ? game!.PartyPickerState(_buffer) : 0;
             if (n <= 0 || !_state.Decode(_buffer, n))
             {
                 _state.Clear();
-                Close();
+                Close(releaseTargets: !triangleOpen);
                 return PickerMode.None;
             }
             _driver.Observe(_state);
@@ -172,11 +243,13 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (look != _builtLook) { _builtLook = look; SyncLook(); }
             if (mode == PickerMode.None || _state.Aeons || _state.Rows == 0)
             {
-                // the main menu's option list: load the members' models and idles now, before a select opens
-                if (_state.Mode == PickerMode.None && _state.Rows > 0) Prefetch();
-                Close();
+                // the main menu's option list: load, warm-pose and warm-draw 1 member/frame before a select opens
+                if (_state.Mode == PickerMode.None && _state.Rows > 0) Prefetch(look == 1 ? ClassicBack : RemasteredBack);
+                Close(releaseTargets: false);
                 return PickerMode.None;
             }
+            // Cancel any in-flight early opacity warm-up immediately if the player opened the picker first.
+            if (!_warmDone) { _warmDone = true; _layer.style.opacity = 1f; }
             ulong key = PartyPickerModel.ChangeKey(_state, s, mode, look, text.Language);
             if (_hasChangeKey && key == _lastChangeKey && mode == _shown
                 && (mode != PickerMode.Page || ReferenceEquals(_lastStripHost, stripHost)))
@@ -188,16 +261,16 @@ namespace FFXU.Runtime.UI.PartyPicker
             _model.Build(_state, s, _names);
             if (_model.Rows.Count == 0)
             {
-                Close();
+                Close(releaseTargets: false);
                 return PickerMode.None;
             }
             var library = StateView3D.Instance?.Library;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            _stage.Show(_model.Rows, library, look == 1 ? ClassicBack : RemasteredBack);
+            _stage.Show(_model.Rows, library, look == 1 ? ClassicBack : RemasteredBack, animateOnlyMarked: mode == PickerMode.Page);
             ShowTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
             if (mode == PickerMode.Page)
             {
-                if (_shown is PickerMode.Select or PickerMode.Target) Ui.Show(_layer, false);
+                if (_layerShown) SetLayerShown(false);
                 _strip.Attach(stripHost!);
                 _strip.Present(_model);
                 SyncStripMarks();
@@ -205,7 +278,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             else
             {
                 _strip.Detach();
-                Ui.Show(_layer, true);
+                SetLayerShown(true);
                 long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
                 Present();
                 PresentTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1;
@@ -227,7 +300,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             return sb.ToString();
         }
 
-        private void Prefetch()
+        private void Prefetch(Color backdrop)
         {
             _prefetch.Clear();
             for (int i = 0; i < _state.Rows; i++)
@@ -235,12 +308,13 @@ namespace FFXU.Runtime.UI.PartyPicker
                 var name = PartyPickerState.ModelName(_state.Models[i]);
                 if (name.Length > 0) _prefetch.Add(name);
             }
-            _stage.Prefetch(StateView3D.Instance?.Library, _prefetch);
+            _stage.Prefetch(StateView3D.Instance?.Library, _prefetch, backdrop);
         }
 
-        private void Close()
+        private void Close(bool releaseTargets = true)
         {
-            if (_shown == PickerMode.None && !_strip.Attached && _owned == 0 && !_stage.Open) return;
+            bool stageHasTargets = releaseTargets && _stage.Atlas != null;
+            if (_shown == PickerMode.None && !_strip.Attached && _owned == 0 && !_stage.Open && !_layerShown && !stageHasTargets) return;
             if (_shown != PickerMode.None) Debug.Log("ffx: party picker: closed");
             _shown = PickerMode.None;
             _hover = -1;
@@ -249,8 +323,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             _driver.Reset();
             ClearOwned(null, TapAll);
             _strip.Detach();
-            _stage.Hide();
-            Ui.Show(_layer, false);
+            _stage.Hide(releaseTargets);
+            SetLayerShown(false);
             _layoutDirty = true;
         }
 
@@ -360,7 +434,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// </summary>
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
-            if (_shown == PickerMode.None && !_driver.Busy && _owned == 0) return;
+            if (_shown == PickerMode.None && !_driver.Busy && _owned == 0)
+            {
+                if (_triangleOpen && !blocked) _stage.PrefetchTick(StateView3D.Instance?.Library);
+                return;
+            }
             if (PumpCost == null) { PumpCore(host, s, blocked, now); return; }
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
             PumpCore(host, s, blocked, now);
@@ -553,6 +631,19 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (Model.style.height != h) Model.style.height = h;
                 var m = new StyleLength(gap ? PickerLayout.Gap : 0f);
                 if (Root.style.marginLeft != m) Root.style.marginLeft = m;
+            }
+
+            internal void BindWarmSample()
+            {
+                Ui.Show(Root, true);
+                Ui.Text(_name, "Tidus");
+                Ui.Text(_level, "S.Lv 99");
+                Ui.Text(_hp, "HP 9999/9999");
+                Ui.Text(_mp, "MP 999/999");
+                Fill(_hpBar, 1, 1);
+                Fill(_mpBar, 1, 1);
+                _shownLevel = -1;
+                _shownHp = _shownMaxHp = _shownMp = _shownMaxMp = uint.MaxValue;
             }
 
             internal void Hide() => Ui.Show(Root, false);

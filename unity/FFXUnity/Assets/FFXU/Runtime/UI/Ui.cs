@@ -442,6 +442,7 @@ namespace FFXU.Runtime.UI
                     _opening.Tick(host, game, Flash, now);
                 }
                 Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
+                if (Pause.Warm) _field?.Picker?.WarmUpTick();
                 if (host.StartupPackPending || host.View.Current is not { } s)
                 {
                     _fieldBackdrop.Tick(false);
