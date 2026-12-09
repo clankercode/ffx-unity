@@ -169,6 +169,52 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0f, r[1], "a capsule through the cloth is dropped");
         }
 
+        /// <summary>
+        /// The warp rule (<see cref="ClothFallback.PinJumpBind"/>): a frame snaps when a pin moved more than
+        /// max(4, 600 × game dt) bind units, dt the frame's elapsed game time before the step cap; paused, more than 40.
+        /// Asserted at the boundary in both solvers: a 343 ms stall (as in kino07, under the cut) allows 205.8 units,
+        /// so a 200-unit move (583 units/s of game time) keeps simulating and a 212-unit one (618 units/s) snaps. A
+        /// chocobo-fast 400 units/s at 60 fps (6.7 per frame) never snaps; a 15-unit teleport in one 60 fps frame does.
+        /// </summary>
+        [Test]
+        public void TheWarpRuleIsPinSpeedOverGameTime()
+        {
+            Assert.That(ClothFallback.PinJumpBind(0.343f), Is.EqualTo(205.8f).Within(0.01f));
+            Assert.That(ClothFallback.PinJumpBind(1f / 60f), Is.EqualTo(10f).Within(0.01f));
+            Assert.That(ClothFallback.PinJumpBind(1f / 1000f), Is.EqualTo(ClothFallback.PinJumpMinBind));
+            Assert.That(ClothFallback.PinJumpBind(0f), Is.EqualTo(ClothFallback.TeleportBind), "paused: the fixed warp");
+
+            bool Snaps(float stallMove, float dt)
+            {
+                var t = Sheet(3, 5);
+                var managed = Rig(t, out var boneA);
+                var burst = Rig(t, out var boneB);
+                for (int f = 0; f < 30; f++)
+                {
+                    // a chocobo-fast run: 400 units/s
+                    boneA.position = boneB.position = new Vector3(f * 400f / 60f, 0f, 0f);
+                    Step(managed, 1f / 60f);
+                    JobStep(burst, 1f / 60f);
+                    Assert.IsFalse(f > 0 && (managed.Snapped || burst.Snapped), $"frame {f}: 400 units/s does not snap");
+                }
+                boneA.position += new Vector3(stallMove, 0f, 0f); boneB.position = boneA.position;
+                Step(managed, dt);
+                JobStep(burst, dt);
+                Assert.AreEqual(managed.Snapped, burst.Snapped, "both solvers apply the same rule");
+                Assert.That(burst.PinMove, Is.EqualTo(managed.PinMove).Within(1e-3f));
+                Assert.That(managed.PinMove, Is.EqualTo(stallMove).Within(0.01f));
+                foreach (var st in new[] { managed, burst })
+                    for (int i = 0; i < t.Count; i++) Assert.IsTrue(float.IsFinite(st.X[i].x), "finite either way");
+                if (managed.Snapped)
+                    foreach (var st in new[] { managed, burst }) Assert.That(MaxEdgeStretch(st), Is.LessThan(1.1f), "a snap starts clean");
+                return managed.Snapped;
+            }
+            Assert.IsFalse(Snaps(200f, 0.343f), "a 343 ms stall, 200 units (583/s): simulated");
+            Assert.IsTrue(Snaps(212f, 0.343f), "a 343 ms stall, 212 units (618/s): snaps");
+            Assert.IsFalse(Snaps(9.5f, 1f / 60f), "one 60 fps frame, 9.5 units (570/s): simulated");
+            Assert.IsTrue(Snaps(15f, 1f / 60f), "one 60 fps frame, 15 units (900/s): a teleport, snaps");
+        }
+
         [Test]
         public void PausedHoldsAndAWarpSnapsWithoutStretch()
         {
@@ -270,8 +316,11 @@ namespace FFXU.Tests.EditMode
             for (int f = 0; f < 60; f++) Step(st, 1f / 60f);
             st.Running = false;                      // skipped: off screen
             bone.position += new Vector3(30f, 0f, 5f);  // walked on while unseen
-            JobStep(st, 1f / 60f);
+            JobStep(st, 1f / 60f, reentry: true);
             Assert.IsTrue(st.Snapped, "the first frame back starts again");
+            // a hard gate on the first drawn frame (not a share of edges): one popping surface is visible
+            Assert.That(MaxEdgeStretch(st), Is.LessThanOrEqualTo(1.5f));
+            Assert.That(st.MaxStretch, Is.LessThanOrEqualTo(1.5f), "the solver's own measure agrees");
             Assert.That(MaxEdgeStretch(st), Is.LessThan(1.1f));
             Assert.That(st.MaxSpeed, Is.LessThan(1f), "a restart has no velocity");
             for (int i = 0; i < t.Count; i++) Assert.That(Vector3.Distance(st.X[i], bone.position), Is.LessThan(10f), $"slot {i} hangs at the body");
@@ -281,7 +330,7 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>One frame through the Burst job, as ClothView steps it.</summary>
-        private static void JobStep(ClothFallback.State st, float dt, bool snap = false)
+        private static void JobStep(ClothFallback.State st, float dt, bool snap = false, bool reentry = false, uint update = 0)
         {
             var results = new List<ClothFallbackJob.Result>();
             ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear();
@@ -290,7 +339,132 @@ namespace FFXU.Tests.EditMode
             ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(dt); ClothFallbackJob.BatchStart.Add(start);
             ClothFallbackJob.Run(results);
             Assert.AreEqual(0, results[0].Status & ClothFallbackJob.SkinBad);
-            ClothFallback.AfterJob(st, results[0], start, 0);
+            ClothFallback.AfterJob(st, results[0], start, update, reentry);
+        }
+
+        /// <summary>
+        /// Back on screen after the game last drew the character (it kept the game's cloth then): those texels are from
+        /// before the cull and somewhere else, so the restart settles from this frame's skin, not from them.
+        /// </summary>
+        [Test]
+        public void ComingBackOnScreenIgnoresOldGameCloth()
+        {
+            var t = Sheet(3, 5);
+            var st = Rig(t, out var bone);
+            for (int f = 0; f < 60; f++) Step(st, 1f / 60f);
+            // the game's cloth of 2 updates ago (within the usual 3-update grace), 200 units from where the body is now
+            var far = new Vector4[2 * t.Count];
+            for (int i = 0; i < t.Count; i++)
+            {
+                var g = new Vector4(st.X[i].x - 200f, st.X[i].y, st.X[i].z, 1f);
+                far[2 * i] = g; far[2 * i + 1] = g;
+            }
+            st.GameCur = new Vector4[t.Count]; st.GamePrev = new Vector4[t.Count];
+            for (int i = 0; i < t.Count; i++) { st.GameCur[i] = far[2 * i + 1]; st.GamePrev[i] = far[2 * i]; }
+            st.GameUpdate = 98; st.HasGame = true;
+            st.Running = false;
+            JobStep(st, 1f / 60f, reentry: true, update: 100);
+            Assert.IsTrue(st.Snapped);
+            for (int i = 0; i < t.Count; i++)
+                Assert.That(Vector3.Distance(st.X[i], bone.position), Is.LessThan(10f), $"slot {i} settles at the body, not at the old cloth");
+            Assert.That(st.MaxStretch, Is.LessThanOrEqualTo(1.5f));
+            Assert.IsFalse(st.StartedFromGame, "back on screen: the game's texels of 2 updates ago are not used");
+
+            // a plain restart (a cut while drawn) still starts from the same texels: within the 3-update grace it takes
+            // the game's cloth, and its tethers pull it back to the body in the few reconcile steps
+            st.Running = false;
+            JobStep(st, 1f / 60f, update: 100);
+            Assert.IsTrue(st.Snapped);
+            Assert.IsTrue(st.StartedFromGame, "a cut while drawn starts from the game's cloth of 2 updates ago");
+            for (int i = 0; i < t.Count; i++)
+                Assert.That(Vector3.Distance(st.X[i], bone.position), Is.LessThan(10f), $"slot {i} is held by its tether");
+
+            // and a game update older than the grace is not used even then
+            st.Running = false;
+            JobStep(st, 1f / 60f, update: 102);
+            Assert.IsFalse(st.StartedFromGame, "texels 4 updates old are past the grace");
+
+            // back on screen in the update the game wrote them: those texels are used
+            st.Running = false;
+            JobStep(st, 1f / 60f, reentry: true, update: 98);
+            Assert.IsTrue(st.StartedFromGame, "back on screen: this update's game cloth is used");
+        }
+
+        /// <summary>
+        /// A welded pair (two free slots at one point, a zero-length edge between them) steps 100 frames of swinging
+        /// in both solvers and stays finite: no normalize of a zero vector, no divide by a zero length.
+        /// </summary>
+        [Test]
+        public void AWeldedPairStaysFiniteForAHundredFrames()
+        {
+            // a 2 × 3 sheet whose two bottom slots sit at one point
+            var verts = new List<Vector3> { new(0, 0, 0), new(1, 0, 0), new(0, 0, 1), new(1, 0, 1), new(0.5f, 0, 2), new(0.5f, 0, 2) };
+            var u = new List<float>(); var red = new List<float>();
+            var weights = new BoneWeight[verts.Count];
+            for (int i = 0; i < verts.Count; i++)
+            {
+                u.Add(10 + i); red.Add(i < 2 ? 0.2f : 1f);
+                weights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int> { 0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5, 2, 4, 5 };
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, verts.Count, null);
+            Assert.IsNotNull(t);
+            bool welded = false;
+            for (int e = 0; e < t!.EdgeLen.Length; e++) welded |= t.EdgeLen[e] < 1e-6f;
+            Assert.IsTrue(welded, "the sheet has a zero-length edge");
+            var managed = Rig(t, out var boneA);
+            var burst = Rig(t, out var boneB);
+            for (int f = 0; f < 100; f++)
+            {
+                var p = new Vector3(2f * Mathf.Sin(f * 0.2f), 0f, Mathf.Cos(f * 0.15f));
+                boneA.position = p; boneB.position = p;
+                Step(managed, 1f / 60f);
+                JobStep(burst, 1f / 60f);
+                for (int i = 0; i < t.Count; i++)
+                {
+                    Assert.IsTrue(float.IsFinite(managed.X[i].x) && float.IsFinite(managed.X[i].y) && float.IsFinite(managed.X[i].z), $"managed frame {f} slot {i}");
+                    Assert.IsTrue(float.IsFinite(burst.X[i].x) && float.IsFinite(burst.X[i].y) && float.IsFinite(burst.X[i].z), $"Burst frame {f} slot {i}");
+                }
+                Assert.IsFalse(burst.Snapped && f > 0, $"frame {f}: no restart from a non-finite step");
+            }
+            Assert.That(managed.MaxStretch, Is.LessThan(3f));
+            Assert.That(burst.MaxStretch, Is.LessThan(3f));
+        }
+
+        /// <summary>
+        /// Meshes join two vertices at one point with a zero-length edge. A tiny gap there is not a visible stretch, so
+        /// edges shorter than <see cref="ClothFallback.WeldedBind"/> are left out of the measure (a 1,000× reading came from them).
+        /// </summary>
+        [Test]
+        public void AZeroLengthEdgeDoesNotReadAsAHugeStretch()
+        {
+            // a 3 × 4 sheet whose last row repeats the row before it: zero-length edges between them
+            var verts = new List<Vector3>(); var u = new List<float>(); var red = new List<float>();
+            int w = 3, h = 4;
+            var weights = new BoneWeight[w * h];
+            for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+            {
+                verts.Add(new Vector3(c, 0f, Mathf.Min(r, h - 2)));
+                u.Add(10 + r * w + c);
+                red.Add(r == 0 ? 0.2f : 1f);
+                weights[r * w + c] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < h; r++)
+            for (int c = 0; c + 1 < w; c++)
+            {
+                int a = r * w + c, b = a + 1, d = a + w, e = d + 1;
+                tris.Add(a); tris.Add(d); tris.Add(b); tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, w * h, null);
+            Assert.IsNotNull(t);
+            bool zero = false;
+            for (int e = 0; e < t!.EdgeLen.Length; e++) zero |= t.EdgeLen[e] < 1e-6f;
+            Assert.IsTrue(zero, "the mesh has a zero-length edge");
+            var st = Rig(t, out _);
+            for (int f = 0; f < 90; f++) JobStep(st, 1f / 60f);
+            Assert.That(st.MaxStretch, Is.LessThan(3f), "a gap at a joined point reads small");
         }
 
         /// <summary>The Burst step and the managed step agree frame by frame (a swing against a capsule, a pause, a warp).</summary>
@@ -451,7 +625,8 @@ namespace FFXU.Tests.EditMode
                 var cloth = HighDetailClothRetarget.GetOrBuild(low, lowPath, high, highPath, skel);
                 foreach (var (model, path, swapped) in new[] { (low, lowPath, false), (high, highPath, true) })
                 {
-                    int matched = 0, total = 0, free = 0;
+                    int matched = 0, total = 0, free = 0, zeroEdges = 0, edges = 0, welded = 0, under2 = 0;
+                    float shortest = float.MaxValue;
                     foreach (var (mesh, prim, surface, topo) in HighDetailClothRetarget.FallbackTopologies(path))
                     {
                         parts++; total++;
@@ -464,6 +639,16 @@ namespace FFXU.Tests.EditMode
                                 Assert.That(topo.Anchor[i], Is.GreaterThanOrEqualTo(0), $"{model} m{mesh}p{prim} slot {i} unanchored");
                         fallbacks++;
                         free += topo.Free;
+                        // edge lengths in bind units: welded pairs (left out of the stretch measure) and the shortest real edge
+                        for (int e = 0; e < topo.EdgeLen.Length; e++)
+                        {
+                            if (topo.Pinned[topo.EdgeA[e]] && topo.Pinned[topo.EdgeB[e]]) continue;
+                            edges++;
+                            float len = topo.EdgeLen[e];
+                            if (len < 1e-4f) welded++;
+                            if (len < ClothFallback.WeldedBind) zeroEdges++;
+                            else { shortest = Mathf.Min(shortest, len); if (len < 2f * ClothFallback.WeldedBind) under2++; }
+                        }
                         if (topo.AutoPins > 0) autoPinned++;
                         if (swapped && !transfer)
                             TestContext.WriteLine($"  {high} m{mesh}p{prim} ({surface.Count} slots, {topo.Pins} pins, {topo.AutoPins} auto): " +
@@ -472,6 +657,14 @@ namespace FFXU.Tests.EditMode
                     TestContext.WriteLine(swapped
                         ? $"{high}: cloth parts {total}, game cloth via transfer {matched}, C# cloth only {total - matched}, free slots {free}"
                         : $"{low}: cloth parts {total}, all game cloth (C# cloth when camera-culled), free slots {free}");
+                    TestContext.WriteLine($"  {model} edges: {edges} measured, {zeroEdges} under {ClothFallback.WeldedBind} left out " +
+                        $"({welded} of them welded, under 1e-4), {under2} measured under {2f * ClothFallback.WeldedBind}, shortest measured " +
+                        (shortest < float.MaxValue ? $"{shortest:F4}" : "none") + " bind units");
+                    // the cut-off's blind spot: an edge left out (shorter than WeldedBind) stretched to the orbit gate's 3×
+                    // opens a gap of at most 2 × WeldedBind = 0.02 bind units, under a pixel at any camera; and few are left out
+                    if (edges > 0)
+                        Assert.That(zeroEdges, Is.LessThanOrEqualTo(edges / 20),
+                            $"{model}: more than 5 % of the edges are under the welded cut-off and left out of the stretch measure");
                 }
             }
             TestContext.WriteLine($"census: {parts} parts, {transfers} transfers, {fallbacks} with a C# cloth, {autoPinned} pinned at their bone");

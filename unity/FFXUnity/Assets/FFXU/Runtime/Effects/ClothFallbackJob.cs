@@ -28,12 +28,16 @@ namespace FFXU.Runtime.Effects
             public int Slot, Count, Edge, EdgeCount, Cap, CapCount, Matrix, MatrixCount;
             public int Rigid, Running;
             public float Dt, Scale;
+            /// <summary>The frame's elapsed game time before the <see cref="ClothFallback.StepSeconds"/> cap (the warp rule).</summary>
+            public float GameDt;
         }
 
         internal struct Result
         {
             public int Status, Edges, Stretched;
             public float MaxStretch, MaxSpeed;
+            /// <summary>Farthest a pin moved this frame (bind units).</summary>
+            public float PinMove;
         }
 
         // flags per slot: bit 0 used (Rep >= 0), bit 1 pinned
@@ -120,7 +124,7 @@ namespace FFXU.Runtime.Effects
                 {
                     Slot = slot, Count = count, Edge = edge, EdgeCount = ec, Cap = cap, CapCount = st.CapCount,
                     Matrix = mat, MatrixCount = mc, Rigid = st.Bones == null ? 1 : 0, Running = start ? 0 : 1,
-                    Dt = ClothFallback.StepSeconds(BatchDt[k]), Scale = st.Scale,
+                    Dt = ClothFallback.StepSeconds(BatchDt[k]), GameDt = Math.Max(0f, BatchDt[k]), Scale = st.Scale,
                 };
                 slot += count; edge += ec; cap += st.CapCount; mat += Math.Max(1, mc);
             }
@@ -221,11 +225,12 @@ namespace FFXU.Runtime.Effects
                     Skin[o + i] = s;
                 }
                 if (t.Running == 0) { r.Status = NeedsStart; Results[k] = r; return; }
-                // ---- a warp of a pin snaps ----
-                float warp = ClothFallback.TeleportBind * t.Scale;
+                // ---- a pin too fast for the cloth (a warp, or a stall's motion in a capped step) snaps ----
+                float pin2 = 0f;
                 for (int i = 0; i < n; i++)
-                    if ((Flags[o + i] & 3) == 3 && math.lengthsq(Skin[o + i] - SkinPrev[o + i]) > warp * warp)
-                    { r.Status = NeedsStart; Results[k] = r; return; }
+                    if ((Flags[o + i] & 3) == 3) pin2 = math.max(pin2, math.lengthsq(Skin[o + i] - SkinPrev[o + i]));
+                r.PinMove = t.Scale > 0f ? math.sqrt(pin2) / t.Scale : 0f;
+                if (r.PinMove > ClothFallback.PinJumpBind(t.GameDt)) { r.Status = NeedsStart; Results[k] = r; return; }
                 if (t.Dt > 0f)
                 {
                     Integrate(t);
@@ -241,7 +246,7 @@ namespace FFXU.Runtime.Effects
                 for (int e = 0; e < t.EdgeCount; e++)
                 {
                     int a = o + EdgeA[t.Edge + e], b = o + EdgeB[t.Edge + e];
-                    if ((Flags[a] & 2) != 0 && (Flags[b] & 2) != 0) continue;
+                    if ((Flags[a] & 2) != 0 && (Flags[b] & 2) != 0 || EdgeLen[t.Edge + e] < ClothFallback.WeldedBind) continue;
                     float rest = math.max(EdgeLen[t.Edge + e] * t.Scale, math.distance(Skin[a], Skin[b]));
                     if (rest <= 1e-6f) continue;
                     float q = math.distance(X[a], X[b]) / rest;
