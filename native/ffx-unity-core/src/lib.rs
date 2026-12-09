@@ -54,6 +54,7 @@ mod platform;
 mod sensor; // lane B48 (sensor)
 mod shop; // lane B102 (shop)
 mod snapshots;
+mod spoil_gear; // lane B182 (menus-2): the results screen's gear won, with abilities
 mod state;
 mod stretch;
 mod talk_targets; // lane B70 (click-to-move)

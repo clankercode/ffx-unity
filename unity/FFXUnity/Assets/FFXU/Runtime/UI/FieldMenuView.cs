@@ -117,6 +117,7 @@ namespace FFXU.Runtime.UI
         {
             _grid.Dispose();
             _picker.Dispose();
+            _equipment.Dispose();
         }
 
         /// <summary>

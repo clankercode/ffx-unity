@@ -38,6 +38,7 @@ namespace FFXU.Runtime.SelfTests
         private string? _shotsDir;
         private double _costSeconds;
         private bool _hurt, _done;
+        private float _emptyHeight, _fullHeight;
         private int _waitSerial;
         private readonly SelfTestProgress _stall = new("Abilities");
         private readonly List<string> _summary = new();
@@ -127,6 +128,7 @@ namespace FFXU.Runtime.SelfTests
             }
             if (_done) yield break;
             if (members > 1 && seen.Count < Math.Min(members, 2)) { Finish(false, $"visited {seen.Count} of {members} members"); yield break; }
+            if (_emptyHeight > 0) _summary.Add($"panel {_emptyHeight:0.#} px empty, {_fullHeight:0.#} px full");
             _summary.Add($"members {seen.Count}/{members} via {(ui!.Field.Picker.StripOpen ? "B150 strip" : "page buttons")}");
 
             // 3. a field spell: refused on a full target, cast on a hurt one; refused at the list when nobody needs it
@@ -161,6 +163,11 @@ namespace FFXU.Runtime.SelfTests
             string name = m.MemberName;
             Debug.Log($"ffx selftest abilities: member {name} chr={st.Chr} rows={st.RowCount} greyed={greyed} {m.MemberMp} "
                 + $"tabs={m.Tabs.Count} desc='{Trim(m.Description)}'");
+            // lane B182: one size whatever the list holds (an empty list was taller than a full one, owner 2026-12-09)
+            float height = page.PanelBounds.height;
+            if (st.RowCount == 0) _emptyHeight = height; else _fullHeight = Math.Max(_fullHeight, height);
+            if (_emptyHeight > 0 && _fullHeight > 0 && Math.Abs(_emptyHeight - _fullHeight) > 1f)
+            { Finish(false, $"panel height differs: empty list {_emptyHeight:0.#} px, full list {_fullHeight:0.#} px"); yield break; }
             if (st.RowCount == 0)
             {
                 if (m.EmptyMessage.Length == 0) { Finish(false, $"{name}: no rows and no empty message"); yield break; }
