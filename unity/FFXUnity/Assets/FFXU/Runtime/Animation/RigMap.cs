@@ -74,7 +74,16 @@ namespace FFXU.Runtime.Animation
         {
             public readonly string Name;
             public readonly int[] Elements;
-            public Chain(string name, int[] elements) { Name = name; Elements = elements; }
+            /// <summary>Game-space global rest positions and rotations per joint (length matches <see cref="Elements"/>).</summary>
+            public readonly Vector3[] RestPositions;
+            public readonly Quaternion[] RestRotations;
+            public Chain(string name, int[] elements, Vector3[]? restPositions = null, Quaternion[]? restRotations = null)
+            {
+                Name = name;
+                Elements = elements;
+                RestPositions = restPositions ?? Array.Empty<Vector3>();
+                RestRotations = restRotations ?? Array.Empty<Quaternion>();
+            }
         }
 
         internal readonly struct Socket
@@ -128,10 +137,16 @@ namespace FFXU.Runtime.Animation
                 var elements = c.elements ?? Array.Empty<int>();
                 var joints = c.joints ?? Array.Empty<JointJson>();
                 if (joints.Length != elements.Length) { error = $"chain {c.name}: {joints.Length} joints for {elements.Length} elements"; return null; }
+                var restPos = new Vector3[joints.Length];
+                var restRot = new Quaternion[joints.Length];
                 for (int k = 0; k < joints.Length; k++)
-                    if (joints[k] == null || joints[k].element != elements[k] || !Vec3(joints[k].rest_position, out _) || !Quat(joints[k].rest_rotation, out _))
+                {
+                    if (joints[k] == null || joints[k].element != elements[k]
+                        || !Vec3(joints[k].rest_position, out restPos[k])
+                        || !Quat(joints[k].rest_rotation, out restRot[k]))
                     { error = $"chain {c.name}: joint {k} does not match its element"; return null; }
-                chains[i] = new Chain(c.name ?? "", elements);
+                }
+                chains[i] = new Chain(c.name ?? "", elements, restPos, restRot);
             }
             var sockets = new Socket[j.sockets?.Length ?? 0];
             for (int i = 0; i < sockets.Length; i++)
@@ -206,6 +221,14 @@ namespace FFXU.Runtime.Animation
         {
             foreach (var c in Chains) if (c.Name == name) return c.Elements;
             return Array.Empty<int>();
+        }
+
+        /// <summary>Looks up chain <paramref name="name"/> with its rest poses.</summary>
+        public bool TryChain(string name, out Chain chain)
+        {
+            foreach (var c in Chains) if (c.Name == name) { chain = c; return true; }
+            chain = default;
+            return false;
         }
 
         /// <summary>
