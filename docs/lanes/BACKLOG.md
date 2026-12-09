@@ -727,6 +727,22 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`.
+- **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
+  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
+- **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
+  `saves-anywhere-2`** (Opus medium).
+- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
+- **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
+- **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).
+  **Lane B190 `speed-fixes`** (Opus medium).
+- **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
+- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
+- **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
+  own Neon session; left for it.
+
 ## Owner bug reports 2026-12-09 (B169 review run, B170 run)
 
 - **Back faces on stand-in heads and see-through fiends** (Water Flan). **Lane B174 `backfaces`** (Opus; brief
