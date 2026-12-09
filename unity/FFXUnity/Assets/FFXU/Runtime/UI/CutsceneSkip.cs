@@ -58,6 +58,12 @@ namespace FFXU.Runtime.UI
         internal const int ConfirmTapHoldUpdates = 1;
         /// <summary>Menu slot 0x16: <c>TkMenuCtrlTuto</c>, the game's tutorial controller (sphere grid tutorial).</summary>
         internal const uint TutorialMenuMask = 1u << 0x16;
+        /// <summary>
+        /// Lane B196: the menu slots the tutorial controller runs beside slot 0x16 (its table at <c>0x00c5a868</c>:
+        /// 7 Aeons, 9 Customize, 0x15 Overdrive; 0x13, the grid, keeps its own rule below). Under the controller they
+        /// are the tutorial's own screens, not a menu the player opened, so a skip runs through them.
+        /// </summary>
+        internal const uint TutorialSectionMask = (1u << 7) | (1u << 9) | (1u << 0x15);
         /// <summary>Menu slot 0x13: the sphere grid screen.</summary>
         internal const uint GridMenuMask = 1u << 0x13;
         /// <summary>Game updates to hold each tutorial Confirm tap (2, the probe's hold; 1 can be missed at 8x).</summary>
@@ -170,7 +176,7 @@ namespace FFXU.Runtime.UI
             // Only the tutorial's own grid (both slots) is allowed. A grid without the tutorial
             // controller, or the tutorial controller with a half-open grid, still stops as Menu.
             if ((m.MainMask & GridMenuMask) != 0 && !tutorialGrid) return true;
-            uint allowed = TutorialMenuMask | (tutorialGrid ? GridMenuMask : 0u);
+            uint allowed = TutorialMenuMask | (tutorialGrid ? GridMenuMask : 0u) | (tutorial ? TutorialSectionMask : 0u);
             return (m.MainMask & ~allowed) != 0
                 || m.EscMenu
                 || SaveLoadView.MachineShowsScreen(m.SaveState)
@@ -299,6 +305,7 @@ namespace FFXU.Runtime.UI
             _clock = null;
             ResetWaitingWindow();
             clearTap?.Invoke(ConfirmScan);
+            clearTap?.Invoke(PcMenuRouting.CancelScan); // lane B196: a tutorial section's Cancel tap
             // If the user/dev panel explicitly changed speed away from SkipSpeed while skipping, keep their choice.
             if (currentSpeed == null || Math.Abs(currentSpeed.Value - SkipSpeed) <= 1e-6)
                 setSpeed?.Invoke(SavedSpeed);
@@ -347,6 +354,17 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Lane B196: the key a tutorial tap sends. A message waiting gets Confirm. A tutorial section (Aeons, Customize,
+        /// Overdrive: an interactive menu the controller runs) with nothing waiting gets Cancel, which backs out of it as
+        /// the player would; the controller then ends and restores the player's save itself (<c>TkMenuCtrlTuto</c>
+        /// state 10), so the state after a skip is the state after playing it through. Anything else (the grid's
+        /// demonstrations, the final confirmation) gets Confirm as before.
+        /// </summary>
+        internal static int TutorialKey(Snapshot s, bool messageWaiting) =>
+            !messageWaiting && TutorialActive(s) && (s.Menus.MainMask & TutorialSectionMask) != 0
+                ? PcMenuRouting.CancelScan : ConfirmScan;
+
+        /// <summary>
         /// Advances the tutorial with the game's own Confirm key. Tutorial messages are state 2 with or without
         /// the usual waiting bit; the tutorial's grid demonstrations and final confirmation have no message at
         /// all, so those states get the same plain Confirm a player would press. The hold is the tutorial's
@@ -383,7 +401,7 @@ namespace FFXU.Runtime.UI
             _tutorialWaitingWindow = -1;
             _tutorialWaitingUpdate = 0;
             _tutorialWaitingCount = 0;
-            tapConfirm?.Invoke(ConfirmScan, TutorialTapHoldUpdates);
+            tapConfirm?.Invoke(TutorialKey(s, waitingWindow >= 0), TutorialTapHoldUpdates);
             return true;
         }
 

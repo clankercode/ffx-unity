@@ -483,6 +483,18 @@ namespace FFXU.Runtime.UI
             return result;
         }
 
+        /// <summary>
+        /// Lane B196: "Skip tutorial" (its button, End, L3, or the auto-skip setting). Starts the cutscene skip's tutorial
+        /// path while the game's tutorial controller (slot 0x16) runs; never cancels a running skip (the chord does).
+        /// </summary>
+        internal CutsceneSkip.TriggerResult SkipTutorial(GameHost host, FfxGame game)
+        {
+            if (_skip.Active || host == null || game == null) return CutsceneSkip.TriggerResult.Ignored;
+            var s = host.View.Current;
+            if (s == null || !(CutsceneSkip.TutorialActive(s) || CutsceneSkip.TutorialGridOpen(s))) return CutsceneSkip.TriggerResult.Ignored;
+            return TriggerCutsceneSkip(host, game);
+        }
+
         internal bool CancelSkip(FfxGame game, CutsceneSkip.StopReason reason)
         {
             if (game != null) _game = game;
