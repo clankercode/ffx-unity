@@ -95,6 +95,16 @@ namespace FFXU.Runtime.Effects
             public int Used, Free, Pins, AutoPins;
             /// <summary>Distinct bones the slots are skinned to.</summary>
             public int[] Bones = Array.Empty<int>();
+            /// <summary>Per slot for the Burst step: bit 0 used, bit 1 pinned (built once).</summary>
+            internal byte[]? Flags;
+        }
+
+        internal static byte[] Flags(Topology t)
+        {
+            if (t.Flags != null && t.Flags.Length == t.Count) return t.Flags;
+            var f = new byte[t.Count];
+            for (int i = 0; i < t.Count; i++) f[i] = (byte)((t.Rep[i] >= 0 ? 1 : 0) | (t.Pinned[i] ? 2 : 0));
+            return t.Flags = f;
         }
 
         /// <summary>
@@ -574,18 +584,73 @@ namespace FFXU.Runtime.Effects
             return r;
         }
 
+        /// <summary>
+        /// The Burst step's half of <see cref="SkinNow"/>: the skin matrices, scale and capsules of this frame, without
+        /// skinning the slots (the job does). False when the surface has no usable skin.
+        /// </summary>
+        internal static bool PoseNow(State st)
+        {
+            var t = st.Topo!;
+            if (st.Bones != null && st.Bindposes != null)
+            {
+                SkinMatrices(st);
+                float scale = 0f;
+                int k = 0;
+                for (int i = 0; i < t.Count && k < 4; i++)
+                {
+                    if (t.Rep[i] < 0) continue;
+                    var w = t.Weights[i];
+                    if (w.weight0 <= 0) continue;
+                    var m = st.SkinM[w.boneIndex0];
+                    scale += new Vector3(m.m00, m.m10, m.m20).magnitude;
+                    k++;
+                }
+                st.Scale = k > 0 ? scale / k : 1f;
+                SkinCapsules(st);
+            }
+            else if (st.Rigid != null)
+            {
+                var m = st.Rigid.localToWorldMatrix;
+                if (st.SkinM.Length < 1) st.SkinM = new Matrix4x4[1];
+                st.SkinM[0] = m;
+                st.Scale = new Vector3(m.m00, m.m10, m.m20).magnitude;
+                st.CapCount = 0;
+            }
+            else return false;
+            return st.Scale > 1e-6f && float.IsFinite(st.Scale);
+        }
+
+        private static void SkinMatrices(State st)
+        {
+            foreach (int b in st.SkinBones)
+            {
+                if ((uint)b >= (uint)st.Bones!.Length) continue;
+                var bone = st.Bones[b];
+                st.SkinM[b] = bone != null ? bone.localToWorldMatrix * st.Bindposes![b] : Matrix4x4.identity;
+            }
+        }
+
+        private static void SkinCapsules(State st)
+        {
+            st.CapCount = 0;
+            for (int c = 0; c < st.Capsules.Length; c++)
+            {
+                if (st.CapsuleRadius[c] <= 0f) continue;
+                var m = st.SkinM[st.Capsules[c].Bone];
+                st.CapA[st.CapCount] = m.MultiplyPoint3x4(st.Capsules[c].A);
+                st.CapB[st.CapCount] = m.MultiplyPoint3x4(st.Capsules[c].B);
+                st.CapR[st.CapCount] = st.CapsuleRadius[c] * st.Scale;
+                st.CapCount++;
+            }
+        }
+
         /// <summary>Skins the surface's slots (and the capsules) with the bones as drawn this frame.</summary>
         internal static bool SkinNow(State st)
         {
             var t = st.Topo!;
             if (st.Bones != null && st.Bindposes != null)
             {
-                foreach (int b in st.SkinBones)
-                {
-                    if ((uint)b >= (uint)st.Bones.Length) continue;
-                    var bone = st.Bones[b];
-                    st.SkinM[b] = bone != null ? bone.localToWorldMatrix * st.Bindposes[b] : Matrix4x4.identity;
-                }
+                SkinMatrices(st);
                 float scale = 0f;
                 int k = 0;
                 for (int i = 0; i < t.Count; i++)
@@ -663,6 +728,27 @@ namespace FFXU.Runtime.Effects
             }
             Array.Copy(st.Skin, st.SkinPrev, t.Count);
             Measure(st);
+        }
+
+        /// <summary>
+        /// After <see cref="ClothFallbackJob.Run"/> skinned (and, unless it had to start, stepped) the surface: a start
+        /// (first frame, cut, warp, non-finite) runs here as in <see cref="Advance"/>; otherwise the job's diagnostics.
+        /// </summary>
+        internal static void AfterJob(State st, ClothFallbackJob.Result r, bool start, uint update)
+        {
+            var t = st.Topo!;
+            st.Snapped = false;
+            if (start || (r.Status & (ClothFallbackJob.NeedsStart | ClothFallbackJob.NotFinite)) != 0)
+            {
+                Start(st, update, (r.Status & ClothFallbackJob.NotFinite) != 0 ? 0u : 3u);
+                st.Snapped = true;
+                st.HasSkinPrev = true;
+                Array.Copy(st.Skin, st.SkinPrev, t.Count);
+                Measure(st);
+                return;
+            }
+            Array.Copy(st.Skin, st.SkinPrev, t.Count);
+            st.MaxStretch = r.MaxStretch; st.MaxSpeed = r.MaxSpeed; st.Edges = r.Edges; st.Stretched = r.Stretched;
         }
 
         private static void Start(State st, uint update, uint gameGap)
