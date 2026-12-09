@@ -923,6 +923,59 @@ namespace FFXU.Runtime.Looks.Fire
             }
             string summary = $"weapon-fire draws={fireDraws} unset/origin verts={unsetVerts} flames={flamesTotal} outside-weapon={flamesOutside}";
             census.AppendLine(summary);
+            // --torch-bob-weapon-cost=S: S seconds uncapped with Remastered weapon fire off, then on, in the same
+            // running battle (attacks continue): main-thread work less present waits, render thread, GPU
+            int costSeconds = Math.Max(0, GameSettings.Int("torch-bob-weapon-cost", 0));
+            if (costSeconds > 0 && host.View.Current is { } cs && cs.World.Battle)
+            {
+                int prevRate = Application.targetFrameRate, prevVsync = QualitySettings.vSyncCount;
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+                using var gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time", 1);
+                using var main = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Frame Time", 1);
+                using var render = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time", 1);
+                using var wait = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Present Wait Time", 1);
+                bool keep = FireLook.WeaponFireEnabled;
+                try
+                {
+                    foreach (bool on in new[] { false, true, false, true })
+                    {
+                        FireLook.WeaponFireEnabled = on;
+                        for (double w0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - w0 < 1.0;)
+                            yield return null;
+                        var mainWork = new List<double>(4096);
+                        var renderMs = new List<double>(4096);
+                        var gpuMs = new List<double>(4096);
+                        int flamesSeen = 0;
+                        for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < costSeconds;)
+                        {
+                            if (attack && Time.realtimeSinceStartupAsDouble > attackAt && host.View.Current is { } s && s.Menus.BattleWindow != 0)
+                            {
+                                host.TapUpdates(s.Menus.BattleDepth == 0 && s.Menus.BattleCursor != 0 ? 0xc8 : 0x1c, 1);
+                                attackAt = Time.realtimeSinceStartupAsDouble + 0.45;
+                            }
+                            yield return null;
+                            double m = main.LastValue * 1e-6, wt = wait.LastValue * 1e-6;
+                            double r = render.LastValue * 1e-6, gg = gpu.LastValue * 1e-6;
+                            if (m > 0) mainWork.Add(Math.Max(0.0, m - Math.Max(0.0, wt)));
+                            if (r > 0) renderMs.Add(r);
+                            if (gg > 0) gpuMs.Add(gg);
+                            flamesSeen = Math.Max(flamesSeen, fireRt.Fire?.ActiveWeaponFires ?? 0);
+                        }
+                        string line = string.Format(CultureInfo.InvariantCulture,
+                            "cost weapon-fire={0}: n={1} mainWork {2} render {3} gpu {4} max-flames={5}",
+                            on ? "on" : "off", mainWork.Count, FmtStats(mainWork), FmtStats(renderMs), FmtStats(gpuMs), flamesSeen);
+                        census.AppendLine(line);
+                        Debug.Log("ffxu weapon-fire " + line);
+                    }
+                }
+                finally
+                {
+                    FireLook.WeaponFireEnabled = keep;
+                    QualitySettings.vSyncCount = prevVsync;
+                    Application.targetFrameRate = prevRate;
+                }
+            }
             File.WriteAllText(Path.Combine(_outDir, "weapon-census.txt"), census.ToString());
             Finish(true, summary + $" out={_outDir}");
         }

@@ -208,6 +208,9 @@ turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's wea
 unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
 weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
 `blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+`--torch-bob-weapon-cost=S` then measures S seconds each of weapon fire off, on, off, on in the running battle
+(VSync off; attacks go on with `--torch-bob-attack`): main-thread work less present waits, render thread and GPU
+(mean/p50/p95/p99), as `cost weapon-fire=` lines in the census and the log.
 
 **Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
 room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs
