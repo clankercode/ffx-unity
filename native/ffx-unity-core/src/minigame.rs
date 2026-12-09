@@ -709,4 +709,52 @@ mod tests {
         assert!(!worker_runs(0x0002, 0x0000, 2, false));
         assert!(worker_runs(0x0002, 0x8000, 2, false));
     }
+
+    #[test]
+    fn wakka_slots_overdrive_locks_speed_for_all_localized_overlays() {
+        assert_eq!(OVERDRIVE, 2);
+        // ffx-pcui's BLOCKING_MAGIC only includes EN Slots overlays (0x2b9 = 697, 0x2ba = 698)
+        // and omits JP (565, 644) and DE/FR/IT/ES (691..=696). Overdrive detection (`SLOTS`)
+        // must engage the 1x speed lock (`OVERDRIVE = 2`) for every Slots overlay.
+        for magic_id in [565u32, 644, 691, 692, 693, 694, 695, 696] {
+            let without_overdrive = Inputs {
+                in_battle: true,
+                magic: Some(magic_id),
+                ..base()
+            };
+            assert_eq!(
+                reason(&without_overdrive),
+                NONE,
+                "magic_{magic_id:04} is omitted from ffx-pcui BLOCKING_MAGIC"
+            );
+            assert_eq!(
+                reason(&Inputs {
+                    overdrive: crate::overdrive::SLOTS,
+                    ..without_overdrive
+                }),
+                OVERDRIVE,
+                "overdrive::SLOTS engages 1x speed lock for magic_{magic_id:04}"
+            );
+        }
+        // EN land/underwater overlays (697, 698) are in BLOCKING_MAGIC, and overdrive::SLOTS
+        // takes precedence with OVERDRIVE (2) even if the battle window reports control enabled.
+        for magic_id in [697u32, 698] {
+            let en = Inputs {
+                in_battle: true,
+                magic: Some(magic_id),
+                ..base()
+            };
+            assert_eq!(reason(&en), BOOSTER_MAGIC, "magic_{magic_id:04} is in BLOCKING_MAGIC");
+            assert_eq!(
+                reason(&Inputs {
+                    overdrive: crate::overdrive::SLOTS,
+                    battle_window_open: true,
+                    window_control: 1,
+                    ..en
+                }),
+                OVERDRIVE,
+                "overdrive::SLOTS holds 1x speed lock for magic_{magic_id:04}"
+            );
+        }
+    }
 }

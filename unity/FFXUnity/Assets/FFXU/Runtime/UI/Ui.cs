@@ -946,6 +946,7 @@ namespace FFXU.Runtime.UI
             Pause?.Dispose();
             Battle?.End?.Dispose();
             _field?.Dispose();
+            _hud?.Dispose();
             Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
