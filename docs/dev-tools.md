@@ -1057,11 +1057,15 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
 
 ## Blitzball (lane B154)
 
-During a blitzball match (Atel event `bltz0000` in room 62, `bltz0002` for later matches), the native reader
+During a blitzball match (Atel event `bltz0000` in room 62; `bltz0002` in room 352 is an unused stub whose shipped
+message table contains `Msg Missing` placeholders), the native reader
 `ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v1, 384 bytes) gives the score, clock, holder, decision
 bytes, the 16 swimmers' and the ball's positions and four stat rows. It reads them through the event's own variable table,
-so both script layouts work. Outside a `bltz` event it returns 0 and costs one flag test. `BlitzRadar` draws the
-whole-pool radar from it beside the game's HUD. The game's choice windows (Breakthrough, Action Commands, Pass) keep
+so all three script layouts (`bltz0000`, `bltz0002`, `bltz0005`) work. Outside a `bltz` event it returns 0 and costs one
+flag test. `BlitzRadar` draws the whole-pool radar beside the game's HUD, rotated from the keepers' positions (slots 5
+and 13, or target keeper slot 5 in `bltz0005`) so the opponents' goal is always on the left edge (orange bar) and ours
+on the right edge (blue bar), sized up to 27% / 400 px and clamped clear of the top-right stat rows and bottom-right
+clock at 16:9, 21:9 and 4:3 in both looks (B175). The game's choice windows (Breakthrough, Action Commands, Pass) keep
 the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate; in the
 Remastered look a feathered dark band (no edges) sits behind them for contrast, in Classic they stay bare.
 

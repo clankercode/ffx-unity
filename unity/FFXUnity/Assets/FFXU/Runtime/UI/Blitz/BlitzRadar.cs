@@ -1,4 +1,4 @@
-// FFXU (lane B154, blitz-ui): the whole-pool radar drawn beside the game's own blitzball HUD.
+// FFXU (lane B154, blitz-ui; lane B175, blitz-radar-2): the whole-pool radar drawn beside the game's own blitzball HUD.
 #nullable enable
 using System;
 using System.Globalization;
@@ -10,17 +10,57 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.UI.Blitz
 {
     /// <summary>
-    /// A top-down view of the whole sphere pool while a blitzball match runs: the player's team in blue, the opponents in
-    /// orange, keepers as squares, the ball, and a ring on the holder; over it the score and the half's clock. The game's
-    /// own radar shows only the holder's surroundings; this shows where everyone is. It reads the native match record
-    /// (<see cref="BlitzState"/>) once per game update and only while the event is a <c>bltz</c> event, so outside a match
-    /// it costs one string test a frame and draws nothing. It never takes input (picking off) and never acts.
+    /// A top-down view of the whole sphere pool while a blitzball match runs: rotated so the opponents' goal is always on
+    /// the left edge and ours on the right, with coloured goal bars on both edges, the player's team in blue, the opponents
+    /// in orange, keepers as squares, heading arrows, the ball, and a ring on the holder; over the top corners sit the
+    /// score and the half's clock. The game's own radar shows only the holder's surroundings; this shows where everyone
+    /// is. It reads the native match record (<see cref="BlitzState"/>) once per game update and only while the event is a
+    /// <c>bltz</c> event, so outside a match it costs one string test a frame and draws nothing. It never takes input
+    /// (picking off) and never acts.
     /// </summary>
     internal sealed class BlitzRadar
     {
         /// <summary>Field swimmers and keepers by slot: workers 2-6 and 10-14 swim, 7 and 15 keep (the findings' roles).</summary>
         internal static bool Drawn(int slot) => (slot >= 0 && slot <= 5) || (slot >= 8 && slot <= 13);
         internal static bool Keeper(int slot) => slot == 5 || slot == 13;
+
+        /// <summary>Our keeper slot (5 when controlling Team A, 13 when controlling Team B).</summary>
+        internal static int OurKeeperSlot(bool playerIsTeamB = false) => playerIsTeamB ? 13 : 5;
+        /// <summary>Opponents' keeper slot (13 when controlling Team A, 5 when controlling Team B).</summary>
+        internal static int TheirKeeperSlot(bool playerIsTeamB = false) => playerIsTeamB ? 5 : 13;
+
+        /// <summary>
+        /// Whether <paramref name="slot"/> belongs to the player's team. In the Luca tutorial (<c>bltz0005</c>), slots 0-4
+        /// are our swimmers and slot 5 (worker 7 at z +580, yaw 3pi/2) is the target keeper we shoot at.
+        /// </summary>
+        internal static bool IsOurs(int slot, bool tutorial, bool playerIsTeamB = false)
+        {
+            if (tutorial) return !Keeper(slot) && slot < BlitzState.TeamSize;
+            return playerIsTeamB ? slot >= BlitzState.TeamSize : slot < BlitzState.TeamSize;
+        }
+
+        /// <summary>
+        /// Default ground-plane attack direction (from our goal toward the opponents' goal): game +z, matching
+        /// <c>bltz0000</c>/<c>bltz0002</c> (worker 7 at z -580, worker 15 at z +580), <c>bltz0005</c> (target keeper
+        /// worker 7 at z +580), and the game's own guide-map rotation (<c>AtelGetGuideMapAngEx</c> = +pi/2).
+        /// </summary>
+        internal static readonly Vector2 DefaultAttack = new Vector2(0f, 1f);
+        /// <summary>Minimum separation (in game units) between keepers or from the origin to accept a goal axis.</summary>
+        internal const float MinGoalSpan = 10f;
+        /// <summary>Inset from the plot's square edge to the pool circle rim, leaving room for the goal bars.</summary>
+        internal const float PlotInset = 5.5f;
+        /// <summary>Half-angle (radians) of each goal bar along the pool rim (~16 deg, 32 deg total mouth).</summary>
+        internal const float GoalBarHalfArc = 0.28f;
+
+        // Layout constants (lane B175): ~1.5x old radar (target 27% width, max 400 px), clamped inside the vertical
+        // safe band between the top-right stat rows (up to 5 rows ending at ~33.6% of the 16:9 frame) and the
+        // bottom-right TIME/score box (starting at ~77.6% of the 16:9 frame).
+        internal const float TargetWidthShare = 0.27f;
+        internal const float MinBoxSize = 200f;
+        internal const float MaxBoxSize = 400f;
+        internal const float RightMarginShare = 0.015f;
+        internal const float SafeBandTopShare = 0.340f;
+        internal const float SafeBandBottomShare = 0.770f;
 
         private static readonly Color32 Ours = new Color32(96, 176, 255, 255);
         private static readonly Color32 Theirs = new Color32(255, 150, 72, 255);
@@ -29,15 +69,20 @@ namespace FFXU.Runtime.UI.Blitz
         private static readonly Color32 PoolEdge = new Color32(170, 220, 255, 150);
         private static readonly Color32 PoolFill = new Color32(20, 60, 110, 90);
 
-        private readonly VisualElement _box, _plot;
+        private readonly VisualElement _parent, _box, _plot;
         private readonly Label _score, _clock;
         private readonly byte[] _buffer = new byte[BlitzState.WireBytes];
         internal readonly BlitzState State = new BlitzState();
         private bool _shown;
         private uint _lastUpdate = uint.MaxValue;
         private int _scoreKey = -1, _clockKey = -1;
+        private Vector2 _layoutParentSize;
         // the pool's extent on the ground plane: the whole sphere from the start, grown if a swimmer goes past it
         internal PoolBounds Bounds;
+        // unit vector on the ground plane (game X/Z) from our goal toward the opponents' goal; mapped to plot left (-x)
+        internal Vector2 Attack = DefaultAttack;
+        // whether the player controls Team B (slots 8-15); single-player FFX hard-wires Team A (slots 0-7)
+        internal bool PlayerIsTeamB;
         // each swimmer's direction of travel, from its moves between game updates
         internal readonly HeadingTracker Headings = new HeadingTracker();
 
@@ -83,25 +128,22 @@ namespace FFXU.Runtime.UI.Blitz
 
         internal BlitzRadar(VisualElement parent)
         {
+            _parent = parent;
             _box = new VisualElement { name = "blitz-radar", pickingMode = PickingMode.Ignore };
             _box.AddToClassList("blitz-radar");
             parent.Add(_box);
+            _plot = new VisualElement { name = "blitz-radar-plot", pickingMode = PickingMode.Ignore };
+            _plot.AddToClassList("blitz-radar-plot");
+            _plot.generateVisualContent += Draw;
+            _box.Add(_plot);
+            // score & clock sit in the empty top corners above the circle so the full vertical gap goes to the pool
             var head = new VisualElement { name = "blitz-radar-head", pickingMode = PickingMode.Ignore };
             head.AddToClassList("blitz-radar-head");
             _box.Add(head);
             _score = Ui.Label(head, "blitz-radar-score");
             _score.enableRichText = true; // each number in its team's colour
             _clock = Ui.Label(head, "blitz-radar-clock");
-            _plot = new VisualElement { name = "blitz-radar-plot", pickingMode = PickingMode.Ignore };
-            _plot.AddToClassList("blitz-radar-plot");
-            _plot.generateVisualContent += Draw;
-            // square: its height follows its width
-            _plot.RegisterCallback<GeometryChangedEvent>(e =>
-            {
-                float w = e.newRect.width;
-                if (w > 0 && Mathf.Abs(_plot.resolvedStyle.height - w) > 0.5f) _plot.style.height = w;
-            });
-            _box.Add(_plot);
+            _parent.RegisterCallback<GeometryChangedEvent>(e => ApplyLayout(e.newRect.size));
             Ui.Show(_box, false);
         }
 
@@ -119,6 +161,99 @@ namespace FFXU.Runtime.UI.Blitz
             return n;
         }
         internal VisualElement Box => _box;
+
+        /// <summary>
+        /// Places the square radar box (~1.5x larger: target 27% of the panel width, max 400 px) on the right side,
+        /// clamped inside the vertical band between the top-right stat boxes and bottom-right TIME/score box of the
+        /// 16:9 game HUD frame so it stays clear of both at 16:9, 21:9, 4:3 and 1440p.
+        /// </summary>
+        internal static Rect ComputeLayout(Vector2 panelSize)
+        {
+            if (!(panelSize.x > 0f) || !(panelSize.y > 0f) || float.IsNaN(panelSize.x + panelSize.y))
+                return new Rect(0f, 0f, MinBoxSize, MinBoxSize);
+            var frame = MessageView.DesignFrame(panelSize);
+            float margin = Mathf.Max(12f, panelSize.x * RightMarginShare);
+            float target = Mathf.Clamp(panelSize.x * TargetWidthShare, MinBoxSize, MaxBoxSize);
+            float rightEdge = panelSize.x - margin;
+            bool clearOfGameHud = rightEdge - target >= frame.xMax + 8f;
+            float side, top;
+            if (clearOfGameHud)
+            {
+                side = Mathf.Min(target, Mathf.Max(MinBoxSize, panelSize.y - 2f * margin));
+                top = (panelSize.y - side) * 0.5f;
+            }
+            else
+            {
+                float bandTop = frame.y + frame.height * SafeBandTopShare;
+                float bandBottom = frame.y + frame.height * SafeBandBottomShare;
+                float bandHeight = Mathf.Max(120f, bandBottom - bandTop);
+                side = Mathf.Min(target, bandHeight);
+                top = bandTop + (bandHeight - side) * 0.5f;
+            }
+            float left = Mathf.Max(margin, rightEdge - side);
+            return new Rect(left, top, side, side);
+        }
+
+        private void ApplyLayout(Vector2 panelSize)
+        {
+            if (!(panelSize.x > 0f) || !(panelSize.y > 0f)) return;
+            if (Mathf.Abs(panelSize.x - _layoutParentSize.x) < 0.5f
+                && Mathf.Abs(panelSize.y - _layoutParentSize.y) < 0.5f) return;
+            _layoutParentSize = panelSize;
+            var rect = ComputeLayout(panelSize);
+            _box.style.right = StyleKeyword.Auto;
+            _box.style.left = rect.x;
+            _box.style.top = rect.y;
+            _box.style.width = rect.width;
+            _box.style.height = rect.height;
+            _plot.MarkDirtyRepaint();
+        }
+
+        /// <summary>
+        /// Ground-plane unit attack vector (from our goal toward the opponents' goal) derived from the keepers' own
+        /// positions in <paramref name="state"/>: slots 5 and 13 in a full match (swapped automatically if teams swap
+        /// ends at halftime or if <paramref name="playerIsTeamB"/> is true), and target keeper slot 5 in the tutorial.
+        /// Keeps <paramref name="fallback"/> when keepers are not yet placed (e.g. at origin during init).
+        /// </summary>
+        internal static Vector2 ResolveAttack(BlitzState state, Vector2 fallback, bool playerIsTeamB = false)
+        {
+            var safeFallback = NormalizeAttack(fallback);
+            if (state == null || !state.Active) return safeFallback;
+            if (state.Tutorial)
+            {
+                if (state.HasSlot(5) && TryUnit(state.X[5], state.Z[5], MinGoalSpan, out var tut)) return tut;
+                return safeFallback;
+            }
+            int ourK = OurKeeperSlot(playerIsTeamB);
+            int theirK = TheirKeeperSlot(playerIsTeamB);
+            bool hasOur = state.HasSlot(ourK) && IsFinite(state.X[ourK], state.Z[ourK]);
+            bool hasTheir = state.HasSlot(theirK) && IsFinite(state.X[theirK], state.Z[theirK]);
+            if (hasOur && hasTheir)
+            {
+                if (TryUnit(state.X[theirK] - state.X[ourK], state.Z[theirK] - state.Z[ourK], MinGoalSpan, out var both))
+                    return both;
+                return safeFallback;
+            }
+            if (hasTheir && TryUnit(state.X[theirK], state.Z[theirK], MinGoalSpan, out var fromTheir))
+                return fromTheir;
+            if (hasOur && TryUnit(-state.X[ourK], -state.Z[ourK], MinGoalSpan, out var fromOur))
+                return fromOur;
+            return safeFallback;
+        }
+
+        private static bool IsFinite(float x, float z) => !float.IsNaN(x + z) && !float.IsInfinity(x + z);
+
+        private static bool TryUnit(float dx, float dz, float minLength, out Vector2 unit)
+        {
+            if (!IsFinite(dx, dz)) { unit = DefaultAttack; return false; }
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            if (len < minLength) { unit = DefaultAttack; return false; }
+            unit = new Vector2(dx / len, dz / len);
+            return true;
+        }
+
+        private static Vector2 NormalizeAttack(Vector2 attack) =>
+            TryUnit(attack.x, attack.y, 1e-5f, out var unit) ? unit : DefaultAttack;
 
         /// <summary>Once per new game update (<see cref="Ui"/>'s render pass).</summary>
         internal void Render(Snapshot s, FfxGame game, bool blocked)
@@ -138,7 +273,7 @@ namespace FFXU.Runtime.UI.Blitz
             if (!match)
             {
                 if (_shown) { _shown = false; Ui.Show(_box, false); }
-                if (State.Active) { State.Clear(); Bounds = default; Headings.Reset(); }
+                if (State.Active) { State.Clear(); Bounds = default; Attack = DefaultAttack; Headings.Reset(); }
                 return;
             }
             if (s.Update != _lastUpdate)
@@ -147,9 +282,10 @@ namespace FFXU.Runtime.UI.Blitz
                 int n = game.BlitzState(_buffer);
                 bool was = State.Active;
                 if (n < BlitzState.WireBytes || !State.Decode(_buffer, n)) State.Clear();
-                if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Headings.Reset(); }
+                if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Attack = DefaultAttack; Headings.Reset(); }
                 if (State.Active)
                 {
+                    Attack = ResolveAttack(State, Attack, PlayerIsTeamB);
                     for (int i = 0; i < BlitzState.Slots; i++)
                         if (Drawn(i) && State.HasSlot(i))
                         {
@@ -170,6 +306,7 @@ namespace FFXU.Runtime.UI.Blitz
         internal void Cover(bool blocked)
         {
             bool show = State.Active && !blocked && Bounds.Valid;
+            if (show) ApplyLayout(_parent.layout.size);
             if (show != _shown) { _shown = show; Ui.Show(_box, show); }
             bool classic = Looks.LiveLook.Classic;
             if (classic != _classic) { _classic = classic; _box.EnableInClassList("blitz-radar-classic", classic); }
@@ -180,11 +317,13 @@ namespace FFXU.Runtime.UI.Blitz
         private void UpdateLabels()
         {
             // the tutorial keeps no score or clock: the radar shows only the pool
-            int scoreKey = State.Tutorial ? -1 : State.ScoreA << 8 | State.ScoreB;
+            int ours = PlayerIsTeamB ? State.ScoreB : State.ScoreA;
+            int theirs = PlayerIsTeamB ? State.ScoreA : State.ScoreB;
+            int scoreKey = State.Tutorial ? -1 : ours << 8 | theirs;
             if (scoreKey != _scoreKey)
             {
                 _scoreKey = scoreKey;
-                _score.text = scoreKey < 0 ? "" : ScoreText(State.ScoreA, State.ScoreB);
+                _score.text = scoreKey < 0 ? "" : ScoreText(ours, theirs);
                 Ui.Show(_score, scoreKey >= 0);
             }
             int left = State.Tutorial ? -1 : State.SecondsLeft;
@@ -228,24 +367,39 @@ namespace FFXU.Runtime.UI.Blitz
             }
 
             /// <summary>
-            /// Where (<paramref name="x"/>, <paramref name="z"/>) falls in a square plot of side <paramref name="size"/>:
-            /// the bounds' centre in the middle, the larger half-extent (plus a tenth) at the circle's edge, clamped onto
-            /// the circle. Seen from above, as the 3D view is (<c>GameStateView.FieldPoint</c>: Unity x = game x, Unity
-            /// z = game z, y up): game +x to the right, game +z up the screen (UI y grows down, hence the minus).
+            /// Where (<paramref name="x"/>, <paramref name="z"/>) falls in a square plot of side <paramref name="size"/>
+            /// rotated so <paramref name="attack"/> (from our goal to the opponents' goal) points left (-x) and our goal
+            /// sits on the right (+x), preserving the non-mirrored top-down view (<c>GameStateView.FieldPoint</c>: Unity
+            /// x = game x, Unity z = game z, y up). With <see cref="DefaultAttack"/> (0, +1), game +z maps left, -z maps
+            /// right, +x maps up, and -x maps down (a +90 deg CCW turn from north-up, matching the game's guide map).
             /// </summary>
-            internal Vector2 Map(float x, float z, float size)
+            internal Vector2 Map(float x, float z, float size, Vector2 attack)
             {
+                var a = NormalizeAttack(attack);
                 float cx = (MinX + MaxX) * 0.5f, cz = (MinZ + MaxZ) * 0.5f;
                 float half = Math.Max(Math.Max(MaxX - MinX, MaxZ - MinZ) * 0.525f, 1f);
-                var p = new Vector2((x - cx) / half, -(z - cz) / half);
+                float dx = (x - cx) / half, dz = (z - cz) / half;
+                var p = new Vector2(-(dx * a.x + dz * a.y), -(dx * a.y - dz * a.x));
                 if (p.sqrMagnitude > 1f) p.Normalize();
                 float r = size * 0.5f;
-                return new Vector2(r + p.x * (r - 4f), r + p.y * (r - 4f));
+                float span = Math.Max(1f, r - PlotInset);
+                return new Vector2(r + p.x * span, r + p.y * span);
             }
+
+            internal Vector2 Map(float x, float z, float size) => Map(x, z, size, DefaultAttack);
         }
 
-        /// <summary>A ground-plane heading (game x, z) as a direction on the plot, the same view from above as <see cref="PoolBounds.Map"/>.</summary>
-        internal static Vector2 ScreenHeading(float dx, float dz) => new Vector2(dx, -dz);
+        /// <summary>
+        /// A ground-plane heading (game x, z) as a direction on the plot under <paramref name="attack"/>, the exact same
+        /// non-mirrored top-down rotation as <see cref="PoolBounds.Map(float, float, float, Vector2)"/>.
+        /// </summary>
+        internal static Vector2 ScreenHeading(float dx, float dz, Vector2 attack)
+        {
+            var a = NormalizeAttack(attack);
+            return new Vector2(-(dx * a.x + dz * a.y), -(dx * a.y - dz * a.x));
+        }
+
+        internal static Vector2 ScreenHeading(float dx, float dz) => ScreenHeading(dx, dz, DefaultAttack);
 
         private void Draw(MeshGenerationContext context)
         {
@@ -258,6 +412,31 @@ namespace FFXU.Runtime.UI.Blitz
             else DrawNow(context);
         }
 
+        private static void DrawGoalBar(Painter2D p, Vector2 center, float poolR, float size, float midAngle, Color32 colour)
+        {
+            const int steps = 10;
+            float thick = Math.Max(3.5f, size * 0.015f);
+            float innerR = Math.Max(1f, poolR - 0.5f);
+            float outerR = poolR + thick;
+            float a0 = midAngle - GoalBarHalfArc;
+            float a1 = midAngle + GoalBarHalfArc;
+            p.fillColor = colour;
+            p.BeginPath();
+            for (int i = 0; i <= steps; i++)
+            {
+                float a = a0 + (a1 - a0) * (i / (float)steps);
+                var pt = new Vector2(center.x + Mathf.Cos(a) * outerR, center.y + Mathf.Sin(a) * outerR);
+                if (i == 0) p.MoveTo(pt); else p.LineTo(pt);
+            }
+            for (int i = steps; i >= 0; i--)
+            {
+                float a = a0 + (a1 - a0) * (i / (float)steps);
+                p.LineTo(new Vector2(center.x + Mathf.Cos(a) * innerR, center.y + Mathf.Sin(a) * innerR));
+            }
+            p.ClosePath();
+            p.Fill();
+        }
+
         private void DrawNow(MeshGenerationContext context)
         {
             var rect = _plot.contentRect;
@@ -265,19 +444,26 @@ namespace FFXU.Runtime.UI.Blitz
             if (size <= 8 || !State.Active || !Bounds.Valid) return;
             var p = context.painter2D;
             float r = size * 0.5f;
+            float poolR = Math.Max(1f, r - PlotInset);
+            var center = new Vector2(r, r);
             p.fillColor = PoolFill;
             p.strokeColor = PoolEdge;
-            p.lineWidth = 1.5f;
+            p.lineWidth = Math.Max(1.5f, size * 0.006f);
             p.BeginPath();
-            p.Arc(new Vector2(r, r), r - 1f, 0f, 360f);
+            p.Arc(center, poolR, 0f, 360f);
             p.Fill();
             p.Stroke();
-            float dot = Math.Max(3f, size * 0.035f);
+            // goal markers along the rim: opponents' goal (score here) on the left edge, ours on the right edge
+            DrawGoalBar(p, center, poolR, size, Mathf.PI, Theirs);
+            DrawGoalBar(p, center, poolR, size, 0f, Ours);
+
+            float dot = Math.Max(3.5f, size * 0.036f);
+            var attack = Attack;
             for (int i = 0; i < BlitzState.Slots; i++)
             {
                 if (!Drawn(i) || !State.HasSlot(i)) continue;
-                var at = Bounds.Map(State.X[i], State.Z[i], size);
-                p.fillColor = i < BlitzState.TeamSize ? Ours : Theirs;
+                var at = Bounds.Map(State.X[i], State.Z[i], size, attack);
+                p.fillColor = IsOurs(i, State.Tutorial, PlayerIsTeamB) ? Ours : Theirs;
                 p.BeginPath();
                 if (Keeper(i))
                 {
@@ -286,10 +472,10 @@ namespace FFXU.Runtime.UI.Blitz
                 }
                 else p.Arc(at, dot, 0f, 360f);
                 p.Fill();
-                // which way it is going: a small arrowhead just beyond the dot (screen y follows the pool's -z, as Map)
+                // which way it is going: a small arrowhead just beyond the dot, turned with the pool
                 if (!Keeper(i) && Headings.Heading(i, out float hx, out float hz))
                 {
-                    var d = ScreenHeading(hx, hz);
+                    var d = ScreenHeading(hx, hz, attack);
                     var n = new Vector2(-d.y, d.x);
                     var tip = at + d * (dot * 2.4f);
                     var root = at + d * (dot * 1.15f);
@@ -303,18 +489,18 @@ namespace FFXU.Runtime.UI.Blitz
                 if (i == State.Holder)
                 {
                     p.strokeColor = HolderRing;
-                    p.lineWidth = 2f;
+                    p.lineWidth = Math.Max(2f, dot * 0.24f);
                     p.BeginPath();
-                    p.Arc(at, dot + 3f, 0f, 360f);
+                    p.Arc(at, dot + Math.Max(3f, dot * 0.34f), 0f, 360f);
                     p.Stroke();
                 }
             }
             if (State.HasBall && !State.HolderKnown)
             {
-                var ball = Bounds.Map(State.BallX, State.BallZ, size);
+                var ball = Bounds.Map(State.BallX, State.BallZ, size, attack);
                 p.fillColor = BallColour;
                 p.BeginPath();
-                p.Arc(ball, dot * 0.7f, 0f, 360f);
+                p.Arc(ball, dot * 0.72f, 0f, 360f);
                 p.Fill();
             }
         }

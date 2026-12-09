@@ -96,12 +96,16 @@ namespace FFXU.Tests
             var centre = b.Map(0f, 0f, 200f);
             Assert.That(centre.x, Is.EqualTo(100f).Within(0.01f));
             Assert.That(centre.y, Is.EqualTo(100f).Within(0.01f));
-            // everything maps inside the circle, far points onto its edge
-            var far = b.Map(10000f, 0f, 200f);
-            Assert.That(far.x, Is.EqualTo(196f).Within(0.01f));
-            Assert.That(far.y, Is.EqualTo(100f).Within(0.01f));
+            float span = 100f - BlitzRadar.PlotInset;
+            // everything maps inside the circle, far points onto its edge (default attack +z: +z left, -z right, +x up)
+            var farLeft = b.Map(0f, 10000f, 200f);
+            Assert.That(farLeft.x, Is.EqualTo(100f - span).Within(0.01f));
+            Assert.That(farLeft.y, Is.EqualTo(100f).Within(0.01f));
+            var farUp = b.Map(10000f, 0f, 200f);
+            Assert.That(farUp.x, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(farUp.y, Is.EqualTo(100f - span).Within(0.01f));
             var corner = b.Map(100f, 50f, 200f);
-            Assert.That((corner - centre).magnitude, Is.LessThanOrEqualTo(96.01f));
+            Assert.That((corner - centre).magnitude, Is.LessThanOrEqualTo(span + 0.01f));
         }
 
         [Test]
@@ -132,42 +136,186 @@ namespace FFXU.Tests
         {
             var b = BlitzRadar.PoolBounds.WholePool();
             Assert.That(b.Valid, Is.True);
-            // both keepers (z ±580) are inside the circle, not on its clamped edge
-            var top = b.Map(0f, 580f, 200f);
-            var bottom = b.Map(0f, -580f, 200f);
-            Assert.That(top.y, Is.GreaterThan(4f));
-            Assert.That(bottom.y, Is.LessThan(196f));
-            Assert.That((top + bottom) * 0.5f, Is.EqualTo(new UnityEngine.Vector2(100f, 100f)));
+            // both keepers (z ±580) sit inside the circle along the horizontal left/right goal axis
+            var oppGoal = b.Map(0f, 580f, 200f);
+            var ourGoal = b.Map(0f, -580f, 200f);
+            Assert.That(oppGoal.x, Is.GreaterThan(BlitzRadar.PlotInset).And.LessThan(20f), "opponents' goal near left edge");
+            Assert.That(ourGoal.x, Is.GreaterThan(180f).And.LessThan(200f - BlitzRadar.PlotInset), "our goal near right edge");
+            Assert.That(oppGoal.y, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(ourGoal.y, Is.EqualTo(100f).Within(0.01f));
+            Assert.That((oppGoal + ourGoal) * 0.5f, Is.EqualTo(new UnityEngine.Vector2(100f, 100f)));
         }
 
         /// <summary>
-        /// Review: the radar is the pool seen from above as the 3D view shows it, not mirrored. The 3D world puts game
-        /// (x, y, z) at Unity (x, -y, z) (<c>GameStateView.FieldPoint</c>); a camera looking down with Unity +z up has
-        /// Unity +x on its right. Before the fix game +z went down the plot, which with +x right is the view from below.
+        /// The radar is the pool seen from above as the 3D view shows it (not mirrored), turned so our attack direction
+        /// points left and our own goal sits on the right. The 3D world puts game (x, y, z) at Unity (x, -y, z)
+        /// (<c>GameStateView.FieldPoint</c>); a camera looking down with Unity up = (attack.y, 0, -attack.x) has
+        /// opponents' goal on its left and ours on its right, with zero mirroring.
         /// </summary>
         [Test]
         public void TheRadarIsThePoolSeenFromAboveAsTheWorldIsDrawn()
         {
             var b = BlitzRadar.PoolBounds.WholePool();
-            var centre = b.Map(0f, 0f, 200f);
-            var east = b.Map(300f, 0f, 200f);
-            var north = b.Map(0f, 300f, 200f);
-            // the same view from above in Unity space: look down, Unity +z up the picture
-            var down = UnityEngine.Quaternion.LookRotation(UnityEngine.Vector3.down, UnityEngine.Vector3.forward);
-            var worldEast = FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(300f, 0f, 0f));
-            var worldNorth = FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(0f, 0f, 300f));
-            var inv = UnityEngine.Quaternion.Inverse(down);
-            var camEast = inv * worldEast;
-            var camNorth = inv * worldNorth;
-            // camera space: +x right, +y up; the plot: +x right, +y down
-            Assert.That(UnityEngine.Mathf.Sign(east.x - centre.x), Is.EqualTo(UnityEngine.Mathf.Sign(camEast.x)), "game +x");
-            Assert.That(UnityEngine.Mathf.Sign(centre.y - north.y), Is.EqualTo(UnityEngine.Mathf.Sign(camNorth.y)), "game +z");
-            Assert.That(north.y, Is.LessThan(centre.y), "game +z is up the plot");
-            Assert.That(east.x, Is.GreaterThan(centre.x), "game +x is right");
-            // a heading points where Map moves the swimmer
-            var step = b.Map(30f, 40f, 200f) - centre;
-            var h = BlitzRadar.ScreenHeading(0.6f, 0.8f);
-            Assert.That(UnityEngine.Vector2.Dot(step.normalized, h.normalized), Is.GreaterThan(0.999f));
+            var attacks = new[]
+            {
+                new UnityEngine.Vector2(0f, 1f),    // 1st half / default (+z attack -> left)
+                new UnityEngine.Vector2(0f, -1f),   // swapped ends / Team B (-z attack -> left)
+                new UnityEngine.Vector2(1f, 0f),    // rotated 90 deg (+x attack -> left)
+                new UnityEngine.Vector2(0.6f, 0.8f),// arbitrary angle
+            };
+            foreach (var attack in attacks)
+            {
+                var centre = b.Map(0f, 0f, 200f, attack);
+                var opp = b.Map(attack.x * 580f, attack.y * 580f, 200f, attack);
+                var ours = b.Map(-attack.x * 580f, -attack.y * 580f, 200f, attack);
+                Assert.That(opp.x, Is.LessThan(centre.x - 70f), $"attack {attack}: opponents' goal left");
+                Assert.That(opp.y, Is.EqualTo(centre.y).Within(0.01f), $"attack {attack}: opponents' goal centred vertically");
+                Assert.That(ours.x, Is.GreaterThan(centre.x + 70f), $"attack {attack}: our goal right");
+                Assert.That(ours.y, Is.EqualTo(centre.y).Within(0.01f), $"attack {attack}: our goal centred vertically");
+
+                // verify exact non-mirrored top-down Unity camera orientation
+                var camUp = new UnityEngine.Vector3(attack.y, 0f, -attack.x);
+                var down = UnityEngine.Quaternion.LookRotation(UnityEngine.Vector3.down, camUp);
+                var inv = UnityEngine.Quaternion.Inverse(down);
+                foreach (var pt in new[] { new UnityEngine.Vector3(300f, 0f, 0f), new UnityEngine.Vector3(0f, 0f, 300f), new UnityEngine.Vector3(180f, 0f, 240f) })
+                {
+                    var plotted = b.Map(pt.x, pt.z, 200f, attack) - centre;
+                    var cam = inv * FFXU.Runtime.GameStateView.FieldPoint(pt);
+                    // camera space: +x right, +y up; plot space: +x right, +y down
+                    var expectedDir = new UnityEngine.Vector2(cam.x, -cam.y).normalized;
+                    Assert.That(UnityEngine.Vector2.Dot(plotted.normalized, expectedDir), Is.GreaterThan(0.999f),
+                        $"attack {attack}, pt {pt}: non-mirrored top-down camera match");
+                }
+
+                // heading arrow points exactly where Map moves the swimmer
+                var step = b.Map(30f, 40f, 200f, attack) - centre;
+                var h = BlitzRadar.ScreenHeading(0.6f, 0.8f, attack);
+                Assert.That(UnityEngine.Vector2.Dot(step.normalized, h.normalized), Is.GreaterThan(0.999f),
+                    $"attack {attack}: heading matches Map");
+            }
+        }
+
+        private static BlitzState MatchWithKeepers(
+            float ourX, float ourZ, float theirX, float theirZ,
+            bool tutorial = false, ushort? slotMaskOverride = null)
+        {
+            var s = new BlitzState
+            {
+                Flags = (ushort)(BlitzState.FlagActive | BlitzState.FlagBall | (tutorial ? BlitzState.FlagTutorial : 0)),
+                SlotMask = slotMaskOverride ?? (ushort)(tutorial ? 0x003f : 0x3f3f),
+            };
+            s.X[5] = ourX; s.Z[5] = ourZ;
+            s.X[13] = theirX; s.Z[13] = theirZ;
+            return s;
+        }
+
+        [Test]
+        public void BothHalvesBothTeamsAndTutorialPutOpponentsGoalLeftAndOursRight()
+        {
+            var bounds = BlitzRadar.PoolBounds.WholePool();
+            const float size = 300f;
+
+            // 1. First half (bltz0000/bltz0002): our keeper slot 5 at (0, -580), opponents' keeper slot 13 at (0, +580)
+            var firstHalf = MatchWithKeepers(0f, -580f, 0f, 580f);
+            var a1 = BlitzRadar.ResolveAttack(firstHalf, BlitzRadar.DefaultAttack, playerIsTeamB: false);
+            Assert.That(a1.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(a1.y, Is.EqualTo(1f).Within(1e-4f));
+            var opp1 = bounds.Map(firstHalf.X[13], firstHalf.Z[13], size, a1);
+            var our1 = bounds.Map(firstHalf.X[5], firstHalf.Z[5], size, a1);
+            Assert.That(opp1.x, Is.LessThan(30f), "1st half: opponents' goal on left edge");
+            Assert.That(our1.x, Is.GreaterThan(size - 30f), "1st half: our goal on right edge");
+            Assert.That(BlitzRadar.ScreenHeading(0f, 1f, a1).x, Is.LessThan(-0.99f), "1st half: attacking +z points left");
+
+            // 2. Second half with swapped ends: our keeper slot 5 at (0, +580), opponents' keeper slot 13 at (0, -580)
+            var secondHalfSwapped = MatchWithKeepers(0f, 580f, 0f, -580f);
+            var a2 = BlitzRadar.ResolveAttack(secondHalfSwapped, a1, playerIsTeamB: false);
+            Assert.That(a2.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(a2.y, Is.EqualTo(-1f).Within(1e-4f));
+            var opp2 = bounds.Map(secondHalfSwapped.X[13], secondHalfSwapped.Z[13], size, a2);
+            var our2 = bounds.Map(secondHalfSwapped.X[5], secondHalfSwapped.Z[5], size, a2);
+            Assert.That(opp2.x, Is.LessThan(30f), "2nd half (swapped): opponents' goal still on left edge");
+            Assert.That(our2.x, Is.GreaterThan(size - 30f), "2nd half (swapped): our goal still on right edge");
+            Assert.That(BlitzRadar.ScreenHeading(0f, -1f, a2).x, Is.LessThan(-0.99f), "2nd half (swapped): attacking -z points left");
+
+            // 3. Player controls Team B (slots 8-15, keeper 13 at +580; opponents Team A, keeper 5 at -580)
+            var teamB1 = BlitzRadar.ResolveAttack(firstHalf, BlitzRadar.DefaultAttack, playerIsTeamB: true);
+            Assert.That(teamB1.y, Is.EqualTo(-1f).Within(1e-4f));
+            Assert.That(bounds.Map(firstHalf.X[5], firstHalf.Z[5], size, teamB1).x, Is.LessThan(30f), "Team B 1st half: opponents (slot 5) left");
+            Assert.That(bounds.Map(firstHalf.X[13], firstHalf.Z[13], size, teamB1).x, Is.GreaterThan(size - 30f), "Team B 1st half: ours (slot 13) right");
+            Assert.That(BlitzRadar.IsOurs(13, false, playerIsTeamB: true), Is.True);
+            Assert.That(BlitzRadar.IsOurs(5, false, playerIsTeamB: true), Is.False);
+            // Team B after half-time swap (slot 13 at -580, slot 5 at +580)
+            var teamB2 = BlitzRadar.ResolveAttack(secondHalfSwapped, teamB1, playerIsTeamB: true);
+            Assert.That(teamB2.y, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(bounds.Map(secondHalfSwapped.X[5], secondHalfSwapped.Z[5], size, teamB2).x, Is.LessThan(30f), "Team B 2nd half: opponents (slot 5) left");
+            Assert.That(bounds.Map(secondHalfSwapped.X[13], secondHalfSwapped.Z[13], size, teamB2).x, Is.GreaterThan(size - 30f), "Team B 2nd half: ours (slot 13) right");
+
+            // 4. Tutorial (bltz0005): only slots 0..5 exist; slot 5 (worker 7) is the target keeper at (0, +580)
+            var tutorial = MatchWithKeepers(0f, 580f, 0f, 0f, tutorial: true);
+            var aTut = BlitzRadar.ResolveAttack(tutorial, BlitzRadar.DefaultAttack);
+            Assert.That(aTut.y, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(bounds.Map(tutorial.X[5], tutorial.Z[5], size, aTut).x, Is.LessThan(30f), "tutorial: target keeper on left edge");
+            Assert.That(BlitzRadar.IsOurs(0, tutorial: true), Is.True);
+            Assert.That(BlitzRadar.IsOurs(5, tutorial: true), Is.False, "tutorial slot 5 is the target keeper");
+        }
+
+        [Test]
+        public void KickOffOriginAndGoalTransientsKeepTheValidOrientation()
+        {
+            var bounds = BlitzRadar.PoolBounds.WholePool();
+            const float size = 300f;
+
+            // At init tick 0 both keepers sit at (0, 0, 0) before CT_0013_setPosition places them at z ±580
+            var initZero = MatchWithKeepers(0f, 0f, 0f, 0f);
+            var a0 = BlitzRadar.ResolveAttack(initZero, BlitzRadar.DefaultAttack);
+            Assert.That(a0, Is.EqualTo(BlitzRadar.DefaultAttack), "init at origin keeps default attack (+z)");
+
+            // During a goal, ball arrives in the opponents' net (0, +580) while keepers stay at their goals
+            var goal = MatchWithKeepers(0f, -580f, 0f, 580f);
+            goal.Holder = 0xff;
+            goal.BallX = 0f; goal.BallZ = 580f;
+            var aGoal = BlitzRadar.ResolveAttack(goal, a0);
+            var ballPt = bounds.Map(goal.BallX, goal.BallZ, size, aGoal);
+            Assert.That(ballPt.x, Is.LessThan(30f), "ball scored in opponents' goal plots at left edge");
+
+            // One keeper briefly missing from SlotMask still resolves cleanly from the other keeper
+            var onlyTheirs = MatchWithKeepers(0f, 0f, 0f, -580f, slotMaskOverride: (ushort)(1 << 13));
+            Assert.That(BlitzRadar.ResolveAttack(onlyTheirs, BlitzRadar.DefaultAttack).y, Is.EqualTo(-1f).Within(1e-4f));
+            var onlyOurs = MatchWithKeepers(0f, 580f, 0f, 0f, slotMaskOverride: (ushort)(1 << 5));
+            Assert.That(BlitzRadar.ResolveAttack(onlyOurs, BlitzRadar.DefaultAttack).y, Is.EqualTo(-1f).Within(1e-4f));
+
+            // Both keepers briefly missing keeps the previous orientation without snapping
+            var none = MatchWithKeepers(0f, 0f, 0f, 0f, slotMaskOverride: 0);
+            var kept = new UnityEngine.Vector2(0f, -1f);
+            Assert.That(BlitzRadar.ResolveAttack(none, kept), Is.EqualTo(kept));
+        }
+
+        [Test]
+        public void BiggerRadarClearsStatBoxesAndClockAtEveryAspectRatio()
+        {
+            var panels = new[]
+            {
+                new UnityEngine.Vector2(1280f, 720f),  // 16:9 (720p, 1080p, 1440p)
+                new UnityEngine.Vector2(1280f, 960f),  // 4:3 (1440x1080)
+                new UnityEngine.Vector2(1707f, 720f),  // 21:9 (2560x1080)
+            };
+            foreach (var panel in panels)
+            {
+                var r = BlitzRadar.ComputeLayout(panel);
+                var frame = FFXU.Runtime.UI.MessageView.DesignFrame(panel);
+                float stat5Bottom = frame.y + frame.height * 0.336f; // 5th stat row ends at ~242/720
+                float timeTop = frame.y + frame.height * 0.775f;     // TIME dark bar starts at ~558/720
+                Assert.That(r.width, Is.EqualTo(r.height).Within(0.01f), $"{panel}: square box");
+                Assert.That(r.width, Is.GreaterThanOrEqualTo(300f).And.LessThanOrEqualTo(BlitzRadar.MaxBoxSize),
+                    $"{panel}: ~1.5x bigger than old 230 pt box");
+                Assert.That(r.x, Is.GreaterThanOrEqualTo(0f));
+                Assert.That(r.xMax, Is.LessThanOrEqualTo(panel.x - 10f), $"{panel}: inside right edge");
+                Assert.That(r.y, Is.GreaterThanOrEqualTo(stat5Bottom), $"{panel}: clears 5 top-right stat rows");
+                Assert.That(r.yMax, Is.LessThanOrEqualTo(timeTop), $"{panel}: clears bottom-right TIME/score box");
+            }
+            // Super-ultrawide (32:9, clear of 16:9 HUD horizontally) grows all the way up to MaxBoxSize (400 px)
+            var wide = BlitzRadar.ComputeLayout(new UnityEngine.Vector2(2560f, 720f));
+            Assert.That(wide.width, Is.EqualTo(BlitzRadar.MaxBoxSize).Within(0.01f));
         }
 
         /// <summary>
