@@ -56,6 +56,26 @@ namespace FFXU.Runtime.Looks.Fire
         public static bool WeaponFireOn => On && WeaponFireEnabled;
 
         /// <summary>
+        /// Lane B178: per kind of burning gear, Remastered flames (true) or the game's own sprites (false). A blade
+        /// (sword, staff, spear) burns along its line; compact gear (Lulu's dolls, Wakka's ball) gets one plume.
+        /// <c>--weapon-fire=blade|gear|all|none</c> picks the kinds for a run; mods set them with <c>ffxu.fire.tune</c>.
+        /// </summary>
+        public static bool BladeFireEnabled { get; set; } = KindDefault("blade");
+        public static bool GearFireEnabled { get; set; } = KindDefault("gear");
+
+        internal static bool KindDefault(string kind) => ParseKinds(GameSettings.Arg("weapon-fire"), kind);
+
+        /// <summary>Whether <paramref name="kind"/> (blade or gear) burns Remastered under <c>--weapon-fire=ARG</c> (null: all).</summary>
+        internal static bool ParseKinds(string? arg, string kind)
+        {
+            if (string.IsNullOrEmpty(arg) || arg.Equals("all", StringComparison.OrdinalIgnoreCase)) return true;
+            if (arg.Equals("none", StringComparison.OrdinalIgnoreCase) || arg.Equals("classic", StringComparison.OrdinalIgnoreCase)) return false;
+            foreach (var part in arg.Split(','))
+                if (part.Trim().Equals(kind, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        /// <summary>
         /// Lane B161: safe runtime tuning multipliers for Remastered fire brightness (0.5..1.5, default 1) and
         /// flame temperature/warmth scale (0.75..1.25, default 1), exposed cleanly to Lua mods and reset on unload.
         /// </summary>
@@ -76,6 +96,8 @@ namespace FFXU.Runtime.Looks.Fire
         public static void ResetTuning()
         {
             WeaponFireEnabled = true;
+            BladeFireEnabled = KindDefault("blade");
+            GearFireEnabled = KindDefault("gear");
             _brightnessScale = 1f;
             _warmthScale = 1f;
         }

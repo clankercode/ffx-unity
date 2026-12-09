@@ -72,6 +72,12 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal int AbsoluteCursor { get; set; } = -1;
 
+        /// <summary>
+        /// Lane B180: each shown row's index in the game's list (-1 a line only shown), when the rows drawn are not the
+        /// game's one for one; null when they are. A pick walks the game's cursor to the row's game index.
+        /// </summary>
+        internal int[] GameRows { get; set; }
+
         private float _rowHeight = float.NaN;
         /// <summary>
         /// Lane B167: every row this tall (UI points), NaN for the style's own height. A game window laid out at the
@@ -85,7 +91,7 @@ namespace FFXU.Runtime.UI
                 bool same = float.IsNaN(value) ? float.IsNaN(_rowHeight) : UnityEngine.Mathf.Abs(value - _rowHeight) < 0.01f;
                 if (same) return;
                 _rowHeight = value;
-                foreach (var row in _rows) Height(row);
+                for (int i = 0; i < _rows.Count; i++) { Height(_rows[i]); if (_cells != null) Cell(_rows[i], i); }
             }
         }
 
@@ -157,6 +163,51 @@ namespace FFXU.Runtime.UI
                 return bottom;
             }
         }
+        /// <summary>Lane B180: row <paramref name="i"/>'s element (classes the list's owner adds), null past the rows.</summary>
+        internal VisualElement RowElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Element : null;
+        /// <summary>Lane B180: row <paramref name="i"/>'s text (after its cursor cell), null past the rows.</summary>
+        internal VisualElement RowTextElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text : null;
+
+        private UnityEngine.Rect[] _cells;
+        /// <summary>
+        /// Lane B180: each row at its own box in the list (UI points from its top left), as the game draws a list in
+        /// columns that its cursor still walks one row a tap (bltz0200's Set Techs); null for the plain list. Unlike
+        /// <see cref="SetColumns"/> the walk is unchanged.
+        /// </summary>
+        internal void SetCells(UnityEngine.Rect[] cells)
+        {
+            if (cells == null && _cells == null) return;
+            _cells = cells;
+            float w = 0f, h = 0f;
+            if (cells != null)
+                foreach (var c in cells) { w = UnityEngine.Mathf.Max(w, c.xMax); h = UnityEngine.Mathf.Max(h, c.yMax); }
+            Root.style.position = cells != null ? Position.Relative : StyleKeyword.Null;
+            Root.style.width = cells != null ? w : StyleKeyword.Null;
+            Root.style.height = cells != null ? h : StyleKeyword.Null;
+            for (int i = 0; i < _rows.Count; i++) Cell(_rows[i], i);
+        }
+
+        /// <summary>For the checks: whether the rows are placed in cells.</summary>
+        internal bool HasCells => _cells != null;
+
+        private void Cell(Row row, int i)
+        {
+            var e = row.Element.style;
+            if (_cells != null && i < _cells.Length)
+            {
+                var c = _cells[i];
+                e.position = Position.Absolute;
+                e.left = c.x; e.top = c.y; e.width = c.width; e.height = c.height;
+            }
+            else
+            {
+                e.position = StyleKeyword.Null;
+                e.left = StyleKeyword.Null; e.top = StyleKeyword.Null;
+                Width(row);
+                if (float.IsNaN(_rowHeight)) e.height = StyleKeyword.Null; else e.height = _rowHeight;
+            }
+        }
+
         internal string RowText(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text.text : "";
         internal string RowCount(int i) => (uint)i < (uint)_rows.Count && _rows[i].Count != null && i < _shownRows ? _rows[i].Count.text : "";
         internal int RowIcon(int i) => (uint)i < (uint)_rows.Count && _rows[i].Icon != null && i < _shownRows ? _rows[i].Icon.IconIndex : -1;
@@ -224,6 +275,7 @@ namespace FFXU.Runtime.UI
                 });
                 Width(row);
                 if (!float.IsNaN(_rowHeight)) Height(row);
+                if (_cells != null) Cell(row, i);
                 _rows.Add(row);
             }
             for (int i = 0; i < _rows.Count; i++)
@@ -262,7 +314,9 @@ namespace FFXU.Runtime.UI
             if (current < 0 || !confirm && _intent.ConfirmPending || !Drives) return;
             _attempts = 0; _stalls = 0; _distance = -1;
             _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
-            _intent.Set(Base + row, confirm);
+            int target = GameRows != null ? (row < GameRows.Length ? GameRows[row] : -1) : row;
+            if (target < 0) return;
+            _intent.Set(Base + target, confirm);
         }
 
         /// <summary>
