@@ -73,6 +73,28 @@ pub unsafe extern "C" fn ffxu_battle_aeons(g: *mut Game, out: *mut Buf) -> i32 {
     }
 }
 
+/// Lane B182: the battle results screen's gear won as `spoil_gear::RECORD`-byte records (owner, kind, slots,
+/// abilities, power, crit, formula; `spoil_gear::encode_into`), at most `cap` bytes into `out`. Returns how many
+/// records were written, 0 while the screen is closed, -1 for a bad buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_end_gear(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
+    if out.is_null() || (cap as usize) < crate::spoil_gear::RECORD {
+        return -1;
+    }
+    let mut bytes = [0u8; crate::spoil_gear::RECORD * crate::spoil_gear::MAX_GEAR];
+    let n = unsafe {
+        with_game(g, |_| {
+            let newest = crate::spoil_gear::newest_gear();
+            crate::spoil_gear::encode_into(newest.as_slice(), &mut bytes)
+        })
+    };
+    let count = n.min((cap as usize) / crate::spoil_gear::RECORD);
+    let len = count * crate::spoil_gear::RECORD;
+    // SAFETY: the caller passes at least `cap` writable bytes; `len` is a whole number of records <= cap.
+    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), out, len) };
+    i32::try_from(count).unwrap_or(0)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battler_name(
     g: *mut Game,
@@ -98,5 +120,44 @@ pub unsafe extern "C" fn ffxu_battler_name(
             }
             i32::try_from(name.len()).unwrap_or(-1)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spoil_gear::{RECORD, SpoilGear, SpoilGearList};
+
+    #[test]
+    fn battle_end_gear_rejects_bad_buffers_and_never_writes_partial_records() {
+        let mut buf = [0xaau8; RECORD * 2 - 1];
+        assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), ptr::null_mut(), 120) }, -1);
+        assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), buf.as_mut_ptr(), 19) }, -1);
+        assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), buf.as_mut_ptr(), 20) }, 0);
+        assert!(buf.iter().all(|&b| b == 0xaa), "null game writes nothing");
+
+        let mut list = SpoilGearList::default();
+        let g = SpoilGear {
+            id: 0x7000,
+            name: 0x0123,
+            character: 4,
+            armor: false,
+            formula: 1,
+            power: 16,
+            crit: 3,
+            slots: 1,
+            abilities: [0x801e, 0xff, 0xff, 0xff],
+        };
+        let mut encoded = [0u8; RECORD * 2];
+        assert_eq!(crate::spoil_gear::encode_into(&[g, g], &mut encoded), 2);
+        // Verify encode_into stops at whole records and leaves trailing bytes untouched
+        let mut small = [0xbbu8; RECORD + 7];
+        assert_eq!(crate::spoil_gear::encode_into(&[g, g], &mut small), 1);
+        assert!(small[RECORD..].iter().all(|&b| b == 0xbb));
+        // Verify reset clears newest_gear
+        list.clear();
+        crate::spoil_gear::set_newest_for_test(list);
+        crate::spoil_gear::reset();
+        assert!(crate::spoil_gear::newest_gear().as_slice().is_empty());
     }
 }

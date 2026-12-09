@@ -47,6 +47,9 @@ namespace FFXU.Runtime
         private readonly HiddenParts _hidden = new(); // lane B22
         /// <summary>Lane B22, for before/after pictures: <c>--no-hidden-parts</c> draws every part, as before.</summary>
         private readonly bool _noHiddenParts = GameSettings.Flag("no-hidden-parts");
+        private readonly VfxActorDraws _vfxActors = new(); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+        /// <summary>Lane B181, for before/after pictures: <c>--no-vfx-actors</c> hides VFX-drawn actors when <c>Actor.Drawn</c> is false.</summary>
+        private readonly bool _noVfxActors = GameSettings.Flag("no-vfx-actors");
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
@@ -58,6 +61,9 @@ namespace FFXU.Runtime
         private readonly RoomLoadHold _loadHold = new();
         private readonly PauseHolds.Owner _loadHoldPauseOwner = new("room load");
         private readonly PauseHolds.Owner _loadHoldAudioOwner = new("room load");
+        /// <summary>Lane B190: the room-load hold pauses the sound only once it has lasted a quarter second.</summary>
+        private DeferredAudioHold? _loadHoldAudio;
+        private DeferredAudioHold LoadHoldAudio => _loadHoldAudio ??= new DeferredAudioHold(on => AudioPause.Hold(_loadHoldAudioOwner, on), DeferredAudioHold.RunDelay());
         private GameHost? _loadHoldHost;
         private bool _waitingForFfxuAssets;
         private int _lastIncomingComing;
@@ -393,7 +399,7 @@ namespace FFXU.Runtime
                         Debug.LogWarning($"ffx: room load hold for {w.Level} refused: {host.Game?.LastError}");
                         return;
                     }
-                    AudioPause.Hold(_loadHoldAudioOwner, true);
+                    LoadHoldAudio.Begin(now);
                     _loadHoldHost = host;
                     Debug.Log($"ffx: room load hold engaged for {w.Level}");
                     ClassicLibrary.MapTrace?.Invoke("hold-start", w.Level, "");
@@ -426,14 +432,18 @@ namespace FFXU.Runtime
                     }
                     break;
                 default:
-                    if (_loadHold.Holding) AudioPause.SyncNative();
+                    if (_loadHold.Holding)
+                    {
+                        LoadHoldAudio.Tick(now);
+                        AudioPause.SyncNative();
+                    }
                     break;
             }
         }
 
         private void ReleaseLoadHoldHandles()
         {
-            AudioPause.Hold(_loadHoldAudioOwner, false);
+            LoadHoldAudio.End();
             (_loadHoldHost ?? GameHost.Instance)?.HoldPause(_loadHoldPauseOwner, false);
             _loadHoldHost = null;
         }
@@ -1075,6 +1085,7 @@ namespace FFXU.Runtime
                 }
                 if (TakeStaged(key, a.Id) is not { } staged) continue;
                 if (already != null) ReleaseNode(already);
+                Effects.ClothView.ResetBindings(staged.Instance!);
                 SetLayer(staged.Root, HiddenLayer);
                 staged.Root.SetActive(false);
                 _claimed[a.Slot] = staged;
@@ -1103,6 +1114,7 @@ namespace FFXU.Runtime
             {
                 if (_actors.TryGetValue(pair.Key, out var held) && held != pair.Value) ReleaseNode(held);
                 _actors[pair.Key] = pair.Value;
+                _actorClothRevision++;
             }
             _claimed.Clear();
         }
@@ -1591,6 +1603,10 @@ namespace FFXU.Runtime
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
             { Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
         }
+        /// <summary>Lane B188: bumped whenever an actor slot changes instance, attaches a mesh, swaps pool key, or changes detail mesh.</summary>
+        internal int ActorClothRevision => _actorClothRevision;
+        private int _actorClothRevision;
+
         private void SyncActorDetailMeshes()
         {
             if (Looks.LiveLook.ClassicOnly) return;
@@ -1606,6 +1622,7 @@ namespace FFXU.Runtime
             foreach (var n in _claimed.Values)
                 if (n.Instance != null && !n.View.IsReplacement && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
             _detailMeshSyncPending = !allReady;
+            _actorClothRevision++;
         }
         private void UpdateActors(GameStateView view)
         {
@@ -1624,7 +1641,12 @@ namespace FFXU.Runtime
             SyncActorDetailMeshes();
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
-            if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState) _hidden.Read(game, view.Decoded, drawnState.Update);
+            // lane B181: characters drawn/faded through PhyreScene_DrawMostVFX (aeon KO, dismiss, summon)
+            if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState)
+            {
+                _hidden.Read(game, view.Decoded, drawnState.Update);
+                if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
+            }
             bool inBattle = IsBattleSnapshot(view.Current);
             uint gameUpdate = view.Current?.Update ?? 0;
             int magic = view.Current?.Effects.Magic ?? 0;
@@ -1670,6 +1692,7 @@ namespace FFXU.Runtime
                     if (n != null) ReleaseNode(n);
                     n = Rent(a.Model, visual, key, a.Id, f.Shown);
                     _actors[a.Slot] = n;
+                    _actorClothRevision++;
                 }
                 // A slot can already have an empty node while a spare instance sits staged. The reveal counts that
                 // spare as ready; claim it, or the first frame draws the room without this character.
@@ -1680,6 +1703,7 @@ namespace FFXU.Runtime
                     else if (n != staged) Destroy(n.Root);
                     n = staged;
                     _actors[a.Slot] = n;
+                    _actorClothRevision++;
                 }
                 n.Seen = true;
                 // the room's first frame attaches every load that already finished; later frames stay at three so play does not hitch
@@ -1694,10 +1718,14 @@ namespace FFXU.Runtime
                         SyncAttachedDetailMesh(n);
                         n.Instance.Root.SetActive(true);
                         attaches++;
+                        _actorClothRevision++;
                     }
                 }
                 else if (n.Instance != null && !n.Instance.Root.activeSelf)
+                {
                     n.Instance.Root.SetActive(true);
+                    _actorClothRevision++;
+                }
                 if (n.Instance == null && n.Loading == null && visual.Length != 0)
                 {
                     // Request both visual (c10x) and low (c00x for retargeting) in parallel so imports overlap.
@@ -1715,8 +1743,16 @@ namespace FFXU.Runtime
                 // while the CTB bar shows its avatar, so off-camera enemy/party avatars keep animating without drawing
                 // into the main camera, shadows, outlines, or cloth.
                 var over = n.Override;
-                float forced = view.Current is { } current ? ForcedFade(a.Slot, current.Update, actorAlpha) : -1f;
-                bool shown = f.Shown || over is { KeepShown: true } || forced > 0f;
+                var previous = !view.Cut && f.Previous is { } p && view.Interpolates(p, a) ? p : null;
+                bool vfxDrawn = !_noVfxActors && _vfxActors.IsDrawn(a.Slot)
+                    && a.Hidden == 0 && (a.Flags2 & 0x20u) == 0 && !GameStateView.ZeroSize(a.World);
+                bool prevShown = previous != null && (GameStateView.Drawn(previous) || (!_noVfxActors && _vfxActors.WasDrawn(a.Slot)));
+                float vfxOpacity = _noVfxActors ? 1f : _vfxActors.Opacity(a.Slot, prevShown, f.Alpha, view.Cut);
+                // review (B181): a body the game dissolves in its own VFX pass (an aeon's departure) follows the game's
+                // alpha alone; a fallback death fade never hides it under the game's dissolve
+                float forced = view.Current is { } current ? YieldToGame(ForcedFade(a.Slot, current.Update, actorAlpha), vfxDrawn) : -1f;
+                bool shown = ((f.Shown || vfxDrawn) && vfxOpacity > VfxActorDraws.ZeroThreshold)
+                    || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
                 bool portraitOnly = !shown && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
                     && n.Instance != null && !HideCharacters
@@ -1786,8 +1822,8 @@ namespace FFXU.Runtime
                 {
                     // The game's actor alpha is the body's own fade. Only interpolate it between two snapshots of
                     // the same actor; at a cut or a new actor the current update is the truth.
-                    var previous = !view.Cut && f.Previous is { } p && view.Interpolates(p, a) ? p : null;
                     float opacity = ActorFader.Opacity(a, previous, f.Alpha, view.Cut);
+                    if (!_noVfxActors) opacity = Mathf.Min(opacity, vfxOpacity);
                     if (forced >= 0f) opacity = Mathf.Min(opacity, forced);
                     if (opacity >= .999f)
                     {
@@ -1898,7 +1934,7 @@ namespace FFXU.Runtime
                     _deathFades.Remove(pair.Key);
                     _missing.Add(pair.Key);
                 }
-            foreach (var slot in _missing) { ReleaseNode(_actors[slot]); _actors.Remove(slot); }
+            foreach (var slot in _missing) { ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -1963,8 +1999,10 @@ namespace FFXU.Runtime
         internal bool SetOverride(ushort slot, BodyOverride? over)
         {
             if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            bool wasOwning = n.Override is { OwnsRoot: true };
             if (over == null && n.Override != null) n.Bones.Rest();
             n.Override = over;
+            if (wasOwning != (over is { OwnsRoot: true })) _actorClothRevision++;
             return true;
         }
 
@@ -2366,6 +2404,7 @@ namespace FFXU.Runtime
             n.Fader?.Dispose();
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
+            Effects.ClothView.ResetBindings(n.Instance);
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();
@@ -3004,6 +3043,15 @@ namespace FFXU.Runtime
             float elapsed = (update - fade.start) + Mathf.Clamp01(subUpdate);
             return elapsed >= fade.updates ? 0f : 1f - elapsed / fade.updates;
         }
+
+        /// <summary>
+        /// Review (B181): a fallback death fade (<paramref name="forced"/>, -1 none) as it applies to a body the game
+        /// hands to its VFX pass (<paramref name="vfxDrawn"/>): not at all, the game's own dissolve is its fade.
+        /// </summary>
+        internal static float YieldToGame(float forced, bool vfxDrawn) => vfxDrawn ? -1f : forced;
+
+        /// <summary>Review (B181): whether the game draws <paramref name="slot"/> in its VFX pass this update (its own dissolve).</summary>
+        internal bool GameDissolves(ushort slot) => !_noVfxActors && _vfxActors.IsDrawn(slot);
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
 

@@ -337,6 +337,51 @@ namespace FFXU.Tests
             Assert.That(muted, NUnit.Framework.Is.False, "a step up unmutes");
         }
 
+        /// <summary>Lane B182 (owner 2026-12-09): the wheel over an audio slider steps it like Left/Right, up = louder,
+        /// one 5 % step per notch, and it unmutes on a step up like the arrow key.</summary>
+        [Test]
+        public void TheWheelOverAnAudioSliderStepsItLikeTheArrows()
+        {
+            var parent = new VisualElement();
+            float level = 0.5f; bool muted = false;
+            var row = new PcMenuAudioRow(parent, "Music", () => level, () => muted, (v, m) => { level = v; muted = m; });
+            Assert.That(PcMenuAudioRow.WheelStep(-1f), Is.EqualTo(1), "wheel up (negative y) is louder");
+            Assert.That(PcMenuAudioRow.WheelStep(3f), Is.EqualTo(-1));
+            Assert.That(PcMenuAudioRow.WheelStep(0f), Is.EqualTo(0));
+            Assert.That(row.Wheel(-1f), Is.True);
+            Assert.That(level, Is.EqualTo(0.55f).Within(1e-4f));
+            Assert.That(row.Wheel(1f), Is.True); Assert.That(row.Wheel(1f), Is.True);
+            Assert.That(level, Is.EqualTo(0.45f).Within(1e-4f), "the same 5 % step as the arrow keys");
+            Assert.That(row.Wheel(0f), Is.False, "a sideways scroll is not a step");
+            row.ToggleMute();
+            Assert.That(muted, Is.True);
+            row.Wheel(-1f);
+            Assert.That(muted, Is.False, "wheel up unmutes, as Right does");
+            Assert.That(Allocations.Least(() => { row.Wheel(-1f); row.Wheel(1f); }), Is.EqualTo(0));
+        }
+
+        /// <summary>Lane B182 (owner 2026-12-09): Settings opens on the page shown last (the Esc menu and the title share
+        /// the panel's settings), and a page that no longer exists falls back to the first.</summary>
+        [Test]
+        public void SettingsOpensOnThePageShownLast()
+        {
+            Build();
+            var options = _view.Options;
+            options.SuppressSaveForTest = true;
+            options.Show(null, null);
+            int audio = Array.IndexOf(OptionsPanel.Categories, "Audio");
+            Assert.That(audio, Is.GreaterThan(0));
+            options.SetCategory(audio);
+            Assert.That(UserSettings.Current.SettingsPage, Is.EqualTo(audio));
+            options.Hide();
+            options.Show(null, null);
+            Assert.That(options.Category, Is.EqualTo(audio), "reopened on the last page");
+            Assert.That(OptionsPanel.RememberedPage(99, OptionsPanel.Categories.Length), Is.EqualTo(0));
+            Assert.That(OptionsPanel.RememberedPage(-1, OptionsPanel.Categories.Length), Is.EqualTo(0));
+            var copy = JsonUtility.FromJson<UserSettings>(JsonUtility.ToJson(UserSettings.Current));
+            Assert.That(copy.SettingsPage, Is.EqualTo(audio), "kept in settings.json for the next run");
+        }
+
         /// <summary>
         /// The control: the count must see a known allocation on this Mono, or every "does not allocate" test
         /// above would pass on a counter that always reads 0. (The count is <see cref="Allocations.Least"/>:
