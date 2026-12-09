@@ -75,7 +75,7 @@ interpolated alone kinks at the triangles' diagonal, a saw-tooth at every trail 
 `--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and `--fx-sandbox-follow=K`.
 
 **Placed pyreflies & other scenes (lane B79).** Beside the age-driven death bursts, `PyreSmoke` exposes a lazily
-allocated, zero-GC placed-fly pool (`MaxPlaced = 128`, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,
+allocated, zero-GC placed-fly pool (`MaxPlaced = 256` since B197, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,
 `UpdatePlaced`, `ReleasePlaced`, `ClearPlaced(group)`) that shares the same mesh, ribbon emitter (`EmitRibbon`) and
 untouched shader without altering death-burst telemetry (`Started`, `FromBody`, `Showing`) or the synchronous burst
 fast path when no placed flies live. While placed flies are active, `Build()` defers to `beginCameraRendering`
@@ -105,8 +105,8 @@ Survey notes (B79; the field wisps are now B197's, below):
 **Field and cutscene pyreflies (lane B197).** In Remastered every other field room's pyrefly cards are followed the
 same way: `Look/Fire/FieldPyreflies.cs` is an `EffectDrawFilter` (the per-draw seam beside whole-ID `Skips`:
 `EffectReplacements.RegisterDrawFilter`; `EffectDrawView.Build` calls `CaptureDraws` once and `SkipsDraw(i)` per draw).
-It reads each capture with its own `PyreflyCardTracker` (64 flies, no eviction: a card past the capacity stays the
-game's), places one `PyreSmoke` fly per card (group `0x197`, beside the opening's 64 in the 128-fly pool) and hides
+It reads each capture with its own `PyreflyCardTracker` (192 flies, no eviction: a card past the capacity stays the
+game's), places one `PyreSmoke` fly per card (group `0x197`, beside the opening's 64 in the 256-fly pool) and hides
 only that card's draws, so a mixed program (genk01-fp9/10's pink orbs and starbursts, bvyt05, sins05-07) keeps its
 other draws. A draw is pyrefly art by full path (`Look/Fire/FieldPyreflyArt.cs`): the map's own sheet in
 `map/<area>/<map>/fp/tex/` (znkd06, zkrn00, zkrn01: `14592`+`14496`; bvyt00: `14340`+`14272`; genk01: `14336`+`14944`)
