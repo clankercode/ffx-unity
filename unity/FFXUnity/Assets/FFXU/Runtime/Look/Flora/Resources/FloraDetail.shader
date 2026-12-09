@@ -109,6 +109,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
 
     float4 DetailFrag(DetailVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float depth = -TransformWorldToView(i.world).z;
         float3 c = i.colour * FfxuMapShadow(i.colour, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
@@ -116,9 +117,10 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         return saturate(float4(OutputColour(c), 1));
     }
 
-    float4 DetailDepthFrag(DetailVaryings i) : SV_Target { return 0; }
+    float4 DetailDepthFrag(DetailVaryings i) : SV_Target { RoomSceneryClip(i.clip); return 0; }
     float4 DetailDepthNormalsFrag(DetailVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
     }
     ENDHLSL

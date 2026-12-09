@@ -6,6 +6,7 @@
 // other camera, so Game mode draws exactly as before.
 #ifndef FFXU_SEE_THROUGH
 #define FFXU_SEE_THROUGH
+#include "RoomSceneryClip.hlsl"
 // xyz: camera eye in world space, w: on-screen circle radius in half-height units (1 = half viewport height; 0: off).
 float4 _ffxu_see_from;
 // xyz: camera right / tanY (height-normalized screen X basis), w: leader chest screen X.
@@ -60,6 +61,8 @@ float SeeThroughKeep(float3 w, float3 n)
 // Drops the pixel when the pattern says so (the one call each pass makes, early in its fragment).
 void SeeThroughClip(float3 world, float3 normal, float4 positionCS)
 {
+    // lane B164: never let 3D map scenery or water draw over / occlude a 2D room's RoomSideFill
+    RoomSceneryClip(positionCS);
     // off (Game mode, every other camera): nothing more per pixel. A uniform test, so the derivatives below stay in
     // uniform control flow.
     if (_ffxu_see_from.w <= 0) return;

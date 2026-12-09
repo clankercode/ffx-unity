@@ -39,6 +39,7 @@ mod status_overdrive; // lane B162 (status-page): Triangle › Status & Overdriv
 mod hidden; // lane B69 (hidden-power): the game's picture work stops while minimized
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
+mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
 mod map_jump; // lane B66 (room-warp)
 mod media;
 mod message_text;

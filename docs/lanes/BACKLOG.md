@@ -767,6 +767,16 @@ and room). Grouped by cause; started lanes first.
   The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
   the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
   **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
+  **Landed b769825a** (owner check 158; Opus-high review: land with follow-ups, 1 fix 297a0281: clippy doc lint in
+  `layer_state.rs`). Remastered reflections continue onto the outer sea to the horizon; 3D scenery and effects in 2D
+  rooms are clipped to the painting (characters never); the game's UI pre-render overlays (the Spira travel map) draw
+  from a read-only native reader with borderless labels. Native 388/0/2, filtered EditMode 162/162, Classic sweep 6/6
+  exact (7 15 27 18 45 52); bsil00 Planar High +0.79 ms main / +0.53 ms GPU over Classic, as before the lane.
+  Follow-ups: (a) `MapLayers.cs:303` reads layer states every tick in every 2D room, not only with an overlay up;
+  (b) `MapLayers.cs:304`: an old plug-in draws the overlay rooms' layers always; (c) the overlay pass sets ZWrite 0 on
+  shared materials and never restores it (safe today); (d) bsil00 sets `+0x93d` so counts as an overlay room (owner
+  check 158); (e) low-alpha seas lose reflection as Rbase·a² (`Water.hlsl:296`); the travel map was checked in the
+  lane's pictures, not a fresh review run.
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
@@ -1733,6 +1743,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 25: a shared battle ends at Game Over** (ffx-multiplayer, 2026-12-09, desktop mod main e38d36c; no wire
+  change; notice `/data/ff33-wt/notes/mp-followups/notice-b25-merge.md`). The host sends End(Defeat, hash 0); a guest
+  ends on its own Game Over trigger and sends Dropped 4. Also a per-turn hash-count log line and an after-battle
+  verdict that names the battle. Desktop done, browser port in progress. Mirror it when FFXU builds a battle client.
 - **Batch 24: bounded host wait and Cmd validity before first-wins** (ffx-multiplayer, 2026-12-09, desktop mod main
   42a2b89, browser merge-perf1 08466f64; no wire change; spec and exact player lines in
   `/data/ff33-wt/notes/mp-followups/notice-b24-merge.md`, rules 1-10 plus fix round 1). For 3+ players: the host may
