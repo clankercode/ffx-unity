@@ -138,6 +138,8 @@ namespace FFXU.Runtime.UI.Battle
         internal long FallbackDraws { get; private set; }
         /// <summary>For the cost check: disables 3D spoils rendering without changing the saved setting.</summary>
         internal static bool SuppressRender;
+        /// <summary>The colour behind the models (lane B182: the Equipment page's Classic tile is navy).</summary>
+        internal Color Backdrop = TileBackdrop;
 
         internal SpoilsModelStage()
         {
@@ -533,7 +535,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
 
             int stride = _cellPixels + Gutter;
-            var clear = TileBackdrop.linear;
+            var clear = Backdrop.linear;
             // Clear whole atlas once (including 2 px gutters) so tiled/Vulkan DontCare memory never bleeds.
             cmd.ClearRenderTarget(true, true, clear);
             for (int i = 0; i < _activeCount; i++)
