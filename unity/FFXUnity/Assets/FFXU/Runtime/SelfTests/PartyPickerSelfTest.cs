@@ -65,10 +65,15 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator Start()
         {
+            var bootMain = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+            var bootWait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            var bootFrames = new List<double>(2048);
             GameHost? host = null;
             Ui? ui = null;
             while (true)
             {
+                if (bootMain.Valid && bootMain.Count > 0)
+                    bootFrames.Add(Math.Max(0, bootMain.LastValue - (bootWait.Valid ? bootWait.LastValue : 0)) * 1e-6);
                 host = GameHost.Instance;
                 ui = Ui.Instance;
                 if (host != null && host.Started && host.Game != null && ui != null && host.View.Current is { } s
@@ -76,10 +81,20 @@ namespace FFXU.Runtime.SelfTests
                     && s.Menus.MainMask == 0 && !s.Menus.EscMenu)
                     break;
                 if (_stall.Check(Time.realtimeSinceStartupAsDouble, "boot", 0, SelfTestProgress.BootStallSeconds, "field control"))
-                { Finish(false, _stall.Message); yield break; }
+                { bootMain.Dispose(); bootWait.Dispose(); Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
-            yield return WaitSeconds(0.5);
+            var roomFrames = new List<double>(1024);
+            double roomEnd = Time.realtimeSinceStartupAsDouble + 1.5;
+            while (Time.realtimeSinceStartupAsDouble < roomEnd)
+            {
+                yield return null;
+                if (bootMain.Valid && bootMain.Count > 0)
+                    roomFrames.Add(Math.Max(0, bootMain.LastValue - (bootWait.Valid ? bootWait.LastValue : 0)) * 1e-6);
+            }
+            bootMain.Dispose();
+            bootWait.Dispose();
+            Debug.Log($"ffx selftest picker: boot main-work {DistMax(bootFrames)}; first-room main-work {DistMax(roomFrames)}");
             if (!string.IsNullOrEmpty(_partyHex))
             {
                 if (!TryHex8(_partyHex!, out var bytes) || !host!.Game!.SetBattleParty(bytes))
@@ -679,6 +694,17 @@ namespace FFXU.Runtime.SelfTests
             foreach (var x in v) sum += x;
             double At(double r) => v[Math.Max(0, (int)Math.Ceiling(r * v.Count) - 1)];
             return string.Format(CultureInfo.InvariantCulture, "mean {0:F4} p95 {1:F4} p99 {2:F4} ms (n={3})", sum / v.Count, At(.95), At(.99), v.Count);
+        }
+
+        private static string DistMax(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            v.Sort();
+            double sum = 0;
+            foreach (var x in v) sum += x;
+            double At(double r) => v[Math.Max(0, (int)Math.Ceiling(r * v.Count) - 1)];
+            return string.Format(CultureInfo.InvariantCulture, "mean {0:F4} p95 {1:F4} p99 {2:F4} max {3:F4} ms (n={4})",
+                sum / v.Count, At(.95), At(.99), v[v.Count - 1], v.Count);
         }
 
         private IEnumerator Capture(string name)
