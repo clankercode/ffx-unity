@@ -637,9 +637,9 @@ namespace FFXU.Runtime.Looks.Foliage
         }
 
         /// <summary>
-        /// The shader's colour mask, on the CPU (for tests and tools): 1 on green and yellow-green (hue about
-        /// 45-170°, saturation above about .18), 0 on paths, sand, earth, stone and near-black, soft in between.
-        /// Keep in step with <c>GrassMask</c> in FoliageGrass.shader.
+        /// The shader's colour mask, on the CPU (for tests and tools): 1 on green and yellow-green vegetation (hue about
+        /// 56-118°, soft fade across 46-56° and 118-128°, saturation above about .18), 0 on dry dirt, paths, sand, earth,
+        /// stone, aqua/cyan marble and near-black. Keep in step with <c>GrassMask</c> in FoliageGrass.shader.
         /// </summary>
         internal static float GreenMask(Color c)
         {
@@ -650,7 +650,7 @@ namespace FFXU.Runtime.Looks.Foliage
             else if (mx == c.r) hue = 60 * Mathf.Repeat((c.g - c.b) / d + 6, 6);
             else if (mx == c.g) hue = 60 * ((c.b - c.r) / d + 2);
             else hue = 60 * ((c.r - c.g) / d + 4);
-            return Smooth(.15f, .21f, sat) * Smooth(40, 50, hue) * (1 - Smooth(165, 175, hue)) * Smooth(.03f, .08f, mx);
+            return Smooth(.16f, .22f, sat) * Smooth(46, 56, hue) * (1 - Smooth(118, 128, hue)) * Smooth(.04f, .09f, mx);
         }
 
         private static float Smooth(float e0, float e1, float x)
