@@ -30,11 +30,19 @@ namespace FFXU.Runtime.UI.FieldMenu
             for (int i = 0; i < ExtraMenusState.Labels; i++) { _labelBytes[i] = Array.Empty<byte>(); _labelText[i] = ""; }
         }
 
+        /// <summary>For the tutorial check's cost line: renders and their summed Stopwatch ticks (main thread only).</summary>
+        internal static int Renders;
+        internal static long RenderTicks;
+        internal static double RenderMs => RenderTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
         public override void Render(Snapshot s, FfxGame? game, UiText text)
         {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             int n = game != null ? game.ExtraMenusState(_buffer) : 0;
             if (n <= 0 || !State.Parse(_buffer, n)) State.Clear();
             base.Render(s, game, text);
+            RenderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            Renders++;
         }
 
         /// <summary>Label <paramref name="i"/> decoded (cached until its bytes change), or <paramref name="fallback"/>.</summary>
