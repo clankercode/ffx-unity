@@ -73,6 +73,18 @@ namespace FFXU.Runtime.Effects
         internal const float PinJumpMinBind = 4f;
 
         /// <summary>
+        /// The frame's game-time step for the C# cloth from the game time elapsed since the last frame. A step over
+        /// <see cref="CutSeconds"/> (a load or host stall) or backwards is a cut: 0 and <paramref name="cut"/>, so the
+        /// surface restarts from this frame's skin like a cut before any solver runs (and before the warp rule, which on
+        /// a 2 s stall would allow a 1,200-unit jump). ClothView's clock uses it.
+        /// </summary>
+        internal static float ClockStep(double delta, out bool cut)
+        {
+            cut = delta < -0.001 || delta > CutSeconds;
+            return cut ? 0f : (float)Math.Max(0.0, delta);
+        }
+
+        /// <summary>
         /// The warp rule: a frame of <paramref name="gameDt"/> seconds of game time (uncapped) snaps when a pin moved more
         /// than max(<see cref="PinJumpMinBind"/>, <see cref="MaxPinSpeedBind"/> × gameDt) bind units; paused (0), more
         /// than <see cref="TeleportBind"/>.
