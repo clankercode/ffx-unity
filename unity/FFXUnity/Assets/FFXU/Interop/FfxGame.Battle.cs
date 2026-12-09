@@ -67,7 +67,7 @@ namespace FFXU.Interop
         /// </summary>
         public int BattleEndGear(byte[] buffer)
         {
-            if (_game == IntPtr.Zero || _noEndGear || buffer.Length < EndGearRecord) return 0;
+            if (_game == IntPtr.Zero || _noEndGear || buffer == null || buffer.Length < EndGearRecord) return 0;
             try
             {
                 return Math.Max(0, ffxu_battle_end_gear(_game, buffer, (uint)buffer.Length));

@@ -54,14 +54,40 @@ pub struct SpoilGear {
     pub abilities: [u16; 4],
 }
 
+/// Fixed-capacity stack list of won gear (at most [`MAX_GEAR`]), so neither the
+/// update-boundary observer nor the C ABI allocates on the heap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SpoilGearList {
+    items: [SpoilGear; MAX_GEAR],
+    len: usize,
+}
+
+impl SpoilGearList {
+    #[must_use]
+    pub fn as_slice(&self) -> &[SpoilGear] {
+        &self.items[..self.len]
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    fn push(&mut self, item: SpoilGear) {
+        if self.len < MAX_GEAR {
+            self.items[self.len] = item;
+            self.len += 1;
+        }
+    }
+}
+
 /// The pieces the results screen lists now (none while it is closed).
-pub fn read<S: Source>(source: &S) -> Vec<SpoilGear> {
+pub fn read<S: Source>(source: &S) -> SpoilGearList {
     let mut mem = Overlay::new(source);
+    let mut out = SpoilGearList::default();
     if mem.read::<u32>(MENU_MAIN_MASK) & BATTLE_END_BIT == 0 {
-        return Vec::new();
+        return out;
     }
     let n = usize::try_from(mem.read::<i8>(GEAR_COUNT).clamp(0, 6)).unwrap_or(0);
-    let mut out = Vec::with_capacity(n);
     for i in 0..n {
         #[allow(clippy::cast_possible_truncation)] // i < 6
         let id: u16 = mem.read(GEAR_IDS + 2 * i as u32);
@@ -117,15 +143,21 @@ pub fn encode_into(gear: &[SpoilGear], out: &mut [u8]) -> usize {
     n
 }
 
-fn newest() -> &'static Mutex<Vec<SpoilGear>> {
-    static V: OnceLock<Mutex<Vec<SpoilGear>>> = OnceLock::new();
+fn newest() -> &'static Mutex<SpoilGearList> {
+    static V: OnceLock<Mutex<SpoilGearList>> = OnceLock::new();
     V.get_or_init(Mutex::default)
 }
 
 /// The newest update's pieces (empty while the results screen is closed).
 #[must_use]
-pub fn newest_gear() -> Vec<SpoilGear> {
-    newest().lock().unwrap_or_else(PoisonError::into_inner).clone()
+pub fn newest_gear() -> SpoilGearList {
+    *newest().lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Replaces the kept pieces (for unit tests of the C boundary).
+#[cfg(test)]
+pub(crate) fn set_newest_for_test(list: SpoilGearList) {
+    *newest().lock().unwrap_or_else(PoisonError::into_inner) = list;
 }
 
 /// Clears the kept pieces when the game stops.
@@ -197,7 +229,7 @@ mod tests {
         let m = Fake::default();
         m.put(GEAR_COUNT, &[1]);
         m.put(GEAR_IDS, &0x7000u16.to_le_bytes());
-        assert!(read(&m).is_empty());
+        assert!(read(&m).as_slice().is_empty());
     }
 
     #[test]
@@ -213,11 +245,29 @@ mod tests {
         m.put(r + 0xe, &[0x1e, 0x80, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00]);
         // record 1 is not in use: skipped
         let gear = read(&m);
-        assert_eq!(gear.len(), 1);
-        let g = gear[0];
+        assert_eq!(gear.as_slice().len(), 1);
+        let g = gear.as_slice()[0];
         assert_eq!((g.id, g.name, g.character, g.armor), (0x7000, 0x0123, 4, false));
         assert_eq!((g.formula, g.power, g.crit, g.slots), (1, 16, 3, 2));
         assert_eq!(g.abilities, [0x801e, 0xff, 0xff, 0xff]);
+    }
+
+    #[test]
+    fn negative_or_oversized_counts_are_clamped_and_0xff_ids_skipped() {
+        let m = Fake::default();
+        m.put(MENU_MAIN_MASK, &BATTLE_END_BIT.to_le_bytes());
+        m.put(GEAR_COUNT, &[0xff]); // -1 as i8
+        assert!(read(&m).as_slice().is_empty());
+
+        m.put(GEAR_COUNT, &[100]); // > MAX_GEAR (6)
+        for i in 0..6u32 {
+            let id: u16 = if i == 0 { 0xff } else { 0x7000 + u16::try_from(i).unwrap() };
+            m.put(GEAR_IDS + 2 * i, &id.to_le_bytes());
+            let r = spoil_record(i);
+            m.put(r, &[0x01, 0x00, 1, 0, 0, 0, 0xff, 0, 1, 16, 3, 0, 0, 0]);
+        }
+        let gear = read(&m);
+        assert_eq!(gear.as_slice().len(), 5, "0xff skipped; count clamped to MAX_GEAR");
     }
 
     #[test]
