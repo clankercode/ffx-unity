@@ -21,6 +21,8 @@ namespace FFXU.Runtime.Effects.Remaster
         private byte[] _bytes = new byte[FxEvent.Size * 64];
         private readonly List<FxEvent> _decoded = new(64);
         private readonly List<Pending> _pending = new(64);
+        private readonly List<FxEvent> _pendingShatters = new(8);
+        private readonly StoneCrumble _stoneCrumble = new();
         private EffectClock _clock;
         private string _level;
         private bool _master = true, _pyreflies = true, _footsteps = true, _applied;
@@ -29,6 +31,10 @@ namespace FFXU.Runtime.Effects.Remaster
         public int Seen { get; private set; }
         public int Taken { get; private set; }
         public double Now => _clock.Now;
+        /// <summary>Lane B193: total petrify shatter events observed in any look (for self-tests).</summary>
+        internal int ObservedShatters { get; private set; }
+        /// <summary>Lane B193: Remastered stone shatter debris (runs alongside the game's shatter VFX).</summary>
+        public StoneCrumble StoneCrumble => _stoneCrumble;
 
         public RemasterRuntime(Transform parent)
         {
@@ -51,7 +57,8 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_applied && master == _master && pyreflies == _pyreflies && footsteps == _footsteps) return;
             _applied = true; _master = master; _pyreflies = pyreflies; _footsteps = footsteps;
             // the events taken before are the game's again: their classic draws come back (lane B67)
-            if (EffectReplacements.Master && !_master) { _pending.Clear(); EffectReplacements.KillAll(); EffectReplacements.ForgetTaken(); }
+            if (EffectReplacements.Master && !_master) { _pending.Clear(); _pendingShatters.Clear(); _stoneCrumble.Kill(); EffectReplacements.KillAll(); EffectReplacements.ForgetTaken(); }
+            if (!_master || classic) { _pendingShatters.Clear(); _stoneCrumble.Kill(); }
             EffectReplacements.Master = _master;
             EffectReplacements.SetEnabled(PyrefliesSetting, _pyreflies);
             EffectReplacements.SetEnabled(FootstepsSetting, _footsteps);
@@ -73,6 +80,13 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 Seen++;
                 _test?.Saw(e, s);
+                // Lane B193: petrify shatter keeps the game's own shatter VFX (not taken) and adds Remastered stone crumble.
+                if (StoneCrumble.IsShatterEvent(e))
+                {
+                    ObservedShatters++;
+                    if (_master && !Looks.LiveLook.Classic && !ActorStoneLook.Disabled && _pendingShatters.Count < 16)
+                        _pendingShatters.Add(e);
+                }
                 if (EffectReplacements.Take(e, s.World.Level) is not EffectReplacement handler) { _test?.Left(e, s); continue; }
                 Taken++;
                 if (_pending.Count < 256) _pending.Add(new Pending { Event = e, Handler = handler });
@@ -86,7 +100,7 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_level != s.World.Level)
             {
                 // another map: nothing of the last one stays in the air
-                if (_level != null) { EffectReplacements.KillAll(s.World.Level); _pending.Clear(); }
+                if (_level != null) { EffectReplacements.KillAll(s.World.Level); _pending.Clear(); _pendingShatters.Clear(); _stoneCrumble.Kill(); }
                 _level = s.World.Level;
             }
             bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;
@@ -126,6 +140,22 @@ namespace FFXU.Runtime.Effects.Remaster
                 _test?.Fired(p.Event);
             }
             _pending.RemoveRange(kept, _pending.Count - kept);
+            if (_pendingShatters.Count > 0)
+            {
+                int keptShatters = 0;
+                for (int i = 0; i < _pendingShatters.Count; i++)
+                {
+                    var se = _pendingShatters[i];
+                    double due = se.Update + 0.5;
+                    if (_clock.Shown < due && due - _clock.Shown < 90) { _pendingShatters[keptShatters++] = se; continue; }
+                    if (Math.Abs(_clock.Shown - due) >= 90) continue;
+                    if (_master && !Looks.LiveLook.Classic)
+                        _stoneCrumble.Spawn(se, world);
+                }
+                _pendingShatters.RemoveRange(keptShatters, _pendingShatters.Count - keptShatters);
+            }
+            if (_master && !Looks.LiveLook.Classic) _stoneCrumble.Tick(dt, camera);
+            else _stoneCrumble.Kill();
             EffectReplacements.Tick(context, view.Alpha);
             _test?.Tick(host, world, s, dt);
         }
@@ -186,6 +216,7 @@ namespace FFXU.Runtime.Effects.Remaster
         public void Dispose()
         {
             Looks.LiveLook.Changed -= OnLook;
+            _stoneCrumble.Dispose();
             EffectReplacements.Reset();
         }
     }

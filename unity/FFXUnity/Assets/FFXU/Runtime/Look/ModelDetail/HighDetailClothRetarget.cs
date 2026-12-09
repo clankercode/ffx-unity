@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using FFXU.Runtime.Effects;
+using FFXU.Runtime.Looks.Hair;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 
@@ -381,17 +382,14 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (mesh == null || primitiveIndices == null || map.DisplacementTargets.Count == 0)
                 return false;
 
-            bool anyTarget = false;
+            var targetSubmeshes = new HashSet<int>();
             int subCount = Math.Min(mesh.subMeshCount, primitiveIndices.Length);
             for (int s = 0; s < subCount; s++)
             {
                 if (map.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out _))
-                {
-                    anyTarget = true;
-                    break;
-                }
+                    targetSubmeshes.Add(s);
             }
-            if (!anyTarget) return false;
+            if (targetSubmeshes.Count == 0) return false;
 
             var verts = mesh.vertices;
             int vCount = verts.Length;
@@ -409,6 +407,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
             var visited = new HashSet<int>();
             var boneAccum = new Dictionary<int, float>(8);
+            var pinCache = new Dictionary<int, float[]>(2);
             for (int s = 0; s < subCount; s++)
             {
                 if (!map.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out var group)
@@ -435,6 +434,15 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     {
                         if (kv.Value > bestW) { bestW = kv.Value; domUnityBone = kv.Key; }
                     }
+                }
+
+                // Lane B198: geodesic scalp-root pin mask ensures hair vertices welded to the opaque head/scalp
+                // (e.g. Rikku c107 prim 13 hairline, Wakka c105 scalp seam) stay strictly at 0 while tips keep full sway.
+                float[]? rootPinFactors = null;
+                if (domUnityBone >= 0 && !pinCache.TryGetValue(domUnityBone, out rootPinFactors))
+                {
+                    rootPinFactors = PartyHairMeshPrep.ComputeDisplacementRootPinFactors(mesh, domUnityBone, targetSubmeshes);
+                    pinCache[domUnityBone] = rootPinFactors;
                 }
 
                 for (int ti = 0; ti < tris.Length; ti++)
@@ -471,6 +479,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
                             bestSlot = cluster.SlotIndex;
                         }
                     }
+                    if (rootPinFactors != null)
+                        bestMask *= rootPinFactors[vi];
                     uv2[vi] = new Vector2(bestSlot, bestMask);
                 }
             }
