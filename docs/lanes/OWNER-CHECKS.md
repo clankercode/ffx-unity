@@ -1465,6 +1465,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - F7 to Classic during a KO: the game's own KO pose, no ragdoll.
      Result:
 
+187. **Grass only where the ground is grassy** (B199 flora-rooms, 99e6176f; build 112). Your report genk16 (thick
+     grass on the Moonflow North Bank Road).
+     - Remastered, Moonflow North Bank Road (`genk16`): the flagstones and road are bare; plants grow only on the
+       verges.
+     - Mushroom Rock (`kino04`), Guadosalam (`guad00`, `guad06`) and Zanarkand Dome (`dome03`): no grass.
+     - Besaid (`bsil00`-`bsil03`, `bsvr00`), Mi'ihen (`mihn00`-`mihn08`) and the Moonflow south bank (`genk00`): grass
+       as thick as before, including the sunlit yellow-green patches.
+     - F7 to Classic: unchanged, no grass.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
