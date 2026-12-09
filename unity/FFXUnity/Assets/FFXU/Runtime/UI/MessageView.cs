@@ -50,7 +50,11 @@ namespace FFXU.Runtime.UI
         internal void HideBareTextForTest(bool hide)
         {
             foreach (var w in _windows.Values)
-                if (w.Shown && w.Bare) w.Body.style.visibility = hide ? Visibility.Hidden : StyleKeyword.Null;
+                if (w.Shown && w.Bare)
+                {
+                    w.Body.style.visibility = hide ? Visibility.Hidden : StyleKeyword.Null;
+                    w.Fill.style.visibility = hide ? Visibility.Hidden : StyleKeyword.Null; // lane B200: and its fill
+                }
         }
         /// <summary>For the checks (lane B154): whether a fully opened bare window (no plate) with text is shown.</summary>
         internal bool BareShownForTest()
@@ -111,6 +115,13 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Lane B154: stops following the look (the Ui going away).</summary>
         internal void Dispose() => FFXU.Runtime.Looks.LiveLook.Changed -= OnLook;
+
+        /// <summary>Tests (lane B200): whether the window is drawn in the heavy style, and its fill's text.</summary>
+        internal bool HeavyForTest(int id, out string fill)
+        {
+            fill = _windows.TryGetValue(id, out var w) ? w.Fill.text : null;
+            return w != null && w.Heavy && w.Fill.style.display.value == DisplayStyle.Flex;
+        }
 
         /// <summary>Tests: whether the window's soft band is drawn.</summary>
         internal bool BandShownForTest(int id) =>
@@ -889,6 +900,13 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static bool BandRule(bool classic, bool setting) => setting && !classic;
 
+        /// <summary>
+        /// Lane B200: whether a line is drawn in the heavy style (Lato Bold, a dark stroke outside the glyph only, no
+        /// shadow): every bare line (subtitles, prompts, names, battle lines) in the Remastered look, with or without the
+        /// band. Classic keeps the game's own look of them (B184's semibold, outlined and shadowed text).
+        /// </summary>
+        internal static bool HeavyStyle(bool bare, bool classic) => bare && !classic;
+
         internal static Func<bool> BandWanted = () => BandRule(FFXU.Runtime.Looks.LiveLook.Classic, SubtitleBackground);
 
         /// <summary>
@@ -1137,7 +1155,7 @@ namespace FFXU.Runtime.UI
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
                     GameVerticalPadding(frame.Kind, pitchView, BareHere(snap.World.Battle, frame, layout.Options.Length)));
-                Ui.Text(w.Body, w.Pitched ? w.PitchTag + layout.Body : layout.Body);
+                w.SetBodyText(w.Pitched ? w.PitchTag + layout.Body : layout.Body);
                 Ui.Show(w.Body, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
@@ -1282,7 +1300,7 @@ namespace FFXU.Runtime.UI
             bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
             var layout = Layout(_testLine, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
             w.PenReach = PenReach(_testLine);
-            Ui.Text(w.Body, layout.Body);
+            w.SetBodyText(layout.Body);
             Ui.Show(w.Body, true);
             Ui.Show(w.Rows.Root, false);
             Ui.Show(w.Panel, true);
@@ -1353,12 +1371,58 @@ namespace FFXU.Runtime.UI
                 if (bare == Bare) return;
                 Bare = bare;
                 Panel.EnableInClassList("message-bare", bare);
-                // lane B184: bare lines (subtitles, prompts, names) in the semibold subtitle face; other windows inherit
-                // the UI's Lato Regular
-                Body.style.unityFontDefinition = bare && _ui != null ? _ui.SubtitleFont : new StyleFontDefinition(StyleKeyword.Null);
                 if (!bare) _shift = float.NaN;
                 SyncBand();
             }
+
+            /// <summary>
+            /// Lane B200: the white glyphs of a Remastered bare line, a copy of <see cref="Body"/> laid over it. UI
+            /// Toolkit centres <c>-unity-text-outline</c> on the glyph's edge, so B184's outline ate half its width out
+            /// of every stem (the owner, genk13 at 3440×1440, UI scale 0.8: "Subtitles aren't clear enough ... stroke
+            /// is okay but should only be outside. no shadow"). In the heavy style the body draws the stroke alone (a
+            /// dark face with a dark outline: the glyph grown by half the outline) and this label draws the full
+            /// glyph on top, so the stroke shows only outside it.
+            /// </summary>
+            internal readonly Label Fill;
+            /// <summary>Lane B200: drawn in the heavy style (<see cref="HeavyStyle"/>): bold, stroke outside, no shadow.</summary>
+            internal bool Heavy { get; private set; }
+
+            /// <summary>Lane B200: the fill on the body's box (its border box in the panel), so both wrap the same.</summary>
+            private void FitFill()
+            {
+                if (!Heavy) return;
+                var r = Body.layout;
+                if (float.IsNaN(r.width) || float.IsNaN(r.height)) return;
+                Fill.style.left = r.x; Fill.style.top = r.y;
+                Fill.style.width = r.width; Fill.style.height = r.height;
+            }
+
+            /// <summary>Lane B200: the body's text, and the fill's copy of it (the same string: no allocation).</summary>
+            internal void SetBodyText(string text)
+            {
+                Ui.Text(Body, text);
+                Ui.Text(Fill, text);
+            }
+
+            /// <summary>
+            /// Lane B200: the bare line's style for the look: Remastered draws the heavy style (Lato Bold, the stroke
+            /// outside the glyph, no shadow); Classic keeps B184's (Lato Semibold, centred outline, soft shadow); a
+            /// window with a plate inherits the UI's Lato Regular.
+            /// </summary>
+            private void SyncStyle()
+            {
+                bool heavy = HeavyStyle(Bare, FFXU.Runtime.Looks.LiveLook.Classic);
+                if (heavy == Heavy && _styled) return;
+                _styled = true;
+                Heavy = heavy;
+                Panel.EnableInClassList("message-heavy", heavy);
+                Ui.Show(Fill, heavy);
+                FitFill();
+                Body.style.unityFontDefinition = _ui == null || !Bare ? new StyleFontDefinition(StyleKeyword.Null)
+                    : heavy ? _ui.SubtitleBoldFont : _ui.SubtitleFont;
+                Fill.style.unityFontDefinition = Body.style.unityFontDefinition;
+            }
+            private bool _styled;
 
             /// <summary>
             /// Lane B154: the soft band behind a bare line in the Remastered look: a feathered, low-alpha dark shade
@@ -1367,7 +1431,11 @@ namespace FFXU.Runtime.UI
             /// </summary>
             internal readonly VisualElement Band;
 
-            internal void SyncBand() => Ui.Show(Band, Bare && BandWanted());
+            internal void SyncBand()
+            {
+                Ui.Show(Band, Bare && BandWanted());
+                SyncStyle();
+            }
 
             /// <summary>Lane B167: the game's line pitch this window is laid out at (UI points), NaN FFXU's own.</summary>
             internal float Pitch { get; private set; } = float.NaN;
@@ -1496,6 +1564,14 @@ namespace FFXU.Runtime.UI
                 Panel.usageHints = UsageHints.DynamicColor;
                 Body = Ui.Label(Panel);
                 Body.enableRichText = true;
+                // lane B200: the fill over the body's stroke (Remastered bare lines), a sibling laid exactly on the body's
+                // box (a child would turn off the label's own text measure: Yoga measures only leaf nodes)
+                Fill = new Label { name = "bare-fill", enableRichText = true, pickingMode = PickingMode.Ignore };
+                Fill.AddToClassList("ui-copy");
+                Fill.AddToClassList("message-fill");
+                Ui.Show(Fill, false);
+                Panel.Insert(Panel.IndexOf(Body) + 1, Fill);
+                Body.RegisterCallback<GeometryChangedEvent>(_ => FitFill());
                 Rows = ui.Menu(Panel, "choices");
                 Rows.RichText = true;
                 // lane B29: the rows drive the game only while it holds this window open on its choice
@@ -1524,6 +1600,8 @@ namespace FFXU.Runtime.UI
                 if (Mathf.Abs(want - _bodyIndent) < 0.5f) return;
                 _bodyIndent = want;
                 Body.style.paddingLeft = want > 0f ? want : StyleKeyword.Null;
+                // lane B200: an absolute child sits on the body's padding box, so the fill takes the same indent
+                Fill.style.paddingLeft = want > 0f ? want : StyleKeyword.Null;
             }
 
             private float _bodyIndent;

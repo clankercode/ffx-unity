@@ -876,6 +876,51 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheHeavyStyleIsEveryRemasteredBareLine()
+        {
+            // lane B200: Remastered bare lines are bold with the stroke outside; Classic and windows with a plate are not
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: true, classic: false), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: true, classic: true), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: false, classic: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: false, classic: true), Is.False);
+        }
+
+        [Test]
+        public void ARemasteredBareLineDrawsItsFillOverTheStrokeAndFollowsTheLook()
+        {
+            bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground;
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = false;
+                host = new UnityEngine.GameObject("Subtitle heavy style test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("Kimahri never fail again.", 256, 448, bare: true);
+                Assert.That(view.HeavyForTest(15, out string fill), Is.True, "Remastered bare line: heavy style");
+                Assert.That(fill, Does.Contain("Kimahri never fail again."), "the fill carries the body's text");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.HeavyForTest(15, out _), Is.False, "Classic at once: no fill, B184's look");
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                Assert.That(view.HeavyForTest(15, out _), Is.True, "back to Remastered at once");
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
+                view.SyncBands();
+                Assert.That(view.HeavyForTest(15, out _), Is.True, "the band setting keeps the heavy text");
+                view.ShowForTest("A window with a plate.", 256, 448, bare: false);
+                Assert.That(view.HeavyForTest(15, out _), Is.False, "a window with a plate: plain text, no fill");
+            }
+            finally
+            {
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow

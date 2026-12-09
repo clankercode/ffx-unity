@@ -53,6 +53,12 @@ namespace FFXU.Runtime.UI
         private readonly List<FontAsset> _subtitleFallbacks = new();
         /// <summary>Lane B184: the subtitle face (Lato Semibold) for bare lines; Null (inherit Lato Regular) when missing.</summary>
         internal StyleFontDefinition SubtitleFont { get; private set; } = new StyleFontDefinition(StyleKeyword.Null);
+        // lane B200 (subtitle-weight): the heavier face of the Remastered bare lines (Lato Bold), on the same CJK fallbacks
+        private FontAsset _subtitleBoldFont;
+        /// <summary>
+        /// Lane B200: the Remastered subtitle face (Lato Bold) for bare lines; <see cref="SubtitleFont"/> when it is missing.
+        /// </summary>
+        internal StyleFontDefinition SubtitleBoldFont { get; private set; } = new StyleFontDefinition(StyleKeyword.Null);
         private BattleHudView _hud;
         private FieldMenuBackdrop _fieldBackdrop;
         private FieldMenuView _field;
@@ -342,6 +348,14 @@ namespace FFXU.Runtime.UI
                 _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
                 SubtitleFont = new StyleFontDefinition(FontDefinition.FromSDFFont(_subtitleFont));
             }
+            SubtitleBoldFont = SubtitleFont;
+            var bold = Resources.Load<Font>("Lato-Bold");
+            if (bold != null) _subtitleBoldFont = FontAsset.CreateFontAsset(bold);
+            if (_subtitleBoldFont != null)
+            {
+                _subtitleBoldFont.fallbackFontAssetTable = _subtitleFallbacks;
+                SubtitleBoldFont = new StyleFontDefinition(FontDefinition.FromSDFFont(_subtitleBoldFont));
+            }
         }
 
         private void LoadCjkFonts(string language)
@@ -358,8 +372,8 @@ namespace FFXU.Runtime.UI
                 // lane B184: the family's bold face for the semibold subtitles (Noto Sans CJK, Yu Gothic, Meiryo,
                 // Malgun Gothic and Microsoft YaHei all have one); a family without it falls back to its regular face
                 if (_subtitleFont == null) continue;
-                var bold = FontAsset.CreateFontAsset(family, "Bold", 60, 6, GlyphRenderMode.SDFAA);
-                if (bold != null) _subtitleFallbacks.Add(bold);
+                var boldFace = FontAsset.CreateFontAsset(family, "Bold", 60, 6, GlyphRenderMode.SDFAA);
+                if (boldFace != null) _subtitleFallbacks.Add(boldFace);
             }
             _textFont.fallbackFontAssetTable = _fontFallbacks;
             if (_subtitleFont != null)
@@ -367,6 +381,7 @@ namespace FFXU.Runtime.UI
                 _subtitleFallbacks.AddRange(_fontFallbacks);
                 _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
             }
+            if (_subtitleBoldFont != null) _subtitleBoldFont.fallbackFontAssetTable = _subtitleFallbacks;
         }
 
         internal MenuList Menu(VisualElement parent, string name, bool horizontal = false)
@@ -1112,6 +1127,7 @@ namespace FFXU.Runtime.UI
                 if (font != null && !_fontFallbacks.Contains(font)) Destroy(font);
             foreach (var font in _fontFallbacks) Destroy(font);
             if (_subtitleFont != null) Destroy(_subtitleFont);
+            if (_subtitleBoldFont != null) Destroy(_subtitleBoldFont);
             if (_textFont != null) Destroy(_textFont);
         }
 
