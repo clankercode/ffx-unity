@@ -758,6 +758,17 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   the first subtitle after a load; kind-2 battle windows also lose their plate; `--subtitle-background` is missing
   from the combined settings view; no matching battle "before" picture; owner to say if Classic keeps the regular
   weight.
+- **Destination arrow, bug reports over the map, legend** (lchb18, mihn00). **Lane B183 `minimap-2`** (agy; brief
+  `docs/lanes/briefs/B183-minimap-2.md`). **Landed d1eb6f89** (owner check 172; Opus-high review: land with
+  follow-ups, 1 fix 243f142a: name entry yields to the bug report, so one Ctrl+Enter no longer files the report and
+  submits the name; a test scans every capturing view, 8/8 check `BugReports.Active`). New read-only export
+  `ffxu_map_destinations` mirrors the game's guide-map marker read (bounds-checked, capped at 256); the minimap rim,
+  the big map and the bug-report stills draw a pulsing red arrow. Census: 94 rooms / 103 events of 279 rooms set the
+  destination flag. Insert and Ctrl+Enter work over the map, room graph and Esc menu; the legend lists creature dots,
+  the arrow and chests. Native 412/0/2, filtered EditMode 212/0/3, bug-report overlay self-test PASS, sweep 3/3.
+  Follow-ups: `ModWindows.cs:455` passes Insert/Ctrl+Enter to a hovered mod window under the report box;
+  `SphereGridView.cs:604` numpad +/- and Square ignore `BugReports.Active`; the arrow's turn smoothing is
+  approximate; the legend may crowd in narrow windows.
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 

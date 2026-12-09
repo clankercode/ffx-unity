@@ -1324,6 +1324,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Classic now uses the semibold face too: keep it, or should Classic keep the regular weight?
      Result:
 
+172. **Destination arrow and bug reports over the map** (B183 minimap-2, d1eb6f89; build 107). Your reports
+     2026-12-09 lchb18 and mihn00.
+     - Luca bridge or Mi'ihen Highroad with a story objective: a pulsing red arrow on the minimap rim and on the big
+       room map (M), pointing the way the game's own arrow does.
+     - With the big map open (M), press Insert, type a note, file with Ctrl+Enter; Esc cancels without closing the
+       map. Also try Insert over the Room graph and the Esc menu, and on the name-entry screen.
+     - Big map on Mi'ihen: the legend lists creature dots, the objective arrow and opened chests.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

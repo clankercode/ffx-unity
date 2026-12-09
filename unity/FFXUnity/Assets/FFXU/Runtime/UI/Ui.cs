@@ -671,6 +671,7 @@ namespace FFXU.Runtime.UI
                 _closingSave = false;
                 return true;
             }
+            if (BugReports.Active) return true; // lane B183: the bug report box owns all input while open
             if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
                 Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true
                 || PcMenuRouting.MouseBack))
