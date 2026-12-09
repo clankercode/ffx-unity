@@ -49,8 +49,18 @@ namespace FFXU.Runtime
             };
         }
 
+        /// <summary>
+        /// Lane B191: whether two poses are mirror images of each other (one's matrix has a negative determinant, the
+        /// other's a positive one). No blend between them keeps the bone's size: the signed scale passes through zero
+        /// half way, so the bone and every vertex it carries collapse onto one point for a frame (the Ipiria's idle).
+        /// </summary>
+        public static bool OtherHand(NativePose a, NativePose b) =>
+            (a.Scale.x * a.Scale.y * a.Scale.z < 0f) != (b.Scale.x * b.Scale.y * b.Scale.z < 0f);
+
         public static NativePose Interpolate(NativePose a, NativePose b, float t)
         {
+            // a bone the game mirrors between two updates snaps to the nearer pose instead of collapsing (lane B191)
+            if (a.Solid != 0 && b.Solid != 0 && OtherHand(a, b)) return t < 0.5f ? a : b;
             if (a.Solid != 0 && b.Solid != 0)
             {
                 t = math.saturate(t);

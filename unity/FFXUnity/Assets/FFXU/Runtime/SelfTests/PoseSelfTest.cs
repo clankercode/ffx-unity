@@ -908,6 +908,9 @@ namespace FFXU.Runtime
             _battle = _battles.Count > 0 ? _battles.Dequeue() : null;
             if (_battle == null) { Finish(true, $"idle census: {_battlesDone} battle(s), {_battlesSkipped} skipped: {_census.Summary()}"); return; }
             _phase = 0; _entered = now; _readySince = -1; _leaveWon = false;
+            // the field after an escaped battle keeps the game's encounter request set and never starts the next one
+            // (`no battle after 600 updates`): every battle after the first starts from the run's save, loaded again
+            if (GameSettings.Int("devsave", 0) is int save && save > 0) _then.Enqueue(save);
         }
         private bool _leaveWon;
         private void Next(double now) { _phase++; _entered = now; _nextTap = now + 0.5; _battleReadySince = -1; _battleMessageSince = -1; }
