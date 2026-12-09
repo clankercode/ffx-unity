@@ -610,7 +610,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void FitList()
         {
-            float avail = _listContentRow.contentRect.height;
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _listContentRow.layout.height;
+            float avail;
+            if (layer > 1f && panel > 1f && !float.IsNaN(content))
+                avail = Math.Max(content, layer * 0.92f - (panel - content));
+            else
+                avail = _listContentRow.contentRect.height;
             if (!(avail > 1f)) return;
             int fit = ListWindow.FitLines(avail, GearRowLinePixels, 1, EquipmentModel.MaxVisibleRows);
             if (fit == _model.FitRows) return;

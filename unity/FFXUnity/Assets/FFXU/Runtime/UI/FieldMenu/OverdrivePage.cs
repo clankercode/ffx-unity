@@ -509,7 +509,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void FitList()
         {
-            float avail = _bodyRow.contentRect.height;
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _bodyRow.layout.height;
+            float avail;
+            if (layer > 1f && panel > 1f && !float.IsNaN(content))
+                avail = Math.Max(content, layer * (_lastCompact ? 0.96f : 0.94f) - (panel - content));
+            else
+                avail = _bodyRow.contentRect.height;
             if (!(avail > 1f)) return;
             float modePitch = _lastCompact ? ModeLinePixelsCompact : ModeLinePixels;
             float techPitch = _lastCompact ? TechLinePixelsCompact : TechLinePixels;
