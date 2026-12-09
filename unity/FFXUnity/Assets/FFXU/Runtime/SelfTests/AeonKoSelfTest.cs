@@ -146,11 +146,18 @@ namespace FFXU.Runtime
                         RecordDissolveFrame(s, world, aeon);
                         break;
                     }
-                    // Keep battle moving fast toward Ifrit KO'ing Valefor: if it's Valefor's turn, cast Fire on self
-                    // (or Shield/Attack if no magic); Ifrit's Meteor Strike / Hellfire also KOs Valefor quickly.
-                    if (s.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
+                    if (s.Menus.BattleWindow == 0)
                     {
-                        // Pass Valefor's turn quickly via Triangle (Defend, skips turn fast) or Black Magic -> Fire on self.
+                        // Dismiss Belgemine's Shield/Boost tutorial or dialogue prompts while no command menu is open.
+                        if (now >= _nextTap && BattleData.Shared.View.ActingActor == BattleView.NoActor && now - _since > 1.0)
+                        {
+                            host.TapUpdates(Confirm, 1);
+                            _tapAt = s.Update;
+                            _nextTap = now + 0.5;
+                        }
+                    }
+                    else if (BattleData.Shared.View.ActingActor == BattleView.NoActor)
+                    {
                         DriveValeforTurn(host, s, now);
                     }
                     break;
