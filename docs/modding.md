@@ -450,6 +450,39 @@ The repo's `samples/mods/anim-wave` is this pack, with its clip made by `tools/m
 wave from a few sines, no game data). Try it on the stand-in:
 `--mods --mods-dir=<folder holding anim-wave> --anim-standin=c001 --devsave=7`.
 
+## API version 7
+
+`api = 7` in `mod.toml` (lane B180). Everything in API 1 to 6 stays; `ffxu.blitz` reads a blitzball match and the
+team menus as FFXU reads them for the radar and its cards (the "FXBZ" record, `docs/dev-tools.md`), read-only. A mod
+can draw its own radar, a stats panel or a shot advisor from it; it can't change the match.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.blitz.state()` | `nil` outside a match and the team menus, else a read-only table built for this call (below) |
+
+Fields (slots 0-7 are the player's team, 8-15 the opponents; positions and facings in the game's field units):
+
+- every time: `match` (a match is on), `team_menus` (the half-time and pre-match menus, room 347), `tutorial` (the
+  Luca tutorial), `update` (the game update the record was read at);
+- in a match: `score_ours`, `score_theirs`, `clock` (seconds into the half), `seconds_left` (when the half's length is
+  known), `holder` (the ball holder's slot, when known), `menu` (`"pass"`, `"action"`, `"other"` or `nil`),
+  `pass_target` (the slot the pass menu's cursor is on), `ball` `{ x, y, z }`, `swimmers` (a list of
+  `{ slot, ours, x, y, z, facing }`, `facing` in radians where the game gives one), and, for a holder of ours,
+  `holder_hp` and `techs` (a list of `{ id, cost, offered, kind }`: every equipped technique; `offered` is false
+  where the game leaves it off the play menu, `kind` is `"shoot"`, `"pass"` or `"other"`);
+- in the team menus: `players` (a list of `{ slot, player, mark, hp, sp, en, at, pa, bl, sh, ca }`; `mark` is the
+  opponent slot the player marks, when set).
+
+```lua
+ffxu.on("update", function()
+  local s = ffxu.blitz.state()
+  if s and s.match and s.holder then
+    ffxu.ui.panel("Blitz", { string.format("%d - %d, %ds left, ball with slot %d",
+      s.score_ours, s.score_theirs, s.seconds_left or -1, s.holder) })
+  end
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -490,7 +523,8 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests`: API 6's `ffxu.anim` (registration and clearing, every refusal with its overlay error, a
+- EditMode `ModdingTests`: API 7's `ffxu.blitz` (the match and team-menu fields, read-only, nil outside, absent
+  from API 6 mods); API 6's `ffxu.anim` (registration and clearing, every refusal with its overlay error, a
   link out of the folder, another mod's motion, a reload that clears first and swaps the clip, rig and socket reads,
   the motion fields and event, absence from API 5 mods); `ClipOverrideTests`: the registry, the sampler's stretch
   and loop, the hokan weights, cuts, the fixed blend at ×4, the batch's clip layer on the stand-in (Classic
