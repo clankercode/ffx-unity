@@ -1180,6 +1180,37 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      gate is refused, and talking to the attendant starts the match.
      Result:
 
+156. **Animation layer, part 4: the game's moves on a stand-in body** (lane B168 `anim-retarget`; landed 47ac84ea;
+     next build). A developer tool, not a feature to play with yet: later lanes put new character models on it.
+     Start the build with `--anim-standin=all` (or `--anim-standin=c001` for Tidus only) on devsave 7, then devsave
+     12 with `--battle=34,0,0`.
+     - Every character is a plain blue and skin-coloured capsule figure that walks, runs, turns and fights with the
+       game's own moves.
+     - Feet stay on the ground without much sliding; weapons sit in the figure's hand.
+     - Without the switch, nothing looks different from the last build, in both looks (F7).
+     Result:
+
+157. **Triangle › Status and Overdrive, the full pages** (lane B162 `status-page`; landed aef9e4dc; next build).
+     Open the Triangle menu, then Status, then Overdrive, in both looks (F7) and at 16:9 and 4:3.
+     - Status shows the stats with equipment bonuses, elements, status immunities, current statuses, gear with
+       its abilities, AP and the next sphere level. Switch members with the strip or L1/R1.
+     - Classic is navy like the game's, not teal; nothing is cut off under the member strip.
+     - Overdrive lists all 17 modes with progress bars. Click a learned mode: the game selects it. A double click
+       acts once. Unlearned modes show their progress only.
+     - Back works as the game's does.
+     Result:
+
+158. **Water to the horizon, clean side fill, and the boat's travel map** (lane B164 `water-edges`; landed
+     b769825a; next build). Your reports from swin02 and ptkl18.
+     - Remastered, at sea or on the shore (swin02 deck, slik00, bsil00, lchb02): the water's reflections and waves
+       run to the horizon, with no circle or sphere edge around the boat. F7 Classic still looks like the game.
+     - 2D rooms at 21:9 (ptkl18, ptkl17, lchb09, lchb10), both looks: the side bars stay clean, with no 3D water,
+       sky or effects drawn on them. Characters still walk across the edges.
+     - The S.S. Winno's departure (swin02), both looks, 16:9 and 21:9: the parchment map of Spira fades in over the
+       boat, with the dotted route, the moving boat and borderless "Besaid", "Kilika Port" and "Luca" labels.
+     - Besaid beach (bsil00) at 21:9: the game marks it as an overlay room, so check nothing looks off there.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

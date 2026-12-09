@@ -14,6 +14,7 @@ Shader "FFXU/Look/FallingWater"
         Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Transparent" }
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Assets/FFXU/Runtime/Shaders/RoomSceneryClip.hlsl"
 
         float _FwTime;          // seconds of the water's flow
 
@@ -72,6 +73,7 @@ Shader "FFXU/Look/FallingWater"
             }
             float4 Frag(V i) : SV_Target
             {
+                RoomSceneryClip(i.p);
                 float4 t = GameTexture(i.uv, i.address);
                 float4 c = t * i.c * 2;
                 float part = i.kind.x, form = i.kind.z;
@@ -147,6 +149,7 @@ Shader "FFXU/Look/FallingWater"
             }
             float4 Frag(V i) : SV_Target
             {
+                RoomSceneryClip(i.p);
                 float2 p = i.corner;
                 float s = sin(i.look.w), c = cos(i.look.w);
                 float2 rp = float2(c * p.x - s * p.y, s * p.x + c * p.y);
