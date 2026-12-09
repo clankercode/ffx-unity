@@ -784,6 +784,19 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   6. B194 hd-sleeves will edit `HighDetailClothRetarget.ApplyDisplacementUvs` too: merge both sides;
   7. Lulu c006's front strand tip has weight 0 (strands under 0.08 stay rigid by design): owner's call;
   8. other field self-tests that sample party models right after `Settled()` may need the same wait.
+- **Petrified fighters just freeze** (kino04_a, Djose Highroad). **Lane B193 `petrify-look`** (agy; brief
+  `docs/lanes/briefs/B193-petrify-look.md`). **Landed fa5fb932** (owner check 190; Opus-high review: land with
+  follow-ups, no fixes). A read-only native observer on the game's `graphicEnableHSV`/`graphicSetHSVParam` (cdecl,
+  fixed lock order, bounded reads, no panics) feeds an AHSV block; Classic now shows the game's own HSV grey, and
+  Remastered adds a procedural limestone with timed in/out transitions, stone props and a pooled 144-chunk crumble
+  on shatter (no ragdoll). Native 472/0/3, clippy clean, EditMode 269/0/2, sweep 3/3, stone on screen +0.02 ms main
+  / +0.07 render / +0.08 GPU. Follow-ups:
+  1. every effect that uses `opu_clut_load` HSV now shows its tint, not only Petrify: owner to confirm none looks
+     wrong;
+  2. `--no-petrify-look` turns off the look only; the native hooks stay on;
+  3. `PetrifySelfTest` monster mode never threw a grenade (devsave 105) and the ×4 cure step never found Soft:
+     harden the item driving or pin a party;
+  4. not seen live: a cure mid-transition at ×4, Petrify → KO → Life, three bursts at once, twenty shatters.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
