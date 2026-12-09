@@ -498,7 +498,7 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 
 The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold hold the game's update boundary while FFXU finishes
 a room. They used to pause the whole mix at once too, and a battle's load engages the room-load hold again and again
-(the owner's build-104 log at ×2: six holds of 10-32 ms while `mihn00_a` loaded), so the battle's intro music faded out
+(the owner's build-104 log at ×2: six holds of 10-32 ms while `mihn00_b` loaded), so the battle's intro music faded out
 and in six times. Now each such hold pauses the sound only once it has lasted 0.25 s (`DeferredAudioHold`,
 `Runtime/AudioPause.cs`); the update hold alone keeps any new voice or scene from starting unseen. The Esc menu and
 "Pause while minimized" still pause the sound at once. `--load-hold-audio-delay=S` sets the delay for one run (0: the

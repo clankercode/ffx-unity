@@ -250,7 +250,7 @@ namespace FFXU.Tests
             Assert.That(nativeAudioPaused, Is.False);
         }
 
-        /// <summary>Lane B190: the owner's build-104 battle at ×2 (mihn00_a) engaged the room-load hold six times in a
+        /// <summary>Lane B190: the owner's build-104 battle at ×2 (mihn00_b) engaged the room-load hold six times in a
         /// row, 23, 32, 11, 10, 10 and 10 ms, and each paused the whole mix: the intro music cut out six times. Short holds
         /// now hold only the game's update; the sound plays on.</summary>
         [Test]
