@@ -20,6 +20,8 @@ namespace FFXU.Runtime.Effects
         internal readonly EffectView Effects = new();
         internal readonly FrameStats EffectCpu = new(), ClothCpu = new();
         internal long AllocatedBytes { get; private set; }
+        /// <summary>Lane B194: bytes the cloth part of the tick allocated (-1 = not measurable).</summary>
+        internal long ClothAllocatedBytes { get; private set; }
         private EffectsTest _test;
         private Remaster.RemasterRuntime _remaster; // lane R1: recreated effects
         internal Remaster.RemasterRuntime RemasterFx => _remaster;
@@ -68,6 +70,7 @@ namespace FFXU.Runtime.Effects
                 Effects.Tick(s);
             }
             long mid = Stopwatch.GetTimestamp();
+            long clothAlloc = AllocCounter.TotalBytes();
             int actorRev = world.ActorClothRevision;
             int lookRev = Looks.LiveLook.Revision;
             int detailRev = Looks.ModelDetail.ModelDetailSettings.Revision;
@@ -83,6 +86,7 @@ namespace FFXU.Runtime.Effects
                 _clothActorRev = actorRev; _clothLookRev = lookRev; _clothDetailRev = detailRev;
             }
             long end = Stopwatch.GetTimestamp();
+            ClothAllocatedBytes = AllocCounter.Since(clothAlloc);
             AllocatedBytes = AllocCounter.Since(alloc);
             EffectCpu.Add((float)((mid-start)/(double)Stopwatch.Frequency));
             ClothCpu.Add((float)((end-mid)/(double)Stopwatch.Frequency));

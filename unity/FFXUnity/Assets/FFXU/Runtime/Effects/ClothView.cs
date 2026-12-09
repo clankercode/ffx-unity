@@ -520,16 +520,27 @@ namespace FFXU.Runtime.Effects
                     if (_texture) UnityEngine.Object.Destroy(_texture);
                     _texture = new Texture2D(Width, height, TextureFormat.RGBAFloat, false, true);
                 }
-                _texture.SetPixelData(_texels, 0);
+                CopyToTexture();
                 _texture.Apply(false, false);
                 Shader.SetGlobalTexture(AtlasId, _texture);
                 Shader.SetGlobalFloat(DebugId, DebugCloth ? 1 : 0);
             }
             else if (prevNext > 0 && _texture != null)
             {
-                _texture.SetPixelData(_texels, 0);
+                CopyToTexture();
                 _texture.Apply(false, false);
             }
+        }
+
+        /// <summary>
+        /// Lane B194: the atlas texels into the texture without garbage. <c>SetPixelData(T[])</c> boxes an element
+        /// to size it (48 B a call), and the C# cloth uploads every drawn frame.
+        /// </summary>
+        private void CopyToTexture()
+        {
+            var dst = _texture.GetPixelData<Vector4>(0);
+            int n = Math.Min(dst.Length, _texels.Length);
+            Unity.Collections.NativeArray<Vector4>.Copy(_texels, 0, dst, 0, n);
         }
 
         /// <summary>
