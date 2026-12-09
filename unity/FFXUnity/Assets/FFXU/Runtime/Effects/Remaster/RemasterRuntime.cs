@@ -100,7 +100,7 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_level != s.World.Level)
             {
                 // another map: nothing of the last one stays in the air
-                if (_level != null) { EffectReplacements.KillAll(); _pending.Clear(); _pendingShatters.Clear(); _stoneCrumble.Kill(); }
+                if (_level != null) { EffectReplacements.KillAll(s.World.Level); _pending.Clear(); _pendingShatters.Clear(); _stoneCrumble.Kill(); }
                 _level = s.World.Level;
             }
             bool frozen = s.World.Paused || s.Menus.EscMenu || GameStateView.Frozen;

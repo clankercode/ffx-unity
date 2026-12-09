@@ -826,6 +826,21 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   6. water docs: devsave 71 loads bvyt04, not Kilika Port (use devsave 7 with `--water-warp=ptkl01`);
   7. no ×2 clip of a swapped-HD rider and no 21:9 or 4:3 shots;
   8. c106 HD root weight 0.274 is B198's follow-up 1.
+- **Cutscene pyreflies are the game's flat cards in Remastered** (genk01). **Lane B197 `field-pyreflies`** (Opus;
+  brief `docs/lanes/briefs/B197-field-pyreflies.md`). **Landed 4d771002** (owner check 193; agy Gemini review: land
+  with follow-ups, 3 fixes: a reread capture remaps hidden draws and unkeyed draws are never hidden (4f8c2a9f), a
+  paused Effects switch rebuilds and a test proves `Build` hides exactly the tracked draws (e7bc7f8e), rooms with no
+  wisp skip the tracker and pass 2 scans compact lists (1fd1359c)). A per-draw seam, `EffectDrawFilter`, hides only
+  the game's pyrefly cards and puts one PyreSmoke fly on each. Census of 10 more rooms: other art hidden 0,
+  core-only programs hidden 0; clips ×1/×2/×4 fly-to-card 0.000. 190/194 (4 skipped), sweep 3/3 exact. Cost on
+  x-left exclusive: maca04 (36 flies) +0.79 ms main work, +0.14 render, +0.51 GPU; zkrn03 (74 flies) +4.08 ms main
+  work (3.64 ms is `PyreSmoke.Build`), still about 142 fps. Follow-ups:
+  1. `PyreSmoke.Build` in rooms with 70+ visible flies: Burst, or fewer ribbon samples for far flies;
+  2. zkrn03: 11 dying unowned card pairs are left to the game (no fxowner entry): check `fxowner.rs` retention at
+     particle death if a Classic flicker shows there;
+  3. `FieldPyreflySelfTest.cs:192`: wait for unpause and the screen fade before warping in chained runs;
+  4. left as the game's by design: Macalania Woods motes, Farplane ribbons, auroras, Guadosalam orbs, core-only map
+     sheets and battle overlays.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
