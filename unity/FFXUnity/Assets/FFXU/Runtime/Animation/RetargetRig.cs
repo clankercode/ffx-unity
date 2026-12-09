@@ -335,6 +335,67 @@ namespace FFXU.Runtime.Animation
             Past = new RetargetElement[Present.Length];
         }
 
+        // review: the shown bone each read game element drives (first wins), and the element an unmapped one rides
+        private Dictionary<int, int>? _boneOfElement;
+        private readonly Dictionary<int, int> _via = new Dictionary<int, int>();
+
+        /// <summary>The shown bone the game's <paramref name="element"/> poses (-1: none).</summary>
+        public int ShownBoneOf(int element)
+        {
+            if (_boneOfElement == null)
+            {
+                _boneOfElement = new Dictionary<int, int>();
+                for (int b = 0; b < Rig.Bones.Length; b++)
+                {
+                    int slot = Rig.Bones[b].Slot;
+                    if (slot >= 0 && slot < Rig.Elements.Length && !_boneOfElement.ContainsKey(Rig.Elements[slot]))
+                        _boneOfElement.Add(Rig.Elements[slot], b);
+                }
+            }
+            return _boneOfElement.TryGetValue(element, out int i) ? i : -1;
+        }
+
+        /// <summary>
+        /// The shown frame (world, unit scale) of the game's <paramref name="element"/> on a retargeted model, so a prop
+        /// gripped in the game element's frame hangs from the shown limb (spec §4.5, B166's sockets): a mapped element is
+        /// its shown bone turned back by the rest offset (<c>R_shown · O⁻¹ = R(G_e)</c> before the aim swing); an unmapped
+        /// one (an attach point) rides the mapped element nearest it in the game's pose, picked once, carried by their
+        /// relation this update. The game's elements are read as drawn (<c>StateView3D.GameBonePose</c>).
+        /// </summary>
+        public bool ElementFrame(int element, StateView3D.BoneDriver shown, Actor a, Actor? previous, float alpha, out Matrix4x4 frame)
+        {
+            if (MappedFrame(element, shown, out frame)) return true;
+            if (!StateView3D.GameBonePose(a, previous, alpha, element, out var at, out var turn)) return false;
+            if (!_via.TryGetValue(element, out int via))
+            {
+                via = -1;
+                float least = float.MaxValue;
+                for (int k = 0; k < Rig.Elements.Length; k++)
+                {
+                    int e = Rig.Elements[k];
+                    if (e == element || ShownBoneOf(e) < 0 || !StateView3D.GameBonePose(a, previous, alpha, e, out var p, out _)) continue;
+                    float d = (p - at).sqrMagnitude;
+                    if (d < least) { least = d; via = e; }
+                }
+                if (via < 0) return false;
+                _via[element] = via;
+            }
+            if (!MappedFrame(via, shown, out var viaShown)
+                || !StateView3D.GameBonePose(a, previous, alpha, via, out var viaAt, out var viaTurn)) return false;
+            frame = viaShown * (Matrix4x4.TRS(viaAt, viaTurn, Vector3.one).inverse * Matrix4x4.TRS(at, turn, Vector3.one));
+            return true;
+        }
+
+        private bool MappedFrame(int element, StateView3D.BoneDriver shown, out Matrix4x4 frame)
+        {
+            frame = Matrix4x4.identity;
+            int b = ShownBoneOf(element);
+            if (b < 0 || b >= shown.BoneCount || shown.BoneTransform(b) is not { } t) return false;
+            var offset = (Quaternion)Rig.Bones[b].Offset;
+            frame = Matrix4x4.TRS(t.position, t.rotation * Quaternion.Inverse(offset), Vector3.one);
+            return true;
+        }
+
         /// <summary>
         /// The two updates for this frame (main thread, on update frames only). <paramref name="blend"/> says whether the
         /// past is the character an update before (no cut, no warp, no motion change without the game's own blend).

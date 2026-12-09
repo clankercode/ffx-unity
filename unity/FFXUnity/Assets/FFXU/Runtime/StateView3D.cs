@@ -1526,6 +1526,7 @@ namespace FFXU.Runtime
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
             bool mappedSeam = WantsMappedView();
+            bool standIns = Animation.StandInHumanoid.Active;
             _socketProps.Clear();
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
                 ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
@@ -1678,7 +1679,8 @@ namespace FFXU.Runtime
                 n.Frame = a; n.FramePrevious = f.Previous; n.FrameAlpha = actorAlpha;
                 if (mappedSeam && !n.MappedTried) { n.MappedTried = true; n.MappedView = CreateMappedView(n); AttachIdentityRetarget(n); }
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
-                if (mappedSeam && a.Parent >= 0 && over == null) _socketProps.Add(n);
+                // review (B168): and on the stand-in, in either look (it is retargeted in both)
+                if ((mappedSeam || standIns) && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
                 var size = RootScale(a.World);
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
@@ -1954,10 +1956,19 @@ namespace FFXU.Runtime
             foreach (var prop in _socketProps)
             {
                 if (prop.Frame is not { } w || !_actors.TryGetValue((ushort)w.Parent, out var holder)
-                    || holder.MappedView is not { } mapped || holder.Frame is not { } h || holder.Instance == null
+                    || holder.Frame is not { } h || holder.Instance == null
                     || holder.Root == null || !holder.Root.activeInHierarchy) continue;
-                if (!GameBonePose(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var handAt, out var handTurn)
-                    || !mapped.ElementFrame(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var socket)) continue;
+                // review (B168): a retargeted holder (the stand-in) has no mapped view; its frame comes from the retarget
+                var retarget = holder.Bones is { RetargetActive: true, Retarget: { Rig: { Identity: false } } st } ? st : null;
+                var mapped = holder.MappedView;
+                if (retarget == null && mapped == null) continue;
+                if (!GameBonePose(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out var handAt, out var handTurn)) continue;
+                Matrix4x4 socket;
+                if (retarget != null)
+                {
+                    if (!retarget.ElementFrame(w.ParentBone, holder.Bones!, h, holder.FramePrevious, holder.FrameAlpha, out socket)) continue;
+                }
+                else if (!mapped!.ElementFrame(h, holder.FramePrevious, holder.FrameAlpha, w.ParentBone, out socket)) continue;
                 var root = prop.Root.transform;
                 CarryGrip(handAt, handTurn, socket, root.position, root.rotation, out var at, out var turn);
                 float moved = (at - root.position).magnitude;
@@ -1967,7 +1978,9 @@ namespace FFXU.Runtime
                 if (_socketLogged.Add(prop.Model))
                     Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "ffx rig: {0} held by {1} on element {2} placed on socket {3}, {4:F3} units from the game's place",
-                        prop.Model, holder.Model, w.ParentBone, Animation.RigSeam.NameOn(mapped.Game, w.ParentBone) is { Length: > 0 } name ? name : "(via nearest)", moved));
+                        prop.Model, holder.Model, w.ParentBone,
+                        (mapped != null ? mapped.Game : retarget!.GameMap) is { } gm && Animation.RigSeam.NameOn(gm, w.ParentBone) is { Length: > 0 } name
+                            ? name : "(via nearest)", moved));
             }
             _socketProps.Clear();
         }
