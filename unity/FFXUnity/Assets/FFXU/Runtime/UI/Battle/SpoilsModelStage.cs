@@ -94,7 +94,7 @@ namespace FFXU.Runtime.UI.Battle
         private GameObject? _stage;
         private RenderTexture? _target;
         private CommandBuffer? _commands;
-        private CancellationTokenSource _cancel = new();
+        private CancellationTokenSource? _cancel = new();
         private int _cellPixels;
         private int _activeCount;
         private float _spinAge;
@@ -300,7 +300,7 @@ namespace FFXU.Runtime.UI.Battle
 
                 if (!slot.LoadTask.IsCompleted) continue;
 
-                if (slot.LoadTask.IsCompletedSuccessfully && slot.LoadTask.Result is { } asset)
+                if (slot.LoadTask.IsCompletedSuccessfully && slot.LoadTask.Result is { } asset && _cancel != null)
                 {
                     EnsureStage();
                     slot.InstantiateTask = asset.Instantiate(_stage!.transform, _cancel.Token);
@@ -627,9 +627,12 @@ namespace FFXU.Runtime.UI.Battle
             _rpFrame = -1;
             _requestedFrame = -1;
 
-            _cancel.Cancel();
-            _cancel.Dispose();
-            _cancel = new CancellationTokenSource();
+            if (_cancel != null)
+            {
+                _cancel.Cancel();
+                _cancel.Dispose();
+                _cancel = _disposed ? null : new CancellationTokenSource();
+            }
 
             for (int i = 0; i < MaxSlots; i++) ClearSlot(_slots[i]);
 
@@ -660,7 +663,6 @@ namespace FFXU.Runtime.UI.Battle
             RenderPipelineManager.beginContextRendering -= BeforeRendering;
             Application.quitting -= OnQuitting;
             Release();
-            _cancel.Dispose();
         }
 
         private static void HideFromWorld()
