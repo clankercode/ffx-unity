@@ -105,6 +105,7 @@ namespace FFXU.Runtime.Animation
         public byte PresentInBuf1;
         public byte Blend;
         public byte ShrinkHidden;
+        public byte HasFollowers;
         public quaternion AlignRotation;
         public float AlignScale;
         public float3 AlignOffset;
@@ -192,6 +193,51 @@ namespace FFXU.Runtime.Animation
                     Scale = scale / ps,
                     Solid = 1,
                 };
+            }
+
+            if (task.HasFollowers != 0)
+            {
+                for (int i = 0; i < task.BoneCount; i++)
+                {
+                    int bi = task.BoneStart + i;
+                    var b = Bones[bi];
+                    if (b.FollowBone >= 0)
+                    {
+                        int fi = task.BoneStart + b.FollowBone;
+                        quaternion fr = GlobalRotation[fi];
+                        float3 fp = GlobalPosition[fi];
+                        float3 fs = GlobalScale[fi];
+                        quaternion rot = math.normalize(math.mul(fr, b.FollowRotOffset));
+                        float3 pos = fp + math.rotate(fr, b.FollowPosOffset * fs);
+                        float3 scale = fs * b.RestScale;
+                        GlobalRotation[bi] = rot; GlobalPosition[bi] = pos; GlobalScale[bi] = scale;
+
+                        quaternion pr = quaternion.identity;
+                        float3 pp = float3.zero, ps = new float3(1f);
+                        if (b.Parent >= 0)
+                        {
+                            int p = task.BoneStart + b.Parent;
+                            pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
+                        }
+                        quaternion prInv = math.inverse(pr);
+                        Output[bi] = new NativePose
+                        {
+                            Rotation = math.normalize(math.mul(prInv, rot)),
+                            Position = math.rotate(prInv, pos - pp) / ps,
+                            Scale = scale / ps,
+                            Solid = 1,
+                        };
+                    }
+                    else if (b.Slot < 0 && b.Parent >= 0)
+                    {
+                        int p = task.BoneStart + b.Parent;
+                        quaternion pr = GlobalRotation[p];
+                        float3 pp = GlobalPosition[p], ps = GlobalScale[p];
+                        GlobalRotation[bi] = math.normalize(math.mul(pr, b.RestRotation));
+                        GlobalPosition[bi] = pp + math.rotate(pr, b.RestPosition * ps);
+                        GlobalScale[bi] = ps * b.RestScale;
+                    }
+                }
             }
 
             // Lane B173: when a non-direct BodyOverride (e.g. ragdoll return) is active, update job globals to the
