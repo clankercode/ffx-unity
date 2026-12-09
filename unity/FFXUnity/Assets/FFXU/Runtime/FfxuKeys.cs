@@ -677,6 +677,22 @@ namespace FFXU.Runtime
             return key != Key.None && k[key].wasPressedThisFrame && !IsKeyBlocked(k, key);
         }
 
+        /// <summary>
+        /// Lane B183: pure gate for the bug report key (Insert). Fires over any open overlay (enlarged room map,
+        /// room graph, menus, developer panels) as long as the window is focused, Settings › Controls is not
+        /// capturing a key bind, and no visible text field has keyboard focus.
+        /// </summary>
+        internal static bool BugReportKeyAllowed(bool focused, bool bindingKey, bool textFocused) =>
+            focused && !bindingKey && !textFocused;
+
+        /// <summary>Bug report key pressed while focused, not binding a key, and not typing in a visible text field.</summary>
+        internal static bool BugReportKeyReady(GameHost? host, Keyboard? k)
+        {
+            if (k == null || !BugReportKeyAllowed(WindowFocused(host), BindingKey(), TextFieldFocused())) return false;
+            var key = KeyOf(FfxuAction.BugReport);
+            return key != Key.None && k[key].wasPressedThisFrame && !IsKeyBlocked(k, key);
+        }
+
         /// <summary>True while the window is focused, no view captures input (including the PC menu unless
         /// <paramref name="allowPcMenu"/> is true and Settings › Controls is not waiting for a key bind, plus game
         /// name entry), and no UI Toolkit text field has keyboard focus.</summary>

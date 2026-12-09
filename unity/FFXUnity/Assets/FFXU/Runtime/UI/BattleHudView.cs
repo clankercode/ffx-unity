@@ -479,6 +479,12 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
         }
 
+        internal void Dispose()
+        {
+            _overdrive.Dispose();
+            if (Current == this) Current = null;
+        }
+
         /// <summary>A battler's name as shown anywhere: in the player's language, lettered when fiends share it.</summary>
         internal static string Name(Snapshot s, UiText text, int index) => BattleData.Shared.Name(s, text, index);
 

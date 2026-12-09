@@ -1,0 +1,12 @@
+# A sample FFXU content pack (docs/modding.md, API 6): an original wave clip for Tidus's field idle and walk.
+id = "anim-wave"
+name = "Wave (clip override sample)"
+version = "1.0.0"
+api = 6
+entry = "main.lua"
+enabled = true
+
+[settings]
+# the game motions the wave replaces ("model:number"); the clip runs stretched to each motion's own length
+motions = ["c001:0x1040", "c001:0x1093"]
+blend = 0
