@@ -65,6 +65,16 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(SpikeCensus.SwitchesHand(0f, -1f), "a hidden bone shown mirrored");
         }
 
+        // lane B191: a drawn fault on an element the game itself shows at size 0 is the game's, counted apart
+        [Test]
+        public void AFaultOnAGameHiddenElementIsCountedApart()
+        {
+            Assert.IsTrue(SpikeCensus.GameHidden(0f, 0.015f), "hidden before");
+            Assert.IsTrue(SpikeCensus.GameHidden(-0.015f, 4e-9f), "hidden after");
+            Assert.IsFalse(SpikeCensus.GameHidden(-0.015f, 0.015f), "a mirror switch is blending's own");
+            Assert.IsFalse(SpikeCensus.GameHidden(1f, 1f));
+        }
+
         // review (B160): a sample reuses its working arrays (grown only), so the census allocates nothing per frame
         [Test]
         public void TheWorkingArraysAreReusedNotMadeEachSample()
