@@ -33,7 +33,7 @@ use ffx_host::arena::{Arena, ArenaMem};
 use ffx_host::exec::Shared;
 use ffx_script::Script;
 use ffx_script::opcode::{OPCODES, Operand, by_name};
-use ffx_script::vm::{block, worker};
+use ffx_script::vm::{block, bridge, ctrl, worker};
 
 use crate::atel_view::{LiveWorker, read_workers_arena};
 
@@ -241,11 +241,43 @@ fn blitz_event<S: crate::battle::Source>(src: &S) -> bool {
     src.read(EVENT_NAME, &mut name) && is_blitz_match_event(&name)
 }
 
+/// Whether `Script_Run` (`0x008641e0`) runs a worker on this update: its run flag (`+0x34` bit 1) is set, a battle
+/// does not suspend it (`+0x34` bit 2 / `+0x36` `0x40`), and its controller is not paused (`ctrl::MODE`).
+#[must_use]
+fn worker_runs(flags: u16, flags2: u16, ctrl_mode: u8, in_battle: bool) -> bool {
+    if flags & 2 == 0 {
+        return false;
+    }
+    if in_battle && flags & 4 == 0 && flags2 & 0x40 == 0 {
+        return false;
+    }
+    match ctrl_mode & 3 {
+        1 => false,
+        2 => flags2 & 0x8000 != 0,
+        _ => true,
+    }
+}
+
+/// Whether `Script_Run` runs worker `address` on controller `controller` during this update.
+fn is_worker_running(mem: &ArenaMem, arena: &Arena, controller: u32, address: u32, in_battle: bool) -> bool {
+    if !arena.is_mapped(address, (worker::FLAGS2 + 2) as usize) {
+        return false;
+    }
+    let c = bridge::atel_get_ctrl_work(mem, controller);
+    if !arena.is_mapped(c, (ctrl::MODE + 1) as usize) {
+        return false;
+    }
+    let flags: u16 = mem.read(address + worker::FLAGS);
+    let flags2: u16 = mem.read(address + worker::FLAGS2);
+    let mode: u8 = mem.read(c + ctrl::MODE);
+    worker_runs(flags, flags2, mode, in_battle)
+}
+
 /// The first worker inside a raw-pad loop and the first inside a clock loop: (controller, index) each.
 type Found = (Option<(u32, u16)>, Option<(u32, u16)>);
 
 impl Watch {
-    fn scan(&mut self, arena: &Arc<Arena>) -> Found {
+    fn scan(&mut self, arena: &Arc<Arena>, in_battle: bool) -> Found {
         self.workers.clear();
         read_workers_arena(arena, &mut self.workers);
         let mem = ArenaMem {
@@ -254,6 +286,9 @@ impl Watch {
         let (mut raw, mut clock) = (None, None);
         for w in &self.workers {
             let Some(off) = w.pc_offset else { continue };
+            if !is_worker_running(&mem, arena, w.controller, w.address, in_battle) {
+                continue;
+            }
             let Some(key) = worker_block(&mem, arena, w.address) else {
                 continue;
             };
@@ -285,8 +320,8 @@ impl Watch {
         let mem = ArenaMem {
             arena: Arc::clone(arena),
         };
-        let (raw, clock) = self.scan(arena);
         let in_battle = ffx_battle::state::bridge::STATUS.get(&mem) == 1;
+        let (raw, clock) = self.scan(arena, in_battle);
         let handle = ffx_system::instance::bridge::MAGIC_HANDLE.get(&mem);
         let inputs = Inputs {
             map: mem.read(CURRENT_MAP_NO),
@@ -316,6 +351,7 @@ impl Watch {
 /// Diagnostics: `FFXU_MINIGAME_PROFILE` (Unity's `--minigame-profile[=b163]`) logs the observer's mean and p99 time
 /// per update every 600 updates; `b163` keeps only B163's markers, the "before" of lane B170's cost.
 pub fn observe(shared: &Arc<Shared>) {
+    STATE.store(0, Ordering::Release);
     let weak = Arc::downgrade(shared.arena());
     let profile = std::env::var("FFXU_MINIGAME_PROFILE").ok();
     let watch = Mutex::new(Watch {
@@ -655,5 +691,22 @@ mod tests {
         // the older reasons come first
         assert_eq!(reason(&Inputs { clock: true, raw_pad: true, ..calm }), RAW_PAD);
         assert_eq!(reason(&Inputs { clock: true, blitz: true, ..calm }), CLOCK);
+    }
+
+    #[test]
+    fn stopped_paused_and_battle_suspended_workers_do_not_hold_x1() {
+        // normal running field worker (flag bit 1 set)
+        assert!(worker_runs(0x0002, 0x0000, 0, false));
+        // stopped via WorkerClearFlag34Bit1 (kami00 w12 / kami03 w18 in safe zones or cutscenes)
+        assert!(!worker_runs(0x0000, 0x0000, 0, false));
+        // suspended during battle (Thunder Plains random battle, Macalania red-butterfly battle)
+        assert!(!worker_runs(0x0002, 0x0000, 0, true));
+        // battle-enabled workers still run in battle (+0x34 bit 2 or +0x36 0x40)
+        assert!(worker_runs(0x0006, 0x0000, 0, true));
+        assert!(worker_runs(0x0002, 0x0040, 0, true));
+        // paused controller (mode 1 skips all; mode 2 runs only +0x36 0x8000)
+        assert!(!worker_runs(0x0002, 0x8000, 1, false));
+        assert!(!worker_runs(0x0002, 0x0000, 2, false));
+        assert!(worker_runs(0x0002, 0x8000, 2, false));
     }
 }
