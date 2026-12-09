@@ -1,7 +1,8 @@
 # B194 hd-sleeves: cloth for the high-detail party models' sleeves and skirts
 
 Owner bug report (2026-12-10 02:22, build 105, Remastered, kino07, third-person camera), read-only copy:
-`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0222_kino07/`: "Yuna's LoD at this level doesn't have cloth physics? her sleaves are out".
+`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0222_kino07/`:
+"Yuna's LoD at this level doesn't have cloth physics? her sleaves are out".
 
 Known: B116 hands-smooth follow-up (2) in `docs/lanes/BACKLOG.md`: spring cloth for the swapped `c10x` models' wide
 sleeves and skirts (they stay in bind pose; `HighDetailClothDrape` covers strips and straps only). Code: B158

@@ -1,7 +1,8 @@
 # B193 petrify-look: petrified fighters look like stone
 
 Owner bug report (2026-12-10 02:30, build 105, Remastered, Djose Highroad battle), read-only copy:
-`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0230_kino04_a/`: "when petrified (stone), characters should have a physical effect showing them as
+`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0230_kino04_a/`:
+"when petrified (stone), characters should have a physical effect showing them as
 stoney. right now they just freeze."
 
 Code: battle VFX (B181 battle-visuals-2), character materials (`ClassicMaterials`, ClassicCharacter shader), the

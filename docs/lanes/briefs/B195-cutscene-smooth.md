@@ -1,7 +1,8 @@
 # B195 cutscene-smooth: stutter in Mushroom Rock cutscenes at ×2
 
 Owner bug report (2026-12-10 01:59, build 105, Remastered, ×2, Mushroom Rock Ridge cutscene), read-only copy:
-`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0159_kino02/`: "some framiness sometimes on some of these scenes".
+`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0159_kino02/`:
+"some framiness sometimes on some of these scenes".
 
 Code: B27 game-frames (update cursor + effect blend above ×1), B36 smooth-3d, B146 follow-smooth, B169
 anim-drawn-moment, B190 speed-fixes, the frame-time memory rule (cite work, not gaps). Read their notes first, and

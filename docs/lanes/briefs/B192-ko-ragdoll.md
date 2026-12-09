@@ -1,7 +1,8 @@
 # B192 ko-ragdoll: KO ragdolls not working, bodies sink into the ground
 
 Owner bug report (2026-12-10 02:07, build 105, Remastered, ×2, Sinspawn Gui at Mushroom Rock Ridge), read-only copy:
-`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0207_kino02/`: "ragdoll not working, model clipping into ground. both tidus and yuna so far in this
+`/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0207_kino02/`:
+"ragdoll not working, model clipping into ground. both tidus and yuna so far in this
 fight (the only KOs)".
 
 Code: R5 ragdolls (landed a5ea7cd, `briefs/R5-ragdolls.md`), the animation layer (B132 lanes, B173's classic ragdoll
