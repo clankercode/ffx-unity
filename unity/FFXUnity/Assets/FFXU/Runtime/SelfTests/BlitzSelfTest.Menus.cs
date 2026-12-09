@@ -18,8 +18,10 @@ namespace FFXU.Runtime.SelfTests
     internal sealed partial class BlitzSelfTest
     {
         // bltz0200's messages (the same numbers in every language)
-        internal const int SetTechsList = 20, TechGrid = 33, TechGridNext = 34, SetMarkList = 37, MarkList = 39;
+        internal const int SetTechsList = 20, TechSlots = 22, TechGrid = 33, TechGridNext = 34, SetMarkList = 37, MarkList = 39;
         private const int CancelScan = 0x2d;
+        /// <summary><see cref="MenuKey"/>: no key this time (a picture first), and not the generic answer either.</summary>
+        internal const int Hold = -1;
 
         private bool _menus;
         private string? _menuShotText;
@@ -41,7 +43,8 @@ namespace FFXU.Runtime.SelfTests
         }
 
         /// <summary>
-        /// The tour's key in room 347 (0: leave it to <see cref="KeyFor"/>), and the picture it wants first (null none).
+        /// The tour's key in room 347 (0: leave it to <see cref="KeyFor"/>; <see cref="Hold"/>: no key at all), and the
+        /// picture it wants first (null none).
         /// </summary>
         private int MenuKey(Snapshot s, Ui ui, out string? shot, out string? sized)
         {
@@ -55,16 +58,23 @@ namespace FFXU.Runtime.SelfTests
                 {
                     _techsOpened = true;
                     if (!_techMoved) { _techMoved = true; sized = "-techs"; return DownScan; }
-                    if (!_techMovedShot) { _techMovedShot = true; shot = $"menu-techs-moved-c{grid.Choice}"; return 0; }
-                    // Cancel leaves the grid (the script's pick toggles a technique; the tour changes none)
-                    if (_techCancels++ < 6) return CancelScan;
-                    Log("tour: the grid did not close on Cancel; the tour leaves Set Techs to the game");
+                    if (!_techMovedShot) { _techMovedShot = true; shot = $"menu-techs-moved-c{grid.Choice}"; return Hold; }
+                }
+                if (_techsOpened)
+                {
+                    // Cancel out of the grid and the player's technique slots (msg 22) back to the Set Techs list: the
+                    // tour changes no technique (Confirm in the grid would toggle one, then the slot reopens it)
+                    if (grid != null || Showing(s, state, TechSlots) != null)
+                    {
+                        if (_techCancels++ < 12) return CancelScan;
+                        Log("tour: Cancel did not leave Set Techs; the tour leaves it to the game");
+                    }
+                    else Log($"tour: Set Techs left after {_techCancels} Cancel(s)");
                     _techsDone = true;
                     return 0;
                 }
-                if (_techsOpened) { _techsDone = true; Log($"tour: Set Techs grid closed after {_techCancels} Cancel(s)"); }
                 var list = Showing(s, state, SetTechsList);
-                if (list != null && !_techsOpened) return list.Choice > 0 ? UpScan : ConfirmScan;
+                if (list != null) return list.Choice > 0 ? UpScan : ConfirmScan;
             }
             if (!_markDone)
             {
@@ -73,7 +83,7 @@ namespace FFXU.Runtime.SelfTests
                 {
                     _markOpened = true;
                     if (!_markMoved) { _markMoved = true; sized = "-mark"; return DownScan; }
-                    if (!_markMovedShot) { _markMovedShot = true; shot = $"menu-mark-moved-c{marks.Choice}"; return 0; }
+                    if (!_markMovedShot) { _markMovedShot = true; shot = $"menu-mark-moved-c{marks.Choice}"; return Hold; }
                     // "No Mark" (the last row): the tour leaves the marks as the save had them as far as it can
                     int last = (int)(marks.Flags >> 8) - 1;
                     if (marks.Choice < last) return DownScan;
@@ -86,8 +96,8 @@ namespace FFXU.Runtime.SelfTests
                     // the second player's card first (the cursor's row, as hover would show it), then his marks
                     if (setMark.Choice < 1) return DownScan;
                     if (setMark.Choice > 1) return UpScan;
-                    if (!_markHover) { _markHover = true; return 0; }
-                    if (!_markHoverShot) { _markHoverShot = true; shot = "menu-setmark-hover-c1"; return 0; }
+                    if (!_markHover) { _markHover = true; return Hold; }
+                    if (!_markHoverShot) { _markHoverShot = true; shot = "menu-setmark-hover-c1"; return Hold; }
                     return ConfirmScan;
                 }
             }

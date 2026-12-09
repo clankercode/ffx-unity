@@ -604,6 +604,45 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void APlacedPlayerBeforeTheFirstRowStartsInTheRowsColumn()
+        {
+            // lane B180 (owner 2026-12-10 00:39, "names not aligned once selected"): Assign Positions takes the row mark
+            // off a player once placed; the first placed is then the window's body, which began at the window's edge
+            // while the rows' names began after their cursor cell
+            const string text = "{09:30}{0a:42}Placed0\n{0a:41}{10:30}P0\n{10:31}P1\n{0a:42}Placed1{0a:41}\n{10:32}P2";
+            var view = FFXU.Runtime.UI.MessageView.Layout(text, 3, 0);
+            Assert.That(FFXU.Runtime.UI.MessageView.Clean(view.Body), Does.Contain("Placed0"), "the first placed is the body");
+            Assert.That(view.Lines!.Row, Is.EqualTo(new[] { 0, 1, -1, 2 }), "the next placed are lines among the rows");
+            // a blitz window at the game's pitch with a one-column list: its body in the rows' text column
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(true, 3, false), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(false, 3, false), Is.False, "FFXU's own windows keep theirs");
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(true, 0, false), Is.False, "no rows: no cursor column");
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyAtRowText(true, 30, true), Is.False, "a grid places its own cells");
+            // the indent is the rows' measured text start, or the row style's until they are laid out
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(41f), Is.EqualTo(41f));
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(float.NaN), Is.EqualTo(FFXU.Runtime.UI.MessageView.RowTextIndent));
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(0f), Is.EqualTo(FFXU.Runtime.UI.MessageView.RowTextIndent));
+            Assert.That(FFXU.Runtime.UI.MessageView.BodyIndent(1000f), Is.EqualTo(FFXU.Runtime.UI.MessageView.RowTextIndent));
+            // the fallback is the stylesheet's own row edge, padding and cursor cell
+            string uss = System.IO.File.ReadAllText(System.IO.Path.Combine(UnityEngine.Application.dataPath,
+                "FFXU/Runtime/UI/Resources/ffxu.uss"));
+            Assert.That(UssPx(uss, ".ui-row {", "border-left-width"), Is.EqualTo(FFXU.Runtime.UI.MessageView.UiRowEdge));
+            Assert.That(UssPx(uss, ".ui-row {", "padding-left"), Is.EqualTo(FFXU.Runtime.UI.MessageView.UiRowPadding));
+            Assert.That(UssPx(uss, ".ui-cursor {", "min-width"), Is.EqualTo(FFXU.Runtime.UI.MessageView.UiCursorWidth));
+        }
+
+        private static float UssPx(string uss, string rule, string property)
+        {
+            int at = uss.IndexOf(rule, System.StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThanOrEqualTo(0), rule);
+            int end = uss.IndexOf('}', at);
+            int p = uss.IndexOf(property + ":", at, end - at, System.StringComparison.Ordinal);
+            Assert.That(p, Is.GreaterThanOrEqualTo(0), rule + " " + property);
+            int v = p + property.Length + 1, px = uss.IndexOf("px", v, System.StringComparison.Ordinal);
+            return float.Parse(uss.Substring(v, px - v).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        [Test]
         public void APickOnAShownLineWalksTheGamesRowNotTheLine()
         {
             var root = new UnityEngine.UIElements.VisualElement();
