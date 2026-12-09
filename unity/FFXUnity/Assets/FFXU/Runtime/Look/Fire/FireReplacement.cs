@@ -440,6 +440,7 @@ namespace FFXU.Runtime.Looks.Fire
 
             if (!FireLook.On)
             {
+                RefreshWeaponFires?.Invoke();
                 _sourceCount = 0;
                 _vertexCount = _indexCount = 0;
                 _smokeVertexCount = _smokeIndexCount = 0;
@@ -447,8 +448,8 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             if (_trackedCount > 0) SyncTrackedToExtraFires(c.Dt);
-            if (FireLook.WeaponFireOn) RefreshWeaponFires?.Invoke();
-            else _weaponFireCount = 0;
+            if (RefreshWeaponFires != null) RefreshWeaponFires();
+            else if (!FireLook.WeaponFireOn) _weaponFireCount = 0;
 
             _sourceCount = 0;
             if (_campfireActive) _sources[_sourceCount++] = _campfire;
