@@ -18,6 +18,8 @@ namespace FFXU.Runtime.UI
     {
         /// <summary>The sphere grid's <c>MainMask</c> bit (drawn by <see cref="SphereGridView"/>).</summary>
         internal const int SphereGridBit = 19;
+        /// <summary>Lane B196: the story tutorial controller's bit (slot 0x16, <c>TkMenuCtrlTuto</c>).</summary>
+        internal const int TutorialBit = 0x16;
         private readonly VisualElement _party, _menu;
         private readonly Label _partyText, _footer;
         private readonly MenuList _choices;
@@ -85,6 +87,8 @@ namespace FFXU.Runtime.UI
             {
                 new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
                 new ConfigPage(safe, ui), new HelpPage(safe, ui), new OverdrivePage(safe, ui),
+                // lane B196: the Aeons and Customize sections and the story tutorial's own frame (slot 0x16, under them)
+                new AeonsPage(safe, ui), new CustomizePage(safe, ui), new TutorialPage(safe, ui),
             };
             _grid = new SphereGridView(root);
             _formation = new FormationView(root);
@@ -138,7 +142,9 @@ namespace FFXU.Runtime.UI
         /// <summary>The order sections were always tested in, before lane B150 split the pages.</summary>
         private static int Order(int bit) => bit switch
         {
-            3 => 0, 2 => 1, 4 => 2, 6 => 3, 10 => 4, 11 => 5, SphereGridBit => 6, 21 => 7, _ => 8,
+            3 => 0, 2 => 1, 4 => 2, 6 => 3, 10 => 4, 11 => 5, SphereGridBit => 6, 21 => 7,
+            // lane B196: Aeons and Customize, then the tutorial's frame, which only draws a step no other page shows
+            7 => 8, 9 => 9, TutorialBit => 11, _ => 10,
         };
 
         internal void Render(Snapshot s, FfxGame game, UiText text)
