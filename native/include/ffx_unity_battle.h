@@ -99,6 +99,23 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
  * (0 outside a battle or without a game), -1 when out is null or cap is below 8. Kept out of
  * ffxu_battle_view's bytes so its header and tail stay other lanes'. */
 int32_t ffxu_battle_spoil_models(ffxu_game *g, uint16_t *out, uint32_t cap);
+/* ffxu_battle_aeons (lane B189): the aeons of the open Summon list (its cells battler indices 8..17
+ * or 0x30ff for the Magus Sisters, expanded to 15..17; Summon and Grand Summon) with what FFXU's preview card shows, read from each aeon's battle actor
+ * (MsSetRamChrData fills all 18 at the battle's start), its status window's command lists
+ * (MenuSummon_BuildCommandList's rule) and menu text 11's captions. Read-only. Little-endian:
+ *    0 u32 magic "FXAE"   4 u16 version (1)   6 u16 record size R (40)   8 u32 update
+ *   12 u8 aeons A (0 outside a summon list)   13 u8 labels L (10)   14 u16 0
+ *   16 L labels, each u8 length + that many bytes of game text (no codes): the eight stats
+ *      (strength, defence, magic, magic defence, agility, luck, evasion, accuracy), then the two
+ *      command lists' captions (TOMenuGetStatusMes 0x15, 0x16)
+ *   then A records of R bytes, each followed by its C + O u16 command ids:
+ *      0 u8 battler index   1 u8 flags (1 joined, 2 KO, 4 in the battle now)
+ *      2 u8 Overdrive mode (+0x5bb; the game names none for aeons)   3 u8 gauge   4 u8 full gauge
+ *      5 u8 C, commands (groups 1, 3, 4, 5)   6 u8 O, overdrives (group 2)   7 u8 0
+ *      8 i32 HP  12 i32 max HP  16 i32 MP  20 i32 max MP   24 u8[8] stats (+0x5a8..)
+ *     32 i16 field slot (-1: not summoned)   34 u16 model id (+8)   36 u32 0
+ * Returns 1 with bytes, 0 without a game. The bytes stay valid until the next call. */
+int32_t ffxu_battle_aeons(ffxu_game *g, ffxu_buf *out);
 /* ffxu_battle_end_gear (lane B182): the battle results screen's gear won, with what each piece is, as
  * 20-byte records (as many as fit in cap bytes, at most 6), little-endian:
  *      0 u16 id (MsGetSaveWeapon's, 0x7000 + i)   2 u16 w_name record   4 u8 character   5 u8 kind (1 armour)
