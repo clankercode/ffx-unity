@@ -197,6 +197,8 @@ struct Watch {
     loops: HashMap<(u32, u32), Arc<BlockLoops>>,
     workers: Vec<LiveWorker>,
     last: u32,
+    /// Diagnostics (`FFXU_MINIGAME_PROFILE=b163`): only B163's markers, for the cost's before/after.
+    b163_only: bool,
 }
 
 /// The block a worker runs and its length, as `atel_view` measures it.
@@ -260,7 +262,7 @@ impl Watch {
                 raw = Some((w.controller, w.index));
                 break;
             }
-            if clock.is_none() && inside(&l.clock, off) {
+            if !self.b163_only && clock.is_none() && inside(&l.clock, off) {
                 clock = Some((w.controller, w.index));
             }
         }
@@ -285,7 +287,7 @@ impl Watch {
             overdrive: crate::overdrive::window().kind,
             raw_pad: raw.is_some(),
             clock: clock.is_some(),
-            blitz: blitz_event(arena),
+            blitz: !self.b163_only && blitz_event(arena),
         };
         let r = reason(&inputs);
         let (ctrl, index) = match r {
@@ -298,13 +300,37 @@ impl Watch {
 }
 
 /// Registers the observer that reads each update's mini-game, after [`crate::overdrive::observe`].
+///
+/// Diagnostics: `FFXU_MINIGAME_PROFILE` (Unity's `--minigame-profile[=b163]`) logs the observer's mean and p99 time
+/// per update every 600 updates; `b163` keeps only B163's markers, the "before" of lane B170's cost.
 pub fn observe(shared: &Arc<Shared>) {
     let weak = Arc::downgrade(shared.arena());
-    let watch = Mutex::new(Watch::default());
+    let profile = std::env::var("FFXU_MINIGAME_PROFILE").ok();
+    let watch = Mutex::new(Watch {
+        b163_only: profile.as_deref() == Some("b163"),
+        ..Watch::default()
+    });
+    let times = Mutex::new(Vec::<u32>::with_capacity(if profile.is_some() { 600 } else { 0 }));
     shared.observers.add(Arc::new(move |_| {
         let Some(arena) = weak.upgrade() else { return };
+        let start = profile.as_ref().map(|_| std::time::Instant::now());
         let mut w = watch.lock().unwrap_or_else(PoisonError::into_inner);
         let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.step(&arena))).unwrap_or(0);
+        if let (Some(start), Ok(mut t)) = (start, times.lock()) {
+            t.push(u32::try_from(start.elapsed().as_nanos()).unwrap_or(u32::MAX));
+            if t.len() == 600 {
+                let mean = t.iter().map(|&x| u64::from(x)).sum::<u64>() / 600;
+                t.sort_unstable();
+                ffx_host::log::note(&format!(
+                    "ffxu minigame profile ({}): updates 600 mean_ns {mean} p50_ns {} p99_ns {} max_ns {}",
+                    if w.b163_only { "b163" } else { "b170" },
+                    t[300],
+                    t[594],
+                    t[599]
+                ));
+                t.clear();
+            }
+        }
         if s != w.last {
             let map: u32 = ArenaMem {
                 arena: Arc::clone(&arena),
