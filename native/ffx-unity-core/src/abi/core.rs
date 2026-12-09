@@ -211,6 +211,25 @@ pub unsafe extern "C" fn ffxu_set_battle_party(g: *mut Game, party: *const u8, l
         })
     }
 }
+/// Lane B178: Firestrike on the equipped weapons of the `len` characters in
+/// `chrs` (save indices), for the weapon-fire self-check only (refused
+/// otherwise). Queued for the next update, so it is in place for a battle
+/// requested after it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_selfcheck_give_firestrike(g: *mut Game, chrs: *const u8, len: u32) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            if chrs.is_null() || len == 0 || len > 8 {
+                return i32::from(g.fail("expected one to eight characters"));
+            }
+            let list = std::slice::from_raw_parts(chrs, len as usize)
+                .iter()
+                .map(|&c| u32::from(c))
+                .collect();
+            i32::from(g.give_firestrike_for_self_check(list))
+        })
+    }
+}
 /// The self-check's full Overdrive gauge for party actor `actor` at the
 /// battle's first turn menu (lane B21); refused outside a self-check.
 #[unsafe(no_mangle)]
