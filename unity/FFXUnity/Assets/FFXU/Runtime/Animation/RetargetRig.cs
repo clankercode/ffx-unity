@@ -393,7 +393,8 @@ namespace FFXU.Runtime.Animation
             rotation = Quaternion.identity;
             RetargetElement elem;
             int slot = SlotOf(element);
-            if (slot >= 0 && shown.TryReadRetargetElement(slot, out var cur, out var past))
+            bool batchFresh = Decoded == decoded && ReferenceEquals(PresentOf, a);
+            if (batchFresh && slot >= 0 && shown.TryReadRetargetElement(slot, out var cur, out var past))
             {
                 if (cur.Has == 0 || cur.Hidden != 0) return false;
                 elem = previous != null && PastValid && alpha < 1f && past.Has != 0 && past.Hidden == 0
@@ -431,6 +432,7 @@ namespace FFXU.Runtime.Animation
             out Vector3 position, out Quaternion rotation)
         {
             if (MappedFrame(element, shown, out position, out rotation)) return true;
+            bool batchFresh = Decoded == decoded && ReferenceEquals(PresentOf, a);
             if (!_via.TryGetValue(element, out var cache))
             {
                 var at = RetargetRig.Decode(a, element);
@@ -442,7 +444,7 @@ namespace FFXU.Runtime.Animation
                     int e = Rig.Elements[k];
                     if (e == element || ShownBoneOf(e) < 0) continue;
                     RetargetElement p;
-                    if (!shown.TryReadRetargetElement(k, out p, out _)) p = RetargetRig.Decode(a, e);
+                    if (!batchFresh || !shown.TryReadRetargetElement(k, out p, out _)) p = RetargetRig.Decode(a, e);
                     if (p.Has == 0 || p.Hidden != 0) continue;
                     float d = math.lengthsq(p.Position - at.Position);
                     if (d < least) { least = d; via = e; viaSlot = k; }
@@ -467,7 +469,7 @@ namespace FFXU.Runtime.Animation
                 }
                 var curElem = RetargetRig.Decode(a, element);
                 RetargetElement curVia;
-                if (cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out curVia, out _))
+                if (!batchFresh || cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out curVia, out _))
                     curVia = RetargetRig.Decode(a, cache.Via);
                 cache.HasCur = curElem.Has != 0 && curElem.Hidden == 0 && curVia.Has != 0 && curVia.Hidden == 0;
                 if (cache.HasCur)
@@ -479,7 +481,7 @@ namespace FFXU.Runtime.Animation
                 {
                     var prevElem = RetargetRig.Decode(previous, element);
                     RetargetElement prevVia;
-                    if (!PastValid || cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out _, out prevVia))
+                    if (!batchFresh || !PastValid || cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out _, out prevVia))
                         prevVia = RetargetRig.Decode(previous, cache.Via);
                     cache.HasPrev = prevElem.Has != 0 && prevElem.Hidden == 0 && prevVia.Has != 0 && prevVia.Hidden == 0;
                     if (cache.HasPrev)
@@ -506,7 +508,7 @@ namespace FFXU.Runtime.Animation
                 relRot = cache.CurRelRot;
             }
             float rootScale = shown.InstanceRoot != null && shown.InstanceRoot.parent != null
-                ? shown.InstanceRoot.parent.localScale.x : 1f;
+                ? shown.InstanceRoot.parent.lossyScale.x : 1f;
             position = viaPos + viaRot * (relPos * rootScale);
             rotation = viaRot * relRot;
             return true;

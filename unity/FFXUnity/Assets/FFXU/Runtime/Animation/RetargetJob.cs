@@ -158,9 +158,9 @@ namespace FFXU.Runtime.Animation
                     else
                     {
                         rot = math.mul(math.mul(kInv, e.Rotation), b.Offset);
-                        if (b.AimSlot >= 0 && Element(task, b.AimSlot, out var aim, out bool aimHidden) && !aimHidden)
+                        if (b.AimSlot >= 0 && AimDirection(task, b.Slot, b.AimSlot, e.Position, out float3 wantC))
                         {
-                            float3 want = math.rotate(kInv, aim.Position - e.Position);
+                            float3 want = math.rotate(kInv, wantC);
                             float3 have = math.rotate(rot, b.AimLocal);
                             if (math.lengthsq(want) > 1e-12f && math.lengthsq(have) > 1e-12f)
                                 rot = math.mul(Arc(math.normalize(have), math.normalize(want)), rot);
@@ -207,15 +207,67 @@ namespace FFXU.Runtime.Animation
             return true;
         }
 
-        /// <summary>Spec §4.4: rotation nlerp (the shorter way), position lerp.</summary>
+        /// <summary>
+        /// Lane B169: unit-or-scaled aim direction in character space from <paramref name="slot"/> to
+        /// <paramref name="aimSlot"/> at the drawn moment. For normal steps (&lt; ~26°), uses the direct position
+        /// difference <c>aim(Alpha) - e(Alpha)</c>. When a limb swings far in one update (e.g. ×4 folding 9 ticks),
+        /// spherically interpolates the unit direction from <c>past</c> to <c>present</c> so the chord cannot collapse
+        /// near zero and whip the limb mid-update.
+        /// </summary>
+        private bool AimDirection(in RetargetTask task, int slot, int aimSlot, float3 blendedPos, out float3 dirC)
+        {
+            dirC = float3.zero;
+            if (!Element(task, aimSlot, out var aim, out bool aimHidden) || aimHidden) return false;
+            if (task.Blend != 0)
+            {
+                int eIdx = task.ElementStart + slot;
+                int aIdx = task.ElementStart + aimSlot;
+                var curE = task.PresentInBuf1 != 0 ? Buf1[eIdx] : Buf0[eIdx];
+                var pastE = task.PresentInBuf1 != 0 ? Buf0[eIdx] : Buf1[eIdx];
+                var curA = task.PresentInBuf1 != 0 ? Buf1[aIdx] : Buf0[aIdx];
+                var pastA = task.PresentInBuf1 != 0 ? Buf0[aIdx] : Buf1[aIdx];
+                if (curE.Has != 0 && curE.Hidden == 0 && pastE.Has != 0 && pastE.Hidden == 0
+                    && curA.Has != 0 && curA.Hidden == 0 && pastA.Has != 0 && pastA.Hidden == 0)
+                {
+                    float3 d0 = pastA.Position - pastE.Position;
+                    float3 d1 = curA.Position - curE.Position;
+                    float l0 = math.lengthsq(d0), l1 = math.lengthsq(d1);
+                    if (l0 > 1e-12f && l1 > 1e-12f)
+                    {
+                        float3 u0 = d0 * math.rsqrt(l0);
+                        float3 u1 = d1 * math.rsqrt(l1);
+                        float dot = math.dot(u0, u1);
+                        if (dot < 0.9f)
+                        {
+                            // Slerp unit direction u0 -> u1 at Alpha (constant angular velocity, no chord collapse)
+                            float t = math.saturate(task.Alpha);
+                            quaternion arc = Arc(u0, u1);
+                            quaternion step = math.slerp(quaternion.identity, arc, t);
+                            dirC = math.rotate(step, u0);
+                            return true;
+                        }
+                    }
+                }
+            }
+            dirC = aim.Position - blendedPos;
+            return true;
+        }
+
+        /// <summary>Spec §4.4 + lane B169: rotation nlerp at normal angles (|dot| &gt;= 0.95, &lt; ~36°), slerp at large
+        /// single-update turns (×4 folded ticks / fast gestures, matching <c>NativePose.SlerpLikeUnity</c>) for constant
+        /// angular speed; position and scale lerp.</summary>
         public static RetargetElement Blend(RetargetElement a, RetargetElement b, float t)
         {
             t = math.saturate(t);
             float4 qa = a.Rotation.value, qb = b.Rotation.value;
-            if (math.dot(qa, qb) < 0f) qb = -qb;
+            float dot = math.dot(qa, qb);
+            if (dot < 0f) { dot = -dot; qb = -qb; }
+            quaternion rot = dot >= 0.95f
+                ? math.normalize(new quaternion(math.lerp(qa, qb, t)))
+                : math.slerp(new quaternion(qa), new quaternion(qb), t);
             return new RetargetElement
             {
-                Rotation = math.normalize(new quaternion(math.lerp(qa, qb, t))),
+                Rotation = rot,
                 Position = math.lerp(a.Position, b.Position, t),
                 Scale = math.lerp(a.Scale, b.Scale, t),
                 Has = 1,
