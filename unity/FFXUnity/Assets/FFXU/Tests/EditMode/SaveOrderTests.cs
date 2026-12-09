@@ -141,10 +141,34 @@ namespace FFXU.Tests.EditMode
             // a sphere after an Anywhere load: the screen opens on the Anywhere book
             page.Open(library, classic: false, saving: true);
             Assert.That(page.ClassicBook, Is.False);
+            Assert.That(page.TabsEnabled, Is.True);
+            page.Navigate(false, false, true, true, false); // simultaneous Left+Right: no switch
+            Assert.That(page.ClassicBook, Is.False);
             page.Navigate(false, false, false, true, false); // Right: the Classic tab
             Assert.That(page.ClassicBook, Is.True, "the save screen can switch to the Classic book");
             page.Navigate(false, false, true, false, false); // Left: back to Anywhere
             Assert.That(page.ClassicBook, Is.False);
+            // tabs disable while an external save/load operation is running and re-enable once idle
+            page.Operation(true, "Saving game…");
+            Assert.That(page.TabsEnabled, Is.False);
+            page.Navigate(false, false, false, true, false);
+            Assert.That(page.ClassicBook, Is.False);
+            page.Operation(false, "");
+            Assert.That(page.TabsEnabled, Is.True);
+        }
+
+        [Test]
+        public void CopyAutosaveFindsSlotZeroEvenWhenANumberedSaveIsNewer()
+        {
+            var save1 = new SaveEntry { id = "1", Stock = true, Classic = false };
+            var auto = new SaveEntry { id = "0", Stock = true, Classic = false };
+            var damaged = new SaveEntry { id = "0", Stock = true, Classic = false, Damaged = true };
+            // Save 1 is newer than Autosave, so slot 0 sits at index 1, not index 0
+            Assert.That(AnywhereLoadView.CanCopyAutosave(new[] { 1, 0 }, new Dictionary<int, SaveEntry> { [0] = save1, [1] = auto }), Is.True);
+            Assert.That(AnywhereLoadView.CanCopyAutosave(new[] { 1, 0 }, new Dictionary<int, SaveEntry> { [0] = save1, [1] = damaged }), Is.False);
+            Assert.That(AnywhereLoadView.CanCopyAutosave(new[] { 2, 1 }, new Dictionary<int, SaveEntry> { [0] = save1 }), Is.False);
+            Assert.That(AnywhereLoadView.CanCopyAutosave(new[] { 1, 0 }, new Dictionary<int, SaveEntry> { [0] = save1 }), Is.True,
+                "unfetched page containing slot 0 keeps Copy enabled until proven damaged");
         }
 
         [Test]

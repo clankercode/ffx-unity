@@ -95,8 +95,8 @@ namespace FFXU.Runtime.UI
             _barItems.Add((_loadLatest, loadLatest));
             _lastSaved = Ui.Label(_menuBar, "save-last");
             var books = Bar(); _panel.Add(books);
-            _anywhere = ActionButton(books, "Anywhere", () => SwitchBook(false));
-            _classic = ActionButton(books, "Classic", () => SwitchBook(true));
+            _anywhere = ActionButton(books, "Anywhere", () => { if (_book) SwitchBook(false); });
+            _classic = ActionButton(books, "Classic", () => { if (!_book) SwitchBook(true); });
             _classic.AddToClassList("save-tab"); _anywhere.AddToClassList("save-tab");
             _body = new VisualElement(); _body.AddToClassList("save-body"); _panel.Add(_body);
             _body.Add(_list); _list.AddToClassList("save-list");
@@ -587,6 +587,7 @@ namespace FFXU.Runtime.UI
             var entry = Entry(_list.selectedIndex);
             ShowDetails(entry);
             bool idle = !_externalBusy && !_busy && !Confirming;
+            UpdateTabs();
             bool managed = !_saving && idle && _library != null && entry is { Stock: false };
             if (_menu)
             {
@@ -607,7 +608,16 @@ namespace FFXU.Runtime.UI
             _keep.SetEnabled(managed && entry is { Kept: false });
             _delete.SetEnabled(managed);
             _primary.SetEnabled(idle && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry is { Damaged: false }));
-            _copy.SetEnabled(idle && _entries.TryGetValue(0, out var first) && first is { Id: "0", Damaged: false });
+            _copy.SetEnabled(idle && CanCopyAutosave(_slots, _entries));
+        }
+
+        /// <summary>Whether the book has a usable autosave (slot 0 can sit anywhere in <see cref="_slots"/> once
+        /// slots are ordered newest first).</summary>
+        internal static bool CanCopyAutosave(IReadOnlyList<int> slots, IReadOnlyDictionary<int, SaveEntry> entries)
+        {
+            int index = -1;
+            for (int i = 0; i < slots.Count; i++) if (slots[i] == 0) { index = i; break; }
+            return index >= 0 && (!entries.TryGetValue(index, out var entry) || entry is { Id: "0", Damaged: false });
         }
 
         /// <summary>Self-checks: shows a book and highlights one of its saves (a numbered slot by its number, or the
@@ -655,6 +665,7 @@ namespace FFXU.Runtime.UI
         }
         internal bool Listed => _active && !_busy && !_externalBusy && _list.itemsSource != null;
         internal bool ClassicBook => _book;
+        internal bool TabsEnabled => _anywhere.enabledSelf && _classic.enabledSelf;
         internal int QuickCount => _quick.Count;
         internal int SlotCount => _slots.Count;
         internal string Prompt => _prompt.text;
@@ -693,8 +704,9 @@ namespace FFXU.Runtime.UI
         {
             _classic.EnableInClassList("save-tab-selected", _book);
             _anywhere.EnableInClassList("save-tab-selected", !_book);
-            _classic.SetEnabled(_library != null);
-            _anywhere.SetEnabled(_library != null);
+            bool canSwitch = _library != null && !_externalBusy && !_busy && !Confirming;
+            _classic.SetEnabled(canSwitch);
+            _anywhere.SetEnabled(canSwitch);
             if (_saving) _title.text = _book ? "Save game · Classic book" : "Save game · Anywhere book";
         }
 
@@ -798,7 +810,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>The game's controls on this screen (the owner, 2026-12-04: "I would like to be able to press 'c'
-        /// (confirm)"): Up and Down move through the saves, Left and Right switch the book (loading only), Confirm
+        /// (confirm)"): Up and Down move through the saves, Left and Right switch the book, Confirm
         /// chooses (the highlighted save, or "New save"), and a confirmation takes Left/Right to pick Cancel or the
         /// action. Back stays with the caller. Called once a frame by the screen's owner with that frame's presses.
         /// In menu mode (the Esc menu's Saves page) Up from the first save reaches the action bar, and Confirm on a
@@ -833,7 +845,7 @@ namespace FFXU.Runtime.UI
             }
             // lane B187: the save screen switches books too, so a sphere can save to either book after any load
             // Left: the Anywhere tab, Right: the Classic tab (their order on screen); only a change reads the list again
-            else if ((left || right) && _book != right) SwitchBook(right);
+            else if (left != right && _book != right) SwitchBook(right);
             else if (confirm && _menu)
             {
                 if (Entry(_list.selectedIndex) == null) return;
