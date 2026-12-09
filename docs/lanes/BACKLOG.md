@@ -1743,6 +1743,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 25: a shared battle ends at Game Over** (ffx-multiplayer, 2026-12-09, desktop mod main e38d36c; no wire
+  change; notice `/data/ff33-wt/notes/mp-followups/notice-b25-merge.md`). The host sends End(Defeat, hash 0); a guest
+  ends on its own Game Over trigger and sends Dropped 4. Also a per-turn hash-count log line and an after-battle
+  verdict that names the battle. Desktop done, browser port in progress. Mirror it when FFXU builds a battle client.
 - **Batch 24: bounded host wait and Cmd validity before first-wins** (ffx-multiplayer, 2026-12-09, desktop mod main
   42a2b89, browser merge-perf1 08466f64; no wire change; spec and exact player lines in
   `/data/ff33-wt/notes/mp-followups/notice-b24-merge.md`, rules 1-10 plus fix round 1). For 3+ players: the host may
