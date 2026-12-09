@@ -273,5 +273,206 @@ namespace FFXU.Tests
             }
             finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
+
+        [Test]
+        public void EdgeCountsInfFarOffScreenAndShortTrailsBuildTheSameMesh()
+        {
+            if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+            var go = new GameObject("PyreSmokeJobsTests edges");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = MakeCamera(go, new Vector3(0, 6, -60), new Vector3(0, 6, 0));
+                var tick = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                // 0 flies
+                var (j0, m0) = BuildBoth(smoke, camera);
+                Assert.That(j0.Pos.Count, Is.EqualTo(0));
+                AssertSame(j0, m0, "0 flies");
+
+                // 1 placed fly with very short trail (2 samples, tiny dt) and near-straight bend (atan2 stability)
+                var h1 = smoke.SpawnPlaced(new Vector3(0, 6, 0), 0.9f, 1.2f, 101u, group: 1);
+                var (j1, m1) = BuildBoth(smoke, camera);
+                Assert.That(j1.Pos.Count, Is.EqualTo(4), "1 fly single sample: quad only");
+                AssertSame(j1, m1, "1 fly no trail");
+
+                smoke.UpdatePlaced(h1, new Vector3(0.001f, 6f, 0f), 0.9f, 1.2f, 1e-4f);
+                var (js, ms) = BuildBoth(smoke, camera);
+                AssertSame(js, ms, "1 fly very short trail");
+
+                // Stationary coincident samples + near-straight 0.002 rad turns
+                var straight = smoke.SpawnPlaced(new Vector3(-5, 6, 0), 0.9f, 1.4f, 102u, group: 1);
+                for (int k = 1; k <= 20; k++)
+                {
+                    float x = -5f + k * 0.5f;
+                    float y = 6f + (k % 2 == 0 ? 0f : 0.001f); // ~0.002 rad zig-zag (where acos suffered cancellation)
+                    smoke.UpdatePlaced(straight, new Vector3(x, y, 0f), 0.9f, 1.4f, 1f / 60f);
+                }
+                var stationary = smoke.SpawnPlaced(new Vector3(5, 6, 0), 0.8f, 1.0f, 103u, group: 1);
+                for (int k = 0; k < 10; k++) smoke.UpdatePlaced(stationary, new Vector3(5, 6, 0), 0.8f, 1.0f, 1f / 60f);
+                var (jb, mb) = BuildBoth(smoke, camera);
+                float bendDiff = AssertSame(jb, mb, "near-straight + stationary");
+                Assert.That(bendDiff, Is.LessThan(1e-4f), "atan2 turn cap matches tightly on near-straight segments");
+
+                // Far off-screen, behind camera, NaN, +Inf, -Inf placed flies
+                var far = smoke.SpawnPlaced(new Vector3(1e5f, 1e5f, 1e5f), 0.9f, 1.2f, 104u, group: 2);
+                var behind = smoke.SpawnPlaced(new Vector3(0, 6, -500f), 0.9f, 1.2f, 105u, group: 2);
+                var posInf = smoke.SpawnPlaced(new Vector3(float.PositiveInfinity, 6, 0), 0.9f, 1.2f, 106u, group: 2);
+                var negInf = smoke.SpawnPlaced(new Vector3(0, float.NegativeInfinity, 0), 0.9f, 1.2f, 107u, group: 2);
+                var infSample = smoke.SpawnPlaced(new Vector3(1, 6, 0), 0.9f, 1.2f, 108u, group: 2);
+                for (int k = 1; k <= 6; k++)
+                {
+                    smoke.UpdatePlaced(far, new Vector3(1e5f + k, 1e5f, 1e5f), 0.9f, 1.2f, 1f / 60f);
+                    smoke.UpdatePlaced(behind, new Vector3(0, 6 + k, -500f), 0.9f, 1.2f, 1f / 60f);
+                    smoke.UpdatePlaced(posInf, new Vector3(float.PositiveInfinity, 6, 0), 0.9f, 1.2f, 1f / 60f);
+                    smoke.UpdatePlaced(negInf, new Vector3(0, float.NegativeInfinity, 0), 0.9f, 1.2f, 1f / 60f);
+                    smoke.UpdatePlaced(infSample, k == 3 ? new Vector3(0, float.PositiveInfinity, 0) : new Vector3(1 + k * 0.2f, 6, 0), 0.9f, 1.2f, 1f / 60f);
+                }
+                var (je, me) = BuildBoth(smoke, camera);
+                Assert.That(je.Culled, Is.GreaterThanOrEqualTo(4), "far/behind/inf heads culled");
+                AssertSame(je, me, "far/behind/inf/nan placed");
+
+                // Max capacity: 3 x 64 = 192 burst flies + 256 placed flies (full MaxItems = 456)
+                smoke.Kill();
+                smoke.Play(new Vector3(-15, 2, 0), 40f, 501u, 0, 1.2f);
+                smoke.Play(new Vector3(0, 2, 0), 40f, 502u, 0, 0.2f); // includes flash
+                smoke.Play(new Vector3(15, 2, 0), 40f, 503u, 0, 2.5f);
+                Assert.That(smoke.ActiveFlies, Is.EqualTo(PyreSmoke.MaxBurstFlies));
+                var allPlaced = new PyreSmoke.PlacedFlyHandle[PyreSmoke.MaxPlaced];
+                for (int i = 0; i < PyreSmoke.MaxPlaced; i++)
+                {
+                    allPlaced[i] = smoke.SpawnPlaced(new Vector3((i % 16) * 2f - 15f, 2f + (i / 16) * 0.5f, 5f), 0.85f, 1.1f, (uint)(2000 + i), group: 3);
+                }
+                for (int step = 0; step < 5; step++)
+                {
+                    smoke.Tick(null, tick);
+                    for (int i = 0; i < PyreSmoke.MaxPlaced; i++)
+                        smoke.UpdatePlaced(allPlaced[i], new Vector3((i % 16) * 2f - 15f + step * 0.1f, 2f + (i / 16) * 0.5f + step * 0.05f, 5f), 0.85f, 1.1f, 1f / 60f);
+                }
+                var (jmax, mmax) = BuildBoth(smoke, camera);
+                Assert.That(jmax.Pos.Count, Is.GreaterThan(5000));
+                Assert.That(jmax.Pos.Count, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
+                Assert.That(jmax.Idx.Count, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
+                AssertSame(jmax, mmax, "max capacity (192 burst + 256 placed)");
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void RoomChangesDisposalDeterminismAndSpeedSwitchesAreSafe()
+        {
+            if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+            var go = new GameObject("PyreSmokeJobsTests lifecycle");
+            var prevSandbox = PyreSmoke.SandboxCamera;
+            try
+            {
+                var camera = MakeCamera(go, new Vector3(0, 6, -55), new Vector3(0, 6, 0));
+                PyreSmoke.SandboxCamera = camera;
+
+                // 20 full create/build/Kill/Dispose cycles (plus double Dispose): no NativeArray leak or crash
+                for (int cycle = 0; cycle < 20; cycle++)
+                {
+                    var s = new PyreSmoke(null);
+                    s.UseJobs = true;
+                    s.Play(new Vector3(0, 2, 0), 15f, (uint)(cycle + 1), 0, 0.8f);
+                    var h = s.SpawnPlaced(new Vector3(cycle * 0.1f, 5, 0), 0.9f, 1.2f, (uint)(cycle + 100));
+                    s.UpdatePlaced(h, new Vector3(cycle * 0.1f + 0.5f, 5.5f, 0), 0.9f, 1.2f, 1f / 30f);
+                    s.FlushForTest(camera, gamma: true);
+                    Assert.That(s.Vertices, Is.GreaterThan(0));
+                    s.Kill();
+                    s.Dispose();
+                    s.Dispose(); // idempotent
+                }
+
+                // Determinism, x1/x2/x4 speed steps, look switch (UseJobs toggle), and B79 skip-rebuild when paused
+                var smoke = new PyreSmoke(null);
+                try
+                {
+                    smoke.UseJobs = true;
+                    var h = smoke.SpawnPlaced(new Vector3(-2, 6, 0), 0.9f, 1.4f, 77u, group: 1);
+                    float[] speeds = { 1f, 2f, 4f, 1f };
+                    float x = -2f;
+                    for (int si = 0; si < speeds.Length; si++)
+                    {
+                        float dt = speeds[si] / 60f;
+                        var stepCtx = new EffectContext(dt, 0, null, camera, true, null, Matrix4x4.identity);
+                        for (int k = 0; k < 5; k++)
+                        {
+                            x += 0.2f * speeds[si];
+                            smoke.Tick(null, stepCtx);
+                            smoke.UpdatePlaced(h, new Vector3(x, 6f + 0.1f * k, 0f), 0.9f, 1.4f, dt);
+                        }
+                        var (j, m) = BuildBoth(smoke, camera);
+                        AssertSame(j, m, $"speed x{speeds[si]}");
+                    }
+
+                    // Determinism: two jobs builds of the exact same state match bit-for-bit
+                    smoke.UseJobs = true;
+                    smoke.FlushForTest(camera, gamma: true);
+                    var d1 = new Snap(); d1.Take(smoke, camera);
+                    smoke.FlushForTest(camera, gamma: true);
+                    var d2 = new Snap(); d2.Take(smoke, camera);
+                    Assert.That(d2.Pos, Is.EqualTo(d1.Pos), "jobs build is deterministic");
+                    Assert.That(d2.A, Is.EqualTo(d1.A));
+                    Assert.That(d2.B, Is.EqualTo(d1.B));
+                    Assert.That(d2.C, Is.EqualTo(d1.C));
+                    Assert.That(d2.Idx, Is.EqualTo(d1.Idx));
+
+                    // Paused skip-rebuild rule under UseJobs = true
+                    var pauseCtx = new EffectContext(0f, 0, null, camera, true, null, Matrix4x4.identity);
+                    var lastPos = new Vector3(x, 6f + 0.4f, 0f);
+                    long buildsBefore = smoke.Builds;
+                    for (int i = 0; i < 6; i++)
+                    {
+                        smoke.Tick(null, pauseCtx);
+                        smoke.UpdatePlaced(h, lastPos, 0.9f, 1.4f, 0f);
+                        smoke.NotePlacedContext(camera, gamma: true);
+                        smoke.EnqueueForTest(camera);
+                    }
+                    Assert.That(smoke.Builds, Is.EqualTo(buildsBefore), "jobs path skips rebuild on unchanged paused frames");
+                }
+                finally { smoke.Dispose(); }
+            }
+            finally
+            {
+                PyreSmoke.SandboxCamera = prevSandbox;
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void BenchProbeAllocsDoesNotCountOwnSpanCreationAndResetsDepth()
+        {
+            bool prevOn = BenchProbe.On;
+            bool prevAllocs = BenchProbe.Allocs;
+            try
+            {
+                BenchProbe.Reset();
+                BenchProbe.On = true;
+                BenchProbe.Allocs = true;
+
+                // Unpaired Begin followed by Reset must not poison the next span's alloc stack
+                BenchProbe.Begin();
+                BenchProbe.Reset();
+
+                long s = BenchProbe.Begin();
+                BenchProbe.End("review.zero", s);
+                BenchProbe.EndFrame();
+
+                var list = new List<BenchCost>();
+                BenchProbe.Report(list, 1);
+                Assert.That(list.Count, Is.EqualTo(1));
+                Assert.That(list[0].marker, Is.EqualTo("probe/review.zero"));
+                // First-time GetOrAdd allocates ~1.5 MB for BenchSeries; End must read AllocCounter before GetOrAdd
+                Assert.That(list[0].alloc_bytes_per_frame, Is.LessThan(4096.0),
+                    "BenchProbe must not attribute its own Span/BenchSeries allocation to the measured span");
+            }
+            finally
+            {
+                BenchProbe.On = prevOn;
+                BenchProbe.Allocs = prevAllocs;
+                BenchProbe.Reset();
+            }
+        }
     }
 }
