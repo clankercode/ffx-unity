@@ -55,16 +55,17 @@ namespace FFXU.Modding
         {
             if (_safe != null && _safe.panel != null) return true;
             if (Ui.Instance is not { } ui || ui.GetComponent<UIDocument>() is not { } doc || doc.rootVisualElement is not { } root) return false;
-            if (ui.SafeArea is not { } safeArea || root.IndexOf(safeArea) is var at && at < 0) return false;
-            // over the HUD and the game's menus (in the safe area), under every screen FFXU adds after it (the Esc menu,
-            // the saves, the dialogs)
+            if (ui.SafeArea is not { } safeArea || root.IndexOf(safeArea) < 0) return false;
+            // Under the game's UI tier (safe area, Scan, battle/field menus, results, messages) and under every front
+            // screen (Esc menu, saves, toasts), so floating battle overlays (monster HP bars) never draw over Scan or
+            // other game windows while still taking clicks wherever no game window covers them.
             _full = new VisualElement { name = "mod-windows-full", pickingMode = PickingMode.Ignore };
             _full.style.position = Position.Absolute;
             _full.style.left = 0; _full.style.top = 0; _full.style.right = 0; _full.style.bottom = 0;
-            root.Insert(at + 1, _full);
+            UiOrder.AddUnderGameUi(root, _full);
             _safe = new VisualElement { name = "mod-windows-safe", pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_safe, root);
-            root.Insert(at + 2, _safe);
+            UiOrder.PlaceUnderGameUi(_safe);
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
             _views.Clear();
             _version = -1;

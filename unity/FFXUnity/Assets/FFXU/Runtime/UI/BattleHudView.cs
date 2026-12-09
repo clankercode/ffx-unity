@@ -145,7 +145,7 @@ namespace FFXU.Runtime.UI
                     if (_popCount == _pops.Count)
                     {
                         var label = Ui.Label(_root, "ui-pop");
-                        UiOrder.PlaceUnderFront(label); // over battle HUD, under Esc menu / toasts / bug report
+                        UiOrder.PlaceUnderBattleModal(label); // over battle HUD, under Scan / Esc menu / toasts / bug report
                         _pops.Add(new Pop(label));
                     }
                     // several over one battler (the damage and "Overkill") stack instead of covering each other

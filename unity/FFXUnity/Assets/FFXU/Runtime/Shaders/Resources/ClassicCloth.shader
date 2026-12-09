@@ -36,6 +36,12 @@ Shader "FFXU/Classic/Cloth"
         _MapPanY("Layer camera pan", Float) = 0
         _ShadowReceive("Real-time shadows received (lane R7)", Float) = 0
         _ActorAlpha("Actor opacity", Range(0, 1)) = 1
+        _FfxuHairActive("Remastered hair sway active (lane B185)", Float) = 0
+        _FfxuHairDisp0("Remastered hair chain 0 disp", Vector) = (0,0,0,0)
+        _FfxuHairDisp1("Remastered hair chain 1 disp", Vector) = (0,0,0,0)
+        _FfxuHairDisp2("Remastered hair chain 2 disp", Vector) = (0,0,0,0)
+        _FfxuHairDisp3("Remastered hair chain 3 disp", Vector) = (0,0,0,0)
+        _FfxuHairHead("Remastered hair head sphere (xyz center, w radius)", Vector) = (0,0,0,0)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
@@ -56,6 +62,15 @@ Shader "FFXU/Classic/Cloth"
             Blend [_SrcBlend] [_DstBlend]
             BlendOp [_BlendOp]
             AlphaToMask [_AlphaToMask]
+            // lane B185: mark bit 128 on rendered character cloth pixels so FfxuGroundShadow never projects
+            // flat-triangle depth shadows onto character bodies or hair/cloth.
+            Stencil
+            {
+                Ref 128
+                WriteMask 128
+                Comp Always
+                Pass Replace
+            }
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag

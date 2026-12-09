@@ -576,6 +576,7 @@ namespace FFXU.Runtime.UI
                     now);
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
+                Battle.Sensor.Cover(Pause.Blocking);
                 if (Pause.Blocking) Battle.Cover();
                 // lane B30: the field menu's backdrop, under its windows. It waits for the Esc menu's warm-up (the
                 // two share the one capture) and steps aside while the Esc menu, a save screen or name entry is up.
