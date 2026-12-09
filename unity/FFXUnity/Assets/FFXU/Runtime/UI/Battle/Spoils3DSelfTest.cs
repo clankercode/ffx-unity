@@ -264,13 +264,14 @@ namespace FFXU.Runtime.UI.Battle
                         + $"itemIconsReady={ItemIcons.Ready}, fit={view.SpoilsFit}, "
                         + $"clear={view.SpoilTilesClearText}, " + Geometry(view) + $", menuBackground={PcMenuBackdrop.Settings.Mode})");
                     // Lane B182: hover the first piece of gear won; its card (abilities, stats, owner) is pictured next
-                    if (end.GearSpoils.Count > 0) { view.HoverGearRowForTest(0); _phase = 31; _entered = now; break; }
+                    if (end.GearSpoils.Count > 0) { view.HoverGearRowForTest(0); _phase = 60; _entered = now; break; }
                     _phase = 4;
                     break;
                 }
 
-                // Phase 31 (lane B182): the hovered piece's card shows, beside its row, with the owner in the row.
-                case 31 when now - _entered > 0.5:
+                // Phases 60-61 (lane B182; 30-36 are the survey's): the hovered piece's card shows, beside its row, with the
+                // owner in the row.
+                case 60 when now - _entered > 0.5:
                 {
                     string look = classic ? "classic" : "remastered";
                     string owner = view.GearOwnerText(0), card = view.CardText;
@@ -278,10 +279,10 @@ namespace FFXU.Runtime.UI.Battle
                     Shot(_shotDir!, $"card-{look}-{AspectTag()}");
                     _shotFrame = _frame;
                     Debug.Log($"ffx drops-3d: card row 0: owner '{owner}', card '{card}'");
-                    _phase = 32;
+                    _phase = 61;
                     break;
                 }
-                case 32 when _frame > _shotFrame + 2:
+                case 61 when _frame > _shotFrame + 2:
                     view.HoverGearRowForTest(-1);
                     _phase = 4;
                     break;
