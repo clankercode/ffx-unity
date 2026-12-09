@@ -1872,9 +1872,10 @@ ffxu.on('update', function() show('upd') end)");
         public void Api7ReadsTheBlitzMatchAndTeamMenusReadOnlyAndAnApi6ModHasNoBlitz()
         {
             var st = new FFXU.Runtime.UI.Blitz.BlitzState();
-            st.Flags = FFXU.Runtime.UI.Blitz.BlitzState.FlagActive | FFXU.Runtime.UI.Blitz.BlitzState.FlagPassMenu
-                | FFXU.Runtime.UI.Blitz.BlitzState.FlagActionMenu;
+            st.Flags = FFXU.Runtime.UI.Blitz.BlitzState.FlagActive | FFXU.Runtime.UI.Blitz.BlitzState.FlagBall
+                | FFXU.Runtime.UI.Blitz.BlitzState.FlagPassMenu | FFXU.Runtime.UI.Blitz.BlitzState.FlagActionMenu;
             st.ScoreA = 1; st.ScoreB = 2; st.Clock = 120; st.HalfLength = 300; st.Holder = 1; st.PassTarget = 3;
+            st.BallX = 4; st.BallY = -1; st.BallZ = 8;
             st.SlotMask = (1 << 1) | (1 << 3) | (1 << 9);
             st.X[3] = 10; st.Y[3] = -2; st.Z[3] = 5;
             st.YawMask = 1 << 3; st.Yaw[3] = 1.5f;
@@ -1885,7 +1886,7 @@ ffxu.on('update', function() show('upd') end)");
             _services.Blitz = st;
             Write("blitz-read",
                 "local s = ffxu.blitz.state()\n" +
-                "ffxu.log('m:' .. tostring(s.match) .. ':' .. s.score_ours .. '-' .. s.score_theirs .. ':' .. s.seconds_left .. ':' .. s.menu .. ':' .. s.pass_target)\n" +
+                "ffxu.log('m:' .. tostring(s.match) .. ':' .. s.score_ours .. '-' .. s.score_theirs .. ':' .. s.seconds_left .. ':' .. s.menu .. ':' .. s.pass_target .. ':b=' .. s.ball.x .. ',' .. s.ball.z)\n" +
                 "ffxu.log('w:' .. #s.swimmers .. ':' .. s.swimmers[2].slot .. ':' .. s.swimmers[2].x .. ':' .. s.swimmers[2].facing .. ':' .. tostring(s.swimmers[3].ours) .. ':' .. tostring(s.swimmers[1].facing))\n" +
                 "ffxu.log('t:' .. s.holder_hp .. ':' .. #s.techs .. ':' .. s.techs[1].cost .. ':' .. tostring(s.techs[1].offered) .. ':' .. tostring(s.techs[2].offered) .. ':' .. s.techs[2].kind)\n" +
                 "ffxu.log('ro:' .. tostring(pcall(function() s.score_ours = 9 end)) .. ':' .. tostring(pcall(function() s.techs[1].cost = 0 end)))\n" +
@@ -1895,12 +1896,22 @@ ffxu.on('update', function() show('upd') end)");
             var host = Load();
             Assert.That(host.Find("blitz-read").Running, Is.True, host.Find("blitz-read").Error);
             var logs = _services.Logs("blitz-read");
-            Assert.That(logs, Does.Contain("m:true:1-2:180:pass:3"));
+            Assert.That(logs, Does.Contain("m:true:1-2:180:pass:3:b=4,8"));
             Assert.That(logs, Does.Contain("w:3:3:10:1.5:false:nil"), "slot order, ours, a facing only where the game gave one");
             Assert.That(logs, Does.Contain("t:119:2:30:false:true:shoot"), "the technique the game leaves off is not offered");
             Assert.That(logs, Does.Contain("ro:false:false"));
             Assert.That(logs, Does.Contain("p:nil"));
             Assert.That(_services.Logs("api6-check"), Does.Contain("b6:nil"), "API 1-6 mods see no ffxu.blitz");
+
+            // our holder with 0 techniques equipped still exposes holder_hp and an empty read-only techs table;
+            // without FlagBall, ball is nil
+            st.Flags = FFXU.Runtime.UI.Blitz.BlitzState.FlagActive;
+            st.HolderHp = 86; st.TechCount = 0;
+            File.WriteAllText(Path.Combine(_dir, "blitz-read", "main.lua"),
+                "local s = ffxu.blitz.state()\n" +
+                "ffxu.log('z:' .. s.holder_hp .. ':' .. #s.techs .. ':' .. tostring(s.ball) .. ':' .. tostring(pcall(function() s.techs[1] = 1 end)))");
+            host.Reload("blitz-read");
+            Assert.That(_services.Logs("blitz-read"), Does.Contain("z:86:0:nil:false"));
 
             // the team menus: players with their marks and stat rows, no match fields; outside both, nil
             var menus = new FFXU.Runtime.UI.Blitz.BlitzState();

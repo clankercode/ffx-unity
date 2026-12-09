@@ -38,9 +38,9 @@ namespace FFXU.Modding
                 t.Set("menu", s.PassMenu ? DynValue.NewString("pass") : s.ActionMenu ? DynValue.NewString("action")
                     : s.MenuUp ? DynValue.NewString("other") : DynValue.Nil);
                 if (s.PassMenu && s.PassTarget < BlitzState.Slots) t.Set("pass_target", DynValue.NewNumber(s.PassTarget));
-                t.Set("ball", ReadOnly(m, Xyz(m, s.BallX, s.BallY, s.BallZ), "ffxu.blitz.state().ball"));
+                if (s.HasBall) t.Set("ball", ReadOnly(m, Xyz(m, s.BallX, s.BallY, s.BallZ), "ffxu.blitz.state().ball"));
                 t.Set("swimmers", ReadOnly(m, Swimmers(m, s), "ffxu.blitz.state().swimmers"));
-                if (s.HolderIsOurs && s.TechCount > 0)
+                if (s.HolderIsOurs && !s.Tutorial)
                 {
                     t.Set("holder_hp", DynValue.NewNumber(s.HolderHp));
                     t.Set("techs", ReadOnly(m, Techs(m, s), "ffxu.blitz.state().techs"));

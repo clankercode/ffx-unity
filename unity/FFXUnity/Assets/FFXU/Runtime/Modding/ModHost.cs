@@ -58,10 +58,10 @@ namespace FFXU.Modding
         /// (<c>scene:bsil0000</c> …) in the player's language with its codes as tags; null with <paramref name="error"/>.</summary>
         string ReadMessage(string document, string key, out string error);
         /// <summary>Lane B161 (API 5): reads live Remastered fire state (counts, active flags, tuning).</summary>
+        ModFireState ReadFireState();
         /// <summary>Lane B180 (API 7): the blitzball record FFXU read last (the radar's), or null when there is none.
         /// The caller only reads it.</summary>
         FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState();
-        ModFireState ReadFireState();
         /// <summary>Lane B161 (API 5): applies bounded Remastered fire tuning for <paramref name="modId"/>. Null on success.</summary>
         string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire);
         /// <summary>Lane B161 (API 5): clears any Remastered fire tuning owned by <paramref name="modId"/>.</summary>
