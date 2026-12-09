@@ -106,6 +106,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
 
     float4 SeaFrag(SeaVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float3 col = i.colour;
         // coral (kind ~ 2): alpha-cut lacy branching coral texture from Quadrant 3
         if (i.uvKind.z > 1.5 && i.uvKind.z < 2.5)
@@ -128,6 +129,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
 
     float4 SeaDepthFrag(SeaVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         if (i.uvKind.z > 1.5 && i.uvKind.z < 2.5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uvKind.xy);
@@ -137,6 +139,7 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
     }
     float4 SeaDepthNormalsFrag(SeaVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         if (i.uvKind.z > 1.5 && i.uvKind.z < 2.5)
         {
             float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uvKind.xy);
