@@ -64,7 +64,7 @@ namespace FFXU.Runtime.Effects
                         Add(name + "/root", "character root", root.position);
                         if (world.ActorModel(a.Slot) is { } inst)
                         {
-                            Add(name + "/bones", "character bones", BoneMiddle(inst));
+                            Add(name + "/bones", "character bones", BoneMiddle(inst, world.RigView(a.Slot)));
                             foreach (var p in inst.Parts) if (p.Renderer) _known.Add(p.Renderer);
                         }
                     }
@@ -111,15 +111,29 @@ namespace FFXU.Runtime.Effects
             return "r:" + sb.Replace(",", ";");
         }
 
-        private Vector3 BoneMiddle(ClassicLibrary.Instance inst)
+        private readonly List<SkinnedMeshRenderer> _rigSkins = new(8);
+
+        private Vector3 BoneMiddle(ClassicLibrary.Instance inst, Animation.IRigView? rig)
         {
             var key = inst.Root.transform;
             if (!_bones.TryGetValue(key, out var bones))
             {
                 var list = new List<Transform>();
-                foreach (var p in inst.Parts)
-                    if (p.Renderer is SkinnedMeshRenderer skin)
-                        foreach (var b in skin.bones) if (b != null && !list.Contains(b)) list.Add(b);
+                if (rig != null)
+                {
+                    _rigSkins.Clear();
+                    rig.SkinnedRenderers(_rigSkins);
+                    for (int s = 0; s < _rigSkins.Count; s++)
+                        if (_rigSkins[s] != null)
+                            foreach (var b in _rigSkins[s].bones) if (b != null && !list.Contains(b)) list.Add(b);
+                    _rigSkins.Clear();
+                }
+                else
+                {
+                    foreach (var p in inst.Parts)
+                        if (p.Renderer is SkinnedMeshRenderer skin)
+                            foreach (var b in skin.bones) if (b != null && !list.Contains(b)) list.Add(b);
+                }
                 if (list.Count == 0)
                     foreach (var p in inst.Parts) if (p.Renderer) list.Add(p.Renderer.transform);
                 _bones[key] = bones = list.ToArray();

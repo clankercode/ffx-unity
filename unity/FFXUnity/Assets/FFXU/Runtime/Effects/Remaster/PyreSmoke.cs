@@ -249,13 +249,36 @@ namespace FFXU.Runtime.Effects.Remaster
         public override void OnEvent(in FxEvent e, in EffectContext c)
         {
             if (!Ready) return;
-            var model = e.Slot >= 0 ? StateView3D.Instance?.ActorModel((ushort)e.Slot) : null;
+            var world = StateView3D.Instance;
+            var rig = e.Slot >= 0 ? world?.RigView((ushort)e.Slot) : null;
+            var model = e.Slot >= 0 ? world?.ActorModel((ushort)e.Slot) : null;
             uint seed = e.Serial * 2654435761u + 1;
-            int count = model != null ? _sampler.Sample(model, _points, seed) : 0;
+            int count = rig != null ? _sampler.Sample(rig, _points, seed, model)
+                : model != null ? _sampler.Sample(model, _points, seed) : 0;
             Vector3 centre; float radius;
             if (count > 0) { centre = _sampler.Centre; radius = Mathf.Max(_sampler.Radius, 1); _fromBody++; }
             else { radius = FallbackRadius; centre = e.Position + Vector3.up * radius; }
             Play(centre, radius, seed, count, 0, FlightScale(radius, centre, c.Camera));
+        }
+
+        /// <summary>
+        /// Lane B173 (drawing-only check): fires a pyrefly burst sampled from the shown model in <paramref name="slot"/>
+        /// through <see cref="Animation.IRigView"/>. Returns the number of surface points sampled (0 if unavailable).
+        /// </summary>
+        internal int TriggerFromRig(ushort slot, Camera camera, uint seed = 1u)
+        {
+            if (!Ready) return 0;
+            var world = StateView3D.Instance;
+            var rig = world?.RigView(slot);
+            if (rig == null) return 0;
+            var model = world?.ActorModel(slot);
+            int count = _sampler.Sample(rig, _points, seed, model);
+            if (count <= 0) return 0;
+            Vector3 centre = _sampler.Centre;
+            float radius = Mathf.Max(_sampler.Radius, 1f);
+            _fromBody++;
+            Play(centre, radius, seed, count, 0f, FlightScale(radius, centre, camera));
+            return count;
         }
 
         /// <summary>
