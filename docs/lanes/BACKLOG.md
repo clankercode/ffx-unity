@@ -767,6 +767,16 @@ and room). Grouped by cause; started lanes first.
   The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
   the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
   **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
+  **Landed b769825a** (owner check 158; Opus-high review: land with follow-ups, 1 fix 297a0281: clippy doc lint in
+  `layer_state.rs`). Remastered reflections continue onto the outer sea to the horizon; 3D scenery and effects in 2D
+  rooms are clipped to the painting (characters never); the game's UI pre-render overlays (the Spira travel map) draw
+  from a read-only native reader with borderless labels. Native 388/0/2, filtered EditMode 162/162, Classic sweep 6/6
+  exact (7 15 27 18 45 52); bsil00 Planar High +0.79 ms main / +0.53 ms GPU over Classic, as before the lane.
+  Follow-ups: (a) `MapLayers.cs:303` reads layer states every tick in every 2D room, not only with an overlay up;
+  (b) `MapLayers.cs:304`: an old plug-in draws the overlay rooms' layers always; (c) the overlay pass sets ZWrite 0 on
+  shared materials and never restores it (safe today); (d) bsil00 sets `+0x93d` so counts as an overlay room (owner
+  check 158); (e) low-alpha seas lose reflection as Rbase·a² (`Water.hlsl:296`); the travel map was checked in the
+  lane's pictures, not a fresh review run.
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
