@@ -35,6 +35,7 @@ mod fxowner;
 mod game;
 mod heading; // lane B39 (first-person-turn)
 mod items; // lane B151 (items-page): Triangle › Items page state
+mod status_overdrive; // lane B162 (status-page): Triangle › Status & Overdrive pages state
 mod hidden; // lane B69 (hidden-power): the game's picture work stops while minimized
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod keys;
