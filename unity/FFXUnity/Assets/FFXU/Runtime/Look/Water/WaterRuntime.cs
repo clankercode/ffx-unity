@@ -15,12 +15,13 @@ namespace FFXU.Runtime.Looks.Water
     /// local keyword <c>FFXU_WATER_CLEAR</c> (Look/Water/Water.hlsl): the game's water as it draws, then the scene
     /// under the surface by depth (Clear) and real reflections (Clear with reflections), rippled by the game's own normal
     /// maps and strongest at grazing angles.
-    /// <para>The reflections are a planar mirror: a second camera, mirrored about the room's main water plane
+    /// <para>The reflections are a planar mirror: an in-RenderGraph pass (<c>MirrorPass</c>) on
+    /// <see cref="StateView3D.ClassicCamera"/>, mirrored about the room's main water plane
     /// (<see cref="WaterRules.FindPlane"/>), draws the room at half (High) or a quarter (Low) of the view's size before
-    /// the world camera, and the water reads it at its own screen position. Screen-space reflections (a march over the
-    /// depth buffer) are kept for comparison (<c>--water-reflect=ssr</c>). Where the game draws its own upside-down copy
-    /// of the land under the water (Kilika woods' river), that copy is hidden while the mirror replaces it, so nothing is
-    /// doubled.</para>
+    /// the world camera's main passes, and the water reads it at its own screen position. Screen-space reflections (a
+    /// march over the depth buffer) are kept for comparison (<c>--water-reflect=ssr</c>). Where the game draws its own
+    /// upside-down copy of the land under the water (Kilika woods' river), that copy is hidden while the mirror replaces
+    /// it, so nothing is doubled.</para>
     /// <para>Classic (the setting, a live F7 Classic) clears the keyword: the game's water draws exactly as before, the
     /// next frame. Classic for the whole run (<c>--look=classic</c>, the sweep) never makes this.</para>
     /// </summary>
@@ -151,7 +152,7 @@ namespace FFXU.Runtime.Looks.Water
             SeaId = Shader.PropertyToID("_FfxuWaterSea"), BoundsId = Shader.PropertyToID("_FfxuWaterBounds"),
             SeaExtraId = Shader.PropertyToID("_FfxuWaterSeaExtra"),
             MirrorId = Shader.PropertyToID("_FfxuWaterMirror"), ShadowId = Shader.PropertyToID("_FfxuShadow"),
-            SeeFromId = Shader.PropertyToID("_ffxu_see_from"), WorldSpaceCameraPosId = Shader.PropertyToID("_WorldSpaceCameraPos");
+            SeeFromId = Shader.PropertyToID("_ffxu_see_from");
         internal const string Keyword = "FFXU_WATER_CLEAR";
 
         private readonly List<Material> _materials = new();
@@ -176,6 +177,8 @@ namespace FFXU.Runtime.Looks.Water
         private Camera? _mirror;
         private Vector2Int _mirrorSize;
         private MirrorPass? _mirrorPass;
+        private MirrorGlobalsProbePass? _globalsProbePass;
+        private Action<Vector4[]>? _globalsProbeCallback;
         private Camera? _mainCam;
         private UniversalAdditionalCameraData? _mainCamData;
         private bool _mainDepthRequested;
@@ -212,7 +215,17 @@ namespace FFXU.Runtime.Looks.Water
         {
             Instance = this;
             _beginCamera = BeginCamera;
-            _endCamera = (_, camera) => { if (camera == StateView3D.ClassicCamera) RequestVisibility(); };
+            _endCamera = (_, camera) =>
+            {
+                if (camera != StateView3D.ClassicCamera) return;
+                RequestVisibility();
+                if (_globalsProbeCallback != null && _globalsProbePass != null && _globalsProbePass.TakeDrawn())
+                {
+                    var cb = _globalsProbeCallback;
+                    _globalsProbeCallback = null;
+                    _globalsProbePass.RequestReadback(cb);
+                }
+            };
             _lookChanged = OnLookChanged;
             _visDone = OnVisibility;
             RenderPipelineManager.beginCameraRendering += _beginCamera;
@@ -239,6 +252,9 @@ namespace FFXU.Runtime.Looks.Water
             ClearRoom();
             if (_mirror != null) Destroy(_mirror.gameObject);
             _mirrorPass = null;
+            _globalsProbePass?.Dispose();
+            _globalsProbePass = null;
+            _globalsProbeCallback = null;
             CoreUtils.Destroy(_visMat);
             _visMat = null;
             _visPass?.Dispose();
@@ -392,6 +408,8 @@ namespace FFXU.Runtime.Looks.Water
         /// Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> restores the pre-B159 mirrored scan for matched before/after captures.
         /// </summary>
         internal static bool LegacyMirroredScan = GameSettings.Flag("missing-geo-legacy");
+        /// <summary>Lane B204 diagnostic A/B (dev only): <c>--mirror-legacy-globals</c> skips <see cref="OffscreenCameraGlobals"/> in <see cref="MirrorPass"/>.</summary>
+        internal static readonly bool LegacyMirrorGlobals = BuildFlavor.IsDev && GameSettings.Flag("mirror-legacy-globals");
 
         /// <summary>
         /// The game's own upside-down copies of the land under the plane (lane B65's test, tightened by lane B159):
@@ -672,7 +690,21 @@ namespace FFXU.Runtime.Looks.Water
             _mirrorPass!.Prepare(cam, cullResults, mask, size, MirrorClear(main.backgroundColor, QualitySettings.activeColorSpace),
                 view, oblique, mirrorEye);
             mainData.scriptableRenderer.EnqueuePass(_mirrorPass);
+            if (_globalsProbeCallback != null && _visMat != null)
+            {
+                _globalsProbePass ??= new MirrorGlobalsProbePass(_visMat);
+                _globalsProbePass.Arm();
+                mainData.scriptableRenderer.EnqueuePass(_globalsProbePass);
+            }
             MirrorFrame = Time.frameCount;
+            return true;
+        }
+
+        /// <summary>Lane B204 dev check: schedules a one-shot GPU readback of the URP camera globals active right after <see cref="MirrorPass"/>.</summary>
+        internal bool RequestMirrorGlobalsProbe(Action<Vector4[]> onSample)
+        {
+            if (_visMat == null || !SystemInfo.supportsAsyncGPUReadback) return false;
+            _globalsProbeCallback = onSample;
             return true;
         }
 
@@ -805,6 +837,8 @@ namespace FFXU.Runtime.Looks.Water
             private Matrix4x4 _mirrorView, _mirrorProj;
             private Vector3 _mirrorEye;
             private bool _ready;
+            private readonly Plane[] _frustumPlanes = new Plane[6];
+            private readonly Vector4[] _clipPlanes = new Vector4[6];
 
             internal MirrorPass(ProfilingSampler sampler)
             {
@@ -838,10 +872,12 @@ namespace FFXU.Runtime.Looks.Water
 
             private sealed class Data
             {
+                public TextureHandle Color;
                 public RendererListHandle OpaqueList;
                 public RendererListHandle TransparentList;
-                public Matrix4x4 MirrorView, MirrorProj;
-                public Vector4 MirrorEye;
+                public OffscreenCameraGlobals.Params Globals;
+                public Plane[] FrustumPlanes = null!;
+                public Vector4[] ClipPlanes = null!;
                 public Vector4 SavedShadow, SavedSeeFrom;
             }
 
@@ -895,11 +931,15 @@ namespace FFXU.Runtime.Looks.Water
                 var transpParams = new RendererListParams(_cullResults, transpDraw, transpFilter);
 
                 using var builder = graph.AddRasterRenderPass<Data>("FFXU water mirror", out var pass, profilingSampler);
+                pass.Color = color;
                 pass.OpaqueList = graph.CreateRendererList(opaqueParams);
                 pass.TransparentList = graph.CreateRendererList(transpParams);
-                pass.MirrorView = _mirrorView;
-                pass.MirrorProj = _mirrorProj;
-                pass.MirrorEye = new Vector4(_mirrorEye.x, _mirrorEye.y, _mirrorEye.z, 0f);
+                pass.Globals = OffscreenCameraGlobals.Perspective(
+                    _mirrorView, _mirrorProj, _mirrorEye,
+                    _mirrorCam.nearClipPlane, _mirrorCam.farClipPlane,
+                    _size.x, _size.y, msaaSamples: 1);
+                pass.FrustumPlanes = _frustumPlanes;
+                pass.ClipPlanes = _clipPlanes;
                 pass.SavedShadow = Shader.GetGlobalVector(ShadowId);
                 pass.SavedSeeFrom = Shader.GetGlobalVector(SeeFromId);
 
@@ -913,11 +953,26 @@ namespace FFXU.Runtime.Looks.Water
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
                     var cmd = ctx.cmd;
+                    bool yFlipped = SystemInfo.graphicsUVStartsAtTop
+                        && ctx.GetTextureUVOrigin(p.Color) == TextureUVOrigin.BottomLeft;
                     cmd.SetGlobalFloat(MirrorId, 1f);
                     cmd.SetGlobalVector(ShadowId, Vector4.zero);
                     cmd.SetGlobalVector(SeeFromId, Vector4.zero);
-                    cmd.SetGlobalVector(WorldSpaceCameraPosId, p.MirrorEye);
-                    cmd.SetViewProjectionMatrices(p.MirrorView, p.MirrorProj);
+                    // Lane B204: set the full URP per-camera shader globals for the mirror target so shaders never read
+                    // the previous camera's _ScaledScreenParams, _ProjectionParams, _ZBufferParams, _GlobalMipBias,
+                    // unity_OrthoParams, inverse matrices or _Time. URP's SetupRenderGraphCameraProperties restores
+                    // camera variables, matrices and time right after BeforeRendering, and DrawObjectsPass restores
+                    // _ScaleBiasRt and _AlphaToMaskAvailable before opaques and transparents.
+                    if (LegacyMirrorGlobals)
+                    {
+                        cmd.SetGlobalVector(OffscreenCameraGlobals.WorldSpaceCameraPosId,
+                            new Vector4(p.Globals.Eye.x, p.Globals.Eye.y, p.Globals.Eye.z, 0f));
+                        cmd.SetViewProjectionMatrices(p.Globals.View, p.Globals.Projection);
+                    }
+                    else
+                    {
+                        OffscreenCameraGlobals.Apply(cmd, in p.Globals, yFlipped, p.FrustumPlanes, p.ClipPlanes);
+                    }
                     cmd.SetInvertCulling(true);
 
                     cmd.DrawRendererList(p.OpaqueList);
@@ -1058,6 +1113,71 @@ namespace FFXU.Runtime.Looks.Water
                 _handle.Release();
                 _grid.Release();
                 UnityEngine.Object.Destroy(_grid);
+            }
+        }
+
+        /// <summary>
+        /// Lane B204 dev-only probe: enqueued at <see cref="RenderPassEvent.BeforeRendering"/> immediately after
+        /// <see cref="MirrorPass"/> (and before URP's <c>SetupRenderGraphCameraProperties</c>) on a single requested
+        /// frame during <c>--selftest-water</c> to read back the live GPU camera globals.
+        /// </summary>
+        private sealed class MirrorGlobalsProbePass : ScriptableRenderPass, IDisposable
+        {
+            private readonly Material _material;
+            private readonly RenderTexture _rt;
+            private readonly RTHandle _handle;
+            private bool _armed, _drawn;
+
+            internal MirrorGlobalsProbePass(Material material)
+            {
+                _material = material;
+                renderPassEvent = RenderPassEvent.BeforeRendering;
+                _rt = new RenderTexture(new RenderTextureDescriptor(4, 1, GraphicsFormat.R32G32B32A32_SFloat, GraphicsFormat.None))
+                    { name = "FFXU mirror globals probe", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                _rt.Create();
+                _handle = RTHandles.Alloc(_rt);
+            }
+
+            internal void Arm() { _armed = true; _drawn = false; }
+            internal bool TakeDrawn() { if (!_drawn) return false; _drawn = false; return true; }
+
+            internal void RequestReadback(Action<Vector4[]> onSample)
+            {
+                if (!_rt.IsCreated()) return;
+                AsyncGPUReadback.Request(_rt, 0, TextureFormat.RGBAFloat, req =>
+                {
+                    if (req.hasError) { onSample(Array.Empty<Vector4>()); return; }
+                    var data = req.GetData<Vector4>();
+                    var copy = new Vector4[data.Length];
+                    data.CopyTo(copy);
+                    onSample(copy);
+                });
+            }
+
+            private sealed class Data { public Material Material = null!; }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
+            {
+                if (!_armed) return;
+                _armed = false;
+                if (!_rt.IsCreated() && !_rt.Create()) return;
+                var target = graph.ImportTexture(_handle);
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU mirror globals probe", out var pass);
+                pass.Material = _material;
+                builder.SetRenderAttachment(target, 0, AccessFlags.WriteAll);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+                {
+                    ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Material, 4, MeshTopology.Triangles, 3, 1);
+                });
+                _drawn = true;
+            }
+
+            public void Dispose()
+            {
+                _handle.Release();
+                _rt.Release();
+                UnityEngine.Object.Destroy(_rt);
             }
         }
     }

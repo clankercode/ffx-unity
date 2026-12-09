@@ -87,10 +87,14 @@ The rules are in `WaterRules` (EditMode tests: `WaterRulesTests`). The shader do
 
 ### The reflection method, and why
 
-- **Planar mirror (chosen).** A second camera, mirrored about the room's main water plane, draws the room before the
-  world camera. `WaterRules.FindPlane` picks the height whose level water covers the most ground.
+- **Planar mirror (chosen).** An in-RenderGraph pass (`WaterRuntime.MirrorPass`, lane B201) on `ClassicCamera` draws
+  the room mirrored about the room's main water plane (`WaterRules.FindPlane`) at `RenderPassEvent.BeforeRendering`,
+  before URP's main camera passes.
   - It draws at half of the view's size (a quarter with `--water-quality=low`).
-  - It uses an oblique near plane on the water and inverted culling.
+  - It uses an oblique near plane on the water, per-command-buffer inverted culling, and sets the full URP per-camera
+    shader globals for the mirror target through `OffscreenCameraGlobals` (lane B204); URP's
+    `SetupRenderGraphCameraProperties` restores camera variables, matrices and time and `DrawObjectsPass` restores
+    `_ScaleBiasRt` and `_AlphaToMaskAvailable` for the main camera afterwards.
   - It draws no SSAO, no shadows and no post effects.
   - The 2D layers and the water itself are left out (`_FfxuWaterMirror`).
 
@@ -145,7 +149,12 @@ Gallery, pictures, clips and cost: see `.scratch/water/REPORT.md` and the choice
   Classic picture is compared with the first, 16×16 block by block: more than 4 % of the blocks moved by over 32/255
   fails, and so does an inverted culling left behind. This is the check the lane lacked when the mirror's inverted
   culling stayed on for the main camera and every one-sided face vanished, Classic included, while every state check
-  passed.
+  passed;
+- the mirror's URP camera globals are its own (lane B204): one frame of the reflections step reads back, on the GPU,
+  `_ScaledScreenParams`, `_ScreenParams`, `_ProjectionParams.xy`, `_GlobalMipBias`, `unity_OrthoParams.w` and
+  `_ZBufferParams.zw` right after `MirrorPass` (a 4×1 probe, `WaterVisibility.shader` pass 4) and fails on the main
+  camera's values: at render scale 50% with FSR 1 the old pass read `_ScreenParams` 1280×720 and mip bias −1 for a
+  640×360 mirror.
 
 Further flags:
 - `--water-shots=DIR` keeps a still of each option, and with `--water-clip=S`, S seconds of 60 fps frames.
@@ -155,13 +164,18 @@ Further flags:
   to place one). Several cameras, separated by `;`: the first gives every option's still, each further one only the
   game's water and the planar mirror (`<option>-cam2.png`), to look for a view.
 - `--water-warp=MAP` jumps to that room first, as the room graph does, by map number (`104`) or by room code, looked up
-  in the room graph's catalogue (`lchb05`, Luca's Number 5 Dock; `klyt00`, the Kilika woods river).
+  in the room graph's catalogue (`lchb05`, Luca's Number 5 Dock; `klyt00`, the Kilika woods river; `ptkl01`, Kilika
+  Port — use `--devsave=7 --water-warp=ptkl01`, as `--devsave=71` loads `bvyt04` / Bevelle rather than Kilika Port).
 - With `--look=classic` and `--water-shots=DIR` the check only takes `DIR/look-classic.png`: the game's whole Classic
   look at that place and camera, for the survey's pairs.
+- `--water-shots-hold` holds the drawn view at its current snapshot before the stills, so before/after pictures compare the same
+  moment (lane B204).
+- `--mirror-legacy-globals` (dev builds) sets only the mirror's matrices and eye, as before lane B204, for A/B runs: with
+  `--render-scale=0.5 --upscaler=fsr1` the globals check above fails.
 
 ## Lua
 
-Nothing is exposed to Lua. The look is a material keyword, a mirror camera and per-pixel shading, and the setting is a
+Nothing is exposed to Lua. The look is a material keyword, an in-RenderGraph mirror pass and per-pixel shading, and the setting is a
 normal Settings row; no game setting reaches Lua on `ffxu-dev` today (`ffxu.settings` is the mod's own table; `ffxu`
 has `state`, `ui`, `request.speed|pause|quick_save`). A mod that wants the look (for example Clear without the mirror in
 a room of its own) needs a setter there, such as `ffxu.request.water("clear")`: that belongs to the Lua API lane, which

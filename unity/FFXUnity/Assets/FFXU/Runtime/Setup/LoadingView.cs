@@ -98,6 +98,8 @@ namespace FFXU.Runtime.Setup
         private CancellationTokenSource _spareCancel = new();
         private readonly List<(Renderer Renderer, Material Material, int Submesh, int Pass)> _spareDraws = new();
         private Matrix4x4 _spareView, _spareProjection;
+        private Vector3 _spareEye;
+        private float _spareNear = 0.01f, _spareFar = 100f;
         /// <summary>The spare's model, once it is staged (empty before).</summary>
         internal string SpareReady => _spareStaged ? _spareName : "";
         /// <summary>What staging and the first draw of the spare cost, on the frame they ran.</summary>
@@ -109,6 +111,8 @@ namespace FFXU.Runtime.Setup
         internal bool ModelOnFirstFrame { get; private set; }
         private long _spareBefore;
         private Matrix4x4 _view, _projection;
+        private Vector3 _eye;
+        private float _near = 0.01f, _far = 100f;
         private readonly List<(Renderer Renderer, Material Material, int Submesh, int Pass)> _draws = new();
         private readonly List<Material> _materials = new();
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
@@ -314,6 +318,9 @@ namespace FFXU.Runtime.Setup
             var savedDraws = new List<(Renderer, Material, int, int)>(_draws);
             var savedView = _view;
             var savedProjection = _projection;
+            var savedEye = _eye;
+            var savedNear = _near;
+            var savedFar = _far;
             var savedStaged = _stagedAt;
             _model = model;
             _pivot = null;
@@ -323,12 +330,18 @@ namespace FFXU.Runtime.Setup
             _spareDraws.AddRange(_draws);
             _spareView = _view;
             _spareProjection = _projection;
+            _spareEye = _eye;
+            _spareNear = _near;
+            _spareFar = _far;
             _model = savedModel;
             _pivot = savedPivot;
             _draws.Clear();
             _draws.AddRange(savedDraws);
             _view = savedView;
             _projection = savedProjection;
+            _eye = savedEye;
+            _near = savedNear;
+            _far = savedFar;
             _stagedAt = savedStaged;
             HideFromWorld();
         }
@@ -343,6 +356,9 @@ namespace FFXU.Runtime.Setup
             var savedDraws = new List<(Renderer, Material, int, int)>(_draws);
             var savedView = _view;
             var savedProjection = _projection;
+            var savedEye = _eye;
+            var savedNear = _near;
+            var savedFar = _far;
             var savedName = _modelName;
             var savedLabel = _modelLabel;
             var savedShown = ShowcaseShown;
@@ -353,6 +369,9 @@ namespace FFXU.Runtime.Setup
             _draws.AddRange(_spareDraws);
             _view = _spareView;
             _projection = _spareProjection;
+            _eye = _spareEye;
+            _near = _spareNear;
+            _far = _spareFar;
             _modelName = _spareName;
             _modelLabel = _spareLabel;
             _stagedAt = _spareStagedAt - 1;
@@ -367,6 +386,9 @@ namespace FFXU.Runtime.Setup
             _draws.AddRange(savedDraws);
             _view = savedView;
             _projection = savedProjection;
+            _eye = savedEye;
+            _near = savedNear;
+            _far = savedFar;
             _modelName = savedName;
             _modelLabel = savedLabel;
             _stagedAt = savedStaged;
@@ -391,6 +413,9 @@ namespace FFXU.Runtime.Setup
             _draws.AddRange(_spareDraws);
             _view = _spareView;
             _projection = _spareProjection;
+            _eye = _spareEye;
+            _near = _spareNear;
+            _far = _spareFar;
             _modelName = _spareName;
             _modelLabel = _spareLabel;
             _stagedAt = _spareStagedAt;
@@ -452,7 +477,10 @@ namespace FFXU.Runtime.Setup
             var eye = centre + direction * distance;
             _view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
             _view.SetRow(2, -_view.GetRow(2)); // a camera looks along -z
-            _projection = Matrix4x4.Perspective(Fov, 1, Mathf.Max(0.01f, distance - radius * 1.5f), distance + radius * 1.5f);
+            _eye = eye;
+            _near = Mathf.Max(0.01f, distance - radius * 1.5f);
+            _far = distance + radius * 1.5f;
+            _projection = Matrix4x4.Perspective(Fov, 1, _near, _far);
             var right = Vector3.Cross(Vector3.up, direction).normalized;
             _studioDirs[0] = (direction + .55f * Vector3.up + .45f * right).normalized;
             _studioDirs[1] = (-direction + .30f * Vector3.up - .60f * right).normalized;
@@ -555,7 +583,9 @@ namespace FFXU.Runtime.Setup
             cmd.SetRenderTarget(_target, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.StoreAndResolve,
                 RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             cmd.ClearRenderTarget(true, true, Backdrop.linear);
-            cmd.SetViewProjectionMatrices(_view, _projection);
+            var globals = OffscreenCameraGlobals.Perspective(_view, _projection, _eye, _near, _far,
+                _target.width, _target.height, _target.antiAliasing);
+            OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
             // the classic shaders write linear values here (the UI reads the texture as any picture), unfogged and
             // studio-lit; the room's values come back after the draws
             var fog = Shader.GetGlobalVector(FogId);
@@ -623,7 +653,7 @@ namespace FFXU.Runtime.Setup
             {
                 if (_spare != null && _spare != _model) { _spare.DisposeCloth(); if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject); }
                 _spare = _model; _sparePivot = _pivot; _spareName = _modelName; _spareLabel = _modelLabel;
-                _spareView = _view; _spareProjection = _projection; _spareStagedAt = _stagedAt;
+                _spareView = _view; _spareProjection = _projection; _spareEye = _eye; _spareNear = _near; _spareFar = _far; _spareStagedAt = _stagedAt;
                 _spareDraws.Clear(); _spareDraws.AddRange(_draws);
                 _spareStaged = true; _spareDrawn = _draws.Count > 0;
             }
