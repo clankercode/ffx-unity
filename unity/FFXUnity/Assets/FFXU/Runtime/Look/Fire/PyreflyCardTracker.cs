@@ -126,7 +126,7 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         private readonly int _maxObserved, _maxTracked;
-        private readonly bool _evictWhenFull;
+        private readonly bool _evictWhenFull, _allowUnkeyed;
         private readonly Func<string?, int> _programOf;
         private readonly Func<string?, string?, DrawKind> _kindOf;
         private readonly uint _seedSalt;
@@ -152,7 +152,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// B79's tracker: the opening's three programs (<see cref="IndexOfProgram"/>), B79's texture kinds, evicting the
         /// oldest fly when a new card comes and all <see cref="MaxTracked"/> slots are taken.
         /// </summary>
-        internal PyreflyCardTracker() : this(MaxTracked, MaxObserved, true, IndexOfProgram, (_, tex) => ClassifyTexture(tex), 0x15Du) { }
+        internal PyreflyCardTracker() : this(MaxTracked, MaxObserved, true, IndexOfProgram, (_, tex) => ClassifyTexture(tex), 0x15Du, allowUnkeyed: true) { }
 
         /// <summary>
         /// Lane B197: a tracker of <paramref name="capacity"/> flies over <paramref name="maxObserved"/> cards a
@@ -161,11 +161,12 @@ namespace FFXU.Runtime.Looks.Fire
         /// that finds every slot taken is left untracked (<see cref="DrawTracked"/> false: the game draws it).
         /// </summary>
         internal PyreflyCardTracker(int capacity, int maxObserved, bool evictWhenFull,
-            Func<string?, int> programOf, Func<string?, string?, DrawKind> kindOf, uint seedSalt)
+            Func<string?, int> programOf, Func<string?, string?, DrawKind> kindOf, uint seedSalt, bool allowUnkeyed = true)
         {
             _maxTracked = Math.Max(1, capacity);
             _maxObserved = Math.Max(1, maxObserved);
             _evictWhenFull = evictWhenFull;
+            _allowUnkeyed = allowUnkeyed;
             _programOf = programOf;
             _kindOf = kindOf;
             _seedSalt = seedSalt;
@@ -334,16 +335,17 @@ namespace FFXU.Runtime.Looks.Fire
                         }
                     }
                 }
-                else
+                else if (_allowUnkeyed)
                 {
                     // Unkeyed / synthetic quads (d.Key == 0): emit each valid quad directly as an ObservedCard.
                     if (kind == DrawKind.HeroFlare) continue;
                     _drawObsFirst[i] = _observedCount;
+                    bool truncated = false;
                     for (int q = 0; q < quadCount; q++)
                     {
-                        if (_observedCount >= _maxObserved) break;
                         if (!TryExtractQuad(frame, in d, d.IndexFirst + q * 6, requireAlpha: true, out var center, out float width, out var col))
                             continue;
+                        if (_observedCount >= _maxObserved) { truncated = true; break; }
                         _observed[_observedCount++] = new ObservedCard
                         {
                             ProgIdx = progIdx,
@@ -359,7 +361,8 @@ namespace FFXU.Runtime.Looks.Fire
                             SeedCount = 0,
                         };
                     }
-                    _drawObsCount[i] = _observedCount - _drawObsFirst[i];
+                    // If _maxObserved cut the draw short, never hide the whole draw with untracked quads left behind.
+                    _drawObsCount[i] = truncated ? -1 : _observedCount - _drawObsFirst[i];
                 }
             }
 
@@ -577,6 +580,73 @@ namespace FFXU.Runtime.Looks.Fire
                 _activeCount++;
             }
         }
+
+        /// <summary>
+        /// Review (B197): re-maps draw indices for a re-read of the same update (e.g. EffectDrawView.Rereads /
+        /// FxOwnerRetakes) against the already-active tracked slots without mutating PrevPos, Velocity or MissingUpdates.
+        /// </summary>
+        internal void RemapDraws(EffectDrawView.Frame frame, Func<int, string?> idOf)
+        {
+            int obsCount = Extract(frame, idOf);
+            _refused = 0;
+            for (int i = 0; i < obsCount; i++) { _obsMatched[i] = false; _obsSlot[i] = -1; }
+            for (int i = 0; i < _maxTracked; i++) _trkMatched[i] = false;
+            if (_activeCount == 0 || obsCount == 0) return;
+
+            float warpGateSq = BaseHi32WarpGate * BaseHi32WarpGate;
+            for (int gracePass = 0; gracePass < 2; gracePass++)
+            {
+                for (int ti = 0; ti < _maxTracked; ti++)
+                {
+                    ref readonly var t = ref _tracked[ti];
+                    if (!t.Active || _trkMatched[ti] || t.Hi32 == 0) continue;
+                    bool isGrace = t.MissingUpdates > 0;
+                    if ((gracePass == 0) == isGrace) continue;
+                    for (int oi = 0; oi < obsCount; oi++)
+                    {
+                        if (_obsMatched[oi]) continue;
+                        ref readonly var o = ref _observed[oi];
+                        if (o.ProgIdx != t.ProgIdx || o.Hi32 != t.Hi32) continue;
+                        if ((o.HeadPos - t.CurPos).sqrMagnitude <= warpGateSq)
+                        {
+                            _trkMatched[ti] = true;
+                            _obsMatched[oi] = true;
+                            _obsSlot[oi] = ti;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            float nnGateSq = BaseNnGate * BaseNnGate;
+            while (true)
+            {
+                int bestTi = -1, bestOi = -1;
+                float bestDistSq = float.MaxValue;
+                for (int ti = 0; ti < _maxTracked; ti++)
+                {
+                    ref readonly var t = ref _tracked[ti];
+                    if (!t.Active || _trkMatched[ti]) continue;
+                    for (int oi = 0; oi < obsCount; oi++)
+                    {
+                        if (_obsMatched[oi]) continue;
+                        ref readonly var o = ref _observed[oi];
+                        if (o.ProgIdx != t.ProgIdx) continue;
+                        float d2 = (o.HeadPos - t.CurPos).sqrMagnitude;
+                        if (d2 > nnGateSq || d2 >= bestDistSq) continue;
+                        bestDistSq = d2;
+                        bestTi = ti;
+                        bestOi = oi;
+                    }
+                }
+                if (bestTi < 0) break;
+                _trkMatched[bestTi] = true;
+                _obsMatched[bestOi] = true;
+                _obsSlot[bestOi] = bestTi;
+            }
+        }
+
+        internal void ClearDraws() => _drawCount = 0;
 
         internal int CopyTrackedSnapshot(TrackedSnapshot[] dst)
         {
