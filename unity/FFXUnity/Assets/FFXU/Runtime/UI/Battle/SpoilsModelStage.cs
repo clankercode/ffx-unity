@@ -110,6 +110,7 @@ namespace FFXU.Runtime.UI.Battle
         internal int AtlasWidth => _target != null ? _target.width : 0;
         internal int AtlasHeight => _target != null ? _target.height : 0;
         internal int ActiveSlotCount => _activeCount;
+        internal bool RenderRequested => _renderRequested;
         internal int ActiveInstanceCount
         {
             get
