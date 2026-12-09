@@ -921,6 +921,55 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AnUnmappedSocketOnAScaledTurnedHolderMatchesTheMatrixReference()
+        {
+            // review (B169): the job-globals socket path against B168's own matrix rule, on a holder placed as StateView3D
+            // places a stand-in (turned, moved, scaled by the game's root, here n050's 0.0895): the shown via bone's
+            // Transform times the game's via-to-point relation in world units (viaShown · TRS(via)⁻¹ · TRS(point)).
+            // Shares no code with ElementFrame's cache: the reference reads Transforms and decodes the raw matrices itself.
+            var node = new GameObject("holder");
+            var batch = new PoseBatch();
+            try
+            {
+                node.transform.SetPositionAndRotation(new Vector3(12f, -3f, 40f), Quaternion.Euler(0f, 135f, 0f));
+                node.transform.localScale = Vector3.one * 0.0895f;
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var st = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero));
+                driver.Retarget = st;
+                var a = GamePerson(1f, Vector3.zero);
+                var turn = Quaternion.AngleAxis(-60f, Vector3.forward);
+                var handGame = GameRest[5].At + turn * (GameRest[7].At - GameRest[5].At);
+                a.Bones[17] = new Bone { Matrix = Game(handGame + turn * new Vector3(0.2f, 0.1f, 0.3f), turn * Quaternion.Euler(10, 70, -20)) };
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, a, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Assert.IsTrue(st.ElementFrame(17, driver, a, null, 1, 1f, out var sockPos, out var sockRot), "an unnamed point");
+
+                // the reference: game poses in the holder's frame (its world matrix stands in for the game's root)
+                Matrix4x4 GameWorld(int e) => node.transform.localToWorldMatrix * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180))
+                    * StateView3DRowMajor(a.Bones[e].Matrix);
+                static Matrix4x4 Unit(Matrix4x4 m) => Matrix4x4.TRS(m.GetColumn(3), m.rotation, Vector3.one);
+                var point = Unit(GameWorld(17));
+                // the via is the mapped element nearest the point in the game's pose (the hand, element 7)
+                var hand = Array.Find(bones, b => b.name == "LeftHand")!;
+                int handBone = Array.IndexOf(bones, hand);
+                var viaShown = Matrix4x4.TRS(hand.position, hand.rotation * Quaternion.Inverse((Quaternion)st.Rig.Bones[handBone].Offset),
+                    Vector3.one);
+                var reference = viaShown * (Unit(GameWorld(7)).inverse * point);
+                Assert.That(Vector3.Distance(sockPos, reference.GetColumn(3)), Is.LessThan(1e-3f),
+                    $"socket {sockPos} vs reference {(Vector3)reference.GetColumn(3)}");
+                Assert.That(ExactAngle(sockRot, reference.rotation), Is.LessThan(0.05f), "turned as the reference");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
         public void DrawnMomentSmoothnessHasNoRepeatsBackwardsOrJumpsAcrossRates()
         {
             // B169 item 1: verifies RetargetSmoothness over simulated 60 fps and 144 fps at x1 and x4 (including a 150 deg
