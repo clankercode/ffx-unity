@@ -1299,6 +1299,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result: the decision is yes (the owner, 2026-12-09): the label is now "High-detail field models" (build 105).
      The tries above are still open.
 
+168. **Sphere Grid: Move Here and Move & Sweep** (your Neon session, f3490b2f; build 105). Open the Sphere Grid on
+     a save with spheres to spend.
+     - Pick a far node and Move Here: the character walks there and never activates a level lock on the way.
+     - Move & Sweep: it walks and activates every node it can pay for on the path, and stops before a lock.
+     - Settings › Interface › "Vanilla sphere grid bg" switches between the game's background and ours.
+     - The lane only ran Expert-grid saves live; a Standard-grid save is worth one try.
+     Result:
+
+169. **Party picker figures, weapons and Left/Right** (f3490b2f; build 105). Triangle menu › Party.
+     - Each card shows the character's figure in the E33 style, with their weapon and armour.
+     - Left/Right move between the character-select cards only, not elsewhere in the menu.
+     Result:
+
+170. **AP share at the end of a battle** (bf9a2540; build 105). Off by default: Settings › Game › "AP share".
+     - With it on, every party member, reserves too, gets AP as if they had taken part; with it off, as in the game.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
