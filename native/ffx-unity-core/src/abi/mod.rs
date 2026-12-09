@@ -20,6 +20,7 @@ pub(crate) use fx::{
     ffxu_fx_owned_update as fx_owned_update,
 };
 mod abilities; // lane B152 (abilities-page)
+mod extra_menus; // lane B196 (aeon-tutorial)
 mod flash;
 mod blitz; // lane B154 (blitz-ui)
 mod formation; // lane B117 (formation)
