@@ -127,7 +127,20 @@ namespace FFXU.Runtime
 
         private IEnumerator Run()
         {
-            while (!Settled()) { Progress("waiting for the field"); yield return null; }
+            // The title room is a /map/ level too: wait for the developer save's room with the party in it, held 1 s.
+            double heldSince = -1;
+            while (true)
+            {
+                bool ready = Settled() && !StateView3D.Instance!.MapLevel.StartsWith("/map/titl/", StringComparison.Ordinal)
+                    && Party().Count > 0;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (!ready) heldSince = -1;
+                else if (heldSince < 0) heldSince = now;
+                else if (now - heldSince > 1.0) break;
+                if (now > 240) { Finish(false, "the developer save's room with the party never came"); yield break; }
+                Progress("waiting for the field");
+                yield return null;
+            }
             if (GameSettings.Arg("sleeves-warp") is { Length: > 0 } warp)
             {
                 var p = warp.Split(',');
@@ -135,7 +148,7 @@ namespace FFXU.Runtime
                     || GameHost.Instance!.Game!.RequestMapJump(map, ent) != true)
                 { Finish(false, "--sleeves-warp " + warp + " refused"); yield break; }
                 yield return Seconds(1, "warping");
-                while (!Settled()) { Progress("waiting for the warped room"); yield return null; }
+                while (!Settled() || Party().Count == 0) { Progress("waiting for the warped room"); yield return null; }
             }
             yield return Seconds(2, "settling");
             var party = Party();
