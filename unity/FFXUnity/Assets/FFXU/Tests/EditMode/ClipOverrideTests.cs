@@ -6,6 +6,7 @@ using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.Animation;
 using NUnit.Framework;
+using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -352,6 +353,77 @@ namespace FFXU.Tests.EditMode
                 Assert.That(batch.LastClipLayered, Is.EqualTo(0), "no work once the fade is over");
             }
             finally { batch.Dispose(); }
+        }
+            // ---- c10x helper followers (lane B176) after the clip ----
+
+        /// <summary>Root, a tracked arm, its forearm, and a detached helper under the root that follows the arm rigidly
+        /// (as BuildFromMatch binds a c10x helper); the clip turns the arm 90° about z. With followers the helper rides the
+        /// turned arm (no tear); without the pass it would stay where the retarget left it.</summary>
+        private static (quaternion rot, float3 pos, NativePose local) RunFollowerCase(bool followers)
+        {
+            var q90 = quaternion.AxisAngle(new float3(0, 0, 1), math.PI / 2);
+            RetargetBone Bone(int parent, float3 pos) => new RetargetBone
+            {
+                Parent = parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity, RestPosition = pos,
+                RestRotation = quaternion.identity, RestScale = new float3(1f), PositionScale = 1f, RestGlobal = quaternion.identity,
+                FollowBone = -1, FollowRotOffset = quaternion.identity,
+            };
+            var rig = new[] { Bone(-1, float3.zero), Bone(0, new float3(1, 0, 0)), Bone(1, new float3(1, 0, 0)), Bone(0, new float3(2, 0.5f, 0)) };
+            rig[3].FollowBone = 1; rig[3].FollowPosOffset = new float3(1, 0.5f, 0);
+            var globalsPos = new[] { float3.zero, new float3(1, 0, 0), new float3(2, 0, 0), new float3(2, 0.5f, 0) };
+            const int n = 4;
+            var tasks = new Unity.Collections.NativeArray<ClipLayerTask>(1, Unity.Collections.Allocator.TempJob);
+            var bones = new Unity.Collections.NativeArray<RetargetBone>(rig, Unity.Collections.Allocator.TempJob);
+            var clips = new Unity.Collections.NativeArray<quaternion>(new[] { q90, q90 }, Unity.Collections.Allocator.TempJob);
+            var track = new Unity.Collections.NativeArray<int>(new[] { -1, 0, -1, -1 }, Unity.Collections.Allocator.TempJob);
+            var clipGlobal = new Unity.Collections.NativeArray<quaternion>(n, Unity.Collections.Allocator.TempJob);
+            var last = new Unity.Collections.NativeArray<quaternion>(n, Unity.Collections.Allocator.TempJob);
+            var from = new Unity.Collections.NativeArray<quaternion>(n, Unity.Collections.Allocator.TempJob);
+            var flags = new Unity.Collections.NativeArray<byte>(n, Unity.Collections.Allocator.TempJob);
+            var output = new Unity.Collections.NativeArray<NativePose>(n, Unity.Collections.Allocator.TempJob);
+            var gr = new Unity.Collections.NativeArray<quaternion>(n, Unity.Collections.Allocator.TempJob);
+            var gp = new Unity.Collections.NativeArray<float3>(globalsPos, Unity.Collections.Allocator.TempJob);
+            var gs = new Unity.Collections.NativeArray<float3>(n, Unity.Collections.Allocator.TempJob);
+            try
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    output[i] = new NativePose(rig[i].RestPosition, new float3(1f), quaternion.identity);
+                    gr[i] = quaternion.identity; gs[i] = new float3(1f);
+                }
+                tasks[0] = new ClipLayerTask
+                {
+                    BoneStart = 0, BoneCount = n, HasClip = 1, ClipStart = 0, ClipFrames = 2, Loop = 1, Frame = 0f, Weight = 1f,
+                    HasFollowers = followers ? (byte)1 : (byte)0,
+                };
+                new ClipLayerJob
+                {
+                    Tasks = tasks, Bones = bones, Clips = clips, Track = track, ClipGlobal = clipGlobal, Last = last, From = from,
+                    Flags = flags, Output = output, GlobalRotation = gr, GlobalPosition = gp, GlobalScale = gs,
+                }.Run(1);
+                return (gr[3], gp[3], output[3]);
+            }
+            finally
+            {
+                tasks.Dispose(); bones.Dispose(); clips.Dispose(); track.Dispose(); clipGlobal.Dispose(); last.Dispose();
+                from.Dispose(); flags.Dispose(); output.Dispose(); gr.Dispose(); gp.Dispose(); gs.Dispose();
+            }
+        }
+
+        [Test]
+        public void AHelperFollowerRidesItsClipTurnedFollowBoneWithoutATear()
+        {
+            var q90 = quaternion.AxisAngle(new float3(0, 0, 1), math.PI / 2);
+            // the arm at (1,0,0) turned 90° about z: the helper's rest offset (1,0.5,0) in the arm's frame turns to (-0.5,1,0), at (0.5,1,0)
+            var want = new float3(0.5f, 1f, 0f);
+            var (rot, pos, local) = RunFollowerCase(followers: true);
+            Assert.That(math.distance(pos, want), Is.LessThan(1e-4f), $"helper global at {pos}");
+            Assert.That(Quaternion.Angle(rot, q90), Is.LessThan(0.01f), "helper turns with its follow bone");
+            Assert.That(math.distance(local.Position, want), Is.LessThan(1e-4f), "its local under the root says the same");
+            Assert.That(Quaternion.Angle(local.Rotation, q90), Is.LessThan(0.01f));
+            // without the pass the helper stays where the retarget put it: the tear the pass prevents
+            var (_, stale, _) = RunFollowerCase(followers: false);
+            Assert.That(math.distance(stale, want), Is.GreaterThan(1f), "the case is a real tear without followers");
         }
     }
 }

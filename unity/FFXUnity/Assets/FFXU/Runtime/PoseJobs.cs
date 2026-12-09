@@ -881,6 +881,7 @@ namespace FFXU.Runtime
                 task.BoneStart = d.BatchOffset;
                 task.BoneCount = d.BoneCount;
                 task.LastValid = cl.Epoch == _clipEpoch ? (byte)1 : (byte)0;
+                task.HasFollowers = st.Rig.HasFollowers ? (byte)1 : (byte)0;
                 if (cl.Reg is { } r)
                 {
                     task.ClipStart = r.Start;
