@@ -812,6 +812,9 @@ namespace FFXU.Runtime.UI.Battle
             // the player loop's UI Toolkit phase (layout, styles, text) is timed by the PC menu's bracket
             _fillLoop = PcMenuMeasurements.Current;
             if (_fillLoop == null) { _fillLoop = new PcMenuMeasurements(); _fillOwnLoop = true; }
+            // --pc-menu-alloc-trace: a window over the fill names the player-loop steps that allocate (the collector is
+            // off inside it, so a traced run's frame times are not the ones to quote)
+            if (GameSettings.Flag("pc-menu-alloc-trace") && _fillLoop.Installed) _fillLoop.BeginWindow();
             _firstOpenMs = view.FirstOpenMs;
             Debug.Log($"ffx drops-3d: fill measurement started (firstOpen {F(_firstOpenMs)} ms)");
         }
@@ -831,9 +834,8 @@ namespace FFXU.Runtime.UI.Battle
             _fillGcCount = collections;
             double panel = _fillLoop is { Installed: true } ? _fillLoop.LastPanelMs : -1;
             if (panel >= 0) _fillPanel.Add(panel);
-            // frames of a running count (the game's AP and gil counts) or with a count still catching up
-            bool counting = state >= 0xb && state <= 0xd || state >= 0x14 && state <= 0x18;
-            if (view.LastBehind || counting) _fillStep.Add(view.LastMotion);
+            // frames on which a count was behind the game's at the frame's start: what each of them moved
+            if (view.LastBehind) _fillStep.Add(view.LastMotion);
             double work = -1;
             if (_fMain.Valid && _fMain.Count > 0 && _fMain.LastValue > 0)
             {
@@ -863,7 +865,7 @@ namespace FFXU.Runtime.UI.Battle
             var m = Stats(_fillMain); var r = Stats(_fillRenderThread); var g = Stats(_fillGpu); var gap = Stats(_fillGap); var v = Stats(_fillView);
             var pnl = Stats(_fillPanel);
             double worstPanel = _fillPanel.Count > 0 ? Max(_fillPanel) : 0;
-            // even motion: among counting frames, the ones that showed no movement, and how much
+            // even motion: among frames with a count behind, the ones that showed no movement, and how much
             // the distance moved per frame varied (its spread over its mean; the old ease runs fast then stops)
             int stalls = 0; double stepSum = 0, stepSq = 0;
             foreach (var x in _fillStep) { if (x <= 1e-6) stalls++; stepSum += x; stepSq += x * x; }
@@ -885,10 +887,12 @@ namespace FFXU.Runtime.UI.Battle
                 + $"frame-gap {Fmt(gap)} / worst {F(worstGap)} ms, GC {F(_fillGcBytes / (double)Math.Max(1, frames))} B/frame "
                 + $"({_fillGcFrames} frame(s) with any), results view's own {F(own / (double)Math.Max(1, frames))} B/frame, "
                 + $"{_fillCollectFrames} collection(s); UI Toolkit panels {Fmt(pnl)} / worst {F(worstPanel)} ms; "
-                + $"motion ({(CountFollow.Legacy ? "legacy ease" : "count speed")}): {steps} counting frame(s), "
+                + $"motion ({(CountFollow.Legacy ? "legacy ease" : "count speed")}): {steps} frame(s) with a count behind, "
                 + $"{stalls} with no movement, step spread {F(stepCv)}; worst frames: {worst}; longest gaps: {gaps}";
             Debug.Log("ffx drops-3d: " + _costSummary);
             foreach (var rec in new[] { _fMain, _fRender, _fGpu, _fPresentWait, _fTargetWait }) if (rec.Valid) rec.Dispose();
+            if (GameSettings.Flag("pc-menu-alloc-trace") && _fillLoop is { Installed: true })
+                Debug.Log(_fillLoop.EndWindow("results fill").Format("results fill"));
             BattleEndView.CountAllocations = false;
             if (_fillOwnLoop) { _fillLoop?.Dispose(); _fillLoop = null; }
             Finish(true, $"{BuildSummary(classic)}; {_costSummary}");
