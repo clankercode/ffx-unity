@@ -2095,7 +2095,7 @@ mod tests {
         assert!(weapon_fire_check_running(["ffxu", "--selftest-overdrive=auron"]));
         assert!(!weapon_fire_check_running(["ffxu", "--selftest-overdrivex"]));
         let m = Fake::default();
-        // Auron (3) wears weapon record 7: Strength +5% and two empty words
+        // save index 3 (Kimahri) wears weapon record 7: Strength +5% and two empty words
         let auron = PLY_SAVE + 3 * PLY_SAVE_SIZE;
         m.put(auron + 0x2d, &[7]);
         let rec = EQUIPMENT + 7 * EQUIPMENT_RECORD;

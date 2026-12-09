@@ -15,6 +15,10 @@
 // Kinds: a long weapon (sword, staff, spear: its mesh at least BladeElongation times longer than wide) burns along
 // its measured line, several plumes from grip to tip; compact gear (Lulu's dolls, Wakka's ball, Rikku's claws) gets
 // one plume on the fire's centre. A character whose fire is not placed keeps the classic sprites (TakenMask).
+// Review fixes (all weapons): armour pieces (w066..w098) never hold the fire, and of a character's weapons the one
+// whose shown box holds the most drawn fire points wins; a blade stays a blade (its kind comes from its mesh only), a
+// run that misses the blade keeps the settled flame instead of a large plume off it; a character whose fire is drawn
+// but not placed this capture (too few points, hidden, no weapon) is dropped at once, so its classic sprites return.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -49,11 +53,13 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float FallbackReach = 10f;
         /// <summary>How far past the weapon's shown box a blade's fire run may reach (each side).</summary>
         internal const float BladeRunSlack = 0.25f;
+        /// <summary>A blade's fire run shorter than this (world units, end to end) burns as one small plume.</summary>
+        internal const float ShortBladeRun = 1.5f;
 
         internal enum Kind : byte { None, Compact, Blade }
 
         /// <summary>Why a character's weapon fire was not placed on the last capture (the census).</summary>
-        internal enum Miss : byte { None, UnknownOwner, NoWeapon, WeaponHidden, TooFewPoints }
+        internal enum Miss : byte { None, UnknownOwner, NoWeapon, WeaponHidden, TooFewPoints, OffWeapon }
 
         private struct WeaponSlot
         {
@@ -146,16 +152,15 @@ namespace FFXU.Runtime.Looks.Fire
 
                 // 2. a rough centre of the drawn fire, to choose between a character's weapons (Lulu holds two)
                 RoughCentre(frame, fxOwnerOf, chr, out Vector3 rough, out bool hasRough);
-                ushort wepSlot = FindWeapon(chr, rough, hasRough, actors, actorRootOf, shown,
+                ushort wepSlot = FindWeapon(frame, fxOwnerOf, chr, rough, hasRough, actors, actorRootOf, shown,
                     out Transform? wep, out Bounds wb, out bool hasBounds, out float elongation, out bool anyWeapon);
-                if (wep == null) { _chrMiss[k] = anyWeapon ? Miss.WeaponHidden : Miss.NoWeapon; continue; }
+                if (wep == null) { _chrMiss[k] = anyWeapon ? Miss.WeaponHidden : Miss.NoWeapon; Drop(chr); continue; }
 
                 // 3. the fire's drawn points near the weapon, in the weapon's own space
-                float margin = hasBounds ? Mathf.Clamp(0.5f * MaxComponent(wb.size), 2.0f, 6.0f) : 0f;
                 float weaponDiag = hasBounds ? wb.size.magnitude : 0f;
                 Bounds shownBounds = wb;
                 Bounds wb0 = wb; // the weapon's shown box, unexpanded
-                if (hasBounds) wb.Expand(2f * margin); // margin on each side
+                if (hasBounds) wb = ReachBox(wb);
                 Matrix4x4 w2l = wep.worldToLocalMatrix;
                 Vector3 wepPos = wep.position;
                 Vector3 lSum = Vector3.zero;
@@ -198,7 +203,7 @@ namespace FFXU.Runtime.Looks.Fire
                 rejectedTotal += rejected;
                 _chrRejected[k] = rejected;
                 _chrKept[k] = kept;
-                if (kept < 3) { _chrMiss[k] = Miss.TooFewPoints; continue; }
+                if (kept < 3) { _chrMiss[k] = Miss.TooFewPoints; Drop(chr); continue; }
 
                 Vector3 lc = lSum / kept;
                 // covariance of the local points (about their centre)
@@ -206,12 +211,14 @@ namespace FFXU.Runtime.Looks.Fire
                 float cyy = yy / kept - lc.y * lc.y, cyz = yz / kept - lc.y * lc.z, czz = zz / kept - lc.z * lc.z;
                 Vector3 axis = PrincipalAxis(cxx, cxy, cxz, cyy, cyz, czz, out float along, out float across);
 
+                // the kind comes from the weapon's mesh alone, so it never flips between captures (a flip restarts
+                // the slot's smoothing)
                 Kind kind = elongation >= BladeElongation ? Kind.Blade : Kind.Compact;
                 float meanLum = lumSum / kept;
                 float brightness = Mathf.Clamp01(0.55f * meanLum + 0.45f * peakLum);
                 Vector3 localBase;
                 float radius, height, halfLen = 0f;
-                Vector3 worldAxis = wep.TransformDirection(axis);
+                Vector3 worldAxis = wep.TransformVector(axis); // carries the weapon's scale (local units → world)
                 float scale = worldAxis.magnitude > 1e-5f ? worldAxis.magnitude : 1f;
                 if (kind == Kind.Blade)
                 {
@@ -235,9 +242,22 @@ namespace FFXU.Runtime.Looks.Fire
                             localBase = w2l.MultiplyPoint3x4(wc + dir * (0.5f * (t0 + t1)));
                             halfLen = 0.5f * (t1 - t0) / scale;
                         }
-                        else halfLen = 0f;
+                        else
+                        {
+                            // the run misses the blade (the sprites trail it mid-swing): keep the settled flame on the
+                            // blade if there is one, never a plume where the sprites are
+                            _chrMiss[k] = Miss.OffWeapon;
+                            int held = FindSlot(chr);
+                            if (held >= 0 && _slots[held].WeaponSlotId == wepSlot && _slots[held].Kind == Kind.Blade)
+                            {
+                                _slots[held].SeenThisCapture = true;
+                                _slots[held].MissedCaptures = 0;
+                            }
+                            else Drop(chr);
+                            continue;
+                        }
                     }
-                    if (halfLen * scale < 0.75f) kind = Kind.Compact; // a short fire run: one plume reads better
+                    // a short run stays a blade flame (one small plume, see EmitSources), never the gear's bonfire
                 }
                 else
                 {
@@ -251,8 +271,7 @@ namespace FFXU.Runtime.Looks.Fire
                     Vector3 worldCentre = wep.localToWorldMatrix.MultiplyPoint3x4(lc);
                     worldCentre.y = Mathf.Lerp(minWorldY, cy, 0.55f);
                     // the plume stands on its gear: mid-swing the sprites trail behind the weapon, so their centre can
-                    // sit metres off it (a blade whose clipped run is too short lands here too); keep the base in the
-                    // weapon's own shown box (+BladeRunSlack)
+                    // sit metres off it; keep the base in the weapon's own shown box (+BladeRunSlack)
                     if (hasBounds) worldCentre = ClampToBox(worldCentre, wb0, BladeRunSlack);
                     localBase = w2l.MultiplyPoint3x4(worldCentre);
                     float spanX = wMax.x - wMin.x, spanY = wMax.y - wMin.y, spanZ = wMax.z - wMin.z;
@@ -347,9 +366,11 @@ namespace FFXU.Runtime.Looks.Fire
 
                 if (s.Kind == Kind.Blade && s.LocalHalfLen > 0f)
                 {
-                    Vector3 worldAxis = wep.TransformDirection(s.LocalAxis);
+                    Vector3 worldAxis = wep.TransformVector(s.LocalAxis);
                     float worldHalf = s.LocalHalfLen * worldAxis.magnitude;
-                    int plumes = Mathf.Clamp(Mathf.RoundToInt(2f * worldHalf / BladePlumeSpacing) + 1, 2, MaxBladePlumes);
+                    // a short run (under ShortBladeRun end to end): one small plume on its centre
+                    int plumes = 2f * worldHalf < ShortBladeRun ? 1
+                        : Mathf.Clamp(Mathf.RoundToInt(2f * worldHalf / BladePlumeSpacing) + 1, 2, MaxBladePlumes);
                     if (count + plumes > limit) plumes = limit - count;
                     for (int p = 0; p < plumes; p++)
                     {
@@ -439,10 +460,12 @@ namespace FFXU.Runtime.Looks.Fire
         private static bool OwnedBy(uint owner, ushort chr) =>
             owner != 0 && (owner >> 24) == EffectReplacements.KindWeaponFire && (owner & 0xFFu) == chr;
 
-        /// <summary>A vertex the effect draw really shows: a valid point and a set colour (not a placeholder).</summary>
+        /// <summary>A vertex the effect draw really shows: a valid point and a set colour (not a placeholder).
+        /// The decode moves an invalid point to exactly the origin (and marks it valid), so that point is never drawn fire.</summary>
         private static bool Drawn(Vector3 p, Color c) =>
             EffectDrawView.ValidPoint(p) && !EffectDrawView.Unset(c)
-            && !float.IsNaN(p.x) && !float.IsNaN(p.y) && !float.IsNaN(p.z);
+            && !float.IsNaN(p.x) && !float.IsNaN(p.y) && !float.IsNaN(p.z)
+            && !(p.x == 0f && p.y == 0f && p.z == 0f);
 
         private static void RoughCentre(EffectDrawView.Frame frame, Func<int, uint> fxOwnerOf, ushort chr,
             out Vector3 centre, out bool any)
@@ -463,6 +486,58 @@ namespace FFXU.Runtime.Looks.Fire
             centre = any ? sum / n : Vector3.zero;
         }
 
+        private int FindSlot(ushort chrSlot)
+        {
+            for (int i = 0; i < _slots.Length; i++)
+                if (_slots[i].Active && _slots[i].ChrSlot == chrSlot) return i;
+            return -1;
+        }
+
+        /// <summary>The character's fire is drawn this capture but not placed: drop its flame now (its sprites return).</summary>
+        private void Drop(ushort chrSlot)
+        {
+            int i = FindSlot(chrSlot);
+            if (i >= 0) _slots[i] = default;
+        }
+
+        /// <summary>The weapon's shown box grown by its reach margin (half its largest side, 2-6 units) on each side.</summary>
+        internal static Bounds ReachBox(Bounds shown)
+        {
+            float margin = Mathf.Clamp(0.5f * MaxComponent(shown.size), 2.0f, 6.0f);
+            shown.Expand(2f * margin);
+            return shown;
+        }
+
+        /// <summary>Lane B178: an armour model (<c>w066..w098</c>: shields, forearm pieces), never the fire's weapon.</summary>
+        internal static bool IsArmourModel(string? model)
+        {
+            if (model == null || model.Length != 4 || (model[0] != 'w' && model[0] != 'W')) return false;
+            int n = 0;
+            for (int i = 1; i < 4; i++)
+            {
+                char c = model[i];
+                if (c < '0' || c > '9') return false;
+                n = n * 10 + (c - '0');
+            }
+            return FFXU.Runtime.UI.Battle.SpoilsModelResolver.IsArmorModel(FFXU.Runtime.UI.Battle.SpoilsModelResolver.WeaponModelPrefix | n);
+        }
+
+        private static int CountInside(EffectDrawView.Frame frame, Func<int, uint> fxOwnerOf, ushort chr, Bounds box)
+        {
+            int n = 0;
+            int vertLimit = Math.Min(frame.VertexCount, Math.Min(frame.Positions.Length, frame.Colours.Length));
+            for (int i = 0; i < frame.Draws.Count; i++)
+            {
+                if (!OwnedBy(fxOwnerOf(i), chr)) continue;
+                var d = frame.Draws[i];
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.First < 0) continue;
+                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                for (int v = d.First; v < end; v++)
+                    if (Drawn(frame.Positions[v], frame.Colours[v]) && box.Contains(frame.Positions[v])) n++;
+            }
+            return n;
+        }
+
         private int FindOrAllocateSlot(ushort chrSlot)
         {
             for (int i = 0; i < _slots.Length; i++)
@@ -473,10 +548,13 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         /// <summary>
-        /// The shown weapon (actor kind 4) held by <paramref name="chrSlot"/> nearest the fire's rough centre. Never the
-        /// character's own root: a fire placed there sat on a head. <paramref name="anyWeapon"/>: one is held, shown or not.
+        /// The shown weapon (actor kind 4, not an armour model) held by <paramref name="chrSlot"/> whose reach box holds
+        /// the most of the fire's drawn points (ties: nearest the fire's rough centre). Never the character's own root: a
+        /// fire placed there sat on a head; never a forearm piece by the grip (the sword's fire went to the arm).
+        /// <paramref name="anyWeapon"/>: one is held, shown or not.
         /// </summary>
-        private static ushort FindWeapon(ushort chrSlot, Vector3 rough, bool hasRough, IReadOnlyList<Actor>? actors,
+        private static ushort FindWeapon(EffectDrawView.Frame frame, Func<int, uint> fxOwnerOf, ushort chrSlot,
+            Vector3 rough, bool hasRough, IReadOnlyList<Actor>? actors,
             Func<ushort, Transform?> actorRootOf, WeaponShownFn? shown, out Transform? best, out Bounds bestBounds,
             out bool bestHasBounds, out float bestElongation, out bool anyWeapon)
         {
@@ -484,10 +562,11 @@ namespace FFXU.Runtime.Looks.Fire
             if (actors == null) return UnknownSlot;
             ushort bestSlot = UnknownSlot;
             float bestDist = float.MaxValue;
+            int bestCount = -1;
             for (int i = 0; i < actors.Count; i++)
             {
                 var a = actors[i];
-                if (a.Kind != 4 || a.Parent != chrSlot) continue;
+                if (a.Kind != 4 || a.Parent != chrSlot || IsArmourModel(a.Model)) continue;
                 var tr = actorRootOf(a.Slot);
                 if (tr == null) continue;
                 anyWeapon = true;
@@ -500,9 +579,11 @@ namespace FFXU.Runtime.Looks.Fire
                     if (!shown(a.Slot, out b, out elong)) continue;
                     hasBounds = true;
                 }
+                int count = hasBounds ? CountInside(frame, fxOwnerOf, chrSlot, ReachBox(b)) : 0;
                 float d = !hasRough ? 0f : hasBounds ? b.SqrDistance(rough) : (tr.position - rough).sqrMagnitude;
-                if (d < bestDist)
+                if (count > bestCount || (count == bestCount && d < bestDist))
                 {
+                    bestCount = count;
                     bestDist = d;
                     bestSlot = a.Slot;
                     best = tr;

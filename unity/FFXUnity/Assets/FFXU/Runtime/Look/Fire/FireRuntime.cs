@@ -358,6 +358,9 @@ namespace FFXU.Runtime.Looks.Fire
         private Func<ushort, Transform?>? _cachedActorRootOf;
         private WeaponShownFn? _cachedWeaponShown;
         private readonly WeaponFireTracker _weaponFires = new WeaponFireTracker();
+        // lane B178: the Classic-sprite mask the effect build last saw (a change asks for a rebuild, so a paused frame
+        // never keeps sprites skipped whose flame has gone, nor shows both)
+        private readonly ulong[] _builtTaken = new ulong[4];
         /// <summary>Lane B161: count of active battle weapons/gear currently burning with Remastered fire.</summary>
         internal int ActiveWeaponFires => _weaponFires.ActiveWeapons;
         /// <summary>A hidden card not seen for this many captures (about a second at ×1) is the game's again.</summary>
@@ -446,6 +449,7 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 if (_weaponFires.ActiveWeapons > 0) _weaponFires.Reset();
                 EffectReplacements.WeaponFireTaken = null;
+                if (NoteTaken(null)) effects?.Draw?.RequestRebuild();
                 Fire.UpdateWeaponFires(_weaponFires.ScratchSources, 0);
                 return;
             }
@@ -455,7 +459,20 @@ namespace FFXU.Runtime.Looks.Fire
             int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources, _cachedWeaponShown);
             // lane B178: only the characters whose flame is placed lose their classic sprites (next capture's build)
             EffectReplacements.WeaponFireTaken = _weaponFires.TakenMask;
+            if (NoteTaken(_weaponFires.TakenMask)) effects.Draw.RequestRebuild();
             Fire.UpdateWeaponFires(_weaponFires.ScratchSources, n);
+        }
+
+        /// <summary>Lane B178: remembers <paramref name="mask"/> (null = none taken); true when it differs from the last.</summary>
+        private bool NoteTaken(ulong[]? mask)
+        {
+            bool changed = false;
+            for (int i = 0; i < _builtTaken.Length; i++)
+            {
+                ulong m = mask != null && i < mask.Length ? mask[i] : 0UL;
+                if (_builtTaken[i] != m) { _builtTaken[i] = m; changed = true; }
+            }
+            return changed;
         }
 
         private void OnLook(bool classic)

@@ -273,7 +273,9 @@ namespace FFXU.Runtime.Looks.Fire
                     if (_party is { Length: 16 } party)
                     {
                         var bytes = new byte[8];
-                        for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        for (int i = 0; i < 8; i++)
+                            if (!byte.TryParse(party.Substring(2 * i, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
+                            { Finish(false, $"--party={party}: use 16 hex digits"); yield break; }
                         if (!host.Game.SetBattleParty(bytes)) { Finish(false, "--party not written: " + host.Game.LastError); yield break; }
                     }
                     if (_giveFirestrike != null)

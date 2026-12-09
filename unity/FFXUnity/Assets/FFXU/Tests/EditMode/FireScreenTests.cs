@@ -515,13 +515,14 @@ public sealed class FireScreenTests
             new System.Collections.Generic.Dictionary<ushort, (bool, Vector3, float)>();
         public readonly System.Collections.Generic.List<FFXU.Api.Actor> Actors = new System.Collections.Generic.List<FFXU.Api.Actor>();
 
-        public Transform Add(ushort slot, short holder, Vector3 at, Vector3 size, float elongation, Quaternion? turn = null)
+        public Transform Add(ushort slot, short holder, Vector3 at, Vector3 size, float elongation, Quaternion? turn = null,
+            string model = null)
         {
             var go = new GameObject("w" + slot);
             go.transform.SetPositionAndRotation(at, turn ?? Quaternion.identity);
             Roots[slot] = go;
             Info[slot] = (true, size, elongation);
-            Actors.Add(new FFXU.Api.Actor { Slot = slot, Kind = 4, Parent = holder, Model = "w" + slot });
+            Actors.Add(new FFXU.Api.Actor { Slot = slot, Kind = 4, Parent = holder, Model = model ?? "w" + slot });
             return go.transform;
         }
 
@@ -584,7 +585,22 @@ public sealed class FireScreenTests
         Assert.That(n, Is.EqualTo(1), "compact gear: one plume");
         Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(1.5f), "the flame sits on the doll");
         Assert.That(tracker.LastRejectedVertices, Is.EqualTo(6), "4 placeholders + 2 origin points left out");
-        Assert.That(sources[0].Radius, Is.LessThan(2.3f), "not stretched toward the origin");
+        Assert.That(sources[0].Base.y, Is.GreaterThan(4f), "the base is not pulled toward the origin");
+
+        // the same doll 3 units from the battle's origin: the origin points sit inside its reach box and still count
+        // for nothing (the decode put them there)
+        using var near = new FakeWeapons();
+        near.Character(1, new Vector3(2f, 0f, 2f));
+        var doll2 = near.Add(15, 1, new Vector3(2f, 1.5f, 1.5f), new Vector3(1f, 1.2f, 0.8f), 1.5f);
+        var cap2 = new FakeCapture();
+        for (int i = 0; i < 6; i++)
+            cap2.Card(lulu, doll2.position + new Vector3(0.2f * (i - 3), 0.6f + 0.15f * i, 0.1f * (i & 1)));
+        for (int i = 0; i < 8; i++) cap2.Add(lulu, (Vector3.zero, FakeCapture.Fire), (Vector3.zero, FakeCapture.Fire));
+        var t2 = new WeaponFireTracker();
+        t2.ObserveCapture(cap2.Frame, 1, cap2.OwnerOf, near.Actors, near.RootOf, near.Shown);
+        Assert.That(t2.EmitSources(near.RootOf, sources, near.Shown), Is.EqualTo(1));
+        Assert.That(t2.LastRejectedVertices, Is.EqualTo(16), "every origin point left out, even beside the doll");
+        Assert.That(sources[0].Base.y, Is.GreaterThan(1.4f), "the plume is not pulled down to the origin");
     }
 
     [Test]
@@ -748,5 +764,140 @@ public sealed class FireScreenTests
         Assert.That(p.y, Is.EqualTo(10f).Within(1e-4f), "inside on y: unchanged");
         Vector3 inside = new Vector3(0.5f, 9.5f, 0f);
         Assert.That(WeaponFireTracker.ClampToBox(inside, gear, 0.25f), Is.EqualTo(inside), "a base on the gear stays");
+    }
+
+    [Test]
+    public void TheSwordHoldsItsFireNotAnArmourPieceByTheGrip()
+    {
+        // review must-fix 1: a forearm piece (w066..w098) or any small piece by the grip took the sword's fire, one
+        // plume on the arm while the sword's own sprites were skipped. The weapon whose box holds the fire wins.
+        Assert.That(WeaponFireTracker.IsArmourModel("w066"), Is.True);
+        Assert.That(WeaponFireTracker.IsArmourModel("w098"), Is.True);
+        Assert.That(WeaponFireTracker.IsArmourModel("w002"), Is.False);
+        Assert.That(WeaponFireTracker.IsArmourModel("w099"), Is.False);
+        Assert.That(WeaponFireTracker.IsArmourModel("c001"), Is.False);
+        foreach (string piece in new[] { "w090", "w040" })
+        {
+            using var w = new FakeWeapons();
+            w.Character(4, new Vector3(40f, 0f, 0f));
+            var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
+            // the piece sits by the grip, where the trailing sprites average
+            w.Add(11, 4, sword.TransformPoint(new Vector3(0f, 0f, -1.5f)), new Vector3(0.6f, 0.6f, 0.6f), 1.2f, model: piece);
+            var cap = new FakeCapture();
+            uint auron = WeaponOwner(4);
+            for (int i = 0; i < 9; i++) cap.Card(auron, sword.TransformPoint(new Vector3(0f, 0.1f, -3f + 0.75f * i)), 0.3f);
+            var tracker = new WeaponFireTracker();
+            tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+            var sb = new System.Text.StringBuilder();
+            tracker.Describe(sb);
+            StringAssert.Contains("weapon=5 kind=Blade", sb.ToString(), piece + ": the sword holds the fire");
+        }
+    }
+
+    [Test]
+    public void ABladeRunOffTheBladeNeverBecomesAPlumeBesideIt()
+    {
+        // review must-fix 2: a run that missed the blade (sprites trailing mid-swing) became a large compact plume
+        // where the sprites were, 2.6-3.8 units off the weapon. It keeps the settled blade flame, or places none.
+        using var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
+        uint auron = WeaponOwner(4);
+        var off = new FakeCapture();
+        for (int i = 0; i < 9; i++) off.Card(auron, sword.TransformPoint(new Vector3(2.5f, 0.1f, -3f + 0.75f * i)), 0.2f);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+
+        // the first capture already off the blade: no flame, the game's own sprites
+        var fresh = new WeaponFireTracker();
+        fresh.ObserveCapture(off.Frame, 1, off.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(fresh.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(0));
+        Assert.That(WeaponFireTracker.Taken(fresh.TakenMask, 4), Is.False);
+        var sb = new System.Text.StringBuilder();
+        fresh.Describe(sb);
+        StringAssert.Contains("miss=OffWeapon", sb.ToString());
+
+        // settled on the blade, then a trailing capture: the flame stays on the blade, the kind stays Blade
+        var on = new FakeCapture();
+        for (int i = 0; i < 9; i++) on.Card(auron, sword.TransformPoint(new Vector3(0f, 0.1f, -3f + 0.75f * i)), 0.3f);
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(on.Frame, 1, on.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        int n = tracker.EmitSources(w.RootOf, sources, w.Shown);
+        tracker.ObserveCapture(off.Frame, 2, off.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(n));
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 local = sword.InverseTransformPoint(sources[i].Base);
+            Assert.That(Mathf.Abs(local.x), Is.LessThan(0.3f), $"plume {i} stays on the blade");
+            Assert.That(sources[i].Radius, Is.LessThan(1.2f), "never the gear's bonfire");
+        }
+    }
+
+    [Test]
+    public void AShortBladeRunIsOneSmallPlumeOnTheBlade()
+    {
+        using var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
+        uint auron = WeaponOwner(4);
+        var cap = new FakeCapture();
+        for (int i = 0; i < 4; i++) cap.Card(auron, sword.TransformPoint(new Vector3(0f, 0.1f, 2.6f + 0.1f * i)), 0.15f);
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(1), "one plume");
+        Assert.That(sources[0].Radius, Is.LessThan(1.2f), "a blade flame, not the gear's bonfire");
+        Vector3 local = sword.InverseTransformPoint(sources[0].Base);
+        Assert.That(local.z, Is.InRange(2.2f, 3.2f), "at the tip, where the fire is");
+        var sb = new System.Text.StringBuilder();
+        tracker.Describe(sb);
+        StringAssert.Contains("kind=Blade", sb.ToString());
+    }
+
+    [Test]
+    public void AFireNotPlacedThisCaptureGivesItsSpritesBackAtOnce()
+    {
+        // review should-fix 3: too few drawn points left the old flame burning (and the sprites skipped) for 3 captures
+        using var w = new FakeWeapons();
+        w.Character(1, new Vector3(20f, 0f, 30f));
+        var doll = w.Add(15, 1, new Vector3(20f, 5f, 30f), new Vector3(1f, 1.2f, 0.8f), 1.5f);
+        uint lulu = WeaponOwner(1);
+        var good = new FakeCapture();
+        for (int i = 0; i < 4; i++) good.Card(lulu, doll.position + new Vector3(0f, 0.4f * i, 0f));
+        var thin = new FakeCapture();
+        thin.Add(lulu, (doll.position, FakeCapture.Fire), (Vector3.zero, FakeCapture.UnsetColour));
+        var empty = new FakeCapture();
+        var tracker = new WeaponFireTracker();
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        tracker.ObserveCapture(good.Frame, 1, good.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(1));
+        tracker.ObserveCapture(thin.Frame, 2, thin.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(0), "drawn but not placed: dropped");
+        Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 1), Is.False);
+
+        // a capture with no fire of hers at all (the effect between frames) keeps the flame a few captures
+        tracker.ObserveCapture(good.Frame, 3, good.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        tracker.ObserveCapture(empty.Frame, 4, empty.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void AScaledWeaponKeepsItsFireRunInWorldUnits()
+    {
+        // review should-fix 6: the run's length was in the weapon's local units, compared with world sizes
+        using var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
+        sword.localScale = new Vector3(2f, 2f, 2f);
+        uint auron = WeaponOwner(4);
+        var cap = new FakeCapture();
+        // the fire runs 6 world units along a blade 7 world units long (the fake box is in world units)
+        for (int i = 0; i < 9; i++) cap.Card(auron, sword.position + sword.forward * (-3f + 0.75f * i) + Vector3.up * 0.1f, 0.3f);
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        int n = tracker.EmitSources(w.RootOf, sources, w.Shown);
+        Assert.That(n, Is.InRange(3, WeaponFireTracker.MaxBladePlumes));
+        float spread = Vector3.Distance(sources[0].Base, sources[n - 1].Base);
+        Assert.That(spread, Is.InRange(3.5f, 7.5f), "the plumes run the fire's world length, within the blade");
     }
 }
