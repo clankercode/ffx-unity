@@ -6,8 +6,8 @@
 use super::with_game;
 use crate::game::Game;
 
-/// Copies the newest update's character-select record ("FXPP", 64 bytes) into `out` (`cap` at least 64) and returns
-/// 64 while one is up (or the main menu shows its rows: mode 0 with rows, for a front end to load their models
+/// Copies the newest update's character-select record ("FXPP", 96 bytes) into `out` (`cap` at least 96) and returns
+/// 96 while one is up (or the main menu shows its rows: mode 0 with rows, for a front end to load their models
 /// early), or 0 without a game, without enough room, or while none is up.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_party_picker_state(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
@@ -41,8 +41,8 @@ mod tests {
         // SAFETY: passing null handle / null out / short cap are explicitly guarded by the C ABI.
         unsafe {
             assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32), 0);
-            assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), std::ptr::null_mut(), 64), 0);
-            assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), buf.as_mut_ptr(), 63), 0);
+            assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), std::ptr::null_mut(), crate::party_picker::BYTES as u32), 0);
+            assert_eq!(ffxu_party_picker_state(std::ptr::null_mut(), buf.as_mut_ptr(), (crate::party_picker::BYTES - 1) as u32), 0);
         }
     }
 }

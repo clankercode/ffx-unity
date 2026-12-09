@@ -1,4 +1,5 @@
 using FFXU.Api;
+using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -12,24 +13,30 @@ namespace FFXU.Runtime.UI
     /// <para>
     /// The Esc menu opened over the field menu takes the backdrop over: this one stops and hides, so there is one
     /// backdrop, not two stacked. Shops (slots 0xc and 0xd, lane B102) share this backdrop in the Remastered look.
-    /// Name entry and the sphere grid's board are not the field menu and keep their own look; the battle results
-    /// screen (<see cref="BattleEndView"/>, lane B50) owns its own <see cref="PcMenuBackdrop"/> over its captured
-    /// frame and stays excluded here.
+    /// The sphere grid's board (slot 0x13) also shares this backdrop continuously when "Vanilla sphere grid bg" is off
+    /// (the default), avoiding recapture and flicker across Triangle Menu → PartyPicker → Sphere Grid → Triangle Menu;
+    /// when "Vanilla sphere grid bg" is on, this backdrop turns off on the sphere grid so the vanilla deep-space cosmos
+    /// background takes over. Name entry is not the field menu and keeps its own look; the battle results screen
+    /// (<see cref="BattleEndView"/>, lane B50) owns its own <see cref="PcMenuBackdrop"/> over its captured frame and
+    /// stays excluded here.
     /// </para>
     /// </summary>
     internal sealed class FieldMenuBackdrop : System.IDisposable
     {
+        /// <summary>The sphere grid board's menu slot bit in <c>MainMask</c> (slot 0x13, bit 0x80000).</summary>
+        internal const uint SphereGridSlot = 1u << 0x13;
+
         /// <summary>
-        /// The menu slots (bits of <c>MainMask</c>, the game's active menu mask) that do not use the field menu
+        /// The menu slots (bits of <c>MainMask</c>, the game's active menu mask) that never use the field menu
         /// backdrop: name entry (0xe, 0x4000), the game's save and load menus (0xf and 0x10, bits 0x8000 and 0x10000:
-        /// menu modes 0x200000 and 0x100000), the battle results (0x11, 0x20000), the sphere grid's board (0x13,
-        /// 0x80000) and menu mode 0x800000's own slot (0x16, bit 0x400000). Slots from ffx-rust's
-        /// <c>tk_menu_main_open_mode</c>. Weapon and item shops (0xc and 0xd, bits 0x1000 and 0x2000, lane B102) use
-        /// this backdrop in Remastered look. Any excluded slot keeps the backdrop off, even with a field menu bit
-        /// beside it (menu mode 0x80000 registers the main window's slot 0 beside name entry's).
+        /// menu modes 0x200000 and 0x100000), the battle results (0x11, 0x20000) and menu mode 0x800000's own slot
+        /// (0x16, bit 0x400000). Slots from ffx-rust's <c>tk_menu_main_open_mode</c>. Weapon and item shops (0xc and
+        /// 0xd, bits 0x1000 and 0x2000, lane B102) use this backdrop in Remastered look, and the sphere grid's slot
+        /// (<see cref="SphereGridSlot"/>, 0x13) shares it unless "Vanilla sphere grid bg" is enabled. Any excluded
+        /// slot keeps the backdrop off, even with a field menu bit beside it (menu mode 0x80000 registers the main
+        /// window's slot 0 beside name entry's).
         /// </summary>
-        internal const uint OtherSlots = (1u << 0xe) | (1u << 0xf) | (1u << 0x10) | (1u << 0x11)
-            | (1u << 0x13) | (1u << 0x16);
+        internal const uint OtherSlots = (1u << 0xe) | (1u << 0xf) | (1u << 0x10) | (1u << 0x11) | (1u << 0x16);
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private readonly VisualElement _layer;
         private readonly PcMenuBackdrop _backdrop;
@@ -58,20 +65,36 @@ namespace FFXU.Runtime.UI
         internal static bool Suppressed;
 
         /// <summary>The game's field menu (its main window or one of its own screens) is up.</summary>
-        internal static bool MenuOpen(Snapshot s)
+        internal static bool MenuOpen(Snapshot s, bool vanillaSphereGridBg)
         {
-            if (s == null || !s.Save.Valid || s.World.Battle || s.Menus.EscMenu || s.SphereGrid.Open) return false;
+            if (s == null || !s.Save.Valid || s.World.Battle || s.Menus.EscMenu) return false;
             // the save machine's states with a screen (1..6, 0xb..0x11, 0x15..0x1b); idle and 0x14 are play
             if (SaveLoadView.MachineShowsScreen(s.Menus.SaveState)) return false;
             uint mask = s.Menus.MainMask;
-            return mask != 0 && (mask & OtherSlots) == 0;
+            if ((mask & OtherSlots) != 0) return false;
+            // Under "Vanilla sphere grid bg", turn this backdrop off only once SphereGrid.Open is true so the
+            // open/close handoff frames (MainMask has SphereGridSlot while SphereGrid.Open is false) stay covered
+            // and never flash the unblurred 3D overworld.
+            if (s.SphereGrid != null && s.SphereGrid.Open) return !vanillaSphereGridBg;
+            return mask != 0;
         }
+
+        /// <summary>The game's field menu (its main window or one of its own screens) is up.</summary>
+        internal static bool MenuOpen(Snapshot s) => MenuOpen(s, SphereGridBackgroundRules.Active());
 
         /// <summary>
         /// The field menu's backdrop shows in the Remastered look, and not while the Esc menu is over it (one
         /// backdrop, not two).
         /// </summary>
-        internal static bool Shows(Snapshot s, bool classic, bool escOpen) => !Suppressed && !classic && !escOpen && MenuOpen(s);
+        internal static bool Shows(Snapshot s, bool classic, bool escOpen, bool vanillaSphereGridBg) =>
+            !Suppressed && !classic && !escOpen && MenuOpen(s, vanillaSphereGridBg);
+
+        /// <summary>
+        /// The field menu's backdrop shows in the Remastered look, and not while the Esc menu is over it (one
+        /// backdrop, not two).
+        /// </summary>
+        internal static bool Shows(Snapshot s, bool classic, bool escOpen) =>
+            Shows(s, classic, escOpen, SphereGridBackgroundRules.Active());
 
         private void Show(bool show)
         {

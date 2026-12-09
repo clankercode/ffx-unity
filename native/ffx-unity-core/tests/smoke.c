@@ -17,6 +17,12 @@ int ffxu_c_smoke(void) {
     ffxu_fx_set_cull_bypass(1);
     ffxu_fx_set_cull_bypass(0);
     if (ffxu_fx_cull_bypassed() != 0) return 10;
+    /* AP share: disabled by default and toggles safely without a game */
+    if (ffxu_ap_share() != 0) return 24;
+    ffxu_set_ap_share(NULL, 1);
+    if (ffxu_ap_share() != 1) return 25;
+    ffxu_set_ap_share(NULL, 0);
+    if (ffxu_ap_share() != 0) return 26;
     /* lane B10: no name and no battle view without a game */
     if (ffxu_battler_name(NULL, 0, buf, sizeof buf) >= 0 || !*buf) return 7;
     ffxu_buf view = { (const uint8_t *)buf, 1 };

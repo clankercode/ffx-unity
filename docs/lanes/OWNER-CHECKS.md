@@ -1296,7 +1296,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - A decision: the lane and its review say the setting can drop "(experimental)". Still different from the game:
        battle keeps the normal models; only the jaw and blinks move (no brows or lip shapes); four of Yuna's cloth
        pieces hang still; Al Bhed Rikku has no high-detail model; about +0.2 ms against the setting off.
-     Result:
+     Result: the decision is yes (the owner, 2026-12-09): the label is now "High-detail field models" (build 105).
+     The tries above are still open.
 
 ## Done
 

@@ -117,3 +117,5 @@ index on sheet `0x3dc0` from `item.bin` byte `+0x14` (`-1` when unavailable). Th
 `ffxu_*` symbols at this revision (`nm -D`).
 
 Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker. `ClassicRecentJson` (`ffxu_classic_recent`, `abi/import_recent.rs`) lists the latest classic imports and their state for the loading screen; any thread.
+
+`SetApShare` (`ffxu_set_ap_share` / `ffxu_ap_share`, `FfxGame.ApShare.cs`, `native/include/ffx_unity_ap_share.h`) toggles optional full-party AP share (disabled by default) in the native core's `MsBtlGetTerm` hook (`native/ffx-unity-core/src/ap_share.rs`); safe before `Start` and live mid-battle.
