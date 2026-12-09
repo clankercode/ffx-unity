@@ -120,6 +120,20 @@ namespace FFXU.Runtime.Effects.Remaster
         public static bool SkipWeaponFire { get; set; }
         /// <summary>Lane B161: true while in battle with weapon fire active so captures always wait for <c>FxOwners</c>.</summary>
         public static bool NeedsWeaponFireOwners { get; set; }
+        /// <summary>
+        /// Lane B178: the characters (bit per <c>g_ChrArray</c> slot, the owner word's low byte) whose weapon fire is
+        /// drawn Remastered this frame. Only their classic draws are skipped; a weapon whose flame is not placed (not
+        /// shown, or its kind left Classic) keeps the game's own sprites. Null: none (outside a battle with weapon fire).
+        /// </summary>
+        public static ulong[]? WeaponFireTaken { get; set; }
+
+        internal static bool WeaponFireTakenFor(uint owner)
+        {
+            var mask = WeaponFireTaken;
+            if (mask == null) return false;
+            int chr = (int)(owner & 0xFFu);
+            return chr < mask.Length * 64 && (mask[chr >> 6] & (1UL << (chr & 63))) != 0;
+        }
 
         private static uint _lastTaken;
         /// <summary>
@@ -284,6 +298,7 @@ namespace FFXU.Runtime.Effects.Remaster
             _lastTaken = 0;
             SkipWeaponFire = false;
             NeedsWeaponFireOwners = false;
+            WeaponFireTaken = null;
             Array.Clear(NewestSerial, 0, 2); Array.Clear(AnyOffered, 0, 2);
             Master = true; SkippedDraws = 0;
         }
@@ -327,7 +342,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 uint kind = owner >> 24;
                 skip = kind == KindWeaponFire
-                    ? (Master && SkipWeaponFire)
+                    ? (Master && SkipWeaponFire && WeaponFireTakenFor(owner))
                     : Taken.Contains(FxEvent.OwnerKeyOfWord(owner));
             }
             else
