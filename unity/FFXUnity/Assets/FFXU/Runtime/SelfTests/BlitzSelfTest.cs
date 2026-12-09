@@ -392,7 +392,7 @@ namespace FFXU.Runtime.SelfTests
                         }
                     }
                     bool pickedDrill = false;
-                    int scan = tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, out pickedDrill);
+                    int scan = tour == Hold ? 0 : tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, out pickedDrill);
                     if (pickedDrill) { _drillPicked = true; Log($"tutorial: topic {_drill} picked"); }
                     if (scan != 0)
                     {

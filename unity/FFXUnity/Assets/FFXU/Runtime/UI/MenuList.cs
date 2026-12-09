@@ -165,6 +165,8 @@ namespace FFXU.Runtime.UI
         }
         /// <summary>Lane B180: row <paramref name="i"/>'s element (classes the list's owner adds), null past the rows.</summary>
         internal VisualElement RowElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Element : null;
+        /// <summary>Lane B180: row <paramref name="i"/>'s text (after its cursor cell), null past the rows.</summary>
+        internal VisualElement RowTextElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text : null;
 
         private UnityEngine.Rect[] _cells;
         /// <summary>

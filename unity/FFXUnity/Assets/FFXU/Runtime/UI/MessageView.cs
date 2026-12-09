@@ -180,6 +180,26 @@ namespace FFXU.Runtime.UI
         internal static bool UsesGamePitch(bool blitzWindow, string body, int rows) =>
             blitzWindow && LineCount(body) + rows > 1;
 
+        /// <summary>
+        /// Lane B180 (owner 2026-12-10 00:39, "names not aligned once selected"): the game draws a window's text lines
+        /// and its rows in one column, its hand cursor left of them. Assign Positions takes the row mark off each player
+        /// placed (blue, then never picked), so the ones placed before the first row become body lines; FFXU drew the
+        /// body at the window's edge and the rows after their cursor cell, and a name jumped left when picked. A
+        /// blitzball window at the game's pitch with a one-column list starts its body where the rows' text starts.
+        /// </summary>
+        internal static bool BodyAtRowText(bool pitched, int rows, bool grid) => pitched && rows > 0 && !grid;
+
+        /// <summary>
+        /// Where a row's text starts in its row (UI points): the row's edge and padding (<c>.ui-row</c>) and the cursor
+        /// cell (<c>.ui-cursor</c>); the body's indent until the rows are laid out and can be measured.
+        /// </summary>
+        internal const float RowTextIndent = UiRowEdge + UiRowPadding + UiCursorWidth;
+        internal const float UiRowEdge = 3f, UiRowPadding = 10f, UiCursorWidth = 22f;
+
+        /// <summary>The body's indent from a measured row text start (<paramref name="measured"/>, NaN unknown).</summary>
+        internal static float BodyIndent(float measured) =>
+            float.IsFinite(measured) && measured > 0f && measured < 4f * RowTextIndent ? measured : RowTextIndent;
+
         /// <summary>The lines a laid-out body has (0 for none).</summary>
         internal static int LineCount(string body)
         {
@@ -1116,8 +1136,10 @@ namespace FFXU.Runtime.UI
                 w.State = m.State;
                 w.TrackOpening(m.State, decoded, snap.Update);
                 w.Rows.HoverSelects = HoverPicks(snap.World.Event);
-                w.PresentRows(layout.Options, layout.Cursor, layout.Lines,
-                    blitz ? RowCells(decoded, m.Flags >> 8) : null, viewKnown ? PenScale(view) : ReferencePenScale);
+                var cells = blitz ? RowCells(decoded, m.Flags >> 8) : null;
+                w.PresentRows(layout.Options, layout.Cursor, layout.Lines, cells,
+                    viewKnown ? PenScale(view) : ReferencePenScale);
+                w.AlignBody(BodyAtRowText(w.Pitched, layout.Options.Length, cells != null));
                 Ui.Show(w.Panel, true);
                 w.Openness = frame.Known ? frame.Openness : -1;
                 w.Fade.Update(m.State, w.Openness, update);
@@ -1475,6 +1497,27 @@ namespace FFXU.Runtime.UI
             }
 
             /// <summary>The opacity of the fade, set only when it changed (no style churn on a still window).</summary>
+            /// <summary>
+            /// Lane B180: the body's lines start where the rows' text does (<see cref="BodyAtRowText"/>), measured from
+            /// the first row as laid out (the cursor cell's width at this size), or at the window's edge again.
+            /// </summary>
+            internal void AlignBody(bool on)
+            {
+                float want = 0f;
+                if (on)
+                {
+                    var text = Rows.RowTextElement(0);
+                    float measured = text != null && Body.panel != null
+                        ? text.worldBound.xMin - Body.worldBound.xMin : float.NaN;
+                    want = BodyIndent(measured);
+                }
+                if (Mathf.Abs(want - _bodyIndent) < 0.5f) return;
+                _bodyIndent = want;
+                Body.style.paddingLeft = want > 0f ? want : StyleKeyword.Null;
+            }
+
+            private float _bodyIndent;
+
             internal void Draw()
             {
                 Shown = true;
@@ -1493,6 +1536,7 @@ namespace FFXU.Runtime.UI
                 Borderless = false;
                 PointAnchor = -1;
                 _tight = false;
+                AlignBody(false);
                 SetBare(false);
                 ResetOpening();
                 Openness = -1;
