@@ -36,17 +36,19 @@ Shader "Hidden/FFXU/Look/FloraBush"
         float3 ln = float3(i.n.x * ca - i.n.z * sa, i.n.y, i.n.x * sa + i.n.z * ca);
         float3 world = b.position + lp;
 
+        bool isGrass = b.kind >= 1.5;
         float weight = pow(saturate(i.c.r), 1.4);
-        float amp = clamp(b.scale.y * .09, .3, 1.35);
+        float amp = isGrass ? clamp(b.scale.y * .16, .35, 1.65) : clamp(b.scale.y * .09, .3, 1.35);
         world += FoliageWindOffsetEx(world, weight, b.seed, amp, b.scale.z);
 
         float3 n = normalize(ln);
         float sunWrap = saturate(dot(n, _FoliageLight.xyz) * .45 + .65);
-        float3 rgb = b.colour.rgb * i.c.g * lerp(.76, 1.16, sunWrap);
+        float3 grassTint = isGrass ? lerp(float3(.86, 1.02, .72), float3(1.06, 1.04, .70), weight) : float3(1, 1, 1);
+        float3 rgb = b.colour.rgb * grassTint * i.c.g * lerp(.76, 1.16, sunWrap);
         rgb = FoliageShade(rgb, world, n, weight, b.seed, 1, .58, .72);
 
         o.world = world;
-        o.uv = i.uv;
+        o.uv = isGrass ? float2(-1, 0) : i.uv;
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
         if (fade <= 0) o.clip = float4(2, 2, 2, 1);
@@ -56,11 +58,16 @@ Shader "Hidden/FFXU/Look/FloraBush"
     float4 BushFrag(BushVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
-        float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
-        clip(t.a - .42);
+        float3 atlasCol = float3(1, 1, 1);
+        if (i.uv.x >= 0)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+            clip(t.a - .42);
+            atlasCol = t.rgb * 1.35;
+        }
         float depth = -TransformWorldToView(i.world).z;
         // tint the procedural botanical leaf/vein shading by the anchor plant's own lighting & colour
-        float3 c = i.colour * (t.rgb * 1.35);
+        float3 c = i.colour * atlasCol;
         c *= FfxuMapShadow(c, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
         c = Curve(c * _ffx_colour_scale);
@@ -70,15 +77,21 @@ Shader "Hidden/FFXU/Look/FloraBush"
     float4 BushDepthFrag(BushVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
-        float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
-        clip(t.a - .42);
+        if (i.uv.x >= 0)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+            clip(t.a - .42);
+        }
         return 0;
     }
     float4 BushDepthNormalsFrag(BushVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
-        float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
-        clip(t.a - .42);
+        if (i.uv.x >= 0)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+            clip(t.a - .42);
+        }
         return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
     }
     ENDHLSL
