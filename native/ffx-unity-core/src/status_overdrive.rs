@@ -337,6 +337,11 @@ fn read_raw_text<S: Source>(source: &S, addr: u32, language: u8) -> Vec<u8> {
     crate::message_text::expand_game_text(&reader, language, addr, MAX_TEXT_BYTES)
 }
 
+/// Lane B189: [`read_plain_text`] for the aeon preview's captions.
+pub(crate) fn plain_text<S: Source>(mem: &Overlay<'_, S>, addr: u32) -> Vec<u8> {
+    read_plain_text(mem, addr)
+}
+
 fn read_plain_text<S: Source>(mem: &Overlay<'_, S>, addr: u32) -> Vec<u8> {
     if addr == 0 {
         return Vec::new();
