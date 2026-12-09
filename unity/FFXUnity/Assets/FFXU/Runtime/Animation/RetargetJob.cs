@@ -109,6 +109,9 @@ namespace FFXU.Runtime.Animation
         public quaternion AlignRotation;
         public float AlignScale;
         public float3 AlignOffset;
+        /// <summary>Lane B173: non-direct BodyOverride slice into OverridePoses (-1: none) and blend weight.</summary>
+        public int OverrideOffset;
+        public float OverrideWeight;
     }
 
     /// <summary>
@@ -125,6 +128,7 @@ namespace FFXU.Runtime.Animation
         [ReadOnly] public NativeArray<RetargetBone> Bones;
         [ReadOnly] public NativeArray<RetargetElement> Buf0;
         [ReadOnly] public NativeArray<RetargetElement> Buf1;
+        [ReadOnly] public NativeArray<NativePose> OverridePoses;
         [NativeDisableParallelForRestriction] public NativeArray<quaternion> GlobalRotation;
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalPosition;
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalScale;
@@ -233,6 +237,28 @@ namespace FFXU.Runtime.Animation
                         GlobalPosition[bi] = pp + math.rotate(pr, b.RestPosition * ps);
                         GlobalScale[bi] = ps * b.RestScale;
                     }
+                }
+            }
+
+            // Lane B173: when a non-direct BodyOverride (e.g. ragdoll return) is active, update job globals to the
+            // blended post-override pose so socket reads match the drawn transforms, while Output keeps the pure game pose.
+            if (task.OverrideOffset >= 0 && task.OverrideWeight > 0f)
+            {
+                for (int i = 0; i < task.BoneCount; i++)
+                {
+                    int bi = task.BoneStart + i;
+                    var b = Bones[bi];
+                    NativePose blended = NativePose.Interpolate(Output[bi], OverridePoses[task.OverrideOffset + i], task.OverrideWeight);
+                    quaternion pr = quaternion.identity;
+                    float3 pp = float3.zero, ps = new float3(1f);
+                    if (b.Parent >= 0)
+                    {
+                        int p = task.BoneStart + b.Parent;
+                        pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
+                    }
+                    GlobalRotation[bi] = math.normalize(math.mul(pr, blended.Rotation));
+                    GlobalPosition[bi] = pp + math.rotate(pr, blended.Position * ps);
+                    GlobalScale[bi] = ps * blended.Scale;
                 }
             }
         }

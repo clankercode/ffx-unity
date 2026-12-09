@@ -159,37 +159,44 @@
 .unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: #84c8ba; }
 .unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
 
-/* lane B154 (blitz-ui): the whole-pool radar, right middle (the game's own windows take the corners) */
+/* lane B154 (blitz-ui), B175 (blitz-radar-2): the whole-pool radar, right middle, turned so the opponents' goal is
+   on the left and ours on the right, sized ~1.5x and clamped in code clear of the stat rows and TIME/score box */
 .blitz-radar {
     position: absolute;
     right: 1.5%;
-    top: 38%;
-    width: 18%;
-    min-width: 150px;
-    max-width: 260px;
-    padding: 6px 8px 8px 8px;
+    top: 34%;
+    width: 27%;
+    min-width: 200px;
+    max-width: 400px;
+    padding: 4px;
     background-color: rgba(8, 20, 40, 0.62);
     border-color: rgba(150, 210, 255, 0.55);
     border-width: 1px;
     border-radius: 10px;
 }
 .blitz-radar-head {
+    position: absolute;
+    left: 7px;
+    right: 7px;
+    top: 4px;
     flex-direction: row;
     justify-content: space-between;
-    margin-bottom: 4px;
 }
 .blitz-radar-score {
     color: rgb(240, 246, 255);
-    font-size: 20px;
+    font-size: 18px;
     -unity-font-style: bold;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 .blitz-radar-clock {
     color: rgb(190, 225, 255);
-    font-size: 18px;
+    font-size: 15px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 .blitz-radar-plot {
     width: 100%;
-    min-height: 120px;
+    height: 100%;
+    min-height: 160px;
 }
 /* Classic: the game's square look, no rounding or blue glass */
 .blitz-radar-classic {
