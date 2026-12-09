@@ -13,7 +13,13 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_spoil_models(IntPtr g, [Out] ushort[] buffer, uint cap);
 
-        private bool _noBattleView, _noSpoilModels;
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_end_gear(IntPtr g, [Out] byte[] buffer, uint cap);
+
+        private bool _noBattleView, _noSpoilModels, _noEndGear;
+
+        /// <summary>One <see cref="BattleEndGear"/> record's bytes.</summary>
+        public const int EndGearRecord = 20;
 
         /// <summary>
         /// Copies the battle view of the newest update ("FXBV": the turn order, the battlers' names, who acts) into
@@ -49,6 +55,26 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noSpoilModels = true;
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B182: the gear the results screen lists as won, with what each piece is, as
+        /// <see cref="EndGearRecord"/>-byte records (u16 id, u16 name, u8 character, u8 kind (1 armour), u8 formula,
+        /// u8 power, u8 crit, u8 slots, four u16 auto-abilities, u16 spare; little-endian). Returns how many, 0 while
+        /// the screen is closed or with a native library from before this call existed.
+        /// </summary>
+        public int BattleEndGear(byte[] buffer)
+        {
+            if (_game == IntPtr.Zero || _noEndGear || buffer.Length < EndGearRecord) return 0;
+            try
+            {
+                return Math.Max(0, ffxu_battle_end_gear(_game, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noEndGear = true;
                 return 0;
             }
         }
