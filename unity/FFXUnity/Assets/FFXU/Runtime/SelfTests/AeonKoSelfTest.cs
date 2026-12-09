@@ -167,12 +167,12 @@ namespace FFXU.Runtime
                     var aeon = FindAeon(s);
                     if (aeon != null)
                         RecordDissolveFrame(s, world, aeon);
-                    if (aeon == null || aeon.Hidden != 0 || now - _since > 5.0 || _shots >= 10)
+                    if (aeon == null || aeon.Hidden != 0 || now - _since > 8.0 || (_visibleDuringDissolve > 0 && _hiddenFrames >= 10))
                     {
                         _step = Step.Done;
                         bool ok = _expectFail
                             ? _dissolveFrames > 0
-                            : (_visibleDuringDissolve >= 8 && _fadedFrames >= 4);
+                            : (_visibleDuringDissolve >= 20 && _fadedFrames >= 4);
                         Finish(ok, $"dissolveFrames={_dissolveFrames}, visibleDuringDissolve={_visibleDuringDissolve}, fadedFrames={_fadedFrames}, hiddenFrames={_hiddenFrames}, shots={_shots}");
                     }
                     break;
@@ -189,11 +189,11 @@ namespace FFXU.Runtime
             if (active) _visibleDuringDissolve++;
             else _hiddenFrames++;
             if (active && opacity < 0.99f && opacity > 0.001f) _fadedFrames++;
-            if (_dissolveFrames <= 40 || (_dissolveFrames % 5) == 0)
+            if (_dissolveFrames <= 20 || (_dissolveFrames % 8) == 0 || (active && opacity < 0.99f && (_dissolveFrames % 3) == 0))
             {
                 Debug.Log($"ffx selftest aeon-ko: frame {_dissolveFrames} upd={s.Update} magic={s.Effects.Magic} gameDrawn={aeon.Drawn} hidden={aeon.Hidden} alpha={aeon.Alpha:F3} rootActive={active} matAlpha={opacity:F3}");
             }
-            if (_shotDir != null && !_shotBusy && _shots < 10 && (_frameStride % 5 == 0))
+            if (_shotDir != null && !_shotBusy && _shots < 24 && (_frameStride % 12 == 0))
             {
                 int idx = _shots++;
                 StartCoroutine(SaveShot(Path.Combine(_shotDir, $"aeon-ko-{idx:D2}.png"), idx, s.Update, active, opacity));

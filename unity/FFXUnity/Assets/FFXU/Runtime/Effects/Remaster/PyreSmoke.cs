@@ -34,7 +34,7 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         public const int MaxFlies = 64, MaxBurstFlies = 3 * MaxFlies;
         /// <summary>Bulk body radii up to this keep the approved dozen; larger bodies add flies per world unit, to MaxFlies.</summary>
-        public const float CountRadius = 14f, FliesPerRadius = 2.5f;
+        public const float CountRadius = 10f, FliesPerRadius = 4f;
         /// <summary>Body points a burst picks its lights' starts from.</summary>
         public const int Points = 256;
         /// <summary>The body's size when the fiend's model cannot be read (world units).</summary>
