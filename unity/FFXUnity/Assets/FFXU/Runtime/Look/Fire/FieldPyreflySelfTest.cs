@@ -4,6 +4,7 @@
 //   --fp-rooms=SAVE[:MAP[:ENT]],...   rooms to visit: a developer save, then optionally a warp to MAP
 //   --fp-dwell=S                      seconds in each room before its census (default 6)
 //   --fp-clip=N                       N frames (60 fps cap) of each room in the look being run (clip-<room>/)
+//   --fp-clip-both                    then N more with the pyreflies setting off (the game's cards), same camera
 //   --fp-cost=S                       S seconds each of pyreflies Classic / Remastered / Classic in the first room
 //   --fp-speed=X                      the game's speed while in the rooms (default 1)
 //   --fp-cam=fx,fy,fz,ax,ay,az[,fov]  a fixed camera for the clip and pictures (default: the game's); auto: aimed at the cards
@@ -40,6 +41,7 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly List<Room> _rooms = new();
         private float _dwell = 6f, _costSeconds;
         private int _clipFrames;
+        private bool _clipBoth;
         private double _speed = 1;
         private (Vector3 From, Vector3 At)? _cam;
         private float _camFov = 40f;
@@ -76,6 +78,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (float.TryParse(GameSettings.Arg("fp-dwell"), NumberStyles.Float, CultureInfo.InvariantCulture, out float d) && d > 0) t._dwell = d;
             if (float.TryParse(GameSettings.Arg("fp-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out float c) && c > 0) t._costSeconds = c;
             t._clipFrames = Math.Clamp(GameSettings.Int("fp-clip", 0), 0, 1800);
+            t._clipBoth = GameSettings.Flag("fp-clip-both");
             if (double.TryParse(GameSettings.Arg("fp-speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out double s) && s > 0) t._speed = s;
             t._autoCam = string.Equals(GameSettings.Arg("fp-cam"), "auto", StringComparison.OrdinalIgnoreCase);
             var cam = GameSettings.Arg("fp-cam")?.Split(',');
@@ -150,7 +153,20 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 if (_clipFrames > 0 && _autoCam && world != null) AimAtCards(fire.FieldPyreflies, world);
                 if (_clipFrames > 0)
+                {
                     yield return RecordFrames(Path.Combine(_outDir, $"clip-{room.Label}-{(LiveLook.Classic ? "classic" : PyreflyOn ? "remastered" : "pyreflies-classic")}"), _clipFrames);
+                    if (_clipBoth && PyreflyOn)
+                    {
+                        // the same room and camera with the game's own cards (the setting off), straight after
+                        EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);
+                        effects.Draw.RequestRebuild();
+                        yield return null;
+                        yield return RecordFrames(Path.Combine(_outDir, $"clip-{room.Label}-pyreflies-classic"), _clipFrames);
+                        EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, true);
+                        effects.Draw.RequestRebuild();
+                        for (int i = 0; i < 30; i++) yield return null;
+                    }
+                }
 
                 // held: the census, then both pictures at one update
                 bool paused = host.Game.SetPaused(true);
