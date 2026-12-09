@@ -42,6 +42,10 @@ namespace FFXU.Runtime
         private readonly SelfTestProgress _stall = new("HdSleeves");
         private readonly SelfTestInput _input = new SelfTestInput();
         /// <summary>A single edge's worst step is noisy (one collision push); the share of stretched edge-steps is not.</summary>
+        /// <summary>Most an edge may stretch in the frame its surface comes back on screen (the lead's hard gate).</summary>
+        private const float MaxReentryStretch = 1.5f;
+        /// <summary>Most an edge may stretch at any frame of an orbit (a hard ceiling against a single spike).</summary>
+        private const float MaxOrbitStretch = 3f;
         private const double MaxStretchedShare = 0.01;
         private static double StretchedShare() =>
             Cloth.FallbackEdges == 0 ? 0 : (double)Cloth.FallbackStretched / Cloth.FallbackEdges;
@@ -157,8 +161,10 @@ namespace FFXU.Runtime
             }
             yield return EncountersOff();
             if (_finish) yield break;
+            ClothView.TraceStretch = GameSettings.Int("sleeves-trace", 0);
             if (GameSettings.Flag("sleeves-census"))
             {
+                
                 // Census only (the 5-room before/after): Third and Free camera, a full turn each.
                 yield return Seconds(2, "settling");
                 yield return ThirdPerson(CameraMode.Third, optional: true);
@@ -222,7 +228,7 @@ namespace FFXU.Runtime
                 GameHost.Instance!.Game!.SetSpeed(speed);
                 yield return Seconds(1.5, $"accuracy ×{speed}: settling");
                 Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear(); Cloth.DeviationByModel.Clear();
-                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
                 // the same path at every speed: a longer walk at ×2/×4 runs into the room's events (kino07 ×4: 0 samples)
                 _input.Press(Key.LeftArrow);
                 yield return Seconds(1.2 / speed, $"accuracy ×{speed}: walking");
@@ -235,9 +241,11 @@ namespace FFXU.Runtime
                 float afterMean = Mean(Cloth.DeviationAfter), beforeMean = Mean(Cloth.DeviationBefore);
                 Log(string.Format(CultureInfo.InvariantCulture,
                     "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth mean {9:F2} median {2:F2} (p95 {3:F2}) bind units, " +
-                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s; {8} surfaces",
+                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s; {8} surfaces; " +
+                    "fastest pin {11:F0} units/s of game time (warp rule {12:F0})",
                     speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
-                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean));
+                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean, Cloth.FallbackPeakPinSpeed,
+                    ClothFallback.MaxPinSpeedBind));
                 foreach (var kv in Cloth.DeviationByModel)
                     Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} {1}: C# cloth mean {2:F2}, bind pose mean {3:F2} ({4} samples)",
                         speed, kv.Key, kv.Value.After / kv.Value.Count, kv.Value.Before / kv.Value.Count, kv.Value.Count));
@@ -370,7 +378,8 @@ namespace FFXU.Runtime
             int culledSeen = 0, culledDriven = 0, bindPose = 0, frames = 0;
             var names = new HashSet<string>();
             int reentries = Cloth.FallbackReentries;
-            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+            Cloth.FallbackReentryPeakStretch = 0;
+            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
             for (int i = 0; i < 12 && !_finish; i++)
             {
                 modes.OrbitYaw = gameYaw + i * 30;
@@ -389,13 +398,19 @@ namespace FFXU.Runtime
                 $"driven by the C# cloth; {bindPose} cloth surface-frames of shown characters in their bind pose; C# cloth {(ClothFallback.Enabled ? "on" : "off")}; {string.Join(", ", names)}");
             reentries = Cloth.FallbackReentries - reentries;
             Log($"{tag}: orbit {StateView3D.Instance!.MapLevel}: {reentries} C# cloth surfaces came back on screen and started again; " +
-                $"peak stretch {Cloth.FallbackPeakStretch:F2}, peak speed {Cloth.FallbackPeakSpeed:F0} units/s");
+                $"peak stretch {Cloth.FallbackPeakStretch:F2} (in the frame back on screen {Cloth.FallbackReentryPeakStretch:F2}), " +
+                $"peak speed {Cloth.FallbackPeakSpeed:F0} units/s");
             // With --no-cloth-fallback the census only counts (the "before" numbers).
             if (ClothFallback.Enabled)
             {
                 // turning away and back restarts the surface in the frame it is seen: settled, nothing flies or stretches
                 Check(Cloth.FallbackPeakSpeed < 400f, $"{tag}: no wild slot while orbiting ({Cloth.FallbackPeakSpeed:F0} units/s, {reentries} re-entries)");
                 Check(StretchedShare() < MaxStretchedShare, $"{tag}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps while orbiting");
+                // a hard limit, not a share: one surface that pops back on screen is enough to see
+                Check(Cloth.FallbackReentryPeakStretch <= MaxReentryStretch,
+                    $"{tag}: no edge over {MaxReentryStretch}× in the frame a surface came back on screen ({Cloth.FallbackReentryPeakStretch:F2})");
+                Check(Cloth.FallbackPeakStretch <= MaxOrbitStretch,
+                    $"{tag}: no edge over {MaxOrbitStretch}× while orbiting ({Cloth.FallbackPeakStretch:F2})");
                 Check(culledDriven == culledSeen, $"{tag}: every camera-culled character's cloth is driven ({culledDriven} of {culledSeen})");
                 Check(bindPose == 0, $"{tag}: no shown character's cloth in its bind pose ({bindPose})");
             }
@@ -441,7 +456,7 @@ namespace FFXU.Runtime
 
         private IEnumerator Switches()
         {
-            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
             foreach (var p in Party()) ClothFallback.Forced.Add(p.Actor.Model);
             bool startHigh = ModelDetailSettings.HighDetailPreference;
             for (int round = 0; round < 5 && !_finish; round++)

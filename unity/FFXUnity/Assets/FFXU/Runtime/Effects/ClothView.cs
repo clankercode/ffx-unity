@@ -300,6 +300,8 @@ namespace FFXU.Runtime.Effects
             public string Model;
             // the actor's drawn root (world), for the off-screen test (B35's padded frustum box)
             public Vector3 Root;
+            // came back on screen this update (restarts from this frame's skin, gated by the self-test)
+            public bool Reentry;
         }
         /// <summary>
         /// Lane B194, for the checks (<c>--selftest-hd-sleeves</c>): while the C# cloth is forced onto a surface the game
@@ -688,7 +690,13 @@ namespace FFXU.Runtime.Effects
                     skipped++;
                     continue;
                 }
-                if (st.OffScreen) { st.OffScreen = false; FallbackReentries++; }
+                if (st.OffScreen)
+                {
+                    st.OffScreen = false;
+                    FallbackReentries++;
+                    entry.Reentry = true;
+                    _fallback[k] = entry;
+                }
                 if (item.Renderer == null || !ClothFallback.PoseNow(st))
                 {
                     // the skin is unusable this frame: the surface draws skinned (weight 0)
@@ -716,8 +724,20 @@ namespace FFXU.Runtime.Effects
                     st.Running = false;
                     continue;
                 }
-                ClothFallback.AfterJob(st, r, ClothFallbackJob.BatchStart[b], _update);
+                bool wasStart = ClothFallbackJob.BatchStart[b];
+                int lastFrame = st.LastFrame;
+                ClothFallback.AfterJob(st, r, wasStart, _update, entry.Reentry);
                 st.LastFrame = frame;
+                if (entry.Reentry) FallbackReentryPeakStretch = Mathf.Max(FallbackReentryPeakStretch, st.MaxStretch);
+                if (!st.Snapped && dt > 0f) FallbackPeakPinSpeed = Mathf.Max(FallbackPeakPinSpeed, st.PinMove / dt);
+                if (TraceStretch > 0 && (st.MaxStretch > 1.5f && entry.Reentry || st.MaxStretch > 3f || st.MaxSpeed > 300f))
+                {
+                    TraceStretch--;
+                    Debug.Log($"ffx cloth trace: {entry.Model} reentry {entry.Reentry} stretch {st.MaxStretch:F1} speed {st.MaxSpeed:F0} start {wasStart} " +
+                        $"snapped {st.Snapped} status {r.Status} frame {frame} last {lastFrame} cut {cut} dt {dt:F3} " +
+                        $"hasGame {st.HasGame} gameAge {_update - st.GameUpdate} pinMove {st.PinMove:F2} limit " +
+                        $"{ClothFallback.PinJumpBind(dt):F1}; {ClothFallback.WorstEdge(st)}");
+                }
                 ClothFallback.Write(st, _texels, at);
                 if (entry.Ci >= 0 && entry.Cur != null && DeviationAfter.Count < 400000)
                 {
@@ -754,11 +774,17 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>Lane B194: off-screen fallback surfaces are skipped (false only for A/B runs: --no-cloth-cull).</summary>
+        /// <summary>Self-test diagnostics: log this many C# cloth steps that end stretched or fast (see StepFallbacks).</summary>
+        internal static int TraceStretch;
         internal static bool CullOffScreen = !GameSettings.Flag("no-cloth-cull");
         private readonly Plane[] _frustum = new Plane[6];
         private bool _culling;
         /// <summary>Lane B194: surfaces that came back on screen and started again (a self-test counts camera turns).</summary>
         public int FallbackReentries { get; set; }
+        /// <summary>Lane B194: highest edge stretch in the frame a surface came back on screen (reset by the self-test).</summary>
+        public float FallbackReentryPeakStretch { get; set; }
+        /// <summary>Lane B194: fastest pin (bind units/s of game time) in a simulated step, against the warp rule's 600.</summary>
+        public float FallbackPeakPinSpeed { get; set; }
 
         /// <summary>
         /// Lane B194: true when this update skipped the C# cloth of a character rooted at <paramref name="root"/>

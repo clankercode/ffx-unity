@@ -60,8 +60,32 @@ namespace FFXU.Runtime.Effects
         internal const float TetherSlack = 1.03f;
         /// <summary>A drawn game-time step above this snaps (a cut, a load, a long hitch).</summary>
         internal const float CutSeconds = 0.35f;
-        /// <summary>A pin that moved farther than this (bind units) in one frame snaps the surface (a warp).</summary>
+        /// <summary>A pin that moved farther than this (bind units) in a paused frame snaps the surface (a warp).</summary>
         internal const float TeleportBind = 40f;
+        /// <summary>
+        /// A pin faster than this (bind units per second of the frame's elapsed game time, before the
+        /// <see cref="StepSeconds"/> cap) snaps the surface: a teleport. Game time, so ×1/×2/×4 alike and a stall's motion
+        /// spread over the stall; the same as the free slots' cap <see cref="MaxSpeedBind"/>, so anything slower the
+        /// cloth can follow.
+        /// </summary>
+        internal const float MaxPinSpeedBind = 600f;
+        /// <summary>Smallest pin move (bind units) that counts as a warp, so very short frames do not snap on jitter.</summary>
+        internal const float PinJumpMinBind = 4f;
+
+        /// <summary>
+        /// The warp rule: a frame of <paramref name="gameDt"/> seconds of game time (uncapped) snaps when a pin moved more
+        /// than max(<see cref="PinJumpMinBind"/>, <see cref="MaxPinSpeedBind"/> × gameDt) bind units; paused (0), more
+        /// than <see cref="TeleportBind"/>.
+        /// </summary>
+        internal static float PinJumpBind(float gameDt) =>
+            gameDt > 0f ? Math.Max(PinJumpMinBind, MaxPinSpeedBind * gameDt) : TeleportBind;
+        /// <summary>
+        /// Edges shorter than this (bind units) are left out of the stretch measure (the solver keeps them): welded pairs
+        /// (some meshes join two vertices at one point, and a 0.003-unit gap there read as 1000×) and near-welds (c106
+        /// has a 0.0053 edge). Even 3× of such an edge is a 0.02-unit gap, not a visible stretch. The census prints, per
+        /// model, how many edges this leaves out and the shortest measured edge (0.020, c006).
+        /// </summary>
+        internal const float WeldedBind = 0.01f;
         /// <summary>Steps of 1/30 s that settle a surface started from its bind pose before it is first drawn.</summary>
         internal const int SettleSteps = 36;
         /// <summary>Largest speed of a free slot (bind units/s).</summary>
@@ -414,9 +438,13 @@ namespace FFXU.Runtime.Effects
             public Vector3[] Offset = Array.Empty<Vector3>();
             // diagnostics of the last step
             public float MaxStretch, MaxSpeed;
+            /// <summary>Farthest a pin moved in the last frame (bind units; see <see cref="PinJumpBind"/>).</summary>
+            public float PinMove;
             /// <summary>Edges measured in the last step and how many were over <see cref="StretchedRatio"/> (diagnostics).</summary>
             public int Edges, Stretched;
             public bool Snapped;
+            /// <summary>The last restart began from the game's own cloth texels (not from this frame's skin).</summary>
+            public bool StartedFromGame;
         }
 
         /// <summary>Keeps the game's texels of this surface (<paramref name="at"/>: where they are in the atlas).</summary>
@@ -719,11 +747,14 @@ namespace FFXU.Runtime.Effects
             var t = st.Topo!;
             st.Snapped = false;
             if (!st.HasSkinPrev) { Array.Copy(st.Skin, st.SkinPrev, t.Count); st.HasSkinPrev = true; }
+            st.PinMove = 0f;
             if (!snap && st.Running)
             {
-                float warp = TeleportBind * st.Scale;
+                float pin2 = 0f;
                 for (int i = 0; i < t.Count; i++)
-                    if (t.Rep[i] >= 0 && t.Pinned[i] && (st.Skin[i] - st.SkinPrev[i]).sqrMagnitude > warp * warp) { snap = true; break; }
+                    if (t.Rep[i] >= 0 && t.Pinned[i]) pin2 = Mathf.Max(pin2, (st.Skin[i] - st.SkinPrev[i]).sqrMagnitude);
+                st.PinMove = st.Scale > 0f ? Mathf.Sqrt(pin2) / st.Scale : 0f;
+                if (st.PinMove > PinJumpBind(dt)) snap = true;
             }
             if (snap || !st.Running)
             {
@@ -748,13 +779,16 @@ namespace FFXU.Runtime.Effects
         /// After <see cref="ClothFallbackJob.Run"/> skinned (and, unless it had to start, stepped) the surface: a start
         /// (first frame, cut, warp, non-finite) runs here as in <see cref="Advance"/>; otherwise the job's diagnostics.
         /// </summary>
-        internal static void AfterJob(State st, ClothFallbackJob.Result r, bool start, uint update)
+        internal static void AfterJob(State st, ClothFallbackJob.Result r, bool start, uint update, bool fresh = false)
         {
             var t = st.Topo!;
             st.Snapped = false;
             if (start || (r.Status & (ClothFallbackJob.NeedsStart | ClothFallbackJob.NotFinite)) != 0)
             {
-                Start(st, update, (r.Status & ClothFallbackJob.NotFinite) != 0 ? 0u : 3u);
+                st.PinMove = r.PinMove;
+                // fresh: the surface comes back from off screen; the game's texels may be from long ago and elsewhere,
+                // so only this update's are used (otherwise it settles from the skin of this frame)
+                Start(st, update, (r.Status & ClothFallbackJob.NotFinite) != 0 || fresh ? 0u : 3u);
                 st.Snapped = true;
                 st.HasSkinPrev = true;
                 Array.Copy(st.Skin, st.SkinPrev, t.Count);
@@ -763,6 +797,7 @@ namespace FFXU.Runtime.Effects
             }
             Array.Copy(st.Skin, st.SkinPrev, t.Count);
             st.MaxStretch = r.MaxStretch; st.MaxSpeed = r.MaxSpeed; st.Edges = r.Edges; st.Stretched = r.Stretched;
+            st.PinMove = r.PinMove;
         }
 
         private static void Start(State st, uint update, uint gameGap)
@@ -770,6 +805,7 @@ namespace FFXU.Runtime.Effects
             var t = st.Topo!;
             bool fromGame = st.HasGame && st.GameCur.Length == t.Count && update >= st.GameUpdate
                 && update - st.GameUpdate <= gameGap;
+            st.StartedFromGame = fromGame;
             for (int i = 0; i < t.Count; i++)
             {
                 st.V[i] = Vector3.zero;
@@ -901,11 +937,12 @@ namespace FFXU.Runtime.Effects
             int edges = 0, over = 0;
             for (int e = 0; e < t.EdgeA.Length; e++)
             {
-                // an edge between two pins follows the skin, not the cloth
-                if (t.Pinned[t.EdgeA[e]] && t.Pinned[t.EdgeB[e]]) continue;
+                // an edge between two pins follows the skin, not the cloth; a welded pair has no rest length
+                if (t.Pinned[t.EdgeA[e]] && t.Pinned[t.EdgeB[e]] || t.EdgeLen[e] < WeldedBind) continue;
                 // against the longer of its rest length and the skinned mesh's own edge this frame: the skin stretches
                 // in some poses (shoulders), and cloth that follows it is not over-stretched
-                float rest = Mathf.Max(t.EdgeLen[e] * st.Scale, Vector3.Distance(st.Skin[t.EdgeA[e]], st.Skin[t.EdgeB[e]]));
+                float rest = Mathf.Max(t.EdgeLen[e] * st.Scale,
+                    Vector3.Distance(st.Skin[t.EdgeA[e]], st.Skin[t.EdgeB[e]]));
                 if (rest <= 1e-6f) continue;
                 float r = Vector3.Distance(st.X[t.EdgeA[e]], st.X[t.EdgeB[e]]) / rest;
                 stretch = Mathf.Max(stretch, r);
@@ -917,6 +954,32 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < t.Count; i++) if (t.Rep[i] >= 0 && !t.Pinned[i]) speed = Mathf.Max(speed, st.V[i].magnitude);
             st.MaxStretch = stretch;
             st.MaxSpeed = st.Scale > 0 ? speed / st.Scale : speed;
+        }
+
+        /// <summary>For the self-test trace: the most stretched edge of the last step (ratio, length, rest, skin length, pins).</summary>
+        internal static string WorstEdge(State st)
+        {
+            var t = st.Topo!;
+            int worst = -1; float best = 0f;
+            for (int e = 0; e < t.EdgeA.Length; e++)
+            {
+                int a = t.EdgeA[e], b = t.EdgeB[e];
+                if (t.Pinned[a] && t.Pinned[b] || t.EdgeLen[e] < WeldedBind) continue;
+                float rest = Mathf.Max(t.EdgeLen[e] * st.Scale, Vector3.Distance(st.Skin[a], st.Skin[b]));
+                if (rest <= 1e-6f) continue;
+                float r = Vector3.Distance(st.X[a], st.X[b]) / rest;
+                if (r > best) { best = r; worst = e; }
+            }
+            int fast = -1; float vmax = 0f;
+            for (int i = 0; i < t.Count; i++)
+                if (t.Rep[i] >= 0 && !t.Pinned[i] && st.V[i].magnitude > vmax) { vmax = st.V[i].magnitude; fast = i; }
+            string fastText = fast < 0 ? "" : $"; fastest slot {fast} {vmax / Mathf.Max(st.Scale, 1e-6f):F0}/s x-skin " +
+                $"{Vector3.Distance(st.X[fast], st.Skin[fast]):F2} anchor {t.Anchor[fast]}";
+            if (worst < 0) return "no edge" + fastText;
+            int ea = t.EdgeA[worst], eb = t.EdgeB[worst];
+            return $"edge {ea}-{eb} ratio {best:F1} len {Vector3.Distance(st.X[ea], st.X[eb]):F3} restLen {t.EdgeLen[worst] * st.Scale:F4} " +
+                $"skinLen {Vector3.Distance(st.Skin[ea], st.Skin[eb]):F4} pinned {t.Pinned[ea]}/{t.Pinned[eb]} rep {t.Rep[ea]}/{t.Rep[eb]} " +
+                $"xa-skin {Vector3.Distance(st.X[ea], st.Skin[ea]):F2} xb-skin {Vector3.Distance(st.X[eb], st.Skin[eb]):F2} scale {st.Scale:F3}" + fastText;
         }
 
         private static bool AllFinite(State st)
