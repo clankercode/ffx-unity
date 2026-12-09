@@ -88,6 +88,7 @@ namespace FFXU.Runtime.DebugTools
         {
             var host = GameHost.Instance;
             if (host == null || !host.Started || host.Game == null) return;
+            if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
             if (_pending is { } run && !_open)
             {
                 _pending = null;

@@ -277,6 +277,17 @@ namespace FFXU.Interop
         public bool SetBattleParty(byte[] party) => ffxu_set_battle_party(_game, party, (uint)party.Length) != 0;
         /// <summary>Self-checks only: party actor <paramref name="actor"/>'s Overdrive gauge full at the first turn menu.</summary>
         public bool SelfCheckFullGauge(int actor) => ffxu_selfcheck_full_gauge(_game, (uint)actor) != 0;
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_selfcheck_unlock_wakka_reels(IntPtr g);
+
+        /// <summary>Self-checks only: unlocks all four of Wakka's Slots Overdrives during a self-check.</summary>
+        public bool SelfCheckUnlockWakkaReels()
+        {
+            if (_game == IntPtr.Zero) return false;
+            try { return ffxu_selfcheck_unlock_wakka_reels(_game) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
         /// <summary>
         /// Development only (lane B92): ends the active battle as a victory through the game's own end-of-battle path
         /// (<c>Native_7034_BtlSetEndForced(2)</c>). Never edits HP. Result appears in <see cref="RequestResults"/>.

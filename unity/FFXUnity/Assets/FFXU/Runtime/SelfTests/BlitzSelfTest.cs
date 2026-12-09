@@ -78,6 +78,10 @@ namespace FFXU.Runtime.SelfTests
         // field is in control, for the contrast check in rooms where the developer save speaks no line (snow, ice)
         private string? _testLine;
         private bool _testLineShown;
+        // lane B184: --blitz-battle=F,G,FM: that battle asked for once the field is in control (devsave 7's Garuda
+        // tutorial, 8,0,4), so --blitz-sizes-bare pictures the battle's own subtitles
+        private int[]? _battle;
+        private bool _battleAsked;
         private string _bareKey = "";
         private int _bareShots;
         // --blitz-talk=MAP:WORKER|MAP@X;Y;Z[,...]: story points the run goes to once it has control in that room: a talk
@@ -156,6 +160,14 @@ namespace FFXU.Runtime.SelfTests
             // lane B180: walk the half-time team menus with the game's cursor and check the match's cards and arrows
             _menus = GameSettings.Flag("blitz-menus");
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
+            if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
+            {
+                var bp = battleArg.Split(',');
+                var b = new int[3];
+                for (int i = 0; i < bp.Length && i < 3; i++)
+                    int.TryParse(bp[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out b[i]);
+                _battle = b;
+            }
             _talks.AddRange(ParseTalks(GameSettings.Arg("blitz-talk")));
             if (GameSettings.Arg("blitz-sizes") is { Length: > 0 } sizes)
                 foreach (var one in sizes.Split(','))
@@ -221,6 +233,14 @@ namespace FFXU.Runtime.SelfTests
                             lastChange = Time.realtimeSinceStartupAsDouble;
                             break;
                         }
+                if (_battle != null && !_battleAsked && s.World.PlayerControl && !s.World.Fading && s.Messages.Count == 0
+                    && now - lastChange > 2)
+                {
+                    _battleAsked = true;
+                    bool asked = host.Game!.RequestBattle(_battle[0], _battle[1], _battle[2]);
+                    Log($"battle {_battle[0]},{_battle[1]},{_battle[2]} {(asked ? "asked" : "refused: " + host.Game.LastError)}");
+                    lastChange = Time.realtimeSinceStartupAsDouble;
+                }
                 bool inMatch = IsInMatchRoom(s.World.Map, s.World.Event);
                 // any bltz event (the matches and the tutorial): the radar's steps (sizes, cost, pictures) run there
                 bool inBltz = s.World.Event.IndexOf("bltz", StringComparison.Ordinal) >= 0;
@@ -307,6 +327,11 @@ namespace FFXU.Runtime.SelfTests
                     Log($"test line drawn bare at 256,448 in room {s.World.Map}");
                     yield return null;
                     yield return null;
+                    // lane B184: --blitz-cost with a test line measures the frame with the bare line up (main-thread work,
+                    // render thread, GPU); run once with --subtitle-background=on and once off for the band's cost
+                    if (_costSeconds > 0)
+                        yield return MeasureCost(FFXU.Runtime.UI.MessageView.BandWanted() ? "subtitle-band" : "subtitle-clear",
+                            host, Math.Min(_costSeconds, 20));
                 }
                 // the sizes and looks once the radar is up in open play (after the cost window, which they would disturb);
                 // with --blitz-sizes-bare, at the first fully drawn bare window instead (subtitles, prompts: any room)

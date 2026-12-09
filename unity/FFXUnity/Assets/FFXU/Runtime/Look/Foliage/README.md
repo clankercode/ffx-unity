@@ -113,10 +113,30 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
   FFXU has not shown yet (StateView3D waits for its map or characters while the game runs on and starts its fade-in)
   keeps that black drawn until it shows (at most 3 s), and then holds as above. Uncovered arrivals (warps), Classic,
   Foliage Off and rooms with nothing to set up never hold. `--no-foliage-hold` (or `--no-hold`) turns it off.
+- Lane B179 (`field-flora`):
+  - **Biome-driven flora kinds (`FloraBiome`, `FloraBiomeRules`):** each room's biome (`Field` vs `Forest`) is derived
+    from its own shelter profile (`FoliageWindTable`) and measured census geometry (water, tall canopy leaf materials
+    and triangles vs grassy ground/grass triangles), never a room list; `tools/foliage-census.py` applies the same rule
+    offline. Dense forests (`klyt`, `mcfr`), sheltered wooded valleys (`genk`), and wet tropical jungles (`bsil00/01/03/04/05/07`)
+    keep woodland ferns, 3D ferns, and crevice ferns unchanged. Open grass fields (Mi'ihen `mihn*`, Calm Lands `nagi00`,
+    Besaid slopes & village `bsil02/06`, `bsvr00/01`, Thunder Plains `kami*`, Mushroom Rock `kino*`) generate zero ferns:
+    `FloraGroundCover` replaces ferns with tall arching meadow-grass tufts (`FieldTuftMesh`), `FloraBushes` replaces 3D
+    ferns at grass-card anchors with tall grass clumps (`TallGrassClumpMesh`), `FloraDetail` raises wildflower and
+    seed-head density on walkable field ground, and `FloraJointPlants` replaces crevice ferns with grass tufts.
+  - **Cutscenes & post-battle/cutscene visibility recovery (`FloraVisibilityGate`):** `FoliageRuntime` never gates
+    drawing on `PlayerControl` (cutscenes draw flora at the same density). When a room loads or unparks from battle
+    with all non-sky renderers disabled (`m.Drawn == false` during the fade-in), `FoliageRuntime` defers setup (without
+    pause-locking the game) until the first non-sky part becomes visible (1.5 s safety cap), tracks `MapParts`
+    reference reloads, and monotonically rebuilds once if previously hidden flora-relevant parts turn visible later.
+    Dev flags `--flora-legacy-biome` and `--flora-legacy-visibility` restore pre-B179 behaviour for A/B checks.
 
 ## Checks
 
-- `tools/unity.sh test`: `FoliageRulesTests`, `FoliageGrassTests`, `FloraTests`, `FoliageRevealHoldTests`, `LevelImportGuardTests`.
+- `tools/unity.sh test EditMode "Foliage|Flora|KilikaFlora"`: `FoliageRulesTests`, `FoliageGrassTests`, `FloraTests`, `FoliageRevealHoldTests`, `FoliageBudgetSplitterTests`.
+- Battle-return & cutscene checks (lane B179): `--selftest-foliage=DIR --devsave=32 --foliage-return-check` (launches
+  and wins a battle, verifies zero ferns in `mihn00` and full flora preserved on return; fails with
+  `--flora-legacy-visibility`); `--selftest-foliage=DIR --devsave=32 --foliage-cutscene-check` (walks into a `mihn00`
+  cutscene, verifies flora draws during the cutscene and survives returning to the field).
 - Pop-in (lane B141): each room line in `report.txt` ends `pop-in Nf uncovered before the reveal (hold M ms)`;
   `--foliage-popin-check` fails a planted room with N above 0. `--foliage-room-clip=S` reports the same for bsil00 to bsil02.
 - Distances (lane B141): `--foliage-distance-ab=S` takes a held picture of each room at 1x and 2x (and each

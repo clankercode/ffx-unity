@@ -15,7 +15,7 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// <see cref="GearCompareModel"/> comparison pane, exact stat preview deltas, hover-only compare preview,
     /// HP/MP drop confirmation modal, and B29-compliant input driving via <see cref="EquipmentDriver"/>.
     /// </summary>
-    internal sealed class EquipmentPage : IFieldMenuPage
+    internal sealed class EquipmentPage : IFieldMenuPage, IDisposable
     {
         private const float StickDeadzone = 0.55f;
         private const byte TapMaskUp = 0x01;
@@ -60,6 +60,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly Label[] _compareWornRows = new Label[GearCompareModel.Rows];
         private readonly Label[] _compareSelRows = new Label[GearCompareModel.Rows];
 
+        // B182: the highlighted piece in 3D, lower right beside the comparison.
+        private readonly EquipmentPreview _preview;
+
         // HP/MP drop confirmation modal.
         private readonly VisualElement _modalScrim, _dialogCard;
         private readonly Label _dialogPrompt;
@@ -99,6 +102,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal Button MemberElement(int index) => _memberButtons[index];
         internal Button DialogButton(bool yes) => yes ? _dialogYes : _dialogNo;
         internal int HoveredGameIndex => _hoveredGameIndex;
+        internal EquipmentPreview Preview => _preview;
 
         internal EquipmentPage(VisualElement safe, Ui? ui)
         {
@@ -247,7 +251,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             _compareBox = new VisualElement { name = "equip-compare" };
             _compareBox.AddToClassList("equip-card");
             _compareBox.AddToClassList("equip-compare");
-            rightCol.Add(_compareBox);
+            // B182: the comparison and the 3D preview share the column's foot; the row is always there, so the list
+            // keeps its height whether the comparison shows or not.
+            var lower = new VisualElement { name = "equip-lower", pickingMode = PickingMode.Ignore };
+            lower.AddToClassList("equip-lower");
+            rightCol.Add(lower);
+            lower.Add(_compareBox);
 
             var cmpHead = new VisualElement();
             cmpHead.AddToClassList("equip-compare-head");
@@ -271,6 +280,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _compareStats = Ui.Label(_compareBox, "equip-cmp-stats", "");
             _compareFormula = Ui.Label(_compareBox, "equip-cmp-formula", "");
             Ui.Show(_compareBox, false);
+            _preview = new EquipmentPreview(lower);
 
             // ---- Footer ----
             var footer = new VisualElement { name = "equip-footer" };
@@ -465,6 +475,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 _open = false;
                 _hasChangeKey = false;
+                _preview.Release();
                 Ui.Show(_layer, false);
                 return;
             }
@@ -490,6 +501,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+            if (menuOpen && !effectiveBlocked) TickPreview();
+            else if (_open) _preview.Pause();
             bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0) && PlayerActedThisFrame();
             if (!menuOpen || effectiveBlocked)
                 ClearOwnedTaps(host, TapMaskAll);
@@ -558,6 +571,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             ClearOwnedTaps(_lastHost, TapMaskAll);
             _driver.Reset();
             _state.Clear();
+            _preview.Release();
             Ui.Show(_modalScrim, false);
             Ui.Show(_layer, false);
             if (_wasOpenLogged)
@@ -566,6 +580,23 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Debug.Log("ffx equipment: closed");
             }
         }
+
+        /// <summary>Releases GPU/stage resources and unsubscribes render hooks when the UI shuts down.</summary>
+        public void Dispose()
+        {
+            Hide();
+            _preview.Dispose();
+        }
+
+        /// <summary>B182: turns the preview's model and advances its load (every frame while the page is open).</summary>
+        private void TickPreview()
+        {
+            _preview.Stage.Backdrop = Looks.LiveLook.Classic ? ClassicPreviewBackdrop : RemasteredPreviewBackdrop;
+            _preview.Tick(Time.unscaledDeltaTime);
+        }
+
+        private static readonly Color RemasteredPreviewBackdrop = new Color32(10, 30, 40, 255);
+        private static readonly Color ClassicPreviewBackdrop = new Color32(10, 14, 42, 255);
 
         // ---- Pointer & wheel handlers ----
 
@@ -782,6 +813,11 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Ui.Show(_compareFormula, hasFormula);
                 if (hasFormula) Ui.Text(_compareFormula, _model.CompareFormulaText);
             }
+
+            // B182: the 3D preview shows what the comparison inspects, or the focused slot's worn piece.
+            bool inspect = _model.ListOpen && _model.InspectIndex >= 0 && _model.InspectIndex < _state.Entries.Count;
+            _preview.Show(inspect ? _state.Entries[_model.InspectIndex]
+                : _model.AltMode == 0 ? _state.WornWeapon : _state.WornArmour);
 
             // Footer.
             Ui.Text(_help, _model.HelpText);

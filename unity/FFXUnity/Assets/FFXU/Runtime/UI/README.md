@@ -596,6 +596,26 @@ Player check: `--selftest-name-entry` (with `--devsave=N` or `--loadpack=PATH`, 
 rules, captures `--name-entry-shots=DIR`, submits a custom name (default `Blitz`,
 override with `--name-entry-value=NAME`), and verifies `Save.Members[target].Name`.
 
+### Direct character & aeon rename (`CharacterRenameView`, `StatusPage`)
+
+Players can rename Tidus, all other party members (`0..=7`, including guest Seymour),
+and all 10 aeons (`8..=17`: Valefor through Mindy) at any time once a save is loaded,
+from two menu entry points:
+
+- **Esc › Rename characters** (`PauseView` Home row + `CharacterRenameView`): opens a
+  categorized Party / Aeons list over the paused menu backdrop, defaulting to
+  joined/unlocked characters with a **Show all** toggle (`Tab` / gamepad `Y`/`△`) to
+  view or pre-rename all 18 slots.
+- **Triangle › Status › Rename** (`StatusPage`): a **Rename** button in the Status
+  footer (or pressing `R`) renames the currently viewed party member or aeon directly.
+
+Both open `NameEntryView` in cancellable manual mode using the active language's
+allowed key tables and byte/character limits from `ffxu_char_rename_catalog`. Applying
+a name (`ffxu_char_rename_apply`) writes the 20-byte `g_SaveChrNames` slot (setting
+`+0x12` language and `+0x13` default-match flag; blank text or the default name
+restores the default) and mirrors it to active battle RAM (`actor + 0x540`) without
+triggering story aeon achievement unlocks. Changes persist on the next save.
+
 ### Fast unvoiced message skip (`MessageSkip`, lane B98)
 
 Long unvoiced field dialogue lines are locked by the game's `TOTextScrollStep` text

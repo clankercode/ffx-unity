@@ -137,6 +137,32 @@
 .name-entry-confirm:disabled, .name-entry-confirm:disabled:hover, .name-entry-confirm:disabled.save-button-selected, .name-entry-confirm:disabled.save-button-selected:hover, .name-entry-confirm-disabled, .name-entry-confirm-disabled:hover, .name-entry-confirm-disabled.save-button-selected, .name-entry-confirm-disabled.save-button-selected:hover { background-color: #243034; border-color: #56676b; color: #879497; opacity: 0.6; }
 .name-entry-help { color: #ace0d4; font-size: 14px; margin: 2px 0 0 2px; white-space: normal; }
 
+/* Character & aeon rename page (Esc › Rename characters). */
+.char-rename-dimmer { background-color: rgba(6, 21, 28, 0.56); justify-content: center; align-items: center; }
+.char-rename-panel { max-width: 780px; min-width: 560px; max-height: 86%; padding: 20px 24px 18px 24px; }
+.char-rename-header { flex-direction: row; align-items: flex-start; justify-content: space-between; margin-bottom: 10px; }
+.char-rename-title-col { flex-grow: 1; flex-shrink: 1; margin-right: 12px; }
+.char-rename-title { color: #f1e9cd; font-size: 26px; -unity-font-style: bold; margin: 0 0 4px 0; }
+.char-rename-subtitle { color: #b1dccc; font-size: 15px; margin: 0; white-space: normal; }
+.char-rename-filter { min-width: 180px; height: 36px; padding: 4px 14px; font-size: 14px; flex-shrink: 0; }
+.char-rename-notice { color: #f3c787; font-size: 15px; margin: 0 0 8px 2px; white-space: normal; }
+.char-rename-scroll { flex-grow: 1; flex-shrink: 1; min-height: 180px; max-height: 460px; margin-bottom: 12px; }
+.char-rename-list { flex-direction: column; padding-right: 6px; }
+.char-rename-section { color: #87cec0; font-size: 15px; -unity-font-style: bold; margin: 8px 0 4px 2px; }
+.char-rename-row { flex-direction: row; align-items: center; justify-content: space-between; min-height: 42px; padding: 6px 14px; margin: 2px 0; background-color: #163742; border-width: 1px; border-color: #365e64; border-radius: 4px; }
+.char-rename-row:hover, .char-rename-row.ui-row-selected { background-color: #245059; border-color: #f3c787; }
+.char-rename-row-unjoined { opacity: 0.78; }
+.char-rename-row-left { flex-direction: row; align-items: baseline; flex-grow: 1; flex-shrink: 1; }
+.char-rename-row-name { color: #f4f5ec; font-size: 19px; -unity-font-style: bold; margin: 0 10px 0 0; }
+.char-rename-row-default { color: #9fc5bc; font-size: 14px; margin: 0; }
+.char-rename-row-right { flex-direction: row; align-items: center; flex-shrink: 0; }
+.char-rename-badge { color: #b1dccc; font-size: 13px; background-color: #0e2630; border-width: 1px; border-color: #3a646b; border-radius: 3px; padding: 2px 8px; margin: 0 0 0 6px; }
+.char-rename-badge-custom { color: #ffe1aa; font-size: 13px; background-color: #2a473e; border-width: 1px; border-color: #84c8ba; border-radius: 3px; padding: 2px 8px; margin: 0 0 0 6px; }
+.char-rename-empty { color: #9fc5bc; font-size: 15px; margin: 6px 2px 10px 2px; white-space: normal; }
+.char-rename-footer { flex-direction: row; align-items: center; justify-content: space-between; margin-top: 2px; }
+.char-rename-help { color: #ace0d4; font-size: 14px; flex-grow: 1; flex-shrink: 1; margin: 0 12px 0 2px; white-space: normal; }
+.char-rename-buttons { flex-direction: row; flex-shrink: 0; }
+
 /* Lane B144 (text-wrap): every multiline text field wraps at word boundaries (and breaks long words without spaces)
    and styles its vertical scrollbar to match the panel palette. Unity uses --multiline when verticalScrollerVisibility
    is Hidden and --multiline--scroll-view when Auto or AlwaysVisible, so both selectors are covered. */
@@ -251,9 +277,11 @@
     -unity-background-image-tint-color: rgba(255, 255, 255, 1);
     -unity-background-scale-mode: stretch-to-fill;
 }
+/* lane B184: the game's subtitle text (a clear semibold face, set in code: MessageView SetBare / Ui.SubtitleFont) with a
+   dark outline and a soft drop shadow, so it reads on bright and dark scenes alike without a band behind it */
 .message-bare Label {
-    color: #f4f5ec;
-    -unity-text-outline-width: 1.5px;
-    -unity-text-outline-color: rgba(8, 24, 34, 0.95);
-    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+    color: #f6f6f0;
+    -unity-text-outline-width: 2px;
+    -unity-text-outline-color: rgba(6, 12, 18, 0.92);
+    text-shadow: 1px 2px 3px rgba(0, 0, 0, 0.85);
 }

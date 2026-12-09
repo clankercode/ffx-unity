@@ -113,8 +113,11 @@ zero work while Formation is closed). `EquipmentState` (`ffxu_equipment_state`, 
 caller-reused buffer (lock-free, zero work while Equipment is closed). `WeaponModel` (`ffxu_weapon_model`, `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps a piece of gear's
 `w_name` + owner record to its `chr/wep/wNNN` 3D model number (zero when none). `ItemIcon` (`ffxu_item_icon`,
 `FfxGame.Content.cs`, `native/include/ffx_unity_classic.h`) maps an item id (`0x2000..0x2fff`) to its 2D menu icon
-index on sheet `0x3dc0` from `item.bin` byte `+0x14` (`-1` when unavailable). The native library exports 189
-`ffxu_*` symbols at this revision (`nm -D`).
+index on sheet `0x3dc0` from `item.bin` byte `+0x14` (`-1` when unavailable). Direct character and aeon
+renaming (`RefreshCharRenameCatalog`, `CharRenameSeq`, `CharRenameCatalog`, `ApplyCharRename` in
+`FfxGame.NameEntry.cs`, `native/include/ffx_unity_name_entry.h`) reads all 18 `g_SaveChrNames` slots
+and active-language key tables and writes validated names on the game thread (including while paused).
+The native library exports 230 `ffxu_*` symbols at this revision (`nm -D`).
 
 Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker. `ClassicRecentJson` (`ffxu_classic_recent`, `abi/import_recent.rs`) lists the latest classic imports and their state for the loading screen; any thread.
 
