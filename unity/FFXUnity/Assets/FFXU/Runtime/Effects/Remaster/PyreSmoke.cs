@@ -22,7 +22,7 @@ namespace FFXU.Runtime.Effects.Remaster
     /// effects, where the game draws its own pyreflies. Nothing is allocated per frame.
     /// </para>
     /// </summary>
-    public sealed class PyreSmoke : EffectReplacement
+    public sealed partial class PyreSmoke : EffectReplacement
     {
         public const string ShaderName = "FFXU/Remaster/PyreSmoke";
         /// <summary>The fiends that can be dying at once (a battle has at most eight), and the lights of a small fiend's death.</summary>
@@ -729,12 +729,13 @@ namespace FFXU.Runtime.Effects.Remaster
             pos.Clear(); a.Clear(); b.Clear(); c.Clear(); idx.Clear();
             for (int i = 0; i < _vertexCount; i++)
             {
-                pos.Add(_vertices[i].Position);
-                a.Add(_vertices[i].A);
-                b.Add(_vertices[i].B);
-                c.Add(_vertices[i].C);
+                var v = _builtByJobs ? _jVertices[i] : _vertices[i];
+                pos.Add(v.Position);
+                a.Add(v.A);
+                b.Add(v.B);
+                c.Add(v.C);
             }
-            for (int i = 0; i < _indexCount; i++) idx.Add(_indices[i]);
+            for (int i = 0; i < _indexCount; i++) idx.Add(_builtByJobs ? _jIndices[i] : _indices[i]);
         }
 
         /// <summary>Whether <paramref name="handle"/> still names a live placed fly (a <see cref="Kill"/> drops them all).</summary>
@@ -873,11 +874,41 @@ namespace FFXU.Runtime.Effects.Remaster
         private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds
             | MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontResetBoneBounds;
 
-        // every burst's smoke, lights and flash into the one mesh
+        // every burst's smoke, lights and flash into the one mesh: by the Burst jobs (PyreSmoke.Jobs.cs, lane B202), or
+        // by the managed build below, the reference they follow
         private void Build(Camera camera, bool gamma)
         {
             Builds++;
             RecordBuiltCamera(camera, gamma);
+            _builtByJobs = UseJobs;
+            if (_builtByJobs)
+            {
+                BuildJobs(camera);
+                if (Verify) VerifyJobs(camera);
+            }
+            else BuildManaged(camera);
+            if (_vertexCount > 0 && _indexCount > 0)
+            {
+                if (_builtByJobs)
+                {
+                    _mesh.SetVertexBufferData(_jVertices, 0, 0, _vertexCount, 0, Quiet);
+                    _mesh.SetIndexBufferData(_jIndices, 0, 0, _indexCount, Quiet);
+                }
+                else
+                {
+                    _mesh.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
+                    _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
+                }
+                // the vertex range by hand: DontRecalculateBounds leaves it 0, and GL draws by it (DistortionView, MapMarkers)
+                _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
+                _material.SetFloat(GammaId, gamma ? 1 : 0);
+                _material.SetFloat(TimeId, (float)(_clock % 1000.0));
+            }
+        }
+
+        // the managed build into _vertices/_indices (the jobs' reference; --pyre-smoke-managed draws with it)
+        private void BuildManaged(Camera camera)
+        {
             var eye = camera.transform;
             Vector3 eyeAt = eye.position, forward = eye.forward, right = eye.right, up = eye.up;
             // world units a pixel of a 540-line picture is wide, at distance 1
@@ -943,15 +974,6 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             MostLights = Math.Max(MostLights, lights);
             PlacedCulled = _placed != null && _placedActiveCount > 0 ? PlacedCulledNow : 0;
-            if (_vertexCount > 0 && _indexCount > 0)
-            {
-                _mesh.SetVertexBufferData(_vertices, 0, 0, _vertexCount, 0, Quiet);
-                _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
-                // the vertex range by hand: DontRecalculateBounds leaves it 0, and GL draws by it (DistortionView, MapMarkers)
-                _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
-                _material.SetFloat(GammaId, gamma ? 1 : 0);
-                _material.SetFloat(TimeId, (float)(_clock % 1000.0));
-            }
         }
 
         private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b)
@@ -1344,6 +1366,7 @@ namespace FFXU.Runtime.Effects.Remaster
             CoreUtils.Destroy(_mesh);
             CoreUtils.Destroy(_material);
             _mesh = null; _material = null;
+            DisposeJobBuffers();
         }
     }
 

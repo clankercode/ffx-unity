@@ -8,6 +8,7 @@
 //   --fp-cost=S                       S seconds each of pyreflies Classic / Remastered / Classic in the first room
 //   --fp-speed=X                      the game's speed while in the rooms (default 1)
 //   --fp-cam=fx,fy,fz,ax,ay,az[,fov]  a fixed camera for the clip and pictures (default: the game's); auto: aimed at the cards
+//   --fp-jobs-ab                      at the held frame, PyreSmoke's managed and Burst builds: a picture of each and a diff
 //
 // For each room: every pyrefly-art draw of the capture by program and texture (census.tsv), and the cards, flies and
 // hidden draws then; held paused, a picture with the game's cards (pyreflies Classic) and one with FFXU's
@@ -40,6 +41,7 @@ namespace FFXU.Runtime.Looks.Fire
         private string _outDir = "";
         private readonly List<Room> _rooms = new();
         private float _dwell = 6f, _costSeconds;
+        private bool _jobsAb;
         private int _clipFrames;
         private bool _clipBoth;
         private readonly List<BenchCost> _probeCosts = new();
@@ -80,6 +82,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (float.TryParse(GameSettings.Arg("fp-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out float c) && c > 0) t._costSeconds = c;
             t._clipFrames = Math.Clamp(GameSettings.Int("fp-clip", 0), 0, 1800);
             t._clipBoth = GameSettings.Flag("fp-clip-both");
+            t._jobsAb = GameSettings.Flag("fp-jobs-ab");
             if (double.TryParse(GameSettings.Arg("fp-speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out double s) && s > 0) t._speed = s;
             t._autoCam = string.Equals(GameSettings.Arg("fp-cam"), "auto", StringComparison.OrdinalIgnoreCase);
             var cam = GameSettings.Arg("fp-cam")?.Split(',');
@@ -181,6 +184,7 @@ namespace FFXU.Runtime.Looks.Fire
                 string map = FieldPyreflyArt.MapCodeOf(s.World.Level) ?? "?";
                 Census(effects.Draw, fire.FieldPyreflies, room.Label, s, tsv, summary, maxCards, maxFlies);
                 yield return Shot(Path.Combine(_outDir, $"{room.Label}-{map}-remastered.png"));
+                if (_jobsAb) yield return JobsAb(Path.Combine(_outDir, $"{room.Label}-{map}"));
                 bool was = EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
                 EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);
                 effects.Draw.RequestRebuild();
@@ -403,6 +407,28 @@ namespace FFXU.Runtime.Looks.Fire
             foreach (double x in v) sum += x;
             mean = sum / v.Count;
             p95 = v[Math.Min(v.Count - 1, (int)(v.Count * 0.95))];
+        }
+
+        // lane B202 (--fp-jobs-ab): the held frame's mesh built by the managed reference and by the Burst jobs, a picture
+        // of each, and the two meshes compared
+        private IEnumerator JobsAb(string stem)
+        {
+            if (EffectReplacements.Find(EffectReplacements.DeathKey) is not PyreSmoke smoke) { _failures.Add("jobs A/B: no PyreSmoke"); yield break; }
+            bool jobs = smoke.UseJobs;
+            smoke.ForceBuild(false);
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return Shot(stem + "-managed.png");
+            smoke.ForceBuild(true);
+            for (int i = 0; i < 3; i++) yield return null;
+            yield return Shot(stem + "-jobs.png");
+            if (smoke.CompareBuildsNow(out int verts, out bool same, out float diff))
+            {
+                Log($"jobs A/B {Path.GetFileName(stem)}: {verts} vertices, counts and indices {(same ? "match" : "DIFFER")}, largest attribute difference {diff:G4}");
+                if (!same || diff > 1e-2f) _failures.Add($"{Path.GetFileName(stem)}: jobs mesh differs (counts {(same ? "match" : "differ")}, largest {diff:G4})");
+            }
+            else Log($"jobs A/B {Path.GetFileName(stem)}: nothing to build");
+            smoke.ForceBuild(jobs);
+            yield return null;
         }
 
         private static IEnumerator Shot(string path)

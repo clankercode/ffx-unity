@@ -283,6 +283,15 @@ room in the look being run (`--pyreflies=classic` for the game's) under `DIR/cli
 (main-thread work, render thread, GPU: mean and p95) into `DIR/cost.txt`; `--fp-cam=fx,fy,fz,ax,ay,az[,fov]` holds a
 free camera (`--fp-cam=auto` aims one at the densest group of cards for the clip and the pictures and logs it as a fixed `--fp-cam` for the other look). It fails when a draw that is not pyrefly art is hidden, when cards have no flies, or when a fly is more
 than 0.75 units from its card.
+`--fp-jobs-ab` (lane B202) builds the held frame's PyreSmoke mesh both ways, the managed reference and the Burst jobs,
+keeps `<label>-<map>-managed.png` and `-jobs.png`, and fails when the meshes' counts or indices differ or a vertex
+attribute differs by more than 0.002.
+
+**PyreSmoke's build (lane B202).** Every PyreSmoke user (deaths, the opening, field pyreflies) builds its mesh with
+Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws with the managed reference build
+instead (before/after costs from one player), and `--pyre-smoke-verify` builds every frame both ways and logs
+`ffxu pyre-smoke verify:` every 600 builds (count or index mismatches, vertices off by more than 0.001, the largest
+attribute difference); it costs the managed build again, so never measure with it.
 
 ## Live look check
 
