@@ -19,7 +19,7 @@ namespace FFXU.Runtime.Looks.Flora
             public float Seed;
             public Vector2 Uv;
             public float Scale;
-            public float Kind; // 0 = small fern rosette, 1 = clover/leafy ground cover
+            public float Kind; // 0 = small fern rosette, 1 = clover/leafy ground cover, 2 = tall field grass tuft
             public Vector4 Colour;
         }
 
@@ -37,20 +37,22 @@ namespace FFXU.Runtime.Looks.Flora
         private sealed class Group
         {
             public Material Source = null!;
-            public int FernStart, FernCount, CloverStart, CloverCount;
+            public int FernStart, FernCount, CloverStart, CloverCount, TuftStart, TuftCount;
             public readonly MaterialPropertyBlock FernBlock = new MaterialPropertyBlock();
             public readonly MaterialPropertyBlock CloverBlock = new MaterialPropertyBlock();
+            public readonly MaterialPropertyBlock TuftBlock = new MaterialPropertyBlock();
         }
 
         private readonly Material? _material;
-        private readonly Mesh _fernMesh, _cloverMesh;
+        private readonly Mesh _fernMesh, _cloverMesh, _tuftMesh;
         private bool _atlasBound;
         private readonly List<Group> _groups = new List<Group>();
         private GraphicsBuffer? _buffer;
 
         public int Ferns { get; private set; }
         public int Clovers { get; private set; }
-        public int Total => Ferns + Clovers;
+        public int TallTufts { get; private set; }
+        public int Total => Ferns + Clovers + TallTufts;
         public float MaxDistance { get; set; } = 300f;
         public int MaxItems { get; set; } = 14000;
 
@@ -64,6 +66,7 @@ namespace FFXU.Runtime.Looks.Flora
             }
             _fernMesh = SmallFernMesh();
             _cloverMesh = CloverMesh();
+            _tuftMesh = FieldTuftMesh();
         }
 
         private void EnsureAtlas()
@@ -73,13 +76,15 @@ namespace FFXU.Runtime.Looks.Flora
             _atlasBound = true;
         }
 
-        public void Build(IReadOnlyList<FoliageGrass.Ground> ground, float density, Func<Vector3, bool>? onGround, FloraEdgeMap? edges)
+        public void Build(IReadOnlyList<FoliageGrass.Ground> ground, float density, Func<Vector3, bool>? onGround, FloraEdgeMap? edges,
+            FloraBiome biome = FloraBiome.Forest)
         {
             Clear();
             if (ground == null || ground.Count == 0 || density <= 0f) return;
+            bool allowFerns = FloraBiomeRules.AllowsFerns(biome);
 
             var meshes = new Dictionary<Mesh, (Vector3[] V, Vector3[] N, Vector2[] Uv0, Vector2[] Uv1, Color[] C)>();
-            var byMat = new Dictionary<Material, (List<Item> Ferns, List<Item> Clovers)>();
+            var byMat = new Dictionary<Material, (List<Item> Ferns, List<Item> Clovers, List<Item> Tufts)>();
             var matOrder = new List<Material>();
 
             float totalArea = 0f;
@@ -104,22 +109,24 @@ namespace FFXU.Runtime.Looks.Flora
             {
                 if (!byMat.TryGetValue(s.G.Material, out var lists))
                 {
-                    lists = (new List<Item>(), new List<Item>());
+                    lists = (new List<Item>(), new List<Item>(), new List<Item>());
                     byMat[s.G.Material] = lists;
                     matOrder.Add(s.G.Material);
                 }
-                int fBefore = lists.Ferns.Count, cBefore = lists.Clovers.Count;
-                Scatter(s.V, s.Uv, s.C, s.N, s.Tris, s.M, density, edges, lists.Ferns, lists.Clovers);
+                int fBefore = lists.Ferns.Count, cBefore = lists.Clovers.Count, tBefore = lists.Tufts.Count;
+                Scatter(s.V, s.Uv, s.C, s.N, s.Tris, s.M, density, edges, lists.Ferns, lists.Clovers, lists.Tufts, allowFerns);
                 if (onGround != null)
                 {
-                    int fTotal = lists.Ferns.Count - fBefore, cTotal = lists.Clovers.Count - cBefore;
+                    int fTotal = lists.Ferns.Count - fBefore, cTotal = lists.Clovers.Count - cBefore, tTotal = lists.Tufts.Count - tBefore;
                     int fKept = FilterGround(lists.Ferns, fBefore, onGround);
                     int cKept = FilterGround(lists.Clovers, cBefore, onGround);
-                    int total = fTotal + cTotal, kept = fKept + cKept;
+                    int tKept = FilterGround(lists.Tufts, tBefore, onGround);
+                    int total = fTotal + cTotal + tTotal, kept = fKept + cKept + tKept;
                     if (total > 0 && kept < total * .4f)
                     {
                         lists.Ferns.RemoveRange(fBefore, lists.Ferns.Count - fBefore);
                         lists.Clovers.RemoveRange(cBefore, lists.Clovers.Count - cBefore);
+                        lists.Tufts.RemoveRange(tBefore, lists.Tufts.Count - tBefore);
                     }
                 }
             }
@@ -127,15 +134,18 @@ namespace FFXU.Runtime.Looks.Flora
             var all = new List<Item>();
             foreach (var mat in matOrder)
             {
-                var (ferns, clovers) = byMat[mat];
-                if (ferns.Count == 0 && clovers.Count == 0) continue;
+                var (ferns, clovers, tufts) = byMat[mat];
+                if (ferns.Count == 0 && clovers.Count == 0 && tufts.Count == 0) continue;
                 var g = new Group { Source = mat };
                 g.FernStart = all.Count; g.FernCount = ferns.Count;
                 all.AddRange(ferns);
                 g.CloverStart = all.Count; g.CloverCount = clovers.Count;
                 all.AddRange(clovers);
+                g.TuftStart = all.Count; g.TuftCount = tufts.Count;
+                all.AddRange(tufts);
                 Ferns += ferns.Count;
                 Clovers += clovers.Count;
+                TallTufts += tufts.Count;
                 _groups.Add(g);
             }
             if (all.Count > 0 && _material != null)
@@ -149,61 +159,68 @@ namespace FFXU.Runtime.Looks.Flora
         internal sealed class BuiltData
         {
             public readonly List<Item> AllItems = new List<Item>();
-            public readonly List<(int MaterialIndex, int FernStart, int FernCount, int CloverStart, int CloverCount)> Groups = new();
-            public int Ferns, Clovers;
+            public readonly List<(int MaterialIndex, int FernStart, int FernCount, int CloverStart, int CloverCount, int TuftStart, int TuftCount)> Groups = new();
+            public int Ferns, Clovers, TallTufts;
         }
 
-        /// <summary>Lane B83: thread-safe worker computation of ground cover over pre-extracted ground submeshes.</summary>
+        /// <summary>Lane B83/B179: thread-safe worker computation of biome-appropriate ground cover over pre-extracted ground submeshes.</summary>
         internal static BuiltData ComputeData(
             IReadOnlyList<FoliageGrass.ExtractedGround> sources, float density, int maxItems,
-            Func<Vector3, bool>? onGround, FloraEdgeMap? edges)
+            Func<Vector3, bool>? onGround, FloraEdgeMap? edges, FloraBiome biome = FloraBiome.Forest)
         {
             var result = new BuiltData();
             if (sources == null || sources.Count == 0 || density <= 0f) return result;
+            bool allowFerns = FloraBiomeRules.AllowsFerns(biome);
 
             float totalArea = 0f;
             for (int i = 0; i < sources.Count; i++)
                 totalArea += FoliageGrass.UpArea(sources[i].Vertices, sources[i].Triangles, sources[i].Normals, sources[i].LocalToWorld);
             if (totalArea > 0f && maxItems > 0) density = Mathf.Min(density, maxItems / totalArea);
 
-            var byMat = new Dictionary<int, (List<Item> Ferns, List<Item> Clovers)>();
+            var byMat = new Dictionary<int, (List<Item> Ferns, List<Item> Clovers, List<Item> Tufts)>();
             var matOrder = new List<int>();
             for (int i = 0; i < sources.Count; i++)
             {
                 var s = sources[i];
                 if (!byMat.TryGetValue(s.MaterialIndex, out var lists))
                 {
-                    lists = (new List<Item>(), new List<Item>());
+                    lists = (new List<Item>(), new List<Item>(), new List<Item>());
                     byMat[s.MaterialIndex] = lists;
                     matOrder.Add(s.MaterialIndex);
                 }
-                int fBefore = lists.Ferns.Count, cBefore = lists.Clovers.Count;
-                Scatter(s.Vertices, s.Uvs, s.Colours, s.Normals, s.Triangles, s.LocalToWorld, density, edges, lists.Ferns, lists.Clovers);
+                int fBefore = lists.Ferns.Count, cBefore = lists.Clovers.Count, tBefore = lists.Tufts.Count;
+                Scatter(s.Vertices, s.Uvs, s.Colours, s.Normals, s.Triangles, s.LocalToWorld, density, edges,
+                    lists.Ferns, lists.Clovers, lists.Tufts, allowFerns);
                 if (onGround != null)
                 {
-                    int fTotal = lists.Ferns.Count - fBefore, cTotal = lists.Clovers.Count - cBefore;
+                    int fTotal = lists.Ferns.Count - fBefore, cTotal = lists.Clovers.Count - cBefore, tTotal = lists.Tufts.Count - tBefore;
                     int fKept = FilterGround(lists.Ferns, fBefore, onGround);
                     int cKept = FilterGround(lists.Clovers, cBefore, onGround);
-                    int total = fTotal + cTotal, kept = fKept + cKept;
+                    int tKept = FilterGround(lists.Tufts, tBefore, onGround);
+                    int total = fTotal + cTotal + tTotal, kept = fKept + cKept + tKept;
                     if (total > 0 && kept < total * .4f)
                     {
                         lists.Ferns.RemoveRange(fBefore, lists.Ferns.Count - fBefore);
                         lists.Clovers.RemoveRange(cBefore, lists.Clovers.Count - cBefore);
+                        lists.Tufts.RemoveRange(tBefore, lists.Tufts.Count - tBefore);
                     }
                 }
             }
 
             foreach (int matIdx in matOrder)
             {
-                var (ferns, clovers) = byMat[matIdx];
-                if (ferns.Count == 0 && clovers.Count == 0) continue;
+                var (ferns, clovers, tufts) = byMat[matIdx];
+                if (ferns.Count == 0 && clovers.Count == 0 && tufts.Count == 0) continue;
                 int fStart = result.AllItems.Count;
                 result.AllItems.AddRange(ferns);
                 int cStart = result.AllItems.Count;
                 result.AllItems.AddRange(clovers);
+                int tStart = result.AllItems.Count;
+                result.AllItems.AddRange(tufts);
                 result.Ferns += ferns.Count;
                 result.Clovers += clovers.Count;
-                result.Groups.Add((matIdx, fStart, ferns.Count, cStart, clovers.Count));
+                result.TallTufts += tufts.Count;
+                result.Groups.Add((matIdx, fStart, ferns.Count, cStart, clovers.Count, tStart, tufts.Count));
             }
             return result;
         }
@@ -224,10 +241,13 @@ namespace FFXU.Runtime.Looks.Flora
                     FernCount = g.FernCount,
                     CloverStart = g.CloverStart,
                     CloverCount = g.CloverCount,
+                    TuftStart = g.TuftStart,
+                    TuftCount = g.TuftCount,
                 });
             }
             Ferns = data.Ferns;
             Clovers = data.Clovers;
+            TallTufts = data.TallTufts;
             if (_material != null)
             {
                 EnsureAtlas();
@@ -247,6 +267,11 @@ namespace FFXU.Runtime.Looks.Flora
 
         internal static void Scatter(Vector3[] vertices, Vector2[] uvs, Color[] colours, Vector3[] normals, int[] triangles,
             Matrix4x4 localToWorld, float density, FloraEdgeMap? edges, List<Item> ferns, List<Item> clovers)
+            => Scatter(vertices, uvs, colours, normals, triangles, localToWorld, density, edges, ferns, clovers, null, true);
+
+        internal static void Scatter(Vector3[] vertices, Vector2[] uvs, Color[] colours, Vector3[] normals, int[] triangles,
+            Matrix4x4 localToWorld, float density, FloraEdgeMap? edges, List<Item> ferns, List<Item> clovers,
+            List<Item>? tallTufts, bool allowFerns)
         {
             bool hasUv = uvs != null && uvs.Length == vertices.Length;
             bool hasCol = colours != null && colours.Length == vertices.Length;
@@ -285,19 +310,30 @@ namespace FFXU.Runtime.Looks.Flora
                     float seed = FloraRng.Next(ref state);
                     float patch = FloraRng.PatchNoise(pos.x, pos.z, .022f, 41);
                     float pe = edges != null ? edges.EdgeBoost(pos) : edge;
-                    // ferns cluster along path edges, rocks and damp patches; clover spreads as lush low ground cover
-                    bool isFern = pe > .35f ? (FloraRng.Next(ref state) < .46f) : (patch > .58f && FloraRng.Next(ref state) < .32f);
+                    // Forest biome: ferns cluster along path edges, rocks and damp patches; clover spreads as low cover.
+                    // Field biome (lane B179): tall swaying meadow-grass tussocks replace ferns; zero woodland ferns.
+                    bool isPrimary = allowFerns
+                        ? (pe > .35f ? (FloraRng.Next(ref state) < .46f) : (patch > .58f && FloraRng.Next(ref state) < .32f))
+                        : (pe > .30f ? (FloraRng.Next(ref state) < .54f) : (patch > .50f && FloraRng.Next(ref state) < .40f));
+                    bool isFern = allowFerns && isPrimary;
+                    bool isTuft = !allowFerns && isPrimary && tallTufts != null;
+                    float scale = isFern
+                        ? Mathf.Lerp(.68f, 1.25f, FloraRng.Next(ref state)) * (1f + pe * .28f)
+                        : isTuft
+                            ? Mathf.Lerp(.78f, 1.38f, FloraRng.Next(ref state)) * (1f + pe * .32f)
+                            : Mathf.Lerp(.70f, 1.35f, FloraRng.Next(ref state));
                     var item = new Item
                     {
                         Position = pos,
                         Seed = seed,
                         Uv = hasUv ? uvs[i0] * wa + uvs[i1] * wb + uvs[i2] * wc : Vector2.zero,
-                        Scale = isFern ? Mathf.Lerp(.68f, 1.25f, FloraRng.Next(ref state)) * (1f + pe * .28f)
-                                       : Mathf.Lerp(.70f, 1.35f, FloraRng.Next(ref state)),
-                        Kind = isFern ? 0f : 1f,
+                        Scale = scale,
+                        Kind = isFern ? 0f : (isTuft ? 2f : 1f),
                         Colour = hasCol ? (Vector4)(colours[i0] * wa + colours[i1] * wb + colours[i2] * wc) : Vector4.one,
                     };
-                    if (isFern) ferns.Add(item); else clovers.Add(item);
+                    if (isFern) ferns.Add(item);
+                    else if (isTuft) tallTufts!.Add(item);
+                    else clovers.Add(item);
                 }
             }
         }
@@ -317,6 +353,11 @@ namespace FFXU.Runtime.Looks.Flora
                 {
                     SetupBlock(g.CloverBlock, g.Source, g.CloverStart);
                     pass.Add(_cloverMesh, _material, g.CloverCount, g.CloverBlock);
+                }
+                if (g.TuftCount > 0)
+                {
+                    SetupBlock(g.TuftBlock, g.Source, g.TuftStart);
+                    pass.Add(_tuftMesh, _material, g.TuftCount, g.TuftBlock);
                 }
             }
         }
@@ -340,7 +381,7 @@ namespace FFXU.Runtime.Looks.Flora
             _buffer?.Release();
             _buffer = null;
             _groups.Clear();
-            Ferns = Clovers = 0;
+            Ferns = Clovers = TallTufts = 0;
         }
 
         public void Dispose()
@@ -349,6 +390,7 @@ namespace FFXU.Runtime.Looks.Flora
             if (_material != null) CoreUtils.Destroy(_material);
             if (_fernMesh != null) CoreUtils.Destroy(_fernMesh);
             if (_cloverMesh != null) CoreUtils.Destroy(_cloverMesh);
+            if (_tuftMesh != null) CoreUtils.Destroy(_tuftMesh);
         }
 
         /// <summary>
@@ -437,6 +479,70 @@ namespace FFXU.Runtime.Looks.Flora
                 idx.Add(b + 1); idx.Add(b + 2); idx.Add(b + 3);
             }
             var mesh = new Mesh { name = "FloraClover", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
+            mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Lane B179: tall arching meadow-grass tussock for open-field biomes (Mi'ihen, Calm Lands, Besaid slopes):
+        /// 9 slender curved tapered grass blades rising gracefully above the short lawn grass, swaying in the breeze.
+        /// Drawn solid without the fern atlas cut (<c>Kind = 2</c>).
+        /// </summary>
+        internal static Mesh FieldTuftMesh()
+        {
+            const int blades = 9;
+            float[] tPos = { 0f, .36f, .70f };
+            var verts = new List<Vector3>();
+            var norms = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var cols = new List<Color>();
+            var idx = new List<int>();
+            for (int k = 0; k < blades; k++)
+            {
+                bool outer = k < 5;
+                float ang = (outer ? k * (Mathf.PI * 2f / 5f) : (k - 5) * (Mathf.PI * 2f / 4f) + .42f) + (k % 3) * .11f;
+                float h = outer ? Mathf.Lerp(3.6f, 5.4f, (k * 3 % 5) / 4f) : Mathf.Lerp(2.5f, 3.6f, ((k - 5) * 3 % 4) / 3f);
+                float lean = outer ? h * Mathf.Lerp(.34f, .52f, (k % 3) / 2f) : h * .24f;
+                float hw = outer ? .19f : .15f;
+                Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                Vector3 right = new Vector3(-dir.z, 0f, dir.x);
+                Vector3 root = dir * (outer ? .32f : .14f);
+                Vector3 n = (Vector3.up * .48f + dir * .88f).normalized;
+                int b = verts.Count;
+                for (int s = 0; s < tPos.Length; s++)
+                {
+                    float t = tPos[s];
+                    float w = hw * (1f - .68f * t);
+                    Vector3 p = root + dir * (lean * t * t) + Vector3.up * (h * t * (1f - .08f * t));
+                    float ao = Mathf.Lerp(.60f, 1.04f, t);
+                    verts.Add(p - right * w);
+                    verts.Add(p + right * w);
+                    norms.Add(n);
+                    norms.Add(n);
+                    uvs.Add(Vector2.zero);
+                    uvs.Add(Vector2.zero);
+                    cols.Add(new Color(t, ao, 1f, 1f));
+                    cols.Add(new Color(t, ao, 1f, 1f));
+                }
+                Vector3 tip = root + dir * lean + Vector3.up * (h * .92f);
+                verts.Add(tip);
+                norms.Add(n);
+                uvs.Add(Vector2.zero);
+                cols.Add(new Color(1f, 1.14f, 1f, 1f));
+
+                for (int s = 0; s < tPos.Length - 1; s++)
+                {
+                    int a = b + s * 2, c = a + 2;
+                    idx.Add(a); idx.Add(c); idx.Add(a + 1);
+                    idx.Add(a + 1); idx.Add(c); idx.Add(c + 1);
+                }
+                int top = b + (tPos.Length - 1) * 2;
+                idx.Add(top); idx.Add(b + tPos.Length * 2); idx.Add(top + 1);
+            }
+            var mesh = new Mesh { name = "FloraFieldTuft", hideFlags = HideFlags.HideAndDontSave };
             mesh.SetVertices(verts); mesh.SetNormals(norms); mesh.SetUVs(0, uvs); mesh.SetColors(cols);
             mesh.SetIndices(idx, MeshTopology.Triangles, 0, calculateBounds: false);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e4f);

@@ -431,6 +431,30 @@ namespace FFXU.Tests
             Assert.That(page.Open, Is.False);
         }
 
+        /// <summary>Lane B182 (owner 2026-12-09): a member with no abilities keeps the page's size: the message lies
+        /// over the list's own area and the tab row keeps its height (hidden, not removed).</summary>
+        [Test]
+        public void AnEmptyListKeepsThePageSize()
+        {
+            var root = new VisualElement();
+            var page = new AbilitiesPage(root, null);
+            var empty = Yuna();
+            empty.RowCount = 0;
+            page.RenderStagedForTest(empty, Snap(), new FakeText(), classic: false);
+            var label = root.Q<Label>(className: "abilities-empty");
+            Assert.That(label, Is.Not.Null);
+            Assert.That(label.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "the message shows");
+            Assert.That(label.parent.ClassListContains("abilities-list-content"),
+                Is.True, "the message sits in the list's area, not above it");
+            var tabs = root.Q(className: "abilities-tabs");
+            Assert.That(tabs.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "the tab row keeps its height");
+            Assert.That(tabs.style.visibility.value, Is.EqualTo(Visibility.Hidden));
+            Assert.That(page.TabButton(0).style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+            page.RenderStagedForTest(Yuna(), Snap(), new FakeText(), classic: false);
+            Assert.That(tabs.style.visibility.value, Is.EqualTo(Visibility.Visible));
+            Assert.That(label.style.display.value, Is.EqualTo(DisplayStyle.None));
+        }
+
         [Test]
         public void ThePageHostsTheMemberStripAtopItsPanel()
         {

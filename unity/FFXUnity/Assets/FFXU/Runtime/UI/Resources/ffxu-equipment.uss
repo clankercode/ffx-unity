@@ -978,3 +978,50 @@ Button.equip-dialog-btn-selected {
     color: #0a0e28;
     background-color: #fff27a;
 }
+
+/* ---- Lane B182: the 3D preview, lower right beside the comparison ---- */
+/* (the row is always there: the list keeps one height whether the comparison shows or not) */
+.equip-lower {
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: stretch;
+    justify-content: flex-end;
+    min-height: 150px;
+}
+
+.equip-lower .equip-compare {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.equip-preview {
+    width: 150px;
+    height: 150px;
+    flex-shrink: 0;
+    align-self: flex-end;
+    margin: 0 0 0 8px;
+    padding: 0;
+    overflow: hidden;
+    background-color: rgb(10, 30, 40);
+}
+
+.equip-preview-none {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    margin: 0;
+    -unity-text-align: middle-center;
+    font-size: 22px;
+    color: #3d656c;
+}
+
+.equip-classic .equip-preview {
+    background-color: rgb(10, 14, 42);
+}
+
+.equip-classic .equip-preview-none {
+    color: #5a5f88;
+}
