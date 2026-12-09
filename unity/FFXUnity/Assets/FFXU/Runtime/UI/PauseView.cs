@@ -376,8 +376,13 @@ namespace FFXU.Runtime.UI
                 // the mouse's back button backs out of the game's own menus (the field menu, shops, save screens, the
                 // sphere grid) as X does; outside them it does nothing (it never opens this menu)
                 if (PcMenuRouting.MouseBack && PcMenuRouting.Route(host.View.Current, screenBlocked) == EscapeRoute.GameBack)
-                { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
+                {
+                    if (Ui.Instance?.Field?.Grid?.HandleEscape() == true) return;
+                    host.TapUpdates(PcMenuRouting.CancelScan, 2);
+                    return;
+                }
                 if (escape && !FfxuKeys.IsKeyBlocked(k, Key.Escape) && _skip.Active) { CancelSkip(game, CutsceneSkip.StopReason.UserCancel); return; }
+                if (escape && !FfxuKeys.IsKeyBlocked(k, Key.Escape) && Ui.Instance?.Field?.Grid?.HandleEscape() == true) return;
                 if (k != null && !SelfEnding) SpeedHotkeys(host, game, k);
                 if (escape && FfxuKeys.IsKeyBlocked(k, Key.Escape)) escape = false;
                 if (!(escape || view || settings) || !_warm) return;

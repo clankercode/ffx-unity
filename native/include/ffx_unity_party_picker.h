@@ -16,12 +16,12 @@ extern "C" {
 typedef struct ffxu_game ffxu_game;
 
 /* ffxu_party_picker_state (lane B150): copies the newest update's record
- * ("FXPP", version 1, 64 bytes, little-endian) into out (cap >= 64) while a
- * character select or member page is up, returning 64; 0 without a game,
+ * ("FXPP", version 2, 96 bytes, little-endian) into out (cap >= 96) while a
+ * character select or member page is up, returning 96; 0 without a game,
  * without enough room, or while none is up.
  *
- * Layout (64 bytes, little-endian):
- *    0 u32 magic "FXPP"        4 u16 version (1)        6 u16 bytes (64)
+ * Layout (96 bytes, little-endian):
+ *    0 u32 magic "FXPP"        4 u16 version (2)        6 u16 bytes (96)
  *    8 u32 update
  *   12 u8  mode: 0 none (prefetch rows while plain main menu is up),
  *               1 member select (main menu states 6/7), 2 target window,
@@ -41,6 +41,8 @@ typedef struct ffxu_game ffxu_game;
  *   36 u8[8]  member_flags (ply_save + 0x2c: bit 0 join, bit 2 fix, bit 4 joined)
  *   44 u16[8] models (PLAYER_MODELS[character], 0x00c423a0)
  *   60 u32 reserved (0)
+ *   64 u16[8] weapon_models (g_Equipment[ply_save + 0x2d] + 0xc; 0x4000|n or 0)
+ *   80 u16[8] armour_models (g_Equipment[ply_save + 0x2e] + 0xc; 0x4000|n or 0)
  */
 int32_t ffxu_party_picker_state(ffxu_game *g, uint8_t *out, uint32_t cap);
 

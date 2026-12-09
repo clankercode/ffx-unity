@@ -6,7 +6,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Animation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.ModelDetail;
 using NUnit.Framework;
@@ -814,6 +816,289 @@ namespace FFXU.Tests.EditMode
                 Assert.Less(Quaternion.Angle(frozenRot, lid.transform.localRotation), 0.01f);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void ModelRetargetBuildRigMapProducesCanonicalBonesAndSockets()
+        {
+            // Lane B176: ModelRetarget.BuildRigMap turns a SkeletonRetargetMap + c00x RigMap into a validated canonical
+            // RigMap for the c10x model, keeping the faceRoot jaw (not any legacy dummy jaw) and mapping sockets.
+            var lowBones = new List<(string Name, int Elem)>();
+            var match = new SkeletonRetargetMap("c008", "c108") { HighBoneCount = 60 };
+            for (int i = 0; i < CanonicalRig.PersonRequired.Length; i++)
+            {
+                string name = CanonicalRig.PersonRequired[i];
+                int lo = i + 1;
+                int hi = i + 10;
+                lowBones.Add((name, lo));
+                match.HighToLowElement[hi] = lo;
+                match.MatchKinds[hi] = "exact";
+                match.HighBindPoses[hi] = (new Vector3(0f, -i, 0f), Quaternion.identity, true);
+                if (name == CanonicalRig.Head) { match.HeadLowElement = lo; match.HeadHighElement = hi; }
+            }
+            // Low jaw = 25, high real faceRoot jaw = 45 (legacy dummy jaw already released).
+            lowBones.Add((CanonicalRig.Jaw, 25));
+            match.HighToLowElement[45] = 25;
+            match.MatchKinds[45] = "jaw";
+            match.JawLowElement = 25;
+            match.JawHighElement = 45;
+            match.HighBindPoses[45] = (new Vector3(0f, -18f, -0.4f), Quaternion.Euler(0f, 180f, 0f), true);
+
+            var gameJson = RigMapTests.PersonJson("c008", 40, lowBones,
+                new (string, int, Vector3)[]
+                {
+                    (CanonicalRig.SocketHead, match.HeadLowElement, new Vector3(0f, -0.1f, 0f)),
+                    (CanonicalRig.SocketJaw, 25, Vector3.zero),
+                    (CanonicalRig.SocketHips, 1, Vector3.zero),
+                },
+                new (string, int[])[] { (CanonicalRig.Tail, new[] { 1, 2 }) });
+            var gameMap = RigMap.Parse(gameJson, out string gErr);
+            Assert.IsNotNull(gameMap, gErr);
+
+            var shownMap = ModelRetarget.BuildRigMap(match, gameMap!, null, out string err);
+            Assert.IsNotNull(shownMap, err);
+            Assert.AreEqual("c108", shownMap!.Model);
+            Assert.AreEqual(RigKind.Person, shownMap.Kind);
+            Assert.AreEqual("model-retarget", shownMap.Source);
+            Assert.IsTrue(shownMap.TryBone(CanonicalRig.Head, out var head) && head.Element == match.HeadHighElement);
+            Assert.IsTrue(shownMap.TryBone(CanonicalRig.Jaw, out var jaw) && jaw.Element == 45);
+            Assert.IsTrue(shownMap.TrySocket(CanonicalRig.SocketJaw, out var jawSock) && jawSock.Element == 45);
+            Assert.IsTrue(shownMap.TrySocket(CanonicalRig.SocketHead, out var headSock) && headSock.Element == match.HeadHighElement);
+            Assert.AreEqual(2, shownMap.ChainElements(CanonicalRig.Tail).Length);
+        }
+
+        [Test]
+        public void MatchedRetargetRigPosesJawFingersEyesAndSmoothlyBlendsThroughRetargetJob()
+        {
+            // Lane B176: end-to-end verification of RetargetRig.BuildFromMatch + PoseBatch (DecodeRetargetElementsJob +
+            // RetargetJob + ApplyBonesJob) on a synthetic c008/c104-like pair with:
+            // - 10.55 deg tilted head bind pose (Seymour c008->c108),
+            // - faceRoot + opposite-axis real jaw + released legacy dummy jaw,
+            // - Kimahri-style rolled eyeball yaw bone repaired via RestRotationOverrides,
+            // - drawn-moment blending across alpha steps with 0 repeats/backs/jumps.
+            Quaternion headTilt = Quaternion.Euler(0f, 0f, 10.55f);
+            Quaternion pitchRot = Quaternion.Euler(0f, 90f, 0f);
+            Quaternion neutralYaw = Quaternion.Inverse(pitchRot);
+            Quaternion rolledYaw = Quaternion.Euler(129f, -90f, 0f);
+
+            var low = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(low, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            AddBone(low, 1, 0, new Vector3(0f, -17.46f, -0.10f), Quaternion.identity, skinned: true); // Head
+            AddBone(low, 2, 1, new Vector3(0f, -17.66f, -0.20f), Quaternion.Euler(0f, 0f, -12f), skinned: true); // Jaw
+
+            var high = new Dictionary<int, ModelRetarget.GltfBone>();
+            AddBone(high, 0, -1, Vector3.zero, Quaternion.identity, skinned: false);
+            AddBone(high, 1, 0, new Vector3(0.06f, -17.46f, -0.10f), headTilt, skinned: true,
+                localOverride: (new Vector3(0f, -17.46f, -0.10f), headTilt)); // Head (Pass 2 chain match, tilted 10.55 deg)
+            AddBone(high, 2, 1, new Vector3(0.06f, -17.66f, -0.20f), headTilt * Quaternion.Euler(0f, 0f, -12f), skinned: false); // legacy dummy jaw
+            AddBone(high, 3, 1, new Vector3(0.06f, -18.23f, -0.34f), headTilt * Quaternion.Euler(0f, 90f, 0f), skinned: true); // faceRoot
+            AddBone(high, 4, 3, new Vector3(0.06f, -17.90f, -0.44f), headTilt * Quaternion.Euler(0f, 180f, 0f), skinned: true); // real Jaw
+            AddBone(high, 5, 4, new Vector3(0.06f, -17.80f, -0.30f), headTilt, skinned: true); // lip1
+            AddBone(high, 6, 4, new Vector3(0.20f, -17.85f, -0.35f), headTilt, skinned: true); // lip2
+            // Rolled eyeball gimbal (7 -> 8 -> 9) under faceRoot (3)
+            AddBone(high, 7, 3, new Vector3(0.4f, -18.5f, -0.1f), rolledYaw, skinned: true, localOverride: (new Vector3(0.4f, -0.27f, 0.24f), rolledYaw));
+            AddBone(high, 8, 7, new Vector3(0.4f, -18.5f, -0.1f), pitchRot, skinned: true, localOverride: (Vector3.zero, pitchRot));
+            AddBone(high, 9, 8, new Vector3(0.4f, -18.5f, -0.1f), Quaternion.identity, skinned: true, localOverride: (Vector3.zero, Quaternion.identity));
+            int nextElem = 10;
+            for (int i = 0; i < 24; i++)
+                AddBone(high, nextElem++, 3, new Vector3((i % 5 - 2) * 0.1f, -18.3f - (i / 5) * 0.1f, -0.3f), headTilt, skinned: true);
+
+            var match = ModelRetarget.BuildFromBones("c008", low, "c108", high, retargetFingers: false, retargetJaw: true);
+            Assert.AreEqual(4, match.JawHighElement);
+            Assert.AreEqual(2, match.JawLowElement);
+            Assert.AreEqual(1, match.EyeballRestFixes);
+            Assert.IsFalse(match.HighToLowElement.ContainsKey(2), "legacy dummy jaw released");
+
+            // Build a matching Unity hierarchy (glTFast mirrors X on import).
+            var actorRoot = new GameObject("c108_actor");
+            var instRoot = new GameObject("c108_inst");
+            instRoot.transform.SetParent(actorRoot.transform, false);
+            instRoot.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+            var batch = new PoseBatch();
+            try
+            {
+                var nodes = new Dictionary<int, Transform>();
+                var ordered = new List<int>(high.Keys);
+                ordered.Sort();
+                foreach (int e in ordered)
+                {
+                    var b = high[e];
+                    var go = new GameObject("SkeletonNode_" + e);
+                    go.transform.SetParent(b.ParentElement >= 0 ? nodes[b.ParentElement] : instRoot.transform, false);
+                    go.transform.localPosition = new Vector3(-b.LocalTranslation.x, b.LocalTranslation.y, b.LocalTranslation.z);
+                    go.transform.localRotation = ModelRetarget.MirrorX(b.LocalRotation);
+                    go.transform.localScale = Vector3.one;
+                    nodes[e] = go.transform;
+                }
+                var smrGo = new GameObject("Mesh");
+                smrGo.transform.SetParent(instRoot.transform, false);
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                var boneArr = new Transform[ordered.Count];
+                for (int i = 0; i < ordered.Count; i++) boneArr[i] = nodes[ordered[i]];
+                smr.bones = boneArr;
+
+                var inst = new ClassicLibrary.Instance(instRoot);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+
+                var driver = new StateView3D.BoneDriver(inst, match);
+                var rig = RetargetRig.BuildFromMatch(driver.Descs, driver.RawElements, match, null, instRoot.transform.localRotation);
+                driver.Retarget = new RetargetState(rig);
+                driver.RetargetAlways = true;
+
+                // Helper: pack a glTF game-space global matrix into FFX row-major float[16] for Actor.Bones.
+                static float[] RowMajorGltf(Matrix4x4 m) => new[]
+                {
+                    m.m00, m.m10, m.m20, 0f,
+                    m.m01, m.m11, m.m21, 0f,
+                    m.m02, m.m12, m.m22, 0f,
+                    m.m03, m.m13, m.m23, 1f,
+                };
+                Actor MakeActor(float headYawDeg, float jawOpenDeg)
+                {
+                    var a = new Actor { Slot = 1, Id = 1, Model = "c008", Drawn = true, Alpha = 1f, Motion = 10u, MotionHokan = 4 };
+                    a.World = RowMajorGltf(Matrix4x4.identity);
+                    Matrix4x4 headRot = Matrix4x4.Rotate(Quaternion.Euler(0f, headYawDeg, 0f));
+                    Matrix4x4 lowHeadW = headRot * low[1].World;
+                    Matrix4x4 lowJawLocal = low[1].World.inverse * low[2].World;
+                    Matrix4x4 lowJawW = lowHeadW * lowJawLocal * Matrix4x4.Rotate(Quaternion.Euler(jawOpenDeg, 0f, 0f));
+                    a.Bones.Add(new Bone { Matrix = RowMajorGltf(Matrix4x4.identity) }); // 0 (identity = unposed)
+                    a.Bones.Add(new Bone { Matrix = RowMajorGltf(lowHeadW) });           // 1 (Head)
+                    a.Bones.Add(new Bone { Matrix = RowMajorGltf(lowJawW) });            // 2 (Jaw)
+                    return a;
+                }
+
+                Vector3 jawRestLocalPos = nodes[4].localPosition;
+                Quaternion dummyRestRot = nodes[2].localRotation;
+
+                // Frame 1: rest pose (headYaw=0, jawOpen=0)
+                var a0 = MakeActor(0f, 0f);
+                batch.BeginFrame();
+                batch.Enqueue(driver, a0, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+
+                Assert.Less(Quaternion.Angle(match.HighJawRestLocal, nodes[4].localRotation), 0.05f,
+                    "Jaw rest local rotation via RetargetJob must match HighJawRestLocal despite 10.55 deg head tilt.");
+                Assert.Less(Vector3.Distance(jawRestLocalPos, nodes[4].localPosition), 1e-4f,
+                    "Jaw stays anchored at its anatomical rest position under faceRoot.");
+                Assert.Less(Quaternion.Angle(ModelRetarget.MirrorX(neutralYaw), nodes[7].localRotation), 0.05f,
+                    "Kimahri-style rolled eyeball yaw bone keeps its repaired neutral rest rotation.");
+                Assert.Less(Quaternion.Angle(dummyRestRot, nodes[2].localRotation), 0.01f,
+                    "Released legacy dummy jaw stays at rest.");
+
+                // Frame 2..6: head turns 30 deg + jaw opens 8 deg, sampled smoothly at 5 drawn moments (144 fps)
+                var a1 = MakeActor(30f, 8f);
+                var smooth = new RetargetSmoothness();
+                smooth.Record(1, "c008", driver, a0, 1, 1, false, 0);
+                int fIdx = 1;
+                float prevJawDeg = 0f;
+                foreach (float alpha in new[] { 0.2f, 0.4f, 0.6f, 0.8f, 1.0f })
+                {
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a1, a0, 2, alpha, null, retarget: true);
+                    batch.Execute();
+                    smooth.Record(1, "c008", driver, a1, 2, 2, false, fIdx++);
+                    float curJawDeg = Quaternion.Angle(match.HighJawRestLocal, nodes[4].localRotation);
+                    Assert.Greater(curJawDeg, prevJawDeg, $"alpha={alpha}: jaw opens monotonically");
+                    prevJawDeg = curJawDeg;
+                }
+                Assert.That(prevJawDeg, Is.EqualTo(8f).Within(0.15f), "At alpha=1.0 jaw opens to exact low jaw angle (8 deg).");
+                Assert.Less(Vector3.Distance(jawRestLocalPos, nodes[4].localPosition), 1e-4f, "Jaw hinge never drifts while speaking.");
+                Assert.AreEqual(0, smooth.RepeatFrames);
+                Assert.AreEqual(0, smooth.BackwardSteps);
+                Assert.AreEqual(0, smooth.JumpFrames);
+            }
+            finally
+            {
+                batch.Dispose();
+                UnityEngine.Object.DestroyImmediate(actorRoot);
+            }
+        }
+
+        [Test]
+        public void UnmappedHelperFollowsNearestMappedBoneUnlessClothDriven()
+        {
+            // Lane B176 (requirement 5): a detached unmapped helper bone (no mapped ancestor, no mapped descendant)
+            // follows its nearest mapped bone rigidly through RetargetJob, unless cloth drives it.
+            var actorRoot = new GameObject("helper_actor");
+            var instRoot = new GameObject("helper_inst");
+            instRoot.transform.SetParent(actorRoot.transform, false);
+            instRoot.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+            var batch = new PoseBatch();
+            try
+            {
+                var rootBone = new GameObject("SkeletonNode_0").transform;
+                rootBone.SetParent(instRoot.transform, false);
+                var hips = new GameObject("SkeletonNode_1").transform;
+                hips.SetParent(rootBone, false);
+                hips.localPosition = new Vector3(0f, -10f, 0f);
+                var head = new GameObject("SkeletonNode_2").transform;
+                head.SetParent(hips, false);
+                head.localPosition = new Vector3(0f, -6f, 0f);
+                // Detached helper near head (parent is unmapped rootBone, NOT head)
+                var freeHelper = new GameObject("SkeletonNode_10").transform;
+                freeHelper.SetParent(rootBone, false);
+                freeHelper.localPosition = new Vector3(0.5f, -16.2f, 0.2f);
+                // Detached cloth helper near hips (excluded via clothElements)
+                var clothHelper = new GameObject("SkeletonNode_20").transform;
+                clothHelper.SetParent(rootBone, false);
+                clothHelper.localPosition = new Vector3(-0.3f, -10.2f, 0.1f);
+
+                var smrGo = new GameObject("Mesh");
+                smrGo.transform.SetParent(instRoot.transform, false);
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.bones = new[] { rootBone, hips, head, freeHelper, clothHelper };
+                var inst = new ClassicLibrary.Instance(instRoot);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+
+                var match = new SkeletonRetargetMap("c001", "c101");
+                match.HighToLowElement[1] = 1; // hips
+                match.HighToLowElement[2] = 2; // head
+
+                var driver = new StateView3D.BoneDriver(inst, match);
+                var clothElems = new HashSet<int> { 20 };
+                var rig = RetargetRig.BuildFromMatch(driver.Descs, driver.RawElements, match, null, instRoot.transform.localRotation, clothElems);
+                Assert.AreEqual(1, rig.HelperFollowers, "Only the non-cloth detached helper is bound to a follower.");
+                Assert.IsTrue(rig.HasFollowers);
+
+                int headIdx = Array.IndexOf(driver.RawElements, 2);
+                int freeIdx = Array.IndexOf(driver.RawElements, 10);
+                int clothIdx = Array.IndexOf(driver.RawElements, 20);
+                Assert.AreEqual(headIdx, rig.Bones[freeIdx].FollowBone, "Detached helper near head follows head.");
+                Assert.AreEqual(-1, rig.Bones[clothIdx].FollowBone, "Cloth-driven helper stays untouched.");
+
+                driver.Retarget = new RetargetState(rig);
+                Vector3 restDeltaInHead = head.InverseTransformPoint(freeHelper.position);
+                Vector3 clothRestPos = clothHelper.position;
+
+                // Pose head moved + rotated 45 deg around Y
+                static float[] RowMajor(Matrix4x4 m) => new[]
+                {
+                    m.m00, m.m10, m.m20, 0f,
+                    m.m01, m.m11, m.m21, 0f,
+                    m.m02, m.m12, m.m22, 0f,
+                    m.m03, m.m13, m.m23, 1f,
+                };
+                var a = new Actor { Slot = 1, Id = 1, Model = "c001", Drawn = true, Alpha = 1f };
+                a.World = RowMajor(Matrix4x4.identity);
+                a.Bones.Add(new Bone { Matrix = RowMajor(Matrix4x4.identity) });
+                a.Bones.Add(new Bone { Matrix = RowMajor(Matrix4x4.TRS(new Vector3(1f, -10f, 2f), Quaternion.identity, Vector3.one)) });
+                a.Bones.Add(new Bone { Matrix = RowMajor(Matrix4x4.TRS(new Vector3(1f, -16f, 2f), Quaternion.Euler(0f, 45f, 0f), Vector3.one)) });
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, a, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+
+                Vector3 liveDeltaInHead = head.InverseTransformPoint(freeHelper.position);
+                Assert.Less(Vector3.Distance(restDeltaInHead, liveDeltaInHead), 1e-3f,
+                    "Detached unmapped helper rides rigidly with its nearest mapped bone (Head).");
+                Assert.Less(Vector3.Distance(clothRestPos, clothHelper.position), 1e-3f,
+                    "Cloth-driven helper is not overridden by nearest-bone following.");
+            }
+            finally
+            {
+                batch.Dispose();
+                UnityEngine.Object.DestroyImmediate(actorRoot);
+            }
         }
 
         private static Mesh BuildHandAndClothMesh()

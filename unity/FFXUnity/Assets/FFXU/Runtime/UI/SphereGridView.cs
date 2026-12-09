@@ -1,53 +1,219 @@
+#nullable enable
+using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.UI
 {
     /// <summary>
-    /// The sphere grid screen: the game runs it (its PS2 screen), FFXU draws it. The grid is drawn around the node
-    /// under the game's cursor at the game's zoom level, eased between the game's updates; the open list panel and
-    /// the node's help line come from the native panel record (lane B32). Plain and readable first; a polish lane
-    /// adds the game's art.
+    /// Upgraded, interactive Sphere Grid view: batched GPU-mesh canvas with high-DPI node icons, true curved &amp;
+    /// straight traversed edges, all joined characters' positions &amp; name tags, toggleable Standard/Expert character
+    /// regions overlay, mouse drag-to-pan + cursor-anchored scroll-to-zoom, click-to-inspect route &amp; Move-and-Sweep
+    /// preview, clickable game panels, and B29 input-tapping execution (zero game memory writes).
     /// </summary>
-    internal sealed class SphereGridView
+    internal sealed class SphereGridView : IDisposable
     {
-        /// <summary>Pixels per game coordinate unit at zoom 1 (the game's zoom scale is 1, 0.5, 0.25, 0.125).</summary>
-        internal const float BaseScale = 1f;
-        /// <summary>Seconds of the view's ease toward the cursor and the zoom level (about 0.25 s to settle).</summary>
+        /// <summary>Pixels per game coordinate unit at closest game zoom (0): 2.4x closer than the legacy 1.0x view.</summary>
+        internal const float BaseScale = 2.4f;
+        internal const float MinScale = 0.18f;
+        internal const float MaxScale = 3.20f;
+        /// <summary>Seconds of the view's ease toward the cursor and the zoom level.</summary>
         internal const float EaseTime = 0.075f;
-        private const int MaxRows = 16;
 
-        private readonly VisualElement _surface;
-        private readonly Label _title, _help;
+        private const int MaxRows = 16;
+        private const int MaxNodeTags = 72;
+        private const float DragThresholdPx = 6f;
+        private const int ScanSquare = 0x2c;
+        private const ushort PadSquareBit = 0x4000;
+        private const int ScanNumpadPlus = 0x4e;
+        private const int ScanNumpadMinus = 0x4a;
+        private static Key[]? _scanToKey;
+        private static readonly int[] BasicSphereItems = new int[] { 0x2046, 0x2047, 0x2048, 0x2049, 0x204a };
+        private static readonly string[] BasicSphereTags = new string[] { "Pwr", "Mna", "Spd", "Abl", "Frt" };
+        private static readonly Color[] BasicSphereColors = new Color[]
+        {
+            new Color(0.95f, 0.38f, 0.28f, 1f), // Power (Str/Def/HP)
+            new Color(0.58f, 0.56f, 1.00f, 1f), // Mana (Mag/MDef/MP)
+            new Color(0.28f, 0.90f, 0.66f, 1f), // Speed (Agi/Eva/Acc)
+            new Color(1.00f, 0.72f, 0.28f, 1f), // Ability
+            new Color(1.00f, 0.86f, 0.32f, 1f), // Fortune (Luck)
+        };
+        private static readonly string[] DefaultChrNames = new string[]
+        {
+            "Tidus", "Yuna", "Auron", "Kimahri", "Wakka", "Lulu", "Rikku",
+        };
+        private static readonly Color[] RegionSwatchColors = new Color[]
+        {
+            new Color(0.25f, 0.72f, 0.94f, 1f),
+            new Color(0.82f, 0.78f, 1.00f, 1f),
+            new Color(0.93f, 0.33f, 0.22f, 1f),
+            new Color(0.33f, 0.47f, 1.00f, 1f),
+            new Color(0.95f, 0.71f, 0.25f, 1f),
+            new Color(0.78f, 0.41f, 0.94f, 1f),
+            new Color(0.28f, 0.86f, 0.49f, 1f),
+        };
+
+        // Root & visual layers
+        private readonly VisualElement _root;
+        private readonly VisualElement _canvasEl;
+        private readonly VisualElement _labelLayer;
+        private readonly SphereGridCanvas _canvas = new SphereGridCanvas();
+        private readonly SphereGridPanel _panel = new SphereGridPanel();
+        private readonly SphereGridBoard _board = new SphereGridBoard();
+        private readonly SphereGridDriver _driver = new SphereGridDriver();
+        private readonly byte[] _panelRecord = new byte[SphereGridPanel.Bytes];
+        private readonly byte[] _boardRecord = new byte[SphereGridBoard.Bytes];
+
+        // Top HUD bar
+        private readonly VisualElement _topBar;
+        private readonly VisualElement _heroAccent;
+        private readonly Label _heroName;
+        private readonly Label _heroSlv;
+        private readonly Label _heroMode;
+        private readonly PartyPill[] _partyPills = new PartyPill[SphereGridBoard.MaxCharacters];
+        private readonly StockChip[] _stockChips = new StockChip[5];
+
+        // Sweep progress banner & transient notice toast
+        private readonly VisualElement _sweepBanner;
+        private readonly Label _sweepText;
+        private readonly VisualElement _toastHost;
+        private readonly Label _toastText;
+
+        // Left dock: Node Inspector & Route / Sweep Preview card
+        private readonly VisualElement _inspectorBox;
+        private readonly VisualElement _inspSwatch;
+        private readonly Label _inspTitle;
+        private readonly Label _inspSub;
+        private readonly Label _inspCost;
+        private readonly Label _inspSweepDetail;
+        private readonly Label _inspSpheres;
+        private readonly Button _btnMove;
+        private readonly Button _btnSweep;
+        private readonly Button _btnActivate;
+
+        // Right dock: Game list panel (Command / Items / Confirm / Help)
         private readonly VisualElement _panelBox;
-        private readonly List<PanelRow> _rows = new();
-        private readonly SphereGridPanel _panel = new();
-        private readonly byte[] _record = new byte[SphereGridPanel.Bytes];
-        private readonly List<Vector2> _xy = new();
-        private readonly List<ushort> _kind = new(), _flags = new();
-        private readonly List<int> _links = new();
-        private int _cursor = -1, _member = -1, _chrNode = -1;
-        private uint _copiedUpdate = uint.MaxValue;
-        private int _copiedNodes = -1;
+        private readonly Label _panelHeader;
+        private readonly VisualElement _panelRowsHost;
+        private readonly List<PanelRow> _rows = new List<PanelRow>(MaxRows);
+
+        // Hover tooltip
+        private readonly VisualElement _hoverBox;
+        private readonly Label _hoverTitle;
+        private readonly Label _hoverSub;
+
+        // Bottom-left cursor info & hints
+        private readonly VisualElement _footerLeft;
+        private readonly Label _footerNode;
+        private readonly Label _footerHelp;
+        private readonly Label _footerHints;
+
+        // Bottom-right unobtrusive zoom & view controls
+        private readonly VisualElement _toolbar;
+        private readonly Button _btnZoomReadout;
+        private readonly Button _btnRegions;
+
+        // Pooled world-space floating labels (zero per-frame alloc)
+        private readonly ChrTag[] _chrTags = new ChrTag[SphereGridBoard.MaxCharacters];
+        private readonly Label[] _nodeTags = new Label[MaxNodeTags];
+        private readonly Label[] _regionTags = new Label[SphereGridBoard.MaxCharacters];
+        private readonly int[] _nodeTagLastNode = new int[MaxNodeTags];
+        private readonly ushort[] _nodeTagLastKind = new ushort[MaxNodeTags];
+
+        // Camera & interaction state
+        private bool _open;
+        private bool _classic;
         private bool _viewValid;
+        private bool _freePan;
+        private bool _showRegions;
         private Vector2 _center;
+        private Vector2 _targetCenter;
         private float _scale = BaseScale;
+        private float _targetScale = BaseScale;
+        private int _lastGameZoom = -1;
+        private int _lastGameCursor = -1;
+        private int _lastGameMember = -1;
+        private int _hoveredNode = -1;
+        private int _inspectedNode = -1;
+        private Vector2 _lastPointerPos;
+        private bool _pointerInside;
+        private bool _pointerDown;
+        private bool _dragging;
+        private Vector2 _downPos;
+        private Vector2 _panStartCenter;
+        private int _activePointerId = -1;
+
+        // Cached preview & regions (recomputed only on state change, never per frame)
+        private SphereGridRegionMap? _regions;
+        private int _previewNode = -1;
+        private int _previewChr = -1;
+        private ulong _previewStateKey;
+        private MovePlan? _previewMove;
+        private SweepPlan? _previewSweep;
+        private bool _previewCanActivateNow;
+        private int _previewActivateItem;
+        private int[]? _previewRouteLinks;
+        private bool _previewAffordable;
+
+        // Cached panel & text keys (zero per-frame decode / string alloc)
         private ulong _panelKey;
         private bool _hasPanelKey;
         private readonly byte[] _helpShown = new byte[SphereGridPanel.HelpBytes];
         private int _helpShownLength = -1;
-        private int _titleMember = int.MinValue, _titleKind = int.MinValue;
+        private int _footerMember = int.MinValue;
+        private int _footerKind = int.MinValue;
+        private int _footerCursor = int.MinValue;
+        private int _footerMode = int.MinValue;
         private int _shownRows;
         private int _firstRow;
         private int _rowCursor = int.MinValue;
         private int _rowIconAtlasVersion = -1;
-        private readonly List<string> _rowNames = new();
-        private readonly List<int> _rowIcons = new();
+        private readonly List<string> _rowNames = new List<string>(MaxRows);
+        private readonly List<int> _rowIcons = new List<int>(MaxRows);
+        private readonly List<int> _rowQtys = new List<int>(MaxRows);
+        private readonly string[] _chrNames = new string[SphereGridBoard.MaxCharacters];
+        private bool _chrNamesLoaded;
+        private string _chrNamesLang = "";
+        private ulong _topBarKey;
+        private bool _hasTopBarKey;
+        private int _lastZoomPct = -1;
         private string _panelHelp = "";
+        private string _lastStatusTitle = "";
+        private string _lastStatusDetail = "";
+        private string _lastToastShown = "";
+        private double _toastUntil;
+        private ulong _hoverKey;
+        private bool _lastVanillaBg;
+        private float _lastMaxHeightArea = -1f;
+        private float _lastDockTop = -1f;
+        private Vector2 _lastCanvasSize;
+        private ulong _lastVisualHash;
+        private bool _hasVisualHash;
+        private readonly float[] _placedChrX = new float[SphereGridBoard.MaxCharacters];
+        private readonly float[] _placedChrY = new float[SphereGridBoard.MaxCharacters];
+        private readonly bool[] _placedChrVisible = new bool[SphereGridBoard.MaxCharacters];
+        private int _startedShortcutFrame = -1;
+        private GameHost? _scanBusyHost;
+        private Action<int, int>? _tapUpdatesDel;
+        private Func<int, bool>? _scanBusyDel;
+        private SphereGridMode _lastMode;
+        private readonly StringBuilder _sb = new StringBuilder(256);
+
+        // Latest snapshot refs for button callbacks
+        private UiText? _lastText;
+        private Snapshot? _lastSnapshot;
+        private SphereGridMode _mode;
+
+        // Opt-in render cost seam (--sphere-grid-cost)
         private readonly bool _cost;
         private long _costTicks;
         private int _costFrames;
@@ -55,31 +221,579 @@ namespace FFXU.Runtime.UI
 
         internal SphereGridView(VisualElement root)
         {
-            _surface = new VisualElement { name = "sphere-grid", pickingMode = PickingMode.Ignore };
-            _surface.AddToClassList("ui-dimmer");
-            _surface.generateVisualContent += Draw;
-            root.Add(_surface);
-            var box = Ui.Panel(_surface, "sphere-title", 760);
-            box.style.left = 30; box.style.top = 24;
-            _title = Ui.Label(box, "ui-title");
-            _help = Ui.Label(box);
-            _help.style.fontSize = 18;
-            _help.style.whiteSpace = WhiteSpace.Normal;
-            _panelBox = Ui.Panel(_surface, "sphere-panel", 380);
-            _panelBox.style.right = 24; _panelBox.style.top = 110; _panelBox.style.maxHeight = 560;
+            var sheet = Resources.Load<StyleSheet>("ffxu-sphere-grid");
+
+            _root = new VisualElement { name = "sphere-grid", pickingMode = PickingMode.Ignore };
+            _root.AddToClassList("sg-root");
+            if (sheet != null) _root.styleSheets.Add(sheet);
+            root.Add(_root);
+
+            // 1. Interactive canvas layer (batched custom GPU mesh)
+            _canvasEl = new VisualElement { name = "sphere-grid-canvas", pickingMode = PickingMode.Position };
+            _canvasEl.AddToClassList("sg-canvas");
+            _canvasEl.generateVisualContent += Draw;
+            _canvasEl.RegisterCallback<PointerDownEvent>(OnPointerDown);
+            _canvasEl.RegisterCallback<PointerMoveEvent>(OnPointerMove);
+            _canvasEl.RegisterCallback<PointerUpEvent>(OnPointerUp);
+            _canvasEl.RegisterCallback<PointerCaptureOutEvent>(OnPointerCaptureOut);
+            _canvasEl.RegisterCallback<PointerLeaveEvent>(OnPointerLeave);
+            _canvasEl.RegisterCallback<WheelEvent>(OnWheel);
+            _root.Add(_canvasEl);
+
+            // 2. Pooled world-space labels layer
+            _labelLayer = new VisualElement { name = "sphere-grid-labels", pickingMode = PickingMode.Ignore };
+            _labelLayer.AddToClassList("sg-labels");
+            _root.Add(_labelLayer);
+
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                _chrNames[c] = DefaultChrNames[c];
+                var rTag = new Label { pickingMode = PickingMode.Ignore };
+                rTag.AddToClassList("sg-region-tag");
+                rTag.usageHints = UsageHints.DynamicTransform;
+                Ui.Show(rTag, false);
+                _labelLayer.Add(rTag);
+                _regionTags[c] = rTag;
+            }
+
+            for (int i = 0; i < MaxNodeTags; i++)
+            {
+                var nTag = new Label { pickingMode = PickingMode.Ignore };
+                nTag.AddToClassList("sg-node-tag");
+                nTag.usageHints = UsageHints.DynamicTransform;
+                Ui.Show(nTag, false);
+                _labelLayer.Add(nTag);
+                _nodeTags[i] = nTag;
+                _nodeTagLastNode[i] = -1;
+                _nodeTagLastKind[i] = 0xffff;
+            }
+
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                int chrId = c;
+                _chrTags[c] = new ChrTag(_labelLayer, () => OnCharacterClicked(chrId));
+            }
+
+            // 3. Top HUD bar
+            _topBar = new VisualElement { name = "sphere-topbar", pickingMode = PickingMode.Position };
+            _topBar.AddToClassList("sg-topbar");
+            _root.Add(_topBar);
+
+            var hero = new VisualElement { pickingMode = PickingMode.Ignore };
+            hero.AddToClassList("sg-hero");
+            _topBar.Add(hero);
+
+            _heroAccent = new VisualElement { pickingMode = PickingMode.Ignore };
+            _heroAccent.AddToClassList("sg-hero-accent");
+            hero.Add(_heroAccent);
+
+            var heroCol = new VisualElement { pickingMode = PickingMode.Ignore };
+            heroCol.AddToClassList("sg-hero-col");
+            hero.Add(heroCol);
+
+            var heroRow = new VisualElement { pickingMode = PickingMode.Ignore };
+            heroRow.AddToClassList("sg-hero-row");
+            heroCol.Add(heroRow);
+
+            _heroName = new Label { pickingMode = PickingMode.Ignore };
+            _heroName.AddToClassList("sg-hero-name");
+            heroRow.Add(_heroName);
+
+            _heroSlv = new Label { pickingMode = PickingMode.Ignore };
+            _heroSlv.AddToClassList("sg-slv-pill");
+            heroRow.Add(_heroSlv);
+
+            _heroMode = new Label { pickingMode = PickingMode.Ignore };
+            _heroMode.AddToClassList("sg-mode-pill");
+            heroRow.Add(_heroMode);
+
+            var partyBar = new VisualElement { pickingMode = PickingMode.Ignore };
+            partyBar.AddToClassList("sg-party-bar");
+            _topBar.Add(partyBar);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                int chrId = c;
+                _partyPills[c] = new PartyPill(partyBar, () => OnCharacterClicked(chrId));
+            }
+
+            var stockBar = new VisualElement { pickingMode = PickingMode.Ignore };
+            stockBar.AddToClassList("sg-stock-bar");
+            _topBar.Add(stockBar);
+            for (int i = 0; i < 5; i++)
+                _stockChips[i] = new StockChip(stockBar, BasicSphereColors[i], BasicSphereTags[i]);
+
+            // 4. Sweep progress banner (top-center, shown only while driving a Move/Sweep/Use)
+            _sweepBanner = new VisualElement { pickingMode = PickingMode.Ignore };
+            _sweepBanner.AddToClassList("sg-sweep-banner");
+            var sweepPill = new VisualElement { pickingMode = PickingMode.Position };
+            sweepPill.AddToClassList("sg-sweep-pill");
+            _sweepText = new Label { pickingMode = PickingMode.Ignore };
+            _sweepText.AddToClassList("sg-sweep-text");
+            sweepPill.Add(_sweepText);
+            var stopBtn = new Button(OnStopDriverClicked) { text = "Stop [Esc]", focusable = false };
+            stopBtn.AddToClassList("sg-sweep-stop");
+            sweepPill.Add(stopBtn);
+            _sweepBanner.Add(sweepPill);
+            Ui.Show(_sweepBanner, false);
+            _root.Add(_sweepBanner);
+
+            // 5. Transient notice toast
+            _toastHost = new VisualElement { pickingMode = PickingMode.Ignore };
+            _toastHost.AddToClassList("sg-toast-host");
+            var toastCard = new VisualElement { pickingMode = PickingMode.Ignore };
+            toastCard.AddToClassList("sg-toast");
+            _toastText = new Label { pickingMode = PickingMode.Ignore };
+            _toastText.AddToClassList("sg-toast-text");
+            toastCard.Add(_toastText);
+            _toastHost.Add(toastCard);
+            Ui.Show(_toastHost, false);
+            _root.Add(_toastHost);
+
+            // 6. Left dock: Node Inspector & Route / Sweep Preview card
+            _inspectorBox = new VisualElement { name = "sphere-inspector", pickingMode = PickingMode.Position };
+            _inspectorBox.AddToClassList("sg-inspector");
+            _root.Add(_inspectorBox);
+
+            var inspHead = new VisualElement { pickingMode = PickingMode.Ignore };
+            inspHead.AddToClassList("sg-insp-head");
+            _inspectorBox.Add(inspHead);
+
+            var inspTitleWrap = new VisualElement { pickingMode = PickingMode.Ignore };
+            inspTitleWrap.AddToClassList("sg-insp-title-wrap");
+            inspHead.Add(inspTitleWrap);
+
+            _inspSwatch = new VisualElement { pickingMode = PickingMode.Ignore };
+            _inspSwatch.AddToClassList("sg-insp-swatch");
+            inspTitleWrap.Add(_inspSwatch);
+
+            _inspTitle = new Label { pickingMode = PickingMode.Ignore };
+            _inspTitle.AddToClassList("sg-insp-title");
+            inspTitleWrap.Add(_inspTitle);
+
+            var closeInsp = new Button(DismissInspector) { text = "×", focusable = false };
+            closeInsp.AddToClassList("sg-insp-close");
+            inspHead.Add(closeInsp);
+
+            _inspSub = new Label { pickingMode = PickingMode.Ignore };
+            _inspSub.AddToClassList("sg-insp-sub");
+            _inspectorBox.Add(_inspSub);
+
+            var rule = new VisualElement { pickingMode = PickingMode.Ignore };
+            rule.AddToClassList("sg-insp-rule");
+            _inspectorBox.Add(rule);
+
+            var secLbl = new Label("ROUTE & SWEEP PREVIEW") { pickingMode = PickingMode.Ignore };
+            secLbl.AddToClassList("sg-insp-section");
+            _inspectorBox.Add(secLbl);
+
+            _inspCost = new Label { pickingMode = PickingMode.Ignore };
+            _inspCost.AddToClassList("sg-insp-cost");
+            _inspectorBox.Add(_inspCost);
+
+            _inspSweepDetail = new Label { pickingMode = PickingMode.Ignore };
+            _inspSweepDetail.AddToClassList("sg-insp-sweep-detail");
+            _inspectorBox.Add(_inspSweepDetail);
+
+            _inspSpheres = new Label { pickingMode = PickingMode.Ignore };
+            _inspSpheres.AddToClassList("sg-insp-spheres");
+            _inspectorBox.Add(_inspSpheres);
+
+            var actions = new VisualElement { pickingMode = PickingMode.Ignore };
+            actions.AddToClassList("sg-insp-actions");
+            _inspectorBox.Add(actions);
+
+            _btnMove = new Button(OnMoveButtonClicked) { text = "Move Here", focusable = false };
+            _btnMove.AddToClassList("sg-btn");
+            actions.Add(_btnMove);
+
+            _btnSweep = new Button(OnSweepButtonClicked) { text = "Move & Sweep", focusable = false };
+            _btnSweep.AddToClassList("sg-btn");
+            _btnSweep.AddToClassList("sg-btn-primary");
+            actions.Add(_btnSweep);
+
+            _btnActivate = new Button(OnActivateButtonClicked) { text = "Activate Now", focusable = false };
+            _btnActivate.AddToClassList("sg-btn");
+            _btnActivate.AddToClassList("sg-btn-gold");
+            actions.Add(_btnActivate);
+
+            Ui.Show(_inspectorBox, false);
+
+            // 7. Right dock: Clickable game list panel
+            _panelBox = new VisualElement { name = "sphere-panel", pickingMode = PickingMode.Position };
+            _panelBox.AddToClassList("sg-panel");
+            _panelHeader = new Label { pickingMode = PickingMode.Ignore };
+            _panelHeader.AddToClassList("sg-panel-header");
+            _panelBox.Add(_panelHeader);
+            _panelRowsHost = new VisualElement { pickingMode = PickingMode.Ignore };
+            _panelRowsHost.AddToClassList("sg-panel-rows");
+            _panelBox.Add(_panelRowsHost);
             Ui.Show(_panelBox, false);
-            Ui.Show(_surface, false);
+            _root.Add(_panelBox);
+
+            // 8. Lightweight hover tooltip
+            _hoverBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            _hoverBox.AddToClassList("sg-hover");
+            _hoverBox.usageHints = UsageHints.DynamicTransform;
+            _hoverTitle = new Label { pickingMode = PickingMode.Ignore };
+            _hoverTitle.AddToClassList("sg-hover-title");
+            _hoverBox.Add(_hoverTitle);
+            _hoverSub = new Label { pickingMode = PickingMode.Ignore };
+            _hoverSub.AddToClassList("sg-hover-sub");
+            _hoverBox.Add(_hoverSub);
+            Ui.Show(_hoverBox, false);
+            _root.Add(_hoverBox);
+
+            // 9. Bottom-left cursor node & hints strip
+            _footerLeft = new VisualElement { name = "sphere-title", pickingMode = PickingMode.Ignore };
+            _footerLeft.AddToClassList("sg-footer-left");
+            _footerNode = new Label { pickingMode = PickingMode.Ignore };
+            _footerNode.AddToClassList("sg-footer-node");
+            _footerLeft.Add(_footerNode);
+            _footerHelp = new Label { pickingMode = PickingMode.Ignore };
+            _footerHelp.AddToClassList("sg-footer-help");
+            _footerLeft.Add(_footerHelp);
+            _footerHints = new Label("Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  L1/R1: Switch  ·  Esc: Back")
+            {
+                pickingMode = PickingMode.Ignore,
+            };
+            _footerHints.AddToClassList("sg-footer-hints");
+            _footerLeft.Add(_footerHints);
+            _root.Add(_footerLeft);
+
+            // 10. Bottom-right unobtrusive zoom & view controls
+            _toolbar = new VisualElement { name = "sphere-toolbar", pickingMode = PickingMode.Position };
+            _toolbar.AddToClassList("sg-toolbar");
+
+            var btnOut = new Button(() => StepZoom(1f / 1.35f)) { text = "−", focusable = false };
+            btnOut.AddToClassList("sg-tool-btn");
+            _toolbar.Add(btnOut);
+
+            _btnZoomReadout = new Button(ToggleCloseOrFit) { text = "240%", focusable = false };
+            _btnZoomReadout.AddToClassList("sg-tool-btn");
+            _btnZoomReadout.AddToClassList("sg-tool-zoom");
+            _toolbar.Add(_btnZoomReadout);
+
+            var btnIn = new Button(() => StepZoom(1.35f)) { text = "+", focusable = false };
+            btnIn.AddToClassList("sg-tool-btn");
+            _toolbar.Add(btnIn);
+
+            var sep1 = new VisualElement { pickingMode = PickingMode.Ignore };
+            sep1.AddToClassList("sg-tool-sep");
+            _toolbar.Add(sep1);
+
+            var btnFit = new Button(ZoomToFit) { text = "Fit", focusable = false };
+            btnFit.AddToClassList("sg-tool-btn");
+            _toolbar.Add(btnFit);
+
+            var btnCenter = new Button(RecenterOnCursor) { text = "Center", focusable = false };
+            btnCenter.AddToClassList("sg-tool-btn");
+            _toolbar.Add(btnCenter);
+
+            var sep2 = new VisualElement { pickingMode = PickingMode.Ignore };
+            sep2.AddToClassList("sg-tool-sep");
+            _toolbar.Add(sep2);
+
+            _btnRegions = new Button(ToggleRegions) { text = "Regions", focusable = false };
+            _btnRegions.AddToClassList("sg-tool-btn");
+            _toolbar.Add(_btnRegions);
+
+            _root.Add(_toolbar);
+
+            Ui.Show(_root, false);
             _cost = GameSettings.Flag("sphere-grid-cost");
+            SyncLook();
         }
 
-        /// <summary>For the checks: the panel record read (the view's own copy).</summary>
+        // ---- Public / Internal test seams (preserving B32 invariants + new seams) ----
         internal SphereGridPanel Panel => _panel;
-        /// <summary>For the checks: the drawn centre in game coordinates and the pixels per game unit.</summary>
+        internal SphereGridBoard Board => _board;
+        internal SphereGridDriver Driver => _driver;
+        internal bool Open => _open;
+        internal bool DriverActive => _driver.Active;
         internal Vector2 ViewCenter => _center;
         internal float ViewScale => _scale;
-        /// <summary>For the checks: whether the opt-in render-cost measurement is on (zero overhead when off).</summary>
         internal bool CostMeasuring => _cost;
         internal double LastCostMs => _costMs;
+        internal int InspectedNode => _inspectedNode;
+
+        /// <summary>For self-tests: selects a node to show its Route &amp; Sweep inspector card immediately.</summary>
+        internal void InspectNodeForTest(int node)
+        {
+            _inspectedNode = node;
+            _previewStateKey = 0;
+            if (_open && _lastText != null && node >= 0 && node < _board.NodeCount)
+            {
+                int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                UpdateRoutePreview(chr, _board.CursorNode, _lastText);
+                _targetCenter = new Vector2(_board.Nodes[node].X, _board.Nodes[node].Y);
+                _freePan = true;
+            }
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        /// <summary>For self-tests: starts Move &amp; Sweep on the currently previewed sweep plan.</summary>
+        internal bool StartSweepForTest()
+        {
+            if (!_open || _driver.Active || _previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford)
+                return false;
+            _freePan = false;
+            return _driver.StartSweep(_previewSweep);
+        }
+
+        /// <summary>For self-tests: fits the whole grid into the viewport.</summary>
+        internal void ZoomToFitForTest() => ZoomToFit();
+
+        /// <summary>For self-tests: pans to the given world coordinate and zoom scale immediately.</summary>
+        internal void SetCameraForTest(Vector2 center, float scale)
+        {
+            _freePan = true;
+            _center = _targetCenter = ClampCenter(center);
+            _scale = _targetScale = Mathf.Clamp(scale, MinScale, MaxScale);
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        internal SweepPlan? PreviewSweep => _previewSweep;
+        internal MovePlan? PreviewMove => _previewMove;
+        internal bool ShowRegions
+        {
+            get => _showRegions;
+            set
+            {
+                if (_showRegions == value) return;
+                _showRegions = value;
+                _btnRegions.EnableInClassList("sg-tool-btn-on", _showRegions);
+                _canvasEl.MarkDirtyRepaint();
+            }
+        }
+
+        /// <summary>Maps FFX's game zoom tier (0..3) to upgraded pixels-per-world-unit scale.</summary>
+        internal static float ZoomTargetScale(int level)
+        {
+            switch (level)
+            {
+                case 0: return BaseScale;  // 2.40x — deep close-up with crisp icons & badges
+                case 1: return 1.25f;      // Medium neighborhood view
+                case 2: return 0.62f;      // Regional view with traversed paths & party positions
+                case 3: return 0.26f;      // Full-grid strategic overview
+                default: return BaseScale;
+            }
+        }
+
+        internal void SyncLook()
+        {
+            bool classic = LiveLook.Classic;
+            if (classic == _classic && _root.ClassListContains("sg-classic") == classic) return;
+            _classic = classic;
+            _root.EnableInClassList("sg-classic", classic);
+            if (_open) _canvasEl.MarkDirtyRepaint();
+        }
+
+        /// <summary>
+        /// Called from <see cref="PauseView.ReadOpenInput"/> on Escape: cancels an active automated Move/Sweep
+        /// without forwarding Cancel into FFX's quit dialog. Returns true if consumed.
+        /// </summary>
+        internal bool HandleEscape()
+        {
+            if (!_open || !_driver.Active) return false;
+            _driver.Cancel();
+            ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
+            return true;
+        }
+
+        /// <summary>
+        /// Runs inside <c>GameHost.Update</c> BEFORE <see cref="GameInput.Poll"/> so Sphere Grid shortcuts (Square
+        /// Move &amp; Sweep in Move mode, Numpad +/- zoom) are withheld on frame 0 without leaking to FFX or
+        /// triggering <see cref="GameInput.LastPollHadRealKey"/> self-cancellation.
+        /// </summary>
+        internal void ReadPrePollShortcuts(Snapshot s, bool blocked)
+        {
+            if (!_open || blocked || s == null || !s.SphereGrid.Open || FfxuKeys.TextFieldFocused()) return;
+
+            var kb = Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.numpadPlusKey.wasPressedThisFrame)
+                {
+                    GameInput.WithholdUntilReleased(ScanNumpadPlus);
+                    StepZoom(1.30f);
+                }
+                else if (kb.numpadMinusKey.wasPressedThisFrame)
+                {
+                    GameInput.WithholdUntilReleased(ScanNumpadMinus);
+                    StepZoom(1f / 1.30f);
+                }
+            }
+
+            if (_driver.Active || _mode != SphereGridMode.ChooseMoveTarget) return;
+            if (_previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford || _previewSweep.AllLights.Count == 0)
+                return;
+
+            bool squarePressed = false;
+            int boundKbScan = GameInput.ControlOf(UserSettings.Current, ScanSquare, pad: false);
+            if (boundKbScan == 0) boundKbScan = ScanSquare;
+            if (kb != null)
+            {
+                Key boundKey = KeyOfScan(boundKbScan);
+                if (boundKey != Key.None && kb[boundKey].wasPressedThisFrame)
+                {
+                    GameInput.WithholdUntilReleased(boundKbScan);
+                    squarePressed = true;
+                }
+            }
+
+            int boundPadBit = GameInput.ControlOf(UserSettings.Current, PadSquareBit, pad: true);
+            if (boundPadBit == 0) boundPadBit = PadSquareBit;
+            if (!squarePressed && IsPadBitPressedThisFrame(Gamepad.current, (ushort)boundPadBit))
+            {
+                GameInput.WithholdPadButtonUntilReleased((ushort)boundPadBit);
+                squarePressed = true;
+            }
+
+            if (squarePressed && _driver.StartSweep(_previewSweep))
+            {
+                _startedShortcutFrame = Time.frameCount;
+                _freePan = false;
+                ShowToast($"Move & Sweep: {_previewSweep.AllLights.Count} {(_previewSweep.AllLights.Count == 1 ? "node" : "nodes")}", Time.realtimeSinceStartupAsDouble);
+            }
+        }
+
+        internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
+        {
+            if (!_open || !s.SphereGrid.Open || blocked)
+            {
+                if (_driver.Active) _driver.Cancel();
+                return;
+            }
+
+            // Smooth 60-160 FPS camera/zoom ease, world-space label tracking, hover tooltip & animations every frame!
+            StepCameraAndVisuals(now);
+
+            // Cache zero-alloc delegates bound to this GameHost.
+            if (!ReferenceEquals(_scanBusyHost, host))
+            {
+                _scanBusyHost = host;
+                _tapUpdatesDel = host.TapUpdates;
+                _scanBusyDel = host.IsScanTapBusy;
+            }
+
+            // Tick B29 input-tapping driver (real keyboard/pad input yields control to the player;
+            // ignore the triggering shortcut frame itself).
+            bool triggeredThisFrame = _startedShortcutFrame == Time.frameCount;
+            bool playerActed = !triggeredThisFrame
+                && (GameInput.LastPollHadRealKey || GameInput.LastPollHadRealPadButton || GameInput.LastPollHadRealStick);
+            bool wasActive = _driver.Active;
+            _driver.Tick(_board, _panel, blocked, playerActed, now, _tapUpdatesDel!, _scanBusyDel);
+            if (wasActive && !_driver.Active && !string.IsNullOrEmpty(_driver.LastNotice))
+            {
+                ShowToast(_driver.LastNotice, now);
+            }
+            RenderSweepBannerAndToast(now);
+        }
+
+        private void StepCameraAndVisuals(double now)
+        {
+            if (!_viewValid) return;
+
+            bool moved = false;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            float k = 1f - Mathf.Exp(-dt / EaseTime);
+
+            if (!_dragging)
+            {
+                Vector2 nextCenter = Vector2.Lerp(_center, _targetCenter, k);
+                if ((nextCenter - _center).sqrMagnitude > 1e-4f)
+                {
+                    _center = nextCenter;
+                    moved = true;
+                }
+                else if ((_targetCenter - _center).sqrMagnitude > 0f)
+                {
+                    _center = _targetCenter;
+                    moved = true;
+                }
+            }
+
+            float nextScale = Mathf.Lerp(_scale, _targetScale, k);
+            if (Mathf.Abs(nextScale - _scale) > 1e-4f)
+            {
+                _scale = nextScale;
+                moved = true;
+            }
+            else if (Mathf.Abs(_targetScale - _scale) > 0f)
+            {
+                _scale = _targetScale;
+                moved = true;
+            }
+
+            bool wantVanillaBg = SphereGridBackgroundRules.Active();
+            bool vanillaUpdated = false;
+            if (wantVanillaBg)
+                vanillaUpdated = _canvas.PollVanillaReady(true, _board.TexSet);
+            else if (_lastVanillaBg)
+            {
+                _canvas.VanillaBackdrop.Release();
+                vanillaUpdated = true;
+            }
+            _lastVanillaBg = wantVanillaBg;
+
+            Rect area = _canvasEl.contentRect;
+            bool resized = area.width > 1f && area.height > 1f
+                && (Mathf.Abs(area.width - _lastCanvasSize.x) > 0.5f || Mathf.Abs(area.height - _lastCanvasSize.y) > 0.5f);
+            if (resized)
+            {
+                _lastCanvasSize = area.size;
+                _hasVisualHash = false;
+            }
+            bool dockMoved = SyncDockLayout(area);
+            RenderToolbar();
+            if (_lastText != null)
+            {
+                int activeChr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                if (moved || _dragging || dockMoved || resized)
+                    UpdateWorldLabels(_lastText, activeChr);
+                UpdateHoverTooltip(_lastText, activeChr);
+            }
+
+            bool animated = moved || _dragging || resized || vanillaUpdated || wantVanillaBg
+                || _previewRouteLinks != null || _driver.Active
+                || _mode == SphereGridMode.ChooseMoveTarget || _mode == SphereGridMode.ItemTarget
+                || _mode == SphereGridMode.Moving || _mode == SphereGridMode.Warping
+                || _board.TargetPulse || _inspectedNode >= 0;
+            if (animated)
+                _canvasEl.MarkDirtyRepaint();
+        }
+
+        private static Key KeyOfScan(int scan)
+        {
+            if (_scanToKey == null)
+            {
+                var map = new Key[256];
+                foreach (Key k in Enum.GetValues(typeof(Key)))
+                {
+                    if (k == Key.None) continue;
+                    int? sc = ScanCode.Of(k);
+                    if (sc.HasValue && (uint)sc.Value < 256 && map[sc.Value] == Key.None)
+                        map[sc.Value] = k;
+                }
+                _scanToKey = map;
+            }
+            return (uint)scan < 256 ? _scanToKey[scan] : Key.None;
+        }
+
+        private static bool IsPadBitPressedThisFrame(Gamepad? pad, ushort bit)
+        {
+            if (pad == null) return false;
+            switch (bit)
+            {
+                case 0x4000: return pad.buttonWest.wasPressedThisFrame;
+                case 0x8000: return pad.buttonNorth.wasPressedThisFrame;
+                case 0x1000: return pad.buttonSouth.wasPressedThisFrame;
+                case 0x2000: return pad.buttonEast.wasPressedThisFrame;
+                case 0x0100: return pad.leftShoulder.wasPressedThisFrame;
+                case 0x0200: return pad.rightShoulder.wasPressedThisFrame;
+                default: return false;
+            }
+        }
 
         internal void Render(Snapshot s, UiText text, bool open)
         {
@@ -98,80 +812,1154 @@ namespace FFXU.Runtime.UI
         {
             var g = s.SphereGrid;
             bool show = open && g.Open;
-            Ui.Show(_surface, show);
+            _open = show;
+            Ui.Show(_root, show);
             if (!show)
             {
-                _viewValid = false;
-                _hasPanelKey = false;
-                _helpShownLength = -1;
-                _titleMember = _titleKind = int.MinValue;
-                Ui.Show(_panelBox, false);
+                if (_viewValid)
+                {
+                    _viewValid = false;
+                    _freePan = false;
+                    _dragging = false;
+                    _pointerDown = false;
+                    _hoveredNode = -1;
+                    _inspectedNode = -1;
+                    _previewNode = -1;
+                    _previewMove = null;
+                    _previewSweep = null;
+                    _previewRouteLinks = null;
+                    _hasPanelKey = false;
+                    _hasTopBarKey = false;
+                    _chrNamesLoaded = false;
+                    _helpShownLength = -1;
+                    _footerMember = _footerKind = _footerCursor = _footerMode = int.MinValue;
+                    _lastGameZoom = -1;
+                    _lastGameCursor = -1;
+                    _lastGameMember = -1;
+                    _lastZoomPct = -1;
+                    _lastMaxHeightArea = -1f;
+                    _lastDockTop = -1f;
+                    _lastCanvasSize = Vector2.zero;
+                    _hasVisualHash = false;
+                    _lastMode = SphereGridMode.Closed;
+                    _driver.Reset();
+                    if (_lastVanillaBg)
+                    {
+                        _canvas.VanillaBackdrop.Release();
+                        _lastVanillaBg = false;
+                    }
+                    Ui.Show(_panelBox, false);
+                    Ui.Show(_inspectorBox, false);
+                    Ui.Show(_hoverBox, false);
+                    Ui.Show(_sweepBanner, false);
+                    Ui.Show(_toastHost, false);
+                }
                 return;
             }
 
+            _lastSnapshot = s;
+            _lastText = text;
+            SyncLook();
+
             var game = text.Game;
-            int bytes = game == null ? 0 : game.SphereGridPanel(_record);
-            bool panelRead = bytes >= SphereGridPanel.Bytes && _panel.Parse(_record, bytes);
-            if (!panelRead || !_panel.Open)
+            int panelBytes = game == null ? 0 : game.SphereGridPanel(_panelRecord);
+            bool panelRead = panelBytes >= SphereGridPanel.Bytes && _panel.Parse(_panelRecord, panelBytes) && _panel.Open;
+            if (!panelRead)
             {
                 _panel.Close();
                 Ui.Show(_panelBox, false);
             }
 
-            CopyGeometry(s);
-            _cursor = g.Cursor;
-            _member = g.Current;
-            _chrNode = panelRead ? _panel.ChrNode : -1;
-
-            var node = g.Cursor < g.Nodes.Count ? g.Nodes[g.Cursor] : null;
-            int kind = node == null ? 0xffff : node.Kind;
-            if (g.Current != _titleMember || kind != _titleKind)
+            int boardBytes = game == null ? 0 : game.SphereGridBoard(_boardRecord);
+            bool boardParsed = boardBytes >= SphereGridBoard.Bytes && _board.Parse(_boardRecord, boardBytes);
+            if (boardParsed && !_board.Open)
             {
-                // The title is built only when the character or the node's kind changes (no string a frame).
-                _titleMember = g.Current;
-                _titleKind = kind;
-                var named = kind == 0xffff ? "" : text.Grid(kind);
-                Ui.Text(_title, $"Sphere Grid / {text.Member(s, g.Current)}" + (named.Length == 0 ? "" : $"   ▸ {named}"));
+                // Native FXSB already observed grid close while Snapshot is 1 frame behind: avoid flashing fallback.
+                return;
+            }
+            if (!boardParsed)
+            {
+                PopulateBoardFallbackFromSnapshot(s, panelRead);
             }
 
-            Vector2 target = _cursor >= 0 && _cursor < _xy.Count ? _xy[_cursor] : _center;
-            float zoom = panelRead && _panel.Open ? SphereGridPanel.ZoomScale(_panel.Zoom) : 1f;
-            float targetScale = BaseScale * zoom;
-            float dt = Time.unscaledDeltaTime;
+            SphereGridMode prevMode = _lastMode;
+            _mode = _board.ClassifyMode(panelRead ? _panel : null);
+            _lastMode = _mode;
+            int activeChr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : (int)g.Current;
+            int cursorNode = _board.CursorNode < _board.NodeCount ? _board.CursorNode : (int)g.Cursor;
+
+            // Clear stale clicked node upon entering ChooseMoveTarget so keyboard/pad Move always previews cursorNode.
+            if (_mode == SphereGridMode.ChooseMoveTarget && prevMode != SphereGridMode.ChooseMoveTarget)
+                _inspectedNode = -1;
+
+            // Cache character names once per open (or language change) — 0 B/frame in steady state!
+            string lang = text.Language ?? "";
+            if (!_chrNamesLoaded || _chrNamesLang != lang)
+            {
+                _chrNamesLoaded = true;
+                _chrNamesLang = lang;
+                for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                {
+                    string nm = text.Member(s, c);
+                    if (!string.IsNullOrEmpty(nm)) _chrNames[c] = nm;
+                }
+            }
+
+            // Sync camera targets with game zoom/cursor changes while preserving mouse drag & scroll zoom.
+            int gameZoom = panelRead ? _panel.Zoom : _board.Zoom;
             if (!_viewValid)
             {
-                _center = target;
-                _scale = targetScale;
+                _lastGameZoom = gameZoom;
+                _lastGameCursor = cursorNode;
+                _lastGameMember = activeChr;
+                _targetScale = _scale = ZoomTargetScale(gameZoom);
+                _targetCenter = _center = cursorNode >= 0 && cursorNode < _board.NodeCount
+                    ? new Vector2(_board.Nodes[cursorNode].X, _board.Nodes[cursorNode].Y)
+                    : Vector2.zero;
+                _freePan = false;
                 _viewValid = true;
             }
             else
             {
-                float k = 1f - Mathf.Exp(-dt / EaseTime);
-                _center = Vector2.Lerp(_center, target, k);
-                _scale = Mathf.Lerp(_scale, targetScale, k);
+                if (gameZoom != _lastGameZoom)
+                {
+                    _lastGameZoom = gameZoom;
+                    _targetScale = ZoomTargetScale(gameZoom);
+                }
+                if (cursorNode != _lastGameCursor || activeChr != _lastGameMember)
+                {
+                    bool memberSwitched = activeChr != _lastGameMember;
+                    _lastGameCursor = cursorNode;
+                    _lastGameMember = activeChr;
+                    if (!_dragging) _freePan = false;
+                    if (memberSwitched || _mode == SphereGridMode.ChooseMoveTarget) _inspectedNode = -1;
+                }
+                if (!_freePan && cursorNode >= 0 && cursorNode < _board.NodeCount)
+                {
+                    _targetCenter = new Vector2(_board.Nodes[cursorNode].X, _board.Nodes[cursorNode].Y);
+                }
+            }
+
+            // Compute / reuse character regions when Regions overlay is on.
+            if (_showRegions)
+                SphereGridRegions.GetOrCompute(_board, ref _regions);
+
+            // Bound panel & inspector position + height dynamically below _topBar (handles 2-row wrap at 1024x768 / UiScale 1.3).
+            SyncDockLayout(_canvasEl.contentRect);
+
+            // Update route & sweep preview (for clicked node OR active ChooseMoveTarget cursor).
+            UpdateRoutePreview(activeChr, cursorNode, text);
+
+            // Update HUD elements (change-keyed, zero per-frame string churn).
+            RenderTopBar(activeChr);
+            if (panelRead) RenderPanel(text);
+            RenderFooter(s, text, activeChr, cursorNode, panelRead);
+            RenderToolbar();
+            RenderSweepBannerAndToast(Time.realtimeSinceStartupAsDouble);
+
+            // Only update world-space labels and repaint canvas when visible board/UI state actually changed
+            // (and never latch visual hash before UI Toolkit finishes frame-0 layout of _canvasEl).
+            Rect canvasArea = _canvasEl.contentRect;
+            bool layoutReady = canvasArea.width > 1f && canvasArea.height > 1f;
+            ulong visualHash = ComputeVisualHash(activeChr, cursorNode);
+            if (!layoutReady || !_hasVisualHash || visualHash != _lastVisualHash)
+            {
+                if (layoutReady)
+                {
+                    _lastCanvasSize = canvasArea.size;
+                    _hasVisualHash = true;
+                    _lastVisualHash = visualHash;
+                    UpdateWorldLabels(text, activeChr);
+                    UpdateHoverTooltip(text, activeChr);
+                }
+                _canvasEl.MarkDirtyRepaint();
+            }
+        }
+
+        private bool SyncDockLayout(Rect area)
+        {
+            if (area.height <= 100f) return false;
+            float topBottom = _topBar.layout.yMax;
+            if (float.IsNaN(topBottom) || topBottom < 40f) topBottom = 56f;
+            float dockTop = Mathf.Round(topBottom + 10f);
+            if (Mathf.Abs(dockTop - _lastDockTop) <= 1f && Mathf.Abs(area.height - _lastMaxHeightArea) <= 2f)
+                return false;
+
+            _lastDockTop = dockTop;
+            _lastMaxHeightArea = area.height;
+            _inspectorBox.style.top = dockTop;
+            _panelBox.style.top = dockTop;
+            _sweepBanner.style.top = dockTop;
+            _toastHost.style.top = dockTop;
+
+            float maxH = Mathf.Max(160f, area.height - dockTop - 114f);
+            _panelBox.style.maxHeight = maxH;
+            _inspectorBox.style.maxHeight = maxH;
+            return true;
+        }
+
+        private ulong ComputeVisualHash(int activeChr, int cursorNode)
+        {
+            ulong h = 14695981039346656037UL;
+            h = Mix(h, _board.GeometryVersion);
+            h = Mix(h, (ulong)activeChr);
+            h = Mix(h, (ulong)cursorNode);
+            h = Mix(h, (ulong)_mode);
+            h = Mix(h, _showRegions ? 1UL : 0UL);
+            h = Mix(h, _classic ? 1UL : 0UL);
+            h = Mix(h, _previewStateKey);
+            h = Mix(h, (ulong)(_hoveredNode + 1));
+            h = Mix(h, (ulong)(_inspectedNode + 1));
+            h = Mix(h, _board.TargetPulse ? 1UL : 0UL);
+            h = Mix(h, _driver.Active ? 1UL : 0UL);
+            h = Mix(h, _board.JoinedMask);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                var ch = _board.Characters[c];
+                h = Mix(h, ch.Node);
+                h = Mix(h, ch.SlvAvail);
+                if (!float.IsNaN(ch.WorldX) && !float.IsInfinity(ch.WorldX)
+                    && !float.IsNaN(ch.WorldY) && !float.IsInfinity(ch.WorldY))
+                {
+                    h = Mix(h, (uint)Mathf.RoundToInt(ch.WorldX * 4f));
+                    h = Mix(h, (uint)Mathf.RoundToInt(ch.WorldY * 4f));
+                }
+            }
+            for (int i = 0; i < _board.NodeCount; i++)
+            {
+                var n = _board.Nodes[i];
+                h = Mix(h, ((ulong)n.Kind << 16) | ((ulong)n.ActMask << 8) | n.MoveCost);
+            }
+            for (int j = 0; j < _board.LinkCount; j++)
+            {
+                var l = _board.Links[j];
+                h = Mix(h, ((ulong)l.Travelled << 8) | l.Flags);
+            }
+            return h;
+        }
+
+        private void PopulateBoardFallbackFromSnapshot(Snapshot s, bool panelRead)
+        {
+            var g = s.SphereGrid;
+            if (_board.Open && _board.Update == s.Update && _board.NodeCount == g.Nodes.Count) return;
+            _board.ResetSynthetic(gridKind: 1);
+            _board.Update = s.Update;
+            _board.CurrentChr = g.Current;
+            _board.CursorNode = g.Cursor;
+            _board.JoinedMask = (byte)(1 << Math.Min((int)g.Current, 6));
+            for (int i = 0; i < g.Nodes.Count && i < SphereGridBoard.MaxNodes; i++)
+            {
+                var n = g.Nodes[i];
+                _board.AddNode(n.X, n.Y, n.Kind, actMask: (byte)(n.Flags >> 8));
+            }
+            for (int j = 0; j < g.Links.Count && j < SphereGridBoard.MaxLinks; j++)
+            {
+                var l = g.Links[j];
+                _board.AddLink(l.A, l.B);
+            }
+            if (g.Current < SphereGridBoard.MaxCharacters)
+            {
+                int slv = g.Current < s.Save.Members.Count ? s.Save.Members[g.Current].SphereLevels : 0;
+                ushort chrNode = panelRead ? _panel.ChrNode : g.Cursor;
+                _board.SetCharacter(g.Current, chrNode, (byte)slv);
+            }
+            _board.RebuildAdjacencyIfNeeded();
+        }
+
+        private void UpdateRoutePreview(int activeChr, int cursorNode, UiText text)
+        {
+            // Target node to preview: explicitly clicked node takes priority; otherwise live preview in ChooseMoveTarget!
+            int target = _inspectedNode;
+            bool fromMoveMode = false;
+            if (target < 0 && _mode == SphereGridMode.ChooseMoveTarget && cursorNode >= 0 && cursorNode < _board.NodeCount)
+            {
+                target = cursorNode;
+                fromMoveMode = true;
+            }
+
+            // Hide inspector cleanly during Quit confirmation or active Move/Sweep banner so nothing overlaps.
+            if (_mode == SphereGridMode.QuitConfirm || _driver.Active)
+            {
+                _previewStateKey = 0;
+                Ui.Show(_inspectorBox, false);
+                return;
+            }
+            if (target < 0 || target >= _board.NodeCount || !_board.Nodes[target].Valid)
+            {
+                if (_previewNode != -1)
+                {
+                    _previewNode = -1;
+                    _previewMove = null;
+                    _previewSweep = null;
+                    _previewRouteLinks = null;
+                    _previewCanActivateNow = false;
+                    Ui.Show(_inspectorBox, false);
+                }
+                return;
+            }
+
+            // Recompute preview only when target, character, position, S.Lv, node kind/act, or sphere counts change.
+            ulong key = ComputePreviewKey(activeChr, target, fromMoveMode);
+            if (target == _previewNode && activeChr == _previewChr && key == _previewStateKey)
+                return;
+
+            _previewNode = target;
+            _previewChr = activeChr;
+            _previewStateKey = key;
+
+            _previewMove = SphereGridPlanner.PlanMove(_board, activeChr, target);
+            _previewSweep = SphereGridPlanner.PlanSweep(_board, activeChr, target, standOnTarget: true, leaveDark: true);
+            _previewCanActivateNow = SphereGridPlanner.TryPlanActivateNow(_board, activeChr, target, out _previewActivateItem);
+
+            // Choose best route links to visualize on canvas:
+            // If reachable now, show exact Move route; if unaffordable for S.Lv only, compute unbounded route to show path!
+            if (_previewMove.Reachable && _previewMove.PathLinks.Length > 0)
+            {
+                _previewRouteLinks = _previewMove.PathLinks;
+                _previewAffordable = true;
+            }
+            else if (!_previewMove.Reachable && _previewMove.RequiredSlv > 0 && _previewMove.BlockingLockNode < 0)
+            {
+                var unb = SphereGridPlanner.PlanMove(_board, activeChr, target, slvOverride: 999);
+                _previewRouteLinks = unb.Reachable ? unb.PathLinks : null;
+                _previewAffordable = false;
+            }
+            else
+            {
+                _previewRouteLinks = null;
+                _previewAffordable = false;
+            }
+
+            PopulateInspectorCard(activeChr, target, fromMoveMode, text);
+        }
+
+        private ulong ComputePreviewKey(int chr, int target, bool fromMoveMode)
+        {
+            ulong h = 14695981039346656037UL;
+            h = Mix(h, (ulong)chr);
+            h = Mix(h, (ulong)target);
+            h = Mix(h, fromMoveMode ? 1UL : 0UL);
+            h = Mix(h, (ulong)_mode);
+            h = Mix(h, _driver.Active ? 1UL : 0UL);
+            h = Mix(h, _board.GeometryVersion);
+            if ((uint)chr < SphereGridBoard.MaxCharacters)
+            {
+                h = Mix(h, _board.Characters[chr].Node);
+                h = Mix(h, _board.Characters[chr].SlvAvail);
+            }
+            if ((uint)target < (uint)_board.NodeCount)
+            {
+                h = Mix(h, _board.Nodes[target].Kind);
+                h = Mix(h, _board.Nodes[target].ActMask);
+                h = Mix(h, _board.Nodes[target].MoveCost);
+            }
+            for (int i = 0; i < _board.SphereCount; i++)
+                h = Mix(h, ((ulong)_board.Spheres[i].ItemId << 8) | _board.Spheres[i].Count);
+            h = Mix(h, _driver.Active ? 1UL : 0UL);
+            return h;
+        }
+
+        private void PopulateInspectorCard(int chr, int target, bool fromMoveMode, UiText text)
+        {
+            var node = _board.Nodes[target];
+            bool hasKind = _board.TryGetKind(node.Kind, out var kind);
+            byte glyph = hasKind ? kind.Glyph : (byte)0x01;
+            _inspSwatch.style.backgroundColor = SphereGridIconAtlas.GlyphColor(glyph);
+
+            string nodeName = NodeDisplayName(text, node.Kind, hasKind, kind);
+            Ui.Text(_inspTitle, nodeName);
+
+            // Subtitle: activation status & owner list
+            _sb.Clear();
+            if (hasKind && kind.IsLock)
+            {
+                _sb.Append("Lv.").Append(kind.LockLevel).Append(" Lock  ·  Skipped automatically by Move & Sweep");
+            }
+            else if (hasKind && kind.IsEmpty)
+            {
+                _sb.Append("Empty socket node");
+            }
+            else
+            {
+                bool litBySelf = node.IsActivatedBy(chr);
+                _sb.Append(litBySelf ? "Activated by " : "Unactivated  ·  ");
+                int owners = 0;
+                for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                {
+                    if ((node.ActMask & (1 << c)) == 0) continue;
+                    if (owners > 0) _sb.Append(", ");
+                    else if (!litBySelf) _sb.Append("Lit by ");
+                    _sb.Append(_chrNames[c]);
+                    owners++;
+                }
+                if (owners == 0) _sb.Append("Nobody yet");
+            }
+            Ui.Text(_inspSub, _sb.ToString());
+
+            int slvHave = (uint)chr < SphereGridBoard.MaxCharacters ? _board.Characters[chr].SlvAvail : 0;
+            bool standingHere = _previewMove != null && _previewMove.Already;
+
+            // Cost line
+            bool costWarn = false;
+            if (standingHere)
+            {
+                Ui.Text(_inspCost, $"{_chrNames[chr]} is standing on this node");
+            }
+            else if (_previewMove != null && _previewMove.Reachable)
+            {
+                int moveSteps = _previewMove.Path.Length - 1;
+                Ui.Text(_inspCost, $"Move Cost: {_previewMove.SlvCost} S.Lv  (have {slvHave})  ·  {moveSteps} {(moveSteps == 1 ? "step" : "steps")}");
+            }
+            else if (_previewMove != null)
+            {
+                costWarn = true;
+                if (_previewMove.BlockingLockNode >= 0)
+                    Ui.Text(_inspCost, $"Blocked by Lv.{_previewMove.BlockingLockLevel} Lock");
+                else if (_previewMove.RequiredSlv > 0)
+                    Ui.Text(_inspCost, $"Needs {_previewMove.RequiredSlv} S.Lv  (have {slvHave})");
+                else
+                    Ui.Text(_inspCost, string.IsNullOrEmpty(_previewMove.Refusal) ? "Unreachable" : _previewMove.Refusal);
+            }
+            _inspCost.EnableInClassList("sg-insp-cost-warn", costWarn);
+
+            // Sweep preview breakdown
+            int sweepLights = _previewSweep != null ? _previewSweep.AllLights.Count : 0;
+            int sweepSkipped = _previewSweep != null ? _previewSweep.SkippedDark.Count : 0;
+            bool canSweep = _previewSweep != null && _previewSweep.Reachable && _previewSweep.CanAfford && sweepLights > 0;
+            bool canMove = _previewMove != null && _previewMove.Reachable && !standingHere;
+
+            if (sweepLights > 0 && _previewSweep != null)
+            {
+                _sb.Clear();
+                if (_previewSweep.CanAfford)
+                    _sb.Append("Sweep unlocks ").Append(sweepLights).Append(sweepLights == 1 ? " basic node" : " basic nodes")
+                        .Append(" (").Append(_previewSweep.TotalSlv).Append(" S.Lv): ");
+                else
+                    _sb.Append("Sweep needs ").Append(_previewSweep.TotalSlv).Append(" S.Lv (have ").Append(slvHave)
+                        .Append(") for ").Append(sweepLights).Append(sweepLights == 1 ? " node: " : " nodes: ");
+
+                int listed = Math.Min(sweepLights, 6);
+                for (int i = 0; i < listed; i++)
+                {
+                    if (i > 0) _sb.Append(", ");
+                    var lt = _previewSweep.AllLights[i];
+                    var ln = _board.Nodes[lt.Node];
+                    bool lk = _board.TryGetKind(ln.Kind, out var lkind);
+                    _sb.Append(NodeDisplayName(text, ln.Kind, lk, lkind));
+                }
+                if (sweepLights > listed) _sb.Append(" +").Append(sweepLights - listed).Append(" more");
+                if (sweepSkipped > 0) _sb.Append("  (").Append(sweepSkipped).Append(" skipped: short spheres)");
+                Ui.Text(_inspSweepDetail, _sb.ToString());
+                Ui.Show(_inspSweepDetail, true);
+
+                // Sphere breakdown line
+                _sb.Clear();
+                _sb.Append("Spheres: ");
+                for (int i = 0; i < _previewSweep.SphereNeeds.Count; i++)
+                {
+                    var need = _previewSweep.SphereNeeds[i];
+                    if (i > 0) _sb.Append("  ·  ");
+                    string spName = SphereShortName(text, need.ItemId);
+                    _sb.Append(need.Need).Append('×').Append(' ').Append(spName)
+                        .Append(" (").Append(need.Held).Append(" held)");
+                }
+                _sb.Append("  ·  Locks skipped");
+                Ui.Text(_inspSpheres, _sb.ToString());
+                Ui.Show(_inspSpheres, true);
+            }
+            else if (sweepSkipped > 0 && _previewSweep != null)
+            {
+                Ui.Text(_inspSweepDetail, $"{sweepSkipped} basic {(sweepSkipped == 1 ? "node" : "nodes")} on path skipped (missing required spheres).");
+                Ui.Show(_inspSweepDetail, true);
+                Ui.Show(_inspSpheres, false);
+            }
+            else
+            {
+                Ui.Text(_inspSweepDetail, standingHere
+                    ? "No unactivated basic nodes adjacent to redeem."
+                    : "No unactivated basic nodes along or beside this route.");
+                Ui.Show(_inspSweepDetail, _previewMove != null && _previewMove.Reachable);
+                Ui.Show(_inspSpheres, false);
+            }
+
+            bool confirmBlocking = _mode == SphereGridMode.ConfirmMove || _mode == SphereGridMode.QuitConfirm;
+
+            // Action buttons
+            Ui.Show(_btnMove, canMove);
+            if (canMove && _previewMove != null)
+            {
+                _btnMove.text = fromMoveMode
+                    ? $"Confirm Move ({_previewMove.SlvCost} S.Lv)"
+                    : $"Move Here ({_previewMove.SlvCost} S.Lv)";
+                bool enabled = !_driver.Active && !confirmBlocking;
+                _btnMove.SetEnabled(enabled);
+                _btnMove.EnableInClassList("sg-btn-disabled", !enabled);
+            }
+
+            Ui.Show(_btnSweep, sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable);
+            if (sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable)
+            {
+                string keyHint = fromMoveMode ? "[Z/□] " : "";
+                string verb = standingHere ? "Sweep Here" : "Move & Sweep";
+                _btnSweep.text = $"{keyHint}{verb} (+{sweepLights}, {_previewSweep.TotalSlv} S.Lv)";
+                bool enabled = canSweep && !_driver.Active && !confirmBlocking;
+                _btnSweep.SetEnabled(enabled);
+                _btnSweep.EnableInClassList("sg-btn-disabled", !enabled);
+            }
+
+            Ui.Show(_btnActivate, _previewCanActivateNow);
+            if (_previewCanActivateNow)
+            {
+                string spName = SphereShortName(text, _previewActivateItem);
+                _btnActivate.text = $"Activate ({spName})";
+                bool enabled = !_driver.Active && !confirmBlocking;
+                _btnActivate.SetEnabled(enabled);
+                _btnActivate.EnableInClassList("sg-btn-disabled", !enabled);
+            }
+
+            Ui.Show(_inspectorBox, true);
+        }
+
+        private void RenderTopBar(int activeChr)
+        {
+            ulong key = 14695981039346656037UL;
+            key = Mix(key, (ulong)activeChr);
+            key = Mix(key, _board.JoinedMask);
+            key = Mix(key, (ulong)_mode);
+            key = Mix(key, (ulong)_board.PendingSlv);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                key = Mix(key, _board.Characters[c].SlvAvail);
+            for (int i = 0; i < BasicSphereItems.Length; i++)
+                key = Mix(key, (ulong)HeldCountOf(BasicSphereItems[i]));
+            if (_hasTopBarKey && key == _topBarKey) return;
+            _hasTopBarKey = true;
+            _topBarKey = key;
+
+            Color chrCol = SphereGridBoard.CharacterColor(activeChr);
+            _heroAccent.style.backgroundColor = chrCol;
+            Ui.Text(_heroName, (uint)activeChr < SphereGridBoard.MaxCharacters ? _chrNames[activeChr] : "Sphere Grid");
+
+            int slv = (uint)activeChr < SphereGridBoard.MaxCharacters ? _board.Characters[activeChr].SlvAvail : 0;
+            if ((_mode == SphereGridMode.ChooseMoveTarget || _mode == SphereGridMode.ConfirmMove) && _board.PendingSlv > 0)
+                Ui.Text(_heroSlv, $"S.Lv {slv} → {Math.Max(0, slv - _board.PendingSlv)}");
+            else
+                Ui.Text(_heroSlv, $"S.Lv {slv}");
+
+            Ui.Text(_heroMode, ModeLabel(_mode));
+
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                bool joined = _board.IsJoined(c);
+                var pill = _partyPills[c];
+                Ui.Show(pill.Root, joined);
+                if (!joined) continue;
+                pill.Set(_chrNames[c], _board.Characters[c].SlvAvail, SphereGridBoard.CharacterColor(c), c == activeChr);
+            }
+
+            for (int i = 0; i < BasicSphereItems.Length; i++)
+            {
+                int count = HeldCountOf(BasicSphereItems[i]);
+                _stockChips[i].SetCount(count);
+            }
+        }
+
+        private void RenderFooter(Snapshot s, UiText text, int activeChr, int cursorNode, bool panelRead)
+        {
+            var node = cursorNode >= 0 && cursorNode < _board.NodeCount ? _board.Nodes[cursorNode] : default;
+            int kind = cursorNode >= 0 && cursorNode < _board.NodeCount ? node.Kind : 0xffff;
+            if (activeChr != _footerMember || kind != _footerKind || cursorNode != _footerCursor || (int)_mode != _footerMode)
+            {
+                _footerMember = activeChr;
+                _footerKind = kind;
+                _footerCursor = cursorNode;
+                _footerMode = (int)_mode;
+
+                bool hasKind = _board.TryGetKind((ushort)kind, out var bkind);
+                string named = NodeDisplayName(text, (ushort)kind, hasKind, bkind);
+                Ui.Text(_footerNode, $"{_chrNames[Math.Clamp(activeChr, 0, 6)]}   ▸   {named}");
+
+                string hints = _mode == SphereGridMode.ChooseMoveTarget
+                    ? "Confirm: Move  ·  Z / □: Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  Esc: Cancel"
+                    : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  L1/R1: Switch  ·  Esc: Back";
+                Ui.Text(_footerHints, hints);
             }
 
             if (panelRead)
             {
-                if (_panel.Open) RenderPanel(text);
-                // Decoded only when the game's help bytes change, not every update (a decode allocates).
                 if (!SameHelp())
                 {
                     _helpShownLength = _panel.HelpLength;
-                    System.Array.Copy(_panel.Help, _helpShown, _panel.HelpLength);
+                    Array.Copy(_panel.Help, _helpShown, _panel.HelpLength);
                     _panelHelp = _panel.HelpLength > 0 ? Decode(text, _panel.Help, _panel.HelpLength) : "";
                 }
-                Ui.Text(_help, _panelHelp);
+                Ui.Text(_footerHelp, _panelHelp);
+                Ui.Show(_footerHelp, _panelHelp.Length > 0);
             }
-            else Ui.Text(_help, "");
-
-            _surface.MarkDirtyRepaint();
+            else
+            {
+                Ui.Text(_footerHelp, "");
+                Ui.Show(_footerHelp, false);
+            }
         }
+
+        private void RenderToolbar()
+        {
+            int pct = Mathf.RoundToInt(_scale * 100f);
+            if (pct != _lastZoomPct)
+            {
+                _lastZoomPct = pct;
+                _btnZoomReadout.text = $"{pct}%";
+            }
+            _btnRegions.EnableInClassList("sg-tool-btn-on", _showRegions);
+        }
+
+        private void RenderSweepBannerAndToast(double now)
+        {
+            if (_driver.Active)
+            {
+                string title = _driver.StatusTitle;
+                string detail = _driver.StatusDetail;
+                if (!ReferenceEquals(title, _lastStatusTitle) || !ReferenceEquals(detail, _lastStatusDetail))
+                {
+                    _lastStatusTitle = title;
+                    _lastStatusDetail = detail;
+                    string line = string.IsNullOrEmpty(detail) ? title : $"{title}  ·  {detail}";
+                    Ui.Text(_sweepText, line);
+                }
+                Ui.Show(_sweepBanner, true);
+                Ui.Show(_toastHost, false);
+            }
+            else
+            {
+                Ui.Show(_sweepBanner, false);
+                bool showToast = _toastUntil > now && !string.IsNullOrEmpty(_lastToastShown);
+                Ui.Show(_toastHost, showToast);
+                if (showToast) Ui.Text(_toastText, _lastToastShown);
+            }
+        }
+
+        private void ShowToast(string msg, double now)
+        {
+            _lastToastShown = msg;
+            _toastUntil = now + 3.2;
+            Ui.Text(_toastText, msg);
+            Ui.Show(_toastHost, !_driver.Active);
+        }
+
+        private void UpdateWorldLabels(UiText text, int activeChr)
+        {
+            Rect area = _canvasEl.contentRect;
+            if (area.width <= 1f || area.height <= 1f) return;
+            Vector2 origin = CanvasOrigin(area);
+            float nodeR = SphereGridCanvas.NodeRadiusForScale(_scale);
+
+            // 1. Joined character floating name badges (smart radial spreading + pill collision avoidance).
+            float topSafe = Mathf.Max(68f, _lastDockTop > 0f ? _lastDockTop : 68f);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                _placedChrVisible[c] = false;
+                var tag = _chrTags[c];
+                if (!_board.IsJoined(c) || _board.Characters[c].Node >= _board.NodeCount)
+                {
+                    Ui.Show(tag.Root, false);
+                    continue;
+                }
+
+                Vector2 worldPos = SphereGridCanvas.CharacterWorldPosition(_board, c);
+                Vector2 at = Map(worldPos, _center, _scale, origin);
+                if (at.x < -80f || at.x > area.width + 80f || at.y < -40f || at.y > area.height + 40f)
+                {
+                    Ui.Show(tag.Root, false);
+                    continue;
+                }
+
+                // Count stack slot among joined characters on the same or very close screen spot.
+                int stackIdx = 0;
+                int stackTotal = 1;
+                for (int o = 0; o < SphereGridBoard.MaxCharacters; o++)
+                {
+                    if (o == c || !_board.IsJoined(o) || _board.Characters[o].Node >= _board.NodeCount) continue;
+                    Vector2 op = Map(SphereGridCanvas.CharacterWorldPosition(_board, o), _center, _scale, origin);
+                    if ((op - at).sqrMagnitude < 400f)
+                    {
+                        stackTotal++;
+                        if (o < c) stackIdx++;
+                    }
+                }
+
+                float offsetX, offsetY;
+                if (stackTotal <= 1)
+                {
+                    offsetX = -26f;
+                    offsetY = -(Mathf.Max(nodeR * 1.65f, 14f) + 22f);
+                }
+                else
+                {
+                    // Spread stacked characters cleanly around a ring so every name badge is legible.
+                    float ang = -Mathf.PI * 0.5f + (stackIdx * (Mathf.PI * 2f) / stackTotal);
+                    float spreadR = Mathf.Max(nodeR * 1.9f, 24f) + 18f;
+                    offsetX = Mathf.Cos(ang) * spreadR - 26f;
+                    offsetY = Mathf.Sin(ang) * spreadR - 11f;
+                }
+
+                tag.Set(_chrNames[c], SphereGridBoard.CharacterColor(c), c == activeChr);
+                float tagX = Mathf.Clamp(at.x + offsetX, 8f, area.width - 96f);
+                float botLimit = tagX < area.width * 0.62f ? area.height - 134f : area.height - 76f;
+                float tagY = Mathf.Clamp(at.y + offsetY, topSafe, Math.Max(topSafe, botLimit));
+
+                // Separate adjacent-node character pills horizontally/vertically if their pill rects collide.
+                for (int attempt = 0; attempt < 4; attempt++)
+                {
+                    bool hit = false;
+                    for (int p = 0; p < c; p++)
+                    {
+                        if (!_placedChrVisible[p]) continue;
+                        if (Mathf.Abs(tagX - _placedChrX[p]) < 92f && Mathf.Abs(tagY - _placedChrY[p]) < 24f)
+                        {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (!hit) break;
+                    tagY = attempt == 0
+                        ? Mathf.Clamp(at.y + Mathf.Max(nodeR * 1.4f, 14f) + 10f, topSafe, Math.Max(topSafe, botLimit))
+                        : Mathf.Clamp(tagY + 25f, topSafe, Math.Max(topSafe, botLimit));
+                }
+
+                _placedChrX[c] = tagX;
+                _placedChrY[c] = tagY;
+                _placedChrVisible[c] = true;
+                tag.SetPosition(tagX, tagY);
+                Ui.Show(tag.Root, true);
+            }
+
+            // 2. Zoomed-in node micro-labels (+4, +200, Lv.2, or short ability name) when zoomed in close!
+            int usedTags = 0;
+            if (_scale >= 1.30f)
+            {
+                float yOff = nodeR + 2f;
+                for (int i = 0; i < _board.NodeCount && usedTags < MaxNodeTags; i++)
+                {
+                    var node = _board.Nodes[i];
+                    if (!node.Valid) continue;
+                    if (!_board.TryGetKind(node.Kind, out var bkind) || bkind.IsEmpty) continue;
+
+                    Vector2 at = Map(new Vector2(node.X, node.Y), _center, _scale, origin);
+                    float maxTagY = at.x < area.width * 0.62f ? area.height - 134f : area.height - 72f;
+                    if (at.x < 44f || at.x > area.width - 44f || at.y < topSafe + 2f || at.y + yOff > maxTagY) continue;
+
+                    var lbl = _nodeTags[usedTags];
+                    if (_nodeTagLastNode[usedTags] != i || _nodeTagLastKind[usedTags] != node.Kind)
+                    {
+                        _nodeTagLastNode[usedTags] = i;
+                        _nodeTagLastKind[usedTags] = node.Kind;
+                        string badge = bkind.IsAbility
+                            ? ShortAbilityTag(text, node.Kind, bkind)
+                            : bkind.ShortStatBadge();
+                        Ui.Text(lbl, badge);
+                    }
+                    lbl.EnableInClassList("sg-node-tag-lit", node.IsActivatedBy(activeChr));
+                    lbl.EnableInClassList("sg-node-tag-lock", bkind.IsLock);
+                    lbl.style.translate = new Translate(at.x - 42f, at.y + yOff);
+                    Ui.Show(lbl, true);
+                    usedTags++;
+                }
+            }
+            for (int i = usedTags; i < MaxNodeTags; i++)
+            {
+                Ui.Show(_nodeTags[i], false);
+            }
+
+            // 3. Character Region watermark labels (when Regions overlay enabled & not zoomed way in).
+            bool showRegionLabels = _showRegions && _regions != null && _scale <= 1.45f;
+            float regionAlpha = Mathf.Clamp01(1.48f - _scale * 0.72f);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                var rLbl = _regionTags[c];
+                if (!showRegionLabels || _regions == null || !_regions.Summaries[c].Valid || regionAlpha < 0.08f)
+                {
+                    Ui.Show(rLbl, false);
+                    continue;
+                }
+                var sum = _regions.Summaries[c];
+                Vector2 at = Map(sum.Centroid, _center, _scale, origin);
+                if (at.x < -80f || at.x > area.width + 80f || at.y < topSafe || at.y > area.height - 76f)
+                {
+                    Ui.Show(rLbl, false);
+                    continue;
+                }
+                Color col = RegionSwatchColors[c];
+                Ui.Text(rLbl, _chrNames[c]);
+                rLbl.style.color = Color.Lerp(col, Color.white, 0.45f);
+                rLbl.style.borderTopColor = rLbl.style.borderBottomColor =
+                    rLbl.style.borderLeftColor = rLbl.style.borderRightColor = new Color(col.r, col.g, col.b, 0.55f);
+                rLbl.style.opacity = regionAlpha;
+                rLbl.style.translate = new Translate(at.x - 56f, at.y - 14f);
+                Ui.Show(rLbl, true);
+            }
+        }
+
+        private void UpdateHoverTooltip(UiText text, int activeChr)
+        {
+            if (!_pointerInside || _dragging || _hoveredNode < 0 || _hoveredNode >= _board.NodeCount
+                || _hoveredNode == _inspectedNode)
+            {
+                Ui.Show(_hoverBox, false);
+                return;
+            }
+
+            var node = _board.Nodes[_hoveredNode];
+            if (!node.Valid) { Ui.Show(_hoverBox, false); return; }
+
+            ulong key = Mix(Mix((ulong)_hoveredNode, node.Kind), ((ulong)activeChr << 8) | node.ActMask);
+            if (key != _hoverKey)
+            {
+                _hoverKey = key;
+                bool hasKind = _board.TryGetKind(node.Kind, out var bkind);
+                Ui.Text(_hoverTitle, NodeDisplayName(text, node.Kind, hasKind, bkind));
+                if (hasKind && bkind.IsLock)
+                    Ui.Text(_hoverSub, $"Lv.{bkind.LockLevel} Lock  ·  Click to inspect");
+                else if (node.IsActivatedBy(activeChr))
+                    Ui.Text(_hoverSub, "Activated  ·  Click to preview route");
+                else
+                    Ui.Text(_hoverSub, "Click to preview route & Move/Sweep");
+            }
+
+            Rect area = _canvasEl.contentRect;
+            float tx = Mathf.Clamp(_lastPointerPos.x + 18f, 12f, Mathf.Max(12f, area.width - 260f));
+            float ty = Mathf.Clamp(_lastPointerPos.y - 12f, 68f, Mathf.Max(68f, area.height - 64f));
+            _hoverBox.style.translate = new Translate(tx, ty);
+            Ui.Show(_hoverBox, true);
+        }
+
+        // ---- Pointer & Mouse Control Callbacks ----
+
+        private void OnPointerDown(PointerDownEvent evt)
+        {
+            if (!_open) return;
+            if (evt.button == 1)
+            {
+                // Right-click dismisses inspection or cancels active sweep cleanly.
+                if (_driver.Active)
+                {
+                    _driver.Cancel();
+                    ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
+                }
+                else if (_inspectedNode >= 0)
+                {
+                    DismissInspector();
+                }
+                evt.StopPropagation();
+                return;
+            }
+            if (evt.button != 0 && evt.button != 2) return;
+
+            _pointerDown = true;
+            _dragging = false;
+            _downPos = evt.localPosition;
+            _lastPointerPos = evt.localPosition;
+            _panStartCenter = _center;
+            _activePointerId = evt.pointerId;
+            _canvasEl.CapturePointer(evt.pointerId);
+            evt.StopPropagation();
+        }
+
+        private void OnPointerMove(PointerMoveEvent evt)
+        {
+            if (!_open) return;
+            _pointerInside = true;
+            _lastPointerPos = evt.localPosition;
+
+            if (_pointerDown && evt.pointerId == _activePointerId)
+            {
+                Vector2 delta = (Vector2)evt.localPosition - _downPos;
+                if (!_dragging && delta.sqrMagnitude >= DragThresholdPx * DragThresholdPx)
+                {
+                    _dragging = true;
+                    _freePan = true;
+                    _hoveredNode = -1;
+                    Ui.Show(_hoverBox, false);
+                }
+                if (_dragging)
+                {
+                    Vector2 next = _panStartCenter - delta / Mathf.Max(0.05f, _scale);
+                    _center = _targetCenter = ClampCenter(next);
+                    if (_lastText != null)
+                        UpdateWorldLabels(_lastText, _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0);
+                    _canvasEl.MarkDirtyRepaint();
+                }
+                evt.StopPropagation();
+                return;
+            }
+
+            int hit = HitTestNode(evt.localPosition);
+            if (hit != _hoveredNode)
+            {
+                _hoveredNode = hit;
+                _canvasEl.MarkDirtyRepaint();
+            }
+        }
+
+        private void OnPointerUp(PointerUpEvent evt)
+        {
+            if (!_pointerDown || evt.pointerId != _activePointerId) return;
+            bool wasDrag = _dragging;
+            _pointerDown = false;
+            _dragging = false;
+            if (_canvasEl.HasPointerCapture(evt.pointerId))
+                _canvasEl.ReleasePointer(evt.pointerId);
+            _activePointerId = -1;
+
+            if (!wasDrag && evt.button == 0)
+            {
+                int hit = HitTestNode(evt.localPosition);
+                if (hit >= 0)
+                {
+                    _inspectedNode = hit;
+                    _previewStateKey = 0; // force fresh inspector update
+                    if (_lastText != null)
+                    {
+                        int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                        UpdateRoutePreview(chr, _board.CursorNode, _lastText);
+                    }
+                }
+                else
+                {
+                    DismissInspector();
+                }
+                _canvasEl.MarkDirtyRepaint();
+            }
+            evt.StopPropagation();
+        }
+
+        private void OnPointerCaptureOut(PointerCaptureOutEvent evt)
+        {
+            _pointerDown = false;
+            _dragging = false;
+            _activePointerId = -1;
+        }
+
+        private void OnPointerLeave(PointerLeaveEvent evt)
+        {
+            _pointerInside = false;
+            if (_hoveredNode != -1)
+            {
+                _hoveredNode = -1;
+                Ui.Show(_hoverBox, false);
+                _canvasEl.MarkDirtyRepaint();
+            }
+        }
+
+        private void OnWheel(WheelEvent evt)
+        {
+            if (!_open) return;
+            float dy = evt.delta.y;
+            if (Mathf.Abs(dy) < 1e-4f) return;
+
+            // Proportional zoom step so both mouse wheel notches (delta ~3) and fine trackpad gestures feel natural.
+            float steps = Mathf.Clamp(-dy / 3f, -2f, 2f);
+            float factor = Mathf.Pow(1.18f, steps);
+            ZoomAroundPoint(evt.localMousePosition, factor);
+            evt.StopPropagation();
+        }
+
+        private void ZoomAroundPoint(Vector2 localPos, float factor)
+        {
+            Rect area = _canvasEl.contentRect;
+            if (area.width <= 1f || area.height <= 1f) return;
+            Vector2 origin = CanvasOrigin(area);
+            float oldScale = Mathf.Max(0.05f, _targetScale);
+            float newScale = Mathf.Clamp(oldScale * factor, MinScale, MaxScale);
+            if (Mathf.Approximately(newScale, oldScale)) return;
+
+            // Anchor the world coordinate directly under the cursor while zooming!
+            Vector2 worldAtCursor = _targetCenter + (localPos - origin) / oldScale;
+            _targetScale = newScale;
+            _targetCenter = ClampCenter(worldAtCursor - (localPos - origin) / newScale);
+            _freePan = true;
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        private void StepZoom(float factor)
+        {
+            Rect area = _canvasEl.contentRect;
+            ZoomAroundPoint(CanvasOrigin(area), factor);
+        }
+
+        private void ZoomToFit()
+        {
+            Rect area = _canvasEl.contentRect;
+            if (area.width <= 1f || area.height <= 1f || _board.NodeCount <= 0) return;
+            Vector2 span = _board.BoundsMax - _board.BoundsMin;
+            if (span.x < 10f || span.y < 10f) return;
+            float fitX = (area.width - 140f) / span.x;
+            float fitY = (area.height - 150f) / span.y;
+            _targetScale = Mathf.Clamp(Mathf.Min(fitX, fitY), MinScale, MaxScale);
+            _targetCenter = (_board.BoundsMin + _board.BoundsMax) * 0.5f;
+            _freePan = true;
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        private void ToggleCloseOrFit()
+        {
+            if (_targetScale < 0.7f)
+            {
+                _targetScale = BaseScale;
+                RecenterOnCursor();
+            }
+            else
+            {
+                ZoomToFit();
+            }
+        }
+
+        private void RecenterOnCursor()
+        {
+            _freePan = false;
+            int idx = _board.CursorNode;
+            if (idx < 0 || idx >= _board.NodeCount)
+            {
+                int chr = _board.CurrentChr;
+                idx = (uint)chr < SphereGridBoard.MaxCharacters ? _board.Characters[chr].Node : 0;
+            }
+            if ((uint)idx < (uint)_board.NodeCount)
+                _targetCenter = new Vector2(_board.Nodes[idx].X, _board.Nodes[idx].Y);
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        private void ToggleRegions()
+        {
+            ShowRegions = !_showRegions;
+            // When turning Regions ON while zoomed in closely, gently zoom out to regional view so territories show!
+            if (_showRegions && _targetScale > 1.05f)
+            {
+                _targetScale = 0.58f;
+                _freePan = true;
+            }
+        }
+
+        private void DismissInspector()
+        {
+            _inspectedNode = -1;
+            _previewStateKey = 0;
+            if (_mode != SphereGridMode.ChooseMoveTarget)
+            {
+                _previewNode = -1;
+                _previewMove = null;
+                _previewSweep = null;
+                _previewRouteLinks = null;
+                Ui.Show(_inspectorBox, false);
+            }
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        // ---- Action Button Callbacks (B29 Input-Driving) ----
+
+        private void OnCharacterClicked(int chr)
+        {
+            if (!_open || _driver.Active || !_board.IsJoined(chr)) return;
+            if (_board.Characters[chr].Node < _board.NodeCount)
+            {
+                var n = _board.Nodes[_board.Characters[chr].Node];
+                _targetCenter = new Vector2(n.X, n.Y);
+                _freePan = true;
+            }
+            if (chr != _board.CurrentChr)
+            {
+                _inspectedNode = -1;
+                _driver.StartSwitchCharacter(chr);
+            }
+        }
+
+        private void OnMoveButtonClicked()
+        {
+            if (!_open || _driver.Active || _previewMove == null || !_previewMove.Reachable || _previewMove.Already) return;
+            int chr = _board.CurrentChr;
+            if (_driver.StartMove(chr, _previewNode, confirm: true))
+            {
+                _freePan = false;
+                ShowToast($"Moving {_chrNames[Math.Clamp(chr, 0, 6)]} ({_previewMove.SlvCost} S.Lv)", Time.realtimeSinceStartupAsDouble);
+            }
+        }
+
+        private void OnSweepButtonClicked()
+        {
+            if (!_open || _driver.Active || _previewSweep == null || !_previewSweep.Reachable || !_previewSweep.CanAfford) return;
+            if (_driver.StartSweep(_previewSweep))
+            {
+                _freePan = false;
+                ShowToast($"Move & Sweep: {_previewSweep.AllLights.Count} nodes ({_previewSweep.TotalSlv} S.Lv)", Time.realtimeSinceStartupAsDouble);
+            }
+        }
+
+        private void OnActivateButtonClicked()
+        {
+            if (!_open || _driver.Active || !_previewCanActivateNow || _previewNode < 0) return;
+            int chr = _board.CurrentChr;
+            if (_driver.StartUseSphere(chr, _previewActivateItem, _previewNode))
+            {
+                ShowToast("Activating node...", Time.realtimeSinceStartupAsDouble);
+            }
+        }
+
+        private void OnStopDriverClicked()
+        {
+            if (!_driver.Active) return;
+            _driver.Cancel();
+            ShowToast("Stopped", Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void OnPanelRowClicked(int shownSlot)
+        {
+            if (!_open || _driver.Active || !_panel.Open || !_panel.Shown || _panel.Handler == 0) return;
+            int rowIndex = _firstRow + shownSlot;
+            if (rowIndex < 0 || rowIndex >= _panel.EntryCount) return;
+            if (_panel.Entries[rowIndex].Locked) return;
+            _driver.StartPanelRow(_panel.Panel, rowIndex, confirm: true);
+        }
+
+        private int HitTestNode(Vector2 localPos)
+        {
+            Rect area = _canvasEl.contentRect;
+            if (area.width <= 1f || area.height <= 1f || _board.NodeCount <= 0) return -1;
+            Vector2 origin = CanvasOrigin(area);
+            float maxDist = Mathf.Max(20f, SphereGridCanvas.NodeRadiusForScale(_scale) * 1.45f);
+            float bestD2 = maxDist * maxDist;
+            int best = -1;
+            for (int i = 0; i < _board.NodeCount; i++)
+            {
+                var n = _board.Nodes[i];
+                if (!n.Valid) continue;
+                Vector2 at = Map(new Vector2(n.X, n.Y), _center, _scale, origin);
+                float dx = at.x - localPos.x;
+                float dy = at.y - localPos.y;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    best = i;
+                }
+            }
+            return best;
+        }
+
+        private Vector2 ClampCenter(Vector2 c)
+        {
+            if (_board.NodeCount <= 0) return c;
+            const float margin = 380f;
+            return new Vector2(
+                Mathf.Clamp(c.x, _board.BoundsMin.x - margin, _board.BoundsMax.x + margin),
+                Mathf.Clamp(c.y, _board.BoundsMin.y - margin, _board.BoundsMax.y + margin));
+        }
+
+        private static Vector2 CanvasOrigin(Rect area) => area.center + new Vector2(0f, 16f);
+
+        // ---- Existing B32 Panel Key / Row Name Seams ----
 
         private static string Decode(UiText text, byte[] bytes, int length)
         {
             var copy = new byte[length];
-            System.Array.Copy(bytes, copy, length);
+            Array.Copy(bytes, copy, length);
             return text.Raw(copy);
         }
 
@@ -212,8 +2000,7 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// A panel row's name from the source the game uses for that panel: menu text 9 on panels 6/7/9/10/11, the
-        /// item id B on panel 8 and the command id A on panels 2..5. No name is guessed: a missing one reads as the
-        /// row's id, blank for the game's empty ids.
+        /// item id B on panel 8 and the command id A on panels 2..5.
         /// </summary>
         internal static string RowName(int panel, uint a, uint b, string nativeName, string abilityName, string itemName)
         {
@@ -237,11 +2024,24 @@ namespace FFXU.Runtime.UI
                 _rowIconAtlasVersion = ItemIcons.AtlasVersion;
                 _rowCursor = int.MinValue;
                 int page = Mathf.Max(1, (int)_panel.Rows) * Mathf.Max(1, (int)_panel.Columns);
-                _firstRow = Mathf.Clamp(_panel.First, 0, Mathf.Max(0, _panel.EntryCount - 1));
-                _shownRows = Mathf.Clamp(Mathf.Min(page, _panel.EntryCount - _firstRow), 0, MaxRows);
-                while (_rows.Count < _shownRows) _rows.Add(new PanelRow(_panelBox));
+                _firstRow = Mathf.Clamp(_panel.First, 0, Math.Max(0, _panel.EntryCount - 1));
+                _shownRows = Mathf.Clamp(Math.Min(page, _panel.EntryCount - _firstRow), 0, MaxRows);
+                while (_rows.Count < _shownRows)
+                {
+                    int slot = _rows.Count;
+                    _rows.Add(new PanelRow(_panelRowsHost, () => OnPanelRowClicked(slot)));
+                }
+                bool compactHint = _panel.Panel == 6 && _panel.Handler == 0;
+                int cols = Mathf.Clamp((int)_panel.Columns, 1, 4);
+                bool multiCol = !compactHint && cols > 1;
+                _panelBox.EnableInClassList("sg-panel-compact", compactHint);
+                _panelBox.EnableInClassList("sg-panel-wide", multiCol);
+                _panelRowsHost.EnableInClassList("sg-panel-rows-multi", multiCol);
                 _rowNames.Clear();
                 _rowIcons.Clear();
+                _rowQtys.Clear();
+                Ui.Text(_panelHeader, compactHint ? "" : PanelHeaderText(_panel));
+                Ui.Show(_panelHeader, !compactHint && _panelHeader.text.Length > 0);
                 for (int i = 0; i < _shownRows; i++)
                 {
                     int index = _firstRow + i;
@@ -254,13 +2054,21 @@ namespace FFXU.Runtime.UI
                     _rowNames.Add(RowName(_panel.Panel, entry.A, entry.B, nativeName, abilityName, itemName));
                     _rowIcons.Add(_panel.Panel == SphereGridPanel.ItemsPanel && entry.B != 0
                         ? ItemIcons.IconOf((int)entry.B) : -1);
+                    _rowQtys.Add(_panel.Panel == SphereGridPanel.ItemsPanel && entry.B != 0
+                        ? HeldCountOf((int)entry.B) : -1);
                 }
                 for (int i = 0; i < _rows.Count; i++)
                 {
                     var row = _rows[i];
                     Ui.Show(row.Root, i < _shownRows);
                     if (i >= _shownRows) continue;
+                    row.Root.EnableInClassList("sg-panel-row-col2", multiCol && cols == 2);
+                    row.Root.EnableInClassList("sg-panel-row-col3", multiCol && cols == 3);
+                    row.Root.EnableInClassList("sg-panel-row-col4", multiCol && cols >= 4);
                     row.Icon.SetIcon(_rowIcons[i]);
+                    int qty = _rowQtys[i];
+                    Ui.Show(row.Qty, qty >= 0);
+                    if (qty >= 0) Ui.Text(row.Qty, $"×{qty}");
                 }
             }
             if (_rowCursor != _panel.Cursor)
@@ -270,73 +2078,98 @@ namespace FFXU.Runtime.UI
                 {
                     int index = _firstRow + i;
                     var entry = _panel.Entries[index];
-                    bool cursor = index == _panel.Cursor;
+                    bool cursor = index == _panel.Cursor && _panel.Handler != 0;
                     var row = _rows[i];
                     row.Mark.text = cursor ? "▸" : "";
                     row.Label.text = _rowNames[i];
-                    row.Root.style.backgroundColor = cursor ? new Color(0.18f, 0.35f, 0.38f) : new Color(0, 0, 0, 0);
-                    var fg = entry.Locked ? new Color(0.55f, 0.6f, 0.6f) : new Color(0.95f, 0.96f, 0.92f);
-                    row.Mark.style.color = fg;
-                    row.Label.style.color = fg;
+                    row.Root.EnableInClassList("sg-panel-row-selected", cursor);
+                    row.Root.EnableInClassList("sg-panel-row-locked", entry.Locked);
                 }
             }
             Ui.Show(_panelBox, _panel.Shown && _panel.EntryCount > 0);
         }
 
-        private sealed class PanelRow
+        private string PanelHeaderText(SphereGridPanel p)
         {
-            internal readonly VisualElement Root;
-            internal readonly Label Mark, Label;
-            internal readonly ItemIconElement Icon;
+            if (p.Panel == SphereGridPanel.CommandPanel) return "COMMAND";
+            if (p.Panel == SphereGridPanel.ItemsPanel) return "USE SPHERE";
+            if (p.Panel == SphereGridPanel.ConfirmPanel)
+                return p.Handler == SphereGridBoard.HandlerQuit ? "EXIT SPHERE GRID?" : "CONFIRM MOVE?";
+            if (p.Panel == 2) return "SPECIAL";
+            if (p.Panel == 3) return "SKILL";
+            if (p.Panel == 4) return "BLACK MAGIC";
+            if (p.Panel == 5) return "WHITE MAGIC";
+            if (p.Panel == 1) return "STATUS";
+            return "";
+        }
 
-            internal PanelRow(VisualElement parent)
+        private int HeldCountOf(int itemId)
+        {
+            for (int i = 0; i < _board.SphereCount; i++)
+                if (_board.Spheres[i].ItemId == itemId) return _board.Spheres[i].Count;
+            if (_lastSnapshot != null)
             {
-                Root = new VisualElement { pickingMode = PickingMode.Ignore };
-                Root.style.flexDirection = FlexDirection.Row;
-                Root.style.alignItems = Align.Center;
-                Root.style.paddingTop = 3; Root.style.paddingBottom = 3;
-                Root.style.paddingLeft = 8; Root.style.paddingRight = 8;
-                Mark = Ui.Label(Root);
-                Mark.style.width = 18;
-                Mark.style.flexShrink = 0;
-                Mark.style.marginTop = 0; Mark.style.marginBottom = 0;
-                Mark.style.paddingTop = 0; Mark.style.paddingBottom = 0;
-                Icon = new ItemIconElement();
-                Root.Add(Icon);
-                Label = Ui.Label(Root);
-                Label.style.flexGrow = 1;
-                Label.style.flexShrink = 1;
-                Label.style.marginTop = 0; Label.style.marginBottom = 0;
-                Label.style.paddingTop = 0; Label.style.paddingBottom = 0;
-                Label.style.whiteSpace = WhiteSpace.Normal;
-                parent.Add(Root);
+                var items = _lastSnapshot.Save.Items;
+                for (int i = 0; i < items.Count; i++)
+                    if (items[i].Id == itemId) return items[i].Count;
+            }
+            return 0;
+        }
+
+        private static string NodeDisplayName(UiText text, ushort kind, bool hasKind, BoardKind bkind)
+        {
+            if (kind == 0xffff || kind == 0xff) return "Empty";
+            string fromGame = text.Grid(kind);
+            if (!string.IsNullOrEmpty(fromGame)) return fromGame;
+            if (hasKind) return bkind.EffectLabel();
+            return $"Node #{kind}";
+        }
+
+        private static string ShortAbilityTag(UiText text, ushort kind, BoardKind bkind)
+        {
+            string s = text.Grid(kind);
+            if (string.IsNullOrEmpty(s)) s = bkind.Command != 0 ? text.Kernel(bkind.Command) : "Abl";
+            if (string.IsNullOrEmpty(s)) return "Abl";
+            return s.Length <= 8 ? s : s.Substring(0, 7) + "…";
+        }
+
+        private static string SphereShortName(UiText text, int itemId)
+        {
+            string s = text.Kernel(itemId);
+            if (!string.IsNullOrEmpty(s))
+            {
+                if (s.EndsWith(" Sphere", StringComparison.OrdinalIgnoreCase) && s.Length > 7)
+                    return s.Substring(0, s.Length - 7);
+                return s;
+            }
+            switch (itemId)
+            {
+                case 0x2046: return "Power";
+                case 0x2047: return "Mana";
+                case 0x2048: return "Speed";
+                case 0x2049: return "Ability";
+                case 0x204a: return "Fortune";
+                default: return $"#{itemId}";
             }
         }
 
-        private void CopyGeometry(Snapshot s)
+        private static string ModeLabel(SphereGridMode mode)
         {
-            var g = s.SphereGrid;
-            if (_copiedUpdate == s.Update && _copiedNodes == g.Nodes.Count && _xy.Count == g.Nodes.Count) return;
-            _copiedUpdate = s.Update;
-            _copiedNodes = g.Nodes.Count;
-            _xy.Clear(); _kind.Clear(); _flags.Clear(); _links.Clear();
-            foreach (var n in g.Nodes)
+            switch (mode)
             {
-                _xy.Add(new Vector2(n.X, n.Y));
-                _kind.Add(n.Kind);
-                _flags.Add(n.Flags);
+                case SphereGridMode.Browse: return "Browse";
+                case SphereGridMode.CommandPanel: return "Command";
+                case SphereGridMode.ChooseMoveTarget: return "Move";
+                case SphereGridMode.Moving: return "Moving";
+                case SphereGridMode.ConfirmMove: return "Confirm Move";
+                case SphereGridMode.ItemsPanel: return "Use Sphere";
+                case SphereGridMode.ItemTarget: return "Pick Target";
+                case SphereGridMode.Activating:
+                case SphereGridMode.ChangingNode: return "Activating";
+                case SphereGridMode.Warping: return "Warping";
+                case SphereGridMode.QuitConfirm: return "Quit";
+                default: return "Grid";
             }
-            foreach (var link in g.Links)
-            {
-                if (link.A < _xy.Count && link.B < _xy.Count) { _links.Add(link.A); _links.Add(link.B); }
-            }
-        }
-
-        private static Color KindColor(ushort kind)
-        {
-            if (kind == 0xffff) return new Color(0.20f, 0.25f, 0.28f);
-            float hue = Mathf.Repeat(kind * 0.61803398875f, 1f);
-            return Color.HSVToRGB(hue, 0.55f, 0.9f);
         }
 
         /// <summary>A game node's point on the surface: the origin, plus its offset from the view centre at the
@@ -346,7 +2179,6 @@ namespace FFXU.Runtime.UI
 
         private void Draw(MeshGenerationContext context)
         {
-            // The cost seam counts the drawing too (the Painter2D paths are this view's main cost).
             if (!_cost) { DrawInner(context); return; }
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
             DrawInner(context);
@@ -355,47 +2187,192 @@ namespace FFXU.Runtime.UI
 
         private void DrawInner(MeshGenerationContext context)
         {
-            if (_xy.Count == 0) return;
-            var area = _surface.contentRect;
-            if (area.width <= 1 || area.height <= 1) return;
-            Vector2 origin = area.center + new Vector2(0, 20);
-            Vector2 At(int i) => Map(_xy[i], _center, _scale, origin);
-            var pencil = context.painter2D;
+            Rect area = _canvasEl.contentRect;
+            if (area.width <= 1f || area.height <= 1f) return;
 
-            pencil.lineWidth = 1;
-            pencil.strokeColor = new Color(0.35f, 0.63f, 0.60f, 0.8f);
-            for (int i = 0; i + 1 < _links.Count; i += 2)
+            var dp = new SphereGridCanvas.DrawParams
             {
-                var a = At(_links[i]);
-                var b = At(_links[i + 1]);
-                if (Mathf.Max(a.x, b.x) < 0 || Mathf.Min(a.x, b.x) > area.width
-                    || Mathf.Max(a.y, b.y) < 0 || Mathf.Min(a.y, b.y) > area.height) continue;
-                pencil.BeginPath(); pencil.MoveTo(a); pencil.LineTo(b); pencil.Stroke();
+                Area = area,
+                Center = _center,
+                Scale = _scale,
+                Origin = CanvasOrigin(area),
+                AnimTime = Time.realtimeSinceStartup,
+                Classic = _classic,
+                VanillaBg = SphereGridBackgroundRules.Active(),
+                ShowRegions = _showRegions,
+                ActiveChr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0,
+                CursorNode = _board.CursorNode < _board.NodeCount ? _board.CursorNode : -1,
+                HoveredNode = _hoveredNode,
+                InspectedNode = _inspectedNode,
+                InMoveOrItemTarget = _mode == SphereGridMode.ChooseMoveTarget || _mode == SphereGridMode.ItemTarget || _board.TargetPulse,
+                PreviewAffordable = _previewAffordable,
+                PreviewRouteLinks = _previewRouteLinks,
+                PreviewSweep = _previewSweep,
+                Regions = _regions,
+            };
+            _canvas.Draw(context, _board, in dp);
+        }
+
+        public void Dispose()
+        {
+            _driver.Reset();
+            _canvas.Dispose();
+        }
+
+        // ---- Lightweight pooled UI sub-widgets ----
+
+        private sealed class PanelRow
+        {
+            internal readonly VisualElement Root;
+            internal readonly Label Mark, Label, Qty;
+            internal readonly ItemIconElement Icon;
+
+            internal PanelRow(VisualElement parent, Action onClick)
+            {
+                Root = new VisualElement { pickingMode = PickingMode.Position };
+                Root.AddToClassList("sg-panel-row");
+                Root.RegisterCallback<ClickEvent>(evt => { onClick(); evt.StopPropagation(); });
+
+                Mark = new Label { pickingMode = PickingMode.Ignore };
+                Mark.AddToClassList("sg-panel-mark");
+                Root.Add(Mark);
+
+                Icon = new ItemIconElement();
+                Root.Add(Icon);
+
+                Label = new Label { pickingMode = PickingMode.Ignore };
+                Label.AddToClassList("sg-panel-label");
+                Root.Add(Label);
+
+                Qty = new Label { pickingMode = PickingMode.Ignore };
+                Qty.AddToClassList("sg-panel-qty");
+                Ui.Show(Qty, false);
+                Root.Add(Qty);
+
+                parent.Add(Root);
+            }
+        }
+
+        private sealed class PartyPill
+        {
+            internal readonly VisualElement Root;
+            private readonly VisualElement _dot;
+            private readonly Label _name;
+            private readonly Label _slv;
+            private string _lastName = "";
+            private int _lastSlv = -1;
+            private bool _lastActive;
+
+            internal PartyPill(VisualElement parent, Action onClick)
+            {
+                Root = new VisualElement { pickingMode = PickingMode.Position };
+                Root.AddToClassList("sg-party-pill");
+                Root.RegisterCallback<ClickEvent>(evt => { onClick(); evt.StopPropagation(); });
+
+                _dot = new VisualElement { pickingMode = PickingMode.Ignore };
+                _dot.AddToClassList("sg-party-dot");
+                Root.Add(_dot);
+
+                _name = new Label { pickingMode = PickingMode.Ignore };
+                _name.AddToClassList("sg-party-name");
+                Root.Add(_name);
+
+                _slv = new Label { pickingMode = PickingMode.Ignore };
+                _slv.AddToClassList("sg-party-slv");
+                Root.Add(_slv);
+
+                Ui.Show(Root, false);
+                parent.Add(Root);
             }
 
-            for (int i = 0; i < _xy.Count; i++)
+            internal void Set(string name, int slv, Color color, bool active)
             {
-                var at = At(i);
-                if (at.x < -16 || at.x > area.width + 16 || at.y < -16 || at.y > area.height + 16) continue;
-                bool lit = _member >= 0 && _member < 8 && (_flags[i] & (1 << (8 + _member))) != 0;
-                var color = KindColor(_kind[i]);
-                color = lit ? Color.Lerp(color, Color.white, 0.45f) : color * 0.55f;
-                color.a = 1f;
-                pencil.fillColor = color;
-                pencil.BeginPath(); pencil.Arc(at, i == _cursor ? 6f : 4f, 0, 360); pencil.Fill();
+                _dot.style.backgroundColor = color;
+                if (name != _lastName) { _lastName = name; _name.text = name; }
+                if (slv != _lastSlv) { _lastSlv = slv; _slv.text = slv.ToString(CultureInfo.InvariantCulture); }
+                if (active != _lastActive)
+                {
+                    _lastActive = active;
+                    Root.EnableInClassList("sg-party-pill-active", active);
+                }
+            }
+        }
+
+        private sealed class StockChip
+        {
+            private readonly VisualElement _root;
+            private readonly Label _label;
+            private readonly string _tag;
+            private int _lastCount = int.MinValue;
+
+            internal StockChip(VisualElement parent, Color color, string tag)
+            {
+                _tag = tag;
+                _root = new VisualElement { pickingMode = PickingMode.Ignore };
+                _root.AddToClassList("sg-stock-chip");
+
+                var dot = new VisualElement { pickingMode = PickingMode.Ignore };
+                dot.AddToClassList("sg-stock-dot");
+                dot.style.backgroundColor = color;
+                _root.Add(dot);
+
+                _label = new Label { pickingMode = PickingMode.Ignore };
+                _label.AddToClassList("sg-stock-text");
+                _root.Add(_label);
+
+                parent.Add(_root);
             }
 
-            if (_chrNode >= 0 && _chrNode < _xy.Count)
+            internal void SetCount(int count)
             {
-                pencil.strokeColor = new Color(0.55f, 1f, 0.65f, 0.95f);
-                pencil.lineWidth = 2;
-                pencil.BeginPath(); pencil.Arc(At(_chrNode), 10f, 0, 360); pencil.Stroke();
+                if (count == _lastCount) return;
+                _lastCount = count;
+                _label.text = $"{_tag} {count}";
+                _root.EnableInClassList("sg-stock-zero", count <= 0);
             }
-            if (_cursor >= 0 && _cursor < _xy.Count)
+        }
+
+        private sealed class ChrTag
+        {
+            internal readonly VisualElement Root;
+            private readonly VisualElement _dot;
+            private readonly Label _label;
+            private string _lastName = "";
+            private bool _lastActive;
+
+            internal ChrTag(VisualElement parent, Action onClick)
             {
-                pencil.strokeColor = new Color(1f, 0.85f, 0.45f, 1f);
-                pencil.lineWidth = 2;
-                pencil.BeginPath(); pencil.Arc(At(_cursor), 9f, 0, 360); pencil.Stroke();
+                Root = new VisualElement { pickingMode = PickingMode.Position };
+                Root.AddToClassList("sg-chr-tag");
+                Root.usageHints = UsageHints.DynamicTransform;
+                Root.RegisterCallback<ClickEvent>(evt => { onClick(); evt.StopPropagation(); });
+
+                _dot = new VisualElement { pickingMode = PickingMode.Ignore };
+                _dot.AddToClassList("sg-chr-tag-dot");
+                Root.Add(_dot);
+
+                _label = new Label { pickingMode = PickingMode.Ignore };
+                _label.AddToClassList("sg-chr-tag-name");
+                Root.Add(_label);
+
+                Ui.Show(Root, false);
+                parent.Add(Root);
+            }
+
+            internal void Set(string name, Color color, bool active)
+            {
+                _dot.style.backgroundColor = color;
+                if (name != _lastName) { _lastName = name; _label.text = name; }
+                if (active != _lastActive)
+                {
+                    _lastActive = active;
+                    Root.EnableInClassList("sg-chr-tag-active", active);
+                }
+            }
+
+            internal void SetPosition(float x, float y)
+            {
+                Root.style.translate = new Translate(x, y);
             }
         }
     }

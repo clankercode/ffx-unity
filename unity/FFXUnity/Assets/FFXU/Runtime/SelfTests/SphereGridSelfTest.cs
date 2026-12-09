@@ -27,7 +27,15 @@ namespace FFXU.Runtime
         private readonly SphereGridPanel _panel = new();
         private string? _shots;
         private string _mode = "explore";
-        private bool _tutorialTrace, _normalRun, _clipMode, _costMode, _panelOnly;
+        private bool _tutorialTrace, _normalRun, _upgradeRun, _clipMode, _costMode, _panelOnly;
+        private int _upgradeStep;
+        private int _upgradeTarget = -1;
+        private int _upgradeChr = -1;
+        private int _upgradeLitBefore;
+        private int _upgradePlannedLights;
+        private int _upgradeLocksTotal;
+        private bool _upgradeSweepStarted;
+        private double _upgradeStepAt;
         private bool _clipping;
         private int _clipFrame;
         private int _nextClipFrame;
@@ -71,7 +79,8 @@ namespace FFXU.Runtime
         {
             _mode = (GameSettings.Arg("selftest-sphere-grid") ?? "explore").ToLowerInvariant();
             _tutorialTrace = _mode is "explore" or "tutorial-trace" or "skip" or "skip-grid";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost";
+            _upgradeRun = _mode == "upgrade";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -444,6 +453,7 @@ namespace FFXU.Runtime
             if (_phase == 23)
             {
                 if (now < _nextAction) return;
+                if (_upgradeRun) { UpgradeLateUpdate(host, ui, game, s, now); return; }
                 if (_clipMode) { StartClip(now); return; }
                 if (_costMode) { StartCost(now); return; }
                 if (_panelOnly) { StartPanels(now); return; }
@@ -533,6 +543,221 @@ namespace FFXU.Runtime
             {
                 if (now - _phaseAt > 20) Finish(true, "cost run complete");
             }
+        }
+
+        private void UpgradeLateUpdate(GameHost host, Ui ui, FFXU.Interop.FfxGame game, Snapshot s, double now)
+        {
+            var grid = ui.Field.Grid;
+            var board = grid.Board;
+            if (!board.Open || board.NodeCount == 0)
+            {
+                if (now - _phaseAt > 15) Finish(false, "upgrade check: FXSB board never populated");
+                return;
+            }
+            if (_upgradeStep == 0)
+            {
+                if (board.Fading || board.Busy) return;
+                _upgradeChr = board.CurrentChr;
+                _upgradeLocksTotal = CountLocks(board);
+                Debug.Log($"ffx selftest sphere-grid: upgrade board kind={board.GridKind} nodes={board.NodeCount} links={board.LinkCount} clusters={board.ClusterCount} kinds={board.KindCount} spheres={board.SphereCount} joined=0x{board.JoinedMask:x} chr={_upgradeChr} slv={board.Characters[_upgradeChr].SlvAvail} locks={_upgradeLocksTotal} scale={grid.ViewScale:F2}");
+                Shot("01-closest-blur");
+                _upgradeStep = 1;
+                _upgradeStepAt = now + 0.35;
+                return;
+            }
+            if (now < _upgradeStepAt) return;
+
+            if (_upgradeStep == 1)
+            {
+                // Zoom out + enable Character Regions overlay.
+                grid.ShowRegions = true;
+                grid.ZoomToFitForTest();
+                _upgradeStep = 2;
+                _upgradeStepAt = now + 0.9;
+                return;
+            }
+            if (_upgradeStep == 2)
+            {
+                // Capture regions overview BEFORE changing state (WaitForEndOfFrame runs after LateUpdate!).
+                Shot("02-zoom-out-regions");
+                _upgradeStep = 20;
+                _upgradeStepAt = now + 0.25;
+                return;
+            }
+            if (_upgradeStep == 20)
+            {
+                grid.ShowRegions = false;
+                // Find a reachable target for the current character that has basic gains to sweep.
+                int bestNode = FindBestSweepTarget(board, _upgradeChr, out var bestSweep);
+                _upgradeTarget = bestNode;
+                if (bestNode >= 0 && bestSweep != null)
+                {
+                    _upgradePlannedLights = bestSweep.AllLights.Count;
+                    _upgradeLitBefore = CountActivated(board, _upgradeChr);
+                    var n = board.Nodes[bestNode];
+                    grid.SetCameraForTest(new Vector2(n.X, n.Y), 1.45f);
+                    grid.InspectNodeForTest(bestNode);
+                    Debug.Log($"ffx selftest sphere-grid: upgrade inspect target=#{bestNode} moveSlv={bestSweep.OneMoveSlv} sweepSlv={bestSweep.TotalSlv} lights={bestSweep.AllLights.Count} skipped={bestSweep.SkippedDark.Count}");
+                }
+                else
+                {
+                    int home = board.Characters[_upgradeChr].Node;
+                    int near = home;
+                    if (board.NeighborLinkCount(home) > 0)
+                        near = board.OtherEnd(board.NeighborLinkAt(home, 0), home);
+                    grid.SetCameraForTest(new Vector2(board.Nodes[near].X, board.Nodes[near].Y), 1.6f);
+                    grid.InspectNodeForTest(near);
+                    Debug.Log($"ffx selftest sphere-grid: upgrade no affordable sweep target on chr={_upgradeChr} (slv={board.Characters[_upgradeChr].SlvAvail}); inspecting #{near}");
+                }
+                _upgradeStep = 3;
+                _upgradeStepAt = now + 0.7;
+                return;
+            }
+            if (_upgradeStep == 3)
+            {
+                Shot("03-route-sweep-preview");
+                _upgradeStep = 30;
+                _upgradeStepAt = now + 0.25;
+                return;
+            }
+            if (_upgradeStep == 30)
+            {
+                if (_upgradeTarget >= 0 && grid.StartSweepForTest())
+                {
+                    _upgradeSweepStarted = true;
+                    Debug.Log($"ffx selftest sphere-grid: upgrade started live Move & Sweep to #{_upgradeTarget}");
+                    _upgradeStep = 4;
+                    _upgradeStepAt = now + 1.2;
+                }
+                else
+                {
+                    _upgradeStep = 5;
+                    _upgradeStepAt = now + 0.25;
+                }
+                return;
+            }
+            if (_upgradeStep == 4)
+            {
+                if (grid.DriverActive)
+                {
+                    if (_upgradeStepAt > 0 && now >= _upgradeStepAt)
+                    {
+                        Shot("04-sweep-running");
+                        _upgradeStepAt = -1; // capture once mid-sweep
+                    }
+                    if (now - _phaseAt > 120) Finish(false, "upgrade check: Move & Sweep timed out");
+                    return;
+                }
+                int litAfter = CountActivated(board, _upgradeChr);
+                int locksAfter = CountLocks(board);
+                int standAfter = board.Characters[_upgradeChr].Node;
+                Debug.Log($"ffx selftest sphere-grid: upgrade sweep finished stand=#{standAfter} (target=#{_upgradeTarget}) litBefore={_upgradeLitBefore} litAfter={litAfter} (+{litAfter - _upgradeLitBefore}) planned={_upgradePlannedLights} locksBefore={_upgradeLocksTotal} locksAfter={locksAfter} notice='{grid.Driver.LastNotice}'");
+                if (locksAfter != _upgradeLocksTotal)
+                {
+                    Finish(false, $"upgrade check: Move & Sweep modified locks ({_upgradeLocksTotal} -> {locksAfter})");
+                    return;
+                }
+                if (_upgradePlannedLights > 0 && litAfter <= _upgradeLitBefore)
+                {
+                    Finish(false, $"upgrade check: Move & Sweep activated 0 nodes (planned {_upgradePlannedLights}, notice='{grid.Driver.LastNotice}')");
+                    return;
+                }
+                grid.SetCameraForTest(new Vector2(board.Nodes[standAfter].X, board.Nodes[standAfter].Y), 2.1f);
+                _upgradeStep = 5;
+                _upgradeStepAt = now + 0.6;
+                return;
+            }
+            if (_upgradeStep == 5)
+            {
+                if (_upgradeSweepStarted) Shot("05-after-sweep");
+                _upgradeStep = 50;
+                _upgradeStepAt = now + 0.25;
+                return;
+            }
+            if (_upgradeStep == 50)
+            {
+                // Test optional vanilla sphere grid background!
+                SphereGridBackgroundRules.TestOverride = true;
+                int cur = board.Characters[_upgradeChr].Node;
+                grid.SetCameraForTest(new Vector2(board.Nodes[cur].X, board.Nodes[cur].Y), 1.35f);
+                _upgradeStep = 6;
+                _upgradeStepAt = now + 2.2; // allow VBF textures to decode
+                return;
+            }
+            if (_upgradeStep == 6)
+            {
+                Shot("06-vanilla-bg");
+                _upgradeStep = 60;
+                _upgradeStepAt = now + 0.25;
+                return;
+            }
+            if (_upgradeStep == 60)
+            {
+                // Switch to Classic look (and turn vanilla bg back off).
+                SphereGridBackgroundRules.TestOverride = false;
+                FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+                ui.Field.SyncLook();
+                _upgradeStep = 7;
+                _upgradeStepAt = now + 0.8;
+                return;
+            }
+            if (_upgradeStep == 7)
+            {
+                Shot("07-classic-look");
+                _upgradeStep = 70;
+                _upgradeStepAt = now + 0.25;
+                return;
+            }
+            if (_upgradeStep == 70)
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+                ui.Field.SyncLook();
+                Finish(true, $"upgrade pass: nodes={board.NodeCount} links={board.LinkCount} sweepStarted={_upgradeSweepStarted} litDelta={(CountActivated(board, _upgradeChr) - _upgradeLitBefore)}");
+            }
+        }
+
+        private static int FindBestSweepTarget(SphereGridBoard board, int chr, out SweepPlan? bestPlan)
+        {
+            bestPlan = null;
+            if (chr < 0 || chr >= SphereGridBoard.MaxCharacters) return -1;
+            int slv = board.Characters[chr].SlvAvail;
+            if (slv <= 0) return -1;
+            int home = board.Characters[chr].Node;
+            int[] cost = SphereGridPlanner.Walk(board, chr, Math.Min(slv, 5) << 2);
+            int bestNode = -1;
+            int bestScore = 0;
+            for (int n = 0; n < board.NodeCount; n++)
+            {
+                if (n == home || cost[n] == int.MaxValue || !board.Nodes[n].Valid) continue;
+                var plan = SphereGridPlanner.PlanSweep(board, chr, n, standOnTarget: true, leaveDark: true);
+                if (!plan.Reachable || !plan.CanAfford || plan.AllLights.Count == 0) continue;
+                // Prefer a crisp 2..5 node sweep so the live test proves both moving and multiple basic activations quickly.
+                int lights = plan.AllLights.Count;
+                int score = lights <= 5 ? lights * 100 - plan.TotalSlv : 400 - lights;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestNode = n;
+                    bestPlan = plan;
+                }
+            }
+            return bestNode;
+        }
+
+        private static int CountActivated(SphereGridBoard board, int chr)
+        {
+            int count = 0;
+            for (int i = 0; i < board.NodeCount; i++)
+                if (board.Nodes[i].Valid && board.Nodes[i].IsActivatedBy(chr)) count++;
+            return count;
+        }
+
+        private static int CountLocks(SphereGridBoard board)
+        {
+            int count = 0;
+            for (int i = 0; i < board.NodeCount; i++)
+                if (board.Nodes[i].Valid && board.TryGetKind(board.Nodes[i].Kind, out var k) && k.IsLock) count++;
+            return count;
         }
 
         private void StartPanels(double now)

@@ -4,6 +4,7 @@
 #nullable enable
 using System;
 using System.IO;
+using FFXU.Runtime.Animation;
 using FFXU.Runtime.Looks.ModelDetail;
 using NUnit.Framework;
 
@@ -97,6 +98,62 @@ namespace FFXU.Tests.EditMode
                 }
                 TestContext.WriteLine($"{low}->{high}: cloth surfaces={cloth.MatchedClothSurfaces} displacement={cloth.DisplacementTargetCount}");
             }
+        }
+
+        /// <summary>
+        /// Lane B176: on all eight swapped pairs, <see cref="ModelRetarget.BuildRigMap"/> turns the matches into a
+        /// validated canonical <see cref="RigMap"/> (with and without an imported <c>c10x.rig.json</c>), keeping
+        /// B158's midline head and <c>faceRoot</c> jaw, all 17 required Person bones, core sockets, and eyelid chains.
+        /// </summary>
+        [Test]
+        public void EverySwappedPairProducesAValidRigMap()
+        {
+            string dir = CensusDir();
+            int checkedPairs = 0;
+            foreach (string low in Lows)
+            {
+                string high = "c1" + low.Substring(2);
+                string lowPath = Path.Combine(dir, low + ".glb"), highPath = Path.Combine(dir, high + ".glb");
+                string lowRigPath = Path.Combine(dir, low + ".rig.json"), highRigPath = Path.Combine(dir, high + ".rig.json");
+                Assert.IsTrue(File.Exists(lowRigPath) && File.Exists(highRigPath), $"{low}/{high}: missing .rig.json in {dir}");
+
+                var gameMap = RigMap.Parse(File.ReadAllText(lowRigPath), out string gErr);
+                Assert.IsNotNull(gameMap, $"{low}: {gErr}");
+                var importedHighMap = RigMap.Parse(File.ReadAllText(highRigPath), out string hErr);
+                Assert.IsNotNull(importedHighMap, $"{high}: {hErr}");
+
+                var skel = ModelRetarget.Build(low, lowPath, high, highPath, retargetFingers: true, retargetJaw: true);
+                Assert.IsNotNull(skel, $"{low}->{high}: match failed");
+
+                var withImport = ModelRetarget.BuildRigMap(skel!, gameMap!, importedHighMap, out string err1);
+                Assert.IsNotNull(withImport, $"{low}->{high}: BuildRigMap(with import) failed: {err1}");
+                var matcherOnly = ModelRetarget.BuildRigMap(skel!, gameMap!, null, out string err2);
+                Assert.IsNotNull(matcherOnly, $"{low}->{high}: BuildRigMap(matcher only) failed: {err2}");
+
+                foreach (var map in new[] { withImport!, matcherOnly! })
+                {
+                    Assert.AreEqual(RigKind.Person, map.Kind);
+                    Assert.AreEqual("model-retarget", map.Source);
+                    Assert.IsTrue(map.TryBone(CanonicalRig.Head, out var headBone) && headBone.Element == skel!.HeadHighElement,
+                        $"{low}->{high}: Head matches midline head");
+                    Assert.IsTrue(map.TryBone(CanonicalRig.Jaw, out var jawBone) && jawBone.Element == skel!.JawHighElement,
+                        $"{low}->{high}: Jaw matches faceRoot jaw");
+                    Assert.IsTrue(map.TrySocket(CanonicalRig.SocketJaw, out var jawSock) && jawSock.Element == skel!.JawHighElement,
+                        $"{low}->{high}: Jaw socket matches faceRoot jaw");
+                    foreach (string req in CanonicalRig.PersonRequired)
+                        Assert.IsTrue(map.TryBone(req, out _), $"{low}->{high}: required bone {req}");
+                    Assert.IsTrue(map.TrySocket(CanonicalRig.SocketHead, out _), $"{low}->{high}: Head socket");
+                    Assert.IsTrue(map.TrySocket(CanonicalRig.SocketHips, out _), $"{low}->{high}: Hips socket");
+                }
+                foreach (string lidChain in ProceduralBlink.Eyelids(high))
+                    Assert.Greater(withImport!.ChainElements(lidChain).Length, 0, $"{low}->{high}: preserves {lidChain}");
+
+                TestContext.WriteLine(
+                    $"{low}->{high}: rigMap bones={withImport!.Bones.Length} (matcherOnly={matcherOnly!.Bones.Length}) " +
+                    $"sockets={withImport.Sockets.Length} chains={withImport.Chains.Length}");
+                checkedPairs++;
+            }
+            Assert.AreEqual(8, checkedPairs);
         }
     }
 }

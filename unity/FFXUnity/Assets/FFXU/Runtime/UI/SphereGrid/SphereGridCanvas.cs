@@ -1,0 +1,874 @@
+#nullable enable
+using System;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI.SphereGrid
+{
+    /// <summary>
+    /// High-performance batched GPU-mesh renderer for the Sphere Grid canvas (zero Painter2D, zero per-frame heap
+    /// allocations). Renders back-to-front: darkened atmospheric vignette (or authentic vanilla space backdrop),
+    /// optional character-region clouds, constellation cluster rings, true curved &amp; straight edges with
+    /// active/other-character traversal glow, animated Move &amp; Sweep preview ribbons, luminous crystal node orbs
+    /// with crisp icons &amp; activation satellites, all joined characters' markers, and cursor/inspect reticles.
+    /// </summary>
+    internal sealed class SphereGridCanvas : IDisposable
+    {
+        private const int MaxQuadsPerChunk = 11000; // 44,000 verts < UI Toolkit's 65,535 ushort limit
+        private const int MaxArcSegments = 8;
+        private static readonly Color EdgeBaseColor = new Color(0.32f, 0.56f, 0.62f, 0.44f);
+        private static readonly Color EdgeLockColor = new Color(0.48f, 0.30f, 0.36f, 0.38f);
+        private static readonly Color EdgeClassicBaseColor = new Color(0.36f, 0.48f, 0.72f, 0.48f);
+        private static readonly Color ClusterRingRemastered = new Color(0.42f, 0.72f, 0.78f, 0.28f);
+        private static readonly Color ClusterRingClassic = new Color(0.46f, 0.56f, 0.86f, 0.28f);
+        private static readonly Color GoldAccent = new Color(0.96f, 0.82f, 0.48f, 1f);
+        private static readonly Color SweepEmerald = new Color(0.34f, 0.94f, 0.66f, 1f);
+        private static readonly Color PreviewWarn = new Color(0.98f, 0.54f, 0.38f, 1f);
+        private static readonly Color CursorReticleColor = new Color(1.00f, 0.90f, 0.54f, 1f);
+        private static readonly Color HoverReticleColor = new Color(0.68f, 0.92f, 0.88f, 0.85f);
+
+        private readonly SphereGridIconAtlas _atlas = new SphereGridIconAtlas();
+        private readonly SphereGridVanillaBackdrop _vanilla = new SphereGridVanillaBackdrop();
+
+        // Reusable chunk buffer (allocated once, zero per-frame allocations).
+        private readonly Vertex[] _verts = new Vertex[MaxQuadsPerChunk * 4];
+        private int _quadCount;
+
+        // Reusable scratch arrays for fast O(1) route/sweep lookup during Draw.
+        private readonly byte[] _sweepNodeMark = new byte[SphereGridBoard.MaxNodes];
+        private readonly byte[] _routeLinkMark = new byte[SphereGridBoard.MaxLinks];
+        private readonly Vector2[] _clusterPosScratch = new Vector2[SphereGridBoard.MaxClusters];
+        private readonly ushort[] _clusterKindScratch = new ushort[SphereGridBoard.MaxClusters];
+        private readonly Vector2[] _arcPts = new Vector2[MaxArcSegments + 1];
+        private readonly Vector2[] _ringPts = new Vector2[49];
+        private readonly int[] _sameNodeStack = new int[SphereGridBoard.MaxCharacters];
+
+        internal SphereGridCanvas()
+        {
+        }
+
+        internal SphereGridIconAtlas Atlas => _atlas;
+        internal SphereGridVanillaBackdrop VanillaBackdrop => _vanilla;
+
+        internal bool PollVanillaReady(bool wantVanilla, int texSet)
+        {
+            if (!wantVanilla) return false;
+            _vanilla.EnsureLoaded(texSet);
+            return _vanilla.PollReady();
+        }
+
+        internal static float NodeRadiusForScale(float scale)
+        {
+            return Mathf.Clamp(scale * 9.5f, 3.2f, 25f);
+        }
+
+        internal struct DrawParams
+        {
+            internal Rect Area;
+            internal Vector2 Center;
+            internal float Scale;
+            internal Vector2 Origin;
+            internal float AnimTime;
+            internal bool Classic;
+            internal bool VanillaBg;
+            internal bool ShowRegions;
+            internal int ActiveChr;
+            internal int CursorNode;
+            internal int HoveredNode;
+            internal int InspectedNode;
+            internal bool InMoveOrItemTarget;
+            internal bool PreviewAffordable;
+            internal int[]? PreviewRouteLinks;
+            internal SweepPlan? PreviewSweep;
+            internal SphereGridRegionMap? Regions;
+        }
+
+        internal void Draw(MeshGenerationContext context, SphereGridBoard board, in DrawParams p)
+        {
+            if (p.Area.width <= 1f || p.Area.height <= 1f) return;
+
+            var atlasTex = _atlas.Texture;
+            Rect uvWhite = _atlas.CellUv(SphereGridIconAtlas.CellWhite);
+            Rect uvOrb = _atlas.CellUv(SphereGridIconAtlas.CellOrb);
+            Rect uvGlow = _atlas.CellUv(SphereGridIconAtlas.CellGlow);
+            Rect uvRingThin = _atlas.CellUv(SphereGridIconAtlas.CellRingThin);
+            Rect uvRingBold = _atlas.CellUv(SphereGridIconAtlas.CellRingBold);
+            Rect uvEdge = _atlas.CellUv(SphereGridIconAtlas.CellEdgeRibbon);
+            Rect uvDash = _atlas.CellUv(SphereGridIconAtlas.CellRouteDash);
+            Rect uvPip = _atlas.CellUv(SphereGridIconAtlas.CellPip);
+
+            // 1. Backdrop layer (either authentic vanilla space backdrop OR darkened atmospheric vignette over menu blur).
+            _quadCount = 0;
+            if (p.VanillaBg)
+            {
+                int cc = Math.Min(board.ClusterCount, SphereGridBoard.MaxClusters);
+                for (int i = 0; i < cc; i++)
+                {
+                    _clusterPosScratch[i] = new Vector2(board.Clusters[i].X, board.Clusters[i].Y);
+                    _clusterKindScratch[i] = board.Clusters[i].MahoKind;
+                }
+                _vanilla.EnsureLoaded(board.TexSet);
+                _vanilla.Draw(context, p.Area, p.Center, p.Scale, p.Origin, p.AnimTime,
+                    _clusterPosScratch, _clusterKindScratch, cc);
+            }
+            else
+            {
+                // Batch the 4 scrim quads directly into the main atlasTex mesh so only 1 flush runs at the end.
+                DrawDarkenedScrim(context, atlasTex, uvWhite, p.Area, p.Classic);
+            }
+
+            if (board.NodeCount <= 0)
+            {
+                Flush(context, atlasTex);
+                return;
+            }
+
+            // Prepare fast O(1) lookup masks for route preview links & sweep target nodes.
+            PreparePreviewMasks(board, p.PreviewRouteLinks, p.PreviewSweep);
+
+            float nodeRadius = NodeRadiusForScale(p.Scale);
+            float pulse = 0.5f + 0.5f * Mathf.Sin(p.AnimTime * 4.5f);
+            float slowPulse = 0.5f + 0.5f * Mathf.Sin(p.AnimTime * 2.4f);
+
+            // 2. Optional Character Regions overlay (soft translucent territory clouds per cluster, ideal when zoomed out).
+            if (p.ShowRegions && p.Regions != null)
+            {
+                DrawRegionClouds(context, atlasTex, board, p.Regions, in p, uvGlow, uvEdge);
+            }
+
+            // 3. Subtle architectural constellation cluster rings (fixed screen-space crisp polygons).
+            DrawClusterRings(context, atlasTex, board, in p, uvEdge);
+
+            // 4. All Sphere Grid links (true circular arcs + straight segments, with active & party traversal glow).
+            DrawLinks(context, atlasTex, board, in p, uvEdge, pulse);
+
+            // 5. Animated route preview ribbon (when inspecting a node or choosing a Move target).
+            if (p.PreviewRouteLinks != null && p.PreviewRouteLinks.Length > 0)
+            {
+                DrawPreviewRoute(context, atlasTex, board, in p, uvEdge, uvDash, pulse);
+            }
+
+            // 6. All nodes (sweep halos, selectable pulses, orbs, crisp icons, activation satellite pips).
+            DrawNodes(context, atlasTex, board, in p, nodeRadius, pulse, slowPulse,
+                uvOrb, uvGlow, uvRingThin, uvRingBold, uvPip);
+
+            // 7. All joined characters' position markers (concentric rings when sharing a node).
+            DrawCharacterMarkers(context, atlasTex, board, in p, nodeRadius, slowPulse, uvGlow, uvRingBold, uvRingThin);
+
+            // 8. Hovered, Inspected, and Cursor reticles on top.
+            DrawReticles(context, atlasTex, board, in p, nodeRadius, pulse, uvGlow, uvRingThin, uvRingBold);
+
+            Flush(context, atlasTex);
+        }
+
+        private void PreparePreviewMasks(SphereGridBoard board, int[]? routeLinks, SweepPlan? sweep)
+        {
+            int nc = Math.Min(board.NodeCount, SphereGridBoard.MaxNodes);
+            int lc = Math.Min(board.LinkCount, SphereGridBoard.MaxLinks);
+            Array.Clear(_sweepNodeMark, 0, nc);
+            Array.Clear(_routeLinkMark, 0, lc);
+
+            if (routeLinks != null)
+            {
+                for (int i = 0; i < routeLinks.Length; i++)
+                {
+                    int li = routeLinks[i];
+                    if ((uint)li < (uint)lc) _routeLinkMark[li] = 1;
+                }
+            }
+
+            if (sweep != null)
+            {
+                for (int i = 0; i < sweep.AllLights.Count; i++)
+                {
+                    int n = sweep.AllLights[i].Node;
+                    if ((uint)n < (uint)nc) _sweepNodeMark[n] = 1; // will redeem
+                }
+                for (int i = 0; i < sweep.SkippedDark.Count; i++)
+                {
+                    int n = sweep.SkippedDark[i].Node;
+                    if ((uint)n < (uint)nc && _sweepNodeMark[n] == 0) _sweepNodeMark[n] = 2; // skipped (no sphere)
+                }
+            }
+        }
+
+        private void DrawDarkenedScrim(MeshGenerationContext context, Texture2D tex, Rect uvWhite, Rect area, bool classic)
+        {
+            float w = area.width;
+            float h = area.height;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float u = uvWhite.x + uvWhite.width * 0.5f;
+            float v = uvWhite.y + uvWhite.height * 0.5f;
+            var uv = new Vector2(u, v);
+
+            // Classic look uses a 100% opaque navy scrim so raw unblurred 3D actors never bleed through.
+            // Remastered look over FieldMenuBackdrop uses a rich darkened vignette so nodes & paths pop cleanly.
+            Color32 centerCol = classic
+                ? (Color32)new Color(0.02f, 0.035f, 0.10f, 1.0f)
+                : (Color32)new Color(0.02f, 0.055f, 0.085f, 0.64f);
+            Color32 edgeCol = classic
+                ? (Color32)new Color(0.01f, 0.018f, 0.065f, 1.0f)
+                : (Color32)new Color(0.012f, 0.026f, 0.048f, 0.86f);
+
+            // 4 quadrants meeting at center gives a smooth radial vignette in 4 quads (16 verts).
+            PushGradientQuad(context, tex,
+                new Vector2(0, 0), new Vector2(cx, 0), new Vector2(cx, cy), new Vector2(0, cy),
+                edgeCol, edgeCol, centerCol, edgeCol, uv);
+            PushGradientQuad(context, tex,
+                new Vector2(cx, 0), new Vector2(w, 0), new Vector2(w, cy), new Vector2(cx, cy),
+                edgeCol, edgeCol, edgeCol, centerCol, uv);
+            PushGradientQuad(context, tex,
+                new Vector2(0, cy), new Vector2(cx, cy), new Vector2(cx, h), new Vector2(0, h),
+                edgeCol, centerCol, edgeCol, edgeCol, uv);
+            PushGradientQuad(context, tex,
+                new Vector2(cx, cy), new Vector2(w, cy), new Vector2(w, h), new Vector2(cx, h),
+                centerCol, edgeCol, edgeCol, edgeCol, uv);
+        }
+
+        private void DrawRegionClouds(MeshGenerationContext context, Texture2D tex, SphereGridBoard board,
+            SphereGridRegionMap regions, in DrawParams p, Rect uvGlow, Rect uvEdge)
+        {
+            // Strongest when zoomed out (bird's-eye strategic map), with a clear floor so toggling Regions ON stays visible at medium/close zoom.
+            float zoomVis = Mathf.Clamp(1.45f - p.Scale * 0.42f, 0.22f, 1.0f);
+
+            float pad = 260f * p.Scale + 40f;
+            float minX = -pad, maxX = p.Area.width + pad;
+            float minY = -pad, maxY = p.Area.height + pad;
+
+            if (board.ClusterCount > 0)
+            {
+                for (int c = 0; c < board.ClusterCount; c++)
+                {
+                    int owner = regions.OwnerOfCluster(c);
+                    if (owner < 0 || owner >= SphereGridBoard.MaxCharacters) continue;
+                    var cl = board.Clusters[c];
+                    Vector2 at = MapPt(cl.X, cl.Y, p.Center, p.Scale, p.Origin);
+                    if (at.x < minX || at.x > maxX || at.y < minY || at.y > maxY) continue;
+
+                    Color col = SphereGridBoard.CharacterColor(owner);
+                    float r = ClusterRadiusWorld(cl.MahoKind) * p.Scale * 1.45f;
+                    r = Mathf.Clamp(r, 24f, 340f);
+                    Color cloud = new Color(col.r, col.g, col.b, 0.24f * zoomVis);
+                    PushSprite(context, tex, at, r, uvGlow, cloud);
+                    Color ring = new Color(col.r, col.g, col.b, 0.34f * zoomVis);
+                    PushPolygonRing(context, tex, at, r * 0.68f, 2.0f, uvEdge, ring);
+                }
+            }
+            else
+            {
+                // Fallback when synthetic test boards have no clusters: draw subtle halo per node.
+                float r = Mathf.Clamp(p.Scale * 48f, 16f, 90f);
+                for (int i = 0; i < board.NodeCount; i++)
+                {
+                    int owner = regions.OwnerOfNode(i);
+                    if (owner < 0) continue;
+                    Vector2 at = MapPt(board.Nodes[i].X, board.Nodes[i].Y, p.Center, p.Scale, p.Origin);
+                    if (at.x < -r || at.x > p.Area.width + r || at.y < -r || at.y > p.Area.height + r) continue;
+                    Color col = SphereGridBoard.CharacterColor(owner);
+                    PushSprite(context, tex, at, r, uvGlow, new Color(col.r, col.g, col.b, 0.14f * zoomVis));
+                }
+            }
+        }
+
+        private void DrawClusterRings(MeshGenerationContext context, Texture2D tex, SphereGridBoard board,
+            in DrawParams p, Rect uvEdge)
+        {
+            if (board.ClusterCount <= 0) return;
+            Color ringCol = p.Classic ? ClusterRingClassic : ClusterRingRemastered;
+            if (p.ShowRegions) ringCol.a *= 0.65f;
+            float stroke = Mathf.Clamp(1.55f + p.Scale * 0.25f, 1.6f, 2.2f);
+
+            for (int i = 0; i < board.ClusterCount; i++)
+            {
+                var cl = board.Clusters[i];
+                float r = ClusterRadiusWorld(cl.MahoKind) * p.Scale;
+                if (r < 6f) continue;
+                Vector2 at = MapPt(cl.X, cl.Y, p.Center, p.Scale, p.Origin);
+                if (at.x < -r - 4f || at.x > p.Area.width + r + 4f || at.y < -r - 4f || at.y > p.Area.height + r + 4f) continue;
+                PushPolygonRing(context, tex, at, r, stroke, uvEdge, ringCol);
+            }
+        }
+
+        private void PushPolygonRing(MeshGenerationContext context, Texture2D tex, Vector2 center, float radius,
+            float strokeWidth, Rect uvEdge, Color color)
+        {
+            int segs = radius > 160f ? 40 : (radius > 72f ? 34 : 28);
+            int maxSegs = _ringPts.Length - 1;
+            if (segs > maxSegs) segs = maxSegs;
+            float step = (Mathf.PI * 2f) / segs;
+            for (int k = 0; k < segs; k++)
+            {
+                float a = k * step;
+                _ringPts[k] = new Vector2(center.x + Mathf.Cos(a) * radius, center.y + Mathf.Sin(a) * radius);
+            }
+            _ringPts[segs] = _ringPts[0];
+            PushPolyline(context, tex, _ringPts, segs + 1, strokeWidth, uvEdge, color);
+        }
+
+        private static float ClusterRadiusWorld(ushort mahoKind)
+        {
+            // FFX cluster rings have small/medium/large radii in ~60..145 world units.
+            switch (mahoKind & 7)
+            {
+                case 0: return 68f;
+                case 1: return 88f;
+                case 2: return 112f;
+                case 3: return 134f;
+                case 4: return 78f;
+                case 5: return 98f;
+                case 6: return 120f;
+                default: return 86f;
+            }
+        }
+
+        private void DrawLinks(MeshGenerationContext context, Texture2D tex, SphereGridBoard board,
+            in DrawParams p, Rect uvEdge, float pulse)
+        {
+            int activeMask = (p.ActiveChr >= 0 && p.ActiveChr < SphereGridBoard.MaxCharacters) ? (1 << p.ActiveChr) : 0;
+            Color activeChrCol = SphereGridBoard.CharacterColor(p.ActiveChr);
+            Color baseCol = p.Classic ? EdgeClassicBaseColor : EdgeBaseColor;
+            float baseWidth = Mathf.Clamp(p.Scale * 2.1f, 1.4f, 4.5f);
+            float litCoreWidth = Mathf.Clamp(p.Scale * 3.4f, 2.3f, 7.2f);
+            float litGlowWidth = litCoreWidth * 2.35f;
+            float otherWidth = Mathf.Clamp(p.Scale * 2.5f, 1.8f, 5.2f);
+            float cullPad = 60f;
+
+            for (int j = 0; j < board.LinkCount; j++)
+            {
+                var link = board.Links[j];
+                if (link.A >= board.NodeCount || link.B >= board.NodeCount) continue;
+
+                var na = board.Nodes[link.A];
+                var nb = board.Nodes[link.B];
+                Vector2 sa = MapPt(na.X, na.Y, p.Center, p.Scale, p.Origin);
+                Vector2 sb = MapPt(nb.X, nb.Y, p.Center, p.Scale, p.Origin);
+
+                // Quick bounding-box cull (generous pad for curved arcs).
+                float arcPad = link.HasAnchor ? Mathf.Max(cullPad, Vector2.Distance(sa, sb) * 0.7f) : cullPad;
+                if (Mathf.Max(sa.x, sb.x) < -arcPad || Mathf.Min(sa.x, sb.x) > p.Area.width + arcPad
+                    || Mathf.Max(sa.y, sb.y) < -arcPad || Mathf.Min(sa.y, sb.y) > p.Area.height + arcPad)
+                    continue;
+
+                int ptCount = BuildLinkPolyline(board, link, sa, sb, p.Center, p.Scale, p.Origin);
+                bool activeLit = (link.Travelled & activeMask) != 0;
+                bool pendingMove = (link.Flags & BoardLink.FlagPendingMove) != 0;
+                int otherMask = link.Travelled & ~activeMask & 0x7f;
+
+                if (pendingMove)
+                {
+                    Color glow = new Color(GoldAccent.r, GoldAccent.g, GoldAccent.b, 0.45f + 0.25f * pulse);
+                    PushPolyline(context, tex, _arcPts, ptCount, litGlowWidth, uvEdge, glow);
+                    PushPolyline(context, tex, _arcPts, ptCount, litCoreWidth, uvEdge, GoldAccent);
+                }
+                else if (activeLit)
+                {
+                    // Vivid glowing ribbon for edges traversed by the active character!
+                    Color glow = new Color(activeChrCol.r, activeChrCol.g, activeChrCol.b, 0.42f);
+                    Color core = Color.Lerp(activeChrCol, Color.white, 0.36f);
+                    core.a = 0.96f;
+                    PushPolyline(context, tex, _arcPts, ptCount, litGlowWidth, uvEdge, glow);
+                    PushPolyline(context, tex, _arcPts, ptCount, litCoreWidth, uvEdge, core);
+                }
+                else if (otherMask != 0)
+                {
+                    // Subtle secondary colored ribbon for edges traversed by other party members.
+                    Color blended = BlendCharacterMaskColor(otherMask);
+                    Color glow = new Color(blended.r, blended.g, blended.b, 0.22f);
+                    Color core = new Color(blended.r, blended.g, blended.b, 0.56f);
+                    PushPolyline(context, tex, _arcPts, ptCount, otherWidth * 1.9f, uvEdge, glow);
+                    PushPolyline(context, tex, _arcPts, ptCount, otherWidth, uvEdge, core);
+                }
+                else
+                {
+                    bool lockBlocked = (link.Flags & BoardLink.FlagLockBlocked) != 0
+                        || IsNodeLock(board, link.A) || IsNodeLock(board, link.B);
+                    PushPolyline(context, tex, _arcPts, ptCount, baseWidth, uvEdge, lockBlocked ? EdgeLockColor : baseCol);
+                }
+            }
+        }
+
+        private void DrawPreviewRoute(MeshGenerationContext context, Texture2D tex, SphereGridBoard board,
+            in DrawParams p, Rect uvEdge, Rect uvDash, float pulse)
+        {
+            var links = p.PreviewRouteLinks;
+            if (links == null || links.Length == 0) return;
+
+            bool hasSweep = p.PreviewSweep != null && p.PreviewSweep.AllLights.Count > 0;
+            Color routeColor = !p.PreviewAffordable ? PreviewWarn : (hasSweep ? SweepEmerald : GoldAccent);
+            float coreW = Mathf.Clamp(p.Scale * 4.4f, 3.2f, 9.0f);
+            float glowW = coreW * 2.5f;
+            float dashPeriodPx = Mathf.Clamp(p.Scale * 22f, 12f, 28f);
+            float uScroll = -p.AnimTime * 1.4f;
+
+            for (int i = 0; i < links.Length; i++)
+            {
+                int li = links[i];
+                if ((uint)li >= (uint)board.LinkCount) continue;
+                var link = board.Links[li];
+                if (link.A >= board.NodeCount || link.B >= board.NodeCount) continue;
+
+                Vector2 sa = MapPt(board.Nodes[link.A].X, board.Nodes[link.A].Y, p.Center, p.Scale, p.Origin);
+                Vector2 sb = MapPt(board.Nodes[link.B].X, board.Nodes[link.B].Y, p.Center, p.Scale, p.Origin);
+                int ptCount = BuildLinkPolyline(board, link, sa, sb, p.Center, p.Scale, p.Origin);
+
+                Color glow = new Color(routeColor.r, routeColor.g, routeColor.b, 0.34f + 0.16f * pulse);
+                Color core = Color.Lerp(routeColor, Color.white, 0.32f);
+                core.a = 0.98f;
+                PushPolyline(context, tex, _arcPts, ptCount, glowW, uvEdge, glow);
+                PushPolyline(context, tex, _arcPts, ptCount, coreW, uvDash, core, uScroll, dashPeriodPx);
+            }
+        }
+
+        private void DrawNodes(MeshGenerationContext context, Texture2D tex, SphereGridBoard board,
+            in DrawParams p, float nodeRadius, float pulse, float slowPulse,
+            Rect uvOrb, Rect uvGlow, Rect uvRingThin, Rect uvRingBold, Rect uvPip)
+        {
+            float pad = nodeRadius * 2.8f + 16f;
+            bool showIcons = nodeRadius >= 5.2f;
+            bool showPips = nodeRadius >= 7.2f;
+
+            for (int i = 0; i < board.NodeCount; i++)
+            {
+                var node = board.Nodes[i];
+                if (!node.Valid) continue;
+
+                Vector2 at = MapPt(node.X, node.Y, p.Center, p.Scale, p.Origin);
+                if (at.x < -pad || at.x > p.Area.width + pad || at.y < -pad || at.y > p.Area.height + pad)
+                    continue;
+
+                bool hasKind = board.TryGetKind(node.Kind, out var kind);
+                byte glyph = hasKind ? kind.Glyph : (byte)0x01;
+                bool isEmpty = !hasKind || kind.IsEmpty;
+                bool isLock = hasKind && kind.IsLock;
+                bool isAbility = hasKind && kind.IsAbility;
+                bool lit = node.IsActivatedBy(p.ActiveChr);
+                bool anyLit = (node.ActMask & 0x7f) != 0;
+
+                float r = isEmpty ? nodeRadius * 0.64f
+                    : isAbility ? nodeRadius * 1.12f
+                    : isLock ? nodeRadius * 0.96f
+                    : nodeRadius;
+
+                // Sweep preview halo: clearly marks every basic node that Move & Sweep will redeem!
+                byte sweepMark = _sweepNodeMark[i];
+                if (sweepMark == 1)
+                {
+                    float sr = r * (1.58f + 0.14f * pulse);
+                    PushSprite(context, tex, at, sr * 1.35f, uvGlow, new Color(SweepEmerald.r, SweepEmerald.g, SweepEmerald.b, 0.42f + 0.16f * pulse));
+                    PushSprite(context, tex, at, sr, uvRingBold, new Color(SweepEmerald.r, SweepEmerald.g, SweepEmerald.b, 0.95f));
+                }
+                else if (sweepMark == 2)
+                {
+                    // Skipped basic gain (missing sphere) — subtle amber ring so player sees why it stays dark.
+                    PushSprite(context, tex, at, r * 1.44f, uvRingThin, new Color(PreviewWarn.r, PreviewWarn.g, PreviewWarn.b, 0.72f));
+                }
+
+                // Selectable pulse in Move Target / Item Target modes.
+                if (p.InMoveOrItemTarget && node.Selectable)
+                {
+                    float tr = r * (1.42f + 0.12f * pulse);
+                    PushSprite(context, tex, at, tr, uvRingThin, new Color(GoldAccent.r, GoldAccent.g, GoldAccent.b, 0.50f + 0.35f * pulse));
+                }
+
+                Color baseCol = SphereGridIconAtlas.GlyphColor(glyph);
+
+                if (isEmpty)
+                {
+                    // Clean subtle recessed socket.
+                    Color rim = new Color(baseCol.r, baseCol.g, baseCol.b, 0.68f);
+                    Color core = new Color(0.06f, 0.11f, 0.16f, 0.78f);
+                    PushSprite(context, tex, at, r, uvOrb, core);
+                    PushSprite(context, tex, at, r * 1.04f, uvRingThin, rim);
+                    continue;
+                }
+
+                if (isLock)
+                {
+                    // Obsidian metallic lock orb + tier-colored rim + unmistakable padlock glyph with 1..4 pips.
+                    Color body = new Color(0.09f, 0.11f, 0.15f, 0.96f);
+                    PushSprite(context, tex, at, r * 1.25f, uvGlow, new Color(baseCol.r, baseCol.g, baseCol.b, 0.22f));
+                    PushSprite(context, tex, at, r, uvOrb, body);
+                    PushSprite(context, tex, at, r * 1.04f, uvRingBold, new Color(baseCol.r, baseCol.g, baseCol.b, 0.92f));
+                    if (showIcons)
+                    {
+                        Color iconCol = Color.Lerp(baseCol, Color.white, 0.45f);
+                        iconCol.a = 0.98f;
+                        PushSprite(context, tex, at, r * 0.80f, _atlas.CellUv(glyph), iconCol);
+                    }
+                    continue;
+                }
+
+                // Stat / Ability crystal orb.
+                if (lit)
+                {
+                    // Radiant bloom under activated nodes!
+                    Color glowCol = Color.Lerp(baseCol, SphereGridBoard.CharacterColor(p.ActiveChr), 0.25f);
+                    glowCol.a = 0.38f + 0.10f * slowPulse;
+                    PushSprite(context, tex, at, r * 1.75f, uvGlow, glowCol);
+
+                    Color orbCol = Color.Lerp(baseCol, Color.white, 0.22f);
+                    orbCol.a = 1f;
+                    PushSprite(context, tex, at, r, uvOrb, orbCol);
+                    PushSprite(context, tex, at, r * 1.05f, uvRingThin, new Color(1f, 0.96f, 0.82f, 0.72f));
+                }
+                else
+                {
+                    // Unactivated node: crisp, saturated, readable dark-jewel orb so icons stay super clear.
+                    if (anyLit)
+                    {
+                        PushSprite(context, tex, at, r * 1.38f, uvGlow, new Color(baseCol.r, baseCol.g, baseCol.b, 0.16f));
+                    }
+                    Color orbCol = new Color(baseCol.r * 0.56f, baseCol.g * 0.56f, baseCol.b * 0.60f, 0.96f);
+                    PushSprite(context, tex, at, r, uvOrb, orbCol);
+                    PushSprite(context, tex, at, r * 1.02f, uvRingThin, new Color(baseCol.r, baseCol.g, baseCol.b, 0.65f));
+                }
+
+                // Node icon glyph centered inside the orb.
+                if (showIcons && glyph <= 0x12)
+                {
+                    Color iconCol = lit ? Color.white : new Color(0.92f, 0.96f, 0.98f, 0.92f);
+                    PushSprite(context, tex, at, r * 0.78f, _atlas.CellUv(glyph), iconCol);
+                }
+
+                // Per-character activation satellite pips around the orb perimeter.
+                if (showPips && anyLit)
+                {
+                    int pipCount = 0;
+                    for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                        if ((node.ActMask & (1 << c)) != 0) pipCount++;
+
+                    float orbitR = r * 1.08f;
+                    float pipR = Mathf.Clamp(r * 0.25f, 2.2f, 5.4f);
+                    int idx = 0;
+                    // Center satellite pip arc around TOP (-PI/2 in UI Toolkit Y-down coords), leaving the
+                    // bottom ~115 deg clear of zoomed-in _nodeTags labels.
+                    const float startAngle = -Mathf.PI * 1.18f;
+                    const float arcSpan = Mathf.PI * 1.36f; // -1.18*PI .. +0.18*PI
+                    float stepAngle = pipCount <= 1 ? 0f : arcSpan / (pipCount - 1);
+                    for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                    {
+                        if ((node.ActMask & (1 << c)) == 0) continue;
+                        float ang = pipCount == 1 ? -Mathf.PI * 0.25f : startAngle + idx * stepAngle;
+                        Vector2 pipPos = at + new Vector2(Mathf.Cos(ang) * orbitR, Mathf.Sin(ang) * orbitR);
+                        Color cc = SphereGridBoard.CharacterColor(c);
+                        PushSprite(context, tex, pipPos, pipR, uvPip, cc);
+                        idx++;
+                    }
+                }
+            }
+        }
+
+        private void DrawCharacterMarkers(MeshGenerationContext context, Texture2D tex, SphereGridBoard board,
+            in DrawParams p, float nodeRadius, float slowPulse, Rect uvGlow, Rect uvRingBold, Rect uvRingThin)
+        {
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++) _sameNodeStack[c] = 0;
+
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                var ch = board.Characters[c];
+                if (ch.Node >= board.NodeCount) continue;
+
+                // Count how many earlier joined characters stand on this same node (e.g. Expert grid start).
+                int stackIndex = 0;
+                for (int prev = 0; prev < c; prev++)
+                    if (board.IsJoined(prev) && board.Characters[prev].Node == ch.Node) stackIndex++;
+
+                Vector2 worldPos = CharacterWorldPosition(board, c);
+                Vector2 at = MapPt(worldPos.x, worldPos.y, p.Center, p.Scale, p.Origin);
+                bool active = c == p.ActiveChr;
+                float ringR = Mathf.Max(nodeRadius * 1.48f, 10.5f) + stackIndex * Mathf.Clamp(nodeRadius * 0.26f, 2.5f, 5.5f);
+                if (at.x < -ringR * 2.5f || at.x > p.Area.width + ringR * 2.5f
+                    || at.y < -ringR * 2.5f || at.y > p.Area.height + ringR * 2.5f)
+                    continue;
+
+                Color col = SphereGridBoard.CharacterColor(c);
+                if (active)
+                {
+                    float pulseR = ringR * (1.06f + 0.06f * slowPulse);
+                    PushSprite(context, tex, at, pulseR * 1.65f, uvGlow, new Color(col.r, col.g, col.b, 0.34f));
+                    PushSprite(context, tex, at, pulseR, uvRingBold, col);
+                    PushSprite(context, tex, at, pulseR * 1.15f, uvRingThin, new Color(GoldAccent.r, GoldAccent.g, GoldAccent.b, 0.85f));
+                }
+                else
+                {
+                    PushSprite(context, tex, at, ringR * 1.4f, uvGlow, new Color(col.r, col.g, col.b, 0.20f));
+                    PushSprite(context, tex, at, ringR, uvRingBold, new Color(col.r, col.g, col.b, 0.90f));
+                }
+            }
+        }
+
+        private void DrawReticles(MeshGenerationContext context, Texture2D tex, SphereGridBoard board,
+            in DrawParams p, float nodeRadius, float pulse, Rect uvGlow, Rect uvRingThin, Rect uvRingBold)
+        {
+            // Hovered node highlight.
+            if (p.HoveredNode >= 0 && p.HoveredNode < board.NodeCount && p.HoveredNode != p.InspectedNode)
+            {
+                var n = board.Nodes[p.HoveredNode];
+                if (n.Valid)
+                {
+                    Vector2 at = MapPt(n.X, n.Y, p.Center, p.Scale, p.Origin);
+                    float r = Mathf.Max(nodeRadius * 1.48f, 11f);
+                    PushSprite(context, tex, at, r * 1.35f, uvGlow, new Color(HoverReticleColor.r, HoverReticleColor.g, HoverReticleColor.b, 0.22f));
+                    PushSprite(context, tex, at, r, uvRingThin, HoverReticleColor);
+                }
+            }
+
+            // Clicked / inspected node highlight.
+            if (p.InspectedNode >= 0 && p.InspectedNode < board.NodeCount)
+            {
+                var n = board.Nodes[p.InspectedNode];
+                if (n.Valid)
+                {
+                    Vector2 at = MapPt(n.X, n.Y, p.Center, p.Scale, p.Origin);
+                    float r = Mathf.Max(nodeRadius * 1.68f, 13f) * (1.0f + 0.05f * pulse);
+                    PushSprite(context, tex, at, r * 1.55f, uvGlow, new Color(GoldAccent.r, GoldAccent.g, GoldAccent.b, 0.36f));
+                    PushSprite(context, tex, at, r, uvRingBold, GoldAccent);
+                }
+            }
+
+            // Game's active cursor reticle.
+            if (p.CursorNode >= 0 && p.CursorNode < board.NodeCount)
+            {
+                var n = board.Nodes[p.CursorNode];
+                if (n.Valid)
+                {
+                    Vector2 at = MapPt(n.X, n.Y, p.Center, p.Scale, p.Origin);
+                    float r = Mathf.Max(nodeRadius * 1.62f, 12.5f) * (1.0f + 0.06f * pulse);
+                    PushSprite(context, tex, at, r * 1.45f, uvGlow, new Color(CursorReticleColor.r, CursorReticleColor.g, CursorReticleColor.b, 0.28f));
+                    PushSprite(context, tex, at, r, uvRingBold, CursorReticleColor);
+                }
+            }
+        }
+
+        internal static Vector2 CharacterWorldPosition(SphereGridBoard board, int chr)
+        {
+            var ch = board.Characters[chr];
+            if (ch.Radius > 0.01f && (Mathf.Abs(ch.WorldX) > 0.01f || Mathf.Abs(ch.WorldY) > 0.01f))
+                return new Vector2(ch.WorldX, ch.WorldY);
+            if (ch.Node < board.NodeCount)
+                return new Vector2(board.Nodes[ch.Node].X, board.Nodes[ch.Node].Y);
+            return Vector2.zero;
+        }
+
+        private static bool IsNodeLock(SphereGridBoard board, int nodeIdx)
+        {
+            if ((uint)nodeIdx >= (uint)board.NodeCount) return false;
+            return board.TryGetKind(board.Nodes[nodeIdx].Kind, out var k) && k.IsLock;
+        }
+
+        private static Color BlendCharacterMaskColor(int mask)
+        {
+            float r = 0f, g = 0f, b = 0f;
+            int n = 0;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if ((mask & (1 << c)) == 0) continue;
+                Color cc = SphereGridBoard.CharacterColor(c);
+                r += cc.r; g += cc.g; b += cc.b; n++;
+            }
+            if (n <= 0) return Color.white;
+            float inv = 1f / n;
+            return new Color(r * inv, g * inv, b * inv, 1f);
+        }
+
+        private int BuildLinkPolyline(SphereGridBoard board, BoardLink link, Vector2 sa, Vector2 sb,
+            Vector2 center, float scale, Vector2 origin)
+        {
+            _arcPts[0] = sa;
+            if (!link.HasAnchor || link.Anchor >= board.NodeCount)
+            {
+                _arcPts[1] = sb;
+                return 2;
+            }
+
+            var anc = board.Nodes[link.Anchor];
+            Vector2 sc = MapPt(anc.X, anc.Y, center, scale, origin);
+            Vector2 va = sa - sc;
+            Vector2 vb = sb - sc;
+            float ra = va.magnitude;
+            float rb = vb.magnitude;
+            if (ra < 1e-2f || rb < 1e-2f)
+            {
+                _arcPts[1] = sb;
+                return 2;
+            }
+
+            float angA = Mathf.Atan2(va.y, va.x);
+            float angB = Mathf.Atan2(vb.y, vb.x);
+            float delta = angB - angA;
+            while (delta > Mathf.PI) delta -= Mathf.PI * 2f;
+            while (delta < -Mathf.PI) delta += Mathf.PI * 2f;
+
+            if (Mathf.Abs(delta) < 0.04f)
+            {
+                _arcPts[1] = sb;
+                return 2;
+            }
+
+            float screenLen = Vector2.Distance(sa, sb);
+            int segs = screenLen > 70f ? 8 : (screenLen > 28f ? 5 : 3);
+            if (segs > MaxArcSegments) segs = MaxArcSegments;
+            for (int k = 1; k < segs; k++)
+            {
+                float t = (float)k / segs;
+                float ang = angA + delta * t;
+                float r = Mathf.Lerp(ra, rb, t);
+                _arcPts[k] = new Vector2(sc.x + Mathf.Cos(ang) * r, sc.y + Mathf.Sin(ang) * r);
+            }
+            _arcPts[segs] = sb;
+            return segs + 1;
+        }
+
+        private void PushPolyline(MeshGenerationContext context, Texture2D tex, Vector2[] pts, int ptCount, float width,
+            Rect uvCell, Color color, float uPhase = 0f, float dashPeriodPx = 0f)
+        {
+            float halfW = width * 0.5f;
+            Color32 tint = color;
+            float v0 = uvCell.y;
+            float v1 = uvCell.y + uvCell.height;
+            float uMid0 = uvCell.x + uvCell.width * 0.15f;
+            float uMid1 = uvCell.x + uvCell.width * 0.85f;
+            bool animatedDash = dashPeriodPx > 0.5f;
+            float uSafe0 = uvCell.x + uvCell.width * 0.08f;
+            float uSafeSpan = uvCell.width * 0.84f;
+            float invPeriod = animatedDash ? (1f / dashPeriodPx) : 0f;
+
+            float accum = 0f;
+            for (int k = 0; k < ptCount - 1; k++)
+            {
+                Vector2 p0 = pts[k];
+                Vector2 p1 = pts[k + 1];
+                Vector2 dir = p1 - p0;
+                float len = dir.magnitude;
+                if (len < 1e-3f) continue;
+                float invLen = 1f / len;
+                Vector2 dirUnit = new Vector2(dir.x * invLen, dir.y * invLen);
+                Vector2 n = new Vector2(-dirUnit.y * halfW, dirUnit.x * halfW);
+
+                if (!animatedDash)
+                {
+                    if (_quadCount >= MaxQuadsPerChunk) Flush(context, tex);
+                    int v = _quadCount * 4;
+                    _verts[v] = MakeVert(p0 - n, new Vector2(uMid0, v0), tint);
+                    _verts[v + 1] = MakeVert(p1 - n, new Vector2(uMid1, v0), tint);
+                    _verts[v + 2] = MakeVert(p1 + n, new Vector2(uMid1, v1), tint);
+                    _verts[v + 3] = MakeVert(p0 + n, new Vector2(uMid0, v1), tint);
+                    _quadCount++;
+                    continue;
+                }
+
+                // Subdivide segment into uniform screen-space dash-period steps so every dash has identical length
+                // and slides continuously across straight & curved links with zero seams, strictly inside [0.08..0.92].
+                float segStart = 0f;
+                int guard = 0;
+                while (segStart < len - 1e-3f && guard < 64)
+                {
+                    guard++;
+                    float ph0 = Mathf.Repeat((accum + segStart) * invPeriod + uPhase, 1f);
+                    float remPhase = 1f - ph0;
+                    if (remPhase < 1e-4f)
+                    {
+                        ph0 = 0f;
+                        remPhase = 1f;
+                    }
+                    float stepLen = remPhase * dashPeriodPx;
+                    float remaining = len - segStart;
+                    float actualStep = stepLen < remaining ? stepLen : remaining;
+                    float ph1 = ph0 + actualStep * invPeriod;
+                    if (ph1 > 1f) ph1 = 1f;
+
+                    Vector2 q0 = p0 + dirUnit * segStart;
+                    Vector2 q1 = p0 + dirUnit * (segStart + actualStep);
+                    float u0 = uSafe0 + uSafeSpan * ph0;
+                    float u1 = uSafe0 + uSafeSpan * ph1;
+
+                    if (_quadCount >= MaxQuadsPerChunk) Flush(context, tex);
+                    int v = _quadCount * 4;
+                    _verts[v] = MakeVert(q0 - n, new Vector2(u0, v0), tint);
+                    _verts[v + 1] = MakeVert(q1 - n, new Vector2(u1, v0), tint);
+                    _verts[v + 2] = MakeVert(q1 + n, new Vector2(u1, v1), tint);
+                    _verts[v + 3] = MakeVert(q0 + n, new Vector2(u0, v1), tint);
+                    _quadCount++;
+
+                    segStart += actualStep;
+                }
+                accum += len;
+            }
+        }
+
+        private void PushSprite(MeshGenerationContext context, Texture2D tex, Vector2 center, float radius,
+            Rect uv, Color color)
+        {
+            if (_quadCount >= MaxQuadsPerChunk) Flush(context, tex);
+            Color32 tint = color;
+            float x0 = center.x - radius, x1 = center.x + radius;
+            float y0 = center.y - radius, y1 = center.y + radius;
+            float u0 = uv.x, u1 = uv.x + uv.width;
+            float v0 = uv.y, v1 = uv.y + uv.height;
+            int v = _quadCount * 4;
+            // UI Toolkit Y grows down while Texture2D V grows up, so top screen edge maps to v1.
+            _verts[v] = MakeVert(new Vector2(x0, y0), new Vector2(u0, v1), tint);
+            _verts[v + 1] = MakeVert(new Vector2(x1, y0), new Vector2(u1, v1), tint);
+            _verts[v + 2] = MakeVert(new Vector2(x1, y1), new Vector2(u1, v0), tint);
+            _verts[v + 3] = MakeVert(new Vector2(x0, y1), new Vector2(u0, v0), tint);
+            _quadCount++;
+        }
+
+        private void PushGradientQuad(MeshGenerationContext context, Texture2D tex,
+            Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3,
+            Color32 c0, Color32 c1, Color32 c2, Color32 c3, Vector2 uv)
+        {
+            if (_quadCount >= MaxQuadsPerChunk) Flush(context, tex);
+            int v = _quadCount * 4;
+            _verts[v] = MakeVert(p0, uv, c0);
+            _verts[v + 1] = MakeVert(p1, uv, c1);
+            _verts[v + 2] = MakeVert(p2, uv, c2);
+            _verts[v + 3] = MakeVert(p3, uv, c3);
+            _quadCount++;
+        }
+
+        private static Vertex MakeVert(Vector2 pos, Vector2 uv, Color32 tint)
+        {
+            return new Vertex
+            {
+                position = new Vector3(pos.x, pos.y, Vertex.nearZ),
+                uv = uv,
+                tint = tint,
+            };
+        }
+
+        private void Flush(MeshGenerationContext context, Texture2D tex)
+        {
+            if (_quadCount <= 0) return;
+            int vCount = _quadCount * 4;
+            int iCount = _quadCount * 6;
+            MeshWriteData mesh = context.Allocate(vCount, iCount, tex);
+            for (int i = 0; i < vCount; i++)
+                mesh.SetNextVertex(_verts[i]);
+            for (int q = 0; q < _quadCount; q++)
+            {
+                ushort v = (ushort)(q * 4);
+                mesh.SetNextIndex(v);
+                mesh.SetNextIndex((ushort)(v + 1));
+                mesh.SetNextIndex((ushort)(v + 2));
+                mesh.SetNextIndex(v);
+                mesh.SetNextIndex((ushort)(v + 2));
+                mesh.SetNextIndex((ushort)(v + 3));
+            }
+            _quadCount = 0;
+        }
+
+        private static Vector2 MapPt(float x, float y, Vector2 center, float scale, Vector2 origin)
+        {
+            return new Vector2(origin.x + (x - center.x) * scale, origin.y + (y - center.y) * scale);
+        }
+
+        public void Dispose()
+        {
+            _vanilla.Dispose();
+            _atlas.Dispose();
+        }
+    }
+}
