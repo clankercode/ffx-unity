@@ -45,6 +45,12 @@ namespace FFXU.Runtime.UI
         private FontAsset _textFont;
         private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
+        // lane B184 (subtitle-look): the semibold face of the game's subtitles and other bare lines (MessageView), with its
+        // own CJK fallbacks (bold faces first, then the regular ones), so a Japanese line keeps its glyphs and its weight
+        private FontAsset _subtitleFont;
+        private readonly List<FontAsset> _subtitleFallbacks = new();
+        /// <summary>Lane B184: the subtitle face (Lato Semibold) for bare lines; Null (inherit Lato Regular) when missing.</summary>
+        internal StyleFontDefinition SubtitleFont { get; private set; } = new StyleFontDefinition(StyleKeyword.Null);
         private BattleHudView _hud;
         private FieldMenuBackdrop _fieldBackdrop;
         private FieldMenuView _field;
@@ -325,6 +331,13 @@ namespace FFXU.Runtime.UI
             _textFont = FontAsset.CreateFontAsset(font);
             if (_textFont == null) return;
             root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_textFont));
+            var semibold = Resources.Load<Font>("Lato-Semibold");
+            if (semibold != null) _subtitleFont = FontAsset.CreateFontAsset(semibold);
+            if (_subtitleFont != null)
+            {
+                _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
+                SubtitleFont = new StyleFontDefinition(FontDefinition.FromSDFFont(_subtitleFont));
+            }
         }
 
         private void LoadCjkFonts(string language)
@@ -338,8 +351,18 @@ namespace FFXU.Runtime.UI
                 if (!installed.Contains(family)) continue;
                 var fallback = FontAsset.CreateFontAsset(family, "Regular", 60, 6, GlyphRenderMode.SDFAA);
                 if (fallback != null) _fontFallbacks.Add(fallback);
+                // lane B184: the family's bold face for the semibold subtitles (Noto Sans CJK, Yu Gothic, Meiryo,
+                // Malgun Gothic and Microsoft YaHei all have one); a family without it falls back to its regular face
+                if (_subtitleFont == null) continue;
+                var bold = FontAsset.CreateFontAsset(family, "Bold", 60, 6, GlyphRenderMode.SDFAA);
+                if (bold != null) _subtitleFallbacks.Add(bold);
             }
             _textFont.fallbackFontAssetTable = _fontFallbacks;
+            if (_subtitleFont != null)
+            {
+                _subtitleFallbacks.AddRange(_fontFallbacks);
+                _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
+            }
         }
 
         internal MenuList Menu(VisualElement parent, string name, bool horizontal = false)
@@ -1070,7 +1093,12 @@ namespace FFXU.Runtime.UI
             Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
+            // review of lane B184: the subtitle face and its CJK bold faces too (its list also holds the regular
+            // fallbacks, destroyed once above)
+            foreach (var font in _subtitleFallbacks)
+                if (font != null && !_fontFallbacks.Contains(font)) Destroy(font);
             foreach (var font in _fontFallbacks) Destroy(font);
+            if (_subtitleFont != null) Destroy(_subtitleFont);
             if (_textFont != null) Destroy(_textFont);
         }
 
