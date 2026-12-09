@@ -15,7 +15,7 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// <see cref="GearCompareModel"/> comparison pane, exact stat preview deltas, hover-only compare preview,
     /// HP/MP drop confirmation modal, and B29-compliant input driving via <see cref="EquipmentDriver"/>.
     /// </summary>
-    internal sealed class EquipmentPage : IFieldMenuPage
+    internal sealed class EquipmentPage : IFieldMenuPage, IDisposable
     {
         private const float StickDeadzone = 0.55f;
         private const byte TapMaskUp = 0x01;
@@ -475,6 +475,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 _open = false;
                 _hasChangeKey = false;
+                _preview.Release();
                 Ui.Show(_layer, false);
                 return;
             }
@@ -496,11 +497,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
             if (!_open && !_driver.Busy && _ownedTapMask == 0) return;
-            if (_open) TickPreview();
             bool menuOpen = _open && s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
                 && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+            if (menuOpen && !effectiveBlocked) TickPreview();
+            else if (_open) _preview.Pause();
             bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0) && PlayerActedThisFrame();
             if (!menuOpen || effectiveBlocked)
                 ClearOwnedTaps(host, TapMaskAll);
@@ -577,6 +579,13 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _wasOpenLogged = false;
                 Debug.Log("ffx equipment: closed");
             }
+        }
+
+        /// <summary>Releases GPU/stage resources and unsubscribes render hooks when the UI shuts down.</summary>
+        public void Dispose()
+        {
+            Hide();
+            _preview.Dispose();
         }
 
         /// <summary>B182: turns the preview's model and advances its load (every frame while the page is open).</summary>

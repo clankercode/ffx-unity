@@ -13,7 +13,7 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// results screen's one-atlas model stage (<see cref="SpoilsModelStage"/>, lane B107) with one slot; the model is
     /// looked up once per piece (<c>ffxu_weapon_model</c>) and loaded off the main thread by the classic library.
     /// </summary>
-    internal sealed class EquipmentPreview
+    internal sealed class EquipmentPreview : IDisposable
     {
         private readonly SpoilsModelStage _stage = new();
         private readonly SpoilModelElement _view;
@@ -70,6 +70,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Show(_none, !ready && _want < 0);
         }
 
+        /// <summary>Stops scheduling 3D draws while another menu or overlay covers the page.</summary>
+        internal void Pause() => _stage.Tick(0f, null, open: false);
+
         /// <summary>Drops the model, its atlas and its stage (the page shut).</summary>
         internal void Release()
         {
@@ -78,6 +81,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             _entries.Clear();
             _stage.Release();
             _view.Sync(-1);
+        }
+
+        public void Dispose()
+        {
+            Release();
+            _stage.Dispose();
         }
 
         private void Resolve()
