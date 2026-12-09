@@ -567,22 +567,12 @@ namespace FFXU.Runtime.Effects
             bool paused = now.World.Paused || now.Menus.EscMenu || GameStateView.Frozen;
             bool roomChanged = _clockLevel != level;
             _clockLevel = level;
-            // a cut snaps once, on the first frame that draws it (view.Cut holds until the next update)
-            cut = view.Cut && view.Decoded != _clockDecoded || roomChanged;
-            _clockDecoded = view.Decoded;
-            double gameTime = !cut && view.Previous is { } p && p.World.Level == now.World.Level
-                ? p.GameTime + (now.GameTime - p.GameTime) * Mathf.Clamp01(view.Alpha)
-                : now.GameTime;
-            float dt = 0f;
-            if (!_clockSet || cut) { }
-            else if (!paused)
-            {
-                dt = ClothFallback.ClockStep(gameTime - _clockLast, out bool stall);
-                cut |= stall;
-            }
-            _clockLast = gameTime;
-            _clockSet = true;
-            return dt;
+            bool hasPrevSameLevel = view.Previous is { } p && p.World.Level == now.World.Level;
+            return ClothFallback.StepClock(
+                view.Cut, view.Decoded, paused, roomChanged,
+                hasPrevSameLevel, hasPrevSameLevel ? view.Previous.GameTime : now.GameTime, now.GameTime, view.Alpha,
+                ref _clockSet, ref _clockLast, ref _clockDecoded,
+                out cut);
         }
 
         /// <summary>

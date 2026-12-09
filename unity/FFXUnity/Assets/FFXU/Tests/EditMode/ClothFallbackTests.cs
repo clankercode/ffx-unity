@@ -858,5 +858,30 @@ namespace FFXU.Tests.EditMode
                 Assert.AreEqual((0, 0, 0), counts, $"room {room}: destroyed meshes pruned without leaking");
             }
         }
+
+        [Test]
+        public void MultiFrameCutSnapsOnceAndDoesNotGoBackwards()
+        {
+            bool set = false;
+            double last = 0;
+            long decoded = -1;
+            // warm up on update 10
+            ClothFallback.StepClock(false, 10, false, false, true, 9.966, 10.000, 1f, ref set, ref last, ref decoded, out bool cut);
+            Assert.IsFalse(cut);
+            // update 11 arrives with view.Cut = true, rendered across 3 frames (60-90 fps)
+            float dt1 = ClothFallback.StepClock(true, 11, false, false, true, 10.000, 10.033, 0.1f, ref set, ref last, ref decoded, out bool cut1);
+            Assert.IsTrue(cut1, "first rendered frame of a cut snaps");
+            Assert.AreEqual(0f, dt1);
+            float dt2 = ClothFallback.StepClock(true, 11, false, false, true, 10.000, 10.033, 0.5f, ref set, ref last, ref decoded, out bool cut2);
+            Assert.IsFalse(cut2, "second rendered frame of the same cut update must not double-snap");
+            Assert.AreEqual(0f, dt2);
+            float dt3 = ClothFallback.StepClock(true, 11, false, false, true, 10.000, 10.033, 0.9f, ref set, ref last, ref decoded, out bool cut3);
+            Assert.IsFalse(cut3, "third rendered frame of the same cut update holds cleanly");
+            Assert.AreEqual(0f, dt3);
+            // update 12 resumes normal interpolation from 10.033 -> 10.066
+            float dt4 = ClothFallback.StepClock(false, 12, false, false, true, 10.033, 10.066, 0.5f, ref set, ref last, ref decoded, out bool cut4);
+            Assert.IsFalse(cut4);
+            Assert.That(dt4, Is.EqualTo(0.0165f).Within(1e-4f));
+        }
     }
 }
