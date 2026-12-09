@@ -244,7 +244,8 @@ flame. `--fire-census-shot-levels=klyt05,...` keeps `screen-map*-{classic,remast
 `--fp-speed=X`, then pauses and writes `DIR/census.tsv` (each pyrefly-art draw: program, kind, texture and folder,
 quads, hidden or not) and `DIR/rooms.tsv` (cards, flies, cards left to the game, draws hidden), with
 `<label>-<map>-remastered.png` and `-classic.png` from the same paused frame. `--fp-clip=N` keeps N 60 fps frames of each
-room in the look being run (`--pyreflies=classic` for the game's) under `DIR/clip-<label>-<look>/`; `--fp-cost=S` measures the first room Classic / Remastered / Classic again
+room in the look being run (`--pyreflies=classic` for the game's) under `DIR/clip-<label>-<look>/`, and
+`--fp-clip-both` adds N more frames of the game's own cards with the same camera; `--fp-cost=S` measures the first room Classic / Remastered / Classic again
 (main-thread work, render thread, GPU: mean and p95) into `DIR/cost.txt`; `--fp-cam=fx,fy,fz,ax,ay,az[,fov]` holds a
 free camera (`--fp-cam=auto` aims one at the densest group of cards for the clip and the pictures and logs it as a fixed `--fp-cam` for the other look). It fails when a draw that is not pyrefly art is hidden, when cards have no flies, or when a fly is more
 than 0.75 units from its card.
