@@ -55,8 +55,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private Quaternion[] _rotation = new Quaternion[160], _beforeTurn = new Quaternion[32];
         private GameObject? _world;
         private BoxCollider? _floor;
+        private MeshCollider? _terrainFloor;
+        private Mesh? _terrainMesh;
         private PhysicsMaterial? _material;
         private bool _floorSet, _pushersAwake, _justFell;
+        private float _baseFloorY;
+        private string _floorLevel = "";
+        private readonly List<Vector3> _partyFeet = new(8), _fighterPos = new(16), _floorVerts = new(512);
+        private readonly List<int> _floorTris = new(512);
         /// <summary>For the checks: the time of the first two physics steps after the last fall, in ms.</summary>
         public readonly double[] FirstStepMs = new double[2];
         private Vector3 _arenaCentre;
@@ -199,7 +205,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public int HookMostSteps;
         public bool Measure = GameSettings.Flag("selftest-ragdolls");
         public IReadOnlyList<RagdollBody> Bodies => _bodies;
-        public float FloorHeight => _floorSet && _floor != null ? _floor.transform.position.y : float.NaN;
+        public float FloorHeight => _floorSet ? _baseFloorY : float.NaN;
+        internal float FloorAt(float x, float z, float referenceY)
+        {
+            if (!_floorSet) return float.NaN;
+            if (_terrainFloor != null && _terrainFloor.enabled)
+            {
+                float top = Mathf.Max(referenceY + 2f, _baseFloorY + 1.5f);
+                if (_terrainFloor.Raycast(new Ray(new Vector3(x, top, z), Vector3.down), out var hit, top - _baseFloorY + 4f))
+                    return Mathf.Max(_baseFloorY, hit.point.y);
+            }
+            return _baseFloorY;
+        }
         public (Vector3 Centre, float Radius) Arena => (_arenaCentre, _arenaRadius);
         public int PushersAwake { get { int n = 0; foreach (var p in _pushers.Values) if (p.Rig.Awake) n++; return n; } }
         public RagdollClock Clock => _clock;
@@ -388,6 +405,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 {
                     rig.Write(alpha);
                     var hips = rig.Hips(alpha);
+                    if (_terrainFloor != null && _terrainFloor.enabled) body.Floor = FloorAt(hips.x, hips.z, hips.y);
                     body.Over.RootPosition = new Vector3(hips.x, body.Floor, hips.z);
                     body.Over.Anchor = body.Over.RootPosition;
                     if (steps > 0) { body.LastMotion = rig.Fastest(); body.MostSpeed = Mathf.Max(body.MostSpeed, body.LastMotion); }
@@ -482,12 +500,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // a fighter that is not drawn (off the field for an aeon) has no pose to fall from: it falls once shown
             if (!root.gameObject.activeInHierarchy) return false;
             if (_bodies.Count == 0) { _clock.Reset(); _clock.Advance(s.GameTime); }
-            EnsureWorld(s, a);
+            EnsureWorld(world, s, a);
             var body = new RagdollBody
             {
                 Slot = a.Slot, ActorId = a.Id, Battler = battler, Model = model, KoUpdate = s.Update,
                 Bones = _bones.ToArray(), Parents = _parents.ToArray(), Elements = _elements.ToArray(),
-                Floor = FloorHeight,
+                Floor = FloorAt(root.position.x, root.position.z, root.position.y),
             };
             int n = body.Bones.Length;
             body.LiePosition = new Vector3[n]; body.LieRotation = new Quaternion[n]; body.LieScale = new Vector3[n];
@@ -549,8 +567,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return local.sqrMagnitude > 1e-6f ? local.normalized : null;
         }
 
-        /// <summary>The physics world of a battle: the floor at the party's feet, the arena around the fighters.</summary>
-        private void EnsureWorld(Snapshot s, Actor fallen)
+        /// <summary>The physics world of a battle: the floor centered under the battle arena at the visible ground height.</summary>
+        private void EnsureWorld(StateView3D world, Snapshot s, Actor fallen)
         {
             if (_world == null)
             {
@@ -561,36 +579,86 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var floor = new GameObject("R5 floor");
                 floor.transform.SetParent(_world.transform, false);
                 _floor = floor.AddComponent<BoxCollider>();
-                _floor.size = new Vector3(4000, 40, 4000);
-                _floor.center = new Vector3(0, -20, 0);
+                _floor.size = new Vector3(RagdollFloor.MinFloorSpan, RagdollFloor.FloorThickness, RagdollFloor.MinFloorSpan);
+                _floor.center = new Vector3(0, -RagdollFloor.FloorThickness * .5f, 0);
                 _floor.sharedMaterial = _material;
+                var terrain = new GameObject("R5 terrain");
+                terrain.transform.SetParent(_world.transform, false);
+                _terrainFloor = terrain.AddComponent<MeshCollider>();
+                _terrainFloor.sharedMaterial = _material;
+                _terrainFloor.enabled = false;
             }
-            if (_floorSet) return;
+            string level = world.MapLevel;
+            var fallenPos = GameStateView.FieldPoint(fallen.Position);
+            if (_floorSet && _bodies.Count > 0 && _floorLevel == level)
+            {
+                // Keep existing floor while bodies lie, unless the newly falling fighter is outside the box or below it.
+                var cur = _floor!.transform.position;
+                float halfSpan = _floor.size.x * .4f;
+                bool outside = Mathf.Abs(fallenPos.x - cur.x) > halfSpan || Mathf.Abs(fallenPos.z - cur.z) > halfSpan;
+                bool below = fallenPos.y < _baseFloorY - .5f;
+                if (!outside && !below) return;
+                if (below)
+                {
+                    _baseFloorY = fallenPos.y;
+                    foreach (var b in _bodies)
+                    {
+                        if (b.Returning) continue;
+                        b.Floor = Mathf.Min(b.Floor, _baseFloorY);
+                        if (b.Rig is { } lyingRig)
+                            foreach (var part in lyingRig.Parts) part.Body.WakeUp();
+                    }
+                }
+                _floor.transform.position = new Vector3(outside ? fallenPos.x : cur.x, _baseFloorY, outside ? fallenPos.z : cur.z);
+                Physics.SyncTransforms();
+                return;
+            }
+            long buildStart = System.Diagnostics.Stopwatch.GetTimestamp();
             _floorSet = true;
+            _floorLevel = level;
             _floor!.gameObject.SetActive(true);
-            // the floor: the party's feet (the game's root is at the feet); the arena: around every fighter shown
-            float y = 0; int feet = 0;
-            Vector3 sum = Vector3.zero; int count = 0;
+            _partyFeet.Clear();
+            _fighterPos.Clear();
             foreach (var a in s.Actors)
             {
                 if (a.Kind > 1 || !GameStateView.Drawn(a) && a != fallen) continue;
                 var p = GameStateView.FieldPoint(a.Position);
-                if (a.Kind == 0) { y += p.y; feet++; }
-                sum += p; count++;
+                if (a.Kind == 0) _partyFeet.Add(p);
+                _fighterPos.Add(p);
             }
-            _floor.transform.position = new Vector3(0, feet > 0 ? y / feet : GameStateView.FieldPoint(fallen.Position).y, 0);
-            _arenaCentre = count > 0 ? sum / count : GameStateView.FieldPoint(fallen.Position);
-            _arenaCentre.y = _floor.transform.position.y;
-            float most = 0;
-            foreach (var a in s.Actors)
+            var layout = RagdollFloor.ComputeArena(_partyFeet, _fighterPos, fallenPos);
+            var sample = RagdollFloor.SampleVisibleFloor(world.MapParts, _partyFeet, layout.PartyCentre, layout.Radius, layout.PartyFloorY, _floorVerts, _floorTris);
+            long sampledAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            _baseFloorY = sample.HasGround ? sample.PartyGroundY : layout.PartyFloorY;
+            _arenaCentre = new Vector3(layout.Centre.x, _baseFloorY, layout.Centre.z);
+            _arenaRadius = layout.Radius;
+            var box = RagdollFloor.FloorBoxPose(_arenaCentre, _baseFloorY, _arenaRadius);
+            _floor.transform.position = box.Position;
+            _floor.size = box.Size;
+            _floor.center = box.Center;
+            if (sample.Uneven && _terrainFloor != null)
             {
-                if (a.Kind > 1 || !GameStateView.Drawn(a) && a != fallen) continue;
-                var d = GameStateView.FieldPoint(a.Position) - _arenaCentre; d.y = 0;
-                most = Mathf.Max(most, d.magnitude);
+                if (_terrainMesh == null) _terrainMesh = new Mesh { name = "R5 terrain floor" };
+                else _terrainMesh.Clear();
+                _terrainMesh.SetVertices(_floorVerts);
+                _terrainMesh.SetTriangles(_floorTris, 0, true);
+                _terrainFloor.sharedMesh = null;
+                _terrainFloor.sharedMesh = _terrainMesh;
+                _terrainFloor.enabled = true;
             }
-            _arenaRadius = Mathf.Max(most + 25f, 60f);
+            else if (_terrainFloor != null)
+            {
+                _terrainFloor.enabled = false;
+                _terrainFloor.sharedMesh = null;
+            }
             Physics.SyncTransforms();
-            Debug.Log($"ffx ragdolls: floor at {_floor.transform.position.y:F2}, arena {_arenaCentre:F1} radius {_arenaRadius:F1}");
+            long builtAt = System.Diagnostics.Stopwatch.GetTimestamp();
+            double buildMs = (builtAt - buildStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            double sampleMs = (sampledAt - buildStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Debug.Log($"ffx ragdolls: floor at ({box.Position.x:F1}, {_baseFloorY:F2}, {box.Position.z:F1}) span {box.Size.x:F0}"
+                + (sample.HasGround ? $" (visible ground {sample.PartyGroundY:F2}, party feet {layout.PartyFloorY:F2}"
+                    + (sample.Uneven ? $", raised mesh {sample.TriangleCount} tris up to {sample.MaxGroundY:F2}" : "") + ")" : " (party feet)")
+                + $", arena {_arenaCentre:F1} radius {_arenaRadius:F1}, built in {buildMs:F2} ms (the map's triangles read in {sampleMs:F2})");
         }
 
         // ---- the forces ---------------------------------------------------------------------------------------------
@@ -607,8 +675,15 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 float floor = body.Floor;
                 if (hips.y < floor - .25f * rig.Size)
                 {
-                    // never sunk through: lifted back, still
-                    float lift = floor + .15f * rig.Size - hips.y;
+                    // On stepped/sloped arenas a body may slide off a raised step during a multi-step update before
+                    // After() refreshes body.Floor: re-query lazily before rescuing so it is never teleported mid-air.
+                    if (_terrainFloor != null && _terrainFloor.enabled)
+                    {
+                        body.Floor = floor = FloorAt(hips.x, hips.z, hips.y);
+                        if (hips.y >= floor - .25f * rig.Size) continue;
+                    }
+                    // never sunk through: lifted back clear of the floor, still
+                    float lift = RagdollFloor.RescueLift(floor, hips.y, rig.Lowest(), rig.Size);
                     foreach (var part in rig.Parts) { part.Body.position += Vector3.up * lift; part.Body.linearVelocity = Vector3.zero; part.Body.angularVelocity = Vector3.zero; }
                     Rescues++;
                     continue;
@@ -1396,7 +1471,15 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _pushers.Clear();
             _aeons.Clear();
             _floorSet = false;
+            _floorLevel = "";
             if (_floor != null) _floor.gameObject.SetActive(false);
+            if (_terrainFloor != null) { _terrainFloor.enabled = false; _terrainFloor.sharedMesh = null; }
+            if (_terrainMesh != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_terrainMesh);
+                else UnityEngine.Object.DestroyImmediate(_terrainMesh);
+                _terrainMesh = null;
+            }
             _clock.Reset();
             Debug.Log("ffx ragdolls: every body handed back (the battle ended, or ragdolls switched off)");
         }
