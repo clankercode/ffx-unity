@@ -1228,10 +1228,13 @@ namespace FFXU.Runtime.UI
         /// Decodes a party member's or aeon's live save name (<c>g_SaveChrNames</c>, <c>g_SaveData + 0x634c</c>)
         /// through the game's active <see cref="Language"/> charset, matching the game's own draw path
         /// (<c>TOGetSaveChrName</c> 0x008ac850 → <c>TOGetFontInfo</c> 0x008b7240 and <c>Text_ToUtf8</c> 0x00645f50,
-        /// which only ever load one charset table for <c>TOGetFFXLang()</c>). Normal PC save loads rewrite
-        /// <c>g_SaveChrNames</c> via <c>isNeedRenamePlayer</c> / <c>resetDefaultPlayerNameStatus</c> on language
-        /// change; developer saves (<c>TkDebugLoadViewerSave</c>) skip that reset so the game itself shows Western
-        /// devsave names garbled under <c>--language=jp</c> as well (lane B171).
+        /// which only ever load one charset table for <c>TOGetFFXLang()</c>). Normal PC save loads end in
+        /// <c>TkMenuCopyLoadedSave</c> 0x008b54a0 → <c>setDefaultPlayerName</c> 0x00787470: names still at their
+        /// default become the active language's default, custom names are converted only between scripts 1 and
+        /// 9/10, and every name's language byte is set (<c>isNeedRenamePlayer</c> 0x00787370 only flags the
+        /// rename popup). Developer saves (<c>TkDebugLoadViewerSave</c> 0x008b55e0) are a bare memcpy over
+        /// <c>g_SaveData</c> with none of that, so the game itself shows Western devsave names garbled under
+        /// <c>--language=jp</c> as well (lane B171; checked in ffx-rust by the B171 review).
         /// </summary>
         internal string Member(Snapshot s, int index)
         {
