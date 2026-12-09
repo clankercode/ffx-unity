@@ -111,6 +111,40 @@ namespace FFXU.Tests
                     FireState = new ModFireState(FireState.Enabled, true, FireState.Active, FireState.WeaponActive, 1.0f, 1.0f);
             }
 
+            // ---- API 6 (lane B172): the real clip parser and registry behind the recorded calls ----
+            public string ClipRefusal;
+
+            public int RegisterClipOverride(string modId, ModClipRequest request, out string error)
+            {
+                Calls.Add($"clip {modId} {request.Model}:0x{request.Number:x4} {Path.GetFileName(request.Path)} blend {request.Blend}");
+                if (ClipRefusal != null) { error = ClipRefusal; return 0; }
+                var clip = FFXU.Runtime.Animation.AnimClip.Parse(File.ReadAllText(request.Path), Path.GetFileName(request.Path), out error);
+                if (clip == null) return 0;
+                return FFXU.Runtime.Animation.ClipOverrides.Register(modId, request.Model, (ushort)request.Number, clip,
+                    request.Loop ?? clip.Loop, request.Blend, request.Mask, out error);
+            }
+
+            public bool ClearClipOverride(string modId, int id) => FFXU.Runtime.Animation.ClipOverrides.Clear(modId, id);
+
+            public void ClearClipOverrides(string modId) => FFXU.Runtime.Animation.ClipOverrides.ClearOwner(modId);
+
+            public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error)
+            {
+                error = null; kind = "person";
+                bones = new[] { "Hips", "Spine", "Head" };
+                sockets = new[] { "Head", "Hand.R" };
+                if (model == "c001") return true;
+                bones = sockets = null; error = model + " has no rig map";
+                return false;
+            }
+
+            public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
+            {
+                frame = new ModSocket { X = 1, Y = 2, Z = 3, Qw = 1 };
+                error = slot == 1 && name == "Hand.R" ? null : "no socket";
+                return error == null;
+            }
+
             public List<string> Logs(string modId)
             {
                 var list = new List<string>();
@@ -138,6 +172,7 @@ namespace FFXU.Tests
         public void RemoveFolder()
         {
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+            FFXU.Runtime.Animation.ClipOverrides.ResetForTest();
         }
 
         private static string Toml(string id, int api = 1, string extra = "") =>
@@ -217,7 +252,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 6\n", "API 6")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 7\n", "API 7")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -490,26 +525,45 @@ ffxu.on('update', function() for i = 1, 200 do ffxu.ui.window('w', { items = ite
         }
 
         [Test]
-        public void NativeCapsStopHugeAllocationsAndPatternDos()
+        public void NativeCapsStopHugeAllocations()
         {
-            Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
-            Write("unpack", "ffxu.on('update', function() local _ = table.unpack({}, 1, 200000) end)");
-            Write("gsub", "local s = string.rep('a', 200000); ffxu.on('update', function() local _ = string.gsub(s, 'a+', '%0%0%0%0%0%0') end)");
-            Write("doubling", "ffxu.on('update', function() local s = 'x'; for i = 1, 25 do s = s .. s end end)");
+            // the size caps alone must stop these, so they get a roomy time budget (their first call after loading gets
+            // the load budget): under machine load a 200,000-character gsub can take over the normal 100 ms, and the
+            // time budget then stopped it before the 1 MiB cap did (failed 6+ times in full EditMode runs, 2026-12-06..09)
+            double loadBudget = ModHost.LoadBudgetMs;
+            ModHost.LoadBudgetMs = 10_000;
+            try
+            {
+                Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
+                Write("unpack", "ffxu.on('update', function() local _ = table.unpack({}, 1, 200000) end)");
+                Write("gsub", "local s = string.rep('a', 200000); ffxu.on('update', function() local _ = string.gsub(s, 'a+', '%0%0%0%0%0%0') end)");
+                Write("doubling", "ffxu.on('update', function() local s = 'x'; for i = 1, 25 do s = s .. s end end)");
+                Write("zz-ok", "ffxu.on('update', function() ffxu.log('still alive') end)");
+                var host = Load();
+                host.Fire(ModEvent.Update);
+                Assert.That(host.Find("concat").Running, Is.False);
+                Assert.That(host.Find("concat").Error, Does.Contain("1 MiB"));
+                Assert.That(host.Find("unpack").Running, Is.False);
+                Assert.That(host.Find("unpack").Error, Does.Contain("unpack"));
+                Assert.That(host.Find("gsub").Running, Is.False);
+                Assert.That(host.Find("gsub").Error, Does.Contain("1 MiB"));
+                Assert.That(host.Find("doubling").Running, Is.False);
+                Assert.That(host.Find("doubling").Error, Does.Contain("1 MiB"));
+                Assert.That(host.Find("zz-ok").Running, Is.True);
+                Assert.That(_services.Logs("zz-ok"), Does.Contain("still alive"));
+            }
+            finally { ModHost.LoadBudgetMs = loadBudget; }
+        }
+
+        [Test]
+        public void NativeCapsStopPatternDos()
+        {
             Write("pattern", "local s = string.rep('(', 15000); ffxu.on('update', function() string.find(s, '%b()') end)");
             Write("recurse", "ffxu.on('update', function() local function f(n) return f(n + 1) + 1 end; f(1) end)");
             Write("coro", "ffxu.on('update', function() local co = coroutine.create(function() while true do end end); coroutine.resume(co) end)");
             Write("zz-ok", "ffxu.on('update', function() ffxu.log('still alive') end)");
             var host = Load();
             host.Fire(ModEvent.Update);
-            Assert.That(host.Find("concat").Running, Is.False);
-            Assert.That(host.Find("concat").Error, Does.Contain("1 MiB"));
-            Assert.That(host.Find("unpack").Running, Is.False);
-            Assert.That(host.Find("unpack").Error, Does.Contain("unpack"));
-            Assert.That(host.Find("gsub").Running, Is.False);
-            Assert.That(host.Find("gsub").Error, Does.Contain("1 MiB"));
-            Assert.That(host.Find("doubling").Running, Is.False);
-            Assert.That(host.Find("doubling").Error, Does.Contain("1 MiB"));
             Assert.That(host.Find("pattern").Running, Is.False);
             Assert.That(host.Find("pattern").Error, Does.Contain("budget"));
             Assert.That(host.Find("recurse").Running, Is.False);
@@ -769,7 +823,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 6));
+            Write("b-api2", "", Toml("b-api2", 7));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -780,7 +834,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 6"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 7"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -895,7 +949,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(5));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(6));
         }
 
         [Test]
@@ -1840,6 +1894,272 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(hm.HasScript, Is.True);
             Assert.That(hm.FileCount, Is.EqualTo(1));
             Assert.That(_services.Logs("my-hybrid-mod"), Does.Contain("hybrid-ok"));
+        }
+
+        // ---- API 6 (lane B172): ffxu.anim ----
+
+        /// <summary>A small original clip (a wave of the right arm, made here, no game data).</summary>
+        internal static string WaveClip(int frames = 4, string bone = "RightUpperArm", float fps = 30f)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("{\"format\":1,\"rig\":\"person\",\"fps\":").Append(fps.ToString(System.Globalization.CultureInfo.InvariantCulture))
+              .Append(",\"frames\":").Append(frames).Append(",\"loop\":true,\"tracks\":[{\"bone\":\"").Append(bone).Append("\",\"rotations\":[");
+            for (int f = 0; f < frames; f++)
+            {
+                double a = Math.PI * 0.25 * Math.Sin(2 * Math.PI * f / frames);
+                if (f > 0) sb.Append(',');
+                sb.Append(FormattableString.Invariant($"0,0,{Math.Sin(a / 2):0.######},{Math.Cos(a / 2):0.######}"));
+            }
+            return sb.Append("]}]}").ToString();
+        }
+
+        private void WriteClip(string id, string name, string json)
+        {
+            string folder = Path.Combine(_dir, id, "clips");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, name), json);
+        }
+
+        [Test]
+        public void Api6RegistersAClipForAGameMotionAndClearsIt()
+        {
+            Write("wave", @"
+                local id = ffxu.anim.override('c001:0x1040', { asset = 'clips/wave.clip.json', blend = 6, mask = { 'RightUpperArm' } })
+                ffxu.log('id ' .. tostring(id))
+                local again = ffxu.anim.override(0x00011093, { asset = 'clips/wave.clip.json', loop = false })
+                ffxu.log('again ' .. tostring(again))
+                ffxu.log('cleared ' .. tostring(ffxu.anim.clear(again)))
+                ffxu.log('twice ' .. tostring(ffxu.anim.clear(again)))", Toml("wave", 6));
+            WriteClip("wave", "wave.clip.json", WaveClip());
+            var host = Load();
+            Assert.That(host.Find("wave").Running, Is.True, host.Find("wave").Error);
+            var logs = _services.Logs("wave");
+            Assert.That(logs, Does.Contain("id 1"));
+            Assert.That(logs, Does.Contain("cleared true"));
+            Assert.That(logs, Does.Contain("twice false"));
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(1));
+            var r = FFXU.Runtime.Animation.ClipOverrides.For(0x00011040u);
+            Assert.IsNotNull(r);
+            Assert.That(r!.Blend, Is.EqualTo(6));
+            Assert.That(r.Mask, Is.EquivalentTo(new[] { "RightUpperArm" }));
+            Assert.IsNull(FFXU.Runtime.Animation.ClipOverrides.For(0x00011093u), "cleared");
+            Assert.IsNull(FFXU.Runtime.Animation.ClipOverrides.For(0x60041040u), "another character's 0x1040 is not Tidus's");
+        }
+
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = 'clips/nope.clip.json' })", "missing")]
+        [TestCase("ffxu.anim.override('x001:0x1040', { asset = 'clips/wave.clip.json' })", "model name")]
+        [TestCase("ffxu.anim.override('c001:0x10000', { asset = 'clips/wave.clip.json' })", "motion number")]
+        [TestCase("ffxu.anim.override(0x7f001040, { asset = 'clips/wave.clip.json' })", "names no character")]
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = '../other/wave.clip.json' })", "relative path")]
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = '/etc/passwd' })", "relative path")]
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = 'clips/badbone.clip.json' })", "canonical person bone")]
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = 'clips/big.clip.json' })", "MiB")]
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = 'clips/wave.clip.json', mask = { 'Tail' } })", "no track")]
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = 'clips/wave.clip.json', blend = -1 })", "blend")]
+        [TestCase("ffxu.anim.override('c001:0x1040', { asset = 'clips/wave.clip.json', speed = 2 })", "unknown option")]
+        public void Api6RefusesABadRegistrationWithAnOverlayErrorAndRunsOn(string call, string why)
+        {
+            Write("bad", $"local id, err = {call} ffxu.log('got ' .. tostring(id) .. ' ' .. tostring(err))", Toml("bad", 6));
+            WriteClip("bad", "wave.clip.json", WaveClip());
+            WriteClip("bad", "badbone.clip.json", WaveClip(bone: "Tentacle"));
+            File.WriteAllText(Path.Combine(_dir, "bad", "clips", "big.clip.json"), new string(' ', (int)ModHost.MaxClipBytes + 1));
+            Directory.CreateDirectory(Path.Combine(_dir, "other"));
+            File.WriteAllText(Path.Combine(_dir, "other", "wave.clip.json"), WaveClip());
+            var host = Load();
+            Assert.That(host.Find("bad").Running, Is.True, "a refusal does not stop the mod: " + host.Find("bad").Error);
+            var got = _services.Logs("bad").Find(l => l.StartsWith("got ", StringComparison.Ordinal));
+            Assert.That(got, Does.StartWith("got nil "));
+            Assert.That(got, Does.Contain(why));
+            Assert.That(_services.Errors.Exists(e => e.Contains("ffxu.anim.override") && e.Contains(why)), Is.True, "logged as an error");
+            Assert.That(_services.Calls.Exists(c => c.StartsWith("toast bad:", StringComparison.Ordinal) && c.Contains(why)), Is.True, "shown over the game");
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Api6RefusesAClipReachedThroughALink()
+        {
+            if (Path.DirectorySeparatorChar != '/') Assert.Ignore("symbolic links: Linux only here");
+            Write("linked", "local id, err = ffxu.anim.override('c001:0x1040', { asset = 'clips/inside.clip.json' }) ffxu.log(tostring(id) .. ' ' .. tostring(err))", Toml("linked", 6));
+            WriteClip("linked", "real.clip.json", WaveClip());
+            using (var ln = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ln",
+                $"-s \"{Path.Combine(_dir, "linked", "clips", "real.clip.json")}\" \"{Path.Combine(_dir, "linked", "clips", "inside.clip.json")}\"")
+                { UseShellExecute = false }))
+                ln!.WaitForExit();
+            Assert.IsTrue(File.Exists(Path.Combine(_dir, "linked", "clips", "inside.clip.json")), "the link was made");
+            Load();
+            Assert.That(_services.Logs("linked")[0], Does.Contain("outside the mod's folder"), "a link is refused even when it points inside");
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Api6AnotherModsMotionIsRefusedAndAnApi5ModHasNoAnim()
+        {
+            Write("a-first", "ffxu.anim.override('c001:0x1040', { asset = 'clips/w.clip.json' })", Toml("a-first", 6));
+            WriteClip("a-first", "w.clip.json", WaveClip());
+            Write("b-second", "local id, err = ffxu.anim.override('c001:0x1040', { asset = 'clips/w.clip.json' }) ffxu.log(tostring(err))", Toml("b-second", 6));
+            WriteClip("b-second", "w.clip.json", WaveClip());
+            Write("c-old", "ffxu.log(tostring(ffxu.anim)) ffxu.log(tostring(pcall(ffxu.on, 'motion', function() end)))", Toml("c-old", 5));
+            Load();
+            Assert.That(_services.Logs("b-second")[0], Does.Contain("already replaced by mod a-first"));
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.For(0x00011040u)!.Owner, Is.EqualTo("a-first"));
+            Assert.That(_services.Logs("c-old")[0], Is.EqualTo("nil"), "API 1-5 mods see no ffxu.anim");
+            Assert.That(_services.Logs("c-old")[1], Is.EqualTo("false"), "nor the motion event");
+        }
+
+        [Test]
+        public void Api6AReloadClearsTheModsRegistrationsFirstAndSwapsTheClip()
+        {
+            Write("swap", "ffxu.anim.override('c001:0x1093', { asset = 'clips/a.clip.json' })", Toml("swap", 6));
+            WriteClip("swap", "a.clip.json", WaveClip(4));
+            WriteClip("swap", "b.clip.json", WaveClip(8));
+            var host = Load();
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.For(0x00011093u)!.Clip.Frames, Is.EqualTo(4));
+            int version = FFXU.Runtime.Animation.ClipOverrides.Version;
+            // the live edit: the script now names the other clip
+            File.WriteAllText(Path.Combine(_dir, "swap", "main.lua"), "ffxu.anim.override('c001:0x1093', { asset = 'clips/b.clip.json' })");
+            host.Reload("swap");
+            Assert.That(host.Find("swap").Running, Is.True, host.Find("swap").Error);
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(1), "the old registration went first");
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.For(0x00011093u)!.Clip.Frames, Is.EqualTo(8), "the new clip plays");
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Version, Is.GreaterThan(version));
+            // a reload that registers nothing leaves nothing; a stopped mod too
+            File.WriteAllText(Path.Combine(_dir, "swap", "main.lua"), "-- nothing");
+            host.Reload("swap");
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Api6AModReplacesItsOwnRegistrationUnderTheSameId()
+        {
+            // a mod that swaps its clip (from a later event) must not spend a new one of its 64 registrations each time,
+            // and must clear what it holds with the id it kept
+            Write("swap", @"
+                local id
+                for i = 1, 70 do
+                  id = ffxu.anim.override('c001:0x1040', { asset = i % 2 == 0 and 'clips/a.clip.json' or 'clips/b.clip.json' })
+                  if not id then ffxu.log('refused at ' .. i) break end
+                end
+                ffxu.log('ids ' .. tostring(id))
+                ffxu.log('cleared ' .. tostring(ffxu.anim.clear(id)))
+                local other = ffxu.anim.override('c001:0x1093', { asset = 'clips/a.clip.json' })
+                ffxu.log('other ' .. tostring(other))", Toml("swap", 6));
+            WriteClip("swap", "a.clip.json", WaveClip(4));
+            WriteClip("swap", "b.clip.json", WaveClip(8));
+            var host = Load();
+            Assert.That(host.Find("swap").Running, Is.True, host.Find("swap").Error);
+            var logs = _services.Logs("swap");
+            Assert.That(logs.Exists(l => l.StartsWith("refused", StringComparison.Ordinal)), Is.False, "70 swaps, never over the cap: " + string.Join(" | ", logs));
+            Assert.That(logs, Does.Contain("ids 1"));
+            Assert.That(logs, Does.Contain("cleared true"));
+            Assert.IsNull(FFXU.Runtime.Animation.ClipOverrides.For(0x00011040u), "cleared by the id it kept");
+            Assert.That(logs, Does.Contain("other 2"), "a new key takes a new id");
+        }
+
+        private static class Pipe
+        {
+            [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
+            internal static extern int mkfifo(string path, uint mode);
+        }
+
+        [Test]
+        public void Api6APipeInTheModsFolderIsRefusedNotRead()
+        {
+            if (Path.DirectorySeparatorChar != '/') Assert.Ignore("named pipes: Linux only here");
+            Write("pipe", "local id, err = ffxu.anim.override('c001:0x1040', { asset = 'clips/pipe.clip.json' }) ffxu.log(tostring(id) .. ' ' .. tostring(err))", Toml("pipe", 6));
+            Directory.CreateDirectory(Path.Combine(_dir, "pipe", "clips"));
+            string fifo = Path.Combine(_dir, "pipe", "clips", "pipe.clip.json");
+            Assert.AreEqual(0, Pipe.mkfifo(fifo, 0x1a4), "the pipe was made");
+            // the check first: loading with it broken would hold this thread at the open
+            Assert.That(File.Exists(fifo), Is.True, "File.Exists says yes to a pipe");
+            Assert.That(ModHost.RegularFile(fifo, out _), Is.False, "it is not a regular file");
+            Load();
+            Assert.That(_services.Logs("pipe")[0], Does.Contain("not a regular file"));
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Api6RigSocketMotionFieldsAndTheMotionEvent()
+        {
+            _state.PartyMotion.Add(new ModMotion { Has = true, Slot = 1, Motion = 0x00011040, Frame = 12.5f, Speed = 1f, Done = true });
+            Write("look", @"
+                local rig = ffxu.anim.rig('c001')
+                ffxu.log(rig.kind .. ' ' .. #rig.bones .. ' ' .. rig.bones[1] .. ' ' .. rig.sockets[2])
+                local none, err = ffxu.anim.rig('m999') ffxu.log(tostring(none) .. ' ' .. err)
+                local s = ffxu.anim.socket(1, 'Hand.R') ffxu.log(s.x .. ' ' .. s.y .. ' ' .. s.z .. ' ' .. s.qw)
+                ffxu.log(tostring(ffxu.anim.socket(2, 'Hand.R')))
+                ffxu.on('update', function()
+                  local p = ffxu.state.party[1]
+                  ffxu.log(string.format('%x %.1f %.1f %s %d', p.motion, p.motion_frame, p.motion_speed, tostring(p.motion_done), p.slot))
+                end)
+                ffxu.on('motion', function(slot, motion, frame) ffxu.log(string.format('motion %d %x %.0f', slot, motion, frame)) end)
+                ok = pcall(function() ffxu.anim.rig = nil end) ffxu.log('write ' .. tostring(ok))", Toml("look", 6));
+            var host = Load();
+            Assert.That(host.Find("look").Running, Is.True, host.Find("look").Error);
+            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.Motion, 1, 0x00011093, 0);
+            var logs = _services.Logs("look");
+            Assert.That(logs[0], Is.EqualTo("person 3 Hips Hand.R"));
+            Assert.That(logs[1], Does.StartWith("nil m999 has no rig map"));
+            Assert.That(logs[2], Is.EqualTo("1 2 3 1"));
+            Assert.That(logs[3], Is.EqualTo("nil"));
+            Assert.That(logs[4], Is.EqualTo("write false"), "ffxu.anim is read-only");
+            Assert.That(logs, Does.Contain("11040 12.5 1.0 true 1"));
+            Assert.That(logs, Does.Contain("motion 1 11093 0"));
+        }
+
+        [Test]
+        public void Api6MotionFrameMovesWithoutRewritingThePartyTableEachUpdate()
+        {
+            // bench B172: the frame moves every update; writing it (and its neighbours) into the table each time cost
+            // +0.2 KB a frame. Now it is read on demand and the other fields are written only when they change.
+            _state.PartyMotion.Add(new ModMotion { Has = true, Slot = 1, Motion = 0x00011040, Frame = 1f, Speed = 1f });
+            Write("frames", @"
+                n = 0
+                ffxu.on('update', function() n = n + 1 end)
+                ffxu.on('frame', function()
+                  local p = ffxu.state.party[1]
+                  if p.motion_frame == nil then ffxu.log('none ' .. tostring(p.motion)) return end
+                  ffxu.log(string.format('%.2f %x', p.motion_frame, p.motion))
+                end)", Toml("frames", 6));
+            var host = Load();
+            Assert.That(host.Find("frames").Running, Is.True, host.Find("frames").Error);
+            for (int i = 0; i < 50; i++) host.Fire(ModEvent.Update); // warm
+            long Run(bool moving)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 400; i++)
+                {
+                    if (moving) _state.PartyMotion[0] = new ModMotion { Has = true, Slot = 1, Motion = 0x00011040, Frame = 2f + i * 0.25f, Speed = 1f };
+                    host.Fire(ModEvent.Update);
+                }
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            long still = Run(false), moving = Run(true);
+            Assert.That(moving - still, Is.LessThan(400 * 16), $"a moving frame allocates per update: {moving} vs {still} bytes");
+            host.Fire(ModEvent.Frame);
+            Assert.That(_services.Logs("frames"), Does.Contain("101.75 11040"), "motion_frame reads the current frame");
+            // a change of motion still lands, and a member with no drawn character reads nil
+            _state.PartyMotion[0] = new ModMotion { Has = true, Slot = 1, Motion = 0x00011093, Frame = 3f, Speed = 1f };
+            host.Fire(ModEvent.Frame);
+            Assert.That(_services.Logs("frames"), Does.Contain("3.00 11093"));
+            _state.PartyMotion[0] = default;
+            host.Fire(ModEvent.Frame);
+            var logs = _services.Logs("frames");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("none nil"), "no frame and no motion without a drawn character");
+        }
+
+        [Test]
+        public void ARebuiltNameArrayIsTheSameName()
+        {
+            var kept = new byte[] { 0x54, 0x69, 0x64, 0x75, 0x73 };
+            var rebuilt = new byte[] { 0x54, 0x69, 0x64, 0x75, 0x73 };
+            Assert.That(ModRuntime.NameBytesSame(kept, rebuilt), Is.True, "a new array of the same bytes is the same name");
+            Assert.That(ReferenceEquals(kept, rebuilt), Is.False);
+            rebuilt[0] = 0x59;
+            Assert.That(ModRuntime.NameBytesSame(kept, rebuilt), Is.False, "a changed byte is a new name");
+            Assert.That(ModRuntime.NameBytesSame(kept, new byte[] { 0x54 }), Is.False);
+            Assert.That(ModRuntime.NameBytesSame(null, kept), Is.False);
+            Assert.That(ModRuntime.NameBytesSame(Array.Empty<byte>(), Array.Empty<byte>()), Is.True);
         }
     }
 }

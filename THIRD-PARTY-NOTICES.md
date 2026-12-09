@@ -59,7 +59,8 @@ is taken from it, so no licence text applies.
 
 Neither the original game nor its assets are distributed with this project.
 
-The game UI bundles Lato Regular, copyright Łukasz Dziedzic, under the
+The game UI bundles Lato Regular and Lato Semibold (the subtitles and other bare lines), copyright
+Łukasz Dziedzic, under the
 [SIL Open Font License 1.1](unity/FFXUnity/Assets/FFXU/Runtime/UI/Lato-LICENSE.txt).
 
 ## Standalone C# readers

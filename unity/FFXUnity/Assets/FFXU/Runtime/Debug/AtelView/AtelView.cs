@@ -572,6 +572,7 @@ namespace FFXU.Runtime.DebugTools
 
         private bool HandleInput()
         {
+            if (BugReports.Active) return false; // lane B183: the bug report box owns all input while open
             var kb = Keyboard.current;
             var gp = Gamepad.current;
 

@@ -67,6 +67,7 @@ namespace FFXU.Runtime.UI
             }
         }
         internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
+        internal StatusPage StatusPage => (StatusPage)_pages[3];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         internal FieldMenuView(VisualElement root, Ui ui)

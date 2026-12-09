@@ -36,4 +36,31 @@ int32_t ffxu_name_entry_info(ffxu_game *g, ffxu_buf *out);
  * validation or state error (error text written to err when it fits). */
 int32_t ffxu_name_entry_submit(ffxu_game *g, uint32_t seq, const char *name_utf8, char *err, uint32_t err_cap);
 
+/* ---- Direct character & aeon rename (targets 0..=17, g_SaveChrNames) ---- */
+
+/* Queues a game-thread read of all 18 party/aeon names, their defaults,
+ * join/party flags, and the active language's allowed key pages. Safe to call
+ * while paused (wakes the boundary for one update without resuming). Returns
+ * 1 when queued, 0 when the game is not running. */
+int32_t ffxu_char_rename_refresh(ffxu_game *g);
+
+/* Lock-free monotonically increasing sequence of the latest completed rename
+ * catalog (0 before the first refresh or after the game stops). */
+uint32_t ffxu_char_rename_seq(ffxu_game *g);
+
+/* UTF-8 JSON describing all 18 character/aeon rename entries and the active
+ * language's allowed key pages, held on g (copy before the next ffxu_* call
+ * on g). Returns 1 when available, 0 when unavailable or out is NULL. */
+int32_t ffxu_char_rename_catalog(ffxu_game *g, ffxu_buf *out);
+
+/* Validates name_utf8 for character/aeon target (0..=17) against the latest
+ * rename catalog's language and length rules, and queues a game-thread write
+ * to g_SaveChrNames (plus active battle RAM actor +0x540 when in battle) and
+ * an immediate catalog refresh. Empty or whitespace-only text, or the default
+ * name itself, restores the character's default name and sets the default-match
+ * flag (+0x13 = 1). Does not unlock story aeon achievements. Returns 1 when
+ * accepted and queued, or -1 on validation or state error (error text written
+ * to err when it fits). */
+int32_t ffxu_char_rename_apply(ffxu_game *g, int32_t target, const char *name_utf8, char *err, uint32_t err_cap);
+
 #endif

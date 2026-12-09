@@ -325,8 +325,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 ActionLabel = IsAeon ? "" : "Abilities ›";
                 BackLabel = "Back";
                 Hint = s.MemberCount > 1
-                    ? "L1 / R1 or click strip: Switch member   ·   Enter: Learned abilities   ·   Esc: Back"
-                    : "Enter: Learned abilities   ·   Esc: Back";
+                    ? "L1 / R1 or click strip: Switch member   ·   R: Rename   ·   Enter: Learned abilities   ·   Esc: Back"
+                    : "R: Rename   ·   Enter: Learned abilities   ·   Esc: Back";
             }
         }
 
@@ -364,8 +364,17 @@ namespace FFXU.Runtime.UI.FieldMenu
             Mix(ref h, classic ? 1u : 0u);
             Mix(ref h, compact ? 1u : 0u);
             Mix(ref h, snap != null ? (uint)snap.World.Language : 0u);
-            Mix(ref h, snap != null && s.ChrId < snap.Save.Members.Count ? (uint)snap.Save.Members[s.ChrId].Name.Length : 0u);
+            MixMemberName(ref h, snap, s.ChrId);
             return h;
+        }
+
+        internal static void MixMemberName(ref ulong h, Snapshot? snap, byte chrId)
+        {
+            if (snap == null || chrId >= snap.Save.Members.Count) { Mix(ref h, 0u); return; }
+            var bytes = snap.Save.Members[chrId].Name;
+            if (bytes == null) { Mix(ref h, 0u); return; }
+            Mix(ref h, (uint)bytes.Length);
+            for (int i = 0; i < bytes.Length; i++) Mix(ref h, bytes[i]);
         }
 
         private static StatusGearModel BuildGear(bool present, ItemsGearEntry g, string caption, string noneCap, IStatusOverdriveText text)
@@ -702,7 +711,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Mix(ref h, compact ? 1u : 0u);
             Mix(ref h, snap != null ? (uint)snap.World.Language : 0u);
             Mix(ref h, (uint)(inspectedModeId + 2));
-            Mix(ref h, snap != null && s.ChrId < snap.Save.Members.Count ? (uint)snap.Save.Members[s.ChrId].Name.Length : 0u);
+            StatusPageModel.MixMemberName(ref h, snap, s.ChrId);
             return h;
         }
 
