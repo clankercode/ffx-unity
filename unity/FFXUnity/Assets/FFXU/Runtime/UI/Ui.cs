@@ -38,17 +38,25 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: the field menu's backdrop is up.</summary>
         internal bool FieldBackdropOpen => _fieldBackdrop != null && _fieldBackdrop.Open;
         internal AnywhereLoadView OwnedSaves => _saves;
+        internal CharacterRenameView CharacterRename => _rename;
         internal int OwnedSaveKind => _saveScreen;
         internal int DamageNumbers => _hud.VisibleNumbers;
         private PanelSettings _settings;
         private FontAsset _textFont;
         private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
+        // lane B184 (subtitle-look): the semibold face of the game's subtitles and other bare lines (MessageView), with its
+        // own CJK fallbacks (bold faces first, then the regular ones), so a Japanese line keeps its glyphs and its weight
+        private FontAsset _subtitleFont;
+        private readonly List<FontAsset> _subtitleFallbacks = new();
+        /// <summary>Lane B184: the subtitle face (Lato Semibold) for bare lines; Null (inherit Lato Regular) when missing.</summary>
+        internal StyleFontDefinition SubtitleFont { get; private set; } = new StyleFontDefinition(StyleKeyword.Null);
         private BattleHudView _hud;
         private FieldMenuBackdrop _fieldBackdrop;
         private FieldMenuView _field;
         private SaveLoadView _legacySaves;
         private AnywhereLoadView _saves;
+        private CharacterRenameView _rename;
         private SaveController _saveController;
         private AutosaveKeeper _autosaves;
         private bool _secondGame;
@@ -79,7 +87,11 @@ namespace FFXU.Runtime.UI
 
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
-        private bool _menuSaves, _loadAfterSave, _quitAfterSave;
+        private bool _menuSaves, _menuRename, _loadAfterSave, _quitAfterSave;
+        private uint _renameCatalogSeq;
+        private CharRenameCatalog? _renameCatalog;
+        private int _pendingStatusRenameTarget = -1;
+        private string? _pendingRenameNotice;
         // the notice up is the Saves page's own Quick save toast (the only one shown over the page)
         private bool _pageToast;
         // when the game was last saved (or loaded): in play time for the "Last saved" line, and in game updates for
@@ -255,6 +267,7 @@ namespace FFXU.Runtime.UI
             RoomMap.MapView.StillScale = () => PanelScale;
             RoomMap.MapView.StillLayout = () => Pause.InfoLayout;
             root.Add(UiOrder.MarkFront(_saves = new AnywhereLoadView()));
+            root.Add(UiOrder.MarkFront(_rename = new CharacterRenameView()));
             _saveController = new SaveController(Paths.Data);
             _autosaves = new AutosaveKeeper(_saveController.Library, Paths.Data);
             _autosaves.Notice += SetSaveNotice;
@@ -292,6 +305,7 @@ namespace FFXU.Runtime.UI
                 if (e.kind == "saved") _progress.Saved(e.slot == 0 ? SaveRules.AutosaveKind : "sphere save", e.playSeconds);
             };
             InstallSavesMenu();
+            InstallRenameMenu();
             _saves.Repaired += OnRepaired;
             // a slot left empty by a stop between the game's open and its write gets its last good copy back
             _saveController.Repair();
@@ -317,6 +331,13 @@ namespace FFXU.Runtime.UI
             _textFont = FontAsset.CreateFontAsset(font);
             if (_textFont == null) return;
             root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_textFont));
+            var semibold = Resources.Load<Font>("Lato-Semibold");
+            if (semibold != null) _subtitleFont = FontAsset.CreateFontAsset(semibold);
+            if (_subtitleFont != null)
+            {
+                _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
+                SubtitleFont = new StyleFontDefinition(FontDefinition.FromSDFFont(_subtitleFont));
+            }
         }
 
         private void LoadCjkFonts(string language)
@@ -330,8 +351,18 @@ namespace FFXU.Runtime.UI
                 if (!installed.Contains(family)) continue;
                 var fallback = FontAsset.CreateFontAsset(family, "Regular", 60, 6, GlyphRenderMode.SDFAA);
                 if (fallback != null) _fontFallbacks.Add(fallback);
+                // lane B184: the family's bold face for the semibold subtitles (Noto Sans CJK, Yu Gothic, Meiryo,
+                // Malgun Gothic and Microsoft YaHei all have one); a family without it falls back to its regular face
+                if (_subtitleFont == null) continue;
+                var bold = FontAsset.CreateFontAsset(family, "Bold", 60, 6, GlyphRenderMode.SDFAA);
+                if (bold != null) _subtitleFallbacks.Add(bold);
             }
             _textFont.fallbackFontAssetTable = _fontFallbacks;
+            if (_subtitleFont != null)
+            {
+                _subtitleFallbacks.AddRange(_fontFallbacks);
+                _subtitleFont.fallbackFontAssetTable = _subtitleFallbacks;
+            }
         }
 
         internal MenuList Menu(VisualElement parent, string name, bool horizontal = false)
@@ -522,9 +553,10 @@ namespace FFXU.Runtime.UI
                 SaveCapture.Track(field);
                 _saveController.Tick(game);
                 bool saveBlocking = _ownSaves && TickOwnedSave(host, game, now);
-                if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking, now);
+                TickCharRename(host, game);
+                if (!saveBlocking) NameEntry.Tick(host, game, Pause.Blocking && !NameEntry.ManualOpen, now);
                 if (_menuSaves) UpdateSavesPage(game);
-                else if (!SelfEnding && !PcMenuRouting.Claimed && FfxuKeys.PressedFree(host, FfxuAction.QuickSave))
+                else if (!_menuRename && !SelfEnding && !PcMenuRouting.Claimed && FfxuKeys.PressedFree(host, FfxuAction.QuickSave))
                     QuickSaveKey(game, s.Menus.MainMask != 0 || s.Menus.EscMenu);
                 if (_autosaves.Wants) _autosaves.Tick(!game.AnywhereActive, now);
                 bool wasPause = Pause.Blocking;
@@ -537,9 +569,9 @@ namespace FFXU.Runtime.UI
                 }
                 // lane B154 review: the radar gives way to the Esc menu and its Saves page on the frame they open, while
                 // the game is held too (Blitz.Render runs only on a new game update)
-                Blitz.Cover(Pause.Blocking || _menuSaves || saveBlocking);
+                Blitz.Cover(Pause.Blocking || _menuSaves || _menuRename || saveBlocking);
                 Cloister.Tick(host, game, s,
-                    Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || RoomMap.MapView.Active || host.Captured,
+                    Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || _menuRename || RoomMap.MapView.Active || host.Captured,
                     now);
                 // lane B14: the battle's screen UI gives way to the Esc menu (see BattleHudView.Cover)
                 _hud.Cover(Pause.Blocking);
@@ -557,9 +589,14 @@ namespace FFXU.Runtime.UI
                 // Keep the menu, the Saves page and the save toast after them. The windows themselves are not moved:
                 // closing the menu shows them again exactly as they were. (The HUD is translated off instead, because
                 // the glass is too clear to hide it.)
-                if (NameEntry.Open) UiOrder.Settle(NameEntry.Layer);
-                if (Pause.Blocking || _menuSaves || _saveScreen != 0)
+                if ((Pause.Blocking || _menuSaves || _menuRename || _saveScreen != 0) && !NameEntry.ManualOpen)
                     KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _noticeLayer);
+                if (NameEntry.ManualOpen)
+                {
+                    UiOrder.PlaceAfter(NameEntry.Layer, _rename);
+                    UiOrder.Settle(NameEntry.Layer);
+                }
+                else if (NameEntry.Open) { UiOrder.PlaceUnderFront(NameEntry.Layer); UiOrder.Settle(NameEntry.Layer); }
                 if (!wasPause && Pause.Blocking) _pauseThumbnail = _lastFieldThumbnail;
                 if (!Pause.Blocking) _pauseThumbnail = null;
                 for (int i = 0; i < _menus.Count; i++)
@@ -634,6 +671,7 @@ namespace FFXU.Runtime.UI
                 _closingSave = false;
                 return true;
             }
+            if (BugReports.Active) return true; // lane B183: the bug report box owns all input while open
             if (!_closingSave && (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
                 Keyboard.current?.xKey.wasPressedThisFrame == true || Gamepad.current?.buttonEast.wasPressedThisFrame == true
                 || PcMenuRouting.MouseBack))
@@ -776,6 +814,113 @@ namespace FFXU.Runtime.UI
                 }
                 ShowNoticePicture(_saveController.LastPicture);
             };
+        }
+
+        // ---- Character & aeon rename (Esc › Rename characters and Triangle › Status › Rename) ----
+
+        private void InstallRenameMenu()
+        {
+            Pause.RenamePage = on =>
+            {
+                if (!on)
+                {
+                    _pendingRenameNotice = null;
+                    if (_menuRename) { _menuRename = false; _rename.Hide(); }
+                    if (NameEntry.ManualOpen) NameEntry.CancelManual();
+                    return true;
+                }
+                if (GameHost.Instance?.Game is not { } game) return false;
+                if (!game.RefreshCharRenameCatalog()) return false;
+                _menuRename = true;
+                _pendingStatusRenameTarget = -1;
+                _pendingRenameNotice = null;
+                _rename.Open(null, Pause.UsingPad, Pause.UsingPlayStation);
+                return true;
+            };
+            Pause.RenameModalOpen = () => NameEntry != null && NameEntry.ManualBlocking;
+            Pause.RenameInput = i =>
+            {
+                if (!_menuRename || NameEntry.ManualBlocking) return;
+                if (i.Pad != 0) _rename.SetPad(true, Pause.UsingPlayStation);
+                else if (i.AnyKey) _rename.SetPad(false, false);
+                if (i.Back) _rename.GoBack();
+                else if (i.Up || i.Down || i.Confirm || i.Toggle)
+                    _rename.Navigate(i.Up, i.Down, i.Confirm, i.Toggle);
+            };
+            _rename.Closed += () => { if (_menuRename) Pause.CloseRename(); };
+            _rename.RenameRequested += (catalog, entry) => OpenManualRename(catalog, entry, fromPause: true);
+            _field.StatusPage.RenameRequested = StartStatusRename;
+        }
+
+        private void StartStatusRename(byte chrId)
+        {
+            if (NameEntry.Open || Pause.Blocking) return;
+            if (GameHost.Instance?.Game is not { } game) return;
+            if (!game.RefreshCharRenameCatalog()) return;
+            _pendingStatusRenameTarget = chrId;
+        }
+
+        private void OpenManualRename(CharRenameCatalog catalog, CharRenameEntry entry, bool fromPause)
+        {
+            if (GameHost.Instance is not { Game: { } game } host) return;
+            if (fromPause && _menuRename) Show(_rename, false);
+            NameEntry.OpenManual(
+                host,
+                catalog.ToSession(entry),
+                (uint _, string newName, out string err) =>
+                {
+                    if (!game.ApplyCharRename(entry.target, newName, out err)) return false;
+                    _pendingRenameNotice = CharacterRenameModel.RenamedNotice(entry, newName);
+                    return true;
+                },
+                onClosed: () =>
+                {
+                    UiOrder.PlaceUnderFront(NameEntry.Layer);
+                    if (fromPause && _menuRename) Show(_rename, true);
+                });
+            UiOrder.PlaceAfter(NameEntry.Layer, _rename);
+            UiOrder.Settle(NameEntry.Layer);
+        }
+
+        private void TickCharRename(GameHost host, FfxGame game)
+        {
+            if (game == null || !game.IsRunning)
+            {
+                _pendingStatusRenameTarget = -1;
+                _renameCatalogSeq = 0;
+                _renameCatalog = null;
+                _pendingRenameNotice = null;
+                if (NameEntry.ManualOpen) NameEntry.CancelManual();
+                return;
+            }
+            if (_pendingStatusRenameTarget >= 0 && (!_field.StatusPage.Open || Pause.Blocking || NameEntry.Open))
+                _pendingStatusRenameTarget = -1;
+
+            uint seq = game.CharRenameSeq();
+            if (seq == 0 || seq == _renameCatalogSeq) return;
+            var catalog = game.CharRenameCatalog();
+            _renameCatalogSeq = seq;
+            if (catalog == null) return;
+            _renameCatalog = catalog;
+
+            if (_menuRename)
+            {
+                string? notice = _pendingRenameNotice;
+                _pendingRenameNotice = null;
+                _rename.UpdateCatalog(catalog, notice);
+            }
+            else if (_pendingRenameNotice != null)
+            {
+                _pendingRenameNotice = null;
+            }
+
+            if (_pendingStatusRenameTarget >= 0 && _field.StatusPage.Open && !Pause.Blocking && !NameEntry.Open)
+            {
+                int target = _pendingStatusRenameTarget;
+                _pendingStatusRenameTarget = -1;
+                if (catalog.entries != null && target < catalog.entries.Length && catalog.entries[target] != null)
+                    OpenManualRename(catalog, catalog.entries[target], fromPause: false);
+            }
         }
 
         /// <summary>Lane B148: what a load from here leaves ("this battle", "this cutscene"), for its prompt; empty in
@@ -946,10 +1091,16 @@ namespace FFXU.Runtime.UI
             Pause?.Dispose();
             Battle?.End?.Dispose();
             _field?.Dispose();
+            _hud?.Dispose();
             Battle?.Dispose(); // lane B28: the target outline's render hook and material
             GameHost.Instance?.Capture(_saves, false);
             if (_settings != null) Destroy(_settings);
+            // review of lane B184: the subtitle face and its CJK bold faces too (its list also holds the regular
+            // fallbacks, destroyed once above)
+            foreach (var font in _subtitleFallbacks)
+                if (font != null && !_fontFallbacks.Contains(font)) Destroy(font);
             foreach (var font in _fontFallbacks) Destroy(font);
+            if (_subtitleFont != null) Destroy(_subtitleFont);
             if (_textFont != null) Destroy(_textFont);
         }
 

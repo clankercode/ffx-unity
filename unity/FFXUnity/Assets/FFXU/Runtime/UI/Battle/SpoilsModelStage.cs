@@ -94,7 +94,7 @@ namespace FFXU.Runtime.UI.Battle
         private GameObject? _stage;
         private RenderTexture? _target;
         private CommandBuffer? _commands;
-        private CancellationTokenSource _cancel = new();
+        private CancellationTokenSource? _cancel = new();
         private int _cellPixels;
         private int _activeCount;
         private float _spinAge;
@@ -110,6 +110,7 @@ namespace FFXU.Runtime.UI.Battle
         internal int AtlasWidth => _target != null ? _target.width : 0;
         internal int AtlasHeight => _target != null ? _target.height : 0;
         internal int ActiveSlotCount => _activeCount;
+        internal bool RenderRequested => _renderRequested;
         internal int ActiveInstanceCount
         {
             get
@@ -138,6 +139,8 @@ namespace FFXU.Runtime.UI.Battle
         internal long FallbackDraws { get; private set; }
         /// <summary>For the cost check: disables 3D spoils rendering without changing the saved setting.</summary>
         internal static bool SuppressRender;
+        /// <summary>The colour behind the models (lane B182: the Equipment page's Classic tile is navy).</summary>
+        internal Color Backdrop = TileBackdrop;
 
         internal SpoilsModelStage()
         {
@@ -297,7 +300,7 @@ namespace FFXU.Runtime.UI.Battle
 
                 if (!slot.LoadTask.IsCompleted) continue;
 
-                if (slot.LoadTask.IsCompletedSuccessfully && slot.LoadTask.Result is { } asset)
+                if (slot.LoadTask.IsCompletedSuccessfully && slot.LoadTask.Result is { } asset && _cancel != null)
                 {
                     EnsureStage();
                     slot.InstantiateTask = asset.Instantiate(_stage!.transform, _cancel.Token);
@@ -533,7 +536,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
 
             int stride = _cellPixels + Gutter;
-            var clear = TileBackdrop.linear;
+            var clear = Backdrop.linear;
             // Clear whole atlas once (including 2 px gutters) so tiled/Vulkan DontCare memory never bleeds.
             cmd.ClearRenderTarget(true, true, clear);
             for (int i = 0; i < _activeCount; i++)
@@ -624,9 +627,12 @@ namespace FFXU.Runtime.UI.Battle
             _rpFrame = -1;
             _requestedFrame = -1;
 
-            _cancel.Cancel();
-            _cancel.Dispose();
-            _cancel = new CancellationTokenSource();
+            if (_cancel != null)
+            {
+                _cancel.Cancel();
+                _cancel.Dispose();
+                _cancel = _disposed ? null : new CancellationTokenSource();
+            }
 
             for (int i = 0; i < MaxSlots; i++) ClearSlot(_slots[i]);
 
@@ -657,7 +663,6 @@ namespace FFXU.Runtime.UI.Battle
             RenderPipelineManager.beginContextRendering -= BeforeRendering;
             Application.quitting -= OnQuitting;
             Release();
-            _cancel.Dispose();
         }
 
         private static void HideFromWorld()

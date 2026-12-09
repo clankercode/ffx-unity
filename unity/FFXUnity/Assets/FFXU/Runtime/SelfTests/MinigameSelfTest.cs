@@ -17,7 +17,7 @@ namespace FFXU.Runtime.SelfTests
     /// <summary>
     /// <c>--selftest-minigame --devsave=N --assume-focus --speed=2 [--minigame-talk=MAP:WORKER|MAP@X;Y;Z]
     /// [--minigame-leave=MAP,ENT] [--minigame-rows=R,R,...] [--minigame-warp=MAP,ENT] [--minigame-expect=REASON|none] [--minigame-seconds=S]
-    /// [--minigame-battle=F,G,N] [--minigame-walk]</c>. Logs one line a second of the map, the speed and the
+    /// [--minigame-battle=F,G,N] [--minigame-walk] [--minigame-confirm-any]</c>. Logs one line a second of the map, the speed and the
     /// mini-game state. With a talk, it walks to the worker and talks to it, then answers each choice window with the
     /// next of <c>--minigame-rows</c> (the row to pick, 0 first) and every other waiting window with Confirm.
     /// <c>--minigame-expect=REASON</c> passes once that reason dropped the speed to x1 and the speed came back to the
@@ -62,7 +62,7 @@ namespace FFXU.Runtime.SelfTests
         private int _talkMap = -1, _talkWorker = -1, _warpMap = -1, _warpEntrance, _leaveMap = -1, _leaveEntrance;
         private Vector3? _talkPoint;
         private int[]? _battle;
-        private bool _walk;
+        private bool _walk, _confirmAny;
 
         private void Start()
         {
@@ -86,6 +86,9 @@ namespace FFXU.Runtime.SelfTests
                     _battle = new[] { f, g, n };
             }
             _walk = GameSettings.Flag("minigame-walk");
+            // --minigame-confirm-any: Confirm every waiting window, not only those that wait for a key (mode 0x10);
+            // Bevelle's conveyor sign waits for the confirm press with a plain window
+            _confirmAny = GameSettings.Flag("minigame-confirm-any");
             if (_expect < 0) { Finish(false, "--minigame-expect=REASON|none is required"); return; }
             StartCoroutine(Run());
         }
@@ -110,8 +113,14 @@ namespace FFXU.Runtime.SelfTests
 
             if (_warpMap >= 0)
             {
-                bool ok = game.RequestMapJump(_warpMap, _warpEntrance);
-                Log($"warp to {_warpMap},{_warpEntrance} {(ok ? "accepted" : "refused: " + game.LastError)}");
+                // a save can open paused for a moment (a scene's hold): try again for up to 30 s, as the leave does
+                bool ok = false;
+                for (int tries = 0; tries < 30 && !ok; tries++)
+                {
+                    ok = game.RequestMapJump(_warpMap, _warpEntrance);
+                    Log($"warp to {_warpMap},{_warpEntrance} {(ok ? "accepted" : "refused: " + game.LastError)}");
+                    if (!ok) yield return new WaitForSeconds(1f);
+                }
                 if (!ok) { Finish(false, "warp refused"); yield break; }
             }
             if (_battle != null)
@@ -143,7 +152,7 @@ namespace FFXU.Runtime.SelfTests
                 {
                     nextLine = now + 1;
                     Log($"tick u{s.Update} map {s.World.Map} ev {s.World.Event} battle {s.World.Battle} ctl {s.World.PlayerControl}"
-                        + $" msgs {s.Messages.Count} speed x{speed:0.##} state 0x{state:x8} ({MinigameSpeed.ReasonName(reason)})");
+                        + $" msgs {s.Messages.Count}{FirstWindow(s)} speed x{speed:0.##} state 0x{state:x8} ({MinigameSpeed.ReasonName(reason)})");
                 }
                 if (_expect == 0)
                 {
@@ -226,9 +235,17 @@ namespace FFXU.Runtime.SelfTests
                     _rowAt++;
                     return ConfirmScan;
                 }
-                if ((m.Mode & 0x10) != 0) return ConfirmScan;
+                if ((m.Mode & 0x10) != 0 || _confirmAny) return ConfirmScan;
             }
             return 0;
+        }
+
+        /// <summary>The first open window's state, mode, flags and choice (a log aid: which window holds the run).</summary>
+        private static string FirstWindow(Snapshot s)
+        {
+            if (s.Messages.Count == 0) return "";
+            var m = s.Messages[0];
+            return $" (w{m.Window} st {m.State} mode 0x{m.Mode:x2} flags 0x{m.Flags:x4} choice {m.Choice})";
         }
 
         private static Vector3? LeaderPosition(GameHost host)
