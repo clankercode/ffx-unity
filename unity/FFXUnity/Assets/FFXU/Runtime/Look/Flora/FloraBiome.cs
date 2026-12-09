@@ -64,9 +64,11 @@ namespace FFXU.Runtime.Looks.Flora
         /// </summary>
         public static FloraBiome Classify(in FloraBiomeSignals s)
         {
-            if (s.WindStrength > IndoorWindMax && s.WindStrength <= DenseCanopyWindMax)
+            if (s.WindStrength <= IndoorWindMax)
+                return FloraBiome.Field;
+            if (s.WindStrength <= DenseCanopyWindMax)
                 return FloraBiome.Forest;
-            if (s.WindStrength > DenseCanopyWindMax && s.WindStrength <= ShelteredValleyWindMax
+            if (s.WindStrength <= ShelteredValleyWindMax
                 && (s.LeafTris >= ShelteredMinLeafTris || s.TallLeafMats >= ShelteredMinTallLeafMats))
                 return FloraBiome.Forest;
             long openGroundAndGrass = (long)s.GroundTris + s.GrassTris;

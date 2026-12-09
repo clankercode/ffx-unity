@@ -444,6 +444,12 @@ namespace FFXU.Tests.EditMode
             {
                 WindStrength = .55f, HasWater = true, LeafTris = 9403, GrassTris = 1080, GroundTris = 669, TallLeafMats = 12, TallLeafTris = 8327,
             }), Is.EqualTo(FloraBiome.Forest), "Besaid valley jungle");
+
+            // Indoor rooms (WindStrength <= 0.05) never classify as Forest even with water + tall leaf canopies
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = 0f, HasWater = true, LeafTris = 12000, GrassTris = 0, GroundTris = 0, TallLeafMats = 12, TallLeafTris = 12000,
+            }), Is.EqualTo(FloraBiome.Field), "indoor room with water and foliage stays Field (never Forest)");
         }
 
         [Test]
