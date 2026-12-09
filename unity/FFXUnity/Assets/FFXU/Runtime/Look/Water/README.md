@@ -149,7 +149,12 @@ Gallery, pictures, clips and cost: see `.scratch/water/REPORT.md` and the choice
   Classic picture is compared with the first, 16×16 block by block: more than 4 % of the blocks moved by over 32/255
   fails, and so does an inverted culling left behind. This is the check the lane lacked when the mirror's inverted
   culling stayed on for the main camera and every one-sided face vanished, Classic included, while every state check
-  passed.
+  passed;
+- the mirror's URP camera globals are its own (lane B204): one frame of the reflections step reads back, on the GPU,
+  `_ScaledScreenParams`, `_ScreenParams`, `_ProjectionParams.xy`, `_GlobalMipBias`, `unity_OrthoParams.w` and
+  `_ZBufferParams.zw` right after `MirrorPass` (a 4×1 probe, `WaterVisibility.shader` pass 4) and fails on the main
+  camera's values: at render scale 50% with FSR 1 the old pass read `_ScreenParams` 1280×720 and mip bias −1 for a
+  640×360 mirror.
 
 Further flags:
 - `--water-shots=DIR` keeps a still of each option, and with `--water-clip=S`, S seconds of 60 fps frames.
@@ -163,6 +168,10 @@ Further flags:
   Port — use `--devsave=7 --water-warp=ptkl01`, as `--devsave=71` loads `bvyt04` / Bevelle rather than Kilika Port).
 - With `--look=classic` and `--water-shots=DIR` the check only takes `DIR/look-classic.png`: the game's whole Classic
   look at that place and camera, for the survey's pairs.
+- `--water-shots-hold` holds the drawn view at its current snapshot before the stills, so before/after pictures compare the same
+  moment (lane B204).
+- `--mirror-legacy-globals` (dev builds) sets only the mirror's matrices and eye, as before lane B204, for A/B runs: with
+  `--render-scale=0.5 --upscaler=fsr1` the globals check above fails.
 
 ## Lua
 
