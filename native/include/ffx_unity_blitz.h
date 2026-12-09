@@ -77,7 +77,7 @@ typedef struct ffxu_game ffxu_game;
  *  492 u8[16] players (bltz0200 v85: player id per slot; names are macro
  *             dictionary 26)
  *  508 u8[16] marks (bltz0200 v23: the opponent slot each of ours marks; 255 none)
- *  524 i16[8][16] setup_stats (bltz0200 per slot: HP v62, SP v71, EN v65,
+ *  524 i16[8][16] setup_stats (bltz0200 per slot: HP v60, SP v71, EN v65,
  *                 AT v63, PA v66, BL v68, SH v67, CA v69)
  *  780 u8[8] window_msg (the message each window shows; 0xff none)
  *  788 u8[12] reserved (0)

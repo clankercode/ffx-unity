@@ -45,13 +45,12 @@ pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, bu
     }
     unsafe {
         with_game(g, |_| {
-            let name = crate::blitz::name(dict, entry).unwrap_or_default();
-            if !buf.is_null() && (cap as usize) > name.len() {
+            let out = (!buf.is_null() && cap > 0).then(|| {
                 // SAFETY: the caller passes at least `cap` writable bytes.
-                std::ptr::copy_nonoverlapping(name.as_ptr(), buf, name.len());
-                *buf.add(name.len()) = 0;
-            }
-            i32::try_from(name.len()).unwrap_or(-1)
+                std::slice::from_raw_parts_mut(buf, cap as usize)
+            });
+            let len = crate::blitz::copy_name(dict, entry, out);
+            i32::try_from(len).unwrap_or(-1)
         })
     }
 }
