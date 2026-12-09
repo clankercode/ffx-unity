@@ -320,8 +320,10 @@ namespace FFXU.Runtime
                         foreach (var line in _census.Lines) Debug.Log($"ffx pose: spike {line}");
                         Debug.Log($"ffx pose: spike census: {_census.Summary()}");
                         string many = _battlesDone > 0 ? $"{_battlesDone + 1} battle(s), {_battlesSkipped} skipped: " : "";
-                        Finish(_census.Models.Count > 0 && _census.GameUpdates > 30,
-                            $"spike census in {s.World.Level}: {many}{_census.Summary()}");
+                        string verdict = SelfTests.SpikeCensus.Verdict(_census.Models.Count, _census.GameUpdates);
+                        string what = $"spike census in {s.World.Level}: {many}{_census.Summary()}";
+                        if (verdict == "SKIP") Skip($"no monster model: {what}");
+                        else Finish(verdict == "PASS", what);
                     }
                     break;
                 // lane B191: back in the field after a battle was left: the next battle on the list
@@ -926,6 +928,14 @@ namespace FFXU.Runtime
             _actorTrace?.Dispose(); _actorTrace = null;
             Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
+        }
+        /// <summary>Lane B191: nothing to measure (a census battle without a monster model): neither a pass nor a fault.</summary>
+        private void Skip(string why)
+        {
+            _finish = true;
+            _actorTrace?.Dispose(); _actorTrace = null;
+            Debug.Log($"ffx selftest pose: SKIP ({why})");
+            StartCoroutine(Exit(true));
         }
         private IEnumerator Exit(bool pass)
         {

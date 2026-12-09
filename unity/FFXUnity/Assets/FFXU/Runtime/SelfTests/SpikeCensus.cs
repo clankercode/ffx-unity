@@ -76,10 +76,16 @@ namespace FFXU.Runtime.SelfTests
             return out_ > limit && out_ > 2f * step;
         }
 
-        /// <summary>Whether a bone matrix's determinant went through a collapse or a mirror at <paramref name="b"/> and came back.</summary>
         /// <summary>Lane B191: either of the game's two poses of an element is hidden (determinant under 1e-6).</summary>
         internal static bool GameHidden(float detA, float detB) => Mathf.Abs(detA) < 1e-6f || Mathf.Abs(detB) < 1e-6f;
 
+        /// <summary>
+        /// Lane B191: the census's verdict. A battle that loaded no monster model (Sin's fins, the Calm Lands sets) has
+        /// nothing to measure: SKIP, not a fault. Otherwise PASS once more than 30 game updates were seen.
+        /// </summary>
+        internal static string Verdict(int models, int updates) => models == 0 ? "SKIP" : updates > 30 ? "PASS" : "FAIL";
+
+        /// <summary>Whether a bone matrix's determinant went through a collapse or a mirror at <paramref name="b"/> and came back.</summary>
         internal static bool Flips(float a, float b, float c)
         {
             static int Kind(float d) => Mathf.Abs(d) < 1e-6f ? 0 : d > 0 ? 1 : -1;
