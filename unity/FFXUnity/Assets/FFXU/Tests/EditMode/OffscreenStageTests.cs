@@ -101,6 +101,70 @@ namespace FFXU.Tests.EditMode
                 "every pre-camera-setup offscreen pass must set URP per-camera shader globals via OffscreenCameraGlobals");
         }
 
+        // lane B207 (small-leftovers): the class, not the instance: every offscreen pass that sets its own camera globals
+        // draws scene shaders whose RoomSceneryClip/SeeThroughClip read the room's _FfxuSceneryBounds/_ffxu_see_from
+        // through the pass's own screen UV, so each one zeroes them for its draws and gives them back after
+        // (OffscreenRoomClip). The water mirror is the one exception: the clip skips itself under _FfxuWaterMirror.
+        [Test]
+        public void EveryOffscreenPassIsImmuneToTheRoomsScreenClips()
+        {
+            string runtime = Path.GetFullPath(Path.Combine(Application.dataPath, "FFXU", "Runtime"));
+            var missing = new List<string>();
+            int checkedFiles = 0;
+            foreach (var file in Directory.GetFiles(runtime, "*.cs", SearchOption.AllDirectories))
+            {
+                string name = Path.GetFileName(file);
+                if (name == "OffscreenCameraGlobals.cs" || name == "OffscreenRoomClip.cs") continue;
+                string text = File.ReadAllText(file);
+                if (!text.Contains("OffscreenCameraGlobals.Apply(")) continue;
+                checkedFiles++;
+                if (name == "WaterRuntime.cs")
+                {
+                    Assert.That(text, Does.Contain("cmd.SetGlobalFloat(MirrorId, 1f)"), "the mirror draws under _FfxuWaterMirror");
+                    continue;
+                }
+                int begins = Regex.Matches(text, @"OffscreenRoomClip\.Begin\(").Count;
+                int ends = Regex.Matches(text, @"OffscreenRoomClip\.End\(").Count;
+                if (begins == 0 || begins != ends) missing.Add($"{name} (Begin {begins}, End {ends})");
+            }
+            Assert.That(checkedFiles, Is.GreaterThanOrEqualTo(8),
+                "found spoils, preview, portraits, party picker, loading showcase, fire screen probe, map renderer and water");
+            Assert.That(missing, Is.Empty, "offscreen passes still clipped by the room's see-through circle or 2D painting edge");
+        }
+
+        [Test]
+        public void TheRoomClipIsOffForTheStageAndGivenBackAfter()
+        {
+            var bounds = new Vector4(-0.76f, 0.76f, -2f, 2f);
+            var seeFrom = new Vector4(1f, 2f, 3f, 0.4f);
+            var savedBounds = Shader.GetGlobalVector(OffscreenRoomClip.SceneryBoundsId);
+            var savedSee = Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId);
+            var cmd = new UnityEngine.Rendering.CommandBuffer { name = "OffscreenRoomClip test" };
+            try
+            {
+                Shader.SetGlobalVector(OffscreenRoomClip.SceneryBoundsId, bounds);
+                Shader.SetGlobalVector(OffscreenRoomClip.SeeFromId, seeFrom);
+                var saved = OffscreenRoomClip.Begin(cmd);
+                Assert.That(saved.SceneryBounds, Is.EqualTo(bounds));
+                Assert.That(saved.SeeFrom, Is.EqualTo(seeFrom));
+                Graphics.ExecuteCommandBuffer(cmd);
+                // zero is "off" in both shaders: rightX <= leftX for the bounds, radius (w) 0 for the circle
+                Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SceneryBoundsId), Is.EqualTo(Vector4.zero));
+                Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId), Is.EqualTo(Vector4.zero));
+                cmd.Clear();
+                OffscreenRoomClip.End(cmd, in saved);
+                Graphics.ExecuteCommandBuffer(cmd);
+                Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SceneryBoundsId), Is.EqualTo(bounds), "the room's painting edge back");
+                Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId), Is.EqualTo(seeFrom), "the room's circle back");
+            }
+            finally
+            {
+                cmd.Release();
+                Shader.SetGlobalVector(OffscreenRoomClip.SceneryBoundsId, savedBounds);
+                Shader.SetGlobalVector(OffscreenRoomClip.SeeFromId, savedSee);
+            }
+        }
+
         [Test]
         public void OffscreenCameraGlobalsMatchesUrpScreenProjectionAndZBufferMath()
         {

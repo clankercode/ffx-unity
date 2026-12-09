@@ -710,6 +710,8 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
+            // lane B207: the room's see-through circle and 2D scenery clip are not this stage's
+            var roomClip = OffscreenRoomClip.Begin(cmd);
             _drawnMask = _outlined = _shrunkMask = 0;
             _forcedSkinsPrev.Clear();
             for (int i = 0; i < _forcedSkins.Count; i++) _forcedSkinsPrev.Add(_forcedSkins[i]);
@@ -731,6 +733,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalFloat(LinearOut, 0);
             cmd.SetGlobalVector(FogId, fog);
             cmd.SetGlobalVector(AmbientId, ambient);
+            OffscreenRoomClip.End(cmd, in roomClip);
             if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
             if (DrawnLast == 0) return;
