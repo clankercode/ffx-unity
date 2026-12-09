@@ -1421,6 +1421,28 @@ tools/xleft.sh run --headless --fresh --timeout 300 -- --devsave=7 --anim-standi
 - `tools/make-wave-clip.py [out]` writes the sample's clip (an original wave from sines).
 - Tests: `tools/unity.sh test EditMode "ClipOverride|Modding"`.
 
+## Cutscene smoothness check (`--selftest-cutscene-smooth`, lane B195)
+
+`--selftest-cutscene-smooth=DIR` (`Runtime/SelfTests/CutsceneSmoothSelfTest.cs`) measures per-frame smoothness,
+host cadence/cost (`--host-cost`), `Alpha` stability, and stepping (`GameFramesMovers`, camera pos/rot/fov, screen
+filters) across cutscene plans:
+
+- `--cutscene-probe=41,42,43`: loads each developer save, waits for the map to settle, and logs map, story, control,
+  actor/object/effect counts and nearby actors.
+- `--cutscene-plan=ENTRY,...`: each entry is `save[@speed[@fps[@secs]]]` with optional `:walk=SPEC` (`wMS`, `u/d/l/rMS`,
+  `c` confirm), `:reload`, `:wait=MS`, `:forward=MS`, `:confirm`, `:noconfirm`, `:battle=F-G-N`, `:win`, `:label=NAME`. Writes `DIR/LABEL.csv` plus
+  mover tracks and logs work (main minus `Gfx.WaitForPresentOnGfxThread`/`WaitForTargetFPS`), render, GPU (mean/p95/p99),
+  host update/render/frame times, and still shares.
+- `--cutscene-clip=N` (with `--cutscene-clip-scale=2`): captures the first `N` rendered frames of each entry to
+  `DIR/LABEL/NNNN.jpg` for 60 fps `ffmpeg -framerate 60` encoding.
+- Native A/B toggles: `FFXU_FAST_SKELETON_BOUNDS=0` disables the `0x004f96a0` fast path (`skeleton_bounds.rs`), and
+  `FFXU_FAST_CALC_ELEMENT=0` disables the `0x00832760` fast path (`calc_element.rs`).
+  Player flags: `--no-fast-paths` (both), `--no-fast-skeleton-bounds`, `--no-fast-calc-element`.
+- `--fast-paths-verify` (`FFXU_FAST_VERIFY=1`, `fast_verify.rs`): runs each fast call and then the game's function on
+  the same input, compares every byte either may write, keeps the game's result, and logs `ffxu fast-verify:` lines
+  (mismatches in full, a summary every 4096 calls). Native: `tests/fast_paths_verify.rs` (needs `FFX_GAME_DIR`).
+- Tests: `tools/unity.sh test EditMode "Cutscene|Smooth|Frame|Camera|Anim"`.
+
 ## Petrify look and shatter check (lane B193)
 
 - **`--selftest-petrify=party|monster|probe`** (`Runtime/SelfTests/PetrifySelfTest.cs`): enters a battle (`--battle=30,0,4` on `--devsave=45` for Djose Highroad's two Basilisks, or `--battle=6,0,0` on `--devsave=105` with Rikku/Lulu for monster petrify/shatter), verifies `ActorStoneLook` reads the game's HSV pass and Petrify status, captures wide and close-up Remastered and Classic pictures (`--petrify-shots=DIR`), checks Soft/Esuna cure clearing (`--petrify-cure`), checks `--petrify-speed=N` (e.g. `2` or `4`), and verifies Remastered `StoneCrumble` chunks + zero ragdolls on shatter (`--petrify-shatter`). `--no-petrify-look` disables B193 for before pictures. `BenchTest` also accepts `--bench-wait-petrify` with `--bench=battle --devsave=45 --battle=30,0,4` to start its 10 s VSync-off window once a party member is petrified.
