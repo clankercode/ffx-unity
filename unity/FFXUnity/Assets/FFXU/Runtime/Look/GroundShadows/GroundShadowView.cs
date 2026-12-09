@@ -473,6 +473,7 @@ namespace FFXU.Runtime.Looks
                 entry.Top = head;
                 entry.Selection = new GroundShadowBoneSelection(true, 0, 1, 2, -1, chest != null ? 3 : -1, -1,
                     head != null ? 4 : -1, -1, head != null ? 4 : -1, false, 0f, false, 0f);
+                Animation.RigReadAudit.NoteGroundShadowMapped();
                 return true;
             }
 

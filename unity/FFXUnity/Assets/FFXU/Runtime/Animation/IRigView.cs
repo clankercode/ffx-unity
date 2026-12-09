@@ -111,6 +111,59 @@ namespace FFXU.Runtime.Animation
     }
 
     /// <summary>
+    /// Lane B173: lightweight zero-allocation counters recording which §2.3 readers went through <see cref="IRigView"/>
+    /// (total and mapped/replacement reads) for live verification and self-tests.
+    /// </summary>
+    internal static class RigReadAudit
+    {
+        public static int RagdollModels, RagdollModelsMapped;
+        public static int RagdollGrips, RagdollGripsMapped;
+        public static int RagdollRuns, RagdollRunsMapped;
+        public static int ClothChainUpdates, ClothChainGameUpdates, ClothChainPhysicsUpdates;
+        public static int PortraitHeads, PortraitHeadsMapped;
+        public static int PortraitBodies, PortraitBodiesMapped;
+        public static int BodySamplers, BodySamplersMapped;
+        public static int LoopSubdividerSkipped;
+        public static int CameraEyesMapped, GroundShadowsMapped, SocketsPlaced;
+
+        public static void NoteRagdollModel(bool mapped) { RagdollModels++; if (mapped) RagdollModelsMapped++; }
+        public static void NoteRagdollGrip(bool mapped) { RagdollGrips++; if (mapped) RagdollGripsMapped++; }
+        public static void NoteRagdollRun(bool mapped) { RagdollRuns++; if (mapped) RagdollRunsMapped++; }
+        public static void NoteClothChain(bool gameMode)
+        {
+            ClothChainUpdates++;
+            if (gameMode) ClothChainGameUpdates++; else ClothChainPhysicsUpdates++;
+        }
+        public static void NotePortraitHead(bool mapped) { PortraitHeads++; if (mapped) PortraitHeadsMapped++; }
+        public static void NotePortraitBody(bool mapped) { PortraitBodies++; if (mapped) PortraitBodiesMapped++; }
+        public static void NoteBodySampler(bool mapped) { BodySamplers++; if (mapped) BodySamplersMapped++; }
+        public static void NoteLoopSubdividerSkipped() { LoopSubdividerSkipped++; }
+        public static void NoteCameraEyeMapped() { CameraEyesMapped++; }
+        public static void NoteGroundShadowMapped() { GroundShadowsMapped++; }
+        public static void NoteSocketPlaced() { SocketsPlaced++; }
+
+        public static void Reset()
+        {
+            RagdollModels = RagdollModelsMapped = 0;
+            RagdollGrips = RagdollGripsMapped = 0;
+            RagdollRuns = RagdollRunsMapped = 0;
+            ClothChainUpdates = ClothChainGameUpdates = ClothChainPhysicsUpdates = 0;
+            PortraitHeads = PortraitHeadsMapped = 0;
+            PortraitBodies = PortraitBodiesMapped = 0;
+            BodySamplers = BodySamplersMapped = 0;
+            LoopSubdividerSkipped = 0;
+            CameraEyesMapped = GroundShadowsMapped = SocketsPlaced = 0;
+        }
+
+        public static string Summary() =>
+            $"rig-readers: ragdollModels={RagdollModels}(mapped={RagdollModelsMapped}) ragdollGrips={RagdollGrips}(mapped={RagdollGripsMapped}) "
+            + $"ragdollRuns={RagdollRuns}(mapped={RagdollRunsMapped}) clothChains={ClothChainUpdates}(game={ClothChainGameUpdates},phys={ClothChainPhysicsUpdates}) "
+            + $"portraitHeads={PortraitHeads}(mapped={PortraitHeadsMapped}) portraitBodies={PortraitBodies}(mapped={PortraitBodiesMapped}) "
+            + $"bodySamplers={BodySamplers}(mapped={BodySamplersMapped}) loopSkipped={LoopSubdividerSkipped} "
+            + $"cameraEyesMapped={CameraEyesMapped} groundShadowsMapped={GroundShadowsMapped} sockets={SocketsPlaced}";
+    }
+
+    /// <summary>
     /// The named side of the seam: a shown model read through its rig map, the game's elements through the game model's.
     /// Built once per attached instance, only for a replacement (or <see cref="RigSeam.Identity"/>); never in Classic.
     /// </summary>
