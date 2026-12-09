@@ -18,8 +18,12 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
 ## High-detail field models (experimental, default Off)
 
 - In **field rooms only** (Remastered), swaps playable party models `c001`–`c008` to their higher-detail cutscene
-  counterparts (`c101`–`c108`, 1.53x–2.38x triangles, 2048² textures) using bind-pose GLB skeleton retargeting
-  (`ModelRetarget.cs`, zero-GC Burst `PoseJobs.cs` offsets).
+  counterparts (`c101`–`c108`, 1.53x–2.38x triangles, 2048² textures). Lane B176 moved these models onto the shared
+  animation layer: `ModelRetarget.BuildRigMap` turns its bind-pose GLB matches into a canonical `RigMap` (with sockets
+  and `IRigView`), and `RetargetRig.BuildFromMatch` poses them through the Burst `DecodeRetargetElementsJob` /
+  `RetargetJob` drawn-moment pipeline (`PoseJobs.cs`), with zero-GC per-frame blending at ×1–×4 and 60–144 fps and
+  nearest-mapped-bone following for detached unmapped helpers (excluding cloth-driven bones). The old pairwise
+  `RetargetOffset` path in `ComputeLocalsJob` was removed.
 - **Battle always uses normal battle models** (`Snapshot.World.Battle || IsBattleLevel`). Cutscenes that already
   request `c10x` keep their own pool key and full native facial/cloth animation.
 - Handles compatibility gaps on swapped `c00x -> c10x` field actors (lanes B90, B116, B158):
