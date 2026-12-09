@@ -148,7 +148,7 @@ namespace FFXU.Runtime
         // High; an old settings.json's WaterQuality is ignored.)
         public Looks.Water.WaterLook Water = Looks.Water.WaterLook.ClearReflections;
 
-        // Lane B116 (hands-smooth): "Smooth hands: On / Off" (default On) and "High-detail field models (experimental)"
+        // Lane B116 (hands-smooth): "Smooth hands: On / Off" (default On) and "High-detail field models"
         // (default Off) on the Graphics page. Remastered only (--look=classic keeps the game's meshes); live-switchable.
         // High-detail field models applies to field rooms only; battle always uses the normal battle models.
         // Command line: --smooth-hands=on|off, --high-detail-field-models=on|off.
@@ -225,6 +225,11 @@ namespace FFXU.Runtime
         // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
         public bool BattleCameras;
 
+        // Settings › Game › "AP share". False (the default): vanilla FFX AP rules (only characters who took part in
+        // battle receive AP). True: every eligible party member receives battle AP at the end of battle as if they
+        // had participated. Command line: --ap-share=on|off (or --ap-share).
+        public bool ApShare;
+
         // lane B101 (dev-panel-scale): Settings › Developer › "Developer panel size" (0.75, 1.0, 1.25, 1.5; default 1.0).
         // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
@@ -234,6 +239,11 @@ namespace FFXU.Runtime
         // results show slowly turning 3D models for dropped equipment (weapons and armour) in both Remastered and
         // Classic. Command line: --spoils-3d=on|off (wins in both looks).
         public bool Spoils3D = true;
+
+        // Settings › Interface › "Vanilla sphere grid bg". False (the default): the Sphere Grid shares the field
+        // menu's blurred/glass backdrop seamlessly; true: draws FFX's deep-space cosmos background instead.
+        // Command line: --vanilla-sphere-grid-bg=on|off.
+        public bool VanillaSphereGridBackground;
 
         // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies". On by default (the owner,
         // 2026-12-07: "fsr3 should be on by default for movies (60fps + upscaling)"); Remastered only (Classic always
@@ -357,8 +367,10 @@ namespace FFXU.Runtime
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
+            run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
+            run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
             if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
                 run.MovieFrameGen = movieFg != Looks.FrameGen.MovieFrameGenMode.Off;
             run.MenuBackground = MenuBackground.WithOverrides(arg);

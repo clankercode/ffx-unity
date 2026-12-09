@@ -2,6 +2,7 @@
 using System;
 using System.Buffers.Binary;
 using FFXU.Api;
+using FFXU.Runtime;
 using FFXU.Runtime.UI.PartyPicker;
 using NUnit.Framework;
 using Rect = UnityEngine.Rect;
@@ -428,6 +429,114 @@ namespace FFXU.Tests
                 }
             }
             Assert.That(poses, Is.EqualTo(144));
+        }
+
+        private static byte[] RecordV2(PickerMode mode, byte flags, byte[] players, int selectable, int cursor,
+            ushort[]? weapons = null, ushort[]? armours = null, int partyMask = 3, ushort option = 0, uint ctrl = 7, ushort mask = 0, uint update = 100)
+        {
+            var b = new byte[PartyPickerState.WireBytes];
+            b[0] = (byte)'F'; b[1] = (byte)'X'; b[2] = (byte)'P'; b[3] = (byte)'P';
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(4), PartyPickerState.WireVersion);
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(6), PartyPickerState.WireBytes);
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(8), update);
+            b[12] = (byte)mode; b[13] = flags; b[14] = (byte)players.Length; b[15] = (byte)selectable;
+            b[16] = (byte)partyMask; b[17] = (byte)(sbyte)cursor;
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(18), option);
+            BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(20), ctrl);
+            BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(24), mask);
+            for (int i = 0; i < players.Length; i++)
+            {
+                b[28 + i] = players[i];
+                b[36 + i] = 0x11;
+                BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(44 + 2 * i), (ushort)(players[i] + 1));
+                if (weapons != null && i < weapons.Length)
+                    BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(64 + 2 * i), weapons[i]);
+                if (armours != null && i < armours.Length)
+                    BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(80 + 2 * i), armours[i]);
+            }
+            return b;
+        }
+
+        [Test]
+        public void V2RecordDecodesEquippedWeaponAndArmourModelsAndChangesKey()
+        {
+            var save = Save();
+            var s0 = State(RecordV2(PickerMode.Select, PartyPickerState.FlagInputReady, new byte[] { 0, 1, 2 }, 3, 0,
+                weapons: new ushort[] { 0x4001, 0x4011, 0x4021 },
+                armours: new ushort[] { 0x4060, 0, 0x4062 }));
+            var model = new PartyPickerModel();
+            model.Build(s0, save, new Names());
+            Assert.That(model.Rows[0].WeaponModel, Is.EqualTo("w001"));
+            Assert.That(model.Rows[0].ArmourModel, Is.EqualTo("w096"));
+            Assert.That(model.Rows[1].WeaponModel, Is.EqualTo("w017"));
+            Assert.That(model.Rows[1].ArmourModel, Is.EqualTo(""));
+            Assert.That(model.Rows[2].WeaponModel, Is.EqualTo("w033"));
+            Assert.That(model.Rows[2].ArmourModel, Is.EqualTo("w098"));
+
+            ulong k0 = PartyPickerModel.ChangeKey(s0, save, PickerMode.Select, 0, "en");
+            var s1 = State(RecordV2(PickerMode.Select, PartyPickerState.FlagInputReady, new byte[] { 0, 1, 2 }, 3, 0,
+                weapons: new ushort[] { 0x4002, 0x4011, 0x4021 },
+                armours: new ushort[] { 0x4060, 0, 0x4062 }));
+            Assert.That(PartyPickerModel.ChangeKey(s1, save, PickerMode.Select, 0, "en"), Is.Not.EqualTo(k0));
+
+            var s2 = State(RecordV2(PickerMode.Select, PartyPickerState.FlagInputReady, new byte[] { 0, 1, 2 }, 3, 0,
+                weapons: new ushort[] { 0x4001, 0x4011, 0x4021 },
+                armours: new ushort[] { 0x4061, 0, 0x4062 }));
+            Assert.That(PartyPickerModel.ChangeKey(s2, save, PickerMode.Select, 0, "en"), Is.Not.EqualTo(k0));
+        }
+
+        [Test]
+        public void HorizontalNavAppliesOnlyToHorizontalPartyCards()
+        {
+            Assert.That(PartyPickerView.ShouldRemapHorizontal(null), Is.False);
+            Assert.That(PartyPickerView.ShouldRemapHorizontal(State(Record(PickerMode.None, 0, new byte[] { 0, 1 }, 2, -1))), Is.False);
+            Assert.That(PartyPickerView.ShouldRemapHorizontal(State(Record(PickerMode.Select, 1, new byte[] { 0, 1, 2 }, 3, 0))), Is.True);
+            Assert.That(PartyPickerView.ShouldRemapHorizontal(State(Record(PickerMode.Target, PartyPickerState.FlagInputReady | PartyPickerState.FlagSingle, new byte[] { 0, 1 }, 2, 0, ctrl: 5))), Is.True);
+            // All-target (no FlagSingle), Aeons (FlagAeons), and member Pages must NOT remap Left/Right.
+            Assert.That(PartyPickerView.ShouldRemapHorizontal(State(Record(PickerMode.Target, PartyPickerState.FlagInputReady, new byte[] { 0, 1 }, 2, -1, ctrl: 5))), Is.False);
+            Assert.That(PartyPickerView.ShouldRemapHorizontal(State(Record(PickerMode.Target, PartyPickerState.FlagInputReady | PartyPickerState.FlagSingle | PartyPickerState.FlagAeons, new byte[] { 0, 1 }, 2, 0, ctrl: 5))), Is.False);
+            Assert.That(PartyPickerView.ShouldRemapHorizontal(State(Record(PickerMode.Page, PartyPickerState.FlagInputReady, new byte[] { 0, 1, 2 }, 3, 0, ctrl: 0))), Is.False);
+        }
+
+        [Test]
+        public void GameInputProjectsHorizontalKeysDpadAndStickSafely()
+        {
+            // Left -> Up, Right -> Down, while Up/Down remain functional and Left/Right are cleared.
+            bool u = false, d = false, l = true, r = false;
+            GameInput.ProjectHorizontalDirections(ref u, ref d, ref l, ref r);
+            Assert.That((u, d, l, r), Is.EqualTo((true, false, false, false)));
+
+            u = false; d = false; l = false; r = true;
+            GameInput.ProjectHorizontalDirections(ref u, ref d, ref l, ref r);
+            Assert.That((u, d, l, r), Is.EqualTo((false, true, false, false)));
+
+            u = true; d = false; l = false; r = false;
+            GameInput.ProjectHorizontalDirections(ref u, ref d, ref l, ref r);
+            Assert.That((u, d, l, r), Is.EqualTo((true, false, false, false)));
+
+            // D-pad bits: Left (4) -> Up (1), Right (8) -> Down (2), face/shoulder buttons untouched.
+            Assert.That(GameInput.ProjectHorizontalDpad(4 | 0x1000), Is.EqualTo((ushort)(1 | 0x1000)));
+            Assert.That(GameInput.ProjectHorizontalDpad(8 | 0x0200), Is.EqualTo((ushort)(2 | 0x0200)));
+            Assert.That(GameInput.ProjectHorizontalDpad(2 | 0x2000), Is.EqualTo((ushort)(2 | 0x2000)));
+
+            // Left stick: extreme left (-32768) maps to +32767 (Up) without overflow; right (+28000) maps to -28000 (Down).
+            short lx = short.MinValue, ly = 0;
+            GameInput.ProjectHorizontalStick(ref lx, ref ly);
+            Assert.That((lx, ly), Is.EqualTo(((short)0, short.MaxValue)));
+
+            lx = 28000; ly = 2000;
+            GameInput.ProjectHorizontalStick(ref lx, ref ly);
+            Assert.That((lx, ly), Is.EqualTo(((short)0, (short)-28000)));
+
+            // Vertical-dominant tilt keeps ly intact and strips stray lx.
+            lx = 10000; ly = 26000;
+            GameInput.ProjectHorizontalStick(ref lx, ref ly);
+            Assert.That((lx, ly), Is.EqualTo(((short)0, (short)26000)));
+
+            // Inside deadzone: untouched.
+            lx = 3000; ly = -2000;
+            GameInput.ProjectHorizontalStick(ref lx, ref ly);
+            Assert.That((lx, ly), Is.EqualTo(((short)3000, (short)-2000)));
         }
     }
 }

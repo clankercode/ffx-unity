@@ -28,6 +28,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
+use ffx_battle::save::bridge::ms_get_save_weapon;
 use ffx_bridge::Mem;
 use ffx_host::arena::Arena;
 use ffx_host::exec::Shared;
@@ -65,10 +66,12 @@ const ABILITY_SINGLE: u32 = 0x0186_a391;
 const TARGET_MASK: u32 = 0x0186_a3a4;
 /// `MsGetChrID`'s model table (u32 per character).
 const PLAYER_MODELS: u32 = 0x00c4_23a0;
-/// `g_SaveData`'s `ply_save` array (stride `0x94`, flags at `+0x2c`).
+/// `g_SaveData`'s `ply_save` array (stride `0x94`, flags at `+0x2c`, weapon slot `+0x2d`, armour slot `+0x2e`).
 const PLY_SAVE: u32 = 0x0113_205c;
 const PLY_SAVE_SIZE: u32 = 0x94;
 const PLY_SAVE_FLAGS_OFF: u32 = 0x2c;
+const PLY_SAVE_WEAPON_OFF: u32 = 0x2d;
+const PLY_SAVE_ARMOUR_OFF: u32 = 0x2e;
 const MAX_PLY_SAVE: u8 = 18;
 
 /// `TkMenuCtrlMain` member-select states (6 enters, 7 takes input).
@@ -79,8 +82,8 @@ const TARGET_INPUT: u32 = 5;
 
 /// Wire format (`native/include/ffx_unity_party_picker.h`).
 pub const MAGIC: [u8; 4] = *b"FXPP";
-pub const VERSION: u16 = 1;
-pub const BYTES: usize = 64;
+pub const VERSION: u16 = 2;
+pub const BYTES: usize = 96;
 pub const MAX_ROWS: usize = 8;
 
 /// What the game is asking for.
@@ -120,6 +123,10 @@ pub struct PickerState {
     pub players: [u8; MAX_ROWS],
     pub member_flags: [u8; MAX_ROWS],
     pub models: [u16; MAX_ROWS],
+    /// Equipped weapon 3D model id (`0x4000 | n`, 0 = none), as `MsGetSaveChrWeaponModel`.
+    pub weapon_models: [u16; MAX_ROWS],
+    /// Equipped armour 3D model id (`0x4000 | n`, 0 = none), as `MsGetSaveChrArmorModel`.
+    pub armour_models: [u16; MAX_ROWS],
 }
 
 impl Default for PickerState {
@@ -138,6 +145,8 @@ impl Default for PickerState {
             players: [0xff; MAX_ROWS],
             member_flags: [0; MAX_ROWS],
             models: [0; MAX_ROWS],
+            weapon_models: [0; MAX_ROWS],
+            armour_models: [0; MAX_ROWS],
         }
     }
 }
@@ -173,15 +182,30 @@ fn main_ctrl_state<S: Source>(mem: &Overlay<'_, S>) -> Option<u32> {
     (rec != 0).then(|| mem.read::<u32>(rec.wrapping_add(0x1c)))
 }
 
-fn fill_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut PickerState, rows: u8) {
+fn read_gear_model<S: Source>(mem: &mut Overlay<'_, S>, slot: u8) -> u16 {
+    if slot == 0xff {
+        return 0;
+    }
+    let ptr = ms_get_save_weapon(mem, u32::from(slot), 0);
+    if ptr == 0 || mem.read::<u8>(ptr.wrapping_add(2)) == 0 {
+        return 0;
+    }
+    mem.read::<u16>(ptr.wrapping_add(0xc))
+}
+
+fn fill_rows<S: Source>(mem: &mut Overlay<'_, S>, s: &mut PickerState, rows: u8) {
     s.rows = rows;
     for i in 0..usize::from(rows) {
         let chr = mem.read::<u8>(MENU_PLAYERS + i as u32);
         s.players[i] = chr;
         if chr < MAX_PLY_SAVE {
-            let at = PLY_SAVE + u32::from(chr) * PLY_SAVE_SIZE + PLY_SAVE_FLAGS_OFF;
-            s.member_flags[i] = mem.read::<u8>(at);
+            let base = PLY_SAVE + u32::from(chr) * PLY_SAVE_SIZE;
+            s.member_flags[i] = mem.read::<u8>(base + PLY_SAVE_FLAGS_OFF);
             s.models[i] = mem.read::<u32>(PLAYER_MODELS + 4 * u32::from(chr)) as u16;
+            let w_slot = mem.read::<u8>(base + PLY_SAVE_WEAPON_OFF);
+            let a_slot = mem.read::<u8>(base + PLY_SAVE_ARMOUR_OFF);
+            s.weapon_models[i] = read_gear_model(mem, w_slot);
+            s.armour_models[i] = read_gear_model(mem, a_slot);
         }
     }
 }
@@ -189,7 +213,7 @@ fn fill_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut PickerState, rows: u8) {
 /// Reads the character-select state from guest memory (read-only).
 #[must_use]
 pub fn read<S: Source>(source: &S, update: u32) -> PickerState {
-    let mem = Overlay::new(source);
+    let mut mem = Overlay::new(source);
     let mut s = PickerState { update, ..PickerState::default() };
     let mask = mem.read::<u32>(MENU_MAIN_MASK);
     if mask & WATCHED_BITS == 0 {
@@ -219,7 +243,7 @@ pub fn read<S: Source>(source: &S, update: u32) -> PickerState {
         let cursor = i32::from(mem.read::<i16>(w + 0x48));
         s.cursor = if single && (0..i32::from(selectable)).contains(&cursor) { cursor as i8 } else { -1 };
         if s.flags & FLAG_AEONS == 0 {
-            fill_rows(&mem, &mut s, selectable);
+            fill_rows(&mut mem, &mut s, selectable);
         }
         return s;
     }
@@ -242,7 +266,7 @@ pub fn read<S: Source>(source: &S, update: u32) -> PickerState {
         if (0..options).contains(&option) {
             s.option = mem.read::<u32>(MENU_MAIN_OPTIONS + 8 * option as u32) as u16;
         }
-        fill_rows(&mem, &mut s, rows);
+        fill_rows(&mut mem, &mut s, rows);
         return s;
     }
 
@@ -250,7 +274,8 @@ pub fn read<S: Source>(source: &S, update: u32) -> PickerState {
         // the plain main menu: no select yet, but its rows and models (a front end loads them before the select)
         if mask & MAIN_MENU_BIT != 0 {
             s.selectable = selectable;
-            fill_rows(&mem, &mut s, count(&mem, MENU_PLAYER_LIST_MAX2));
+            let rows = count(&mem, MENU_PLAYER_LIST_MAX2);
+            fill_rows(&mut mem, &mut s, rows);
         }
         return s;
     }
@@ -260,12 +285,12 @@ pub fn read<S: Source>(source: &S, update: u32) -> PickerState {
         s.selectable = selectable;
         let pos = mem.read::<i32>(MENU_CURRENT_PLAYER_POS);
         s.cursor = if (0..i32::from(selectable)).contains(&pos) { pos as i8 } else { -1 };
-        fill_rows(&mem, &mut s, selectable);
+        fill_rows(&mut mem, &mut s, selectable);
     }
     s
 }
 
-/// Encodes `s` into the fixed 64-byte `"FXPP"` v1 record.
+/// Encodes `s` into the fixed 96-byte `"FXPP"` v2 record.
 #[must_use]
 pub fn encode(s: &PickerState) -> [u8; BYTES] {
     let mut b = [0u8; BYTES];
@@ -286,6 +311,12 @@ pub fn encode(s: &PickerState) -> [u8; BYTES] {
     b[36..44].copy_from_slice(&s.member_flags);
     for (i, m) in s.models.iter().enumerate() {
         b[44 + 2 * i..46 + 2 * i].copy_from_slice(&m.to_le_bytes());
+    }
+    for (i, m) in s.weapon_models.iter().enumerate() {
+        b[64 + 2 * i..66 + 2 * i].copy_from_slice(&m.to_le_bytes());
+    }
+    for (i, m) in s.armour_models.iter().enumerate() {
+        b[80 + 2 * i..82 + 2 * i].copy_from_slice(&m.to_le_bytes());
     }
     b
 }
@@ -379,6 +410,8 @@ mod tests {
                 self.u8(MENU_PLAYERS + i as u32, chr);
                 self.u32(PLAYER_MODELS + 4 * u32::from(chr), u32::from(chr) + 1);
                 self.u8(PLY_SAVE + u32::from(chr) * PLY_SAVE_SIZE + PLY_SAVE_FLAGS_OFF, 0x11);
+            self.u8(PLY_SAVE + u32::from(chr) * PLY_SAVE_SIZE + PLY_SAVE_WEAPON_OFF, 0xff);
+            self.u8(PLY_SAVE + u32::from(chr) * PLY_SAVE_SIZE + PLY_SAVE_ARMOUR_OFF, 0xff);
             }
         }
         fn main_state(&self, state: u32) {
@@ -517,6 +550,8 @@ mod tests {
             players: [0, 1, 4, 0xff, 0xff, 0xff, 0xff, 0xff],
             member_flags: [0x11, 0x11, 0x11, 0, 0, 0, 0, 0],
             models: [1, 2, 5, 0, 0, 0, 0, 0],
+            weapon_models: [0x4001, 0x4013, 0x4037, 0, 0, 0, 0, 0],
+            armour_models: [0x4009, 0x401b, 0, 0, 0, 0, 0, 0],
         };
         let b = encode(&s);
         assert_eq!(&b[0..4], b"FXPP");
@@ -530,6 +565,40 @@ mod tests {
         assert_eq!(&b[28..31], &[0, 1, 4]);
         assert_eq!(b[36], 0x11);
         assert_eq!(u16::from_le_bytes([b[48], b[49]]), 5);
+        assert_eq!(u16::from_le_bytes([b[64], b[65]]), 0x4001);
+        assert_eq!(u16::from_le_bytes([b[68], b[69]]), 0x4037);
+        assert_eq!(u16::from_le_bytes([b[80], b[81]]), 0x4009);
+        assert_eq!(u16::from_le_bytes([b[82], b[83]]), 0x401b);
         assert_eq!(encode(&PickerState::default())[17], 0xff, "no cursor encodes as -1");
+    }
+
+    #[test]
+    fn reads_equipped_weapon_and_armour_models() {
+        let mem = Fake::default();
+        mem.u32(MENU_MAIN_MASK, MAIN_MENU_BIT);
+        mem.main_state(CTRL_SELECT);
+        mem.party(&[0, 1], 2, 2);
+        // Set up g_Equipment table (base address from ffx_battle::save::bridge::EQUIPMENT).
+        let eq_base = ffx_battle::save::bridge::EQUIPMENT.ptr(&Overlay::new(&mem)).addr;
+        // Slot 3: Tidus weapon w001 (0x4001), used (byte +2 = 1)
+        let s3 = eq_base + 3 * 22;
+        mem.u8(s3 + 2, 1);
+        mem.u16(s3 + 0xc, 0x4001);
+        // Slot 7: Tidus armour w009 (0x4009), used
+        let s7 = eq_base + 7 * 22;
+        mem.u8(s7 + 2, 1);
+        mem.u16(s7 + 0xc, 0x4009);
+        // Slot 9: Yuna weapon w019 (0x4013), unused (byte +2 = 0) -> must read 0
+        let s9 = eq_base + 9 * 22;
+        mem.u8(s9 + 2, 0);
+        mem.u16(s9 + 0xc, 0x4013);
+        mem.u8(PLY_SAVE + PLY_SAVE_WEAPON_OFF, 3);
+        mem.u8(PLY_SAVE + PLY_SAVE_ARMOUR_OFF, 7);
+        mem.u8(PLY_SAVE + PLY_SAVE_SIZE + PLY_SAVE_WEAPON_OFF, 9);
+        let s = read(&mem, 15);
+        assert_eq!(s.weapon_models[0], 0x4001);
+        assert_eq!(s.armour_models[0], 0x4009);
+        assert_eq!(s.weapon_models[1], 0);
+        assert_eq!(s.armour_models[1], 0);
     }
 }

@@ -1,5 +1,5 @@
 // FFXU (lanes B90, B116): settings, battle guard, model resolution, and HiddenParts mapping for
-// Smooth hands (Remastered default On) and High-detail field models (experimental, default Off).
+// Smooth hands (Remastered default On) and High-detail field models (default Off; "experimental" dropped by the owner 2026-12-09).
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -131,7 +131,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return on ? "On" : "Off";
         }
 
-        /// <summary>Graphics page label for "High-detail field models (experimental)".</summary>
+        /// <summary>Graphics page label for "High-detail field models".</summary>
         public static string HighDetailFieldLabel(UserSettings prefs)
         {
             EnsureCli();

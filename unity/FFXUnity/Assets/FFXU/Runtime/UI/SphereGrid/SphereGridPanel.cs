@@ -59,11 +59,13 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// <summary>Reads an "FXSG" record; false (and closed) for anything else.</summary>
         internal bool Parse(byte[] b, int length)
         {
-            Open = false;
             if (length < Bytes || b.Length < Bytes
-                || b[0] != (byte)'F' || b[1] != (byte)'X' || b[2] != (byte)'S' || b[3] != (byte)'G')
+                || b[0] != (byte)'F' || b[1] != (byte)'X' || b[2] != (byte)'S' || b[3] != (byte)'G'
+                || BitConverter.ToUInt16(b, 4) != 1 || BitConverter.ToUInt16(b, 6) < Bytes)
+            {
+                Close();
                 return false;
-            if (BitConverter.ToUInt16(b, 4) != 1 || BitConverter.ToUInt16(b, 6) < Bytes) return false;
+            }
             Update = BitConverter.ToUInt32(b, 8);
             Open = b[12] != 0;
             Zoom = b[13];
@@ -96,7 +98,15 @@ namespace FFXU.Runtime.UI.SphereGrid
             return true;
         }
 
-        internal void Close() => Open = false;
+        internal void Close()
+        {
+            Open = false;
+            Panel = -1;
+            Handler = 0;
+            Cursor = 0;
+            Shown = false;
+            EntryCount = 0;
+        }
 
         /// <summary><c>AbmapZoomScale()</c>: 1, 0.5, 0.25, 0.125 for levels 0..3, 1 otherwise.</summary>
         internal static float ZoomScale(int level) => level switch

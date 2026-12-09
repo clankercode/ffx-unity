@@ -1,5 +1,6 @@
-/* FFXU (lane B150, party-picker): the member select / "use on whom" cards and the pages' member strip.
-   Remastered teal glass by default; .picker-classic is the PS2 navy look. */
+/* FFXU (lane B150 + E33 ensemble polish): full-stage transparent 3D companion lineup with obsidian-gold
+   stat plinths, editorial header/footer, and compact transparent member strip.
+   Remastered obsidian & champagne-gold by default; .picker-classic preserves the PS2 navy palette. */
 
 .picker-layer {
     position: absolute;
@@ -11,251 +12,399 @@
     align-items: center;
 }
 
+/* Full-bleed atmospheric stage over the blurred world backdrop (no boxed modal container). */
 .picker-panel {
     position: relative;
-    width: 94%;
-    max-width: 1720px;
-    max-height: 92%;
-    padding: 12px 18px 10px 18px;
+    width: 100%;
+    height: 100%;
+    padding: 20px 32px 16px 32px;
     flex-direction: column;
+    justify-content: space-between;
+    background-color: rgba(6, 10, 18, 0.44);
     overflow: hidden;
 }
 
+/* ---- Editorial top header ---- */
 .picker-header {
+    flex-direction: column;
+    flex-shrink: 0;
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+}
+
+.picker-title-group {
     flex-direction: row;
     align-items: center;
-    flex-shrink: 0;
-    padding-bottom: 8px;
-    margin-bottom: 10px;
-    border-bottom-width: 1px;
-    border-bottom-color: #345960;
+}
+
+.picker-title-accent {
+    width: 3px;
+    height: 26px;
+    margin-right: 12px;
+    background-color: #e8c47a;
+    border-radius: 1px;
 }
 
 .picker-title {
     margin: 0;
     padding: 0;
-    font-size: 22px;
-    color: #ffe1aa;
+    font-size: 26px;
+    letter-spacing: 2px;
+    color: #f6e6c4;
     -unity-font-style: bold;
     white-space: nowrap;
 }
 
 .picker-prompt {
-    margin: 0 0 0 14px;
-    padding: 2px 10px;
-    font-size: 16px;
-    color: #c9e6dc;
+    margin: 2px 0 0 18px;
+    padding: 0;
+    font-size: 14px;
+    letter-spacing: 1px;
+    color: rgba(220, 228, 236, 0.78);
     white-space: nowrap;
 }
 
+.picker-header-rule {
+    height: 1px;
+    margin-top: 10px;
+    background-color: rgba(232, 196, 122, 0.32);
+}
+
+/* ---- Frameless 3D ensemble lineup ---- */
 .picker-cards {
     flex-direction: row;
     flex-wrap: wrap;
     justify-content: center;
-    align-items: flex-start;
+    align-items: center;
+    align-content: center;
+    flex-grow: 1;
     flex-shrink: 1;
     min-height: 0;
+    padding-top: 8px;
+    overflow: visible;
 }
 
-/* ---- one member ---- */
 .picker-card {
     flex-direction: column;
     flex-shrink: 0;
-    margin-bottom: 10px;
-    padding: 6px 8px 8px 8px;
-    border-width: 1px;
-    border-bottom-width: 3px;
-    border-color: rgba(52, 89, 96, 0.55);
-    border-bottom-color: rgba(0, 0, 0, 0);
-    border-radius: 4px;
-    background-color: rgba(11, 30, 38, 0.72);
-}
-
-.picker-card-active {
-    background-color: rgba(20, 62, 71, 0.72);
-    border-color: rgba(94, 158, 154, 0.55);
+    margin-bottom: 8px;
+    padding: 0;
+    border-width: 0;
+    overflow: visible;
+    background-color: rgba(0, 0, 0, 0);
+    transition-property: translate, scale, opacity;
+    transition-duration: 0.16s, 0.16s, 0.14s;
+    transition-timing-function: ease-out;
+    translate: 0 0;
+    scale: 1 1;
 }
 
 .picker-card:hover {
-    background-color: #27535b;
-    border-color: #77b9ad;
+    translate: 0 -4px;
 }
 
 .picker-card-cursor,
 .picker-card-cursor:hover {
-    border-color: #ff9e47;
-    border-bottom-color: #ff9e47;
-    background-color: #214a52;
+    translate: 0 -10px;
+    scale: 1.035 1.035;
 }
 
 .picker-card-greyed,
 .picker-card-greyed:hover {
-    opacity: 0.45;
-    background-color: rgba(22, 30, 34, 0.65);
-    border-color: rgba(80, 96, 100, 0.45);
+    opacity: 0.56;
+    translate: 0 0;
 }
 
 .picker-card-cursor.picker-card-greyed,
 .picker-card-cursor.picker-card-greyed:hover {
-    border-color: #ff9e47;
-    border-bottom-color: #ff9e47;
+    opacity: 0.78;
+    translate: 0 -6px;
 }
 
+/* Completely transparent 3D figure viewport: no box behind the character. */
 .picker-model {
     width: 100%;
-    height: 220px;
-    margin-bottom: 6px;
-    border-radius: 3px;
-    background-color: rgb(10, 30, 40);
+    height: 340px;
+    margin-bottom: -10px;
+    overflow: visible;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+/* ---- Sleek obsidian-glass stat plinth anchored under the character's feet ---- */
+.picker-plinth {
+    position: relative;
+    flex-direction: column;
+    padding: 7px 10px 8px 10px;
+    background-color: rgba(8, 13, 22, 0.72);
+    border-top-width: 2px;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+    border-top-color: rgba(185, 200, 215, 0.24);
+    border-left-color: rgba(185, 200, 215, 0.08);
+    border-right-color: rgba(185, 200, 215, 0.08);
+    border-bottom-color: rgba(185, 200, 215, 0.12);
+    border-radius: 2px;
+    transition-property: background-color, border-top-color;
+    transition-duration: 0.15s;
+}
+
+.picker-card-active .picker-plinth {
+    background-color: rgba(11, 20, 32, 0.78);
+    border-top-color: rgba(168, 205, 212, 0.48);
+}
+
+.picker-card:hover .picker-plinth {
+    background-color: rgba(18, 28, 42, 0.84);
+    border-top-color: rgba(226, 218, 196, 0.72);
+}
+
+.picker-card-cursor .picker-plinth,
+.picker-card-cursor:hover .picker-plinth {
+    background-color: rgba(16, 22, 34, 0.88);
+    border-top-color: #f0c97a;
+    border-left-color: rgba(240, 201, 122, 0.26);
+    border-right-color: rgba(240, 201, 122, 0.26);
+    border-bottom-color: rgba(240, 201, 122, 0.34);
+}
+
+/* Subtle centered antique-gold diamond marker crowning the focused companion's plinth. */
+.picker-cursor-pip {
+    position: absolute;
+    top: -5px;
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    margin-left: -4px;
+    rotate: 45deg;
+    background-color: #f4d38b;
+    border-width: 1px;
+    border-color: rgba(16, 20, 28, 0.85);
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 0.14s;
+}
+
+.picker-card-cursor .picker-cursor-pip {
+    opacity: 1;
+}
+
+.picker-plinth-top {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 4px;
+}
+
+.picker-name-row {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+/* Frontline active battle party diamond dot (first 3 party members). */
+.picker-party-dot {
+    width: 5px;
+    height: 5px;
+    margin-right: 6px;
+    flex-shrink: 0;
+    rotate: 45deg;
+    background-color: rgba(150, 170, 185, 0.25);
+}
+
+.picker-card-active .picker-party-dot {
+    background-color: #e8c47a;
 }
 
 .picker-name {
     margin: 0;
     padding: 0;
-    font-size: 18px;
-    color: #f2f7f3;
+    font-size: 16px;
+    color: #ebe8e0;
     -unity-font-style: bold;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
+.picker-card-cursor .picker-name {
+    color: #fae3b0;
+}
+
 .picker-level {
-    margin: 0 0 4px 0;
+    margin: 0 0 0 6px;
     padding: 0;
-    font-size: 13px;
-    color: #9fd0c4;
+    font-size: 11px;
+    color: rgba(196, 208, 218, 0.72);
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.picker-card-cursor .picker-level {
+    color: #dfc38d;
+}
+
+.picker-stat-row {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-top: 2px;
+}
+
+.picker-stat-tag {
+    margin: 0;
+    padding: 0;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    color: rgba(175, 192, 206, 0.72);
+    -unity-font-style: bold;
     white-space: nowrap;
 }
 
 .picker-hp,
 .picker-mp {
-    margin: 2px 0 0 0;
+    margin: 0;
     padding: 0;
-    font-size: 14px;
-    color: #dcebe5;
+    font-size: 12px;
+    color: #e2eaf0;
     white-space: nowrap;
 }
 
 .picker-bar {
-    height: 4px;
+    height: 3px;
     margin-top: 2px;
-    border-radius: 2px;
-    background-color: rgba(0, 0, 0, 0.45);
+    margin-bottom: 2px;
+    border-radius: 1px;
+    background-color: rgba(255, 255, 255, 0.12);
     overflow: hidden;
 }
 
 .picker-hp-bar {
     height: 100%;
-    background-color: #7ee3a6;
+    background-color: #77d8a3;
+}
+
+.picker-hp-low {
+    background-color: #f0a856;
+}
+
+.picker-hp-ko {
+    background-color: #d95c5c;
 }
 
 .picker-mp-bar {
     height: 100%;
-    background-color: #7eb8ff;
+    background-color: #7cb6f5;
 }
 
+/* ---- Clean bottom navigation bar ---- */
 .picker-footer {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     flex-shrink: 0;
-    padding-top: 8px;
+    padding-top: 10px;
     border-top-width: 1px;
-    border-top-color: #345960;
+    border-top-color: rgba(232, 196, 122, 0.24);
 }
 
 .picker-hint {
     margin: 0;
     padding: 0;
-    font-size: 14px;
-    color: #9fc8bf;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+    color: rgba(215, 224, 232, 0.80);
 }
 
 .picker-back {
     margin: 0;
-    padding: 4px 16px;
-    font-size: 15px;
-    color: #e8f3ef;
-    background-color: rgba(20, 52, 60, 0.92);
+    padding: 5px 20px;
+    font-size: 14px;
+    letter-spacing: 1px;
+    color: #f2e6cc;
+    background-color: rgba(14, 20, 32, 0.76);
     border-width: 1px;
-    border-color: #5e9e9a;
-    border-radius: 3px;
+    border-color: rgba(232, 196, 122, 0.45);
+    border-radius: 2px;
+    transition-property: background-color, border-color;
+    transition-duration: 0.14s;
 }
 
 .picker-back:hover {
-    background-color: #2d6670;
+    background-color: rgba(34, 42, 58, 0.90);
+    border-color: #f4d38b;
 }
 
-/* ---- member strip (a page's top) ---- */
+/* ---- Compact member strip (inside member pages) ---- */
 .picker-strip {
     flex-direction: row;
     align-items: flex-end;
     flex-shrink: 0;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
     padding-bottom: 6px;
     border-bottom-width: 1px;
-    border-bottom-color: #345960;
+    border-bottom-color: rgba(232, 196, 122, 0.28);
 }
 
 .picker-strip-item {
     flex-direction: column;
     align-items: center;
     margin-right: 6px;
-    padding: 3px;
-    border-width: 1px;
-    border-color: rgba(52, 89, 96, 0.55);
-    border-radius: 3px;
-    background-color: rgba(11, 30, 38, 0.72);
+    padding: 3px 5px 4px 5px;
+    border-width: 0;
+    border-bottom-width: 2px;
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+    border-radius: 2px;
+    background-color: rgba(10, 18, 28, 0.38);
+    transition-property: background-color, border-bottom-color;
+    transition-duration: 0.14s;
 }
 
 .picker-strip-item:hover {
-    background-color: #27535b;
-    border-color: #77b9ad;
+    background-color: rgba(24, 38, 52, 0.64);
+    border-bottom-color: rgba(232, 196, 122, 0.55);
 }
 
 .picker-strip-model {
-    width: 44px;
+    width: 50px;
     height: 64px;
-    background-color: rgb(10, 30, 40);
+    background-color: rgba(0, 0, 0, 0);
 }
 
 .picker-strip-name {
     margin: 0;
     padding: 0;
     font-size: 11px;
-    color: #cfe5de;
+    color: rgba(215, 228, 234, 0.82);
     white-space: nowrap;
 }
 
 .picker-strip-current,
 .picker-strip-current:hover {
-    border-color: #ff9e47;
-    background-color: #214a52;
+    border-bottom-color: #f0c97a;
+    background-color: rgba(20, 30, 44, 0.72);
 }
 
 .picker-strip-current .picker-strip-model {
-    width: 84px;
+    width: 96px;
     height: 122px;
 }
 
 .picker-strip-current .picker-strip-name {
-    font-size: 14px;
-    color: #ffe1aa;
+    font-size: 13px;
+    color: #fae3b0;
     -unity-font-style: bold;
 }
 
-/* ---- Classic (PS2 navy) ---- */
-.picker-classic .ui-panel {
-    background-color: rgba(10, 14, 40, 0.94);
-    border-color: #8a8fb8;
-    border-top-color: #c9cde8;
-    border-radius: 0;
+/* ---- Classic look (PS2 navy palette, still frameless transparent 3D figures) ---- */
+.picker-classic .picker-panel {
+    background-color: rgba(8, 12, 38, 0.90);
 }
 
-.picker-classic .picker-header,
-.picker-classic .picker-footer {
-    border-color: #5a5f88;
+.picker-classic .picker-title-accent {
+    background-color: #fff27a;
+    border-radius: 0;
 }
 
 .picker-classic .picker-title {
@@ -268,42 +417,54 @@
     color: #c9cde8;
 }
 
-.picker-classic .picker-card,
-.picker-classic .picker-strip-item {
+.picker-classic .picker-header-rule,
+.picker-classic .picker-footer {
+    border-color: rgba(138, 143, 184, 0.45);
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.picker-classic .picker-header-rule {
+    background-color: rgba(138, 143, 184, 0.55);
+}
+
+.picker-classic .picker-plinth {
     border-radius: 0;
-    background-color: rgba(10, 14, 42, 0.82);
-    border-color: #3a3f6b;
+    background-color: rgba(10, 14, 44, 0.86);
+    border-top-color: #5a639c;
+    border-left-color: #3a3f6b;
+    border-right-color: #3a3f6b;
+    border-bottom-color: #3a3f6b;
 }
 
-.picker-classic .picker-card-active {
-    background-color: rgba(24, 42, 102, 0.82);
-    border-color: #6b7ab8;
+.picker-classic .picker-card-active .picker-plinth {
+    background-color: rgba(18, 30, 82, 0.88);
+    border-top-color: #8a98db;
 }
 
-.picker-classic .picker-card:hover,
-.picker-classic .picker-strip-item:hover {
-    background-color: rgba(42, 52, 120, 0.9);
-    border-color: #a9b0db;
+.picker-classic .picker-card:hover .picker-plinth {
+    background-color: rgba(34, 46, 114, 0.92);
+    border-top-color: #c9cde8;
 }
 
-.picker-classic .picker-card-cursor,
-.picker-classic .picker-card-cursor:hover,
-.picker-classic .picker-strip-current,
-.picker-classic .picker-strip-current:hover {
-    border-color: #ff9e47;
-    background-color: rgba(36, 50, 130, 0.92);
+.picker-classic .picker-card-cursor .picker-plinth,
+.picker-classic .picker-card-cursor:hover .picker-plinth {
+    background-color: rgba(30, 44, 120, 0.94);
+    border-top-color: #ffd866;
+    border-left-color: #9ba5d6;
+    border-right-color: #9ba5d6;
+    border-bottom-color: #9ba5d6;
 }
 
-.picker-classic .picker-card-greyed,
-.picker-classic .picker-card-greyed:hover {
-    opacity: 0.45;
-    background-color: rgba(18, 20, 36, 0.8);
+.picker-classic .picker-cursor-pip {
+    background-color: #ffd866;
 }
 
-.picker-classic .picker-model,
-.picker-classic .picker-strip-model {
-    border-radius: 0;
-    background-color: rgb(10, 14, 42);
+.picker-classic .picker-card-active .picker-party-dot {
+    background-color: #fff27a;
+}
+
+.picker-classic .picker-card-cursor .picker-name {
+    color: #fff27a;
 }
 
 .picker-classic .picker-strip,
@@ -311,8 +472,31 @@
     border-bottom-color: #5a5f88;
 }
 
+.picker-classic .picker-strip-item {
+    border-radius: 0;
+    background-color: rgba(10, 14, 44, 0.55);
+    border-bottom-color: #3a3f6b;
+}
+
+.picker-classic .picker-strip-item:hover {
+    background-color: rgba(34, 46, 114, 0.82);
+    border-bottom-color: #a9b0db;
+}
+
+.picker-classic .picker-strip-current,
+.picker-classic .picker-strip-current:hover {
+    background-color: rgba(30, 44, 120, 0.90);
+    border-bottom-color: #ffd866;
+}
+
 .picker-classic .picker-back {
     border-radius: 0;
-    background-color: rgba(18, 24, 70, 0.95);
+    color: #eef1ff;
+    background-color: rgba(16, 22, 68, 0.92);
     border-color: #8a8fb8;
+}
+
+.picker-classic .picker-back:hover {
+    background-color: rgba(36, 48, 124, 0.95);
+    border-color: #ffd866;
 }

@@ -17,13 +17,15 @@ namespace FFXU.Runtime.UI.PartyPicker
     }
 
     /// <summary>
-    /// The decoded <c>"FXPP"</c> v1 record (<c>native/include/ffx_unity_party_picker.h</c>, lane B150): read in place,
-    /// no allocation.
+    /// The decoded <c>"FXPP"</c> v2 record (<c>native/include/ffx_unity_party_picker.h</c>, lane B150): read in place,
+    /// no allocation. Also decodes v1 (64 bytes) with zeroed weapon/armour models.
     /// </summary>
     public sealed class PartyPickerState
     {
-        public const ushort WireVersion = 1;
-        public const int WireBytes = 64;
+        public const ushort WireVersionV1 = 1;
+        public const int WireBytesV1 = 64;
+        public const ushort WireVersion = 2;
+        public const int WireBytes = 96;
         public const int MaxRows = 8;
         public const byte FlagInputReady = 0x01;
         public const byte FlagSingle = 0x02;
@@ -44,6 +46,10 @@ namespace FFXU.Runtime.UI.PartyPicker
         public readonly byte[] Players = new byte[MaxRows];
         public readonly byte[] MemberFlags = new byte[MaxRows];
         public readonly ushort[] Models = new ushort[MaxRows];
+        /// <summary>Equipped weapon 3D model ids (<c>0x4000 | n</c>, 0 none).</summary>
+        public readonly ushort[] WeaponModels = new ushort[MaxRows];
+        /// <summary>Equipped armour 3D model ids (<c>0x4000 | n</c>, 0 none).</summary>
+        public readonly ushort[] ArmourModels = new ushort[MaxRows];
 
         public PartyPickerState() { Clear(); }
 
@@ -56,16 +62,27 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             Update = 0; Mode = PickerMode.None; Flags = 0; Rows = 0; Selectable = 0; PartyMask = 0; Cursor = -1;
             Option = 0; CtrlState = 0; TargetMask = 0;
-            for (int i = 0; i < MaxRows; i++) { Players[i] = 0xff; MemberFlags[i] = 0; Models[i] = 0; }
+            for (int i = 0; i < MaxRows; i++)
+            {
+                Players[i] = 0xff; MemberFlags[i] = 0; Models[i] = 0;
+                WeaponModels[i] = 0; ArmourModels[i] = 0;
+            }
         }
 
-        /// <summary>Decodes <paramref name="b"/> (its first <paramref name="length"/> bytes); false (and cleared) if it is not a v1 record.</summary>
+        /// <summary>Decodes <paramref name="b"/> (its first <paramref name="length"/> bytes); false (and cleared) if it is not a v1/v2 record.</summary>
         public bool Decode(byte[] b, int length)
         {
-            if (b == null || length < WireBytes || b.Length < WireBytes || b[0] != 'F' || b[1] != 'X' || b[2] != 'P' || b[3] != 'P'
-                || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(4)) != WireVersion
-                || BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(6)) != WireBytes
+            if (b == null || length < WireBytesV1 || b.Length < WireBytesV1 || b[0] != 'F' || b[1] != 'X' || b[2] != 'P' || b[3] != 'P'
                 || b[12] > (byte)PickerMode.Page)
+            {
+                Clear();
+                return false;
+            }
+            ushort ver = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(4));
+            ushort bytes = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(6));
+            bool isV2 = ver == WireVersion && bytes == WireBytes && length >= WireBytes && b.Length >= WireBytes;
+            bool isV1 = ver == WireVersionV1 && bytes == WireBytesV1;
+            if (!isV1 && !isV2)
             {
                 Clear();
                 return false;
@@ -87,6 +104,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Players[i] = used ? b[28 + i] : (byte)0xff;
                 MemberFlags[i] = used ? b[36 + i] : (byte)0;
                 Models[i] = used ? BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(44 + 2 * i)) : (ushort)0;
+                WeaponModels[i] = used && isV2 ? BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(64 + 2 * i)) : (ushort)0;
+                ArmourModels[i] = used && isV2 ? BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(80 + 2 * i)) : (ushort)0;
             }
             return true;
         }

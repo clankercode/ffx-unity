@@ -22,6 +22,7 @@ using FFXU.Runtime.Looks.ModelDetail;
 using FFXU.Runtime.Looks.Upscale;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.SphereGrid;
 using FFXU.Runtime.UI.Text;
 using FFXU.Tests;
 using NUnit.Framework;
@@ -152,6 +153,8 @@ public sealed class RealDataIsolation
         SkipFmvButton.ForcedEnabled = null;
         OptionsPanel.SkipFmvArgForTest = null;
         OptionsPanel.MessageSkipArgForTest = null;
+        OptionsPanel.ApShareArgForTest = null;
+        OptionsPanel.ApShareFlagForTest = false;
         OptionsPanel.ResetDisplayForTest();
         BackgroundPower.TestUnityFocus = null;
         BackgroundPower.TestProbe = null;
@@ -162,6 +165,8 @@ public sealed class RealDataIsolation
         ClickToMoveController.Forced = null;
         RagdollDirector.Forced = null;
         SaveLibrary.StepForTest = null;
+        SphereGridBackgroundRules.ResetForTest();
+        GameInput.SuppressGameMouse = false;
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
     }
 }
