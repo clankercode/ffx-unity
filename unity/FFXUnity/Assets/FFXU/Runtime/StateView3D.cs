@@ -881,7 +881,7 @@ namespace FFXU.Runtime
                         int e = descs[i].Element;
                         if (e < 0 || e >= a.Bones.Count) continue;
                         var raw = RowMajor(a.Bones[e].Matrix);
-                        if (raw == Matrix4x4.identity || !new Pose(raw).Solid) continue;
+                        if (raw == Matrix4x4.identity || !Pose.FromBoneMatrix(raw).Solid) continue;
                         var drawn = toC * b.BoneTransform(i).localToWorldMatrix;
                         var gameC = RetargetGameC(a, prev, alpha, e, out float stepDeg, out var slerpRot);
                         var (ang, dist) = Animation.RetargetReport.Error(drawn, gameC);
@@ -3042,7 +3042,7 @@ namespace FFXU.Runtime
                 {
                     var (_, parent, element, rest) = _bones[i];
                     var p = parent < 0 ? Matrix4x4.identity : _globals[parent];
-                    bool parentSnap = parent >= 0 && (into[parent].Snap || Mathf.Abs(p.determinant) <= NativePose.BlendMinDet);
+                    bool parentSnap = parent >= 0 && (into[parent].Snap || PoseBlend.NeedsSnapDet(p.determinant));
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
                     {
@@ -3138,11 +3138,20 @@ namespace FFXU.Runtime
                     // Lane R5 mixes an override in from that same rest pose.
                     if (!_present[i].Solid)
                     {
-                        SetLocal(_bones[i].Target, mix ? Pose.Interpolate(_rest[i], new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight) : _rest[i]);
+                        if (mix)
+                        {
+                            var os = over!.Scale[i];
+                            SetLocal(_bones[i].Target, Pose.Interpolate(_rest[i], new Pose(over.Position[i], os, over.Rotation[i], PoseBlend.NeedsSnapDet(os.x * os.y * os.z)), over.Weight));
+                        }
+                        else SetLocal(_bones[i].Target, _rest[i]);
                         continue;
                     }
                     var pose = blend ? Pose.Interpolate(_past[i],_present[i],alpha) : _present[i];
-                    if (mix) pose = Pose.Interpolate(pose, new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight);
+                    if (mix)
+                    {
+                        var os = over!.Scale[i];
+                        pose = Pose.Interpolate(pose, new Pose(over.Position[i], os, over.Rotation[i], PoseBlend.NeedsSnapDet(os.x * os.y * os.z)), over.Weight);
+                    }
                     SetLocal(_bones[i].Target,pose);
                     posed++;
                 }

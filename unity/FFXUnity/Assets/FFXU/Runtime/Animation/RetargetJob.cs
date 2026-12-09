@@ -271,6 +271,12 @@ namespace FFXU.Runtime.Animation
                         GlobalRotation[bi] = math.normalize(math.mul(pr, b.RestRotation));
                         GlobalPosition[bi] = pp + math.rotate(pr, b.RestPosition * ps);
                         GlobalScale[bi] = ps * b.RestScale;
+                        if (Output[p].Solid == NativePose.SnapOnly)
+                        {
+                            var childOut = Output[bi];
+                            childOut.Solid = NativePose.SnapOnly;
+                            Output[bi] = childOut;
+                        }
                     }
                 }
             }
@@ -334,11 +340,10 @@ namespace FFXU.Runtime.Animation
                 {
                     e = Blend(past, present, task.Alpha, forceSnap, out snapped);
                     hidden = e.Hidden != 0;
-                    bool pastCollapsed = past.Hidden != 0 || past.Snap != 0;
-                    bool curCollapsed = present.Hidden != 0 || present.Snap != 0;
-                    snapOnly = forceSnap || snapped || pastCollapsed || curCollapsed;
-                    // True when the element switched hand or transitioned between solid and collapsed (not permanently hidden).
-                    transSnap = forceSnap || (pastCollapsed != curCollapsed) || (!pastCollapsed && !curCollapsed && snapped);
+                    bool bothHidden = past.Hidden != 0 && present.Hidden != 0;
+                    snapOnly = forceSnap || snapped || past.Hidden != 0 || past.Snap != 0 || present.Hidden != 0 || present.Snap != 0;
+                    // True whenever the element snapped unless it was permanently hidden on both updates.
+                    transSnap = forceSnap || (snapped && !bothHidden);
                     return true;
                 }
             }
@@ -393,6 +398,17 @@ namespace FFXU.Runtime.Animation
                             return true;
                         }
                     }
+                }
+            }
+            if (task.Blend != 0 && aimSnapped && !forceSnap)
+            {
+                int eIdx = task.ElementStart + slot;
+                var curE = task.PresentInBuf1 != 0 ? Buf1[eIdx] : Buf0[eIdx];
+                var pastE = task.PresentInBuf1 != 0 ? Buf0[eIdx] : Buf1[eIdx];
+                if (curE.Has != 0 && pastE.Has != 0)
+                {
+                    dirC = aim.Position - (PoseBlend.PickFirst(task.Alpha) ? pastE.Position : curE.Position);
+                    return true;
                 }
             }
             dirC = aim.Position - blendedPos;
