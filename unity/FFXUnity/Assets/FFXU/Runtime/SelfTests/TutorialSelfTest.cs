@@ -40,7 +40,7 @@ namespace FFXU.Runtime
         private string _mode = "play";
         private string? _shots;
         private int _map, _entrance, _worker;
-        private double _costSeconds;
+        private double _costSeconds, _skipAfterSeconds;
         private Phase _phase;
         private double _started, _phaseAt, _nextTap, _nextTalk, _tutorialAt, _probeAt, _stableAt, _skipRetryAt, _readyAt, _idleSince, _nextStatus;
         private ulong _probe;
@@ -67,11 +67,12 @@ namespace FFXU.Runtime
             _entrance = Number(GameSettings.Arg("tutorial-entrance"), 0);
             _worker = Number(GameSettings.Arg("tutorial-worker"), 11);
             _costSeconds = Math.Min(20, Math.Max(0, GameSettings.Int("tutorial-cost", 0)));
+            _skipAfterSeconds = Math.Min(60, Math.Max(0, GameSettings.Int("tutorial-skip-after", 0)));
             string? shots = GameSettings.Arg("tutorial-shots");
             _shots = shots == null ? null : Path.IsPathRooted(shots) ? Path.GetFullPath(shots) : Path.Combine(Paths.Data, shots);
             _started = Time.realtimeSinceStartupAsDouble;
             Debug.Log($"ffx selftest tutorial: mode {_mode} map 0x{_map:x} entrance {_entrance} worker {_worker} " +
-                $"shots {_shots ?? "(none)"} cost {_costSeconds}s look {GameSettings.Arg("look") ?? "(saved)"}");
+                $"shots {_shots ?? "(none)"} cost {_costSeconds}s skipAfter {_skipAfterSeconds}s look {GameSettings.Arg("look") ?? "(saved)"}");
         }
 
         private static int Number(string? text, int fallback)
@@ -254,7 +255,7 @@ namespace FFXU.Runtime
             }
             if (!tutorial)
             {
-                Debug.Log($"ffx selftest tutorial: tutorial closed after {now - _tutorialAt:F1}s, {_steps} steps, {_taps} taps, {_cancels} cancels");
+                Debug.Log($"ffx selftest tutorial: tutorial closed after {now - _tutorialAt:F1}s, {_steps} steps, {_taps} taps, {_cancels} cancels, skipping={ui.Pause.Skipping}, lastStop={ui.Pause.LastSkipStop}");
                 if (_phase == Phase.Tutorial) Enter(Phase.After, now);
                 return;
             }
@@ -268,17 +269,29 @@ namespace FFXU.Runtime
             switch (_mode)
             {
                 case "skip":
-                    if (_skipStarted || now < _nextTap) break;
+                    if (_skipStarted) break;
+                    if (_skipAfterSeconds > 0 && now - _tutorialAt < _skipAfterSeconds)
+                    {
+                        // advance the tutorial until the requested mid-tutorial moment before skipping
+                        if (now >= _nextTap && AnyWaiting(s))
+                        {
+                            host.TapUpdates(Confirm, 2);
+                            _taps++;
+                            _nextTap = now + 0.8;
+                        }
+                        break;
+                    }
+                    if (now < _nextTap) break;
                     if (now >= _skipRetryAt)
                     {
                         _skipRetryAt = now + 1;
                         var button = SkipTutorialButton.Instance;
                         if (button == null) { Finish(false, "no Skip tutorial button"); return; }
-                        Debug.Log($"ffx selftest tutorial: button visible={button.IsVisible} before the press");
+                        Debug.Log($"ffx selftest tutorial: button visible={button.IsVisible} before the press (elapsed={now - _tutorialAt:F1}s)");
                         _skipResult = button.Skip();
                         Debug.Log($"ffx selftest tutorial: Skip tutorial pressed: {_skipResult}");
                         if (_skipResult == CutsceneSkip.TriggerResult.Started) _skipStarted = true;
-                        else if (now - _tutorialAt > 20) { Finish(false, $"Skip tutorial never started ({_skipResult})"); return; }
+                        else if (now - _tutorialAt > _skipAfterSeconds + 20) { Finish(false, $"Skip tutorial never started ({_skipResult})"); return; }
                     }
                     break;
                 case "auto":
@@ -388,7 +401,7 @@ namespace FFXU.Runtime
         internal static string StateLine(Snapshot s)
         {
             var sb = new StringBuilder();
-            sb.Append($"story={s.World.Story} map=0x{s.World.Map:x} gil={s.Save.Gil} party=");
+            sb.Append($"story={s.World.Story} map=0x{s.World.Map:x} gil={s.Save.Gil} mainCursor={s.Menus.MainCursor} party=");
             foreach (byte b in s.Save.Frontline) sb.Append(b.ToString("x2"));
             sb.Append('/');
             foreach (byte b in s.Save.Backline) sb.Append(b.ToString("x2"));
@@ -401,8 +414,10 @@ namespace FFXU.Runtime
             foreach (var m in s.Save.Members)
             {
                 if (!m.Joined) continue;
-                sb.Append($" m{m.Index}:hp{m.MaxHp}/mp{m.MaxMp}/ap{m.Ap}/{m.TotalAp}/st");
+                sb.Append($" m{m.Index}:hp{m.MaxHp}/mp{m.MaxMp}/ap{m.Ap}/{m.TotalAp}/w{m.Weapon:x2}a{m.Armour:x2}g{m.WeaponGear.NameId:x4}/od{m.OverdriveMode:x2}:{m.OverdriveModes:x}/st");
                 foreach (byte b in m.Stats) sb.Append(b.ToString("x2"));
+                sb.Append("/ab");
+                foreach (ushort a in m.WeaponGear.Abilities) sb.Append(a.ToString("x4"));
                 sb.Append("/cmd");
                 foreach (byte b in m.Commands) sb.Append(b.ToString("x2"));
             }
@@ -420,6 +435,7 @@ namespace FFXU.Runtime
             if (_blankLongest > BlankLimitSeconds) { Finish(false, $"a tutorial step was blank for {_blankLongest:F2}s"); return; }
             if (_mode == "skip" && !_skipStarted) { Finish(false, "the skip never started"); return; }
             if (_mode == "auto" && !_skipStarted) { Finish(false, "the auto-skip never started"); return; }
+            if ((_mode == "skip" || _mode == "auto") && ui.Pause.Skipping) { Finish(false, "the tutorial skip did not stop after the tutorial closed"); return; }
             if (_mode == "play" && _skipStarted) { Finish(false, "a skip started in a played run"); return; }
             Finish(true, $"tutorial {_mode} complete");
         }
@@ -435,11 +451,13 @@ namespace FFXU.Runtime
             var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
             var render = Recorder("CPU Render Thread Frame Time");
             var gpu = Recorder("GPU Frame Time");
+            var gc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
             var timings = new FrameTiming[1];
             var mainMs = new List<double>(4096);
             var renderMs = new List<double>(4096);
             var gpuMs = new List<double>(4096);
             var gapMs = new List<double>(4096);
+            var gcBytes = new List<double>(4096);
             long ticks0 = ExtraMenuPage.RenderTicks;
             int renders0 = ExtraMenuPage.Renders;
             try
@@ -462,30 +480,43 @@ namespace FFXU.Runtime
                         if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
                     }
                     if (g > 0) gpuMs.Add(g);
+                    if (gc.Valid && gc.Count > 0) gcBytes.Add(gc.LastValue);
                 }
                 int renders = ExtraMenuPage.Renders - renders0;
                 double pageMs = (ExtraMenuPage.RenderTicks - ticks0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                 double pageMean = renders == 0 ? 0 : pageMs / renders;
                 Debug.Log($"ffx selftest tutorial: cost {label} frames={gapMs.Count} pageOpen={ui.Field.AnyPageOpen}: " +
-                    $"mainWork {Stat(mainMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)}; page renders={renders} " +
+                    $"mainWork {Stat(mainMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)}, gc {StatBytes(gcBytes)}; page renders={renders} " +
                     FormattableString.Invariant($"mean={pageMean:F4}ms") +
                     $" ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
             }
             finally
             {
-                main.Dispose(); wait.Dispose(); gfxWait.Dispose(); render.Dispose(); gpu.Dispose();
+                main.Dispose(); wait.Dispose(); gfxWait.Dispose(); render.Dispose(); gpu.Dispose(); gc.Dispose();
                 Application.targetFrameRate = savedRate;
                 _measuring = false;
             }
         }
 
-        private static ProfilerRecorder Recorder(string name)
+        private static ProfilerRecorder Recorder(string name) => Recorder(ProfilerCategory.Render, name);
+
+        private static ProfilerRecorder Recorder(ProfilerCategory cat, string name)
         {
-            try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, name, 1); }
+            try { return ProfilerRecorder.StartNew(cat, name, 1); }
             catch (ArgumentException) { return default; }
         }
 
         private static double Last(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+
+        private static string StatBytes(List<double> values)
+        {
+            if (values.Count == 0) return "n/a";
+            double sum = 0;
+            foreach (double v in values) sum += v;
+            values.Sort();
+            double p95 = values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.95 * values.Count) - 1)];
+            return FormattableString.Invariant($"mean {sum / values.Count:F0} p95 {p95:F0} B");
+        }
 
         private static string Stat(List<double> values)
         {
