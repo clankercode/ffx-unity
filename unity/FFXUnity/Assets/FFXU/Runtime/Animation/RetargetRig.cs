@@ -529,6 +529,20 @@ namespace FFXU.Runtime.Animation
                 cache.CurOf = a;
                 _via[element] = cache;
             }
+            else if (previous != null && !cache.HasPrev)
+            {
+                var prevElem = RetargetRig.Decode(previous, element);
+                RetargetElement prevVia;
+                if (!batchFresh || !PastValid || cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out _, out prevVia))
+                    prevVia = RetargetRig.Decode(previous, cache.Via);
+                cache.HasPrev = prevElem.Has != 0 && prevElem.Hidden == 0 && prevVia.Has != 0 && prevVia.Hidden == 0;
+                if (cache.HasPrev)
+                {
+                    cache.PrevElem = prevElem;
+                    RelativePose(prevVia, prevElem, out cache.PrevRelPos, out cache.PrevRelRot);
+                }
+                _via[element] = cache;
+            }
             if (!cache.HasCur || !MappedFrame(cache.Via, shown, out var viaPos, out var viaRot)) return false;
             Vector3 relPos;
             Quaternion relRot;

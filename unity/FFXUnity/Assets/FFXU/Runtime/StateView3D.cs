@@ -2018,6 +2018,16 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>Lane B173 (for self-tests): largest cloth/hair chain deflection angle across active replacements.</summary>
+        internal float MaxReplacementClothAngleDeg()
+        {
+            float best = 0f;
+            foreach (var n in _actors.Values)
+                if (n.ClothChains != null && n.ClothChains.LastMaxAngleDeg > best)
+                    best = n.ClothChains.LastMaxAngleDeg;
+            return best;
+        }
+
         /// <summary>
         /// Lane B166: a prop's root at <paramref name="rootAt"/>/<paramref name="rootTurn"/>, gripped in the frame of the
         /// game element at <paramref name="handAt"/>/<paramref name="handTurn"/>, carried onto the shown model's frame of

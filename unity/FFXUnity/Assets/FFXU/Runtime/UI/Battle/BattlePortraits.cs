@@ -564,6 +564,7 @@ namespace FFXU.Runtime.UI.Battle
             for (int i = 0; i < count; i++)
             {
                 var child = parent.GetChild(i);
+                if (Animation.ClothChainDriver.IsAutoClothBone(child.name)) continue;
                 float y = child.position.y;
                 if (y > bestY) { bestY = y; best = child; }
                 FindHighestDescendant(child, ref best, ref bestY);
