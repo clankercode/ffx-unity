@@ -97,7 +97,8 @@ namespace FFXU.Runtime
         // lane B191: --pose-idle (the census without fighting: the monsters idle while the command window waits),
         // --pose-battles=F,G,N;F,G,N;... (one battle after another in one process, each left as an escape) and
         // --pose-clip-still (the close-up clip holds its camera still in front instead of turning)
-        private bool _idle, _clipStill;
+        // lane B203: --pose-spikes-all extends SpikeCensus to all drawn actors (field + battle, party/HD/retargeted)
+        private bool _idle, _clipStill, _spikesAll;
         private readonly Queue<string> _battles = new();
         private int _battlesDone, _battlesSkipped;
         private readonly SelfTestProgress _stall = new("Pose");
@@ -124,6 +125,7 @@ namespace FFXU.Runtime
             if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             _sizeCheck = GameSettings.Flag("pose-size");
             _spikes = GameSettings.Int("pose-spikes", 0);
+            _spikesAll = GameSettings.Flag("pose-spikes-all");
             _idle = GameSettings.Flag("pose-idle");
             _clipStill = GameSettings.Flag("pose-clip-still");
             foreach (var part in (GameSettings.Arg("pose-battles") ?? "").Split(';'))
@@ -304,7 +306,7 @@ namespace FFXU.Runtime
                 case 2 when FindAeon(s) != null: Next(now); break;
                 // lane B160: the spike census, fighting (Attack on the first target) so the monsters move and die
                 case 10:
-                    _census.Sample(world, s, host.View.Alpha);
+                    _census.Sample(world, s, host.View.Alpha, _spikesAll);
                     if (!_idle && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
                     if (_closing) break;
                     if ((now - _spikesFrom >= _spikes || !s.World.Battle && now - _spikesFrom > 3) && _battles.Count > 0)
@@ -389,7 +391,18 @@ namespace FFXU.Runtime
                 }
             }
             TraceWatchActor(host, world, s);
-            if (now - _entered > _watch && !_watchClipping) { Report(host, s, "watch-end"); Finish(true, $"watched {_watch:F0} s, to {s.World.Level}: {_reports} report(s)"); return; }
+            if (_spikesAll) _census.Sample(world, s, host.View.Alpha, allActors: true);
+            if (now - _entered > _watch && !_watchClipping)
+            {
+                Report(host, s, "watch-end");
+                if (_spikesAll)
+                {
+                    foreach (var line in _census.Lines) Debug.Log($"ffx pose: spike {line}");
+                    Debug.Log($"ffx pose: spike census: {_census.Summary()}");
+                }
+                Finish(true, $"watched {_watch:F0} s, to {s.World.Level}: {_reports} report(s)" + (_spikesAll ? $"; {_census.Summary()}" : ""));
+                return;
+            }
             // --pose-fight chooses battle actions on purpose (in battle the game may report the player in control);
             // --pose-tap alone stays as it was: Confirm whenever the player has no control
             if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
