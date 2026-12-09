@@ -8,8 +8,8 @@ use super::with_game;
 use crate::game::Game;
 
 /// The newest update's mini-game: the reason in the low byte (0 none, 1 a raw-pad loop, 2 an Overdrive window,
-/// 3 a booster map, 4 a booster magic, 5 a game clock, 6 a blitzball match), the controller in bits 8..15 and the
-/// worker in bits 16..31 for 1 and 5.
+/// 3 a booster map, 4 a booster magic, 5 a game clock, 6 a blitzball match, 7 a challenge loop, 8 a patrol), the
+/// controller in bits 8..15 and the worker in bits 16..31 for 1, 5, 7 and 8.
 /// 0 without a game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_minigame_state(g: *mut Game) -> u32 {

@@ -74,6 +74,8 @@ namespace FFXU.Runtime.UI
             4 => "booster magic",
             5 => "a game clock",
             6 => "a blitzball match",
+            7 => "a challenge loop",
+            8 => "a patrol",
             _ => "none",
         };
     }

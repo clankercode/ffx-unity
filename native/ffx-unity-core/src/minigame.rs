@@ -22,6 +22,20 @@
 //! (`bltz0000`, already in the booster's table), and the tutorial starts in map 355 (`bltz0005`, also in the table),
 //! but its interactive drills jump to map 356 (`bltz0006`), which the booster's table leaves out (as is `bltz0002`,
 //! map 352, an unused copy). Matching those events by name covers all of them.
+//!
+//! Lane B177 (minigames-1x-3) adds the timed scenes with neither a clock nor a raw-pad loop. Two shapes, from a
+//! census of the 329 events and 361 monster scripts:
+//! - a challenge loop ([`CHALLENGE`]): a loop that waits a frame, reads the player live (the held pad, the stick or
+//!   the player's distance) and can start a battle inside the loop (`BtlLabelExe`, native `0x7002`), with no
+//!   `WaitForever` in it. Exactly two scenes: Gagazet's First Trial ring throw (mtgz0700 w22: miss and a battle
+//!   starts) and the falling icicles inside Sin (sins0500 w7-w22: one under you starts a battle).
+//! - a patrol ([`PATROL`]): a character worker whose touch entry (e5) starts a battle, while it runs an entry that
+//!   walks it (`MoveStart`, native `0x0018`). Exactly one scene: the guards of the Macalania Temple escape (mcyt0000
+//!   w11-w16), who walk their routes once and are parked on `WaitForever` the rest of the time. (B170's review named
+//!   maca0100/0200; those are the cutscenes before and after.)
+//!
+//! Bevelle's moving floor (bvyt1100) is not timed: hold a direction for 20 frames to step on, with no fail, battle
+//! or clock, the same as the cloister pedestals, so neither marker takes it.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -52,6 +66,11 @@ pub const BOOSTER_MAGIC: u8 = 4;
 pub const CLOCK: u8 = 5;
 /// A blitzball match or tutorial drill event runs (covers maps outside the booster's table, such as `bltz0006` map 356).
 pub const BLITZ: u8 = 6;
+/// A field worker runs a challenge loop: it reads the player each frame and starts a battle on a fail (Gagazet's
+/// ring throw, the icicles inside Sin).
+pub const CHALLENGE: u8 = 7;
+/// A guard that starts a battle on touch walks its route (the Macalania Temple escape).
+pub const PATROL: u8 = 8;
 
 /// `PadIsHeldRaw` and `PadIsPressedRaw`.
 pub const RAW_PAD_NATIVES: [u16; 2] = [0x0050, 0x0051];
@@ -59,6 +78,19 @@ pub const RAW_PAD_NATIVES: [u16; 2] = [0x0050, 0x0051];
 pub const WAIT_FRAMES: u16 = 0x0000;
 /// `MsgSetValue` (window, slot, kind, value): a number shown in a message window.
 pub const MSG_SET_VALUE: u16 = 0x009e;
+/// The natives that read the player live: `PadHeld`, `PadIsHeld`, `PadGetBindFlag` (stick), `PadGetAnalog`,
+/// `WorkerDistanceXZ` and `DistanceXZ`. (`PadIsPressed`, `0x004d`, the confirm press, is not one of them.)
+pub const PLAYER_READS: [u16; 6] = [0x0044, 0x004c, 0x0121, 0x0122, 0x00a5, 0x101a];
+/// `BtlLabelExe`: starts a battle.
+pub const BATTLE_START: u16 = 0x7002;
+/// `WaitForever`.
+pub const WAIT_FOREVER: u16 = 0x005f;
+/// `MoveStart`: a worker starts walking to its move target.
+pub const MOVE_START: u16 = 0x0018;
+/// The entry the game runs when the player touches a character worker.
+const TOUCH_ENTRY: usize = 5;
+/// `Worker::kind` of a character (actor) worker.
+const CHARACTER_WORKER: u16 = 1;
 
 /// `g_CurrentMapNo`, the map the booster checks.
 const CURRENT_MAP_NO: u32 = 0x012f_bc40;
@@ -82,6 +114,10 @@ pub struct Inputs {
     pub clock: bool,
     /// A blitzball match's event runs.
     pub blitz: bool,
+    /// A worker is inside a challenge loop ([`challenge_loops`]).
+    pub challenge: bool,
+    /// A guard that starts a battle on touch is walking ([`patrol_ranges`]).
+    pub patrol: bool,
 }
 
 /// Which mini-game runs ([`NONE`] for none): the game's own markers, in this order.
@@ -106,6 +142,12 @@ pub fn reason(i: &Inputs) -> u8 {
     }
     if i.blitz {
         return BLITZ;
+    }
+    if i.challenge {
+        return CHALLENGE;
+    }
+    if i.patrol {
+        return PATROL;
     }
     NONE
 }
@@ -169,14 +211,70 @@ pub fn clock_loops(script: &Script) -> Vec<Range<u32>> {
     })
 }
 
+/// The code ranges of every challenge loop: a loop that waits ([`WAIT_FRAMES`]), reads the player
+/// ([`PLAYER_READS`]) and can start a battle ([`BATTLE_START`]), and never parks ([`WAIT_FOREVER`]; an outer loop
+/// that parks once its round is over would hold x1 for good).
+#[must_use]
+pub fn challenge_loops(script: &Script) -> Vec<Range<u32>> {
+    loops_where(script, |body| {
+        let (mut wait, mut reads, mut battle) = (false, false, false);
+        for n in body.iter().filter_map(native_of) {
+            match n {
+                WAIT_FOREVER => return false,
+                WAIT_FRAMES => wait = true,
+                BATTLE_START => battle = true,
+                n if PLAYER_READS.contains(&n) => reads = true,
+                _ => {}
+            }
+        }
+        wait && reads && battle
+    })
+}
+
+/// The code ranges of every entry that walks a guard: in a character worker whose touch entry starts a battle, each
+/// other entry that calls `MoveStart` (from the entry's start to the next entry's).
+#[must_use]
+pub fn patrol_ranges(script: &Script) -> Vec<Range<u32>> {
+    let mut out = Vec::new();
+    for w in script.workers() {
+        if w.kind != CHARACTER_WORKER || w.entries.len() <= TOUCH_ENTRY {
+            continue;
+        }
+        let Ok(code) = script.decode(w.range.clone()) else {
+            continue;
+        };
+        // an entry runs to the next entry's start (entries share an offset when they are empty)
+        let end_of = |start: u32| {
+            w.entries.iter().copied().filter(|&e| e > start).min().unwrap_or(w.range.end).min(w.range.end)
+        };
+        let calls = |r: &Range<u32>, native: u16| {
+            code.iter().any(|i| r.contains(&i.offset) && native_of(i) == Some(native))
+        };
+        let touch = w.entries[TOUCH_ENTRY]..end_of(w.entries[TOUCH_ENTRY]);
+        if !calls(&touch, BATTLE_START) {
+            continue;
+        }
+        for (k, &e) in w.entries.iter().enumerate() {
+            let r = e..end_of(e);
+            if k == TOUCH_ENTRY || r == touch || r.is_empty() || out.contains(&r) {
+                continue;
+            }
+            if calls(&r, MOVE_START) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
 /// A worker inside one of `loops` (its PC as a code offset).
 #[must_use]
 pub fn inside(loops: &[Range<u32>], pc_offset: u32) -> bool {
     loops.iter().any(|r| r.contains(&pc_offset))
 }
 
-/// The newest update's [`reason`] (low byte) and, for [`RAW_PAD`] and [`CLOCK`], the controller (bits 8..15) and
-/// worker (bits 16..31) found in the loop.
+/// The newest update's [`reason`] (low byte) and, for [`RAW_PAD`], [`CLOCK`], [`CHALLENGE`] and [`PATROL`], the
+/// controller (bits 8..15) and worker (bits 16..31) found in the loop.
 static STATE: AtomicU32 = AtomicU32::new(0);
 
 /// The newest update's mini-game: [`reason`] in the low byte; see [`STATE`].
@@ -190,17 +288,23 @@ pub fn state() -> u32 {
 struct BlockLoops {
     raw_pad: Box<[Range<u32>]>,
     clock: Box<[Range<u32>]>,
+    challenge: Box<[Range<u32>]>,
+    patrol: Box<[Range<u32>]>,
 }
 
 #[derive(Default)]
 struct Watch {
-    /// Raw-pad and clock loops by script block (address, length), parsed once.
+    /// Each script block's marker loops by (address, length), parsed once.
     loops: HashMap<(u32, u32), Arc<BlockLoops>>,
     workers: Vec<LiveWorker>,
     last: u32,
-    /// Diagnostics (`FFXU_MINIGAME_PROFILE=b163`): only B163's markers, for the cost's before/after.
-    b163_only: bool,
+    /// Diagnostics (`FFXU_MINIGAME_PROFILE=b163|b170`): only the markers of that lane and before, for a cost's
+    /// before/after; [`LANE_NOW`] otherwise.
+    upto: u16,
 }
+
+/// The lane of the newest markers ([`Watch::upto`]).
+const LANE_NOW: u16 = 177;
 
 /// The block a worker runs and its length, as `atel_view` measures it.
 fn worker_block(mem: &ArenaMem, arena: &Arena, address: u32) -> Option<(u32, u32)> {
@@ -273,8 +377,14 @@ fn is_worker_running(mem: &ArenaMem, arena: &Arena, controller: u32, address: u3
     worker_runs(flags, flags2, mode, in_battle)
 }
 
-/// The first worker inside a raw-pad loop and the first inside a clock loop: (controller, index) each.
-type Found = (Option<(u32, u16)>, Option<(u32, u16)>);
+/// The first running worker inside each marker's loops: (controller, index).
+#[derive(Debug, Default, Clone, Copy)]
+struct Found {
+    raw: Option<(u32, u16)>,
+    clock: Option<(u32, u16)>,
+    challenge: Option<(u32, u16)>,
+    patrol: Option<(u32, u16)>,
+}
 
 impl Watch {
     fn scan(&mut self, arena: &Arc<Arena>, in_battle: bool) -> Found {
@@ -283,7 +393,7 @@ impl Watch {
         let mem = ArenaMem {
             arena: Arc::clone(arena),
         };
-        let (mut raw, mut clock) = (None, None);
+        let mut f = Found::default();
         for w in &self.workers {
             let Some(off) = w.pc_offset else { continue };
             if !is_worker_running(&mem, arena, w.controller, w.address, in_battle) {
@@ -300,20 +410,29 @@ impl Watch {
                     .map(|s| BlockLoops {
                         raw_pad: raw_pad_loops(&s).into(),
                         clock: clock_loops(&s).into(),
+                        challenge: challenge_loops(&s).into(),
+                        patrol: patrol_ranges(&s).into(),
                     })
                     .unwrap_or_default();
                 self.loops.insert(key, Arc::new(found));
             }
             let Some(l) = self.loops.get(&key) else { continue };
-            if raw.is_none() && inside(&l.raw_pad, off) {
-                raw = Some((w.controller, w.index));
+            let at = Some((w.controller, w.index));
+            if inside(&l.raw_pad, off) {
+                f.raw = at;
                 break;
             }
-            if !self.b163_only && clock.is_none() && inside(&l.clock, off) {
-                clock = Some((w.controller, w.index));
+            if self.upto >= 170 && f.clock.is_none() && inside(&l.clock, off) {
+                f.clock = at;
+            }
+            if self.upto >= 177 && f.challenge.is_none() && inside(&l.challenge, off) {
+                f.challenge = at;
+            }
+            if self.upto >= 177 && f.patrol.is_none() && inside(&l.patrol, off) {
+                f.patrol = at;
             }
         }
-        (raw, clock)
+        f
     }
 
     fn step(&mut self, arena: &Arc<Arena>) -> u32 {
@@ -321,7 +440,7 @@ impl Watch {
             arena: Arc::clone(arena),
         };
         let in_battle = ffx_battle::state::bridge::STATUS.get(&mem) == 1;
-        let (raw, clock) = self.scan(arena, in_battle);
+        let f = self.scan(arena, in_battle);
         let handle = ffx_system::instance::bridge::MAGIC_HANDLE.get(&mem);
         let inputs = Inputs {
             map: mem.read(CURRENT_MAP_NO),
@@ -332,16 +451,21 @@ impl Watch {
             battle_window_open: ffx_system::btl::bridge::BTL_WINDOW_OPEN.get(&mem) != 0,
             window_control: ffx_system::btl::bridge::WINDOW_CONTROL.get(&mem),
             overdrive: crate::overdrive::window().kind,
-            raw_pad: raw.is_some(),
-            clock: clock.is_some(),
-            blitz: !self.b163_only && blitz_event(arena),
+            raw_pad: f.raw.is_some(),
+            clock: f.clock.is_some(),
+            blitz: self.upto >= 170 && blitz_event(arena),
+            challenge: f.challenge.is_some(),
+            patrol: f.patrol.is_some(),
         };
         let r = reason(&inputs);
-        let (ctrl, index) = match r {
-            RAW_PAD => raw.unwrap_or((0, 0)),
-            CLOCK => clock.unwrap_or((0, 0)),
-            _ => (0, 0),
+        let at = match r {
+            RAW_PAD => f.raw,
+            CLOCK => f.clock,
+            CHALLENGE => f.challenge,
+            PATROL => f.patrol,
+            _ => None,
         };
+        let (ctrl, index) = at.unwrap_or((0, 0));
         u32::from(r) | (ctrl & 0xff) << 8 | u32::from(index) << 16
     }
 }
@@ -349,13 +473,18 @@ impl Watch {
 /// Registers the observer that reads each update's mini-game, after [`crate::overdrive::observe`].
 ///
 /// Diagnostics: `FFXU_MINIGAME_PROFILE` (Unity's `--minigame-profile[=b163]`) logs the observer's mean and p99 time
-/// per update every 600 updates; `b163` keeps only B163's markers, the "before" of lane B170's cost.
+/// per update every 600 updates; `b163` keeps only B163's markers (the "before" of lane B170's cost), `b170` only
+/// B163's and B170's (the "before" of lane B177's).
 pub fn observe(shared: &Arc<Shared>) {
     STATE.store(0, Ordering::Release);
     let weak = Arc::downgrade(shared.arena());
     let profile = std::env::var("FFXU_MINIGAME_PROFILE").ok();
     let watch = Mutex::new(Watch {
-        b163_only: profile.as_deref() == Some("b163"),
+        upto: match profile.as_deref() {
+            Some("b163") => 163,
+            Some("b170") => 170,
+            _ => LANE_NOW,
+        },
         ..Watch::default()
     });
     let times = Mutex::new(Vec::<u32>::with_capacity(if profile.is_some() { 600 } else { 0 }));
@@ -370,8 +499,8 @@ pub fn observe(shared: &Arc<Shared>) {
                 let mean = t.iter().map(|&x| u64::from(x)).sum::<u64>() / 600;
                 t.sort_unstable();
                 ffx_host::log::note(&format!(
-                    "ffxu minigame profile ({}): updates 600 mean_ns {mean} p50_ns {} p99_ns {} max_ns {}",
-                    if w.b163_only { "b163" } else { "b170" },
+                    "ffxu minigame profile (b{}): updates 600 mean_ns {mean} p50_ns {} p99_ns {} max_ns {}",
+                    w.upto,
                     t[300],
                     t[594],
                     t[599]
@@ -402,6 +531,11 @@ mod tests {
 
     /// A script block with one worker whose entries and labels are given code offsets into `code`.
     fn block(code: &[u8], entries: &[u32], labels: &[u32]) -> Vec<u8> {
+        block_of(4, code, entries, labels)
+    }
+
+    /// [`block`] with the worker's kind (1: a character).
+    fn block_of(kind: u16, code: &[u8], entries: &[u32], labels: &[u32]) -> Vec<u8> {
         let header = 0x40u32;
         let entries_at = header + 0x34;
         let labels_at = entries_at + 4 * entries.len() as u32;
@@ -415,7 +549,7 @@ mod tests {
         put(&mut b, 0x34, &1u16.to_le_bytes());
         put(&mut b, 0x38, &header.to_le_bytes());
         let h = header as usize;
-        put(&mut b, h, &4u16.to_le_bytes());
+        put(&mut b, h, &kind.to_le_bytes());
         put(&mut b, h + 0x08, &(entries.len() as u16).to_le_bytes());
         put(&mut b, h + 0x0a, &(labels.len() as u16).to_le_bytes());
         put(&mut b, h + 0x20, &entries_at.to_le_bytes());
@@ -691,6 +825,196 @@ mod tests {
         // the older reasons come first
         assert_eq!(reason(&Inputs { clock: true, raw_pad: true, ..calm }), RAW_PAD);
         assert_eq!(reason(&Inputs { clock: true, blitz: true, ..calm }), CLOCK);
+    }
+
+    /// The icicles' shape (sins0500 w7 e1): each frame, the player's distance; close enough starts a battle; wait a
+    /// frame; loop. `extra` goes into the loop's body.
+    fn challenge_shape(read: u16, battle: bool, extra: Option<u16>) -> (Vec<u8>, Range<u32>, u32) {
+        let mut a = Asm::default();
+        a.op("end", None);
+        let e1 = a.at();
+        a.op("pushimm", Some(30)).op("func_facc", Some(WAIT_FRAMES));
+        let l0 = a.at();
+        a.op("pushimm", Some(0)).op("func", Some(read)).op("pushimm", Some(10)).op("lt", None);
+        a.op("popa_jz", Some(1));
+        if battle {
+            a.op("pushimm", Some(7)).op("pushimm", Some(0)).op("func_facc", Some(BATTLE_START));
+        }
+        let l1 = a.at();
+        if let Some(n) = extra {
+            a.op("func_facc", Some(n));
+        }
+        a.op("pushimm", Some(1)).op("func_facc", Some(WAIT_FRAMES));
+        let wait_pc = a.at();
+        a.op("jmp", Some(0));
+        let end = a.at();
+        a.op("func_facc", Some(WAIT_FOREVER)).op("end", None);
+        (block(&a.0, &[0, e1], &[l0, l1]), l0..end, wait_pc)
+    }
+
+    #[test]
+    fn a_loop_that_reads_the_player_and_can_start_a_battle_is_a_challenge() {
+        for read in PLAYER_READS {
+            let (bytes, body, wait_pc) = challenge_shape(read, true, None);
+            let s = Script::parse(bytes).expect("script");
+            // neither older marker sees it: no raw pad, no clock
+            assert!(raw_pad_loops(&s).is_empty() && clock_loops(&s).is_empty());
+            let loops = challenge_loops(&s);
+            assert_eq!(loops, vec![body.clone()], "native {read:#06x}");
+            assert!(inside(&loops, wait_pc), "waiting its frame inside the loop is the challenge");
+            assert!(!inside(&loops, body.end), "parked after the loop is not");
+            assert!(!inside(&loops, 0));
+        }
+    }
+
+    #[test]
+    fn a_loop_without_a_battle_a_player_read_or_a_wait_or_that_parks_is_not_a_challenge() {
+        let none = |b: Vec<u8>| challenge_loops(&Script::parse(b).unwrap()).is_empty();
+        // a push trigger (Bevelle's moving floor, the cloister pedestals): reads the stick, never fights
+        assert!(none(challenge_shape(0x0121, false, None).0));
+        // the confirm press is not a live read of the player
+        assert!(none(challenge_shape(0x004d, true, None).0));
+        // a loop that can park forever (an outer respawn loop that stops after its last round)
+        assert!(none(challenge_shape(0x00a5, true, Some(WAIT_FOREVER)).0));
+        // no wait in the loop
+        let mut a = Asm::default();
+        let l0 = a.at();
+        a.op("pushimm", Some(0)).op("func", Some(0x004c)).op("popa_jz", Some(0));
+        a.op("pushimm", Some(7)).op("pushimm", Some(0)).op("func_facc", Some(BATTLE_START)).op("jmp", Some(0));
+        assert!(none(block(&a.0, &[0], &[l0])));
+    }
+
+    /// The temple guards' shape (mcyt0000 w11): e1 parks; e5 (touch) starts a battle; e6 sets up; e7 walks the route.
+    fn patrol_shape(kind: u16, touch_battle: bool) -> (Vec<u8>, Range<u32>, u32, u32) {
+        let mut a = Asm::default();
+        a.op("end", None);
+        let e1 = a.at();
+        a.op("func_facc", Some(WAIT_FOREVER));
+        let e1_pc = a.at() - 1;
+        let e5 = a.at();
+        a.op("pushimm", Some(3)).op("func_facc", Some(0x0035));
+        if touch_battle {
+            a.op("pushimm", Some(7)).op("pushimm", Some(0)).op("func_facc", Some(BATTLE_START));
+        }
+        a.op("end", None);
+        let e6 = a.at();
+        a.op("pushimm", Some(1)).op("func_facc", Some(0x5008)).op("end", None);
+        let e7 = a.at();
+        a.op("pushimm", Some(0)).op("pushimm", Some(0)).op("pushimm", Some(0)).op("func_facc", Some(MOVE_START));
+        a.op("func_facc", Some(0x001a));
+        let walk_pc = a.at();
+        a.op("pushimm", Some(0)).op("pushimm", Some(0)).op("pushimm", Some(0)).op("func_facc", Some(MOVE_START));
+        a.op("func_facc", Some(0x001a)).op("end", None);
+        let end = a.at();
+        let entries = [0, e1, e5, e5, e5, e5, e6, e7];
+        (block_of(kind, &a.0, &entries, &[]), e7..end, walk_pc, e1_pc)
+    }
+
+    #[test]
+    fn a_guard_that_fights_on_touch_is_a_patrol_only_while_it_walks() {
+        let (bytes, walk, walk_pc, parked_pc) = patrol_shape(1, true);
+        let s = Script::parse(bytes).expect("script");
+        let ranges = patrol_ranges(&s);
+        assert_eq!(ranges, vec![walk.clone()]);
+        assert!(inside(&ranges, walk_pc), "walking its route");
+        assert!(inside(&ranges, walk.start));
+        assert!(!inside(&ranges, parked_pc), "parked on WaitForever before and after the escape");
+        assert!(!inside(&ranges, 0));
+        // no other marker sees the guard
+        assert!(raw_pad_loops(&s).is_empty() && clock_loops(&s).is_empty() && challenge_loops(&s).is_empty());
+    }
+
+    #[test]
+    fn a_walker_that_does_not_fight_on_touch_or_is_not_a_character_is_not_a_patrol() {
+        // a townsperson who walks and talks on touch
+        assert!(patrol_ranges(&Script::parse(patrol_shape(1, false).0).unwrap()).is_empty());
+        // a non-character worker (kind 4; its e5 is not a touch entry)
+        assert!(patrol_ranges(&Script::parse(patrol_shape(4, true).0).unwrap()).is_empty());
+    }
+
+    /// One marker's code ranges in a script.
+    type Marker = fn(&Script) -> Vec<Range<u32>>;
+
+    /// Every event script's workers matched by `marker` (`name wN`).
+    fn census(importer: &ffx_import::Importer, marker: Marker) -> (usize, Vec<String>) {
+        let mut found: Vec<String> = Vec::new();
+        let mut events = 0;
+        for e in importer.map_table().levels.iter().flat_map(|l| l.events.iter()) {
+            let Ok(raw) = importer.read(&e.script) else { continue };
+            let Ok(c) = ffx_script::Container::parse(raw) else { continue };
+            events += 1;
+            let hits = marker(&c.script);
+            for (k, w) in c.script.workers().iter().enumerate() {
+                if hits.iter().any(|r| w.range.contains(&r.start)) {
+                    found.push(format!("{} w{k}", e.name.to_ascii_lowercase()));
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        (events, found)
+    }
+
+    /// Every event script of the game: the challenge loop is in exactly Gagazet's First Trial and the 16 icicles
+    /// inside Sin, the patrol in exactly the six Macalania Temple guards (the census the rules rest on).
+    #[test]
+    fn only_the_ring_throw_the_icicles_and_the_temple_guards_are_challenges_or_patrols() {
+        let test = "minigame::only_the_ring_throw_the_icicles_and_the_temple_guards_are_challenges_or_patrols";
+        let Some(game_dir) = crate::test_support::game_dir(test) else { return };
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        let (events, challenge) = census(&importer, challenge_loops);
+        assert!(events > 300, "read {events} event scripts");
+        let mut want: Vec<String> = vec!["mtgz0700 w22".into()];
+        want.extend((7..=22).map(|k| format!("sins0500 w{k}")));
+        want.sort();
+        assert_eq!(challenge, want);
+        let (_, patrol) = census(&importer, patrol_ranges);
+        assert_eq!(patrol, (11..=16).map(|k| format!("mcyt0000 w{k}")).collect::<Vec<_>>());
+    }
+
+    /// Every monster script of the game: no marker matches a battle's own scripts.
+    #[test]
+    fn no_monster_script_matches_a_field_marker() {
+        let test = "minigame::no_monster_script_matches_a_field_marker";
+        let Some(game_dir) = crate::test_support::game_dir(test) else { return };
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        let mut read = 0;
+        let mut found: Vec<String> = Vec::new();
+        for path in importer.list("battle/mon/_m") {
+            let Some(name) = path.rsplit('/').next().filter(|n| n.starts_with('m') && n.ends_with(".bin")) else {
+                continue;
+            };
+            let Ok(raw) = importer.read(&path) else { continue };
+            let Ok(c) = ffx_script::Container::parse(raw) else { continue };
+            read += 1;
+            let markers: [(&str, Marker); 4] = [
+                ("raw_pad", raw_pad_loops),
+                ("clock", clock_loops),
+                ("challenge", challenge_loops),
+                ("patrol", patrol_ranges),
+            ];
+            for (m, f) in markers {
+                if !f(&c.script).is_empty() {
+                    found.push(format!("{name} {m}"));
+                }
+            }
+        }
+        assert!(read > 300, "read {read} monster scripts");
+        assert_eq!(found, Vec::<String>::new());
+    }
+
+    #[test]
+    fn challenges_and_patrols_are_mini_games_after_the_older_reasons() {
+        let gagazet = Inputs { map: 0x103, ..base() };
+        assert_eq!(reason(&gagazet), NONE, "the cave outside the trial");
+        assert_eq!(reason(&Inputs { challenge: true, ..gagazet }), CHALLENGE);
+        assert_eq!(reason(&Inputs { patrol: true, ..gagazet }), PATROL);
+        assert_eq!(reason(&Inputs { challenge: true, patrol: true, ..gagazet }), CHALLENGE);
+        // every older reason keeps its number and comes first
+        assert_eq!(reason(&Inputs { challenge: true, raw_pad: true, ..gagazet }), RAW_PAD);
+        assert_eq!(reason(&Inputs { challenge: true, clock: true, ..gagazet }), CLOCK);
+        assert_eq!(reason(&Inputs { patrol: true, blitz: true, ..gagazet }), BLITZ);
+        assert_eq!([RAW_PAD, OVERDRIVE, BOOSTER_MAP, BOOSTER_MAGIC, CLOCK, BLITZ, CHALLENGE, PATROL], [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
