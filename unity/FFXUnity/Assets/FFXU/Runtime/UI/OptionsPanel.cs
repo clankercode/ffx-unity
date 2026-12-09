@@ -329,6 +329,11 @@ namespace FFXU.Runtime.UI
             // lane B52 (battle-cameras): the battle camera toolbar, read by the battle's HUD every update, so it takes effect at once
             Choice(3, "Battle camera controls", () => FFXU.Runtime.UI.Battle.BattleCameraBar.Forced is { } cameraForced ? OnOff(cameraForced) + " (this run)"
                 : OnOff(_prefs.BattleCameras), _ => _prefs.BattleCameras = !_prefs.BattleCameras, "battle-cameras");
+            // Optional full-party AP share (default Off): gives all party members AP at end of battle as if they had participated.
+            Choice(GamePage, "AP share", () => ApShare.Label(ApShareEffective()),
+                _ => { if (ApShareOverridden) return; _prefs.ApShare = !_prefs.ApShare; },
+                commandLine: ApShareOverridden);
+            SettingNote(GamePage, "Gives all party members AP at the end of battle as if they had participated.");
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
             Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
                 _ => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = !_prefs.ClassicPickups; },
@@ -432,6 +437,16 @@ namespace FFXU.Runtime.UI
         internal static string MessageSkipArgForTest;
         private static bool MessageSkipOverridden => MessageSkip.ParseClassic(MessageSkipArgForTest ?? GameSettings.Arg("message-skip")).HasValue;
         private bool MessageSkipFastEffective() => MessageSkip.IsFast(_prefs.ClassicMessageSkip, MessageSkipArgForTest ?? GameSettings.Arg("message-skip"));
+
+        internal static string ApShareArgForTest;
+        internal static bool ApShareFlagForTest;
+        private static bool ApShareOverridden => ApShare.ResolveOverride(
+            ApShareArgForTest ?? GameSettings.Arg("ap-share"),
+            ApShareFlagForTest || GameSettings.Flag("ap-share")).HasValue;
+        private bool ApShareEffective() => ApShare.IsEnabled(
+            _prefs.ApShare,
+            ApShareArgForTest ?? GameSettings.Arg("ap-share"),
+            ApShareFlagForTest || GameSettings.Flag("ap-share"));
 
         private string RenderScaleText()
         {
@@ -1519,6 +1534,7 @@ namespace FFXU.Runtime.UI
             _gameVolumes = -1;
             ApplyAudio(UserSettings.Effective());
             game?.SetMessageSkip(MessageSkip.Active);
+            game?.SetApShare(ApShare.Active);
         }
     }
 
