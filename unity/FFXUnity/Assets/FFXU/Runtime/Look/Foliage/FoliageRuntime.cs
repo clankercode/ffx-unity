@@ -1606,13 +1606,17 @@ namespace FFXU.Runtime.Looks.Foliage
                 x.TwoSided = info.Cull < .5f;
                 if (info.TextureIndex >= 0 && info.TextureIndex < tileCache.Length && tileCache[info.TextureIndex] is { } texels)
                     FoliageRules.MeasureTexture(texels, ProbeSize, info.AlphaThreshold, ref x);
-                if (LegacyPlacement) { x.AxisStructure = 0f; x.MirrorSymmetry = 0f; }
+                if (LegacyPlacement)
+                {
+                    x.AxisStructure = 0f; x.MirrorSymmetry = 0f;
+                    x.TextureMeasured = false; x.CyanShare = 0f; x.DarkCreviceShare = 0f;
+                }
                 var kind = FoliageRules.Classify(x);
                 output.MatKinds[mi] = kind;
                 if (placementLogs != null && !x.Cut && x.YellowGreenShare > FoliageRules.GroundGreenish && x.GreenShare > FoliageRules.GroundGreen
                     && x.Saturation > FoliageRules.GroundSaturation && x.UprightShare < FoliageRules.GroundMaxUpright)
                 {
-                    placementLogs.Add($"ffx flora place: {setup.Room} ground mat {info.Name}: kind={kind} tris={x.Triangles} g={x.GreenShare:F2} yg={x.YellowGreenShare:F2} sat={x.Saturation:F2} up={x.UprightShare:F2} ax={x.AxisStructure:F2} sym={x.MirrorSymmetry:F2} y=[{output.MatMinY[mi]:F1},{output.MatMaxY[mi]:F1}]");
+                    placementLogs.Add($"ffx flora place: {setup.Room} ground mat {info.Name}: kind={kind} tris={x.Triangles} g={x.GreenShare:F2} yg={x.YellowGreenShare:F2} veg={x.VegGreenShare:F2} cy={x.CyanShare:F2} crk={x.DarkCreviceShare:F3} p10r={x.DarkTailRatio:F2} rd50={x.DeepDarkShare:F3} grain={x.FineGrain:F3} sat={x.Saturation:F2} up={x.UprightShare:F2} ax={x.AxisStructure:F2} sym={x.MirrorSymmetry:F2} y=[{output.MatMinY[mi]:F1},{output.MatMaxY[mi]:F1}]");
                 }
                 if (kind is FoliageKind.Leaf or FoliageKind.Grass or FoliageKind.Frond or FoliageKind.SeaPlant)
                 {
@@ -1651,9 +1655,50 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
 
+            // 2a. Lane R12/B113/B199: compute geometric ceiling coverage & indoor factor before naturalRoom / moss / ground
+            // grass so enclosed indoor rooms (even in an outdoor map family like lchb13/guad06) never grow outdoor grass or moss.
+            var floor = setup.Floor;
+            if (setup.FoliageBuilt || setup.PathDetailBuilt)
+            {
+                if (floor != null && floor.FloorVertices.Length > 0)
+                {
+                    var walkCells = PathPavingRules.BuildWalkCellMap(floor.FloorVertices);
+                    if (walkCells.Count > 0)
+                    {
+                        var covered = new HashSet<(int, int)>();
+                        for (int pi = 0; pi < setup.Parts.Count && covered.Count < walkCells.Count; pi++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            var p = setup.Parts[pi];
+                            if (p.IsSky || !p.Visible) continue;
+                            if (p.MaxY - p.MinY > FloraVines.MaxSkyPartHeight) continue;
+                            var md = p.MeshData;
+                            int limit = Math.Min(md.SubmeshTris.Length, p.MatIndices.Length);
+                            for (int s = 0; s < limit && covered.Count < walkCells.Count; s++)
+                            {
+                                int mi = p.MatIndices[s];
+                                if (mi < 0) continue;
+                                var info = setup.MatInfos[mi];
+                                if (!info.IsClassicMap || info.AlphaTest || info.DstBlend > .5f || info.ZWrite < .5f) continue;
+                                if (output.MatMeasures[mi].Water || output.MatMeasures[mi].Cut) continue;
+                                PathPavingRules.MarkCeilingTriangles(md.Vertices, md.SubmeshTris[s], p.ToWorld, walkCells, covered);
+                            }
+                        }
+                        output.CeilingCoverage = covered.Count / (float)walkCells.Count;
+                    }
+                }
+                output.IndoorFactor = PathPavingRules.ComputeIndoorFactor(setup.HasSky, output.CeilingCoverage);
+            }
+            bool indoorRoom = !LegacyPlacement && FloraBiomeRules.IsIndoorRoom(setup.WindStrength, output.IndoorFactor);
+            if (indoorRoom)
+            {
+                groundMatCount = 0;
+                biomeGroundTris = 0;
+            }
+
             bool naturalRoom = LegacyPlacement
                 ? (naturalPlantTris >= 1500 || groundMatCount > 0)
-                : FloraMoss.IsNaturalRoom(naturalPlantMats, naturalPlantTris, groundMatCount);
+                : (!indoorRoom && FloraMoss.IsNaturalRoom(naturalPlantMats, naturalPlantTris, groundMatCount));
             output.NaturalRoom = naturalRoom;
             output.Biome = LegacyBiome
                 ? FloraBiome.Forest
@@ -1685,40 +1730,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
 
-            // 2b. Lane R12/B113 (paving with depth): compute geometric ceiling coverage (indoor vs outdoor without
-            // room lists), classify walk-touching stone/overgrown paths and compute CPU relief maps off-thread.
-            var floor = setup.Floor;
+            // 2b. Lane R12/B113 (paving with depth): classify walk-touching stone/overgrown paths and compute CPU relief maps off-thread.
             if (setup.PathDetailBuilt)
             {
-                if (floor != null && floor.FloorVertices.Length > 0)
-                {
-                    var walkCells = PathPavingRules.BuildWalkCellMap(floor.FloorVertices);
-                    if (walkCells.Count > 0)
-                    {
-                        var covered = new HashSet<(int, int)>();
-                        for (int pi = 0; pi < setup.Parts.Count && covered.Count < walkCells.Count; pi++)
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            var p = setup.Parts[pi];
-                            if (p.IsSky || !p.Visible) continue;
-                            if (p.MaxY - p.MinY > FloraVines.MaxSkyPartHeight) continue;
-                            var md = p.MeshData;
-                            int limit = Math.Min(md.SubmeshTris.Length, p.MatIndices.Length);
-                            for (int s = 0; s < limit && covered.Count < walkCells.Count; s++)
-                            {
-                                int mi = p.MatIndices[s];
-                                if (mi < 0) continue;
-                                var info = setup.MatInfos[mi];
-                                if (!info.IsClassicMap || info.AlphaTest || info.DstBlend > .5f || info.ZWrite < .5f) continue;
-                                if (output.MatMeasures[mi].Water || output.MatMeasures[mi].Cut) continue;
-                                PathPavingRules.MarkCeilingTriangles(md.Vertices, md.SubmeshTris[s], p.ToWorld, walkCells, covered);
-                            }
-                        }
-                        output.CeilingCoverage = covered.Count / (float)walkCells.Count;
-                    }
-                }
-                output.IndoorFactor = PathPavingRules.ComputeIndoorFactor(setup.HasSky, output.CeilingCoverage);
-
                 var pathCandidate = new bool[matCount];
                 int candCount = 0;
                 for (int mi = 0; mi < matCount; mi++)
@@ -1824,7 +1838,7 @@ namespace FFXU.Runtime.Looks.Foliage
                     int mi = p.MatIndices[i];
                     if (mi < 0) continue;
                     var kind = output.MatKinds[mi];
-                    if (setup.FoliageBuilt && kind == FoliageKind.Ground && i < subCount && (p.Visible || LegacyPlacement))
+                    if (setup.FoliageBuilt && !indoorRoom && kind == FoliageKind.Ground && i < subCount && (p.Visible || LegacyPlacement))
                     {
                         output.GroundRefs.Add((pi, i, mi));
                         var info = setup.MatInfos[mi];

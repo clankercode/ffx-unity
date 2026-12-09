@@ -112,6 +112,8 @@ namespace FFXU.Tests.EditMode
         {
             Assert.That(FoliageGrass.GreenMask(new Color(.30f, .55f, .20f)), Is.EqualTo(1).Within(1e-3f), "grass green");
             Assert.That(FoliageGrass.GreenMask(new Color(.55f, .60f, .25f)), Is.GreaterThan(.9f), "yellow-green");
+            Assert.That(FoliageGrass.GreenMask(new Color(.50f, .44f, .22f)), Is.EqualTo(0), "dry brown/tan dirt (hue ~47°)");
+            Assert.That(FoliageGrass.GreenMask(new Color(.25f, .62f, .48f)), Is.EqualTo(0), "aqua/cyan marble (hue ~157°)");
             Assert.That(FoliageGrass.GreenMask(new Color(.80f, .68f, .50f)), Is.EqualTo(0), "sand");
             Assert.That(FoliageGrass.GreenMask(new Color(.45f, .30f, .20f)), Is.EqualTo(0), "earth");
             Assert.That(FoliageGrass.GreenMask(new Color(.50f, .52f, .50f)), Is.EqualTo(0), "grey stone");

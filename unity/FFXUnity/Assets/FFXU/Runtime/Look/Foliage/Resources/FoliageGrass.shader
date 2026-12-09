@@ -30,7 +30,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
     struct GrassAttributes { float3 p:POSITION; };
     struct GrassVaryings { float4 clip:SV_POSITION; float3 world:TEXCOORD0; float3 colour:TEXCOORD1; };
 
-    // 1 on green and yellow-green (hue about 45-170 degrees, saturation above about .18), 0 elsewhere, soft between.
+    // 1 on green and yellow-green vegetation (hue 62-118 deg, soft ramp 52-62 & 118-128, sat > ~.18), 0 on dirt/sand/cyan.
     // Keep in step with FoliageGrass.GreenMask.
     float GrassMask(float3 c)
     {
@@ -41,7 +41,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         else if (mx == c.r) hue = 60 * fmod((c.g - c.b) / d + 6, 6);
         else if (mx == c.g) hue = 60 * ((c.b - c.r) / d + 2);
         else hue = 60 * ((c.r - c.g) / d + 4);
-        return smoothstep(.15, .21, sat) * smoothstep(40, 50, hue) * (1 - smoothstep(165, 175, hue)) * smoothstep(.03, .08, mx);
+        return smoothstep(.16, .22, sat) * smoothstep(52, 62, hue) * (1 - smoothstep(118, 128, hue)) * smoothstep(.04, .09, mx);
     }
 
     GrassVaryings GrassVert(GrassAttributes i, uint svInstanceID : SV_InstanceID)
