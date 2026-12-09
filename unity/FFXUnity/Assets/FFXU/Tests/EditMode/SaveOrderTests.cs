@@ -65,8 +65,21 @@ namespace FFXU.Tests.EditMode
         public void AnUnreadableTimeGoesLast()
         {
             var bad = new SaveEntry { id = new string('a', 32), label = SaveLibrary.QuickLabel, sequence = 9, saved = "?" };
-            Assert.That(Names(new[] { bad, QuickAt(1, 2) }, new[] { (1, 0L), (3, Ticks(2)) }),
-                Is.EqualTo(new[] { "Save 3", "Q-2", "Q-9", "Save 1" }));
+            var missing = new SaveEntry { id = new string('b', 32), label = SaveLibrary.QuickLabel, sequence = 10, saved = null };
+            Assert.That(SaveLibrary.SavedTicks(null), Is.EqualTo(0));
+            Assert.That(Names(new[] { bad, missing, QuickAt(1, 2) }, new[] { (1, 0L), (3, Ticks(2)) }),
+                Is.EqualTo(new[] { "Save 3", "Q-2", "Q-10", "Q-9", "Save 1" }));
+        }
+
+        [Test]
+        public void SavedTicksHandlesUtcOffsetAndUnspecifiedWithoutLocalShift()
+        {
+            var utc = new SaveEntry { saved = "2020-01-02T00:30:00.0000000Z" };
+            var offset = new SaveEntry { saved = "2020-01-02T11:30:00.0000000+11:00" };
+            var unspecified = new SaveEntry { saved = "2020-01-02T00:30:00.0000000" };
+            Assert.That(SaveLibrary.SavedTicks(utc), Is.EqualTo(Ticks(30)));
+            Assert.That(SaveLibrary.SavedTicks(offset), Is.EqualTo(Ticks(30)));
+            Assert.That(SaveLibrary.SavedTicks(unspecified), Is.EqualTo(Ticks(30)));
         }
 
         [Test]

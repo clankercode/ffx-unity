@@ -774,6 +774,7 @@ namespace FFXU.Runtime.Saves
                     try { ticks = System.IO.File.GetLastWriteTimeUtc(SlotPath(directory, slot)).Ticks; }
                     catch (IOException) { ticks = 0; }
                     catch (UnauthorizedAccessException) { ticks = 0; }
+                    catch (ArgumentOutOfRangeException) { ticks = 0; }
                     result.Add((slot, ticks));
                 }
                 result.Sort((a, b) => a.Ticks != b.Ticks ? b.Ticks.CompareTo(a.Ticks) : b.Slot.CompareTo(a.Slot));
@@ -782,9 +783,12 @@ namespace FFXU.Runtime.Saves
         }
 
         /// <summary>When a quick save was written (UTC ticks, from its <c>saved</c> field; 0: unknown).</summary>
-        public static long SavedTicks(SaveEntry entry) =>
-            DateTime.TryParseExact(entry.saved, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date)
-                ? date.ToUniversalTime().Ticks : 0;
+        public static long SavedTicks(SaveEntry? entry)
+        {
+            if (entry == null || !DateTime.TryParseExact(entry.saved, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date))
+                return 0;
+            return date.Kind == DateTimeKind.Unspecified ? date.Ticks : date.ToUniversalTime().Ticks;
+        }
 
         public List<SaveEntry> ReadSlotPage(bool classic, IReadOnlyList<int> slots, int start, int count)
         {
