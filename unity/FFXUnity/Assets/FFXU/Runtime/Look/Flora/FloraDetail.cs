@@ -65,10 +65,11 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         public void Build(IReadOnlyList<FoliageGrass.Ground> ground, IReadOnlyList<ClassicLibrary.Part> allParts,
-            IReadOnlyList<Vector3> treeCanopies, Func<Vector3, bool>? onGround, float? waterLevel)
+            IReadOnlyList<Vector3> treeCanopies, Func<Vector3, bool>? onGround, float? waterLevel, FloraBiome biome = FloraBiome.Forest)
         {
             Clear();
             var all = new List<DetailItem>();
+            bool field = biome == FloraBiome.Field;
 
             // 1. Wildflowers & golden grass seed heads on grassy ground
             if (ground != null && ground.Count > 0)
@@ -89,10 +90,14 @@ namespace FFXU.Runtime.Looks.Flora
                     var uvs = uv1 && d.Uv1.Length == d.V.Length ? d.Uv1 : d.Uv0;
                     var tris = g.Mesh.GetTriangles(g.Submesh);
                     var m = g.Renderer.localToWorldMatrix;
-                    totalArea += FoliageGrass.UpArea(d.V, tris, d.N, m);
+                    totalArea += field && onGround != null
+                        ? OnGroundUpArea(d.V, tris, d.N, m, onGround)
+                        : FoliageGrass.UpArea(d.V, tris, d.N, m);
                     sources.Add((g, d.V, d.N, uvs, d.C, tris, m));
                 }
-                float density = totalArea > 0f ? Mathf.Min(3.8f, 3200f / totalArea) : 0f;
+                float maxDensity = field ? 9.0f : 3.8f;
+                float budget = field ? 7500f : 3200f;
+                float density = totalArea > 0f ? Mathf.Min(maxDensity, budget / totalArea) : 0f;
                 foreach (var s in sources)
                 {
                     if (!byMat.TryGetValue(s.G.Material, out var lists))
@@ -102,7 +107,7 @@ namespace FFXU.Runtime.Looks.Flora
                         order.Add(s.G.Material);
                     }
                     int fb = lists.Flowers.Count, sb = lists.Seeds.Count;
-                    ScatterGrassDetails(s.V, s.Uv, s.C, s.N, s.Tris, s.M, density, lists.Flowers, lists.Seeds);
+                    ScatterGrassDetails(s.V, s.Uv, s.C, s.N, s.Tris, s.M, density, lists.Flowers, lists.Seeds, field);
                     if (onGround != null)
                     {
                         int ft = lists.Flowers.Count - fb, st = lists.Seeds.Count - sb;

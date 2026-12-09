@@ -359,6 +359,9 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             else if (_waitingForVisibleParts && world != null)
             {
+                _shown = show;
+                _pathShown = showPath;
+                _vinesShown = showVines;
                 double waited = Time.realtimeSinceStartupAsDouble - _waitVisibleSince;
                 if (!ShouldDeferForVisibility(world, waited))
                 {
@@ -551,8 +554,9 @@ namespace FFXU.Runtime.Looks.Foliage
             if (_waitingForVisibleParts)
             {
                 if (_revealHold.Holding) ReleaseRevealHold(_revealHold.ForceRelease(now));
-                bool waitCovered = ScreenCovered(snapshot) || BlackFadeDrawn(snapshot);
-                Effects.ScreenFilterView.HoldBlack = foliageShown && waitCovered && (CoverIsBlack(snapshot) || BlackFadeDrawn(snapshot));
+                bool waitPendingBlack = _pendingCovered && room == _pendingRoom;
+                bool waitCovered = waitPendingBlack || ScreenCovered(snapshot) || BlackFadeDrawn(snapshot);
+                Effects.ScreenFilterView.HoldBlack = foliageShown && waitCovered && (waitPendingBlack || CoverIsBlack(snapshot) || BlackFadeDrawn(snapshot));
                 return;
             }
             bool settingUp = _setup != null && !Ready && _setup.Room == room;
@@ -2109,9 +2113,6 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (mi < 0) continue;
                     var mk = output.MatKinds[mi];
                     if (mk == FoliageKind.Ground || mk == FoliageKind.Leaf || mk == FoliageKind.Grass || output.MatPathKinds[mi] != PathKind.None)
-                    { relevant = true; break; }
-                    var info = setup.MatInfos[mi];
-                    if (info.IsClassicMap && !info.AlphaTest && info.DstBlend < .5f && info.ZWrite >= .5f && output.MatMeasures[mi].Triangles >= 10)
                     { relevant = true; break; }
                 }
                 rawRel[ri] = relevant;
