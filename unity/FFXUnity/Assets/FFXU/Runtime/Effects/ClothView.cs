@@ -246,7 +246,24 @@ namespace FFXU.Runtime.Effects
         private bool _retry;
         private uint _lastTidus = uint.MaxValue;
         // lane B194: the surfaces the C# cloth drives this update, and where their slots are in the atlas
-        private readonly List<(Binding Item, int At)> _fallback = new();
+        private readonly List<FallbackSlot> _fallback = new();
+        /// <summary>A surface the C# cloth drives this update: where its slots are, and (for the checks) the game's own.</summary>
+        private struct FallbackSlot
+        {
+            public Binding Item;
+            public int At;
+            // the game's cloth for the same surface while a check forces the C# cloth (-1: none)
+            public Frame Cur, Prev;
+            public int Ci, Pi;
+            public Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer Xfer;
+        }
+        /// <summary>
+        /// Lane B194, for the checks (<c>--selftest-hd-sleeves</c>): while the C# cloth is forced onto a surface the game
+        /// also simulates, how far each free slot is from the game's cloth (<see cref="DeviationAfter"/>) and how far its
+        /// skinned bind pose is (<see cref="DeviationBefore"/>, what a camera-culled surface drew), in bind units.
+        /// </summary>
+        internal static bool MeasureFallback = GameSettings.Flag("selftest-hd-sleeves");
+        internal readonly List<float> DeviationAfter = new(), DeviationBefore = new();
         private uint _update;
         private int _handoffs;
         private double _clockLast;
@@ -291,7 +308,7 @@ namespace FFXU.Runtime.Effects
                 // lane B194: the C# cloth steps every drawn frame (the game's cloth only on updates, interpolated)
                 if (_fallback.Count != 0)
                 {
-                    StepFallbacks(clothDt, clothCut);
+                    StepFallbacks(clothDt, clothCut, view.Cut ? 1f : view.Alpha);
                     Upload(_lastNext, _lastNext);
                 }
                 return true;
@@ -384,7 +401,15 @@ namespace FFXU.Runtime.Effects
                     }
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
                     else if ((forced || !a.Drawn) && TryFallback(item, model, ref next, out offset))
+                    {
                         any = true;
+                        // a forced surface the game still simulates is not an unmatched segment
+                        if (forced && cur != null && cur.Find(a.Slot, item.Instance, s) is var gi && gi >= 0 && (_matched[gi] = true) && MeasureFallback)
+                        {
+                            int gp = f.Previous != null && view.Interpolates(f.Previous, a) ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
+                            Measure(cur, gi, gp >= 0 ? prev : null, gp, null);
+                        }
+                    }
                     else
                         ClothFallback.Stop(item);
                     if (item.Base != offset || item.Mode != 0)
@@ -409,7 +434,7 @@ namespace FFXU.Runtime.Effects
                         UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
                 }
             }
-            StepFallbacks(clothDt, clothCut);
+            StepFallbacks(clothDt, clothCut, view.Cut ? 1f : view.Alpha);
             int prevNext = _lastNext;
             _lastNext = next;
             Upload(next, prevNext);
@@ -490,7 +515,7 @@ namespace FFXU.Runtime.Effects
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
-            _fallback.Add((item, next));
+            _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1 });
             offset = next - item.Surface.First;
             next += st.Topo.Count;
             return true;
@@ -528,15 +553,49 @@ namespace FFXU.Runtime.Effects
             }
         }
 
+        /// <summary>For the checks: the game's cloth of the surface just given to the C# cloth.</summary>
+        private void Measure(Frame cur, int ci, Frame prev, int pi, Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer xfer)
+        {
+            var e = _fallback[_fallback.Count - 1];
+            e.Cur = cur; e.Ci = ci; e.Prev = prev; e.Pi = pi; e.Xfer = xfer;
+            _fallback[_fallback.Count - 1] = e;
+        }
+
+        /// <summary>The game's cloth position (and weight) of slot <paramref name="k"/> of a measured surface, drawn at <paramref name="alpha"/>.</summary>
+        private static Vector3 GameSlot(FallbackSlot e, int k, float alpha, out float w)
+        {
+            Vector3 At(Frame f, int index, out float wt)
+            {
+                var seg = f.Segments[index];
+                if (e.Xfer == null)
+                {
+                    int i = Math.Min(k, seg.Count - 1);
+                    wt = f.Weight(seg, i);
+                    return f.Position(seg, i);
+                }
+                var b = e.Xfer.Binds[Math.Min(k, e.Xfer.Binds.Length - 1)];
+                int ca = Math.Min(b.A, seg.Count - 1), cb = Math.Min(b.B, seg.Count - 1), cc = Math.Min(b.C, seg.Count - 1);
+                Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle(f.Position(seg, ca), f.Position(seg, cb), f.Position(seg, cc),
+                    f.Weight(seg, ca), f.Weight(seg, cb), f.Weight(seg, cc), b, out var q, out wt);
+                return q;
+            }
+            Vector3 now = At(e.Cur, e.Ci, out w);
+            if (e.Prev == null || e.Pi < 0) return now;
+            Vector3 before = At(e.Prev, e.Pi, out _);
+            return Vector3.LerpUnclamped(before, now, alpha);
+        }
+
         /// <summary>Lane B194: steps every surface the C# cloth drives and writes its slots into the atlas.</summary>
-        private void StepFallbacks(float dt, bool cut)
+        private void StepFallbacks(float dt, bool cut, float alpha)
         {
             int frame = Time.frameCount;
             int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs;
             float stretch = 0f, speed = 0f;
             for (int k = 0; k < _fallback.Count; k++)
             {
-                var (item, at) = _fallback[k];
+                var entry = _fallback[k];
+                var item = entry.Item;
+                int at = entry.At;
                 var st = item.Fallback;
                 if (st?.Topo == null) continue;
                 int n = st.Topo.Count;
@@ -551,6 +610,19 @@ namespace FFXU.Runtime.Effects
                 ClothFallback.Advance(st, dt, snap, _update);
                 st.LastFrame = frame;
                 ClothFallback.Write(st, _texels, at);
+                if (entry.Ci >= 0 && entry.Cur != null && DeviationAfter.Count < 400000)
+                {
+                    var t = st.Topo;
+                    float inv = 1f / Mathf.Max(st.Scale, 1e-6f);
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                        Vector3 g = GameSlot(entry, i, alpha, out float w);
+                        if (w < 0.5f || !Finite(g)) continue;
+                        DeviationAfter.Add(Vector3.Distance(st.X[i], g) * inv);
+                        DeviationBefore.Add(Vector3.Distance(st.Skin[i], g) * inv);
+                    }
+                }
                 surfaces++;
                 slots += st.Topo.Free;
                 if (st.Snapped) snaps++;
@@ -684,7 +756,14 @@ namespace FFXU.Runtime.Effects
                     AfterGame(item, dirOffset + item.Surface.First, binds.Length);
                 }
                 else if ((forced || !a.Drawn || !transfers) && TryFallback(item, model, ref next, out dirOffset))
+                {
                     any = true;
+                    if (forced && MeasureFallback && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0)
+                    {
+                        int gp = interp ? prev.Find(a.Slot, -1, xfer.LowSurface) : -1;
+                        Measure(cur, gi, gp >= 0 ? prev : null, gp, xfer);
+                    }
+                }
                 else
                     ClothFallback.Stop(item);
 

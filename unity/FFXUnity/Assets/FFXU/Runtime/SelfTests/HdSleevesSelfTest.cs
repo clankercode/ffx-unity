@@ -1,0 +1,527 @@
+// FFXU (lane B194, hd-sleeves): the C# cloth (ClothFallback) on the real game: high-detail models' cloth in Third
+// person, against the game's own cloth, through live switches, at ×1/×2/×4, with its cost.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.ModelDetail;
+using Unity.Collections;
+using Unity.Profiling;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// <c>--selftest-hd-sleeves --devsave=N --assume-focus --high-detail-field-models=on [--sleeves-dir=DIR]
+    /// [--sleeves-models=c002,c006] [--sleeves-cost=S] [--sleeves-warp=MAP,ENTRANCE]</c>:
+    /// <list type="number">
+    /// <item>Accuracy: every party member's cloth is given to the C# cloth (<see cref="ClothFallback.Forced"/>) while the
+    /// game still simulates it, and each free slot is compared with the game's cloth (×1, ×2, ×4): the C# cloth must be
+    /// far nearer the game's than the bind pose a camera-culled character drew (the bug).</item>
+    /// <item>Pictures and clips (<c>DIR</c>): for each model in <c>--sleeves-models</c>, a close-up turned round the
+    /// character, the same frame with the bug (C# cloth off: the skinned bind pose), with the fix, and with the game's
+    /// cloth; then a clip of a walk and a turn with the fix, and one with the bug.</item>
+    /// <item>Third person: the view turned round the leader; any character the game hid for its camera gets the C# cloth
+    /// (the owner's case), and no surface of a shown character draws skinned in its bind pose.</item>
+    /// <item>Switches: High-detail off/on and F7 Classic/Remastered live, five times, with no stretch beyond 1.3 of an
+    /// edge's rest length and no slot faster than 400 units/s.</item>
+    /// <item>Cost (<c>--sleeves-cost=S</c>): uncapped, ABAB (C# cloth off, on, off, on with the whole party forced):
+    /// main-thread work minus waits, render thread and GPU, mean and p95.</item>
+    /// </list>
+    /// </summary>
+    [DefaultExecutionOrder(1100)]
+    internal sealed class HdSleevesSelfTest : MonoBehaviour
+    {
+        private readonly SelfTestProgress _stall = new("HdSleeves");
+        private readonly SelfTestInput _input = new SelfTestInput();
+        private string _where = "starting";
+        private int _progressVersion;
+        private bool _progressSeen, _finish;
+        private string? _dir;
+        private Clip? _clip;
+        private readonly List<string> _fails = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (GameSettings.Flag("selftest-hd-sleeves")) new GameObject("HD sleeves check").AddComponent<HdSleevesSelfTest>();
+        }
+
+        private void Start()
+        {
+            _dir = GameSettings.Arg("sleeves-dir") is { Length: > 0 } d
+                ? Path.GetFullPath(Path.IsPathRooted(d) ? d : Path.Combine(Paths.Data, d)) : null;
+            if (_dir != null) { Directory.CreateDirectory(_dir); _clip = new Clip(_dir); StartCoroutine(ClipFrames()); }
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = 60;
+            StartCoroutine(Run());
+            StartCoroutine(Watch());
+        }
+
+        private void OnDestroy() => _input.Dispose();
+
+        private void Progress(string where) { _where = where; _progressVersion++; _progressSeen = true; }
+
+        private IEnumerator Watch()
+        {
+            while (!_finish)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                bool stalled = _progressSeen
+                    ? _stall.Check(now, _where, _progressVersion, "the hd-sleeves step to advance")
+                    : _stall.Check(now, "boot", 0, SelfTestProgress.BootStallSeconds, "the developer save and the field");
+                if (stalled) { Finish(false, _stall.Message); yield break; }
+                yield return null;
+            }
+        }
+
+        private IEnumerator ClipFrames()
+        {
+            var end = new WaitForEndOfFrame();
+            while (!_finish) { yield return end; _clip!.Frame(); }
+        }
+
+        private static void Log(string line) => Debug.Log("ffx selftest hd-sleeves: " + line);
+
+        private void Check(bool ok, string what)
+        {
+            Log($"{(ok ? "ok  " : "FAIL")} {what}");
+            if (!ok) _fails.Add(what);
+        }
+
+        private IEnumerator Seconds(double seconds, string where)
+        {
+            double end = Time.realtimeSinceStartupAsDouble + seconds;
+            while (Time.realtimeSinceStartupAsDouble < end) { Progress(where); yield return null; }
+        }
+
+        private static bool Settled() =>
+            GameHost.Instance is { Started: true } h && h.View.Current is { } s
+            && !s.World.MapChange && !s.World.SceneLoading && !s.World.MapLoading && !s.World.AssetsLoading
+            && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && !s.World.Battle
+            && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0 && !w.LoadHolding;
+
+        private static ClothView Cloth => EffectsRuntime.Instance!.Cloth;
+
+        /// <summary>The party members on screen: their game model (c00x) and the model drawn.</summary>
+        private static List<(Api.Actor Actor, string Visual)> Party()
+        {
+            var list = new List<(Api.Actor, string)>();
+            var world = StateView3D.Instance!;
+            foreach (var f in GameHost.Instance!.View.Actors())
+            {
+                var a = f.Actor;
+                if (!f.Shown || a.Model.Length != 4 || !a.Model.StartsWith("c00", StringComparison.Ordinal)) continue;
+                if (a.Model[3] < '1' || a.Model[3] > '8' || world.ActorModel(a.Slot) == null) continue;
+                list.Add((a, world.VisualModelName(a.Slot) ?? a.Model));
+            }
+            return list;
+        }
+
+        private IEnumerator Run()
+        {
+            while (!Settled()) { Progress("waiting for the field"); yield return null; }
+            if (GameSettings.Arg("sleeves-warp") is { Length: > 0 } warp)
+            {
+                var p = warp.Split(',');
+                if (p.Length != 2 || !int.TryParse(p[0], out int map) || !int.TryParse(p[1], out int ent)
+                    || GameHost.Instance!.Game!.RequestMapJump(map, ent) != true)
+                { Finish(false, "--sleeves-warp " + warp + " refused"); yield break; }
+                yield return Seconds(1, "warping");
+                while (!Settled()) { Progress("waiting for the warped room"); yield return null; }
+            }
+            yield return Seconds(2, "settling");
+            var party = Party();
+            Log($"room {StateView3D.Instance!.MapLevel}, high-detail {ModelDetailSettings.HighDetailFieldEnabled}, party: " +
+                string.Join(", ", party.ConvertAll(p => $"{p.Actor.Model}→{p.Visual}#{p.Actor.Slot}")));
+            Check(party.Count > 0, $"party members on screen ({party.Count})");
+            if (party.Count == 0) { Finish(false, "no party member"); yield break; }
+
+            // ---- 1. accuracy against the game's own cloth, ×1 ×2 ×4 ----
+            foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
+            foreach (double speed in new[] { 1.0, 2.0, 4.0 })
+            {
+                GameHost.Instance!.Game!.SetSpeed(speed);
+                yield return Seconds(1.5, $"accuracy ×{speed}: settling");
+                Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear();
+                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0;
+                _input.Press(Key.LeftArrow);
+                yield return Seconds(1.2, $"accuracy ×{speed}: walking");
+                _input.Press(Key.RightArrow);
+                yield return Seconds(1.2, $"accuracy ×{speed}: walking back");
+                _input.Press();
+                yield return Seconds(1.5, $"accuracy ×{speed}: standing");
+                float after = Median(Cloth.DeviationAfter), before = Median(Cloth.DeviationBefore);
+                float after95 = P(Cloth.DeviationAfter, .95f), before95 = P(Cloth.DeviationBefore, .95f);
+                Log(string.Format(CultureInfo.InvariantCulture,
+                    "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth median {2:F2} (p95 {3:F2}) bind units, " +
+                    "bind pose (the bug) median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s; {8} surfaces",
+                    speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
+                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces));
+                Check(Cloth.DeviationAfter.Count > 100, $"×{speed}: the C# cloth was compared with the game's ({Cloth.DeviationAfter.Count})");
+                Check(after < 0.5f * before, $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose ({after:F2} vs {before:F2})");
+                Check(Cloth.FallbackPeakStretch < 1.3f, $"×{speed}: no stretched edge ({Cloth.FallbackPeakStretch:F2})");
+                Check(Cloth.FallbackPeakSpeed < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSpeed:F0} units/s)");
+            }
+            GameHost.Instance!.Game!.SetSpeed(1);
+            ClothFallback.Forced.Clear();
+            yield return Seconds(1, "back to the game's cloth");
+
+            // ---- 2. pictures and clips ----
+            var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in (GameSettings.Arg("sleeves-models") ?? "").Split(',')) if (m.Trim().Length > 0) wanted.Add(m.Trim());
+            foreach (var p in Party())
+            {
+                if (wanted.Count > 0 && !wanted.Contains(p.Actor.Model)) continue;
+                yield return Pictures(p.Actor.Slot, p.Actor.Model, p.Visual);
+                if (_finish) yield break;
+            }
+
+            // ---- 3. Third person: characters the game hid for its camera ----
+            yield return ThirdPerson();
+            if (_finish) yield break;
+
+            // ---- 4. live switches ----
+            yield return Switches();
+            if (_finish) yield break;
+
+            // ---- 5. cost ----
+            int costSeconds = GameSettings.Int("sleeves-cost", 0);
+            if (costSeconds > 0) yield return Cost(costSeconds);
+
+            Finish(_fails.Count == 0, _fails.Count == 0 ? "the C# cloth follows the game's and holds through switches" : string.Join("; ", _fails));
+        }
+
+        /// <summary>The bug, the fix and the game's cloth on one frame, then clips of a walk and a turn with each.</summary>
+        private IEnumerator Pictures(ushort slot, string model, string visual)
+        {
+            var world = StateView3D.Instance!;
+            string tag = $"{model}-{visual}";
+            Vector3 Chest()
+            {
+                foreach (var f in GameHost.Instance!.View.Actors())
+                    if (f.Actor.Slot == slot) return f.Root.Origin + Vector3.up * 9.5f;
+                return Vector3.zero;
+            }
+            Vector3 Facing()
+            {
+                foreach (var f in GameHost.Instance!.View.Actors())
+                    if (f.Actor.Slot == slot)
+                    {
+                        var r = GameStateView.FieldTransform(f.Actor.World).Rotation * Vector3.forward;
+                        r.y = 0;
+                        return r.sqrMagnitude > 1e-6f ? -r.normalized : Vector3.forward;
+                    }
+                return Vector3.forward;
+            }
+            // three-quarter front, a little above: sleeves and skirt in view
+            Vector3 Eye(float turn) => Chest() + Quaternion.Euler(0, turn, 0) * Facing() * 34f + Vector3.up * 4f;
+            world.CloseUpFov = 34f;
+            GameHost.Instance!.HoldPause(this, true);
+            yield return Seconds(.3, $"{tag}: held");
+            var shots = new (string Name, Action Set)[]
+            {
+                ("game", () => { ClothFallback.Forced.Remove(model); ClothFallback.Enabled = true; }),
+                ("before", () => { ClothFallback.Forced.Add(model); ClothFallback.Enabled = false; }),
+                ("after", () => { ClothFallback.Forced.Add(model); ClothFallback.Enabled = true; }),
+            };
+            foreach (float turn in new[] { 35f, -35f })
+            {
+                foreach (var (name, set) in shots)
+                {
+                    set();
+                    world.CloseUp = (Eye(turn), Chest());
+                    // the C# cloth settles from the game's last pose while the game is held (it steps on game time only)
+                    GameHost.Instance!.HoldPause(this, false);
+                    yield return Seconds(.6, $"{tag}: {name} settling");
+                    GameHost.Instance!.HoldPause(this, true);
+                    yield return Seconds(.25, $"{tag}: {name}");
+                    yield return Shot($"{tag}-{(turn > 0 ? "right" : "left")}-{name}");
+                }
+            }
+            GameHost.Instance!.HoldPause(this, false);
+            // a walk and a turn, every frame kept: with the fix, then with the bug
+            foreach (var (name, fix) in new[] { ("after", true), ("before", false) })
+            {
+                ClothFallback.Forced.Add(model);
+                ClothFallback.Enabled = fix;
+                world.CloseUp = (Eye(35f), Chest());
+                yield return Seconds(.5, $"{tag}: clip {name} settling");
+                _clip?.Start($"{tag}-walk-{name}", 330);
+                Vector3 eyeOffset = Eye(35f) - Chest();
+                double end = Time.realtimeSinceStartupAsDouble + 5.5;
+                int phase = -1;
+                while (Time.realtimeSinceStartupAsDouble < end && !_finish)
+                {
+                    double left = end - Time.realtimeSinceStartupAsDouble;
+                    int ph = left > 4 ? 0 : left > 2.8 ? 1 : left > 1.6 ? 2 : 3;
+                    if (ph != phase)
+                    {
+                        phase = ph;
+                        _input.Press(ph switch { 0 => new[] { Key.LeftArrow }, 1 => new[] { Key.UpArrow }, 2 => new[] { Key.RightArrow }, _ => Array.Empty<Key>() });
+                    }
+                    world.CloseUp = (Chest() + eyeOffset, Chest());
+                    Progress($"{tag}: clip {name}");
+                    yield return null;
+                }
+                _input.Press();
+                yield return Seconds(.6, $"{tag}: clip {name} done");
+            }
+            ClothFallback.Forced.Remove(model);
+            ClothFallback.Enabled = true;
+            world.CloseUp = null;
+            yield return Seconds(.5, $"{tag}: done");
+        }
+
+        private IEnumerator ThirdPerson()
+        {
+            var modes = CameraModes.Instance;
+            if (modes == null) { Check(false, "no camera modes"); yield break; }
+            modes.Ask(CameraMode.Third);
+            double by = Time.realtimeSinceStartupAsDouble + 20;
+            while (modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < by) { Progress($"third: waiting ({modes.Suspended})"); yield return null; }
+            Check(modes.Drawn == CameraMode.Third, $"Third person drawn ({modes.Drawn}: {modes.Suspended})");
+            if (modes.Drawn != CameraMode.Third) yield break;
+            var gf = modes.GameForward;
+            float gameYaw = Mathf.Atan2(gf.x, gf.y) * Mathf.Rad2Deg;
+            int culledSeen = 0, culledDriven = 0, bindPose = 0, frames = 0;
+            var names = new HashSet<string>();
+            for (int i = 0; i < 12 && !_finish; i++)
+            {
+                modes.OrbitYaw = gameYaw + i * 30;
+                double end = Time.realtimeSinceStartupAsDouble + .6;
+                while (Time.realtimeSinceStartupAsDouble < end)
+                {
+                    Progress($"third: turning ({i * 30}°)");
+                    yield return null;
+                    frames++;
+                    var (seen, driven, skinned, who) = Census();
+                    culledSeen += seen; culledDriven += driven; bindPose += skinned;
+                    if (who.Length > 0) names.Add(who);
+                }
+            }
+            Log($"third: {frames} frames; {culledSeen} character-frames hidden by the game's camera with cloth, {culledDriven} of them " +
+                $"driven by the C# cloth; {bindPose} cloth surfaces of shown characters in their bind pose; {string.Join(", ", names)}");
+            Check(culledDriven == culledSeen, $"third: every camera-culled character's cloth is driven ({culledDriven} of {culledSeen})");
+            Check(bindPose == 0, $"third: no shown character's cloth in its bind pose ({bindPose})");
+            modes.Ask(CameraMode.Game);
+            yield return Seconds(1, "back to the game's camera");
+        }
+
+        /// <summary>
+        /// This frame: shown characters the game did not draw (hidden for its camera) that have cloth, how many of those
+        /// have every surface on the C# cloth, and surfaces of shown characters with neither cloth (drawn skinned).
+        /// </summary>
+        private static (int Seen, int Driven, int Skinned, string Who) Census()
+        {
+            int seen = 0, driven = 0, skinned = 0;
+            string who = "";
+            var world = StateView3D.Instance!;
+            var block = new MaterialPropertyBlock();
+            int baseId = Shader.PropertyToID("_ClothBase");
+            foreach (var f in GameHost.Instance!.View.Actors())
+            {
+                if (!f.Shown) continue;
+                var model = world.ActorModel(f.Actor.Slot);
+                if (model == null || model.Cloth.Count == 0 || world.RigView(f.Actor.Slot) is { IsReplacement: true }) continue;
+                if (world.OverrideOf(f.Actor.Slot) is { OwnsRoot: true }) continue;
+                bool all = true, any = false;
+                foreach (var item in model.Cloth)
+                {
+                    if (item.DisplacementGroup != null || item.Renderer == null || !item.Renderer.enabled) continue;
+                    any = true;
+                    item.Renderer.GetPropertyBlock(block, item.Submesh);
+                    bool on = block.GetVector(baseId).y > .5f;
+                    if (!on) skinned++;
+                    if (item.Fallback is not { Running: true }) all = false;
+                }
+                if (!any || f.Actor.Drawn) continue;
+                seen++;
+                if (all) { driven++; who = $"{f.Actor.Model}#{f.Actor.Slot}"; }
+            }
+            return (seen, driven, skinned, who);
+        }
+
+        private IEnumerator Switches()
+        {
+            Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0;
+            foreach (var p in Party()) ClothFallback.Forced.Add(p.Actor.Model);
+            bool startHigh = ModelDetailSettings.HighDetailPreference;
+            for (int round = 0; round < 5 && !_finish; round++)
+            {
+                ModelDetailSettings.OverrideForTest(null, !startHigh);
+                yield return Seconds(.7, $"switch {round}: high-detail {!startHigh}");
+                ModelDetailSettings.OverrideForTest(null, startHigh);
+                yield return Seconds(.7, $"switch {round}: high-detail {startHigh}");
+                LiveLook.Set(true, "selftest");
+                yield return Seconds(.5, $"switch {round}: Classic");
+                LiveLook.Set(false, "selftest");
+                yield return Seconds(.7, $"switch {round}: Remastered");
+            }
+            ModelDetailSettings.ResetForTest();
+            yield return Seconds(1, "switches: settling");
+            var (_, _, skinned, _) = Census();
+            Log($"switches: peak stretch {Cloth.FallbackPeakStretch:F2}, peak speed {Cloth.FallbackPeakSpeed:F0} units/s, " +
+                $"{Cloth.FallbackShown.Surfaces} surfaces on the C# cloth, {skinned} skinned after");
+            Check(Cloth.FallbackPeakStretch < 1.3f, $"switches: no stretched edge ({Cloth.FallbackPeakStretch:F2})");
+            Check(Cloth.FallbackPeakSpeed < 400f, $"switches: no wild slot ({Cloth.FallbackPeakSpeed:F0} units/s)");
+            Check(skinned == 0, $"switches: every surface driven after ({skinned} skinned)");
+            ClothFallback.Forced.Clear();
+        }
+
+        private IEnumerator Cost(int seconds)
+        {
+            Application.targetFrameRate = -1;
+            var mainRec = Recorder("CPU Main Thread Frame Time");
+            var waitRec = Recorder("CPU Main Thread Present Wait Time");
+            var gfxWaitRec = Recorder("Gfx.WaitForPresentOnGfxThread");
+            var renderRec = Recorder("CPU Render Thread Frame Time");
+            var gpuRec = Recorder("GPU Frame Time");
+            var timings = new FrameTiming[1];
+            var party = Party();
+            try
+            {
+                foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
+                {
+                    ClothFallback.Forced.Clear();
+                    if (on) foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
+                    ClothFallback.Enabled = on;
+                    yield return Seconds(1.5, $"cost {name}: warm");
+                    var main = new List<double>(4096); var render = new List<double>(4096); var gpu = new List<double>(4096);
+                    var cloth = new List<double>(4096);
+                    double end = Time.realtimeSinceStartupAsDouble + seconds;
+                    while (Time.realtimeSinceStartupAsDouble < end)
+                    {
+                        yield return null;
+                        double m = mainRec.Valid && mainRec.Count > 0 && mainRec.LastValue > 0 ? mainRec.LastValue * 1e-6 : -1;
+                        double w = Math.Max(waitRec.Valid && waitRec.Count > 0 ? waitRec.LastValue * 1e-6 : 0,
+                            gfxWaitRec.Valid && gfxWaitRec.Count > 0 ? gfxWaitRec.LastValue * 1e-6 : 0);
+                        if (m > 0) main.Add(Math.Max(0, m - w));
+                        if (renderRec.Valid && renderRec.Count > 0 && renderRec.LastValue > 0) render.Add(renderRec.LastValue * 1e-6);
+                        double g = gpuRec.Valid && gpuRec.Count > 0 && gpuRec.LastValue > 0 ? gpuRec.LastValue * 1e-6 : -1;
+                        if (g <= 0)
+                        {
+                            FrameTimingManager.CaptureFrameTimings();
+                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
+                        }
+                        if (g > 0) gpu.Add(g);
+                        cloth.Add(EffectsRuntime.Instance!.ClothCpu.Last);
+                        Progress($"cost {name}");
+                    }
+                    Log(FormattableString.Invariant(
+                        $"cost {name} ({party.Count} party, {Cloth.FallbackShown.Surfaces} C# surfaces, {Cloth.FallbackShown.Slots} free slots, {main.Count} frames, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}): ") +
+                        $"main work {Stat(main)}, render {Stat(render)}, gpu {Stat(gpu)}, cloth tick {Stat(cloth)}");
+                }
+            }
+            finally
+            {
+                if (mainRec.Valid) mainRec.Dispose();
+                if (waitRec.Valid) waitRec.Dispose();
+                if (gfxWaitRec.Valid) gfxWaitRec.Dispose();
+                if (renderRec.Valid) renderRec.Dispose();
+                if (gpuRec.Valid) gpuRec.Dispose();
+                ClothFallback.Forced.Clear();
+                ClothFallback.Enabled = true;
+                Application.targetFrameRate = 60;
+            }
+        }
+
+        private static ProfilerRecorder Recorder(string name)
+        {
+            try { return ProfilerRecorder.StartNew(ProfilerCategory.Render, name, 1); }
+            catch { return default; }
+        }
+
+        private static string Stat(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            double sum = 0;
+            foreach (double x in v) sum += x;
+            v.Sort();
+            return FormattableString.Invariant($"{sum / v.Count:F3} ms (p95 {v[Math.Min(v.Count - 1, (int)Math.Ceiling(.95 * v.Count) - 1)]:F3})");
+        }
+
+        private static float Median(List<float> v) => P(v, .5f);
+        private static float P(List<float> v, float q)
+        {
+            if (v.Count == 0) return float.NaN;
+            var copy = new List<float>(v);
+            copy.Sort();
+            return copy[Mathf.Clamp((int)(q * (copy.Count - 1)), 0, copy.Count - 1)];
+        }
+
+        private IEnumerator Shot(string name)
+        {
+            yield return new WaitForEndOfFrame();
+            if (_dir == null) yield break;
+            var shot = ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(Path.Combine(_dir, name + ".png"), shot.EncodeToPNG());
+            Destroy(shot);
+        }
+
+        private void Finish(bool pass, string why)
+        {
+            if (_finish) return;
+            _finish = true;
+            ClothFallback.Forced.Clear();
+            ClothFallback.Enabled = true;
+            GameHost.Instance?.HoldPause(this, false);
+            GameHost.Instance?.Game?.SetSpeed(1);
+            if (StateView3D.Instance is { } w) w.CloseUp = null;
+            CameraModes.Instance?.Ask(CameraMode.Game);
+            _input.Dispose();
+            string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-hd-sleeves: {why})";
+            if (pass) Debug.Log(line); else Debug.LogError(line);
+            StartCoroutine(Exit(pass));
+        }
+
+        private static IEnumerator Exit(bool pass)
+        {
+            yield return new WaitForSecondsRealtime(1.5f);
+            Application.Quit(pass ? 0 : 1);
+        }
+
+        /// <summary>Every rendered frame of a part as a JPEG (lane B35's writer).</summary>
+        private sealed class Clip
+        {
+            private readonly string _dir;
+            private string _tag = "";
+            private int _left, _frame, _pending;
+            public Clip(string dir) { _dir = dir; }
+            public void Start(string tag, int frames) { _tag = tag; _left = frames; _frame = 0; Directory.CreateDirectory(Path.Combine(_dir, tag)); }
+            public void Frame()
+            {
+                if (_left <= 0 || _pending > 24) return;
+                _left--;
+                var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                string file = Path.Combine(_dir, _tag, $"{_frame++:0000}.jpg");
+                System.Threading.Interlocked.Increment(ref _pending);
+                int w = rt.width, h = rt.height;
+                AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+                {
+                    RenderTexture.ReleaseTemporary(rt);
+                    if (request.hasError) { System.Threading.Interlocked.Decrement(ref _pending); return; }
+                    var data = new NativeArray<byte>(request.GetData<byte>(), Allocator.Persistent);
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            var jpg = ImageConversion.EncodeNativeArrayToJPG(data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h, 0, 88);
+                            File.WriteAllBytes(file, jpg.ToArray());
+                            jpg.Dispose();
+                        }
+                        finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _pending); }
+                    });
+                });
+            }
+        }
+    }
+}
