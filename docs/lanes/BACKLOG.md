@@ -169,8 +169,10 @@ entry, move it into that lane's brief and delete it here.
     `BattleHudView` does).
   - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355;
     `NativeCapsStopHugeAllocationsAndPatternDos`) failed under machine load during B74's EditMode run (2026-12-06),
-    then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
-    instead of time, or widen the budget.
+    then passed; by 12:00 it had failed four times that day, always passing on a rerun. **Done 2026-12-09** (it
+    failed release 105's first try): the failing case was `gsub`, timed out before its 1 MiB cap under load. The test
+    is now two: `NativeCapsStopHugeAllocations` (size caps, a 10 s load budget so only the cap can stop them) and
+    `NativeCapsStopPatternDos` (time/step budgets as before); ModdingTests 84/84.
   - **Shop state for Lua mods** (lane B102 `shop`, 2026-12-06): `ShopState`, `ShopModel` and `ShopDriver` are split
     out from `ShopView` (`Runtime/UI/Shop/`); expose read-only shop state (`ffxu.state.shop`) and UI replacement
     hooks once the Lua UI API (B91) lands.
@@ -747,6 +749,26 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   devsave + `--language=jp` (B171). Blitz|UiText|Message 77/77. Follow-ups: the blitz self-test times out in half 2;
   a picture with five stat rows top right; no picture of the fixed build (8550240b) yet: the review's live run took
   none, so owner check 164 is its first look.
+- **Subtitles without the black band** (luca01, build 103). **Lane B184 `subtitle-look`** (Opus; brief
+  `docs/lanes/briefs/B184-subtitle-look.md`). **Landed 64ffe2c6** (owner check 171; Opus-medium review: land with
+  follow-ups, 1 fix e73234d7: the subtitle font and its CJK bold faces are destroyed with the UI, band tests restore
+  the setting). Bare lines draw in Lato Semibold (OFL) with a 2 px outline and soft shadow, CJK on the bold
+  fallbacks; the battle teal plate is gone too. Settings › Interface › "Subtitle background" (off) brings the band
+  back in Remastered. Filtered 273/0/1, sweep 3/3; cost flat (band +0.05 ms GPU). Follow-ups: one possible hitch on
+  the first subtitle after a load; kind-2 battle windows also lose their plate; `--subtitle-background` is missing
+  from the combined settings view; no matching battle "before" picture; owner to say if Classic keeps the regular
+  weight.
+- **Destination arrow, bug reports over the map, legend** (lchb18, mihn00). **Lane B183 `minimap-2`** (agy; brief
+  `docs/lanes/briefs/B183-minimap-2.md`). **Landed d1eb6f89** (owner check 172; Opus-high review: land with
+  follow-ups, 1 fix 243f142a: name entry yields to the bug report, so one Ctrl+Enter no longer files the report and
+  submits the name; a test scans every capturing view, 8/8 check `BugReports.Active`). New read-only export
+  `ffxu_map_destinations` mirrors the game's guide-map marker read (bounds-checked, capped at 256); the minimap rim,
+  the big map and the bug-report stills draw a pulsing red arrow. Census: 94 rooms / 103 events of 279 rooms set the
+  destination flag. Insert and Ctrl+Enter work over the map, room graph and Esc menu; the legend lists creature dots,
+  the arrow and chests. Native 412/0/2, filtered EditMode 212/0/3, bug-report overlay self-test PASS, sweep 3/3.
+  Follow-ups: `ModWindows.cs:455` passes Insert/Ctrl+Enter to a hovered mod window under the report box;
+  `SphereGridView.cs:604` numpad +/- and Square ignore `BugReports.Active`; the arrow's turn smoothing is
+  approximate; the legend may crowd in narrow windows.
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 

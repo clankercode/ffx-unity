@@ -60,8 +60,12 @@ namespace FFXU.Runtime
         internal static bool Warming => Instance != null && Instance._warmUntil >= 0;
 
         internal bool Open => _state == State.Open;
+        internal bool Shown => _state == State.Open && _shown;
+        internal VisualElement? LayerForTest => _layer;
         internal string TypedText => _input?.text ?? "";
         /// <summary>The last report's folder ("" before the first one); <see cref="LastError"/> when a file could not be written.</summary>
+        internal static bool AllowKeyForSelfTest;
+        internal int ReportCount { get; private set; }
         internal string LastFolder { get; private set; } = "";
         internal string LastError { get; private set; } = "";
         internal Costs LastCosts { get; private set; }
@@ -281,7 +285,7 @@ namespace FFXU.Runtime
             if (!_shotWarmed) { _shotWarmed = true; _ = Capture(warm: true); }
             if (_state == State.Idle)
             {
-                if (!SelfEnding && ReadKey(host))
+                if ((!SelfEnding || AllowKeyForSelfTest) && ReadKey(host))
                 {
                     // while the game changes rooms or shows its title screens there is no picture of the game to keep (it is
                     // black, and the checks' read-backs of it come back black with the box too): the key is answered, not opened
@@ -348,10 +352,10 @@ namespace FFXU.Runtime
             StateView3D.Instance is { LoadHeld: true } || s.World.MapChange || s.World.MapLoading || s.World.SceneLoading
             || s.World.Level.StartsWith("/map/titl/", StringComparison.Ordinal);
 
-        /// <summary>The key, wherever FFXU's hotkeys may fire with the Esc menu open (<see cref="FfxuKeys.PressedFree"/>): the
-        /// window focused, no other view holding the input, no key being bound, no name entry, no text field focused.</summary>
+        /// <summary>The key, over any overlay (<see cref="FfxuKeys.BugReportKeyReady"/>): the window focused, no key being
+        /// bound, and no visible text field focused (works with the enlarged room map, room graph, and menus open).</summary>
         private static bool ReadKey(GameHost host) =>
-            host.Error.Length == 0 && FfxuKeys.PressedFree(host, FfxuAction.BugReport, allowPcMenu: true);
+            host.Error.Length == 0 && FfxuKeys.BugReportKeyReady(host, Keyboard.current);
 
         private void OnDisable()
         {
@@ -824,6 +828,7 @@ namespace FFXU.Runtime
             using var shown = new ReportTrace.Span("report: box shown");
             if (_box == null && !Build()) { Cancel(); return; }
             if (UI.Ui.Instance?.Pause?.Layer is { } menu) UI.UiOrder.Settle(menu);
+            UI.UiOrder.Forward(_layer!); // lane B183: paint above every front-tier overlay (room graph, launcher, ops, menus)
             _shown = true;
             _boxAt = Time.frameCount;
             Stage("box");
@@ -928,6 +933,7 @@ namespace FFXU.Runtime
                 host.Capture(this, false);
                 // Keep Enter (from Ctrl+Enter) or Esc held at close from firing Confirm/Cancel in the game on the next frame.
                 GameInput.BlockHeldInput();
+                FfxuKeys.BlockHeld();
             }
             _held = false;
             _shieldUntil = Time.frameCount + 1;
@@ -1024,6 +1030,7 @@ namespace FFXU.Runtime
             string shown = folder.Length == 0 ? "(no folder could be made)" : BugReportFiles.Shown(Paths.Data, folder);
             if (error == null)
             {
+                ReportCount++;
                 Debug.Log($"ffx: report: saved {shown} ({string.Join(", ", _data?.Files ?? new List<string>())})");
                 UI.Ui.Instance?.Notice("Report saved: " + shown);
             }
