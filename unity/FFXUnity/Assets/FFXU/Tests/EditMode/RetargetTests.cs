@@ -1,0 +1,525 @@
+// FFXU (lane B168, anim-retarget): the retarget maths and job (spec 2026-12-07 §4.2, §4.4, §7, §8) on synthetic and
+// recorded-shape globals; the stand-in; Classic untouched by a driver that carries no retarget. No game data.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.Animation;
+using NUnit.Framework;
+using Unity.Mathematics;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace FFXU.Tests.EditMode
+{
+    public class RetargetTests
+    {
+        [TearDown]
+        public void TearDown()
+        {
+            RigMaps.ResetForTest();
+            RigSeam.SetIdentityForTest(null);
+            StandInHumanoid.SetForTest(null);
+        }
+
+        // ---- a game skeleton and its poses (game space: row-major, y down) ----
+
+        private static float[] Game(Vector3 p, Quaternion r, Vector3? s = null)
+        {
+            var m = Matrix4x4.TRS(p, r, s ?? Vector3.one);
+            return new[] { m.m00, m.m10, m.m20, 0f, m.m01, m.m11, m.m21, 0f, m.m02, m.m12, m.m22, 0f, m.m03, m.m13, m.m23, 1f };
+        }
+
+        private static readonly float[] Identity16 = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+        /// <summary>A chain of <paramref name="n"/> SkeletonNode_i bones (a branch at 3), placed under a root turned half
+        /// about z as StateView3D places a classic model.</summary>
+        private static (ClassicLibrary.Instance Inst, GameObject Node, Transform[] Bones) Skeleton(int n, string name = "rt")
+        {
+            var node = new GameObject(name);
+            var rootGo = new GameObject("model");
+            rootGo.transform.SetParent(node.transform, false);
+            rootGo.transform.localRotation = Quaternion.Euler(0, 0, 180);
+            var bones = new Transform[n];
+            for (int i = 0; i < n; i++)
+            {
+                var t = new GameObject("SkeletonNode_" + i).transform;
+                t.SetParent(i == 0 ? rootGo.transform : i == 3 ? bones[1] : bones[i - 1], false);
+                t.localPosition = new Vector3(0.1f * i, -1.2f, 0.05f * i);
+                t.localRotation = Quaternion.Euler(4 * i, -6 * i, 3);
+                bones[i] = t;
+            }
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = bones;
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+            return (inst, node, bones);
+        }
+
+        /// <summary>A pose like a recorded update: each element moved and turned a little per frame, one hidden (zero
+        /// matrix), one unposed (identity), one reflected, one scaled.</summary>
+        private static Actor Pose(int n, float t, bool odd = true)
+        {
+            var a = new Actor { Slot = 2, Id = 9, Model = "c001", Drawn = true, Alpha = 1f, Motion = 7, MotionHokan = 0 };
+            a.World = Game(Vector3.zero, Quaternion.identity, Vector3.one * .001f);
+            for (int i = 0; i < n; i++)
+            {
+                float[] m;
+                if (odd && i == 4) m = new float[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.4f, -3.1f + t, 0.2f, 1 };
+                else if (odd && i == 5) m = Identity16;
+                else if (odd && i == 2) m = Game(new Vector3(0.2f + t, -2.5f, 0.3f), Quaternion.Euler(30 + 20 * t, -15, 40), new Vector3(-1, 1, 1));
+                else if (odd && i == 6) m = Game(new Vector3(0.5f, -4f - t, 0.1f), Quaternion.Euler(-20, 50 * t, 10), new Vector3(1.15f, 1.15f, 1.15f)); // uniform: a non-uniform parent shears its children in Unity's transforms, retarget or not
+                else m = Game(new Vector3(0.3f * i + 0.2f * t + 0.05f, -1.4f * i - 0.3f * t, 0.1f * i), Quaternion.Euler(6 * i + 25 * t + 5, -11 * i + 9 * t, 4 * i - 13 * t)); // never exactly identity (unposed)
+                a.Bones.Add(new Bone { Matrix = m });
+            }
+            return a;
+        }
+
+        /// <summary>The game element's global in the node's space, as drawn (StateView3D.GameBone without GameRoot),
+        /// blended between two updates as the spec blends globals.</summary>
+        private static (Vector3 P, Quaternion R) GameInNode(Actor now, Actor? before, float alpha, int e)
+        {
+            var dec = RetargetRig.Decode(now, e);
+            if (before != null)
+            {
+                var b = RetargetRig.Decode(before, e);
+                if (b.Has != 0 && b.Hidden == 0 && dec.Hidden == 0) dec = RetargetJob.Blend(b, dec, alpha);
+            }
+            return (dec.Position, dec.Rotation);
+        }
+
+        // ---- the maths ----
+
+        [Test]
+        public void DecodeMatchesTheClassicGameBoneInTheNodesSpace()
+        {
+            var a = Pose(8, 0.37f);
+            for (int e = 0; e < 8; e++)
+            {
+                var dec = RetargetRig.Decode(a, e);
+                if (e == 5) { Assert.AreEqual(0, dec.Has, "an identity matrix is unposed"); continue; }
+                Assert.AreEqual(1, dec.Has, $"element {e}");
+                var m = Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180)) * StateView3DRowMajor(a.Bones[e].Matrix);
+                Assert.That(Vector3.Distance(dec.Position, m.GetColumn(3)), Is.LessThan(1e-5f), $"element {e} place");
+                if (e == 4) { Assert.AreEqual(1, dec.Hidden, "a zero matrix hides the part"); continue; }
+                var pose = new StateView3D.Pose(m);
+                Assert.That(Quaternion.Angle(dec.Rotation, pose.Rotation), Is.LessThan(1e-3f), $"element {e} turn");
+                Assert.That(Vector3.Distance(dec.Scale, pose.Scale), Is.LessThan(1e-5f), $"element {e} scale");
+            }
+            Assert.AreEqual(0, RetargetRig.Decode(a, 99).Has, "outside the skeleton");
+        }
+
+        private static Matrix4x4 StateView3DRowMajor(float[] m) => new Matrix4x4(
+            new Vector4(m[0], -m[1], -m[2], 0), new Vector4(-m[4], m[5], m[6], 0),
+            new Vector4(-m[8], m[9], m[10], 0), new Vector4(-m[12], m[13], m[14], 1));
+
+        [Test]
+        public void BlendNlerpsTheShorterWayAndLerpsThePlace()
+        {
+            var a = new RetargetElement { Rotation = quaternion.identity, Position = new float3(0, 0, 0), Scale = new float3(1), Has = 1 };
+            var q = (quaternion)Quaternion.Euler(0, 90, 0);
+            var b = new RetargetElement { Rotation = new quaternion(-q.value), Position = new float3(2, 4, 6), Scale = new float3(1), Has = 1 };
+            var m = RetargetJob.Blend(a, b, 0.5f);
+            Assert.That(Quaternion.Angle(m.Rotation, Quaternion.Euler(0, 45, 0)), Is.LessThan(1e-3f), "the shorter way, halfway");
+            Assert.That(Vector3.Distance(m.Position, new Vector3(1, 2, 3)), Is.LessThan(1e-6f));
+            Assert.That(Quaternion.Angle(RetargetJob.Blend(a, b, 0f).Rotation, Quaternion.identity), Is.LessThan(1e-3f));
+            Assert.That(Quaternion.Angle(RetargetJob.Blend(a, b, 1f).Rotation, q), Is.LessThan(1e-3f));
+            Assert.That(Quaternion.Angle(RetargetJob.Blend(a, b, 7f).Rotation, q), Is.LessThan(1e-3f), "alpha is clamped");
+        }
+
+        [Test]
+        public void ArcTurnsOneDirectionOntoAnother()
+        {
+            var cases = new[] { (Vector3.up, Vector3.right), (Vector3.forward, new Vector3(1, 2, 3).normalized), (Vector3.up, Vector3.up), (Vector3.up, Vector3.down), (Vector3.right, Vector3.left) };
+            foreach (var (f, t) in cases)
+            {
+                var q = RetargetJob.Arc(f, t);
+                Assert.That(Vector3.Angle((Quaternion)q * f, t), Is.LessThan(0.05f), $"{f} to {t}");
+            }
+        }
+
+        [Test]
+        public void BlendsOnlyTheSameMotionOrTheGamesOwnBlend()
+        {
+            var now = Pose(4, 1f); var before = Pose(4, 0f);
+            Assert.IsTrue(RetargetState.Blends(now, before));
+            Assert.IsFalse(RetargetState.Blends(now, null), "a cut or a warp: the view gives no previous");
+            before.Motion = 3;
+            Assert.IsFalse(RetargetState.Blends(now, before), "a motion change with no hokan snaps");
+            now.MotionHokan = 6;
+            Assert.IsTrue(RetargetState.Blends(now, before), "the game blends the change itself");
+            Assert.IsFalse(RetargetState.Blends(now, Pose(5, 0f)), "a different skeleton");
+        }
+
+        // ---- the identity check (spec §7): through the real PoseBatch, Burst job and ApplyBonesJob ----
+
+        [Test]
+        public void AnIdentityRigReproducesTheGamesPoseThroughTheBatch()
+        {
+            const int n = 8;
+            var (inst, node, bones) = Skeleton(n);
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.IdentityOf(driver.Descs, inst.Root.transform.localRotation);
+                Assert.IsNotNull(rig);
+                Assert.AreEqual(n, rig!.Mapped);
+                driver.Retarget = new RetargetState(rig);
+
+                var frames = new[] { Pose(n, 0f), Pose(n, 0.5f), Pose(n, 1f), Pose(n, 1.5f) };
+                float worst = 0f, worstD = 0f;
+                long decoded = 0;
+                for (int f = 0; f < frames.Length; f++)
+                {
+                    decoded++;
+                    foreach (float alpha in new[] { 0f, 0.25f, 0.6f, 1f })
+                    {
+                        var prev = f > 0 ? frames[f - 1] : null;
+                        batch.BeginFrame();
+                        batch.Enqueue(driver, frames[f], prev, decoded, alpha, null, retarget: true);
+                        batch.Execute();
+                        Assert.AreEqual(1, batch.LastRetargeted);
+                        var toNode = node.transform.worldToLocalMatrix;
+                        for (int i = 0; i < n; i++)
+                        {
+                            if (i == 5) continue; // unposed: its rest under its parent, as classic
+                            var (p, r) = GameInNode(frames[f], prev, alpha, i);
+                            var drawn = toNode * bones[i].localToWorldMatrix;
+                            float d = Vector3.Distance(drawn.GetColumn(3), p);
+                            worstD = Mathf.Max(worstD, d);
+                            Assert.That(d, Is.LessThan(1e-3f), $"frame {f} alpha {alpha} bone {i} place");
+                            if (i == 4) continue; // hidden: a point at its place
+                            float ang = Quaternion.Angle(new StateView3D.Pose(drawn).Rotation, r);
+                            worst = Mathf.Max(worst, ang);
+                        }
+                    }
+                }
+                Assert.That(worst, Is.LessThan(0.05f), $"identity within 0.05° (worst {worst:F4}°, {worstD:F6} units)");
+                TestContext.WriteLine($"identity worst {worst:F5} deg, {worstD:F7} units");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void AnIdentityRigMatchesTheClassicPathWhenNotBlending()
+        {
+            // the classic BoneDriver path and the identity retarget give the same drawn globals at alpha 1
+            const int n = 8;
+            var (instA, nodeA, bonesA) = Skeleton(n, "classic");
+            var (instB, nodeB, bonesB) = Skeleton(n, "identity");
+            var batch = new PoseBatch();
+            try
+            {
+                var classic = new StateView3D.BoneDriver(instA);
+                var ret = new StateView3D.BoneDriver(instB);
+                ret.Retarget = new RetargetState(RetargetRig.IdentityOf(ret.Descs, instB.Root.transform.localRotation)!);
+                var pose = Pose(n, 0.8f);
+                batch.BeginFrame();
+                batch.Enqueue(classic, pose, null, 1, 1f, null);
+                batch.Enqueue(ret, pose, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                for (int i = 0; i < n; i++)
+                {
+                    var a = nodeA.transform.worldToLocalMatrix * bonesA[i].localToWorldMatrix;
+                    var b = nodeB.transform.worldToLocalMatrix * bonesB[i].localToWorldMatrix;
+                    Assert.That(Vector3.Distance(a.GetColumn(3), b.GetColumn(3)), Is.LessThan(1e-3f), $"bone {i} place");
+                    var ls = bonesA[i].lossyScale;
+                    if (Mathf.Abs(ls.x * ls.y * ls.z) > 1e-4f)
+                        Assert.That(Quaternion.Angle(new StateView3D.Pose(a).Rotation, new StateView3D.Pose(b).Rotation), Is.LessThan(0.05f), $"bone {i} turn");
+                }
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(nodeA); Object.DestroyImmediate(nodeB); }
+        }
+
+        // ---- Classic: a driver with no retarget is today's path, bit-equal (the B166 review's swapped case) ----
+
+        [Test]
+        public void ClassicIsBitEqualWithTheRetargetPassInTheBatch()
+        {
+            // two classic drivers, one swapped (B90 offsets), posed alone and then beside a retargeted character: the
+            // classic bones are bit-equal either way
+            const int n = 8;
+            var (i1, n1, b1) = Skeleton(n, "alone");
+            var (i2, n2, b2) = Skeleton(n, "beside");
+            var (i3, n3, _) = Skeleton(n, "retargeted");
+            var (i4, n4, b4) = Skeleton(n, "swapped-alone");
+            var (i5, n5, b5) = Skeleton(n, "swapped-beside");
+            PoseBatch? alone = new PoseBatch(), beside = new PoseBatch();
+            try
+            {
+                FFXU.Runtime.Looks.ModelDetail.SkeletonRetargetMap Swap()
+                {
+                    var m = new FFXU.Runtime.Looks.ModelDetail.SkeletonRetargetMap("c900", "c901");
+                    for (int e = 0; e < n; e++) m.HighToLowElement[e] = (e * 3) % n;
+                    m.HighOffsets[2] = Matrix4x4.TRS(new Vector3(0.1f, 0, 0), Quaternion.Euler(10, 0, 0), Vector3.one);
+                    return m;
+                }
+                var dAlone = new StateView3D.BoneDriver(i1);
+                var dBeside = new StateView3D.BoneDriver(i2);
+                var dRet = new StateView3D.BoneDriver(i3);
+                dRet.Retarget = new RetargetState(RetargetRig.IdentityOf(dRet.Descs, i3.Root.transform.localRotation)!);
+                var sAlone = new StateView3D.BoneDriver(i4, Swap());
+                var sBeside = new StateView3D.BoneDriver(i5, Swap());
+                Assert.IsNull(sAlone.Retarget, "Classic builds no retarget");
+                long dec = 0;
+                Actor? prev = null;
+                for (int f = 0; f < 4; f++)
+                {
+                    var pose = Pose(n, f * 0.4f);
+                    dec++;
+                    foreach (float alpha in new[] { 0.3f, 1f })
+                    {
+                        alone.BeginFrame();
+                        alone.Enqueue(dAlone, pose, prev, dec, alpha, null);
+                        alone.Enqueue(sAlone, pose, prev, dec, alpha, null);
+                        alone.Execute();
+                        beside.BeginFrame();
+                        beside.Enqueue(dBeside, pose, prev, dec, alpha, null);
+                        beside.Enqueue(dRet, pose, prev, dec, alpha, null, retarget: true);
+                        beside.Enqueue(sBeside, pose, prev, dec, alpha, null);
+                        beside.Execute();
+                        for (int i = 0; i < n; i++)
+                        {
+                            Assert.IsTrue(b1[i].localPosition.Equals(b2[i].localPosition) && b1[i].localRotation.Equals(b2[i].localRotation)
+                                && b1[i].localScale.Equals(b2[i].localScale), $"frame {f} bone {i}: bit-equal");
+                            Assert.IsTrue(b4[i].localPosition.Equals(b5[i].localPosition) && b4[i].localRotation.Equals(b5[i].localRotation)
+                                && b4[i].localScale.Equals(b5[i].localScale), $"frame {f} swapped bone {i}: bit-equal");
+                        }
+                    }
+                    prev = pose;
+                }
+            }
+            finally
+            {
+                alone.Dispose(); beside.Dispose();
+                foreach (var g in new[] { n1, n2, n3, n4, n5 }) Object.DestroyImmediate(g);
+            }
+        }
+
+        [Test]
+        public void TurningTheRetargetOffGivesTheClassicPoseBack()
+        {
+            // F7 to Classic: the identity driver goes back to the classic locals, and they are the classic driver's
+            const int n = 8;
+            var (iA, nA, bA) = Skeleton(n, "classic");
+            var (iB, nB, bB) = Skeleton(n, "toggled");
+            var batch = new PoseBatch();
+            try
+            {
+                var classic = new StateView3D.BoneDriver(iA);
+                var toggled = new StateView3D.BoneDriver(iB);
+                toggled.Retarget = new RetargetState(RetargetRig.IdentityOf(toggled.Descs, iB.Root.transform.localRotation)!);
+                var p0 = Pose(n, 0f); var p1 = Pose(n, 0.5f);
+                batch.BeginFrame();
+                batch.Enqueue(classic, p0, null, 1, 1f, null);
+                batch.Enqueue(toggled, p0, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                batch.BeginFrame();
+                batch.Enqueue(classic, p1, p0, 2, 0.4f, null);
+                batch.Enqueue(toggled, p1, p0, 2, 0.4f, null, retarget: false);
+                batch.Execute();
+                for (int i = 0; i < n; i++)
+                    Assert.IsTrue(bA[i].localPosition.Equals(bB[i].localPosition) && bA[i].localRotation.Equals(bB[i].localRotation)
+                        && bA[i].localScale.Equals(bB[i].localScale), $"bone {i}: the classic pose, bit-equal");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(nA); Object.DestroyImmediate(nB); }
+        }
+
+        // ---- the stand-in and a real (different-proportion) retarget ----
+
+        /// <summary>A game person map whose bones sit where <see cref="GamePerson"/> poses them at rest (game space).</summary>
+        private static readonly (string Name, Vector3 At)[] GameRest =
+        {
+            ("Hips", new Vector3(0, -10.8f, 0)), ("Spine", new Vector3(0, -12.5f, 0)), ("Chest", new Vector3(0, -15f, 0)),
+            ("Neck", new Vector3(0, -15f, 0)), ("Head", new Vector3(0, -15.8f, 0)),
+            ("LeftUpperArm", new Vector3(1.9f, -14.7f, 0)), ("LeftLowerArm", new Vector3(4.6f, -14.7f, 0)), ("LeftHand", new Vector3(7.2f, -14.7f, 0)),
+            ("RightUpperArm", new Vector3(-1.9f, -14.7f, 0)), ("RightLowerArm", new Vector3(-4.6f, -14.7f, 0)), ("RightHand", new Vector3(-7.2f, -14.7f, 0)),
+            ("LeftUpperLeg", new Vector3(0.85f, -9.7f, 0)), ("LeftLowerLeg", new Vector3(0.85f, -5.4f, 0)), ("LeftFoot", new Vector3(0.85f, -0.9f, 0)),
+            ("RightUpperLeg", new Vector3(-0.85f, -9.7f, 0)), ("RightLowerLeg", new Vector3(-0.85f, -5.4f, 0)), ("RightFoot", new Vector3(-0.85f, -0.9f, 0)),
+        };
+
+        private static RigMap GameMap()
+        {
+            var bones = new List<(string, int)>();
+            for (int i = 0; i < GameRest.Length; i++) bones.Add((GameRest[i].Name, i));
+            var json = RigMapTests.PersonJson("c900", GameRest.Length + 2, bones, Array.Empty<(string, int, Vector3)>(), Array.Empty<(string, int[])>());
+            // PersonJson rests every bone at (0, -i, 0): put each where the game has it
+            for (int i = 0; i < GameRest.Length; i++)
+            {
+                string from = $"\"element\":{i},\"rest_position\":[0,{(i == 0 ? "0" : (-i).ToString(System.Globalization.CultureInfo.InvariantCulture))},0]";
+                var at = GameRest[i].At;
+                string to = FormattableString.Invariant($"\"element\":{i},\"rest_position\":[{at.x},{at.y},{at.z}]");
+                Assert.IsTrue(json.Contains(from), from);
+                json = json.Replace(from, to);
+            }
+            var map = RigMap.Parse(json, out var error);
+            Assert.IsNotNull(map, error);
+            return map!;
+        }
+
+        /// <summary>The game's person at rest, then with the left arm raised (shoulder turned 60° about the body's front).</summary>
+        private static Actor GamePerson(float raise, Vector3 hipsShift)
+        {
+            var a = new Actor { Slot = 1, Id = 3, Model = "c900", Drawn = true, Alpha = 1f };
+            a.World = Game(Vector3.zero, Quaternion.identity, Vector3.one * .001f);
+            var turn = Quaternion.AngleAxis(-60f * raise, Vector3.forward);
+            var shoulder = GameRest[5].At;
+            for (int i = 0; i < GameRest.Length; i++)
+            {
+                var p = GameRest[i].At + hipsShift;
+                if (i == 6 || i == 7) p = shoulder + hipsShift + turn * (GameRest[i].At - shoulder);
+                var r = i == 5 || i == 6 || i == 7 ? turn : Quaternion.identity;
+                a.Bones.Add(new Bone { Matrix = Game(p, r) });
+            }
+            a.Bones.Add(new Bone { Matrix = Identity16 });
+            a.Bones.Add(new Bone { Matrix = Identity16 });
+            return a;
+        }
+
+        [Test]
+        public void TheStandInHasTheCanonicalBonesAndNoGameData()
+        {
+            var node = new GameObject("node");
+            try
+            {
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var names = StandInHumanoid.CanonicalNames(bones);
+                foreach (var required in CanonicalRig.PersonRequired)
+                    Assert.Contains(required, names, $"the stand-in names {required}");
+                Assert.That(Array.FindAll(names, x => x == null).Length, Is.GreaterThan(5), "helpers (fingers, toe ends, ponytail) unmapped");
+                var skin = inst.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+                Assert.IsNotNull(skin);
+                Assert.That(skin.sharedMesh.vertexCount, Is.GreaterThan(500));
+                Assert.AreEqual(skin.bones.Length, skin.sharedMesh.bindposes.Length);
+                // 1.8 m tall in game units, feet on the node's floor, facing the game's way
+                var head = Array.Find(bones, b => b.name == "HeadTop")!;
+                Assert.That(node.transform.InverseTransformPoint(head.position).y, Is.EqualTo(18f).Within(0.01f));
+            }
+            finally { Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void TheStandInFollowsTheGamesLimbDirectionsAndKeepsItsFeetDown()
+        {
+            var node = new GameObject("node");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var inst = StandInHumanoid.Build(node.transform);
+                var driver = new StateView3D.BoneDriver(inst);
+                var bones = new Transform[driver.BoneCount];
+                for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                var rig = RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero);
+                Assert.That(rig.Mapped, Is.GreaterThanOrEqualTo(16));
+                driver.Retarget = new RetargetState(rig);
+                int B(string name) => Array.FindIndex(bones, b => b.name == name);
+                Vector3 InNode(string name) => node.transform.InverseTransformPoint(bones[B(name)].position);
+
+                // at the game's rest: the stand-in stands on the floor
+                batch.BeginFrame();
+                batch.Enqueue(driver, GamePerson(0f, Vector3.zero), null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Assert.That(Mathf.Abs(InNode("LeftFoot").y - 0.85f), Is.LessThan(0.05f), $"left foot at its height {InNode("LeftFoot")}");
+                Assert.That(Mathf.Abs(InNode("RightFoot").y - 0.85f), Is.LessThan(0.05f), "right foot");
+
+                // the left arm raised: the stand-in's upper arm points where the game's does, within the aim's tolerance
+                var raised = GamePerson(1f, Vector3.zero);
+                batch.BeginFrame();
+                batch.Enqueue(driver, raised, null, 2, 1f, null, retarget: true);
+                batch.Execute();
+                var gUp = RetargetRig.Decode(raised, 5).Position; var gLow = RetargetRig.Decode(raised, 6).Position;
+                var want = ((Vector3)(gLow - gUp)).normalized;
+                var have = (InNode("LeftLowerArm") - InNode("LeftUpperArm")).normalized;
+                Assert.That(Vector3.Angle(want, have), Is.LessThan(0.1f), $"upper arm {have} along the game's {want}");
+
+                // the hips lowered by the game (a crouch): the stand-in's hips follow, scaled by its legs
+                var crouch = GamePerson(0f, new Vector3(0, 1f, 0)); // y down: +1 is lower
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, null, 3, 1f, null, retarget: true);
+                batch.Execute();
+                float legRatio = 1.0f * StandInHumanoid.UnitsPerMetre / 10.8f;
+                Assert.That(InNode("Hips").y, Is.EqualTo((10.8f - 1f) * legRatio).Within(0.02f), "hips by the leg ratio");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void HipsByLegLengthKeepFeetPlantedBetterThanByHeight()
+        {
+            // the game walks its hips forward over planted feet; the stand-in's feet slide less with the leg ratio
+            var node = new GameObject("node");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                double SlideWith(HipsScaling mode)
+                {
+                    var inst = StandInHumanoid.Build(node.transform);
+                    var driver = new StateView3D.BoneDriver(inst);
+                    var bones = new Transform[driver.BoneCount];
+                    for (int i = 0; i < bones.Length; i++) bones[i] = driver.BoneTransform(i);
+                    driver.Retarget = new RetargetState(RetargetRig.Build(game, StandInHumanoid.CanonicalNames(bones), driver.Descs,
+                        StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero, mode));
+                    var foot = Array.Find(bones, b => b.name == "LeftFoot")!;
+                    var report = new RetargetReport.Foot();
+                    // a planted squat: the hips sink 2 units, the knees bend forward, the feet stay where they are
+                    float firstY = float.NaN;
+                    for (int f = 0; f < 10; f++)
+                    {
+                        var a = GamePerson(0f, Vector3.zero);
+                        var sink = new Vector3(0, 0.2f * f, 0); // y down: + is lower
+                        for (int i = 0; i < 11; i++) a.Bones[i] = new Bone { Matrix = Game(GameRest[i].At + sink, Quaternion.identity) };
+                        foreach (var (hip, knee, ankle) in new[] { (11, 12, 13), (14, 15, 16) })
+                        {
+                            var h = GameRest[hip].At + sink; var footAt = GameRest[ankle].At;
+                            float l1 = Vector3.Distance(GameRest[hip].At, GameRest[knee].At);
+                            float l2 = Vector3.Distance(GameRest[knee].At, footAt);
+                            float d = Vector3.Distance(h, footAt);
+                            float along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+                            float side = Mathf.Sqrt(Mathf.Max(0, l1 * l1 - along * along));
+                            var k = h + (footAt - h).normalized * along + Vector3.forward * side;
+                            a.Bones[hip] = new Bone { Matrix = Game(h, Quaternion.identity) };
+                            a.Bones[knee] = new Bone { Matrix = Game(k, Quaternion.identity) };
+                            a.Bones[ankle] = new Bone { Matrix = Game(footAt, Quaternion.identity) };
+                        }
+                        batch.BeginFrame();
+                        batch.Enqueue(driver, a, null, 10 + f, 1f, null, retarget: true);
+                        batch.Execute();
+                        var gameFoot = (Vector3)RetargetRig.Decode(a, 13).Position;
+                        var drawn = node.transform.InverseTransformPoint(foot.position);
+                        if (float.IsNaN(firstY)) firstY = drawn.y;
+                        report.Add(gameFoot, drawn, 1f / 30f);
+                    }
+                    Object.DestroyImmediate(inst.Root);
+                    Assert.That(report.PlantedSeconds, Is.GreaterThan(0.25), "the game's foot is planted");
+                    return report.Slide + Math.Abs(report.LastDrawn.y - firstY);
+                }
+                double legs = SlideWith(HipsScaling.LegLength), height = SlideWith(HipsScaling.Height);
+                TestContext.WriteLine($"foot error over a squat: legs {legs:F4}, height {height:F4}");
+                Assert.That(legs, Is.LessThanOrEqualTo(height + 1e-4));
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void TheDevSwitchNamesModelsOrAll()
+        {
+            StandInHumanoid.SetForTest("c001,c004");
+            Assert.IsTrue(StandInHumanoid.Wants("c001"));
+            Assert.IsTrue(StandInHumanoid.Wants("C004"));
+            Assert.IsFalse(StandInHumanoid.Wants("c002"));
+            StandInHumanoid.SetForTest("all");
+            Assert.IsTrue(StandInHumanoid.Wants("n066"));
+            Assert.IsFalse(StandInHumanoid.Wants("m112"), "people only");
+            StandInHumanoid.SetForTest("");
+            Assert.IsFalse(StandInHumanoid.Wants("c001"));
+        }
+    }
+}

@@ -9,6 +9,7 @@
         "FFXU.Runtime",
         "MoonSharp.Interpreter",
         "Unity.InputSystem",
+        "Unity.Mathematics",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime",
         "FFXU.Shadow",
