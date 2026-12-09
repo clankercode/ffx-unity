@@ -194,6 +194,7 @@ namespace FFXU.Runtime.Animation
             All.Clear();
             ByKey.Clear();
             _keys = 0;
+            _nextId = 1;
             if (_native.IsCreated) _native.Dispose();
             _nativeDirty = false;
             AllowInClassic = false;
