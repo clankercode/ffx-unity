@@ -36,6 +36,8 @@ namespace FFXU.Runtime.Animation
         public float PositionScale;
         /// <summary>1: the bone takes the element's scale (the identity rig), else unit scale.</summary>
         public byte ScaleFromGame;
+        /// <summary>Lane B172: the bone's rest rotation in skel (its parents' rests composed), for pack clips.</summary>
+        public quaternion RestGlobal;
     }
 
     /// <summary>The game's element in C for one update: a rotation and a position (the prototype's "B update").</summary>
@@ -101,6 +103,7 @@ namespace FFXU.Runtime.Animation
                 {
                     Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
                     RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale, PositionScale = 1f,
+                    RestGlobal = math.normalize(math.mul(d.Parent >= 0 ? bones[d.Parent].RestGlobal : quaternion.identity, rest.Rotation)),
                 };
                 if (d.Element < 0) continue;
                 if (!slots.TryGetValue(d.Element, out int slot)) { slot = elements.Count; elements.Add(d.Element); slots.Add(d.Element, slot); }
@@ -162,7 +165,7 @@ namespace FFXU.Runtime.Animation
                 {
                     Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
                     RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale,
-                    PositionScale = 1f / Mathf.Max(alignScale, 1e-6f),
+                    PositionScale = 1f / Mathf.Max(alignScale, 1e-6f), RestGlobal = gRot[i],
                 };
             }
             var byName = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -350,6 +353,8 @@ namespace FFXU.Runtime.Animation
         public RetargetReport.Numbers? Report;
         /// <summary>The game model's rig map (a replacement's feet); null for identity.</summary>
         public RigMap? GameMap;
+        /// <summary>Lane B172: the clip layer (pack clips by motion id), made when a registration first covers it.</summary>
+        public ClipLayerState? Clip;
 
         public RetargetState(RetargetRig rig)
         {
@@ -367,6 +372,7 @@ namespace FFXU.Runtime.Animation
             LastReusedPast = false;
             LastBlend = false;
             LastAlpha = 1f;
+            Clip?.Reset();
             _via.Clear();
         }
 

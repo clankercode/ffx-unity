@@ -1584,6 +1584,7 @@ namespace FFXU.Runtime
             }
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
+            bool clipsAllowed = !Looks.LiveLook.Classic || Animation.ClipOverrides.AllowInClassic;
             bool mappedSeam = WantsMappedView();
             bool standIns = Animation.StandInHumanoid.Active;
             _socketProps.Clear();
@@ -1758,7 +1759,9 @@ namespace FFXU.Runtime
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
-                        bones.Retarget != null && (bones.RetargetAlways || !Looks.LiveLook.Classic));
+                        bones.Retarget != null && (bones.RetargetAlways || !Looks.LiveLook.Classic),
+                        // lane B172: pack clips never show in Classic
+                        clipsAllowed, view.Span);
                 if (n.ClothChains != null) _replacementClothCount++;
                 if (bones.RigidCount > 0)
                 {

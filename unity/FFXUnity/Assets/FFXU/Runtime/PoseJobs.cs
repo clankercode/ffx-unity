@@ -303,6 +303,10 @@ namespace FFXU.Runtime
             public StateView3D.BodyOverride? Override;
             /// <summary>Lane B168: posed by its retarget this frame (a replacement), not by the classic locals.</summary>
             public bool Retarget;
+            /// <summary>Lane B172: pack clips may pose it (a registration covers its motion, not in Classic).</summary>
+            public bool Clips;
+            /// <summary>Lane B172: game ticks between the two updates (<see cref="GameStateView.Span"/>).</summary>
+            public float Span;
         }
 
         private struct PendingDecode
@@ -357,6 +361,16 @@ namespace FFXU.Runtime
         /// <summary>Lane B169 (for tests): element decode tasks scheduled by the last retarget frame (0 on between-update frames).</summary>
         internal int LastRetargetDecodes { get; private set; }
 
+        // Lane B172: the clip layer (pack clips by motion id), created only once a registration covers a retargeted
+        // character; with no registration and no fade left (ClipOverrides.Count 0) none of it is touched.
+        private NativeArray<Animation.ClipLayerTask> _clipTasks;
+        private NativeArray<int> _clipTrack;
+        private NativeArray<quaternion> _clipGlobal, _clipLast, _clipFrom, _clipEmpty;
+        private NativeArray<byte> _clipFlags;
+        private int _clipEpoch;
+        /// <summary>For the checks: characters the clip layer posed in the last frame.</summary>
+        internal int LastClipLayered { get; private set; }
+
         private int _totalBones;
         private bool _disposed;
 
@@ -366,7 +380,7 @@ namespace FFXU.Runtime
         }
 
         public void Enqueue(StateView3D.BoneDriver driver, Actor current, Actor? previous, long decoded, float alpha, StateView3D.BodyOverride? over,
-            bool retarget = false)
+            bool retarget = false, bool clips = false, float span = 1f)
         {
             if (driver.BoneCount == 0 || !driver.IsAlive) return;
             _frame.Add(new FrameItem
@@ -378,6 +392,8 @@ namespace FFXU.Runtime
                 Alpha = alpha,
                 Override = over,
                 Retarget = retarget && driver.Retarget != null,
+                Clips = clips,
+                Span = span,
             });
         }
 
@@ -785,6 +801,10 @@ namespace FFXU.Runtime
                 }
             }
 
+            long tClip = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            int clipCount = LastClipLayered > 0 || Animation.ClipOverrides.Count > 0 ? PlanClipLayer(count) : 0;
+            LastClipLayered = clipCount;
+
             long tPack = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             JobHandle dep = default;
             if (decodeCount > 0)
@@ -811,14 +831,101 @@ namespace FFXU.Runtime
                 GlobalScale = _retargetScale,
                 Output = _buf0,
             };
-            job.Schedule(count, 1, dep).Complete();
+            var handle = job.Schedule(count, 1, dep);
+            if (clipCount > 0)
+            {
+                var clipJob = new Animation.ClipLayerJob
+                {
+                    Tasks = _clipTasks,
+                    Bones = _retargetBones,
+                    Clips = Animation.ClipOverrides.Count > 0 ? Animation.ClipOverrides.Native : _clipEmpty,
+                    Track = _clipTrack,
+                    ClipGlobal = _clipGlobal,
+                    Last = _clipLast,
+                    From = _clipFrom,
+                    Flags = _clipFlags,
+                    Output = _buf0,
+                    GlobalRotation = _retargetRot,
+                    GlobalPosition = _retargetPos,
+                    GlobalScale = _retargetScale,
+                };
+                handle = clipJob.Schedule(clipCount, 1, handle);
+            }
+            handle.Complete();
             if (probe)
             {
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (clipCount > 0) BenchProbe.AddTicks("pose/clip.plan", tPack - tClip);
                 BenchProbe.AddTicks("pose/retarget.pack", tPack - t0);
                 BenchProbe.AddTicks("pose/retarget.job", now - tPack);
                 BenchProbe.AddTicks("pose/retarget", now - t0);
             }
+        }
+
+        /// <summary>
+        /// Lane B172 (spec §4.3): which retargeted characters the clip layer poses this frame and how (clip frame, fade).
+        /// Per character a dictionary lookup and a few numbers; the per-bone track slice is copied only when the
+        /// registration or the batch layout changes. Returns the task count for <see cref="Animation.ClipLayerJob"/>.
+        /// </summary>
+        private int PlanClipLayer(int retargets)
+        {
+            int n = 0;
+            bool any = Animation.ClipOverrides.Count > 0;
+            if (any) Animation.ClipOverrides.EnsureNative();
+            for (int i = 0; i < _frame.Count; i++)
+            {
+                var item = _frame[i];
+                if (!item.Retarget) continue;
+                var d = item.Driver;
+                var st = d.Retarget!;
+                var cl = st.Clip;
+                var reg = any && item.Clips ? Animation.ClipOverrides.For(item.Current.Motion) : null;
+                if (reg == null && (cl == null || !cl.Active)) { if (cl != null) cl.Epoch = -1; continue; }
+                if (!item.Clips) { cl?.Reset(); continue; }  // the Classic look: never an override, no fade
+                if (cl == null) st.Clip = cl = new Animation.ClipLayerState();
+                var task = new Animation.ClipLayerTask();
+                if (!cl.Plan(reg, item.Current, item.Previous, item.Decoded, item.Alpha, item.Previous == null, item.Span, ref task))
+                {
+                    cl.Epoch = -1;
+                    continue;
+                }
+                if (n == 0) EnsureClipArrays();
+                task.BoneStart = d.BatchOffset;
+                task.BoneCount = d.BoneCount;
+                task.LastValid = cl.Epoch == _clipEpoch ? (byte)1 : (byte)0;
+                if (cl.Reg is { } r)
+                {
+                    task.ClipStart = r.Start;
+                    if (!ReferenceEquals(cl.TracksOf, r) || cl.TracksEpoch != _clipEpoch)
+                    {
+                        var tracks = Animation.ClipOverrides.TracksFor(r, st.Rig);
+                        NativeArray<int>.Copy(tracks, 0, _clipTrack, d.BatchOffset, Math.Min(tracks.Length, d.BoneCount));
+                        cl.TracksOf = r;
+                        cl.TracksEpoch = _clipEpoch;
+                    }
+                }
+                cl.Epoch = _clipEpoch;
+                EnsureCapacity(ref _clipTasks, n + 1);
+                _clipTasks[n++] = task;
+                if (n >= retargets) break;
+            }
+            return n;
+        }
+
+        /// <summary>Lane B172: the clip layer's per-bone arrays, sized to the roster (a new size starts a new epoch: what
+        /// the layer drew before is gone).</summary>
+        private void EnsureClipArrays()
+        {
+            int total = Math.Max(1, _totalBones);
+            if (_clipGlobal.IsCreated && _clipGlobal.Length == total) return;
+            EnsureExact(ref _clipGlobal, total);
+            EnsureExact(ref _clipLast, total);
+            EnsureExact(ref _clipFrom, total);
+            EnsureExact(ref _clipTrack, total);
+            if (_clipFlags.IsCreated) _clipFlags.Dispose();
+            _clipFlags = new NativeArray<byte>(total, Allocator.Persistent);
+            if (!_clipEmpty.IsCreated) _clipEmpty = new NativeArray<quaternion>(1, Allocator.Persistent);
+            _clipEpoch++;
         }
 
         private void ClearRoster()
@@ -927,6 +1034,18 @@ namespace FFXU.Runtime
                 }
                 offset += count;
             }
+
+            // lane B172: the clip layer's last drawn poses and held fades move with their characters
+            _clipEpoch++;
+            bool restored = false;
+            for (int a = 0; a < _roster.Count; a++)
+            {
+                if (_roster[a].Retarget?.Clip is not { Active: true, Saved: true } cl) continue;
+                if (!restored) { EnsureClipArrays(); restored = true; }
+                var d = _roster[a];
+                cl.Restore(_clipLast, _clipFrom, _clipFlags, d.BatchOffset, d.BoneCount);
+                cl.Epoch = _clipEpoch;
+            }
         }
 
         private void SaveRosterToDrivers()
@@ -971,6 +1090,11 @@ namespace FFXU.Runtime
                             NativeArray<Animation.RetargetElement>.Copy(_retargetElemBuf1, st.BatchElementOffset, st.Past, 0, en);
                         }
                     }
+                }
+                if (a < _rosterRetarget.Count && _rosterRetarget[a]?.Clip is { Active: true } cl
+                    && cl.Epoch == _clipEpoch && _clipLast.IsCreated && offset + count <= _clipLast.Length)
+                {
+                    cl.Save(_clipLast, _clipFrom, _clipFlags, offset, count);
                 }
                 d.DetachBatch();
             }
@@ -1022,6 +1146,13 @@ namespace FFXU.Runtime
             if (_retargetRot.IsCreated) _retargetRot.Dispose();
             if (_retargetPos.IsCreated) _retargetPos.Dispose();
             if (_retargetScale.IsCreated) _retargetScale.Dispose();
+            if (_clipTasks.IsCreated) _clipTasks.Dispose();
+            if (_clipTrack.IsCreated) _clipTrack.Dispose();
+            if (_clipGlobal.IsCreated) _clipGlobal.Dispose();
+            if (_clipLast.IsCreated) _clipLast.Dispose();
+            if (_clipFrom.IsCreated) _clipFrom.Dispose();
+            if (_clipEmpty.IsCreated) _clipEmpty.Dispose();
+            if (_clipFlags.IsCreated) _clipFlags.Dispose();
         }
     }
 }
