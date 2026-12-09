@@ -176,7 +176,7 @@ namespace FFXU.Runtime.SelfTests
             for (int i = 0; i < n; i++)
             {
                 float len = axes[i].magnitude;
-                if (t.GameUnit[i] <= 0f && len > 1e-6f) t.GameUnit[i] = 0.5f * t.Size / len;
+                if (t.GameUnit[i] <= 0f && len > 1e-6f && Mathf.Abs(det[i]) >= 1e-6f) t.GameUnit[i] = 0.5f * t.Size / len;
                 probe[i] = now[i] + axes[i] * t.GameUnit[i];
             }
             if (t.GameSeen >= 2)
@@ -240,7 +240,7 @@ namespace FFXU.Runtime.SelfTests
             for (int i = 0; i < n; i++)
             {
                 float len = probe[i].magnitude;
-                if (t.DrawnUnit[i] <= 0f && len > 1e-6f) t.DrawnUnit[i] = 0.5f * size / len;
+                if (t.DrawnUnit[i] <= 0f && len > 1e-6f && Mathf.Abs(det[i]) >= 1e-6f) t.DrawnUnit[i] = 0.5f * size / len;
                 probe[i] = now[i] + probe[i] * t.DrawnUnit[i];
             }
             if (t.DrawnSeen >= 2)
