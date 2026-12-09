@@ -97,6 +97,70 @@ namespace FFXU.Tests.EditMode
             return false;
         }
 
+        // ---- lane B167: switch kinds 0x30..0x3f through the game's kind map ------------------------------------------
+
+        [Test]
+        public void SwitchKindsBlockAsTheKindTheMapHolds()
+        {
+            var map = new uint[WalkMesh.SwitchKinds];
+            // Without a map, or with the cleared map a room change leaves, a switch kind is open.
+            Assert.That(WalkMesh.KindBlocksPlayer(0x30, null), Is.False);
+            Assert.That(WalkMesh.KindBlocksPlayer(0x30, map), Is.False);
+            // 1 and 14 keep the player out; 2 (all but the player) and 13 (chocobos) do not, as Sg_IdMatchChr has it.
+            map[0] = 1; map[1] = 14; map[2] = 2; map[3] = 13;
+            Assert.That(WalkMesh.KindBlocksPlayer(0x30, map), Is.True);
+            Assert.That(WalkMesh.KindBlocksPlayer(0x31, map), Is.True);
+            Assert.That(WalkMesh.KindBlocksPlayer(0x32, map), Is.False);
+            Assert.That(WalkMesh.KindBlocksPlayer(0x33, map), Is.False);
+            // A switch can stand for another switch (followed again), and a loop ends open, never hangs.
+            map[4] = 0x30;
+            Assert.That(WalkMesh.KindBlocksPlayer(0x34, map), Is.True);
+            map[5] = 0x36; map[6] = 0x35;
+            Assert.That(WalkMesh.KindBlocksPlayer(0x35, map), Is.False);
+            // Plain kinds ignore the map.
+            Assert.That(WalkMesh.KindBlocksPlayer(1, map), Is.True);
+            Assert.That(WalkMesh.KindBlocksPlayer(0, map), Is.False);
+            Assert.That(WalkMesh.KindBlocksPlayer(0x40, map), Is.False);
+        }
+
+        [Test]
+        public void AClosedSwitchKindIsWalkedAroundAndAnOpenedOneAcross()
+        {
+            // A 3x3 room: the middle column's lower two cells are kind 48 (lchb13's dock switch); the top row is open.
+            var mesh = GridMesh(3, 3, 10f, (c, r) => c == 1 && r < 2 ? 0x30 : 0);
+            var nav = new WalkMeshNav(mesh);
+            Assert.That(nav.SwitchTriangleCount, Is.EqualTo(4));
+            var start = new Vector3(5f, 0f, 5f);
+            var goal = new Vector3(25f, 0f, 5f);
+            var way = new List<Vector3>();
+
+            // The game's map is cleared: kind 48 is open and the path goes straight across.
+            Assert.That(nav.FindPath(start, goal, way, cornerMargin: 0f), Is.True);
+            Assert.That(way.Count, Is.EqualTo(1));
+
+            // The script closes kind 48 (Native_4017_IdSetMapTable(48, 1)): the path goes round by the top row.
+            var map = new uint[WalkMesh.SwitchKinds];
+            map[0] = 1;
+            Assert.That(nav.SetKindMap(map), Is.True);
+            Assert.That(nav.SetKindMap(map), Is.False, "the same map again changes nothing");
+            way.Clear();
+            Assert.That(nav.FindPath(start, goal, way, cornerMargin: 0f), Is.True);
+            Assert.That(way.Count, Is.GreaterThan(1));
+            Assert.That(SegmentCrossesBlocked(nav, start, way[0]), Is.False);
+            for (int i = 1; i < way.Count; i++)
+                Assert.That(SegmentCrossesBlocked(nav, way[i - 1], way[i]), Is.False, $"leg {i} crosses the closed switch");
+            float top = 0f;
+            foreach (var p in way) top = Mathf.Max(top, p.z);
+            Assert.That(top, Is.GreaterThanOrEqualTo(20f), "the detour runs through the open top row");
+
+            // And opens it again: straight across once more.
+            map[0] = 0;
+            Assert.That(nav.SetKindMap(map), Is.True);
+            way.Clear();
+            Assert.That(nav.FindPath(start, goal, way, cornerMargin: 0f), Is.True);
+            Assert.That(way.Count, Is.EqualTo(1));
+        }
+
         // ---- pathing & funnel tests ---------------------------------------------------------------------------------
 
         [Test]

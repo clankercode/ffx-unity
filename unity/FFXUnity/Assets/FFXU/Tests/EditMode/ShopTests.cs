@@ -553,6 +553,45 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void YesNoChoicesStackYesOverNoOnTheRightLikeTheGame()
+        {
+            // B163: TOMenuDrawYesNoWindow draws "Yes" (cursor 0) above "No" (cursor 1); the cursor moves up/down.
+            var root = new VisualElement();
+            var view = new ShopView(root, null);
+            var text = new FakeText();
+            var s = SampleWeaponShop(ShopPage.BuyConfirm, activeTab: 0);
+            s.Flags |= ShopState.FlagDialogOpen | ShopState.FlagDialogYesNo;
+            s.DialogText = Encoding.UTF8.GetBytes("Buy Flame Saber?");
+            s.DialogCursor = 1;
+            view.RenderStagedForTest(s, text, classic: false);
+            Assert.That(view.Model.DialogModalOpen, Is.True);
+
+            var yes = view.DialogButton(true);
+            var no = view.DialogButton(false);
+            Assert.That(yes.parent, Is.SameAs(no.parent));
+            var row = yes.parent;
+            Assert.That(row.IndexOf(yes), Is.LessThan(row.IndexOf(no)), "Yes above No");
+            Assert.That(row.style.flexDirection.value, Is.EqualTo(FlexDirection.Column), "stacked, not side by side");
+            Assert.That(row.style.alignItems.value, Is.EqualTo(Align.FlexEnd), "on the right of the card");
+
+            Assert.That(no.ClassListContains("shop-modal-btn-selected"), Is.True, "game starts on No");
+            Assert.That(yes.ClassListContains("shop-modal-btn-selected"), Is.False);
+            s.DialogCursor = 0;
+            view.RenderStagedForTest(s, text, classic: true);
+            Assert.That(yes.ClassListContains("shop-modal-btn-selected"), Is.True);
+            Assert.That(no.ClassListContains("shop-modal-btn-selected"), Is.False);
+        }
+
+        [Test]
+        public void GameYesNoCursorMapping()
+        {
+            Assert.That(FFXU.Runtime.UI.GameYesNo.Selected(true, 0), Is.True);
+            Assert.That(FFXU.Runtime.UI.GameYesNo.Selected(false, 0), Is.False);
+            Assert.That(FFXU.Runtime.UI.GameYesNo.Selected(true, 1), Is.False);
+            Assert.That(FFXU.Runtime.UI.GameYesNo.Selected(false, 1), Is.True);
+        }
+
+        [Test]
         public void ShopViewRendersStagedItemAndWeaponShopsInBothLooks()
         {
             var root = new VisualElement();

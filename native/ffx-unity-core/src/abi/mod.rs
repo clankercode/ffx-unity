@@ -18,7 +18,9 @@ pub(crate) use fx::{
     ffxu_fx_draw_owners as fx_draw_owners, ffxu_fx_events as fx_events, ffxu_fx_hooks as fx_hooks,
     ffxu_fx_owned_update as fx_owned_update,
 };
+mod abilities; // lane B152 (abilities-page)
 mod flash;
+mod blitz; // lane B154 (blitz-ui)
 mod formation; // lane B117 (formation)
 mod equipment; // lane B153 (equipment-page)
 mod party_picker; // lane B150 (party-picker)
@@ -29,6 +31,7 @@ mod fx;
 mod import_recent; // lane B8 (loading screens)
 mod map; // lane B12 (map)
 mod media;
+mod minigame; // lane B163 (small-fixes)
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod sensor; // lane B48 (sensor)

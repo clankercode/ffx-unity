@@ -2459,6 +2459,30 @@ mod tests {
         assert_eq!(imp.kernel_name("us", 0x00ff), None);
     }
 
+    /// On the player's game (skips without `FFX_GAME_DIR`), lane B152: a
+    /// command's description is the kernel's third string (Attack's is the
+    /// line the battle menu shows), Cure has one, an item and an
+    /// auto-ability too; ids of no table have none.
+    #[test]
+    fn describes_commands_from_the_players_archive() {
+        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
+            eprintln!("FFX_GAME_DIR is not set; skipping");
+            return;
+        };
+        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let cs = imp.charset("us").unwrap();
+        let help = |id| imp.kernel_help("us", id).map(|b| cs.decode(&b));
+        assert_eq!(help(0x3000).as_deref(), Some("Attack an enemy with equipped weapon."));
+        let cure = help(0x302b).unwrap();
+        assert!(cure.to_ascii_lowercase().contains("hp"), "{cure}");
+        assert!(!help(0x2000).unwrap().is_empty());
+        assert!(!help(0x8000).unwrap().is_empty());
+        assert_eq!(help(0x00ff), None);
+        assert_eq!(help(0x7000), None);
+        // the name and the description are different strings
+        assert_ne!(imp.kernel_name("us", 0x302b), imp.kernel_help("us", 0x302b));
+    }
+
     /// On the player's game (skips without `FFX_GAME_DIR`): the opening's
     /// map and Tidus import.
     #[test]

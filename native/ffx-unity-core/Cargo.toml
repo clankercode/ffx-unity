@@ -28,6 +28,8 @@ ffx-system.workspace = true
 ffx-menu.workspace = true
 ffx-text.workspace = true
 ffx-vbf.workspace = true
+# lane B163: the speed booster's own rules (SpdCtrl), already linked through ffx-host
+ffx-pcui.workspace = true
 ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true
 toml = "1"
@@ -39,7 +41,6 @@ libc = "0.2"
 
 [dev-dependencies]
 ffx-graphic.workspace = true
-ffx-pcui.workspace = true
 
 [build-dependencies]
 cc = "1"

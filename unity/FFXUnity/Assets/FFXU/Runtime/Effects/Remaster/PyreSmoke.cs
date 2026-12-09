@@ -220,8 +220,30 @@ namespace FFXU.Runtime.Effects.Remaster
                 ? $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {ActiveFlies}/{MaxBurstFlies} active flies, last body {LastBodyRadius:F1} -> {LastFlyCount} flies, at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once"
                 : $"{Showing} burst(s) of {_started}, {_fromBody} from body points, {_placedActiveCount} placed, {ActiveFlies}/{MaxBurstFlies} active flies, last body {LastBodyRadius:F1} -> {LastFlyCount} flies, at {_lastCentre} flight {_lastRadius:F1}, {_vertexCount} vertices, own pass in {PassFrames} frame(s), at most {MostLights} light(s) at once";
 
-        /// <summary>A fiend's death: the battle's actors from 0x14 on (the party's own deaths are not this effect).</summary>
-        public static bool IsFiendDeath(in FxEvent e) => e.Kind == FxEvent.Death && e.BattleActor >= 0x14;
+        /// <summary>
+        /// A fiend's death: the battle's actors from 0x14 on (the party's own deaths are not this effect) dying the way
+        /// a fiend does (<see cref="PyreflyDeath"/>).
+        /// </summary>
+        public static bool IsFiendDeath(in FxEvent e) => e.Kind == FxEvent.Death && e.BattleActor >= 0x14 && PyreflyDeath(e.DeathKind, e.D);
+
+        /// <summary>The game's death pattern of a fiend's pyrefly fade (its AI's property 79, <c>+0x3f5</c>).</summary>
+        public const int FiendPattern = 3;
+        /// <summary>The effect part the game plays for it (<c>MsDeathEffectStart</c>: pattern 3 is part 0x2a).</summary>
+        public const uint FiendPart = 0x2a;
+        /// <summary>The death pattern of a boss whose death entry plays its own end (property 79 = 1, no game effect).</summary>
+        public const int BossPattern = 1;
+
+        /// <summary>
+        /// Lane B160: whether a monster's death, by the game's own death pattern (<paramref name="pattern"/>, the
+        /// monster AI's property 79) and the effect part the game started for it (<paramref name="part"/>, 0: none),
+        /// is one the pyreflies replace. Only the fiend fade is: pattern 3 (part 0x2a; 169 of the game's monsters), and
+        /// a boss's own end (pattern 1, no part: the native fallback, which already left out a boss the game keeps for
+        /// the next cutscene). The machina and the other kinds keep the game's own effect: pattern 4 (part 0x2b: the
+        /// Workers, Negator), 5 (0x2c: the Defenders, the Mech series), 8 (0x2c: the YAT/YKT), 2 (0x29: Warrior and
+        /// Fallen Monks, Guado Guardians, the summoners Isaaru, Mira and Belgemine), 7 (0x39: shattering) and 0 (none).
+        /// </summary>
+        public static bool PyreflyDeath(int pattern, uint part) => part == 0 ? pattern == BossPattern || pattern == FiendPattern
+            : part == FiendPart;
         public override bool Accepts(in FxEvent e) => IsFiendDeath(e) && Ready;
 
         public override void OnEvent(in FxEvent e, in EffectContext c)

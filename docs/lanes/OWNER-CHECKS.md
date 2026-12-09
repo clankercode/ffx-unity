@@ -1095,6 +1095,91 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      2's own HUD fixes both); halftime and the second half come with slice 2 (the map of the pool is slice 2 too).
      Result:
 
+148. **Triangle › Abilities: a proper page with descriptions** (lane B152 `abilities-page`; landed c05227bf; next
+     build). Your question: "Is there any description to go along with them or just a list?" Try: Triangle ›
+     Abilities, pick a member. The tabs (Skill, Special, White and Black Magic) show each ability's MP cost and the
+     game's own description; abilities you can't use are greyed. L1/R1 or the member strip switches members. Cure a
+     hurt member: the target cards open, HP rises and MP drops; a full-HP member is refused. Try 4:3, 21:9 and F7
+     (Classic). Also checked in Japanese.
+     Result:
+
+149. **Remastered fire: the cloister pit, brighter daylight flames, weapon fire** (lane B161 `fire-fixes`; landed
+     2ad6728e; next build). Your reports: klyt10 cloister flames almost missing in Remastered; klyt01 flames pale;
+     fire on weapons and gear left Classic. Try: Kilika Trials (klyt10): the fire pit burns across its full width in
+     Remastered. Kilika road (klyt01) in daylight: braziers read vivid orange-gold, not pale. A battle with Lulu's
+     Fire Moogle (or any Firestrike weapon): a smooth Remastered flame follows the weapon, with no Classic cards
+     left over; F7 to Classic shows the game's own cards. Known: some narrow fires in bright rooms still read a little
+     brighter than Classic.
+     Result:
+
+150. **Battle: deaths by the game's own kind, party CTB portraits, results equipment** (lane B160 `battle-fixes`;
+     landed cf38c94e; next build). Your reports: pyreflies on machina (lchb02) and on the Oblitzerator, which also
+     faded though a cutscene shows it next (cdsp02); Lulu's CTB portrait side-on (lchb02); Dinonix spiking for a
+     frame (klyt00); results-screen equipment inside out (cdsp02). Try: a machina battle (Luca, lchb02): sparks as
+     the game draws them, no pyreflies. A fiend battle: pyreflies and the fade as before. A boss killed last
+     (Geneaux): pyreflies and a fade from a whole body. The Oblitzerator (cdsp02): it stays for the cutscene. Party
+     CTB portraits face the camera (try Lulu). Win near water: the results equipment isn't inside out. Both looks
+     (F7). Known: the Dinonix spike is the game's own pose (0 drawn faults in ~27,500 frames); the moomba's
+     "ice/fire" name is the game's own text.
+     Result:
+
+151. **Shadows and outlines: flat cards, line-art halos** (lane B165 `shadows-outlines`; landed 643cc811; next
+     build). Your reports: the lchb13 door threw a long hard shadow; dark outlines round Yuna (swin02), the Guado and
+     Wakka (lchb07); shadows at ptkl18; faceted NPCs (kami04, ptkl18, lchb08). Try, in Remastered: the stadium
+     corridor (lchb13): the door and hanging banners no longer throw blades of shadow, and characters and solid props
+     still cast. The S.S. Winno deck at night (swin02) and the stadium (lchb07): no dark outline round arms and
+     shoulders. Kilika (ptkl18) and kami04: smooth shading, one shadow per character. Grass near the camera keeps its
+     shading. Classic is unchanged. Open: the blitzball sphere-pool cutscene in Classic (lchb08): is Wakka's face
+     still faceted? If so, a save from just before it would let us picture it.
+     Result:
+
+152. **Small items: mini-games at ×1, the shop's Yes/No, room-screen videos, the lchb13 tint** (lane B163
+     `small-fixes`; landed 03c14ed3; next build). Your reports: reset the game speed to ×1 during the Jecht Shot and
+     other timed mini-games (swin02); the shop's yes/no stacked on the right (lchb01); the luca08 screen white; a teal
+     tint at lchb13. Try at ×2 or faster: the Jecht Shot on the S.S. Winno and a blitzball match drop to ×1 and give
+     your speed back after; Thunder Plains also holds ×1 for the whole area (the game reads the pad there all the
+     time: say if you want that). A shop: Yes above No on the right; Esc means No. The Luca café (luca08) screen plays
+     its video in both looks. The stadium corridor (lchb13): no teal sheet, and Tidus close to the camera isn't cut.
+     Known: chocobo races, the butterfly hunt, Remiem and the cactuar and aeon rides don't drop to ×1 yet.
+     Result:
+
+153. **Blitzball, part 2: a map of the whole pool, free-text names and lines, the whole match** (lane B154
+     `blitz-ui` slice 2; landed bbf5745c; next build). Your asks: "We need a blitzball map, also, the player's name
+     here shouldn't be drawn with a box around it, should just be free text"; "we need to show directions for the
+     other players (which way they are going) and need to show the whole 'field' as well." Try: the Luca match (your
+     locker-room save, or devsave 24). A map of the whole pool shows all 12 players in team colours, each with an
+     arrow for the way they are heading, and the ball; it matches the pool seen from above. It hides under the Esc
+     menu at once, even while the game is held. Names and voiced lines are free text with no box; in Remastered
+     they sit over a soft shade (Classic draws them as the game does). Play through halftime, the second half and
+     the results. Try F7, 4:3, 21:9 and a resize. Known: on the halftime set-up menu the Lv column's rows are a
+     little off; on the results screen the digits overlap the team names; the game puts some names right against
+     the first HP digit.
+     Result:
+
+154. **Animation layer, lane 3: one seam for everything that reads bones** (lane B166 `anim-rig-seam`; landed
+     f3dbe987; next build). Behind the scenes, for your approved animation plan: ragdoll grips, the camera's eye,
+     ground shadows and blinking now read bones by name through one seam, ready for replacement models. Nothing should
+     look different. Try: first and third person (the camera eye at the same height), a battle with a KO'd
+     member's ragdoll and a held weapon, shadows under feet, and blinking, in both looks (F7). Say if anything moved.
+     Result:
+
+155. **Blitzball, part 3: the halftime and results screens line up, and the dock walk works** (lane B167
+     `blitz-fixes`; landed 37b6970b; next build). The leftovers from check 153. Try the Luca match (devsave 24 or
+     your save).
+     - On the halftime set-up menu, every row of every column sits on the Lv column's row.
+     - On the results screen, the score digits sit clear of the team names.
+     - The scout list stays on one line.
+     - In Remastered a bare Japanese name has a small gap before the first HP digit. Classic draws it as the game does.
+     - Try 16:9, 4:3 and 21:9, and both looks (F7).
+
+     Outside blitzball, game text columns now sit where the game puts them. For example, the save prompt's Yes/No is
+     indented further. Say if any window looks off: save spheres, place lists, synthesis lists and button legends.
+     The dialogue choice window doesn't move.
+
+     Click-to-move now respects doors and gates the story closes. At the Luca dock (lchb13), clicking past the closed
+     gate is refused, and talking to the attendant starts the match.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

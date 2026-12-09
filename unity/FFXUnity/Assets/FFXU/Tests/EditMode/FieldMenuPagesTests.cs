@@ -54,13 +54,20 @@ namespace FFXU.Tests
 
         private static readonly VisualElement Root = new();
 
+        private sealed class DummyMemberPage : MemberPage
+        {
+            public DummyMemberPage(VisualElement safe, Ui? ui) : base(safe, ui, 0, "Member") { }
+            protected override void Build(Snapshot s, PartyMember m, IFieldMenuText text, FieldMenuRows rows) => rows.Add("row");
+        }
+
         [Test]
         public void MemberPagesBuildTheRowsTheyAlwaysDid()
         {
-            var s = Snap();
-            Assert.That(Rows(new AbilitiesPage(Root, null), s), Is.EqualTo(new[] { "k3000", "k3002", "k305f", "k3061" }));
-            // EquipmentPage (B153), StatusPage & OverdrivePage (B162) are full custom UI pages (covered by their dedicated tests).
+            // AbilitiesPage (B152), EquipmentPage (B153), StatusPage & OverdrivePage (B162) are full custom UI pages.
+            Assert.That(new AbilitiesPage(Root, null).Bit, Is.EqualTo(2));
             Assert.That(new EquipmentPage(Root, null).Bit, Is.EqualTo(4));
+            Assert.That(new StatusPage(Root, null).Bit, Is.EqualTo(6));
+            Assert.That(new OverdrivePage(Root, null).Bit, Is.EqualTo(21));
         }
 
         [Test]
@@ -69,11 +76,11 @@ namespace FFXU.Tests
             var s = Snap();
             s.Menus.CurrentPlayer = 0xff;
             var rows = new FieldMenuRows();
-            var page = new AbilitiesPage(Root, null);
+            var page = new DummyMemberPage(Root, null);
             rows.Clear(page.Title);
             page.Build(s, new FakeText(), rows);
             Assert.That(rows.Values, Is.Empty);
-            Assert.That(rows.Title, Is.EqualTo("Abilities"));
+            Assert.That(rows.Title, Is.EqualTo("Member"));
         }
 
         [Test]
@@ -95,11 +102,13 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AbilitiesStopAtTwelveRows()
+        public void AbilitiesPageImplementsSectionBitTwo()
         {
-            var s = Snap();
-            for (int i = 0; i < 12; i++) s.Save.Members[1].Commands[i] = 0xff;
-            Assert.That(Rows(new AbilitiesPage(Root, null), s).Count, Is.EqualTo(AbilitiesPage.MaxRows));
+            var page = new AbilitiesPage(Root, null);
+            Assert.That(page.Bit, Is.EqualTo(2));
+            Assert.That(page.Title, Is.EqualTo("Abilities"));
+            Assert.That(page.Open, Is.False);
+            Assert.That(page.Rows, Is.Null);
         }
 
         [Test]
@@ -168,16 +177,16 @@ namespace FFXU.Tests
         public void ShowingAndHidingAPageUpdatesItsOpenFlagAndRowsDriveGate()
         {
             // a plain row page: its MenuList drives the game only while shown
-            var abilities = new AbilitiesPage(Root, null);
-            Assert.That(abilities.Open, Is.False);
-            Assert.That(abilities.Rows!.Drives, Is.False);
-            abilities.Show(true);
-            Assert.That(abilities.Open, Is.True);
-            Assert.That(abilities.Rows!.Drives, Is.True);
+            var config = new ConfigPage(Root, null);
+            Assert.That(config.Open, Is.False);
+            Assert.That(config.Rows!.Drives, Is.False);
+            config.Show(true);
+            Assert.That(config.Open, Is.True);
+            Assert.That(config.Rows!.Drives, Is.True);
             // hiding the page when Target cards cover it must disable its MenuList drive gate (B29)
-            abilities.Show(false);
-            Assert.That(abilities.Open, Is.False);
-            Assert.That(abilities.Rows!.Drives, Is.False);
+            config.Show(false);
+            Assert.That(config.Open, Is.False);
+            Assert.That(config.Rows!.Drives, Is.False);
 
             // lane B151/B162: custom pages with no MenuList refuse clicks while hidden or unrendered (B29)
             var items = new ItemsPage(Root, null);

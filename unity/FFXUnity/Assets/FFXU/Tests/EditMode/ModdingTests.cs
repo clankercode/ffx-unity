@@ -87,6 +87,30 @@ namespace FFXU.Tests
                     if (k.StartsWith(modId + "|", StringComparison.Ordinal)) FileOverrides.Remove(k);
             }
 
+            public ModFireState FireState = new ModFireState(true, true, 4, 1, 1.0f, 1.0f);
+            public readonly Dictionary<string, (float? B, float? W, bool? Wep)> FireTunings = new Dictionary<string, (float? B, float? W, bool? Wep)>(StringComparer.Ordinal);
+
+            public ModFireState ReadFireState() => FireState;
+
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire)
+            {
+                FireTunings[modId] = (brightness, warmth, weaponFire);
+                FireState = new ModFireState(
+                    FireState.Enabled,
+                    weaponFire ?? FireState.WeaponFire,
+                    FireState.Active,
+                    FireState.WeaponActive,
+                    brightness ?? FireState.Brightness,
+                    warmth ?? FireState.Warmth);
+                return null;
+            }
+
+            public void ClearFireTuning(string modId)
+            {
+                if (FireTunings.Remove(modId))
+                    FireState = new ModFireState(FireState.Enabled, true, FireState.Active, FireState.WeaponActive, 1.0f, 1.0f);
+            }
+
             public List<string> Logs(string modId)
             {
                 var list = new List<string>();
@@ -193,7 +217,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 5\n", "API 5")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 6\n", "API 6")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -745,7 +769,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 5));
+            Write("b-api2", "", Toml("b-api2", 6));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -756,7 +780,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 5"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 6"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -871,7 +895,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(4));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(5));
         }
 
         [Test]
@@ -1740,6 +1764,49 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(host.Find("api2-check").Running, Is.True);
             Assert.That(_services.Logs("api1-check"), Does.Contain("d1:nil"));
             Assert.That(_services.Logs("api2-check"), Does.Contain("d2:nil"));
+        }
+
+        // ---- API version 5: Remastered fire state and tuning (lane B161) -----------------------------------------
+
+        [Test]
+        public void Api5ReadsAndTunesRemasteredFireAndResetsOnUnload()
+        {
+            Write("fire-tuner",
+                "local st = ffxu.fire.state()\n" +
+                "ffxu.log('st:' .. tostring(st.enabled) .. ':' .. st.active .. ':' .. st.weapon_active .. ':' .. st.brightness)\n" +
+                "ffxu.log('ro:' .. tostring(pcall(function() st.brightness = 9 end)))\n" +
+                "local ok, err = ffxu.fire.tune({ brightness = 1.25, warmth = 1.125, weapon_fire = false })\n" +
+                "ffxu.log('tune:' .. tostring(ok) .. ':' .. tostring(err))\n" +
+                "local st2 = ffxu.fire.state()\n" +
+                "ffxu.log('st2:' .. tostring(st2.weapon_fire) .. ':' .. st2.brightness .. ':' .. st2.warmth)\n" +
+                "local bad1, e1 = ffxu.fire.tune({ brightness = 99 })\n" +
+                "ffxu.log('bad1:' .. tostring(bad1) .. ':' .. tostring(e1))\n" +
+                "local bad2, e2 = ffxu.fire.tune({ unknown = 1 })\n" +
+                "ffxu.log('bad2:' .. tostring(bad2) .. ':' .. tostring(e2))\n",
+                Toml("fire-tuner", api: 5));
+            Write("api4-check", "ffxu.log('f4:' .. tostring(ffxu.fire))", Toml("api4-check", api: 4));
+
+            var host = Load();
+            var m = host.Find("fire-tuner");
+            Assert.That(m.Running, Is.True, m.Error);
+            var logs = _services.Logs("fire-tuner");
+            Assert.That(logs, Does.Contain("st:true:4:1:1"));
+            Assert.That(logs, Does.Contain("ro:false"));
+            Assert.That(logs, Does.Contain("tune:true:nil"));
+            Assert.That(logs, Does.Contain("st2:false:1.25:1.125"));
+            Assert.That(logs, Does.Contain("bad1:false:brightness must be a number in 0.5..1.5"));
+            Assert.That(logs, Does.Contain("bad2:false:unknown fire option 'unknown'"));
+            Assert.That(_services.FireTunings.ContainsKey("fire-tuner"), Is.True);
+
+            // Disabling the mod clears its tuning back to defaults.
+            host.SetEnabled("fire-tuner", false);
+            Assert.That(_services.FireTunings.ContainsKey("fire-tuner"), Is.False);
+            Assert.That(_services.FireState.Brightness, Is.EqualTo(1.0f));
+            Assert.That(_services.FireState.WeaponFire, Is.True);
+
+            // API 4 mods do not see ffxu.fire.
+            Assert.That(host.Find("api4-check").Running, Is.True);
+            Assert.That(_services.Logs("api4-check"), Does.Contain("f4:nil"));
         }
 
         [Test]
