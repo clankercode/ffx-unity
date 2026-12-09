@@ -205,6 +205,7 @@ namespace FFXU.Modding
                     }
                 }
                 Events2(s, deltaUpdates);
+                MotionEvents(s);
                 _host.Fire(ModEvent.Update);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
@@ -299,6 +300,7 @@ namespace FFXU.Modding
             _state.PlayTime = s.Save.Valid ? s.Save.PlayTime : 0;
             _state.Classic = Runtime.Looks.LiveLook.Classic;
             Battlers(s);
+            Motions(s);
             _state.HasLeader = false;
             foreach (var a in s.Actors)
                 if (a.Player)
@@ -839,6 +841,102 @@ namespace FFXU.Modding
 
         public void ClearFileOverrides(string modId) =>
             FfxGame.ModClearOwnerOverrides(modId);
+
+        // ---- API 6 (lane B172): motions, clip overrides, rig and sockets --------------------------------------------
+
+        private readonly Dictionary<ushort, uint> _motions = new Dictionary<ushort, uint>();
+        private readonly List<ushort> _motionGone = new List<ushort>();
+        private int _motionStamp;
+        private readonly Dictionary<ushort, int> _motionSeen = new Dictionary<ushort, int>();
+
+        /// <summary>Each party member's and battler's motion, from the drawn character that stands for it.</summary>
+        private void Motions(Snapshot s)
+        {
+            var pm = _state.PartyMotion;
+            pm.Clear();
+            foreach (var p in _state.Party) pm.Add(MotionOf(s.World.Battle ? BattleHudView.ActorOf(s, p.Index) : PartyActor(s, p.Index)));
+            var bm = _state.BattlerMotion;
+            bm.Clear();
+            foreach (var b in _state.Battlers) bm.Add(MotionOf(BattleHudView.ActorOf(s, b.Index)));
+        }
+
+        private static Actor PartyActor(Snapshot s, int index)
+        {
+            foreach (var a in s.Actors)
+                if (a.Kind == 0 && a.Id == index + 1 && a.Drawn) return a;
+            return null;
+        }
+
+        private static ModMotion MotionOf(Actor a) => a == null ? default : new ModMotion
+        {
+            Has = true, Slot = a.Slot, Motion = a.Motion, Frame = a.MotionFrame, Speed = a.MotionSpeed,
+            Done = (a.Flags & MotionBlendSelfTest.BlendDoneFlag) != 0,
+        };
+
+        /// <summary>API 6: <c>motion(slot, motion, frame)</c> once per drawn character whose motion changed this update
+        /// (nothing is tracked while no mod handles it).</summary>
+        private void MotionEvents(Snapshot s)
+        {
+            if (!_host.Handles(ModEvent.Motion)) { if (_motions.Count > 0) { _motions.Clear(); _motionSeen.Clear(); } return; }
+            _motionStamp++;
+            foreach (var a in s.Actors)
+            {
+                if (!a.Drawn) continue;
+                _motionSeen[a.Slot] = _motionStamp;
+                bool known = _motions.TryGetValue(a.Slot, out uint was);
+                _motions[a.Slot] = a.Motion;
+                if (known && was != a.Motion) _host.Fire(ModEvent.Motion, a.Slot, a.Motion, a.MotionFrame);
+            }
+            _motionGone.Clear();
+            foreach (var kv in _motionSeen) if (kv.Value != _motionStamp) _motionGone.Add(kv.Key);
+            foreach (var slot in _motionGone) { _motionSeen.Remove(slot); _motions.Remove(slot); }
+        }
+
+        public int RegisterClipOverride(string modId, ModClipRequest request, out string error)
+        {
+            string json;
+            try { json = File.ReadAllText(request.Path); }
+            catch (Exception e) { error = $"{Path.GetFileName(request.Path)}: {e.Message}"; return 0; }
+            var clip = Runtime.Animation.AnimClip.Parse(json, Path.GetFileName(request.Path), out error);
+            if (clip == null) { error = $"{Path.GetFileName(request.Path)}: {error}"; return 0; }
+            int id = Runtime.Animation.ClipOverrides.Register(modId, request.Model, (ushort)request.Number, clip,
+                request.Loop ?? clip.Loop, request.Blend, request.Mask, out error);
+            if (id > 0) Debug.Log($"ffx mods: {modId} replaces {request.Model}:0x{request.Number:x4} with {clip.Name} "
+                + $"({clip.Bones.Length} tracks, {clip.Frames} frames at {clip.Fps:0.#} fps)");
+            return id;
+        }
+
+        public bool ClearClipOverride(string modId, int id) => Runtime.Animation.ClipOverrides.Clear(modId, id);
+
+        public void ClearClipOverrides(string modId)
+        {
+            int n = Runtime.Animation.ClipOverrides.ClearOwner(modId);
+            if (n > 0) Debug.Log($"ffx mods: {modId}'s {n} clip overrides cleared");
+        }
+
+        public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error)
+        {
+            bones = sockets = null; kind = null; error = null;
+            var library = StateView3D.Instance?.Library;
+            var map = Runtime.Animation.RigMaps.For(model, library?.Path("chr", model, quiet: true));
+            if (map == null) { error = $"{model} has no rig map (is it imported?)"; return false; }
+            var b = new List<string>(map.Bones.Length);
+            foreach (var x in map.Bones) b.Add(x.Name);
+            var so = new List<string>(map.Sockets.Length);
+            foreach (var x in map.Sockets) so.Add(x.Name);
+            bones = b; sockets = so; kind = map.Kind.ToString().ToLowerInvariant();
+            return true;
+        }
+
+        public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
+        {
+            frame = default; error = null;
+            var view = StateView3D.Instance?.RigView((ushort)slot);
+            if (view == null) { error = $"no character in slot {slot}"; return false; }
+            if (!view.SocketFrame(name, out var p, out var r)) { error = $"slot {slot} has no socket '{name}' (classic look, or not mapped)"; return false; }
+            frame = new ModSocket { X = p.x, Y = p.y, Z = p.z, Qx = r.x, Qy = r.y, Qz = r.z, Qw = r.w };
+            return true;
+        }
 
         // ---- API 5 (lane B161): Remastered fire state and bounded tuning -------------------------------------------
 
