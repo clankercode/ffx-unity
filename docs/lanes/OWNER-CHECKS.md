@@ -1333,6 +1333,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Big map on Mi'ihen: the legend lists creature dots, the objective arrow and opened chests.
      Result:
 
+173. **Animation clips from mods** (B172 anim-clip-overrides, 6d8b0336; build 107). Animation layer part 7.
+     - Copy `samples/mods/anim-wave` into your mods folder and stand still in Remastered: the leader's idle becomes
+       a wave (right arm raised, forearm waving). Try ×1, ×2 and ×4: the wave follows the game's speed, smooth.
+     - Try it with the high-detail field models on and off: the arm must wave upward, not hang upside down.
+     - Classic shows the game's own idle; removing the mod (or reloading mods) fades back to the game's pose.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

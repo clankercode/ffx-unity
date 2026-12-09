@@ -769,6 +769,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   Follow-ups: `ModWindows.cs:455` passes Insert/Ctrl+Enter to a hovered mod window under the report box;
   `SphereGridView.cs:604` numpad +/- and Square ignore `BugReports.Active`; the arrow's turn smoothing is
   approximate; the legend may crowd in narrow windows.
+- **Animation layer part 7: clip overrides for mods.** **Lane B172 `anim-clip-overrides`** (Opus; brief
+  `docs/lanes/briefs/B172-anim-clip-overrides.md`). **Landed 6d8b0336** (owner check 173; glm-5.4 high review, the
+  first glm reviewer: land with follow-ups, 6 fixes with tests). A mod maps a game motion id to a clip
+  (`*.clip.json`, rotations on the person rig) via Lua API 6 `ffxu.anim`; `ClipLayerJob` (Burst) runs after the
+  retarget, with hokan cross-fades and drawn-moment sampling; sample pack `samples/mods/anim-wave`. Review fixes:
+  clips upside down on the c10x high-detail models (their bones hang y-down; `RetargetRig.ClipAlign`, e9729b91;
+  socket probe c101 right hand − head −5.9…−4.1 → +0.4…+2.6), short loops stepping back at ×2/×4 and speed 0, stale
+  sockets under a ragdoll blend, re-registering one key spent a registration, deep-nested clip JSON overflowed the
+  stack (depth > 8 refused), a FIFO asset blocked the main thread. In-step ×1/×2/×4 at 60 and 144 fps: gap 0,
+  backward 0, pose 0.0000°; sweep 3/3; pack cost not measurable (main 3.778 vs 3.766 ms). Not verified live: fades,
+  a picture of a clip on a game model, the watcher-only reload, IL2CPP. Follow-ups: `ModRuntime.cs:912` re-reads the
+  clip by path after the check; B62 readers share the blocking-read shape (`ModHost.cs:283/329/360`,
+  `ModHost.Api2.cs:292/588/594`); other `JsonUtility` uses need a depth guard; the in-step pose check needs an
+  assertion that doesn't share the job's formula; lane 9 (root/Hips translation) and lane 10 (authoring, IK).
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 
