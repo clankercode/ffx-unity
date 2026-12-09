@@ -218,9 +218,11 @@
     -unity-background-image-tint-color: rgba(255, 255, 255, 1);
     -unity-background-scale-mode: stretch-to-fill;
 }
+/* lane B184: the game's subtitle text (a clear semibold face, set in code: MessageView SetBare / Ui.SubtitleFont) with a
+   dark outline and a soft drop shadow, so it reads on bright and dark scenes alike without a band behind it */
 .message-bare Label {
-    color: #f4f5ec;
-    -unity-text-outline-width: 1.5px;
-    -unity-text-outline-color: rgba(8, 24, 34, 0.95);
-    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+    color: #f6f6f0;
+    -unity-text-outline-width: 2px;
+    -unity-text-outline-color: rgba(6, 12, 18, 0.92);
+    text-shadow: 1px 2px 3px rgba(0, 0, 0, 0.85);
 }

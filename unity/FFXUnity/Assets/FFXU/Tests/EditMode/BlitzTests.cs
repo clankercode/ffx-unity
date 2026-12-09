@@ -405,7 +405,8 @@ namespace FFXU.Tests
             // kind 0 (a menu plate) and the sliding kinds 3-9 keep their panel
             foreach (short k in new short[] { 0, 3, 4, 5, 9, 10 })
                 Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(k), 0), Is.False, "kind " + k);
-            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, Frame(1), 0), Is.False, "battle windows keep the B47 place and panel");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, Frame(1), 0), Is.True, "lane B184: battle subtitles lose the plate too");
+            Assert.That(FFXU.Runtime.UI.MessageView.IsBare(true, Frame(0), 0), Is.False, "battle kind 0 boxes keep theirs");
             Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1), 3), Is.False, "rows to pick keep their panel");
             Assert.That(FFXU.Runtime.UI.MessageView.IsBare(false, Frame(1, known: false), 0), Is.False, "no frame read: as before");
         }
@@ -472,6 +473,51 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void SubtitleBackgroundIsOffByDefaultAndOnlyInRemastered()
+        {
+            // lane B184 (owner, 2026-12-09): subtitles are clear semibold text with nothing behind them, unless the player
+            // turns Settings › Interface › "Subtitle background" on; Classic never draws the band
+            Assert.That(new FFXU.Runtime.UserSettings().SubtitleBackground, Is.False, "off by default");
+            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: false, setting: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: false, setting: true), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: true, setting: true), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: true, setting: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.ParseSwitch("ON"), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.ParseSwitch("off"), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.ParseSwitch("maybe"), Is.Null);
+            Assert.That(FFXU.Runtime.UI.MessageView.ParseSwitch(null), Is.Null);
+        }
+
+        [Test]
+        public void ABareLineHasNoBandByDefault()
+        {
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = false;
+                host = new UnityEngine.GameObject("Subtitle band default test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("line", 256, 448, bare: true);
+                Assert.That(view.BandShownForTest(15), Is.False, "Remastered, setting off: no band");
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
+                view.SyncBands();
+                Assert.That(view.BandShownForTest(15), Is.True, "the setting brings it back at once");
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = false;
+                view.SyncBands();
+                Assert.That(view.BandShownForTest(15), Is.False, "and takes it away at once");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
@@ -480,6 +526,8 @@ namespace FFXU.Tests
             try
             {
                 FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                // lane B184: the band is the player's choice now (Settings › Interface › "Subtitle background")
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
                 host = new UnityEngine.GameObject("Blitz band look test");
                 var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
                 view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);

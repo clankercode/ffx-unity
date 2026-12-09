@@ -1097,8 +1097,11 @@ flag test. `BlitzRadar` draws the whole-pool radar beside the game's HUD, rotate
 and 13, or target keeper slot 5 in `bltz0005`) so the opponents' goal is always on the left edge (orange bar) and ours
 on the right edge (blue bar), sized up to 27% / 400 px and clamped clear of the top-right stat rows and bottom-right
 clock at 16:9, 21:9 and 4:3 in both looks (B175). The game's choice windows (Breakthrough, Action Commands, Pass) keep
-the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate; in the
-Remastered look a feathered dark band (no edges) sits behind them for contrast, in Classic they stay bare.
+the script's anchor corner, never act on hover, and take one pick per opening. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate, in battle too (lane B184: the
+battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). Lane B184: they are clear semibold
+text (Lato Semibold, with the CJK families' bold faces as fallbacks) with a 2 px dark outline and a soft drop shadow,
+nothing behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for
+one run) brings back B154's feathered dark band in Remastered; Classic never has it.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
