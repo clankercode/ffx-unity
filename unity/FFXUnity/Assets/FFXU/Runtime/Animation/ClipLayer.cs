@@ -361,7 +361,7 @@ namespace FFXU.Runtime.Animation
                         float want = Math.Max(0f, current.MotionSpeed) * span;
                         float step = f1 - f0;
                         if (step < 0f && want > step + length * 0.5f) { f1 += length; step += length; }
-                        float turns = step > 0f ? (float)Math.Round((want - step) / length) : 0f;
+                        float turns = step >= 0f ? Math.Max(0f, (float)Math.Round((want - step) / length)) : 0f;
                         if (turns > 0f) f1 += length * turns;
                     }
                 }
