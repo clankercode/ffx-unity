@@ -308,6 +308,8 @@ namespace FFXU.Runtime.Cameras
             bool own = input && effective != CameraMode.Game;
             CursorFreed = own && !CameraMath.CursorLocked(true, CameraLocked, clickable);
             Lock(own && !CursorFreed);
+            // a check's close-up (StateView3D.CloseUp) holds the camera; the mode still decides who is shown
+            if (StateView3D.Instance is { CloseUp: not null }) effective = CameraMode.Game;
             switch (effective)
             {
                 case CameraMode.Free: Free(host, camera, dt, input); break;
