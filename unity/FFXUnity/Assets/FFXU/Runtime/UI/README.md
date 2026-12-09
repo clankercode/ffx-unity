@@ -617,6 +617,19 @@ Player check: `--selftest-msg-skip --msg-skip-worker=W [--msg-skip-warp=MAP,ENT]
 [--msg-skip-double-ms=50 --msg-skip-double-talk=K] [--msg-skip-clip=DIR]
 [--message-skip=fast|classic] [--msg-trace]`.
 
+### Full-party AP share (`ApShare`)
+
+**Settings › Game › AP share** (`UserSettings.ApShare`, default **Off**; command line
+`--ap-share=on|off` or `--ap-share`) pushes the switch live to the native core
+(`ffxu_set_ap_share` in `native/ffx-unity-core/src/ap_share.rs`). When **Off**, the
+native hook exits after one atomic load with zero guest memory reads or writes. When
+**On**, a pre-hook chained onto `MsBtlGetTerm` (`0x0079_8b70`) marks every eligible
+party member (`0..8`, present in the battle party `+0x10 != 0`, not KO'd `+0xdcc == 0`,
+not petrified `+0xdce == 0`, and having accumulated `AP > START_AP`) in `g_BtlTookPart`
+and `g_BtlCountsBattle` (skipping Game Over and Soft Reset), so all party members appear
+on the results screen and receive AP through the game's own `MsBtlGetTerm` and
+`BtlEnd_CountApSteps` pipeline as if they had participated.
+
 ### Triangle-menu Formation page (`Formation/`, lane B117)
 
 FFX's Formation page (main menu option id 6) does not open a separate slot in
