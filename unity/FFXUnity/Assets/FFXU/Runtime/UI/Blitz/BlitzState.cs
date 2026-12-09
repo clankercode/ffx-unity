@@ -1,4 +1,4 @@
-// FFXU (lane B154, blitz-ui): the decoded blitzball match record.
+// FFXU (lane B154, blitz-ui; v2 lane B180, blitz-ui-3): the decoded blitzball match record.
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -6,16 +6,22 @@ using System.Buffers.Binary;
 namespace FFXU.Runtime.UI.Blitz
 {
     /// <summary>
-    /// A blitzball match as the game holds it (<c>"FXBZ"</c> v1, <c>native/include/ffx_unity_blitz.h</c>): the score,
-    /// the clock, the holder, the decision bytes and every swimmer's and the ball's position. Decoded in place: no
-    /// allocation after construction.
+    /// A blitzball match as the game holds it (<c>"FXBZ"</c> v2, <c>native/include/ffx_unity_blitz.h</c>): the score,
+    /// the clock, the holder, the decision bytes and every swimmer's and the ball's position; since v2 every
+    /// swimmer's facing, the pass menu's target, the holder's techniques and the team menus' stats (bltz0200).
+    /// Decoded in place: no allocation after construction.
     /// </summary>
     public sealed class BlitzState
     {
-        public const ushort WireVersion = 1;
-        public const int WireBytes = 384;
+        public const ushort WireVersion = 2;
+        public const int WireBytes = 800;
         public const int Slots = 16;
         public const int Stats = 4;
+        /// <summary>The holder's equipped techniques at most (the game keeps 5 a player).</summary>
+        public const int MaxTechs = 5;
+        /// <summary>The team menus' stat rows: <see cref="SetupStat"/>.</summary>
+        public const int SetupStats = 8;
+        public const int Windows = 8;
         /// <summary>
         /// Slots 0-7 are the player's team (the Aurochs in the story match), 8-15 the opponents. <see cref="ScoreA"/> is the
         /// player's team's score and <see cref="ScoreB"/> the opponents' (live: the Goers' goal raised B); the game's own
@@ -30,6 +36,19 @@ namespace FFXU.Runtime.UI.Blitz
         public const ushort FlagBall = 0x10;
         /// <summary>The Luca tutorial (bltz0005): six swimmers, no score, clock or menu.</summary>
         public const ushort FlagTutorial = 0x20;
+        /// <summary>The team menus (bltz0200): only the set-up block is set.</summary>
+        public const ushort FlagSetUp = 0x40;
+        /// <summary>Window 0 shows the Action Commands for a holder of ours.</summary>
+        public const ushort FlagActionMenu = 0x80;
+        /// <summary>Window 0 shows "Pass to:"; <see cref="PassTarget"/> is the swimmer its cursor is on.</summary>
+        public const ushort FlagPassMenu = 0x100;
+
+        public const byte TechAffordable = 0x01;
+        public const byte TechShoot = 0x02;
+        public const byte TechPass = 0x04;
+
+        /// <summary>The team menus' stat rows, in the record's order (the game's Team Data panel draws them so).</summary>
+        public enum SetupStat { HP = 0, SP = 1, EN = 2, AT = 3, PA = 4, BL = 5, SH = 6, CA = 7 }
 
         public uint Update;
         public ushort Flags;
@@ -45,11 +64,36 @@ namespace FFXU.Runtime.UI.Blitz
         public float BallX, BallY, BallZ;
         public readonly float[] X = new float[Slots], Y = new float[Slots], Z = new float[Slots];
         public readonly short[] Stat = new short[Stats * Slots];
+        // v2
+        public byte PassTarget = 0xff;
+        public sbyte PassCursor = -1;
+        public readonly byte[] PassCandidates = new byte[4];
+        public ushort YawMask;
+        /// <summary>Each swimmer's facing (radians, the field's actor yaw: heading (cos, sin) on (x, z)).</summary>
+        public readonly float[] Yaw = new float[Slots];
+        public short HolderHp, PassBase, ShootBase;
+        public byte TechCount, Barred;
+        public readonly byte[] TechId = new byte[MaxTechs], TechFlags = new byte[MaxTechs];
+        public readonly short[] TechCost = new short[MaxTechs];
+        public byte Marker = 0xff;
+        public readonly byte[] Player = new byte[Slots], Mark = new byte[Slots];
+        public readonly short[] Setup = new short[SetupStats * Slots];
+        public readonly byte[] WindowMessage = new byte[Windows];
+
+        public BlitzState() { Clear(); }
 
         public bool Active => (Flags & FlagActive) != 0;
         public bool MenuUp => (Flags & FlagMenu) != 0;
         public bool HasBall => (Flags & FlagBall) != 0;
         public bool Tutorial => (Flags & FlagTutorial) != 0;
+        public bool SetUp => (Flags & FlagSetUp) != 0;
+        public bool PassMenu => (Flags & FlagPassMenu) != 0;
+        public bool ActionMenu => (Flags & FlagActionMenu) != 0;
+        public bool HasYaw(int slot) => (uint)slot < Slots && (YawMask & (1 << slot)) != 0;
+        public short SetupOf(SetupStat stat, int slot) =>
+            (uint)slot < Slots ? Setup[(int)stat * Slots + slot] : (short)0;
+        /// <summary>The message window <paramref name="window"/> shows, -1 none.</summary>
+        public int MessageIn(int window) => (uint)window < Windows && WindowMessage[window] != 0xff ? WindowMessage[window] : -1;
         public bool HolderKnown => Holder < Slots;
         public bool HolderIsOurs => Holder < TeamSize;
         public bool HasSlot(int slot) => (uint)slot < Slots && (SlotMask & (1 << slot)) != 0;
@@ -68,11 +112,19 @@ namespace FFXU.Runtime.UI.Blitz
             BallX = BallY = BallZ = 0;
             Array.Clear(X, 0, Slots); Array.Clear(Y, 0, Slots); Array.Clear(Z, 0, Slots);
             Array.Clear(Stat, 0, Stat.Length);
+            PassTarget = 0xff; PassCursor = -1; YawMask = 0; HolderHp = PassBase = ShootBase = 0; TechCount = Barred = 0;
+            Marker = 0xff;
+            for (int i = 0; i < PassCandidates.Length; i++) PassCandidates[i] = 0xff;
+            Array.Clear(Yaw, 0, Slots);
+            Array.Clear(TechId, 0, MaxTechs); Array.Clear(TechFlags, 0, MaxTechs); Array.Clear(TechCost, 0, MaxTechs);
+            for (int i = 0; i < Slots; i++) { Player[i] = 0xff; Mark[i] = 0xff; }
+            Array.Clear(Setup, 0, Setup.Length);
+            for (int i = 0; i < Windows; i++) WindowMessage[i] = 0xff;
         }
 
         /// <summary>
         /// Decodes <paramref name="buffer"/>'s first <paramref name="length"/> bytes; false (and cleared) when it isn't a
-        /// whole v1 record.
+        /// whole v2 record.
         /// </summary>
         public bool Decode(byte[] buffer, int length)
         {
@@ -113,6 +165,27 @@ namespace FFXU.Runtime.UI.Blitz
                 X[s] = ReadF(b, at); Y[s] = ReadF(b, at + 4); Z[s] = ReadF(b, at + 8);
             }
             for (int i = 0; i < Stat.Length; i++) Stat[i] = BinaryPrimitives.ReadInt16LittleEndian(b.Slice(256 + 2 * i));
+            PassTarget = b[384];
+            PassCursor = unchecked((sbyte)b[385]);
+            for (int i = 0; i < 4; i++) PassCandidates[i] = b[386 + i];
+            TechCount = (byte)Math.Min((int)b[390], MaxTechs);
+            Barred = b[391];
+            YawMask = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(392));
+            for (int s = 0; s < Slots; s++) Yaw[s] = ReadF(b, 396 + 4 * s);
+            HolderHp = BinaryPrimitives.ReadInt16LittleEndian(b.Slice(460));
+            PassBase = BinaryPrimitives.ReadInt16LittleEndian(b.Slice(462));
+            ShootBase = BinaryPrimitives.ReadInt16LittleEndian(b.Slice(464));
+            for (int i = 0; i < MaxTechs; i++)
+            {
+                int at = 468 + 4 * i;
+                TechId[i] = b[at];
+                TechFlags[i] = b[at + 1];
+                TechCost[i] = BinaryPrimitives.ReadInt16LittleEndian(b.Slice(at + 2));
+            }
+            Marker = b[488];
+            for (int s = 0; s < Slots; s++) { Player[s] = b[492 + s]; Mark[s] = b[508 + s]; }
+            for (int i = 0; i < Setup.Length; i++) Setup[i] = BinaryPrimitives.ReadInt16LittleEndian(b.Slice(524 + 2 * i));
+            for (int w = 0; w < Windows; w++) WindowMessage[w] = b[780 + w];
             return true;
         }
 
