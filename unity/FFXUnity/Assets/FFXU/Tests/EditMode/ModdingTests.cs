@@ -490,26 +490,45 @@ ffxu.on('update', function() for i = 1, 200 do ffxu.ui.window('w', { items = ite
         }
 
         [Test]
-        public void NativeCapsStopHugeAllocationsAndPatternDos()
+        public void NativeCapsStopHugeAllocations()
         {
-            Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
-            Write("unpack", "ffxu.on('update', function() local _ = table.unpack({}, 1, 200000) end)");
-            Write("gsub", "local s = string.rep('a', 200000); ffxu.on('update', function() local _ = string.gsub(s, 'a+', '%0%0%0%0%0%0') end)");
-            Write("doubling", "ffxu.on('update', function() local s = 'x'; for i = 1, 25 do s = s .. s end end)");
+            // the size caps alone must stop these, so they get a roomy time budget (their first call after loading gets
+            // the load budget): under machine load a 200,000-character gsub can take over the normal 100 ms, and the
+            // time budget then stopped it before the 1 MiB cap did (failed 6+ times in full EditMode runs, 2026-12-06..09)
+            double loadBudget = ModHost.LoadBudgetMs;
+            ModHost.LoadBudgetMs = 10_000;
+            try
+            {
+                Write("concat", "local s = string.rep('x', 500000); ffxu.on('update', function() local _ = table.concat({s, s, s}) end)");
+                Write("unpack", "ffxu.on('update', function() local _ = table.unpack({}, 1, 200000) end)");
+                Write("gsub", "local s = string.rep('a', 200000); ffxu.on('update', function() local _ = string.gsub(s, 'a+', '%0%0%0%0%0%0') end)");
+                Write("doubling", "ffxu.on('update', function() local s = 'x'; for i = 1, 25 do s = s .. s end end)");
+                Write("zz-ok", "ffxu.on('update', function() ffxu.log('still alive') end)");
+                var host = Load();
+                host.Fire(ModEvent.Update);
+                Assert.That(host.Find("concat").Running, Is.False);
+                Assert.That(host.Find("concat").Error, Does.Contain("1 MiB"));
+                Assert.That(host.Find("unpack").Running, Is.False);
+                Assert.That(host.Find("unpack").Error, Does.Contain("unpack"));
+                Assert.That(host.Find("gsub").Running, Is.False);
+                Assert.That(host.Find("gsub").Error, Does.Contain("1 MiB"));
+                Assert.That(host.Find("doubling").Running, Is.False);
+                Assert.That(host.Find("doubling").Error, Does.Contain("1 MiB"));
+                Assert.That(host.Find("zz-ok").Running, Is.True);
+                Assert.That(_services.Logs("zz-ok"), Does.Contain("still alive"));
+            }
+            finally { ModHost.LoadBudgetMs = loadBudget; }
+        }
+
+        [Test]
+        public void NativeCapsStopPatternDos()
+        {
             Write("pattern", "local s = string.rep('(', 15000); ffxu.on('update', function() string.find(s, '%b()') end)");
             Write("recurse", "ffxu.on('update', function() local function f(n) return f(n + 1) + 1 end; f(1) end)");
             Write("coro", "ffxu.on('update', function() local co = coroutine.create(function() while true do end end); coroutine.resume(co) end)");
             Write("zz-ok", "ffxu.on('update', function() ffxu.log('still alive') end)");
             var host = Load();
             host.Fire(ModEvent.Update);
-            Assert.That(host.Find("concat").Running, Is.False);
-            Assert.That(host.Find("concat").Error, Does.Contain("1 MiB"));
-            Assert.That(host.Find("unpack").Running, Is.False);
-            Assert.That(host.Find("unpack").Error, Does.Contain("unpack"));
-            Assert.That(host.Find("gsub").Running, Is.False);
-            Assert.That(host.Find("gsub").Error, Does.Contain("1 MiB"));
-            Assert.That(host.Find("doubling").Running, Is.False);
-            Assert.That(host.Find("doubling").Error, Does.Contain("1 MiB"));
             Assert.That(host.Find("pattern").Running, Is.False);
             Assert.That(host.Find("pattern").Error, Does.Contain("budget"));
             Assert.That(host.Find("recurse").Running, Is.False);

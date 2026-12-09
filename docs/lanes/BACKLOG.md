@@ -169,8 +169,10 @@ entry, move it into that lane's brief and delete it here.
     `BattleHudView` does).
   - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355;
     `NativeCapsStopHugeAllocationsAndPatternDos`) failed under machine load during B74's EditMode run (2026-12-06),
-    then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
-    instead of time, or widen the budget.
+    then passed; by 12:00 it had failed four times that day, always passing on a rerun. **Done 2026-12-09** (it
+    failed release 105's first try): the failing case was `gsub`, timed out before its 1 MiB cap under load. The test
+    is now two: `NativeCapsStopHugeAllocations` (size caps, a 10 s load budget so only the cap can stop them) and
+    `NativeCapsStopPatternDos` (time/step budgets as before); ModdingTests 84/84.
   - **Shop state for Lua mods** (lane B102 `shop`, 2026-12-06): `ShopState`, `ShopModel` and `ShopDriver` are split
     out from `ShopView` (`Runtime/UI/Shop/`); expose read-only shop state (`ffxu.state.shop`) and UI replacement
     hooks once the Lua UI API (B91) lands.
@@ -747,6 +749,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   devsave + `--language=jp` (B171). Blitz|UiText|Message 77/77. Follow-ups: the blitz self-test times out in half 2;
   a picture with five stat rows top right; no picture of the fixed build (8550240b) yet: the review's live run took
   none, so owner check 164 is its first look.
+- **Subtitles without the black band** (luca01, build 103). **Lane B184 `subtitle-look`** (Opus; brief
+  `docs/lanes/briefs/B184-subtitle-look.md`). **Landed 64ffe2c6** (owner check 171; Opus-medium review: land with
+  follow-ups, 1 fix e73234d7: the subtitle font and its CJK bold faces are destroyed with the UI, band tests restore
+  the setting). Bare lines draw in Lato Semibold (OFL) with a 2 px outline and soft shadow, CJK on the bold
+  fallbacks; the battle teal plate is gone too. Settings › Interface › "Subtitle background" (off) brings the band
+  back in Remastered. Filtered 273/0/1, sweep 3/3; cost flat (band +0.05 ms GPU). Follow-ups: one possible hitch on
+  the first subtitle after a load; kind-2 battle windows also lose their plate; `--subtitle-background` is missing
+  from the combined settings view; no matching battle "before" picture; owner to say if Classic keeps the regular
+  weight.
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 

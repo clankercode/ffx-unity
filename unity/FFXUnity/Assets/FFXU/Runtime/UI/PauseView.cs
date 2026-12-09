@@ -15,11 +15,26 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class PauseView : IDisposable
     {
-        private enum Page { Home, Options, Features, Parameters, Confirm, Quit, Saves }
+        private enum Page { Home, Options, Features, Parameters, Confirm, Quit, Saves, Rename }
         /// <summary>The Home page's rows, in order. Add a row here and to <see cref="HomeLabels"/>; nothing else is
         /// indexed by number.</summary>
-        internal enum HomeRow { Resume, Saves, Settings, Features, Parameters, Quit }
-        private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Quit to desktop" };
+        internal enum HomeRow { Resume, Saves, Settings, Features, Parameters, Rename, Quit }
+        private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Rename characters", "Quit to desktop" };
+        // ---- Character & aeon rename page (shown over this menu's backdrop while the game stays paused) ----
+        /// <summary>Shows (true) or hides the Rename characters page; false when unavailable.</summary>
+        internal Func<bool, bool> RenamePage;
+        /// <summary>True while the manual name-entry modal is open over the Rename page.</summary>
+        internal Func<bool> RenameModalOpen;
+        /// <summary>One frame's presses while the Rename characters page is up (and its modal is closed).</summary>
+        internal Action<MenuKeys> RenameInput;
+        /// <summary>Back from the Rename characters page to Home (called by Ui).</summary>
+        internal void CloseRename()
+        {
+            if (!_open || _page != Page.Rename) return;
+            RenamePage?.Invoke(false);
+            _page = Page.Home; _cursor = (int)HomeRow.Rename; _dirty = true;
+            Shown(_box, true);
+        }
         // ---- lane B14 (save-anywhere): the Saves page is Ui's save screen, shown in place of this menu's box while the
         // menu stays open (the game held, the input captured, the backdrop up). Ui sets these. ----
         /// <summary>Shows (true) or hides the Saves page; false when it could not open (the menu then stays on Home).</summary>
@@ -78,7 +93,7 @@ namespace FFXU.Runtime.UI
         internal (int Width, int Height) StillSize => _info.StillSize();
         private readonly OptionsPanel _options;
         private readonly PcMenuBackdrop _background;
-        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>() };
+        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>(), Array.Empty<string>() };
         private readonly bool[] _homeEnabled = new bool[HomeLabels.Length];
         private readonly Action<int, bool> _select, _category;
         private readonly Action _resume;
@@ -106,6 +121,8 @@ namespace FFXU.Runtime.UI
         private long _pending;
         private string _note = "";
         internal bool Blocking => _open;
+        internal bool UsingPad => _pad;
+        internal bool UsingPlayStation => _playStation;
         /// <summary>The warm-up has run: the first open costs no more than a later one.</summary>
         internal bool Warm => _warm;
         internal string Screen => _open ? _page.ToString() : IsShown(_dim) && IsShown(_pause) ? "Pause" : "";
@@ -140,6 +157,7 @@ namespace FFXU.Runtime.UI
                 Measurements = new PcMenuMeasurements();
             for (int i = 0; i < _homeEnabled.Length; i++) _homeEnabled[i] = true;
             _homeEnabled[(int)HomeRow.Parameters] = false;
+            _homeEnabled[(int)HomeRow.Rename] = false;
             _select = Select;
             _category = SetCategory;
             _resume = Resume;
@@ -353,7 +371,7 @@ namespace FFXU.Runtime.UI
         /// <summary>One frame's presses, as the open menu reads them.</summary>
         internal struct MenuKeys
         {
-            internal bool Escape, View, Settings, Back, Up, Down, Left, Right, Confirm, AnyKey;
+            internal bool Escape, View, Settings, Back, Up, Down, Left, Right, Confirm, Toggle, AnyKey;
             internal int Pad;
         }
 
@@ -395,6 +413,7 @@ namespace FFXU.Runtime.UI
                 return;
             }
             if (_openedAt == Time.frameCount) return;
+            if (_page == Page.Rename && RenameModalOpen?.Invoke() == true) return;
             if (_options.Editing)
             {
                 // lane B54: any key but Esc (which stops) goes to the row; the Controls page refuses one another
@@ -421,6 +440,7 @@ namespace FFXU.Runtime.UI
             Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
             Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
             Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
+            Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
             AnyKey = k?.anyKey.wasPressedThisFrame == true,
         };
 
@@ -511,6 +531,8 @@ namespace FFXU.Runtime.UI
             _dirty |= _pad != wasPad;
             if (_page == Page.Saves) // lane B14: View closes the menu, but never while a save or load is on its way
             { if (i.View) { if (SavesBusy?.Invoke() != true) Resume(); } else if (!i.Settings) SavesInput?.Invoke(i); return; }
+            if (_page == Page.Rename)
+            { if (i.View) Resume(); else if (!i.Settings) RenameInput?.Invoke(i); return; }
             if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
             if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
             if (i.Settings) { ShowOptions(); return; }
@@ -653,7 +675,7 @@ namespace FFXU.Runtime.UI
                 }
             }
             if (_info.Waiting) _info.Refresh(ReadInfo?.Invoke() ?? PlaceText.Sample); // lane B111: the place's name, once read
-            if (_page != Page.Options && _page != Page.Saves)
+            if (_page != Page.Options && _page != Page.Saves && _page != Page.Rename)
                 _info.Tick(Time.frameCount > _openedAt); // lane B111: the room's map, once the frame it goes into has its size
             TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
@@ -668,6 +690,9 @@ namespace FFXU.Runtime.UI
             _background.Tick(true, live);
             int parameters = (int)HomeRow.Parameters;
             if (_homeEnabled[parameters] != parametersAvailable) { _homeEnabled[parameters] = parametersAvailable; _dirty = true; }
+            int rename = (int)HomeRow.Rename;
+            bool renameAvailable = s != null && s.Save.Valid && s.World.Story != 0 && s.World.Map != PcMenuRouting.TitleMap;
+            if (_homeEnabled[rename] != renameAvailable) { _homeEnabled[rename] = renameAvailable; _dirty = true; }
             if (_page == Page.Quit)
             {
                 // lane B14: "Quick save and quit" only where a quick save can be made
@@ -690,7 +715,7 @@ namespace FFXU.Runtime.UI
         private void Present(Snapshot s)
         {
             _dirty = false;
-            if (_page == Page.Saves) return; // Ui draws it
+            if (_page == Page.Saves || _page == Page.Rename) return; // Ui draws it
             bool options = _page == Page.Options;
             _box.EnableInClassList("pc-shell-compact", !options);
             OptionsPanel.Move(_menu.Root, !options);
@@ -746,6 +771,7 @@ namespace FFXU.Runtime.UI
                     _page = Page.Home; _cursor = (int)HomeRow.Settings; break;
                 case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
                 case Page.Saves: CloseSaves(); break;
+                case Page.Rename: CloseRename(); break;
                 default: _page = Page.Home; _cursor = 0; break;
             }
         }
@@ -766,6 +792,9 @@ namespace FFXU.Runtime.UI
                         case HomeRow.Settings: ShowOptions(); break;
                         case HomeRow.Features: _page = Page.Features; _cursor = 0; break;
                         case HomeRow.Parameters: if (_homeEnabled[row]) { _page = Page.Parameters; _cursor = 0; } break;
+                        case HomeRow.Rename:
+                            if (!_homeEnabled[row] || RenamePage == null || !RenamePage(true)) break;
+                            _page = Page.Rename; Shown(_box, false); break;
                         case HomeRow.Quit: _page = Page.Quit; _cursor = 0; break;
                     }
                     break;
@@ -808,6 +837,7 @@ namespace FFXU.Runtime.UI
             // the game's sound first: nothing below may leave it held (Tick also lets it go on any closed frame)
             if (!dry) ReleaseAudio();
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
+            if (_page == Page.Rename) { RenamePage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
             _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
             if (!dry) _background.Stop();
