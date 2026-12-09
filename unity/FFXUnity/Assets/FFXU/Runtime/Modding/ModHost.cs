@@ -60,7 +60,7 @@ namespace FFXU.Modding
         /// <summary>Lane B161 (API 5): reads live Remastered fire state (counts, active flags, tuning).</summary>
         ModFireState ReadFireState();
         /// <summary>Lane B161 (API 5): applies bounded Remastered fire tuning for <paramref name="modId"/>. Null on success.</summary>
-        string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire);
+        string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null);
         /// <summary>Lane B161 (API 5): clears any Remastered fire tuning owned by <paramref name="modId"/>.</summary>
         void ClearFireTuning(string modId);
         /// <summary>Lane B172 (API 6): reads the clip file of <paramref name="request"/> (already contained in the mod's

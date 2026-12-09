@@ -12,7 +12,14 @@ public sealed class FireScreenTests
     public void SetUp() => LiveLook.ResetForTest(classic: false, pinned: false);
 
     [TearDown]
-    public void TearDown() => LiveLook.ForgetForTest();
+    public void TearDown()
+    {
+        LiveLook.ForgetForTest();
+        // lane B178: the weapon-fire tests change these statics
+        FireLook.BladeFireEnabled = true;
+        FireLook.GearFireEnabled = true;
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+    }
 
     private const int W = 16, H = 16, Stride = W * 4;
 
@@ -461,109 +468,256 @@ public sealed class FireScreenTests
         Assert.That(FireDetector.Luminance(hot.x, hot.y, hot.z), Is.GreaterThan(0.85f), "hot core stays luminous");
     }
 
-    [Test]
-    public void WeaponFireTrackerFollowsWeaponTransformAndSkipsClassicDrawsInRemastered()
+    // ---- Lane B178 (battle-fire): weapon fire placement ------------------------------------------------------------
+
+    private static uint WeaponOwner(int chr, int serial = 1) =>
+        (FFXU.Runtime.Effects.Remaster.EffectReplacements.KindWeaponFire << 24) | ((uint)serial << 8) | (uint)chr;
+
+    /// <summary>A capture with draws of quads; <c>Add</c> appends one, its owner chosen per draw by <c>OwnerOf</c>.</summary>
+    private sealed class FakeCapture
     {
-        var charGo = new GameObject("Lulu");
-        var wepGo = new GameObject("FireMoogle");
-        var bangleGo = new GameObject("Bangle");
-        var bladeGo = new GameObject("Flametongue");
-        try
+        public readonly FFXU.Runtime.Effects.EffectDrawView.Frame Frame = new FFXU.Runtime.Effects.EffectDrawView.Frame(512, 1024);
+        public readonly System.Collections.Generic.List<uint> Owners = new System.Collections.Generic.List<uint>();
+        public static readonly Color Fire = new Color(0.5f, 0.35f, 0.05f, 0.5f);
+        // the decode's placeholder: a vertex with no colour set (out of the colour range), at the origin
+        public static readonly Color UnsetColour = new Color(-1f, -1f, -1f, -1f);
+
+        public void Add(uint owner, params (Vector3 P, Color C)[] verts)
         {
-            charGo.transform.position = new Vector3(10f, 0f, 20f);
-            wepGo.transform.position = new Vector3(12f, 5f, 22f);
-            bangleGo.transform.position = new Vector3(7f, 5f, 18f);
-            bladeGo.transform.position = new Vector3(-5f, 4f, 15f);
-
-            var actors = new System.Collections.Generic.List<FFXU.Api.Actor>
+            int first = Frame.VertexCount;
+            for (int k = 0; k < verts.Length; k++)
             {
-                new FFXU.Api.Actor { Slot = 4, Kind = 1, Parent = -1, Model = "c005" },
-                new FFXU.Api.Actor { Slot = 9, Kind = 4, Parent = 4, Model = "w053" },
-                new FFXU.Api.Actor { Slot = 10, Kind = 4, Parent = 4, Model = "w080" },
-                new FFXU.Api.Actor { Slot = 1, Kind = 1, Parent = -1, Model = "c001" },
-                new FFXU.Api.Actor { Slot = 11, Kind = 4, Parent = 1, Model = "w002" },
-            };
-
-            Transform RootOf(ushort slot) => slot switch
-            {
-                4 => charGo.transform,
-                9 => wepGo.transform,
-                10 => bangleGo.transform,
-                11 => bladeGo.transform,
-                _ => null,
-            };
-
-            var frame = new FFXU.Runtime.Effects.EffectDrawView.Frame(128, 256);
-            void AddQuad(Vector3 center, Vector3 halfExt)
-            {
-                int first = frame.VertexCount;
-                frame.Positions[first + 0] = center + new Vector3(-halfExt.x, -halfExt.y, -halfExt.z);
-                frame.Positions[first + 1] = center + new Vector3(halfExt.x, -halfExt.y, halfExt.z);
-                frame.Positions[first + 2] = center + new Vector3(halfExt.x, halfExt.y, halfExt.z);
-                frame.Positions[first + 3] = center + new Vector3(-halfExt.x, halfExt.y, -halfExt.z);
-                for (int k = 0; k < 4; k++) frame.Colours[first + k] = new Color(0.5f, 0.35f, 0.05f, 0.5f);
-                frame.VertexCount += 4;
-                frame.Draws.Add(new FFXU.Runtime.Effects.EffectDrawView.Draw
-                {
-                    Pass = FFXU.Runtime.Effects.EffectDrawView.PassMain,
-                    Flags = 0xA,
-                    First = first,
-                    Vertices = 4,
-                    IndexFirst = 0,
-                    IndexCount = 6,
-                    BlendAt = -1,
-                });
+                Frame.Positions[first + k] = verts[k].P;
+                Frame.Colours[first + k] = verts[k].C;
             }
-
-            // Draw 0: compact Fire Moogle flame with a 6u tall vertical rising particle tail (must stay 1 plume, never split vertically).
-            AddQuad(wepGo.transform.position + new Vector3(0f, 1.5f, 0f), new Vector3(1.1f, 3.0f, 1.0f));
-            // Draw 1: elongated Flametongue blade flame spanning 6u along bladeGo local X (slot 11, parent chr slot 1).
-            AddQuad(bladeGo.transform.position + new Vector3(0f, 0.5f, 0f), new Vector3(3.2f, 0.6f, 0.5f));
-
-            uint luluOwner = (FFXU.Runtime.Effects.Remaster.EffectReplacements.KindWeaponFire << 24) | (1u << 8) | 4u;
-            uint tidusOwner = (FFXU.Runtime.Effects.Remaster.EffectReplacements.KindWeaponFire << 24) | (3u << 8) | 1u;
-            uint OwnerOf(int drawIdx) => drawIdx == 0 ? luluOwner : drawIdx == 1 ? tidusOwner : 0u;
-
-            var tracker = new WeaponFireTracker();
-            tracker.ObserveCapture(frame, revision: 1, OwnerOf, actors, RootOf);
-            Assert.That(tracker.ActiveWeapons, Is.EqualTo(2));
-
-            var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
-            int n = tracker.EmitSources(RootOf, sources);
-            Assert.That(n, Is.GreaterThanOrEqualTo(3), "compact moogle emits 1 plume and elongated blade emits >=2 plumes");
-            Assert.That(sources[0].IsWeaponFire, Is.True);
-            Vector3 initialMoogleBase = sources[0].Base;
-            Assert.That(Vector3.Distance(initialMoogleBase, wepGo.transform.position), Is.LessThan(2.0f),
-                "bound to Fire Moogle (slot 9), not distant Bangle (slot 10)");
-
-            // Move weapon Transform between captures (60 fps interpolation) -> fire follows immediately with zero lag.
-            var delta = new Vector3(3.5f, 1.2f, -2.0f);
-            wepGo.transform.position += delta;
-            int n2 = tracker.EmitSources(RootOf, sources);
-            Assert.That(n2, Is.EqualTo(n));
-            Assert.That(Vector3.Distance(sources[0].Base, initialMoogleBase + delta), Is.LessThan(0.01f),
-                "weapon fire moves frame-for-frame with weapon Transform");
-
-            // Hide weapon -> its fire vanishes immediately while other active weapons remain.
-            wepGo.SetActive(false);
-            int n3 = tracker.EmitSources(RootOf, sources);
-            Assert.That(n3, Is.EqualTo(n - 1), "hidden weapon emits no flame");
-
-            // EffectReplacements skipping and Offered semantics for KindWeaponFire.
-            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
-            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Offered(luluOwner), Is.True, "weapon fire never triggers FxEarlyDraws");
-            FFXU.Runtime.Effects.Remaster.EffectReplacements.SkipWeaponFire = true;
-            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, luluOwner), Is.True, "Remastered skips Classic weapon fire draws");
-            FFXU.Runtime.Effects.Remaster.EffectReplacements.Master = false;
-            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, luluOwner), Is.False, "Classic keeps Classic weapon fire draws");
+            Frame.VertexCount += verts.Length;
+            Frame.Draws.Add(new FFXU.Runtime.Effects.EffectDrawView.Draw
+            {
+                Pass = FFXU.Runtime.Effects.EffectDrawView.PassMain, Flags = 0xA, First = first, Vertices = verts.Length,
+                IndexFirst = 0, IndexCount = 6, BlendAt = -1,
+            });
+            Owners.Add(owner);
         }
-        finally
+
+        /// <summary>A flickering card (4 drawn corners) centred at <paramref name="c"/>.</summary>
+        public void Card(uint owner, Vector3 c, float half = 0.35f) => Add(owner,
+            (c + new Vector3(-half, -half, 0), Fire), (c + new Vector3(half, -half, 0), Fire),
+            (c + new Vector3(half, half, 0), Fire), (c + new Vector3(-half, half, 0), Fire));
+
+        public uint OwnerOf(int i) => i < Owners.Count ? Owners[i] : 0u;
+    }
+
+    /// <summary>Weapons for a test: root transforms, shown flags, world bounds and elongations per actor slot.</summary>
+    private sealed class FakeWeapons : IDisposable
+    {
+        public readonly System.Collections.Generic.Dictionary<ushort, GameObject> Roots = new System.Collections.Generic.Dictionary<ushort, GameObject>();
+        public readonly System.Collections.Generic.Dictionary<ushort, (bool Shown, Vector3 Size, float Elongation)> Info =
+            new System.Collections.Generic.Dictionary<ushort, (bool, Vector3, float)>();
+        public readonly System.Collections.Generic.List<FFXU.Api.Actor> Actors = new System.Collections.Generic.List<FFXU.Api.Actor>();
+
+        public Transform Add(ushort slot, short holder, Vector3 at, Vector3 size, float elongation, Quaternion? turn = null)
         {
-            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
-            UnityEngine.Object.DestroyImmediate(charGo);
-            UnityEngine.Object.DestroyImmediate(wepGo);
-            UnityEngine.Object.DestroyImmediate(bangleGo);
-            UnityEngine.Object.DestroyImmediate(bladeGo);
+            var go = new GameObject("w" + slot);
+            go.transform.SetPositionAndRotation(at, turn ?? Quaternion.identity);
+            Roots[slot] = go;
+            Info[slot] = (true, size, elongation);
+            Actors.Add(new FFXU.Api.Actor { Slot = slot, Kind = 4, Parent = holder, Model = "w" + slot });
+            return go.transform;
         }
+
+        public void Character(ushort slot, Vector3 at)
+        {
+            var go = new GameObject("c" + slot);
+            go.transform.position = at;
+            Roots[slot] = go;
+            Actors.Add(new FFXU.Api.Actor { Slot = slot, Kind = 0, Parent = -1, Model = "c" + slot });
+        }
+
+        public void Hide(ushort slot) => Info[slot] = (false, Info[slot].Size, Info[slot].Elongation);
+
+        public Transform RootOf(ushort slot) => Roots.TryGetValue(slot, out var go) ? go.transform : null;
+
+        public bool Shown(ushort slot, out Bounds b, out float elongation)
+        {
+            b = default; elongation = 1f;
+            if (!Info.TryGetValue(slot, out var i) || !i.Shown) return false;
+            // the shown mesh's bounds follow the root (centred on it, its size turned with it)
+            var tr = Roots[slot].transform;
+            b = new Bounds(tr.position, Vector3.zero);
+            for (int k = 0; k < 8; k++)
+            {
+                var corner = new Vector3((k & 1) == 0 ? -0.5f : 0.5f, (k & 2) == 0 ? -0.5f : 0.5f, (k & 4) == 0 ? -0.5f : 0.5f);
+                b.Encapsulate(tr.TransformPoint(Vector3.Scale(corner, i.Size)));
+            }
+            elongation = i.Elongation;
+            return true;
+        }
+
+        public void Dispose()
+        {
+            foreach (var go in Roots.Values) UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
+
+    [Test]
+    public void WeaponFireIgnoresPlaceholderVerticesAtTheOrigin()
+    {
+        // owner report 2002/2010: Lulu's doll burns at (20, 5, 30); the same draws carry unset placeholder corners at
+        // the battle's origin. They stretched the fire's bounds to the origin and put flames in the grass.
+        using var w = new FakeWeapons();
+        w.Character(1, new Vector3(20f, 0f, 30f));
+        var doll = w.Add(15, 1, new Vector3(20f, 5f, 30f), new Vector3(1f, 1.2f, 0.8f), 1.5f);
+        var cap = new FakeCapture();
+        uint lulu = WeaponOwner(1);
+        for (int i = 0; i < 6; i++)
+            cap.Card(lulu, doll.position + new Vector3(0.2f * (i - 3), 0.6f + 0.15f * i, 0.1f * (i & 1)));
+        cap.Add(lulu, (Vector3.zero, FakeCapture.UnsetColour), (Vector3.zero, FakeCapture.UnsetColour),
+            (Vector3.zero, FakeCapture.UnsetColour), (Vector3.zero, FakeCapture.UnsetColour));
+        // and a sanitised far point (moved to the origin by the decode) with a colour still set
+        cap.Add(lulu, (Vector3.zero, FakeCapture.Fire), (new Vector3(0f, 0f, 0.01f), FakeCapture.Fire));
+
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        int n = tracker.EmitSources(w.RootOf, sources, w.Shown);
+
+        Assert.That(n, Is.EqualTo(1), "compact gear: one plume");
+        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(1.5f), "the flame sits on the doll");
+        Assert.That(tracker.LastRejectedVertices, Is.EqualTo(6), "4 placeholders + 2 origin points left out");
+        Assert.That(sources[0].Radius, Is.LessThan(2.3f), "not stretched toward the origin");
+    }
+
+    [Test]
+    public void WeaponFireNeverUsesTheCharacterWhenItsWeaponIsHidden()
+    {
+        // owner report 2233: Auron is behind the game's camera; his sword is posed only for the CTB portrait. Its fire
+        // must not be placed (it stood in the Dual Horn's face), and his classic sprites stay the game's.
+        using var w = new FakeWeapons();
+        w.Character(4, new Vector3(-26f, 0f, -27f));
+        var sword = w.Add(5, 4, new Vector3(-26f, 6f, -27f), new Vector3(0.3f, 0.5f, 7f), 12f);
+        w.Hide(5);
+        var cap = new FakeCapture();
+        uint auron = WeaponOwner(4);
+        for (int i = 0; i < 5; i++) cap.Card(auron, sword.position + new Vector3(0f, 0f, -3f + 1.5f * i));
+
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(0), "no flame for a weapon not drawn");
+        Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 4), Is.False, "the classic sprites stay");
+
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.SkipWeaponFire = true;
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.WeaponFireTaken = tracker.TakenMask;
+        Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, auron), Is.False);
+
+        // shown again: the fire is placed on the next capture and the classic sprites are skipped
+        w.Info[5] = (true, w.Info[5].Size, w.Info[5].Elongation);
+        tracker.ObserveCapture(cap.Frame, 2, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.GreaterThan(0));
+        Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, auron), Is.True);
+    }
+
+    [Test]
+    public void BladeFireRunsAlongTheBladeAndFollowsItEveryFrame()
+    {
+        // owner report 2225: Auron's sword burned as blobs off the blade. A blade burns along its own line, plumes from
+        // grip to tip, and turns with the sword between game updates.
+        using var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
+        var cap = new FakeCapture();
+        uint auron = WeaponOwner(4);
+        for (int i = 0; i < 9; i++) cap.Card(auron, sword.TransformPoint(new Vector3(0f, 0.1f, -3f + 0.75f * i)), 0.3f);
+        cap.Add(auron, (Vector3.zero, FakeCapture.UnsetColour), (Vector3.zero, FakeCapture.UnsetColour));
+
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        int n = tracker.EmitSources(w.RootOf, sources, w.Shown);
+        Assert.That(n, Is.InRange(3, WeaponFireTracker.MaxBladePlumes), "a 6-unit blade fire: several plumes");
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 local = sword.InverseTransformPoint(sources[i].Base);
+            Assert.That(Mathf.Abs(local.x), Is.LessThan(0.3f), $"plume {i} on the blade's line");
+            Assert.That(Mathf.Abs(local.z), Is.LessThan(3.6f), $"plume {i} within the blade");
+            Assert.That(sources[i].Radius, Is.LessThan(1.2f), "a thin blade flame, not a bonfire");
+        }
+        float spread = Mathf.Abs(sword.InverseTransformPoint(sources[n - 1].Base).z - sword.InverseTransformPoint(sources[0].Base).z);
+        Assert.That(spread, Is.GreaterThan(3.5f), "the plumes run the blade's length");
+
+        // the sword swings a quarter turn and moves between captures: every plume turns with it (no 30 Hz step)
+        var before = new Vector3[n];
+        for (int i = 0; i < n; i++) before[i] = sword.InverseTransformPoint(sources[i].Base);
+        sword.SetPositionAndRotation(sword.position + new Vector3(1f, 0.5f, -2f), Quaternion.Euler(0f, 90f, 30f));
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(n));
+        for (int i = 0; i < n; i++)
+            Assert.That(Vector3.Distance(sword.InverseTransformPoint(sources[i].Base), before[i]), Is.LessThan(1e-3f),
+                $"plume {i} keeps its place on the blade");
+
+        // the blade kind left Classic: no flame and the game's own sprites
+        FireLook.BladeFireEnabled = false;
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(0));
+        Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 4), Is.False);
+    }
+
+    [Test]
+    public void WeaponFireChoosesTheBurningWeaponOfTwoAndNeverTheHead()
+    {
+        // owner report 2002: a flame on Tidus's head. A character with no weapon actor gets no flame (it was placed on
+        // the character's root); one with two weapons gets it on the weapon the fire is drawn on.
+        using var w = new FakeWeapons();
+        w.Character(1, new Vector3(10f, 0f, 20f));
+        w.Character(3, new Vector3(-5f, 0f, 15f));
+        var doll = w.Add(15, 1, new Vector3(12f, 5f, 22f), new Vector3(1f, 1.2f, 0.8f), 1.4f);
+        w.Add(16, 1, new Vector3(7f, 5f, 18f), new Vector3(0.6f, 0.6f, 0.6f), 1f);
+        var cap = new FakeCapture();
+        for (int i = 0; i < 4; i++) cap.Card(WeaponOwner(1), doll.position + new Vector3(0f, 0.5f * i, 0f));
+        for (int i = 0; i < 4; i++) cap.Card(WeaponOwner(3), new Vector3(-5f, 6f + 0.4f * i, 15f));
+
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        int n = tracker.EmitSources(w.RootOf, sources, w.Shown);
+        Assert.That(n, Is.EqualTo(1), "only the doll burns Remastered");
+        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(1.6f));
+        Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 3), Is.False, "Tidus without a weapon actor keeps the game's sprites");
+        var sb = new System.Text.StringBuilder();
+        tracker.Describe(sb);
+        StringAssert.Contains("chr=3 kept=0 rejected=0 miss=NoWeapon", sb.ToString());
+
+        // gear left Classic: the doll keeps the game's sprites too
+        FireLook.GearFireEnabled = false;
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(0));
+    }
+
+    [Test]
+    public void WeaponFireSkipsOnlyTheCharactersItPlaces()
+    {
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+        uint lulu = WeaponOwner(1), auron = WeaponOwner(4);
+        Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Offered(lulu), Is.True, "weapon fire never triggers FxEarlyDraws");
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.SkipWeaponFire = true;
+        Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, lulu), Is.False, "no mask: nothing placed, nothing skipped");
+        var mask = new ulong[4];
+        mask[0] = 1UL << 1;
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.WeaponFireTaken = mask;
+        Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, lulu), Is.True);
+        Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, auron), Is.False);
+        FFXU.Runtime.Effects.Remaster.EffectReplacements.Master = false;
+        Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, lulu), Is.False, "Classic keeps every classic draw");
+    }
+
+    [Test]
+    public void WeaponFireKindsParseFromTheCommandLine()
+    {
+        Assert.That(FireLook.ParseKinds(null, "blade"), Is.True);
+        Assert.That(FireLook.ParseKinds("all", "gear"), Is.True);
+        Assert.That(FireLook.ParseKinds("none", "blade"), Is.False);
+        Assert.That(FireLook.ParseKinds("gear", "blade"), Is.False);
+        Assert.That(FireLook.ParseKinds("gear", "gear"), Is.True);
+        Assert.That(FireLook.ParseKinds("blade,gear", "blade"), Is.True);
+        Assert.That(FFXU.Runtime.StateView3D.Elongation(new Vector3(0.3f, 0.5f, 7f)), Is.EqualTo(14f).Within(0.01f));
+        Assert.That(FFXU.Runtime.StateView3D.Elongation(new Vector3(1f, 1.2f, 0.8f)), Is.LessThan(WeaponFireTracker.BladeElongation));
     }
 }

@@ -356,6 +356,7 @@ namespace FFXU.Runtime.Looks.Fire
         private Func<int, uint>? _cachedFxOwnerOf;
         private StateView3D? _cachedWorld;
         private Func<ushort, Transform?>? _cachedActorRootOf;
+        private WeaponShownFn? _cachedWeaponShown;
         private readonly WeaponFireTracker _weaponFires = new WeaponFireTracker();
         /// <summary>Lane B161: count of active battle weapons/gear currently burning with Remastered fire.</summary>
         internal int ActiveWeaponFires => _weaponFires.ActiveWeapons;
@@ -417,9 +418,13 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 _cachedWorld = world;
                 _cachedActorRootOf = world.ActorRoot;
+                _cachedWeaponShown = world.WeaponShown;
             }
             return _cachedActorRootOf;
         }
+
+        /// <summary>Lane B178 (census): the weapon-fire tracker's line per character with weapon fire.</summary>
+        internal void DescribeWeaponFires(System.Text.StringBuilder sb) => _weaponFires.Describe(sb);
 
         /// <summary>
         /// Lane B161: invoked by <see cref="FireReplacement.Tick"/> (execution order 150, immediately after
@@ -440,12 +445,16 @@ namespace FFXU.Runtime.Looks.Fire
             if (!active)
             {
                 if (_weaponFires.ActiveWeapons > 0) _weaponFires.Reset();
+                EffectReplacements.WeaponFireTaken = null;
                 Fire.UpdateWeaponFires(_weaponFires.ScratchSources, 0);
                 return;
             }
             var rootOf = GetActorRootOf(world!);
-            _weaponFires.ObserveCapture(effects!.Draw.Capture, effects.Draw.Revision, GetFxOwnerOf(effects.Draw), snap!.Actors, rootOf);
-            int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources);
+            _weaponFires.ObserveCapture(effects!.Draw.Capture, effects.Draw.Revision, GetFxOwnerOf(effects.Draw), snap!.Actors, rootOf,
+                _cachedWeaponShown);
+            int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources, _cachedWeaponShown);
+            // lane B178: only the characters whose flame is placed lose their classic sprites (next capture's build)
+            EffectReplacements.WeaponFireTaken = _weaponFires.TakenMask;
             Fire.UpdateWeaponFires(_weaponFires.ScratchSources, n);
         }
 

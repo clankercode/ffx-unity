@@ -342,14 +342,15 @@ fire state and safely tune its appearance for the lifetime of the mod. Tuning ap
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.fire.state()` | read-only table `{ enabled, weapon_fire, active, weapon_active, brightness, warmth }` |
-| `ffxu.fire.tune(options)` | applies bounded Remastered fire tuning (`brightness` in `0.5..1.5`, `warmth` in `0.75..1.25`, `weapon_fire` boolean); returns `true`, or `false, reason` on invalid keys/values |
+| `ffxu.fire.state()` | read-only table `{ enabled, weapon_fire, blade_fire, gear_fire, active, weapon_active, brightness, warmth }` |
+| `ffxu.fire.tune(options)` | applies bounded Remastered fire tuning (`brightness` in `0.5..1.5`, `warmth` in `0.75..1.25`, `weapon_fire` boolean; lane B178: `blade_fire` and `gear_fire` booleans switch the flame along a sword's blade and the flame on other weapons, each kind left to the game's own sprites when off); returns `true`, or `false, reason` on invalid keys/values |
 | `ffxu.fire.reset()` | clears this mod's fire tuning immediately; returns `true` |
 
 ```lua
 local st = ffxu.fire.state()
 ffxu.log("fires=" .. st.active .. " weapon_fires=" .. st.weapon_active)
 ffxu.fire.tune({ brightness = 1.15, warmth = 1.05, weapon_fire = true })
+ffxu.fire.tune({ blade_fire = false })        -- swords keep the game's own fire sprites
 ```
 
 ## API version 6
