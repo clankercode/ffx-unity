@@ -13,6 +13,10 @@ namespace FFXU.Runtime.UI.PartyPicker
         public byte Character;
         /// <summary>The model file (<c>c001</c>), "" when the game names none (the card shows no model).</summary>
         public string Model;
+        /// <summary>The equipped weapon model file (<c>w001</c>), "" when none.</summary>
+        public string WeaponModel;
+        /// <summary>The equipped armour model file (<c>w009</c>), "" when none.</summary>
+        public string ArmourModel;
         public string Name;
         public uint Hp, MaxHp, Mp, MaxMp;
         public byte Level;
@@ -60,6 +64,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                     Row = i,
                     Character = chr,
                     Model = PartyPickerState.ModelName(state.Models[i]),
+                    WeaponModel = PartyPickerState.ModelName(state.WeaponModels[i]),
+                    ArmourModel = PartyPickerState.ModelName(state.ArmourModels[i]),
                     Name = s != null ? text.Member(s, chr) : $"#{chr}",
                     IsCursor = i == state.Cursor,
                     Greyed = !state.CanChoose(i),
@@ -98,6 +104,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 byte chr = state.Players[i];
                 h = Mix(h, chr);
                 h = Mix(h, state.Models[i]);
+                h = Mix(h, state.WeaponModels[i]);
+                h = Mix(h, state.ArmourModels[i]);
                 if (s != null && chr < s.Save.Members.Count)
                 {
                     var m = s.Save.Members[chr];
@@ -152,7 +160,7 @@ namespace FFXU.Runtime.UI.PartyPicker
     public static class PickerLayout
     {
         public const float MinCardWidth = 120f;
-        public const float MaxCardWidth = 230f;
+        public const float MaxCardWidth = 270f;
         public const float Gap = 10f;
         /// <summary>A pixel spare a row, so rounding never wraps an exact fit.</summary>
         public const float Slack = 1f;

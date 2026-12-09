@@ -298,6 +298,10 @@ namespace FFXU.Runtime
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
                 if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
                 bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
+                bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
+                    || (UI.Ui.Instance?.Pause?.Blocking ?? false)
+                    || RoomMap.MapView.Active || StateOverlay.FullOpen;
+                UI.Ui.Instance?.Field?.SyncHorizontalNav(View.Current, game, inputBlocked);
                 _input.Poll(game, _focused || StartupPackPending, StartupPackPending || _captors.Count != 0, View.Current?.Update ?? -1L, paused);
                 if (!StartupPackPending) _selfTest?.Tick(this);
             }
@@ -498,6 +502,7 @@ namespace FFXU.Runtime
         /// </summary>
         public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
         internal void ClearTap(int scan) => _input.ClearTap(scan);
+        internal bool IsScanTapBusy(int scan) => _input.IsScanTapBusy(scan);
 
         private bool Fail(string why)
         {
