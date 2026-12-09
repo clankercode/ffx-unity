@@ -50,6 +50,11 @@ namespace FFXU.Runtime
         private readonly VfxActorDraws _vfxActors = new(); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
         /// <summary>Lane B181, for before/after pictures: <c>--no-vfx-actors</c> hides VFX-drawn actors when <c>Actor.Drawn</c> is false.</summary>
         private readonly bool _noVfxActors = GameSettings.Flag("no-vfx-actors");
+        private readonly ActorStoneLook _stoneLook = new(); // lane B193: game HSV pass and Remastered stone surface for petrified fighters
+        /// <summary>Lane B193: true when the character in <paramref name="slot"/> is currently petrified.</summary>
+        internal bool IsSlotPetrified(ushort slot) => _stoneLook.IsPetrified(slot);
+        /// <summary>Lane B193: per-actor HSV/stone look controller (for diagnostics and self-tests).</summary>
+        internal ActorStoneLook StoneLook => _stoneLook;
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
@@ -390,6 +395,8 @@ namespace FFXU.Runtime
             UpdateObjects(view, s);
             BenchProbe.End("objects/total", objectsProbe);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            // lane B193: read current update's HSV/Petrify before BeforeActors (RagdollDirector) checks IsSlotPetrified
+            _stoneLook.Read(host.Game, view.Decoded, s.Update);
             BeforeActors?.Invoke(this, view);
             long actorsProbe = BenchProbe.Begin();
             UpdateActors(view);
@@ -1643,6 +1650,9 @@ namespace FFXU.Runtime
             public Animation.IRigView View => RetargetView != null ? RetargetView : MappedView != null && !Looks.LiveLook.Classic ? MappedView : this;
             /// <summary>Lane B22: the hidden models last applied to <see cref="Instance"/>'s submeshes.</summary>
             public ulong HiddenApplied;
+            /// <summary>Lane B193: last HSV pass and Remastered stone surface values applied to <see cref="Instance"/>.</summary>
+            public Vector4 HsvApplied = ActorStoneLook.DefaultHsv;
+            public Vector4 StoneApplied;
             public BodyOverride? Override;
             public ActorFader? Fader;
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
@@ -1687,16 +1697,26 @@ namespace FFXU.Runtime
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
             // lane B181: characters drawn/faded through PhyreScene_DrawMostVFX (aeon KO, dismiss, summon)
+            // lane B193: per-character HSV pass state and Petrify (stone) status
             if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState)
             {
                 _hidden.Read(game, view.Decoded, drawnState.Update);
                 if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
+                _stoneLook.Read(game, view.Decoded, drawnState.Update);
             }
             bool inBattle = IsBattleSnapshot(view.Current);
             uint gameUpdate = view.Current?.Update ?? 0;
             int magic = view.Current?.Effects.Magic ?? 0;
             var snapActors = view.Current?.Actors;
             var battleView = UI.Battle.BattleData.Shared.View;
+            if (view.Current is { } stoneCur)
+            {
+                bool stonePaused = stoneCur.World.Paused || stoneCur.Menus.EscMenu || GameStateView.Frozen;
+                double stoneTime = !view.Cut && view.Previous is { } stonePrev && stonePrev.World.Level == stoneCur.World.Level
+                    ? stonePrev.GameTime + (stoneCur.GameTime - stonePrev.GameTime) * Mathf.Clamp01(view.Alpha)
+                    : stoneCur.GameTime;
+                _stoneLook.BeginFrame(inBattle, MapLevel, stoneTime, stonePaused, view.Cut);
+            }
             if (view.Current is { World: { Battle: false } })
             {
                 if (_portraitSlots.Count > 0) _portraitSlots.Clear();
@@ -1732,6 +1752,7 @@ namespace FFXU.Runtime
                 else if (n == null || n.Id != a.Id || n.PoolKey != key)
                 {
                     _deathFades.Remove(a.Slot);
+                    _stoneLook.ClearSlot(a.Slot);
                     _reserveRestApplied.Remove(a.Slot);
                     _reserveClips.Remove(a.Slot);
                     if (n != null) ReleaseNode(n);
@@ -1898,6 +1919,10 @@ namespace FFXU.Runtime
                     ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, _hidden.Mask(a.Slot));
                     n.HiddenApplied = _hidden.Apply(n.Instance, mask, n.HiddenApplied);
                 }
+                int stoneHolder = (!Looks.LiveLook.Classic && inBattle && a.Parent >= 0 && _stoneLook.HasActiveTransitions && !ActorGroup.Disabled)
+                    ? ActorGroup.HolderOf(snapActors, a.Slot, UI.Battle.BattleData.Shared.View)
+                    : -1;
+                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, stoneHolder);
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -1979,7 +2004,7 @@ namespace FFXU.Runtime
                     _deathFades.Remove(pair.Key);
                     _missing.Add(pair.Key);
                 }
-            foreach (var slot in _missing) { ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
+            foreach (var slot in _missing) { _stoneLook.ClearSlot(slot); ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -2517,6 +2542,12 @@ namespace FFXU.Runtime
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
             Effects.ClothView.ResetBindings(n.Instance);
+            if (!ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied))
+            {
+                ActorStoneLook.ResetModel(n.Instance);
+                n.HsvApplied = ActorStoneLook.DefaultHsv;
+                n.StoneApplied = Vector4.zero;
+            }
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();

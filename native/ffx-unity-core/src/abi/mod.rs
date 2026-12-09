@@ -48,6 +48,7 @@ mod talk; // lane B70 (click-to-move)
 mod layer_state; // lane B164 (water-edges)
 mod texanim; // lane B19 (room-animations)
 mod vfx_actors; // lane B181 (battle-visuals-2)
+mod actor_hsv; // lane B193 (petrify-look)
 
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1375,3 +1375,8 @@ tools/xleft.sh run --headless --fresh --timeout 300 -- --devsave=7 --anim-standi
 
 - `tools/make-wave-clip.py [out]` writes the sample's clip (an original wave from sines).
 - Tests: `tools/unity.sh test EditMode "ClipOverride|Modding"`.
+
+## Petrify look and shatter check (lane B193)
+
+- **`--selftest-petrify=party|monster|probe`** (`Runtime/SelfTests/PetrifySelfTest.cs`): enters a battle (`--battle=30,0,4` on `--devsave=45` for Djose Highroad's two Basilisks, or `--battle=6,0,0` on `--devsave=105` with Rikku/Lulu for monster petrify/shatter), verifies `ActorStoneLook` reads the game's HSV pass and Petrify status, captures wide and close-up Remastered and Classic pictures (`--petrify-shots=DIR`), checks Soft/Esuna cure clearing (`--petrify-cure`), checks `--petrify-speed=N` (e.g. `2` or `4`), and verifies Remastered `StoneCrumble` chunks + zero ragdolls on shatter (`--petrify-shatter`). `--no-petrify-look` disables B193 for before pictures. `BenchTest` also accepts `--bench-wait-petrify` with `--bench=battle --devsave=45 --battle=30,0,4` to start its 10 s VSync-off window once a party member is petrified.
+- Tests: `tools/unity.sh test EditMode "Battle|Status|Petrif|Material"`.
