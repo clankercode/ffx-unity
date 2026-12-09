@@ -6,7 +6,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+#if UNITY_EDITOR
 using Newtonsoft.Json.Linq;
+#endif
 using Unity.Collections;
 using Unity.Profiling;
 using UnityEngine;
@@ -95,7 +97,13 @@ namespace FFXU.Runtime.Looks.Hair
                     if (GameHost.Instance?.Game?.RequestMapJump(map, ent) == true)
                     {
                         yield return Seconds(0.5, "warp start");
-                        while (!Settled()) { Progress("waiting after warp"); yield return null; }
+                        double warpStart = Time.realtimeSinceStartupAsDouble;
+                        while (!Settled())
+                        {
+                            if (Time.realtimeSinceStartupAsDouble - warpStart > 30) { Finish(false, "warped room never settled"); yield break; }
+                            Progress("waiting after warp");
+                            yield return null;
+                        }
                         yield return Seconds(1.5, "settling warped room");
                     }
                 }
@@ -249,8 +257,7 @@ namespace FFXU.Runtime.Looks.Hair
             HairDisp1Id = Shader.PropertyToID("_FfxuHairDisp1"),
             HairDisp2Id = Shader.PropertyToID("_FfxuHairDisp2"),
             HairDisp3Id = Shader.PropertyToID("_FfxuHairDisp3"),
-            HairHeadId = Shader.PropertyToID("_FfxuHairHead"),
-            ClothBaseId = Shader.PropertyToID("_ClothBase");
+            HairHeadId = Shader.PropertyToID("_FfxuHairHead");
 
         private double _progress;
         private string _where = "starting";
@@ -278,6 +285,8 @@ namespace FFXU.Runtime.Looks.Hair
             public Vector2[] Uv4 = Array.Empty<Vector2>();
             public Vector2[] Uv5 = Array.Empty<Vector2>();
             public List<StrandProbe> Strands = new List<StrandProbe>();
+            /// <summary>Independent geometric scalp-contact &amp; bone-seam root vertices per hair submesh (not derived from AnalyzeStrands).</summary>
+            public List<(int Submesh, int[] Verts)> IndependentRoots = new List<(int, int[])>();
         }
 
         private sealed class ActorAccum
@@ -358,7 +367,13 @@ namespace FFXU.Runtime.Looks.Hair
                     if (GameHost.Instance?.Game?.RequestMapJump(map, ent) == true)
                     {
                         yield return Seconds(0.5, "warp start");
-                        while (!Settled()) { Progress("waiting after warp"); yield return null; }
+                        double warpStart = Time.realtimeSinceStartupAsDouble;
+                        while (!Settled())
+                        {
+                            if (Time.realtimeSinceStartupAsDouble - warpStart > 30) { Finish(false, "warped room never settled"); yield break; }
+                            Progress("waiting after warp");
+                            yield return null;
+                        }
                         yield return Seconds(1.5, "settling warped room");
                     }
                 }
@@ -433,6 +448,9 @@ namespace FFXU.Runtime.Looks.Hair
                         Progress($"{lookLabel} {spd}x sample");
                         SampleFrame(host, world, accums);
                     }
+
+                    if (expectPinned && accums.Count == 0)
+                        failures.Add($"{mode} {lookLabel} {spd}x: 0 party hair actors sampled");
 
                     foreach (var kv in accums)
                     {
@@ -532,66 +550,94 @@ namespace FFXU.Runtime.Looks.Hair
 
             int prevTargetFps = Application.targetFrameRate;
             int prevVsync = QualitySettings.vSyncCount;
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = 60;
-            world.CloseUpFov = 22f;
-            world.CloseUp = (from, at);
-            for (int w = 0; w < 6; w++) yield return null;
-
             int totalFrames = Mathf.Clamp(Mathf.RoundToInt(seconds * 60f), 30, 360);
             int saved = 0;
-            for (int fi = 0; fi < totalFrames; fi++)
+            var rawFrames = new List<(byte[] Pixels, int W, int H)>(totalFrames);
+            var activeRts = new List<RenderTexture>(4);
+            try
             {
-                yield return new WaitForEndOfFrame();
-                Progress($"clip frame {fi}/{totalFrames}");
-                string path = Path.Combine(fullDir, $"frame_{fi:D4}.png");
-                yield return SavePng(path);
-                saved++;
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                world.CloseUpFov = 22f;
+                world.CloseUp = (from, at);
+                for (int w = 0; w < 6; w++) yield return null;
+
+                // Capture every rendered frame via non-blocking async GPU readback (no mid-loop PNG encode stalls).
+                int pending = 0;
+                for (int fi = 0; fi < totalFrames; fi++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    Progress($"clip capture {fi}/{totalFrames}");
+                    var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+                    activeRts.Add(rt);
+                    ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+                    int w = rt.width, h = rt.height;
+                    int slot = rawFrames.Count;
+                    rawFrames.Add((Array.Empty<byte>(), w, h));
+                    pending++;
+                    AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
+                    {
+                        try
+                        {
+                            if (!request.hasError)
+                            {
+                                var raw = request.GetData<byte>();
+                                var pixels = new byte[w * h * 4];
+                                if (SystemInfo.graphicsUVStartsAtTop)
+                                {
+                                    int stride = w * 4;
+                                    for (int y = 0; y < h; y++)
+                                        NativeArray<byte>.Copy(raw, (h - 1 - y) * stride, pixels, y * stride, stride);
+                                }
+                                else
+                                {
+                                    raw.CopyTo(pixels);
+                                }
+                                rawFrames[slot] = (pixels, w, h);
+                            }
+                        }
+                        finally
+                        {
+                            RenderTexture.ReleaseTemporary(rt);
+                            activeRts.Remove(rt);
+                            pending--;
+                        }
+                    });
+                }
+
+                double flushDeadline = Time.realtimeSinceStartupAsDouble + 10.0;
+                while (pending > 0 && Time.realtimeSinceStartupAsDouble < flushDeadline)
+                {
+                    Progress($"clip readback flush ({pending})");
+                    yield return null;
+                }
+
+                for (int fi = 0; fi < rawFrames.Count; fi++)
+                {
+                    var rf = rawFrames[fi];
+                    if (rf.Pixels.Length == 0) continue;
+                    Progress($"clip encode {fi}/{rawFrames.Count}");
+                    using var nat = new NativeArray<byte>(rf.Pixels, Allocator.Temp);
+                    using var png = ImageConversion.EncodeNativeArrayToPNG(nat, GraphicsFormat.R8G8B8A8_SRGB, (uint)rf.W, (uint)rf.H);
+                    File.WriteAllBytes(Path.Combine(fullDir, $"frame_{saved:D4}.png"), png.ToArray());
+                    saved++;
+                    if ((fi & 15) == 15) yield return null;
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < activeRts.Count; i++)
+                    if (activeRts[i] != null) RenderTexture.ReleaseTemporary(activeRts[i]);
+                activeRts.Clear();
+                world.CloseUp = null;
+                world.CloseUpFov = 30f;
+                QualitySettings.vSyncCount = prevVsync;
+                Application.targetFrameRate = prevTargetFps;
+                for (int i = 0; i < prevDocDisplay.Count; i++)
+                    if (prevDocDisplay[i].Root != null) prevDocDisplay[i].Root.style.display = prevDocDisplay[i].Prev;
             }
 
-            world.CloseUp = null;
-            world.CloseUpFov = 30f;
-            QualitySettings.vSyncCount = prevVsync;
-            Application.targetFrameRate = prevTargetFps;
-            for (int i = 0; i < prevDocDisplay.Count; i++)
-                prevDocDisplay[i].Root.style.display = prevDocDisplay[i].Prev;
-
             Debug.Log($"ffx hair-roots: clip saved {saved} frames (60 fps) of {targetModel} to {fullDir}");
-        }
-
-        private IEnumerator SavePng(string path)
-        {
-            var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
-            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
-            int w = rt.width, h = rt.height;
-            bool done = false;
-            byte[]? pngBytes = null;
-            AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, request =>
-            {
-                RenderTexture.ReleaseTemporary(rt);
-                if (!request.hasError)
-                {
-                    var raw = request.GetData<byte>();
-                    var pixels = new byte[w * h * 4];
-                    if (SystemInfo.graphicsUVStartsAtTop)
-                    {
-                        int stride = w * 4;
-                        for (int y = 0; y < h; y++)
-                            NativeArray<byte>.Copy(raw, (h - 1 - y) * stride, pixels, y * stride, stride);
-                    }
-                    else
-                    {
-                        raw.CopyTo(pixels);
-                    }
-                    using var nat = new NativeArray<byte>(pixels, Allocator.Temp);
-                    using var png = ImageConversion.EncodeNativeArrayToPNG(nat, GraphicsFormat.R8G8B8A8_SRGB, (uint)w, (uint)h);
-                    pngBytes = png.ToArray();
-                }
-                done = true;
-            });
-            for (int wait = 0; wait < 300 && !done; wait++) yield return null;
-            if (pngBytes != null) File.WriteAllBytes(path, pngBytes);
-            else ScreenCapture.CaptureScreenshot(path);
         }
 
         private void SampleFrame(GameHost host, StateView3D world, Dictionary<ushort, ActorAccum> accums)
@@ -613,19 +659,7 @@ namespace FFXU.Runtime.Looks.Hair
 
                 SkinnedMeshRenderer? smr = inst.HairRenderer;
                 PartyHairMeshInfo? info = inst.HairInfo;
-                if (smr == null || info == null)
-                {
-                    // Fallback: inspect primary skinned renderer (e.g. swapped Wakka c105 or Classic-only run).
-                    for (int pi = 0; pi < inst.Parts.Count; pi++)
-                    {
-                        if (inst.Parts[pi].Renderer is SkinnedMeshRenderer s && s.sharedMesh != null)
-                        {
-                            smr = s;
-                            break;
-                        }
-                    }
-                    if (smr == null) continue;
-                }
+                if (smr == null || info == null) continue;
 
                 var mesh = smr.sharedMesh;
                 if (mesh == null) continue;
@@ -686,6 +720,25 @@ namespace FFXU.Runtime.Looks.Hair
                         EvalVertexOffset(probe, vi, b2w, active, d0, d1, d2, d3, headSphere, out float off);
                         if (off > frameMaxTip) frameMaxTip = off;
                         if (st.IsFront && off > acc.FrontMaxTipOffset) acc.FrontMaxTipOffset = off;
+                    }
+                }
+
+                // Also evaluate independent geometric scalp-contact & bone-seam vertices (not from AnalyzeStrands).
+                for (int ii = 0; ii < probe.IndependentRoots.Count; ii++)
+                {
+                    var (subIdx, vertsInd) = probe.IndependentRoots[ii];
+                    smr.GetPropertyBlock(_block, subIdx);
+                    float active = _block.GetFloat(HairActiveId);
+                    Vector3 d0 = _block.GetVector(HairDisp0Id);
+                    Vector3 d1 = _block.GetVector(HairDisp1Id);
+                    Vector3 d2 = _block.GetVector(HairDisp2Id);
+                    Vector3 d3 = _block.GetVector(HairDisp3Id);
+                    Vector4 headSphere = _block.GetVector(HairHeadId);
+                    for (int viIdx = 0; viIdx < vertsInd.Length; viIdx++)
+                    {
+                        float wSum = EvalVertexOffset(probe, vertsInd[viIdx], b2w, active, d0, d1, d2, d3, headSphere, out float off);
+                        if (wSum > acc.MaxRootWeight) acc.MaxRootWeight = wSum;
+                        if (off > frameMaxRoot) frameMaxRoot = off;
                     }
                 }
 
@@ -784,6 +837,78 @@ namespace FFXU.Runtime.Looks.Hair
                 });
             }
 
+            // Build independent geometric scalp-contact & bone-seam root sets per hair submesh.
+            var hairSubSet = new HashSet<int>(hairSubs);
+            var opaqueHeadPts = new List<Vector3>(256);
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                if (hairSubSet.Contains(s)) continue;
+                if (mats != null && s < mats.Length && mats[s] != null
+                    && mats[s].HasProperty("_AlphaThreshold") && mats[s].GetFloat("_AlphaThreshold") > 0.05f)
+                    continue;
+                var tris = mesh.GetTriangles(s);
+                var seenOp = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !seenOp.Add(vi)) continue;
+                    Vector3 p = verts[vi];
+                    if (p.y <= headPos.y + 1.5f && Mathf.Abs(p.x - headPos.x) < 2.4f && Mathf.Abs(p.z - headPos.z) < 2.4f)
+                        opaqueHeadPts.Add(p);
+                }
+            }
+            const float indScalpSq = 0.025f * 0.025f;
+            for (int hi = 0; hi < hairSubs.Length; hi++)
+            {
+                int s = hairSubs[hi];
+                var tris = mesh.GetTriangles(s);
+                var isHead = new bool[vCount];
+                var subSeen = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !subSeen.Add(vi)) continue;
+                    var bw = weights[vi];
+                    float hw = (bw.boneIndex0 == headBone ? bw.weight0 : 0f)
+                        + (bw.boneIndex1 == headBone ? bw.weight1 : 0f)
+                        + (bw.boneIndex2 == headBone ? bw.weight2 : 0f)
+                        + (bw.boneIndex3 == headBone ? bw.weight3 : 0f);
+                    if (hw >= 0.70f && verts[vi].y <= headPos.y + 3.2f) isHead[vi] = true;
+                }
+                var indSet = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti += 3)
+                {
+                    int a = tris[ti], b = tris[ti + 1], c = tris[ti + 2];
+                    if ((uint)a >= (uint)vCount || (uint)b >= (uint)vCount || (uint)c >= (uint)vCount) continue;
+                    bool ha = isHead[a], hb = isHead[b], hc = isHead[c];
+                    if ((ha || hb || hc) && !(ha && hb && hc))
+                    {
+                        if (ha) indSet.Add(a);
+                        if (hb) indSet.Add(b);
+                        if (hc) indSet.Add(c);
+                    }
+                }
+                foreach (int vi in subSeen)
+                {
+                    if (!isHead[vi] || indSet.Contains(vi)) continue;
+                    Vector3 p = verts[vi];
+                    for (int oi = 0; oi < opaqueHeadPts.Count; oi++)
+                    {
+                        if ((p - opaqueHeadPts[oi]).sqrMagnitude <= indScalpSq)
+                        {
+                            indSet.Add(vi);
+                            break;
+                        }
+                    }
+                }
+                if (indSet.Count > 0)
+                {
+                    var arr = new int[indSet.Count];
+                    indSet.CopyTo(arr);
+                    probe.IndependentRoots.Add((s, arr));
+                }
+            }
+
             _meshProbes[mesh] = probe;
             return probe;
         }
@@ -825,6 +950,7 @@ namespace FFXU.Runtime.Looks.Hair
             Application.Quit(ok ? 0 : 1);
         }
 
+#if UNITY_EDITOR
         /// <summary>EditMode census test helper: loads a cached character GLB's primary skinned mesh with glTFast X-mirror.</summary>
         internal static Mesh LoadGlbPrimaryMeshForTest(string path, out Material[] materials, out bool[] clothMask)
         {
@@ -976,5 +1102,6 @@ namespace FFXU.Runtime.Looks.Hair
             }
             return res;
         }
+#endif
     }
 }

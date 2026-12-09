@@ -77,9 +77,9 @@ namespace FFXU.Runtime.Looks.Hair
 
     internal static class PartyHairMeshPrep
     {
-        private const float WeldScale = 500f; // 2e-3 weld tolerance keeps double-sided & UV-split hair cards welded
+        private const float WeldTol = 0.002f; // 2e-3 weld tolerance keeps double-sided & UV-split hair cards welded
         private const float OpaqueGridCell = 0.25f;
-        private const float ExactScalpEps = 0.015f;
+        private const float ExactScalpEps = 0.025f;
         private const float RefStrandGeoLen = 0.75f;
 
         /// <summary>
@@ -372,6 +372,7 @@ namespace FFXU.Runtime.Looks.Hair
             }
             bool hasOpaque = opaqueCount > 0;
 
+            var vertexPinned = new bool[vCount];
             var heapDist = new List<float>(128);
             var heapNode = new List<int>(128);
 
@@ -393,11 +394,15 @@ namespace FFXU.Runtime.Looks.Hair
                     if (BoneWeightFor(weights[vi], headBone) >= 0.70f && verts[vi].y <= headPosBind.y + 3.2f)
                     {
                         isHead[vi] = true;
-                        vertexInQualifyingSub[vi] = true;
                         headVertCount++;
                     }
                 }
                 if (headVertCount < 16) continue;
+                for (int si = 0; si < subVerts.Count; si++)
+                {
+                    int vi = subVerts[si];
+                    if (isHead[vi]) vertexInQualifyingSub[vi] = true;
+                }
 
                 // Any head-weighted vertex sharing a triangle with a non-head-weighted vertex is a bone seam -> must stay pinned.
                 var seamVerts = new HashSet<int>();
@@ -414,27 +419,21 @@ namespace FFXU.Runtime.Looks.Hair
                     }
                 }
 
-                // Weld head-weighted vertices by 2e-3 so double-sided & UV-split hair cards stay intact.
-                var posKey = new Dictionary<long, int>(headVertCount);
+                // Weld head-weighted vertices within WeldTol (2e-3) checking 3x3x3 neighbor cells so pairs
+                // straddling a grid plane never split double-sided or UV-seam hair cards.
+                var weldGrid = new Dictionary<long, List<int>>(headVertCount);
                 var v2w = new Dictionary<int, int>(headVertCount);
                 var w2v = new List<List<int>>(headVertCount);
                 var wPos = new List<Vector3>(headVertCount);
                 var wSeam = new List<bool>(headVertCount);
+                const float weldTolSq = WeldTol * WeldTol;
 
                 for (int si = 0; si < subVerts.Count; si++)
                 {
                     int vi = subVerts[si];
                     if (!isHead[vi]) continue;
                     Vector3 p = verts[vi];
-                    long wk = WeldKey(p);
-                    if (!posKey.TryGetValue(wk, out int wi))
-                    {
-                        wi = wPos.Count;
-                        posKey[wk] = wi;
-                        wPos.Add(p);
-                        w2v.Add(new List<int>(2));
-                        wSeam.Add(false);
-                    }
+                    int wi = FindOrAddWeldedVertex(p, weldGrid, wPos, w2v, wSeam, weldTolSq);
                     v2w[vi] = wi;
                     w2v[wi].Add(vi);
                     if (seamVerts.Contains(vi)) wSeam[wi] = true;
@@ -545,11 +544,22 @@ namespace FFXU.Runtime.Looks.Hair
                     var roots = new HashSet<int>();
                     for (int ci = 0; ci < n; ci++)
                         if (wSeam[comp[ci]]) roots.Add(comp[ci]);
+                    for (int k = 0; k < sharedIdx.Count; k++)
+                        roots.Add(comp[sharedIdx[k]]);
 
                     if (sharedIdx.Count >= 2)
                     {
                         // Exact scalp-welded hairline (e.g. Rikku c007 fringe, Yuna c002, Auron c003, Kimahri, Wakka).
-                        for (int k = 0; k < sharedIdx.Count; k++) roots.Add(comp[sharedIdx[k]]);
+                        // Wide HD hair shells (e.g. Lulu c106 forehead bangs, Rikku c107 outer temple cards) can have
+                        // only a handful of exact scalp contacts at one side while the rest of their curved hairline sits
+                        // slightly off the opaque head (0.02..0.14 units). Supplement unpinned bins near the scalp without
+                        // pinning swept-up free tips far off the skull (e.g. Auron c003 dOp ~ 0.29).
+                        if (hasOpaque && horizSpan > 0.40f && n >= 12)
+                        {
+                            AnchorMultiBinHairline(
+                                comp, wPos, dOp, n, minX, maxX, minY, maxY, minZ, maxZ, h, dxSpan, dzSpan, horizSpan,
+                                isUpright, onlyUnpinnedBins: true, maxScalpDist: 0.16f, roots);
+                        }
                     }
                     else if (hasOpaque && minOp < 0.10f && maxOp > minOp + 0.28f && opTop > 0.25f && opBot > 0.25f)
                     {
@@ -563,41 +573,9 @@ namespace FFXU.Runtime.Looks.Hair
                         // Outer-layer strand card: anchor root boundary (multi-bin for wide curved hairlines like c107/c106/c102).
                         if (horizSpan > 0.45f && n >= 12)
                         {
-                            int bins = Mathf.Clamp(Mathf.CeilToInt(horizSpan / 0.16f), 2, 12);
-                            var binMinY = new float[bins];
-                            var binMaxY = new float[bins];
-                            var binCnt = new int[bins];
-                            for (int b = 0; b < bins; b++) { binMinY[b] = float.MaxValue; binMaxY[b] = float.MinValue; }
-
-                            bool useX = dxSpan >= dzSpan;
-                            float axisMin = useX ? minX : minZ;
-                            float axisSpan = Mathf.Max(useX ? dxSpan : dzSpan, 1e-4f);
-                            var binOf = new int[n];
-                            for (int ci = 0; ci < n; ci++)
-                            {
-                                Vector3 p = wPos[comp[ci]];
-                                float coord = useX ? p.x : p.z;
-                                int b = Mathf.Clamp((int)(((coord - axisMin) / axisSpan) * bins), 0, bins - 1);
-                                binOf[ci] = b;
-                                binCnt[b]++;
-                                if (p.y < binMinY[b]) binMinY[b] = p.y;
-                                if (p.y > binMaxY[b]) binMaxY[b] = p.y;
-                            }
-
-                            for (int ci = 0; ci < n; ci++)
-                            {
-                                int b = binOf[ci];
-                                if (binCnt[b] < 2) continue;
-                                float bSpan = binMaxY[b] - binMinY[b];
-                                if (bSpan < 0.20f) continue;
-                                // Reject flared tip bins whose entire range sits in the far tip half of the strand.
-                                if (isUpright ? binMaxY[b] < maxY - 0.45f * h : binMinY[b] > minY + 0.45f * h)
-                                    continue;
-                                float bBand = Mathf.Clamp(bSpan * 0.15f, 0.04f, 0.14f);
-                                float py = wPos[comp[ci]].y;
-                                if (isUpright ? py >= binMaxY[b] - bBand : py <= binMinY[b] + bBand)
-                                    roots.Add(comp[ci]);
-                            }
+                            AnchorMultiBinHairline(
+                                comp, wPos, dOp, n, minX, maxX, minY, maxY, minZ, maxZ, h, dxSpan, dzSpan, horizSpan,
+                                isUpright, onlyUnpinnedBins: false, maxScalpDist: float.PositiveInfinity, roots);
                         }
 
                         // Always also anchor the primary root end of the component.
@@ -681,11 +659,12 @@ namespace FFXU.Runtime.Looks.Hair
                             int vi = orig[oi];
                             if (isRoot)
                             {
-                                // Roots take precedence over any duplicate overlap across submeshes.
+                                // Roots take strict precedence over any duplicate overlap across submeshes.
+                                vertexPinned[vi] = true;
                                 vertexCantilever[vi] = 0f;
                                 rootOrig.Add(vi);
                             }
-                            else if (cant > vertexCantilever[vi])
+                            else if (!vertexPinned[vi] && cant > vertexCantilever[vi])
                             {
                                 vertexCantilever[vi] = cant;
                                 vertexIsUpright[vi] = isUpright;
@@ -845,12 +824,297 @@ namespace FFXU.Runtime.Looks.Hair
             if (!adj[b].Contains(a)) adj[b].Add(a);
         }
 
-        private static long WeldKey(Vector3 p)
+        private static void AnchorMultiBinHairline(
+            List<int> comp,
+            List<Vector3> wPos,
+            float[] dOp,
+            int n,
+            float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
+            float h, float dxSpan, float dzSpan, float horizSpan,
+            bool isUpright,
+            bool onlyUnpinnedBins,
+            float maxScalpDist,
+            HashSet<int> roots)
         {
-            long ix = Mathf.RoundToInt(p.x * WeldScale);
-            long iy = Mathf.RoundToInt(p.y * WeldScale);
-            long iz = Mathf.RoundToInt(p.z * WeldScale);
-            return ((ix + 524288L) << 40) | ((iy + 524288L) << 20) | (iz + 524288L);
+            int bins = Mathf.Clamp(Mathf.CeilToInt(horizSpan / 0.16f), 2, 12);
+            var binMinY = new float[bins];
+            var binMaxY = new float[bins];
+            var binCnt = new int[bins];
+            var binHasRoot = new bool[bins];
+            for (int b = 0; b < bins; b++) { binMinY[b] = float.MaxValue; binMaxY[b] = float.MinValue; }
+
+            bool useX = dxSpan >= dzSpan;
+            float axisMin = useX ? minX : minZ;
+            float axisSpan = Mathf.Max(useX ? dxSpan : dzSpan, 1e-4f);
+            var binOf = new int[n];
+            for (int ci = 0; ci < n; ci++)
+            {
+                Vector3 p = wPos[comp[ci]];
+                float coord = useX ? p.x : p.z;
+                int b = Mathf.Clamp((int)(((coord - axisMin) / axisSpan) * bins), 0, bins - 1);
+                binOf[ci] = b;
+                binCnt[b]++;
+                if (p.y < binMinY[b]) binMinY[b] = p.y;
+                if (p.y > binMaxY[b]) binMaxY[b] = p.y;
+                if (roots.Contains(comp[ci])) binHasRoot[b] = true;
+            }
+
+            for (int ci = 0; ci < n; ci++)
+            {
+                int b = binOf[ci];
+                if (onlyUnpinnedBins && binHasRoot[b]) continue;
+                if (binCnt[b] < 2) continue;
+                float bSpan = binMaxY[b] - binMinY[b];
+                if (bSpan < 0.20f) continue;
+                // Reject flared tip bins whose entire range sits in the far tip half of the strand.
+                if (isUpright ? binMaxY[b] < maxY - 0.45f * h : binMinY[b] > minY + 0.45f * h)
+                    continue;
+                if (dOp[ci] > maxScalpDist) continue;
+                float bBand = Mathf.Clamp(bSpan * 0.15f, 0.04f, 0.14f);
+                float py = wPos[comp[ci]].y;
+                if (isUpright ? py >= binMaxY[b] - bBand : py <= binMinY[b] + bBand)
+                    roots.Add(comp[ci]);
+            }
+        }
+
+        /// <summary>
+        /// Computes a per-vertex geodesic scalp-root pin multiplier in <c>[0, 1]</c> for swapped high-detail
+        /// displacement-target hair submeshes (used by <c>HighDetailClothRetarget.ApplyDisplacementUvs</c>).
+        /// Vertices touching the opaque head/scalp mesh (<c>d &lt;= 0.025</c>) or bone seams get strictly <c>0</c>,
+        /// ramping smoothly as <c>t^2</c> to <c>1</c> over <c>0.50</c> geodesic units so free hair tips retain
+        /// their full cluster displacement while scalp roots stay fixed.
+        /// </summary>
+        internal static float[] ComputeDisplacementRootPinFactors(
+            Mesh source,
+            int headBone,
+            HashSet<int> targetSubmeshes)
+        {
+            var verts = source.vertices;
+            int vCount = verts.Length;
+            var factors = new float[vCount];
+            for (int i = 0; i < vCount; i++) factors[i] = 1f;
+            if (vCount == 0 || headBone < 0 || targetSubmeshes.Count == 0) return factors;
+
+            var weights = source.boneWeights;
+            var binds = source.bindposes;
+            if (weights.Length != vCount || headBone >= binds.Length) return factors;
+
+            Matrix4x4 headInv = binds[headBone].inverse;
+            Vector3 headPosBind = new Vector3(headInv.m03, headInv.m13, headInv.m23);
+
+            // Collect opaque head/scalp reference vertices from non-target submeshes near the head.
+            var opGrid = new Dictionary<long, List<Vector3>>(256);
+            int opaqueCount = 0;
+            for (int s = 0; s < source.subMeshCount; s++)
+            {
+                if (targetSubmeshes.Contains(s)) continue;
+                var tris = source.GetTriangles(s);
+                var seenOp = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !seenOp.Add(vi)) continue;
+                    Vector3 p = verts[vi];
+                    if (p.y <= headPosBind.y + 1.5f
+                        && Mathf.Abs(p.x - headPosBind.x) < 2.4f
+                        && Mathf.Abs(p.z - headPosBind.z) < 2.4f)
+                    {
+                        long ck = CellKey(p, OpaqueGridCell);
+                        if (!opGrid.TryGetValue(ck, out var list))
+                        {
+                            list = new List<Vector3>(8);
+                            opGrid[ck] = list;
+                        }
+                        list.Add(p);
+                        opaqueCount++;
+                    }
+                }
+            }
+            if (opaqueCount == 0) return factors;
+
+            var pinned = new bool[vCount];
+            var heapDist = new List<float>(128);
+            var heapNode = new List<int>(128);
+            const float weldTolSq = WeldTol * WeldTol;
+            const float rampGeo = 0.50f;
+
+            foreach (int s in targetSubmeshes)
+            {
+                if ((uint)s >= (uint)source.subMeshCount) continue;
+                var tris = source.GetTriangles(s);
+                if (tris.Length < 3) continue;
+
+                var isHead = new bool[vCount];
+                var subVerts = new List<int>(tris.Length / 2);
+                var subSeen = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !subSeen.Add(vi)) continue;
+                    subVerts.Add(vi);
+                    if (BoneWeightFor(weights[vi], headBone) >= 0.50f)
+                        isHead[vi] = true;
+                }
+
+                var seamVerts = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti += 3)
+                {
+                    int a = tris[ti], b = tris[ti + 1], c = tris[ti + 2];
+                    if ((uint)a >= (uint)vCount || (uint)b >= (uint)vCount || (uint)c >= (uint)vCount) continue;
+                    bool ha = isHead[a], hb = isHead[b], hc = isHead[c];
+                    if ((ha || hb || hc) && !(ha && hb && hc))
+                    {
+                        if (ha) seamVerts.Add(a);
+                        if (hb) seamVerts.Add(b);
+                        if (hc) seamVerts.Add(c);
+                    }
+                }
+
+                var weldGrid = new Dictionary<long, List<int>>(subVerts.Count);
+                var v2w = new Dictionary<int, int>(subVerts.Count);
+                var w2v = new List<List<int>>(subVerts.Count);
+                var wPos = new List<Vector3>(subVerts.Count);
+                var wSeam = new List<bool>(subVerts.Count);
+
+                for (int si = 0; si < subVerts.Count; si++)
+                {
+                    int vi = subVerts[si];
+                    if (!isHead[vi]) continue;
+                    int wi = FindOrAddWeldedVertex(verts[vi], weldGrid, wPos, w2v, wSeam, weldTolSq);
+                    v2w[vi] = wi;
+                    w2v[wi].Add(vi);
+                    if (seamVerts.Contains(vi)) wSeam[wi] = true;
+                }
+
+                int wCount = wPos.Count;
+                if (wCount == 0) continue;
+
+                var adj = new List<int>[wCount];
+                for (int i = 0; i < wCount; i++) adj[i] = new List<int>(6);
+                for (int ti = 0; ti < tris.Length; ti += 3)
+                {
+                    if (!v2w.TryGetValue(tris[ti], out int a)
+                        || !v2w.TryGetValue(tris[ti + 1], out int b)
+                        || !v2w.TryGetValue(tris[ti + 2], out int c))
+                        continue;
+                    AddEdge(adj, a, b);
+                    AddEdge(adj, b, c);
+                    AddEdge(adj, c, a);
+                }
+
+                var geoDist = new float[wCount];
+                for (int i = 0; i < wCount; i++) geoDist[i] = float.PositiveInfinity;
+                heapDist.Clear();
+                heapNode.Clear();
+
+                for (int wi = 0; wi < wCount; wi++)
+                {
+                    float d = DistOpaque(wPos[wi], opGrid, OpaqueGridCell);
+                    if (wSeam[wi] || d <= ExactScalpEps)
+                    {
+                        geoDist[wi] = 0f;
+                        HeapPush(heapDist, heapNode, 0f, wi);
+                    }
+                }
+
+                if (heapNode.Count == 0) continue;
+
+                while (heapNode.Count > 0)
+                {
+                    HeapPop(heapDist, heapNode, out float d, out int u);
+                    if (d > geoDist[u]) continue;
+                    Vector3 pu = wPos[u];
+                    var nbs = adj[u];
+                    for (int ni = 0; ni < nbs.Count; ni++)
+                    {
+                        int nb = nbs[ni];
+                        float nd = d + Vector3.Distance(pu, wPos[nb]);
+                        if (nd < geoDist[nb])
+                        {
+                            geoDist[nb] = nd;
+                            HeapPush(heapDist, heapNode, nd, nb);
+                        }
+                    }
+                }
+
+                for (int wi = 0; wi < wCount; wi++)
+                {
+                    float gd = geoDist[wi];
+                    if (!float.IsFinite(gd)) continue;
+                    float f;
+                    bool isRoot = gd <= 1e-5f;
+                    if (isRoot) f = 0f;
+                    else
+                    {
+                        float t = Mathf.Clamp01(gd / rampGeo);
+                        f = t * t;
+                    }
+                    var orig = w2v[wi];
+                    for (int oi = 0; oi < orig.Count; oi++)
+                    {
+                        int vi = orig[oi];
+                        if (isRoot)
+                        {
+                            pinned[vi] = true;
+                            factors[vi] = 0f;
+                        }
+                        else if (!pinned[vi] && f < factors[vi])
+                        {
+                            factors[vi] = f;
+                        }
+                    }
+                }
+            }
+
+            return factors;
+        }
+
+        private static int FindOrAddWeldedVertex(
+            Vector3 p,
+            Dictionary<long, List<int>> weldGrid,
+            List<Vector3> wPos,
+            List<List<int>> w2v,
+            List<bool> wSeam,
+            float tolSq)
+        {
+            long bx = Mathf.FloorToInt(p.x / WeldTol);
+            long by = Mathf.FloorToInt(p.y / WeldTol);
+            long bz = Mathf.FloorToInt(p.z / WeldTol);
+
+            for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                long ck = PackCellKey(bx + dx, by + dy, bz + dz);
+                if (!weldGrid.TryGetValue(ck, out var bucket)) continue;
+                for (int i = 0; i < bucket.Count; i++)
+                {
+                    int wi = bucket[i];
+                    if ((wPos[wi] - p).sqrMagnitude <= tolSq)
+                        return wi;
+                }
+            }
+
+            int created = wPos.Count;
+            wPos.Add(p);
+            w2v.Add(new List<int>(2));
+            wSeam.Add(false);
+            long ownKey = PackCellKey(bx, by, bz);
+            if (!weldGrid.TryGetValue(ownKey, out var ownBucket))
+            {
+                ownBucket = new List<int>(2);
+                weldGrid[ownKey] = ownBucket;
+            }
+            ownBucket.Add(created);
+            return created;
+        }
+
+        private static long PackCellKey(long ix, long iy, long iz)
+        {
+            long x = (ix + 524288L) & 0xFFFFFL;
+            long y = (iy + 524288L) & 0xFFFFFL;
+            long z = (iz + 524288L) & 0xFFFFFL;
+            return (x << 40) | (y << 20) | z;
         }
 
         private static long CellKey(Vector3 p, float cell)
@@ -858,7 +1122,7 @@ namespace FFXU.Runtime.Looks.Hair
             long ix = Mathf.FloorToInt(p.x / cell);
             long iy = Mathf.FloorToInt(p.y / cell);
             long iz = Mathf.FloorToInt(p.z / cell);
-            return ((ix + 524288L) << 40) | ((iy + 524288L) << 20) | (iz + 524288L);
+            return PackCellKey(ix, iy, iz);
         }
 
         private static float DistOpaque(Vector3 p, Dictionary<long, List<Vector3>> grid, float cell)
@@ -873,7 +1137,7 @@ namespace FFXU.Runtime.Looks.Hair
             for (int dy = -1; dy <= 1; dy++)
             for (int dz = -1; dz <= 1; dz++)
             {
-                long ck = (((bx + dx) + 524288L) << 40) | (((by + dy) + 524288L) << 20) | ((bz + dz) + 524288L);
+                long ck = PackCellKey(bx + dx, by + dy, bz + dz);
                 if (!grid.TryGetValue(ck, out var list)) continue;
                 for (int i = 0; i < list.Count; i++)
                 {
@@ -889,7 +1153,7 @@ namespace FFXU.Runtime.Looks.Hair
             for (int dz = -2; dz <= 2; dz++)
             {
                 if (Math.Abs(dx) <= 1 && Math.Abs(dy) <= 1 && Math.Abs(dz) <= 1) continue;
-                long ck = (((bx + dx) + 524288L) << 40) | (((by + dy) + 524288L) << 20) | ((bz + dz) + 524288L);
+                long ck = PackCellKey(bx + dx, by + dy, bz + dz);
                 if (!grid.TryGetValue(ck, out var list)) continue;
                 for (int i = 0; i < list.Count; i++)
                 {

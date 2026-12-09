@@ -611,6 +611,87 @@ namespace FFXU.Tests.EditMode
                             Assert.That(frontMaxRootW, Is.EqualTo(0f), $"{id}: Rikku fringe roots must be strictly 0");
                             Assert.That(frontMaxTipW, Is.GreaterThan(0.50f), $"{id}: Rikku fringe tips must still move");
                         }
+
+                        // Independent geometric verification (not using AnalyzeStrands's own RootVertices):
+                        // every qualifying hair vertex touching the opaque head (d <= 0.025) or a bone seam must be strictly 0.
+                        var verts = prepared.vertices;
+                        var weights = prepared.boneWeights;
+                        var hairSubSet = new HashSet<int>(info.HairSubmeshes);
+                        var opaquePts = new List<Vector3>(256);
+                        for (int s = 0; s < prepared.subMeshCount; s++)
+                        {
+                            if (hairSubSet.Contains(s)) continue;
+                            if (clothMask != null && s < clothMask.Length && clothMask[s]) continue;
+                            if (s < mats.Length && mats[s] != null
+                                && mats[s].HasProperty("_AlphaThreshold") && mats[s].GetFloat("_AlphaThreshold") > 0.05f)
+                                continue;
+                            var tris = prepared.GetTriangles(s);
+                            var seenOp = new HashSet<int>();
+                            for (int ti = 0; ti < tris.Length; ti++)
+                            {
+                                int vi = tris[ti];
+                                if ((uint)vi >= (uint)verts.Length || !seenOp.Add(vi)) continue;
+                                Vector3 p = verts[vi];
+                                if (p.y <= headPos.y + 1.5f && Mathf.Abs(p.x - headPos.x) < 2.4f && Mathf.Abs(p.z - headPos.z) < 2.4f)
+                                    opaquePts.Add(p);
+                            }
+                        }
+
+                        float indScalpMaxW = 0f, indSeamMaxW = 0f;
+                        int indScalpCount = 0, indSeamCount = 0;
+                        const float scalpTolSq = 0.025f * 0.025f;
+                        foreach (int hs in info.HairSubmeshes)
+                        {
+                            var tris = prepared.GetTriangles(hs);
+                            var isHead = new bool[verts.Length];
+                            var subSeen = new HashSet<int>();
+                            for (int ti = 0; ti < tris.Length; ti++)
+                            {
+                                int vi = tris[ti];
+                                if ((uint)vi >= (uint)verts.Length || !subSeen.Add(vi)) continue;
+                                var bw = weights[vi];
+                                float hw = (bw.boneIndex0 == info.HeadUnityBone ? bw.weight0 : 0f)
+                                    + (bw.boneIndex1 == info.HeadUnityBone ? bw.weight1 : 0f)
+                                    + (bw.boneIndex2 == info.HeadUnityBone ? bw.weight2 : 0f)
+                                    + (bw.boneIndex3 == info.HeadUnityBone ? bw.weight3 : 0f);
+                                if (hw >= 0.70f && verts[vi].y <= headPos.y + 3.2f) isHead[vi] = true;
+                            }
+                            for (int ti = 0; ti < tris.Length; ti += 3)
+                            {
+                                int a = tris[ti], b = tris[ti + 1], c = tris[ti + 2];
+                                bool ha = isHead[a], hb = isHead[b], hc = isHead[c];
+                                if ((ha || hb || hc) && !(ha && hb && hc))
+                                {
+                                    int[] trio = { a, b, c };
+                                    for (int k = 0; k < 3; k++)
+                                    {
+                                        if (!isHead[trio[k]]) continue;
+                                        int vi = trio[k];
+                                        float w = uv4[vi].x + uv4[vi].y + uv5[vi].x + uv5[vi].y;
+                                        if (w > indSeamMaxW) indSeamMaxW = w;
+                                        indSeamCount++;
+                                    }
+                                }
+                            }
+                            foreach (int vi in subSeen)
+                            {
+                                if (!isHead[vi]) continue;
+                                Vector3 p = verts[vi];
+                                for (int oi = 0; oi < opaquePts.Count; oi++)
+                                {
+                                    if ((p - opaquePts[oi]).sqrMagnitude <= scalpTolSq)
+                                    {
+                                        float w = uv4[vi].x + uv4[vi].y + uv5[vi].x + uv5[vi].y;
+                                        if (w > indScalpMaxW) indScalpMaxW = w;
+                                        indScalpCount++;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        Assert.That(indScalpMaxW, Is.EqualTo(0f), $"{id}: independent opaque-scalp contacts ({indScalpCount} verts) must have strictly 0 weight");
+                        Assert.That(indSeamMaxW, Is.EqualTo(0f), $"{id}: independent bone-seam verts ({indSeamCount} verts) must have strictly 0 weight");
                     }
                     finally
                     {
@@ -622,6 +703,294 @@ namespace FFXU.Tests.EditMode
                     UnityEngine.Object.DestroyImmediate(mesh);
                     for (int i = 0; i < mats.Length; i++) if (mats[i] != null) UnityEngine.Object.DestroyImmediate(mats[i]);
                 }
+            }
+        }
+
+        [Test]
+        public void SwappedHdDisplacementTargetsPinEveryScalpRootOnRealGlbs()
+        {
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache chr folder holding c005..c007 and c105..c107");
+
+            string[] pairs = { "c005", "c006", "c007" };
+            foreach (string low in pairs)
+            {
+                string high = "c1" + low.Substring(2);
+                string lowPath = Path.Combine(dir!, low + ".glb");
+                string highPath = Path.Combine(dir!, high + ".glb");
+                Assert.IsTrue(File.Exists(lowPath) && File.Exists(highPath), $"missing {lowPath} or {highPath}");
+
+                var skel = ModelRetarget.Build(low, lowPath, high, highPath, true, true);
+                var cloth = HighDetailClothRetarget.GetOrBuild(low, lowPath, high, highPath, skel);
+                Assert.IsNotNull(cloth, $"{low}->{high}: cloth retarget map");
+                Assert.That(cloth!.DisplacementTargetCount, Is.GreaterThan(0), $"{low}->{high}: expected displacement targets");
+
+                var mesh = PartyHairRootsSelfTest.LoadGlbPrimaryMeshForTest(highPath, out var mats, out _);
+                try
+                {
+                    var primIdx = new int[mesh.subMeshCount];
+                    for (int s = 0; s < primIdx.Length; s++) primIdx[s] = s;
+                    bool applied = HighDetailClothRetarget.ApplyDisplacementUvs(mesh, 0, primIdx, cloth);
+                    Assert.IsTrue(applied, $"{low}->{high}: ApplyDisplacementUvs should apply");
+
+                    var verts = mesh.vertices;
+                    var uv2 = new List<Vector2>();
+                    mesh.GetUVs(2, uv2);
+                    Assert.AreEqual(verts.Length, uv2.Count);
+
+                    // Independently gather opaque non-target vertices.
+                    var targetSubs = new HashSet<int>();
+                    for (int s = 0; s < mesh.subMeshCount; s++)
+                        if (cloth.TryGetDisplacementTarget(0, s, out _)) targetSubs.Add(s);
+
+                    var opaquePts = new List<Vector3>(256);
+                    for (int s = 0; s < mesh.subMeshCount; s++)
+                    {
+                        if (targetSubs.Contains(s)) continue;
+                        if (s < mats.Length && mats[s] != null
+                            && mats[s].HasProperty("_AlphaThreshold") && mats[s].GetFloat("_AlphaThreshold") > 0.05f)
+                            continue;
+                        var tris = mesh.GetTriangles(s);
+                        var seenOp = new HashSet<int>();
+                        for (int ti = 0; ti < tris.Length; ti++)
+                        {
+                            int vi = tris[ti];
+                            if ((uint)vi >= (uint)verts.Length || !seenOp.Add(vi)) continue;
+                            opaquePts.Add(verts[vi]);
+                        }
+                    }
+
+                    float maxScalpMask = 0f, maxTipMask = 0f;
+                    int scalpContacts = 0;
+                    const float scalpTolSq = 0.025f * 0.025f;
+                    foreach (int s in targetSubs)
+                    {
+                        var tris = mesh.GetTriangles(s);
+                        var seenT = new HashSet<int>();
+                        for (int ti = 0; ti < tris.Length; ti++)
+                        {
+                            int vi = tris[ti];
+                            if ((uint)vi >= (uint)verts.Length || !seenT.Add(vi)) continue;
+                            float m = uv2[vi].y;
+                            if (m > maxTipMask) maxTipMask = m;
+                            Vector3 p = verts[vi];
+                            for (int oi = 0; oi < opaquePts.Count; oi++)
+                            {
+                                if ((p - opaquePts[oi]).sqrMagnitude <= scalpTolSq)
+                                {
+                                    if (m > maxScalpMask) maxScalpMask = m;
+                                    scalpContacts++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    TestContext.WriteLine($"{low}->{high} swapped displacement: scalpContacts={scalpContacts} maxScalpMask={maxScalpMask:F4} maxTipMask={maxTipMask:F3}");
+                    Assert.That(scalpContacts, Is.GreaterThan(0), $"{low}->{high}: expected scalp contacts");
+                    Assert.That(maxScalpMask, Is.EqualTo(0f), $"{low}->{high}: swapped displacement targets must pin every scalp contact to 0");
+                    if (low == "c005" || low == "c007")
+                        Assert.That(maxTipMask, Is.GreaterThan(0.50f), $"{low}->{high}: free hair tips must retain displacement");
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(mesh);
+                    for (int i = 0; i < mats.Length; i++) if (mats[i] != null) UnityEngine.Object.DestroyImmediate(mats[i]);
+                }
+            }
+        }
+
+        [Test]
+        public void PartyHairMeshPrepPinsWideSparseContactCurvedBangsAndRadialFan()
+        {
+            var headPos = new Vector3(0f, -15.0f, 0f);
+            var verts = new List<Vector3>();
+            var bws = new List<BoneWeight>();
+            var headBw = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+
+            // Submesh 0: opaque skull dome curving down from Y=-15.80 at center to Y=-15.40 at temples (X=+-0.80).
+            var skullTris = new List<int>();
+            int skullStart = verts.Count;
+            for (int row = 0; row < 5; row++)
+            for (int col = 0; col < 9; col++)
+            {
+                float x = Mathf.Lerp(-0.80f, 0.80f, col / 8f);
+                float domeDrop = 0.40f * (x / 0.80f) * (x / 0.80f);
+                float y = -15.80f + domeDrop + row * 0.25f;
+                float z = -0.80f + 0.35f * (x / 0.80f) * (x / 0.80f);
+                verts.Add(new Vector3(x, y, z));
+                bws.Add(headBw);
+            }
+            AddGridTriangles(skullTris, skullStart, 5, 9);
+
+            // Submesh 1: (a) Wide curved bangs (X=-0.80..+0.80) touching opaque skull ONLY at center 2 cols
+            // while temples sit 0.06 units forward off the skull (exact Lulu c106 / Rikku c107 pattern);
+            // (b) 3D radial ponytail fan emerging from back of skull (dOp=0.05 at root, fanning up & down to dOp>0.5).
+            var hairTris = new List<int>();
+            int bangsStart = verts.Count;
+            for (int row = 0; row < 4; row++)
+            for (int col = 0; col < 9; col++)
+            {
+                float x = Mathf.Lerp(-0.80f, 0.80f, col / 8f);
+                float domeDrop = 0.40f * (x / 0.80f) * (x / 0.80f);
+                float scalpZ = -0.80f + 0.35f * (x / 0.80f) * (x / 0.80f);
+                float offZ = (col == 4 || col == 5) && row == 0 ? 0f : -0.06f;
+                float y = -15.80f + domeDrop + row * 0.35f;
+                verts.Add(new Vector3(x, y, scalpZ + offZ - row * 0.03f));
+                bws.Add(headBw);
+            }
+            AddGridTriangles(hairTris, bangsStart, 4, 9);
+
+            // Back skull patch + 3D radial fan (col 0 at root z=0.50, dOp=0.05; cols 1..3 fan up and down to z=1.35).
+            int backSkullStart = verts.Count;
+            for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 3; col++)
+            {
+                verts.Add(new Vector3((col - 1) * 0.15f, -15.65f + row * 0.15f, 0.45f));
+                bws.Add(headBw);
+            }
+            AddGridTriangles(skullTris, backSkullStart, 3, 3);
+
+            int fanStart = verts.Count;
+            for (int row = 0; row < 4; row++)
+            for (int col = 0; col < 4; col++)
+            {
+                float t = col / 3f;
+                float yRoot = -15.55f + (row - 1.5f) * 0.04f;
+                float yTip = -15.55f + (row - 1.5f) * 0.65f;
+                float x = (row - 1.5f) * 0.05f;
+                verts.Add(new Vector3(x, Mathf.Lerp(yRoot, yTip, t), 0.50f + t * 0.85f));
+                bws.Add(headBw);
+            }
+            AddGridTriangles(hairTris, fanStart, 4, 4);
+
+            var mesh = BuildSyntheticMesh(verts, bws, new[] { skullTris.ToArray(), hairTris.ToArray() }, new[] { headPos });
+            var mats = BuildSyntheticMaterials(new[] { false, true });
+            try
+            {
+                var prepared = PartyHairMeshPrep.Prepare(mesh, mats, null, PartyHairProfile.Rikku, mutateInPlace: false, out var info);
+                try
+                {
+                    Assert.IsNotNull(info);
+                    var uv4 = new List<Vector2>();
+                    var uv5 = new List<Vector2>();
+                    prepared.GetUVs(4, uv4);
+                    prepared.GetUVs(5, uv5);
+
+                    for (int col = 0; col < 9; col++)
+                    {
+                        int vi = bangsStart + col;
+                        float w = uv4[vi].x + uv4[vi].y + uv5[vi].x + uv5[vi].y;
+                        Assert.That(w, Is.EqualTo(0f), $"wide sparse-contact bangs col={col} root must be strictly 0");
+                    }
+                    float tipW = uv4[bangsStart + 3 * 9 + 4].x + uv4[bangsStart + 3 * 9 + 4].y
+                        + uv5[bangsStart + 3 * 9 + 4].x + uv5[bangsStart + 3 * 9 + 4].y;
+                    Assert.That(tipW, Is.GreaterThan(0.50f), "wide bangs tips must still sway");
+
+                    for (int row = 0; row < 4; row++)
+                    {
+                        int rVi = fanStart + row * 4 + 0;
+                        float rW = uv4[rVi].x + uv4[rVi].y + uv5[rVi].x + uv5[rVi].y;
+                        Assert.That(rW, Is.EqualTo(0f), $"3D radial fan root row={row} must be 0");
+
+                        int tVi = fanStart + row * 4 + 3;
+                        float tW = uv4[tVi].x + uv4[tVi].y + uv5[tVi].x + uv5[tVi].y;
+                        Assert.That(tW, Is.GreaterThan(0.50f), $"3D radial fan tip row={row} must sway");
+                    }
+                }
+                finally
+                {
+                    if (!ReferenceEquals(prepared, mesh)) UnityEngine.Object.DestroyImmediate(prepared);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mesh);
+                for (int i = 0; i < mats.Length; i++) UnityEngine.Object.DestroyImmediate(mats[i]);
+            }
+        }
+
+        [Test]
+        public void PartyHairMeshPrepPinsWakkaUprightBandanaAndCrossSubmeshRoots()
+        {
+            var headPos = new Vector3(0f, -18.0f, 0f);
+            var verts = new List<Vector3>();
+            var bws = new List<BoneWeight>();
+            var headBw = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+
+            // Submesh 0: opaque head/bandana up to Y=-18.75.
+            var skullTris = new List<int>();
+            int skullStart = verts.Count;
+            for (int row = 0; row < 4; row++)
+            for (int col = 0; col < 5; col++)
+            {
+                verts.Add(new Vector3((col - 2) * 0.25f, -18.75f + row * 0.25f, -0.50f));
+                bws.Add(headBw);
+            }
+            AddGridTriangles(skullTris, skullStart, 4, 5);
+
+            // Submesh 1: Wakka upright pompadour rising from bandana (Y=-18.75) up to Y=-20.55 (>= 24 verts).
+            var sub1Tris = new List<int>();
+            int pompStart = verts.Count;
+            for (int row = 0; row < 5; row++)
+            for (int col = 0; col < 6; col++)
+            {
+                verts.Add(new Vector3((col - 2.5f) * 0.22f, -18.75f - row * 0.45f, -0.50f - row * 0.06f));
+                bws.Add(headBw);
+            }
+            AddGridTriangles(sub1Tris, pompStart, 5, 6);
+
+            // Submesh 2: overlapping card reusing submesh 1's bandana root vertex index as a non-root vertex (>= 24 verts).
+            var sub2Tris = new List<int>();
+            int sharedRootVi = pompStart + 2;
+            int extraStart = verts.Count;
+            for (int row = 0; row < 5; row++)
+            for (int col = 0; col < 6; col++)
+            {
+                verts.Add(new Vector3((col - 2.5f) * 0.18f, -19.20f + row * 0.12f, -0.60f));
+                bws.Add(headBw);
+            }
+            AddGridTriangles(sub2Tris, extraStart, 5, 6);
+            sub2Tris.Add(extraStart + 4 * 6 + 1);
+            sub2Tris.Add(extraStart + 4 * 6 + 2);
+            sub2Tris.Add(sharedRootVi);
+
+            var mesh = BuildSyntheticMesh(verts, bws, new[] { skullTris.ToArray(), sub1Tris.ToArray(), sub2Tris.ToArray() }, new[] { headPos });
+            var mats = BuildSyntheticMaterials(new[] { false, true, true });
+            try
+            {
+                var prepared = PartyHairMeshPrep.Prepare(mesh, mats, null, PartyHairProfile.Wakka, mutateInPlace: false, out var info);
+                try
+                {
+                    Assert.IsNotNull(info);
+                    var uv4 = new List<Vector2>();
+                    var uv5 = new List<Vector2>();
+                    prepared.GetUVs(4, uv4);
+                    prepared.GetUVs(5, uv5);
+
+                    for (int col = 0; col < 6; col++)
+                    {
+                        int vi = pompStart + col;
+                        float w = uv4[vi].x + uv4[vi].y + uv5[vi].x + uv5[vi].y;
+                        Assert.That(w, Is.EqualTo(0f), $"Wakka bandana root col={col} must be strictly 0");
+                    }
+                    float sharedW = uv4[sharedRootVi].x + uv4[sharedRootVi].y + uv5[sharedRootVi].x + uv5[sharedRootVi].y;
+                    Assert.That(sharedW, Is.EqualTo(0f), "Cross-submesh root vertex must stay strictly 0 even when referenced as non-root in a later submesh");
+
+                    int tipVi = pompStart + 4 * 6 + 2;
+                    float tipW = uv4[tipVi].x + uv4[tipVi].y + uv5[tipVi].x + uv5[tipVi].y;
+                    Assert.That(tipW, Is.GreaterThan(0.50f), "Wakka pompadour tips must still sway");
+                }
+                finally
+                {
+                    if (!ReferenceEquals(prepared, mesh)) UnityEngine.Object.DestroyImmediate(prepared);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mesh);
+                for (int i = 0; i < mats.Length; i++) UnityEngine.Object.DestroyImmediate(mats[i]);
             }
         }
 
