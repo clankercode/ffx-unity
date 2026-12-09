@@ -32,6 +32,9 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly PyreflyCardTracker _tracker;
         // a room's field programs, each with its index for the tracker (-1: not ours)
         private readonly Dictionary<string, int> _programs = new(StringComparer.Ordinal);
+        // by program index: whether it has drawn the pyrefly wisp in this room. A glow core alone is not a pyrefly
+        // (the shared 15456 sheet is also Bevelle's glyph glows and genk06's sphere): only a wisp program's cores are
+        private bool[] _drewWisp = new bool[32];
         private string? _lastId;
         private int _lastIdx = -1;
         private string? _level, _map;
@@ -85,13 +88,42 @@ namespace FFXU.Runtime.Looks.Fire
             return idx;
         }
 
-        private PyreflyCardTracker.DrawKind KindOf(string? id, string? texture) =>
-            FieldPyreflyArt.Classify(_map, texture) switch
+        private PyreflyCardTracker.DrawKind KindOf(string? id, string? texture)
+        {
+            switch (FieldPyreflyArt.Classify(_map, texture))
             {
-                FieldPyreflyArt.Kind.Core => PyreflyCardTracker.DrawKind.Head,
-                FieldPyreflyArt.Kind.Wisp => PyreflyCardTracker.DrawKind.Trail,
-                _ => PyreflyCardTracker.DrawKind.Other,
-            };
+                case FieldPyreflyArt.Kind.Wisp: return PyreflyCardTracker.DrawKind.Trail;
+                case FieldPyreflyArt.Kind.Core:
+                    int idx = ProgramOf(id);
+                    return idx >= 0 && idx < _drewWisp.Length && _drewWisp[idx]
+                        ? PyreflyCardTracker.DrawKind.Head : PyreflyCardTracker.DrawKind.Other;
+                default: return PyreflyCardTracker.DrawKind.Other;
+            }
+        }
+
+        /// <summary>Notes the programs that draw the wisp in this capture (before its cards are read).</summary>
+        private void NoteWispPrograms(EffectDrawView.Frame frame, Func<int, string?> idOf)
+        {
+            var draws = frame.Draws;
+            for (int i = 0; i < draws.Count; i++)
+            {
+                var d = draws[i];
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0) continue;
+                // the texture first: most of a room's draws are not pyrefly art and need no id
+                if (FieldPyreflyArt.Classify(_map, d.Texture) != FieldPyreflyArt.Kind.Wisp) continue;
+                int idx = ProgramOf(idOf(i));
+                if (idx < 0) continue;
+                if (idx >= _drewWisp.Length) Array.Resize(ref _drewWisp, Math.Max(idx + 1, _drewWisp.Length * 2));
+                _drewWisp[idx] = true;
+            }
+        }
+
+        /// <summary>For the checks: whether program <paramref name="id"/> has drawn the wisp in this room.</summary>
+        internal bool DrewWisp(string? id)
+        {
+            int idx = ProgramOf(id);
+            return idx >= 0 && idx < _drewWisp.Length && _drewWisp[idx];
+        }
 
         /// <summary>For the checks: <see cref="SkipsDraw"/> without counting.</summary>
         internal bool SkipsDrawQuiet(int draw) => _valid && _tracker.DrawTracked(draw);
@@ -114,7 +146,9 @@ namespace FFXU.Runtime.Looks.Fire
             _valid = false;
             if (_map == null || smoke == null || !PyreSmoke.Available) return;
             var view = GameHost.Instance?.View;
+            long probe = BenchProbe.Begin();
             Step(frame, idOf, frame.Update, view != null ? view.Alpha : 1f, IsCutNow(), smoke);
+            BenchProbe.End("fp.capture", probe);
             _valid = true;
         }
 
@@ -124,6 +158,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (string.Equals(level, _level, StringComparison.Ordinal)) return;
             ClearAll(smoke);
             _programs.Clear();
+            Array.Clear(_drewWisp, 0, _drewWisp.Length);
             _lastId = null;
             _lastIdx = -1;
             _level = level;
@@ -148,6 +183,7 @@ namespace FFXU.Runtime.Looks.Fire
                 _captureAlpha = 1f;
             }
             else _captureAlpha = Mathf.Clamp01(viewAlpha);
+            NoteWispPrograms(frame, idOf);
             _tracker.Ingest(frame, idOf, captureUpdate, hardCut);
             if (!hardCut)
                 for (int i = 0; i < _tracker.RetiredCount; i++) smoke.ReleasePlaced(_tracker.RetiredHandle(i));
@@ -165,7 +201,9 @@ namespace FFXU.Runtime.Looks.Fire
                 return;
             }
             var view = GameHost.Instance?.View;
+            long probe = BenchProbe.Begin();
             Place(smoke, view != null ? view.Alpha : 1f, in c);
+            BenchProbe.End("fp.place", probe);
         }
 
         /// <summary>Moves each fly between its card's last two places (the frame's share of the update).</summary>
@@ -182,6 +220,8 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 ref var t = ref _tracker.Slot(i);
                 if (!t.Active) continue;
+                // the smoke's own kill (the host's map change) drops every placed fly: start this one again
+                if (t.Handle.IsValid && !smoke.IsPlacedLive(t.Handle)) t.Handle = default;
                 bool spawned = t.Handle.IsValid;
                 if (spawned && dt > 0f) t.Age += dt;
                 Vector3 pos = t.HasPrev ? Vector3.Lerp(t.PrevPos, t.CurPos, alpha) : t.CurPos;
@@ -228,6 +268,25 @@ namespace FFXU.Runtime.Looks.Fire
             _any = false;
         }
 
-        public override void Kill() => ClearAll(Smoke);
+        /// <summary>The setting switched off, or the master switch: the flies go, the game's cards come back.</summary>
+        public override void Kill()
+        {
+            ClearAll(Smoke);
+            _level = null;
+            _map = null;
+            // the cards are no longer stood in for: the shown capture must draw them again (also while paused)
+            EffectsRuntime.Instance?.Draw?.RequestRebuild();
+        }
+
+        /// <summary>
+        /// The host's map-change kill. The draw view builds the new room's capture before the remaster tick runs, so
+        /// <see cref="EnterLevel"/> may already have moved to <paramref name="level"/>: then its flies are the new
+        /// room's and stay (no one-frame pop of the game's cards). Otherwise the old room's go.
+        /// </summary>
+        public override void KillForLevel(string? level)
+        {
+            if (level != null && string.Equals(level, _level, StringComparison.Ordinal)) return;
+            Kill();
+        }
     }
 }

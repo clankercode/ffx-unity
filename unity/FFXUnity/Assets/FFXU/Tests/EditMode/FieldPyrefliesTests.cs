@@ -174,10 +174,13 @@ public sealed class FieldPyrefliesTests
         EffectReplacements.RegisterDrawFilter(field, RemasterRuntime.PyrefliesSetting);
         if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
         const string Core = "../../../FFX_Data/GameData/PS3Data/map/znkd/znkd06/fp/tex/D3D11/14496_19_0_0_128_64.dds.phyre";
+        const string Wisp = "../../../FFX_Data/GameData/PS3Data/map/znkd/znkd06/fp/tex/D3D11/14592_19_0_0_512_256.dds.phyre";
         var frame = new EffectDrawView.Frame();
         var ids = new List<string>();
         IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "znkd06-fp5", (0x11uL << 32) | 1u, Core, new Vector3(40f, 15f, 10f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
         IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "znkd06-fp12", (0x12uL << 32) | 1u, Core, new Vector3(45f, 15f, 10f), 0.8f, new Color(0.5f, 0.4f, 0.3f, 0.7f));
+        // fp12's wisp (a pyrefly program draws both; a core alone is another effect's glow)
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "znkd06-fp12", (0x12uL << 32) | 2u, Wisp, new Vector3(45.3f, 15.2f, 10f), 0.5f, new Color(0.2f, 0.8f, 0.6f, 0.4f));
         EffectReplacements.CaptureDraws(frame, i => ids[i], "/map/znkd/znkd06/");
         Assert.That(field.LiveCardCount, Is.EqualTo(1), "only fp12: fp5 is B79's");
         Assert.That(EffectReplacements.SkipsDraw(0), Is.False, "fp5 is skipped whole by B79, not per draw here");
@@ -223,5 +226,60 @@ public sealed class FieldPyrefliesTests
         Assert.That(smoke.PlacedShowing, Is.EqualTo(0), "a cut clears the placed flies before the cards are read again");
         field.Place(smoke, 1f, in ctx);
         Assert.That(smoke.PlacedShowing, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void ACoreSheetInAProgramThatNeverDrawsTheWispStaysTheGames()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        var field = new FieldPyreflies(smoke, () => false);
+        EffectReplacements.RegisterDrawFilter(field, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        // bvyt05 / maca04: the shared core sheet as another effect's glow, no wisp in its program; fp7 a pyrefly
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "bvyt05-fp0", (0x31uL << 32) | 1u, SharedCore, new Vector3(10f, 5f, 0f), 0.8f, new Color(0.6f, 0.5f, 0.4f, 0.7f));
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "bvyt05-fp1", (0x32uL << 32) | 1u, SharedCore, new Vector3(14f, 5f, 0f), 0.8f, new Color(0.6f, 0.5f, 0.4f, 0.7f));
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "bvyt05-fp7", (0x37uL << 32) | 1u, SharedCore, new Vector3(20f, 5f, 0f), 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "bvyt05-fp7", (0x37uL << 32) | 2u, SharedWisp, new Vector3(20.3f, 5.2f, 0f), 0.5f, new Color(0.2f, 0.8f, 0.6f, 0.4f));
+        EffectReplacements.CaptureDraws(frame, i => ids[i], "/map/bvyt/bvyt05/");
+        Assert.That(field.DrewWisp("bvyt05-fp0"), Is.False);
+        Assert.That(field.DrewWisp("bvyt05-fp7"), Is.True);
+        Assert.That(EffectReplacements.SkipsDraw(0), Is.False, "fp0's glow is not a pyrefly");
+        Assert.That(EffectReplacements.SkipsDraw(1), Is.False, "fp1's glow is not a pyrefly");
+        Assert.That(EffectReplacements.SkipsDraw(2), Is.True, "fp7's core beside its wisp is");
+        Assert.That(EffectReplacements.SkipsDraw(3), Is.True);
+        Assert.That(field.LiveCardCount, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TheHostsMapChangeKillKeepsTheNewRoomsFlies()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        var field = new FieldPyreflies(smoke, () => false);
+        EffectReplacements.RegisterDrawFilter(field, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+        var (frame, ids) = Genk01Capture(Vector3.zero);
+        var ctx = new EffectContext(1f / 60f, 0.0, null, null, true, null, Matrix4x4.identity);
+        // the draw view reads the new room's capture first, then the remaster tick sees the level change
+        EffectReplacements.CaptureDraws(frame, i => ids[i], "/map/genk/genk01/");
+        field.Place(smoke, 1f, in ctx);
+        Assert.That(smoke.PlacedShowing, Is.EqualTo(2));
+        EffectReplacements.KillAll("/map/genk/genk01/");
+        Assert.That(field.LiveCardCount, Is.EqualTo(2), "the room's own cards stay tracked");
+        Assert.That(EffectReplacements.SkipsDraw(0), Is.True, "no frame of the game's cards");
+        // the smoke's own kill dropped every placed fly; the same tick's Place starts the room's again
+        field.Place(smoke, 1f, in ctx);
+        Assert.That(smoke.PlacedShowing, Is.EqualTo(2));
+        // a kill for another level (the capture not read yet), or the master switch, clears them
+        EffectReplacements.KillAll("/map/genk/genk02/");
+        Assert.That(field.LiveCardCount, Is.EqualTo(0));
+        Assert.That(EffectReplacements.SkipsDraw(0), Is.False);
+        EffectReplacements.CaptureDraws(frame, i => ids[i], "/map/genk/genk01/");
+        Assert.That(field.LiveCardCount, Is.EqualTo(2), "read again after the kill");
+        EffectReplacements.KillAll();
+        Assert.That(field.LiveCardCount, Is.EqualTo(0));
     }
 }

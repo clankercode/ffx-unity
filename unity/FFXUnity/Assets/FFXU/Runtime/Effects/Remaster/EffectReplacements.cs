@@ -74,6 +74,11 @@ namespace FFXU.Runtime.Effects.Remaster
         public abstract void Capture(Effects.EffectDrawView.Frame frame, Func<int, string> idOf, string level);
         /// <summary>Whether the classic draw <paramref name="draw"/> of the last <see cref="Capture"/> is hidden.</summary>
         public abstract bool SkipsDraw(int draw);
+        /// <summary>
+        /// A map change to <paramref name="level"/>. The new room's capture may already be read (its cards hidden and
+        /// stood in for); a filter that keyed itself to that level keeps it. Default: <see cref="EffectReplacement.Kill"/>.
+        /// </summary>
+        public virtual void KillForLevel(string level) => Kill();
     }
 
     /// <summary>
@@ -202,6 +207,7 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         public static void CaptureDraws(Effects.EffectDrawView.Frame frame, Func<int, string> idOf, string level)
         {
+            if (Filters.Count == 0) return;
             for (int i = 0; i < Filters.Count; i++)
                 if (FilterOn(Filters[i].Setting)) Filters[i].Filter.Capture(frame, idOf, level);
         }
@@ -233,7 +239,13 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>Switches the replacements registered with <paramref name="setting"/> on or off.</summary>
         public static void SetEnabled(string setting, bool on)
         {
+            bool was = IsEnabled(setting);
             Settings[setting] = on;
+            // lane B197: a per-draw replacement switched either way changes which of the shown capture's draws are
+            // hidden: build it again now (paused in the options, no new capture would come)
+            if (was != on)
+                foreach (var f in Filters)
+                    if (f.Setting == setting) { Effects.EffectsRuntime.Instance?.Draw?.RequestRebuild(); break; }
             if (on) return;
             foreach (var entry in Ordered) if (entry.Setting == setting) { entry.Handler.Kill(); entry.Active = false; }
             foreach (var f in Filters) if (f.Setting == setting) f.Filter.Kill();
@@ -437,11 +449,13 @@ namespace FFXU.Runtime.Effects.Remaster
             _lastTaken = 0;
         }
 
-        /// <summary>Everything showing off now (a map change).</summary>
-        public static void KillAll()
+        /// <summary>Everything showing off now (a map change to <paramref name="level"/>, or the master switch: null).</summary>
+        public static void KillAll(string level = null)
         {
             foreach (var entry in Ordered) { entry.Handler.Kill(); entry.Active = false; }
-            foreach (var f in Filters) f.Filter.Kill();
+            foreach (var f in Filters)
+                if (level != null) f.Filter.KillForLevel(level);
+                else f.Filter.Kill();
         }
     }
 }
