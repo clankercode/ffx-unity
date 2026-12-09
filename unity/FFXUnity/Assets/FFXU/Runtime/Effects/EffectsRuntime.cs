@@ -28,6 +28,7 @@ namespace FFXU.Runtime.Effects
         private long _decoded = -1;
         private int _capture = -1, _pending = -1, _models = -1;
         private int _clothActorRev = -1, _clothLookRev = -1, _clothDetailRev = -1;
+        private bool _clothOwnCamera;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -74,16 +75,19 @@ namespace FFXU.Runtime.Effects
             int actorRev = world.ActorClothRevision;
             int lookRev = Looks.LiveLook.Revision;
             int detailRev = Looks.ModelDetail.ModelDetailSettings.Revision;
+            bool ownCamera = GameStateView.OwnCamera;
             bool clothRebuild = ClothView.NeedsRebuild(
                 _pending, world.ModelsPending,
                 _models, world.Posed.Models,
                 _clothActorRev, actorRev,
                 _clothLookRev, lookRev,
-                _clothDetailRev, detailRev);
+                _clothDetailRev, detailRev,
+                _clothOwnCamera, ownCamera);
             if (Cloth.Tick(host.Game, view, world, clothRebuild))
             {
                 _pending = world.ModelsPending; _models = world.Posed.Models;
                 _clothActorRev = actorRev; _clothLookRev = lookRev; _clothDetailRev = detailRev;
+                _clothOwnCamera = ownCamera;
             }
             long end = Stopwatch.GetTimestamp();
             ClothAllocatedBytes = AllocCounter.Since(clothAlloc);

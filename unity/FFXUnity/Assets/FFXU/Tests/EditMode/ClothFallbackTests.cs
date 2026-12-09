@@ -883,5 +883,80 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(cut4);
             Assert.That(dt4, Is.EqualTo(0.0165f).Within(1e-4f));
         }
+
+        [Test]
+        public void NeedsRebuildTriggersOnOwnCameraSwitch()
+        {
+            Assert.IsFalse(ClothView.NeedsRebuild(0, 0, 5, 5, 1, 1, 2, 2, 3, 3, false, false));
+            Assert.IsTrue(ClothView.NeedsRebuild(0, 0, 5, 5, 1, 1, 2, 2, 3, 3, false, true));
+            Assert.IsTrue(ClothView.NeedsRebuild(0, 0, 5, 5, 1, 1, 2, 2, 3, 3, true, false));
+        }
+
+        [Test]
+        public void GameDrewSkipsRecordingWhenDisabledAndClearsStaleState()
+        {
+            var t = Sheet(3, 4);
+            var texels = new Vector4[2 * t.Count];
+            for (int i = 0; i < t.Count; i++) texels[2 * i] = texels[2 * i + 1] = new Vector4(i, -1f, 0f, 1f);
+            bool prevEnabled = ClothFallback.Enabled;
+            try
+            {
+                ClothFallback.Enabled = false;
+                var freshItem = new ClothView.Binding();
+                Assert.IsFalse(ClothFallback.GameDrew(freshItem, 10, texels, 0, t.Count, 50, room: 1));
+                Assert.IsNull(freshItem.Fallback, "when disabled, GameDrew does not allocate State or copy texels");
+
+                var st = Rig(t, out _);
+                st.Running = true;
+                st.OffScreen = true;
+                st.LastFrame = 10;
+                var item = new ClothView.Binding { Fallback = st };
+                ClothFallback.Enabled = true;
+                // frame gap (50 vs LastFrame 10): does not start a hand-off, and clears stale Running and OffScreen
+                Assert.IsFalse(ClothFallback.GameDrew(item, 10, texels, 0, t.Count, 50, room: 1));
+                Assert.IsFalse(st.Running, "stale Running cleared when game drives the surface");
+                Assert.IsFalse(st.OffScreen, "stale OffScreen cleared when game drives the surface");
+                Assert.IsTrue(st.HasGame);
+                Assert.AreEqual(1, st.GameRoom);
+
+                // restart in a new room (room 2) ignores HasGame from room 1 even within the 3-update grace
+                var results = new List<ClothFallbackJob.Result>();
+                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear();
+                Assert.IsTrue(ClothFallback.PoseNow(st));
+                ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(1f / 60f); ClothFallbackJob.BatchStart.Add(true);
+                ClothFallbackJob.Run(results);
+                ClothFallback.AfterJob(st, results[0], true, update: 11, fresh: false, room: 2);
+                Assert.IsFalse(st.StartedFromGame, "texels recorded in room 1 must not seed room 2");
+            }
+            finally { ClothFallback.Enabled = prevEnabled; }
+        }
+
+        [Test]
+        public void HandoffBlendReachesZeroContinuouslyOnFinalUpdate()
+        {
+            var t = Sheet(3, 4);
+            var st = Rig(t, out _);
+            for (int f = 0; f < 60; f++) Step(st, 1f / 60f);
+            st.LastFrame = 59;
+            var item = new ClothView.Binding { Fallback = st };
+            int free = t.Count - 1;
+            Assert.IsFalse(t.Pinned[free]);
+            Vector3 fallbackPos = st.X[free];
+            Vector3 gamePos = t.Rest[free];
+            var gameTexels = new Vector4[2 * t.Count];
+            for (int i = 0; i < t.Count; i++) gameTexels[2 * i] = gameTexels[2 * i + 1] = new Vector4(t.Rest[i].x, t.Rest[i].y, t.Rest[i].z, 1f);
+
+            Vector3 prevCur = fallbackPos;
+            for (uint u = 100; u < 100 + ClothFallback.HandoffUpdates; u++)
+            {
+                var tex = (Vector4[])gameTexels.Clone();
+                Assert.IsTrue(ClothFallback.GameDrew(item, u, tex, 0, t.Count, (int)(u - 40)));
+                Vector3 p = new Vector3(tex[2 * free].x, tex[2 * free].y, tex[2 * free].z);
+                Vector3 c = new Vector3(tex[2 * free + 1].x, tex[2 * free + 1].y, tex[2 * free + 1].z);
+                Assert.That(Vector3.Distance(p, prevCur), Is.LessThan(1e-4f), $"update {u}: prev matches previous update's cur");
+                prevCur = c;
+            }
+            Assert.That(Vector3.Distance(prevCur, gamePos), Is.LessThan(1e-4f), "final handoff update ends at exact game cloth position (k=0)");
+        }
     }
 }
