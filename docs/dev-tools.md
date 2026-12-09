@@ -1217,8 +1217,8 @@ one run) brings back B154's feathered dark band in Remastered; Classic never has
 "semibold or heavier ... stroke is okay but should only be outside. no shadow"): in Remastered they are Lato Bold with
 the dark stroke outside the glyph only and no shadow (`MessageView.HeavyStyle`). UI Toolkit centres
 `-unity-text-outline` on the glyph's edge, so the body label draws the stroke (a dark face and a 3.5 px dark outline)
-and a child label (`.message-fill`) draws the whole white glyph over it. Classic keeps B184's semibold, outlined and
-shadowed text.
+and a sibling label (`.message-fill`, inside `.message-body`) draws the whole white glyph over it. Classic keeps B184's
+semibold, outlined and shadowed text.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with

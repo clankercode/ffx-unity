@@ -291,9 +291,13 @@
     -unity-text-outline-color: rgba(6, 12, 18, 0.92);
     text-shadow: 1px 2px 3px rgba(0, 0, 0, 0.85);
 }
+/* review of lane B200: wrapper around Body and Fill so both share one Yoga layout pass with no frame lag */
+.message-body { margin-top: 3px; margin-bottom: 5px; }
+.message-body > .ui-copy { margin: 0; }
 /* lane B200: the Remastered bare line (MessageView.HeavyStyle, Lato Bold set in code): the stroke outside the glyph only,
    no shadow. UI Toolkit centres the outline on the glyph's edge, so the body draws the stroke alone (a dark face and a
-   dark outline: the glyph grown by half the outline) and its child .message-fill draws the whole white glyph on top */
+   dark outline: the glyph grown by half the outline) and its sibling .message-fill in .message-body draws the whole white
+   glyph on top */
 .message-bare.message-heavy Label {
     color: rgba(4, 8, 12, 0.94);
     -unity-text-outline-width: 3.5px;
@@ -301,7 +305,7 @@
     text-shadow: 0 0 0 rgba(0, 0, 0, 0);
 }
 .message-bare.message-heavy .message-fill {
-    position: absolute; margin: 0; white-space: normal; /* left/top/size from the body's box (MessageView.FitFill) */
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0; margin: 0; white-space: normal;
     color: #fbfbf6;
     -unity-text-outline-width: 0;
     -unity-text-outline-color: rgba(0, 0, 0, 0);
