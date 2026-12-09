@@ -73,6 +73,8 @@ namespace FFXU.Runtime.UI
             internal void Started() => _autoDone = true;
         }
 
+        private static readonly System.Func<bool> AutoSettingGetter = AutoSetting;
+
         private readonly Controller _controller = new Controller();
         private PanelSettings? _settings;
         private FontAsset? _font;
@@ -80,6 +82,14 @@ namespace FFXU.Runtime.UI
         private bool _visible;
         private bool _hovered;
         private bool _pressed;
+        private Key _shownKey = Key.None;
+
+        /// <summary>The button's label for the current Skip-a-movie binding (default: "Skip tutorial  (End / L3)").</summary>
+        internal static string FormatLabel(Key key)
+        {
+            string name = key == Key.None ? "" : FfxuKeys.KeyName(key);
+            return name.Length == 0 ? LabelText + "  (L3)" : LabelText + "  (" + name + " / L3)";
+        }
 
         internal bool IsVisible => _visible;
         internal Controller State => _controller;
@@ -110,7 +120,7 @@ namespace FFXU.Runtime.UI
                 && (CutsceneSkip.TutorialActive(s) || CutsceneSkip.TutorialGridOpen(s));
             bool skipping = pause != null && pause.Skipping;
             bool blocked = active && UiBlocked();
-            bool auto = _controller.Tick(active, skipping, blocked, AutoSetting, Time.realtimeSinceStartupAsDouble);
+            bool auto = _controller.Tick(active, skipping, blocked, AutoSettingGetter, Time.realtimeSinceStartupAsDouble);
             if (active && !skipping && !blocked)
             {
                 bool pressed = auto
@@ -119,7 +129,17 @@ namespace FFXU.Runtime.UI
                 if (pressed) Skip();
             }
             bool show = _controller.Visible;
+            if (!show && !_visible) return;
             if (show && _button == null) CreatePanel();
+            if (_button != null && show)
+            {
+                Key key = FfxuKeys.KeyOf(FfxuAction.SkipMovie);
+                if (key != _shownKey)
+                {
+                    _shownKey = key;
+                    _button.text = FormatLabel(key);
+                }
+            }
             if (_settings != null)
             {
                 SafeArea.SyncReference(_settings);
@@ -175,10 +195,11 @@ namespace FFXU.Runtime.UI
                     root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
             }
 
+            _shownKey = FfxuKeys.KeyOf(FfxuAction.SkipMovie);
             var button = new Button
             {
                 name = "skip-tutorial-button",
-                text = LabelText + "  (End / L3)",
+                text = FormatLabel(_shownKey),
                 focusable = false,
                 pickingMode = PickingMode.Position,
                 usageHints = UsageHints.DynamicColor,
