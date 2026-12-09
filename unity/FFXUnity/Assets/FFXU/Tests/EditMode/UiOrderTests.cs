@@ -102,16 +102,21 @@ namespace FFXU.Tests
         {
             var root = new VisualElement();
             var safe = Named("safe-area");
+            var scan = Named(UiOrder.ScanLayerName);
             var nameEntry = Named("name-entry-layer");
             var menu = UiOrder.MarkFront(Named("pause-layer"));
             var saves = UiOrder.MarkFront(Named("saves-layer"));
             var toast = UiOrder.MarkFront(Named("save-notice-safe"));
             var report = UiOrder.MarkFront(Named("pc-report-layer"));
-            root.Add(safe); root.Add(nameEntry); root.Add(menu); root.Add(saves); root.Add(toast); root.Add(report);
+            root.Add(safe); root.Add(scan); root.Add(nameEntry); root.Add(menu); root.Add(saves); root.Add(toast); root.Add(report);
             var late = Named("ui-pop"); root.Add(late);
 
-            // NameEntry settles any latecomers behind itself without ever moving over front layers
+            // NameEntry settles any latecomers behind itself without ever moving over front layers or ping-ponging with Scan
+            Assert.That(UiOrder.PlaceUnderFront(nameEntry), Is.False, "already under front tier even with battle-scan-safe present");
             Assert.That(UiOrder.Settle(nameEntry), Is.EqualTo(1));
+            Assert.That(UiOrder.PlaceUnderFront(nameEntry), Is.False, "no ping-pong on next frame");
+            Assert.That(UiOrder.Settle(nameEntry), Is.EqualTo(0), "no ping-pong settle on next frame");
+            Assert.That(root.IndexOf(scan), Is.LessThan(root.IndexOf(nameEntry)));
             Assert.That(root.IndexOf(late), Is.LessThan(root.IndexOf(nameEntry)));
             Assert.That(root.IndexOf(nameEntry), Is.LessThan(root.IndexOf(menu)));
             Assert.That(root.IndexOf(menu), Is.LessThan(root.IndexOf(toast)));
@@ -166,10 +171,10 @@ namespace FFXU.Tests
             Assert.That(UiOrder.PlaceUnderGameUi(modSafe), Is.False, "already under game UI: no second move");
 
             // Battle overlays (damage pops, target marks) insert over safe-area and under Scan and FrontNames.
-            var mark = UiOrder.AddUnderFront(root, Named("target-mark"));
+            var mark = UiOrder.AddUnderBattleModal(root, Named("target-mark"));
             var pop = Named("ui-pop"); root.Add(pop);
-            Assert.That(UiOrder.PlaceUnderFront(pop), Is.True);
-            Assert.That(UiOrder.PlaceUnderFront(pop), Is.False, "already under Scan/front: no second move");
+            Assert.That(UiOrder.PlaceUnderBattleModal(pop), Is.True);
+            Assert.That(UiOrder.PlaceUnderBattleModal(pop), Is.False, "already under Scan/front: no second move");
 
             Assert.That(root.IndexOf(modFull), Is.LessThan(root.IndexOf(resultsBackdrop)), "mod full sits under battle results backdrop");
             Assert.That(root.IndexOf(modSafe), Is.LessThan(root.IndexOf(safe)), "mod safe sits under game SafeArea");

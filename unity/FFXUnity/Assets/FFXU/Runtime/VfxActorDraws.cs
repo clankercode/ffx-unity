@@ -72,10 +72,10 @@ namespace FFXU.Runtime
             Parse(currentBytes, currentLength, _cur);
         }
 
-        internal static void Parse(byte[] b, int length, Dictionary<ushort, Entry> into)
+        internal static void Parse(byte[]? b, int length, Dictionary<ushort, Entry> into)
         {
             into.Clear();
-            if (length < 12 || b[0] != (byte)'V' || b[1] != (byte)'F' || b[2] != (byte)'X' || b[3] != (byte)'A') return;
+            if (b == null || length < 12 || length > b.Length || b[0] != (byte)'V' || b[1] != (byte)'F' || b[2] != (byte)'X' || b[3] != (byte)'A') return;
             int count = BitConverter.ToInt32(b, 8);
             for (int i = 0, at = 12; i < count && at + 8 <= length; i++, at += 8)
             {
