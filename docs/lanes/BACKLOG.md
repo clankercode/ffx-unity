@@ -733,7 +733,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
 - **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
   (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
 - **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
-  `saves-anywhere-2`** (Opus medium).
+  `saves-anywhere-2`** (Opus medium). **Landed 59766c88** (owner check 177; agy Neon review: land, 4 fixes with
+  tests). One order rule `SaveRules.NewestFirst` for every list (all kinds mixed, newest write first, stable ties);
+  the sphere's book tabs work after an Anywhere load and the save goes to the book on screen; Left/Right on the tabs
+  were swapped (pre-existing). Review fixes: an overwrite now always keeps its own book (27240d25), "Copy autosave
+  to a new slot" was disabled when a numbered save was newer (28285722), null and zone-less save times (ee8877c9),
+  live battle load-anywhere → sphere Classic save in `--selftest-save-books` (85674909). Save|Load|Quick 245/0/3,
+  x-boss self-test PASS, sweep 3/3. No follow-ups.
 - **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
 - **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
 - **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).

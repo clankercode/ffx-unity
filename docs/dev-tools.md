@@ -416,6 +416,23 @@ Two checks, each on a fresh data folder (`tools/xleft.sh run --headless -- ...` 
 
 Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
 
+### Both books after any load (lane B187)
+
+Every save list is newest first by when the save was written: in the Anywhere tab quick saves, numbered saves and the
+autosave are mixed by time, not grouped by kind (ties: quick saves first, then the higher Q number or slot;
+`SaveRules.NewestFirst`). A save sphere's screen opens on the book the game is in and switches books with Left/Right
+or the tabs, so a Classic save can be made after an Anywhere load and the reverse (the save goes to the book on screen;
+F12's Save now still writes the game's book).
+
+`--selftest-save-books --devsave=7` (fresh data folder, `--language=en --assume-focus`): quick save, load it (the game
+is now in the Anywhere book), talk to the sphere (Confirm; a walk to it if that brings no choice) and save on the
+Classic tab, then on the Anywhere tab; Esc → Saves
+must list the Anywhere tab newest first with the sphere's Save 1 above the older quick save. Then the reverse: load
+Classic Save 1 and save at the sphere on the Anywhere tab. Finally, enter a battle, load the Anywhere quick save from
+battle (load-anywhere), and save on the Classic tab at the sphere (verifying book isolation and no Classic `.png`).
+Pictures: `save-books-classic-tab-after-anywhere`, `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`,
+`save-books-anywhere-tab-after-classic`, `save-books-classic-tab-after-battle-load`; 400 s limit (`--selftest-timeout=S`).
+
 ## Room animation check
 
 `--selftest-room-anim=DIR` (with `--devsave=N`) walks to a room and writes what every drawn frame showed, at each frame rate cap asked for. Room 146 (bsyt03, the Monks' Chamber and its lamps) from developer save 8, on the test box's GPU:
