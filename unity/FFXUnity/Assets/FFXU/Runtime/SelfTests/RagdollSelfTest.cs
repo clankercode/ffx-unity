@@ -187,13 +187,14 @@ namespace FFXU.Runtime
                     if (body == null) { if (now - _since > 4) Finish(false, "no ragdoll was made for the KO"); break; }
                     // at rest: barely moving, at least two and a half seconds after the fall
                     if (now - _since < 2.5 || body.LastMotion > 3f || body.Rig is not { } rig) break;
-                    float lowest = rig.Lowest() - director.FloorHeight;
+                    float floorY = body.Floor;
+                    float lowest = rig.Lowest() - floorY;
                     var hips = rig.Hips(1);
                     var d = hips - director.Arena.Centre; d.y = 0;
                     float inside = director.Arena.Radius - d.magnitude;
-                    Verdict(Mathf.Abs(lowest) < 2.5f && hips.y > director.FloorHeight && inside > 0,
+                    Verdict(Mathf.Abs(lowest) < 2.5f && hips.y > floorY && inside > 0,
                         $"{(_step == Step.Refall ? "after the switch the body fell again and" : "the body")} came to rest on the floor (its lowest point {lowest:F2} from it, "
-                        + $"its hips {hips.y - director.FloorHeight:F1} above, joints apart at most {rig.Stretch():F2}), inside the arena ({inside:F1} from its edge); "
+                        + $"its hips {hips.y - floorY:F1} above, joints apart at most {rig.Stretch():F2}), inside the arena ({inside:F1} from its edge); "
                         + $"fastest {body.MostSpeed:F1} units/s, {director.Rescues} rescue(s) from under the floor");
                     _restAt = hips;
                     // the weapon in the hand: the blade's tip, as drawn, where the hand held it at the fall (a weapon drifting

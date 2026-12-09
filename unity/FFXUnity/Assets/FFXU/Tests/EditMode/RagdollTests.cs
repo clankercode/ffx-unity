@@ -628,5 +628,165 @@ namespace FFXU.Tests
             for (uint u = 0; u < 12; u++) paused.Record(100 + u, u < 6 ? u / 30.0 : 5 / 30.0, 60, p, r);
             Assert.That(paused.RunFrames, Is.EqualTo(6));
         }
+
+        // ---- battle floor placement and visible ground sampling (lane B192) ------------------------------------------
+
+        [Test]
+        public void FloorBoxCentersOnDistantBattleArenaAndCatchesARig()
+        {
+            // Exact kino02 (Sinspawn Gui) arena coordinates: Z = 3177..3248, well outside the old [-2000, +2000] origin box.
+            var party = new List<Vector3>
+            {
+                new Vector3(399.9f, 300.49f, 3247.5f),
+                new Vector3(427.1f, 300.49f, 3246.6f),
+                new Vector3(448.7f, 300.49f, 3235.5f),
+            };
+            var fighters = new List<Vector3>(party) { new Vector3(400.0f, 300.49f, 3100.0f) };
+            var layout = RagdollFloor.ComputeArena(party, fighters, party[1]);
+            var box = RagdollFloor.FloorBoxPose(layout.Centre, layout.PartyFloorY, layout.Radius);
+
+            Assert.That(box.Position.x, Is.EqualTo(layout.Centre.x).Within(1e-3f), "floor box centered on arena X");
+            Assert.That(box.Position.z, Is.EqualTo(layout.Centre.z).Within(1e-3f), "floor box centered on arena Z");
+            Assert.That(box.Position.y, Is.EqualTo(300.49f).Within(1e-3f));
+            Assert.That(Mathf.Abs(party[1].z - box.Position.z), Is.LessThan(box.Size.z * 0.25f), "party well inside floor box");
+
+            // Drop a real RagdollRig at kino02's coordinates and verify it comes to rest on the floor without sinking.
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var floorGo = new GameObject("kino02 floor"); scene.Owned.Add(floorGo);
+            floorGo.transform.position = box.Position;
+            var col = floorGo.AddComponent<BoxCollider>();
+            col.size = box.Size; col.center = box.Center;
+
+            var holder = new GameObject("kino02 fighter"); scene.Owned.Add(holder);
+            holder.transform.position = party[1];
+            holder.transform.rotation = Quaternion.Euler(0, 15, 8);
+            var bones = Bones(k, holder.transform, scene);
+            foreach (var arm in bones.Where(b => b.name == "arm")) arm.localRotation = Quaternion.Euler(0, 0, arm.localPosition.x < 0 ? 80 : -80);
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70);
+            var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+            rig.Sample(before, turn);
+            rig.Pose(before, turn, 1f / 30, 50);
+            Physics.SyncTransforms();
+            for (int step = 0; step < 60 * 4; step++)
+            {
+                Physics.Simulate(RagdollClock.Step);
+                if (step % 2 == 1) rig.Stepped();
+            }
+            Assert.That(rig.Lowest() - layout.PartyFloorY, Is.InRange(-1.5f, 1.5f), "resting on the distant kino02 floor");
+            Assert.That(rig.Hips(1).y - layout.PartyFloorY, Is.InRange(0.2f, 6f), "hips down on the floor, not sunk");
+            rig.Destroy();
+        }
+
+        [Test]
+        public void ArenaFloorUsesLowestGroundedPartyFootNotAverage()
+        {
+            // Jumping ally mid-attack must not raise the floor above grounded party members.
+            var jumpingParty = new List<Vector3>
+            {
+                new Vector3(0f, 0f, 0f),
+                new Vector3(20f, 16f, 0f),
+                new Vector3(-20f, 0f, 0f),
+            };
+            var jumpLayout = RagdollFloor.ComputeArena(jumpingParty, jumpingParty, jumpingParty[0]);
+            Assert.That(jumpLayout.PartyFloorY, Is.EqualTo(0f).Within(1e-3f));
+
+            // Underwater battle with staggered party elevations (stbv00_12: 37, 43, 70): floor must stay at lowest
+            // member (37), never at average (50) which would put the lower fighter 13 units inside the floor box.
+            var underwaterParty = new List<Vector3>
+            {
+                new Vector3(369f, 70f, -260f),
+                new Vector3(338f, 37f, -328f),
+                new Vector3(379f, 43f, -234f),
+            };
+            var uwLayout = RagdollFloor.ComputeArena(underwaterParty, underwaterParty, underwaterParty[0]);
+            Assert.That(uwLayout.PartyFloorY, Is.EqualTo(37f).Within(1e-3f));
+        }
+
+        [Test]
+        public void VisibleFloorSamplingSnapsFlatGroundBuildsRaisedStepsAndSkipsUnderwaterAndRoofs()
+        {
+            using var scene = new Scene();
+            var ownedAssets = new List<UnityEngine.Object>();
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            try
+            {
+            ClassicLibrary.Part MakeQuad(string name, float cx, float cz, float y, float halfSize, int renderQueue, bool flipDown = false)
+            {
+                var go = new GameObject(name); scene.Owned.Add(go);
+                var mf = go.AddComponent<MeshFilter>();
+                var mr = go.AddComponent<MeshRenderer>();
+                var shader = Shader.Find("Hidden/InternalErrorShader") ?? Shader.Find("Sprites/Default");
+                var mat = new Material(shader) { renderQueue = renderQueue };
+                ownedAssets.Add(mat);
+                mr.sharedMaterial = mat;
+                var mesh = new Mesh();
+                ownedAssets.Add(mesh);
+                mesh.SetVertices(new[]
+                {
+                    new Vector3(cx - halfSize, y, cz - halfSize),
+                    new Vector3(cx - halfSize, y, cz + halfSize),
+                    new Vector3(cx + halfSize, y, cz + halfSize),
+                    new Vector3(cx + halfSize, y, cz - halfSize),
+                });
+                // Left-handed Unity CW = upward normal (+Y)
+                mesh.SetTriangles(flipDown ? new[] { 0, 2, 1, 0, 3, 2 } : new[] { 0, 1, 2, 0, 2, 3 }, 0);
+                mesh.RecalculateBounds();
+                mf.sharedMesh = mesh;
+                return new ClassicLibrary.Part(mr, mesh, default, 0, 0);
+            }
+
+            // 1. Flat raised ground slightly above party feet (like kino03: party 300.0, visible mesh 300.48) + overhead roof.
+            var party = new List<Vector3> { new Vector3(190f, 300.0f, 3150f), new Vector3(225f, 300.0f, 3140f) };
+            var flatParts = new List<ClassicLibrary.Part>
+            {
+                MakeQuad("ridge", 200f, 3145f, 300.48f, 100f, 2000),
+                MakeQuad("roof-above-party", 200f, 3145f, 306.0f, 100f, 2000),
+                MakeQuad("transparent-water", 200f, 3145f, 301.2f, 100f, 3000),
+            };
+            var flatSample = RagdollFloor.SampleVisibleFloor(flatParts, party, new Vector3(207f, 300f, 3145f), 80f, 300.0f, verts, tris);
+            Assert.That(flatSample.HasGround, Is.True);
+            Assert.That(flatSample.PartyGroundY, Is.EqualTo(300.48f).Within(1e-2f), "snapped to opaque ground, ignoring transparent/roof");
+            Assert.That(flatSample.Uneven, Is.False, "flat ridge needs no extra MeshCollider");
+            Assert.That(tris.Count, Is.EqualTo(0));
+
+            // 2. Stepped/raised deck next to party (like slik02: deck 50.0, bow stairs 55.0): builds raised local mesh.
+            var deckParty = new List<Vector3> { new Vector3(0f, 50.0f, 120f) };
+            var steppedParts = new List<ClassicLibrary.Part>
+            {
+                MakeQuad("main-deck", 0f, 120f, 50.0f, 40f, 2000),
+                MakeQuad("bow-stairs", 0f, 175f, 55.0f, 15f, 2000),
+                MakeQuad("underside-ceiling", 0f, 175f, 56.0f, 15f, 2000, flipDown: true),
+            };
+            var stepSample = RagdollFloor.SampleVisibleFloor(steppedParts, deckParty, new Vector3(0f, 50f, 120f), 80f, 50.0f, verts, tris);
+            Assert.That(stepSample.HasGround, Is.True);
+            Assert.That(stepSample.Uneven, Is.True, "raised deck step detected");
+            Assert.That(stepSample.PartyGroundY, Is.EqualTo(50.0f).Within(1e-2f));
+            Assert.That(stepSample.MaxGroundY, Is.EqualTo(55.0f).Within(1e-2f));
+            Assert.That(stepSample.TriangleCount, Is.EqualTo(2), "keeps only the 2 raised upward-facing stair triangles");
+
+            // 3. Underwater swimmers high above seabed (lchb08: party 510, pool floor 500): HasGround false, stays at 510.
+            var swimParty = new List<Vector3> { new Vector3(-20f, 510.0f, 0f) };
+            var poolParts = new List<ClassicLibrary.Part> { MakeQuad("pool-bottom", 0f, 0f, 500.0f, 80f, 2000) };
+            var swimSample = RagdollFloor.SampleVisibleFloor(poolParts, swimParty, new Vector3(-20f, 510f, 0f), 80f, 510.0f, verts, tris);
+            Assert.That(swimSample.HasGround, Is.False);
+            Assert.That(swimSample.PartyGroundY, Is.EqualTo(510.0f).Within(1e-2f));
+            }
+            finally
+            {
+                foreach (var obj in ownedAssets) if (obj != null) UnityEngine.Object.DestroyImmediate(obj);
+            }
+        }
+
+        [Test]
+        public void RescueLiftClearsBothHipsAndLowestCapsuleAboveFloor()
+        {
+            // Upright buried body: hips at 296 (4 below floor 300), feet at 292 (8 below floor 300), size 18.
+            float lift = RagdollFloor.RescueLift(floorY: 300f, hipsY: 296f, lowestY: 292f, rigSize: 18f);
+            Assert.That(292f + lift, Is.GreaterThanOrEqualTo(300.5f - 1e-4f), "lowest capsule lifted clear of floor");
+            Assert.That(296f + lift, Is.GreaterThanOrEqualTo(300f + 0.15f * 18f - 1e-4f), "hips above floor");
+        }
     }
 }
