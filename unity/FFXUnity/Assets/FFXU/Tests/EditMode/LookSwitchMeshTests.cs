@@ -189,6 +189,21 @@ namespace FFXU.Tests.EditMode
                 string? clean = ClothView.AuditBinding(
                     binding, "c001#16", root.transform.position, texels, 4, 1f, false, mpb, uvs, tris, seen);
                 Assert.That(clean, Is.Null);
+
+                // Case 5: Displacement mode (cb.z == 1, high-detail hair/cloth) rejects huge displacement (> 20u) and accepts small ones.
+                mpb.SetVector(ClothBaseId, new Vector4(0f, 1f, 1f, 0f));
+                smr.SetPropertyBlock(mpb, 0);
+                for (int i = 0; i < 8; i++)
+                    texels[i] = new Vector4(0f, 35f, 0f, 1f);
+                string? bigDisp = ClothView.AuditBinding(
+                    binding, "c101#16", root.transform.position, texels, 4, 1f, true, mpb, uvs, tris, seen);
+                Assert.That(bigDisp, Is.Not.Null, "Huge displacement-mode cloth offset must be caught");
+                Assert.That(bigDisp, Does.Contain("cloth disp"));
+                for (int i = 0; i < 8; i++)
+                    texels[i] = new Vector4(0.1f, -0.2f, 0.05f, 1f);
+                string? smallDisp = ClothView.AuditBinding(
+                    binding, "c101#16", root.transform.position, texels, 4, 1f, true, mpb, uvs, tris, seen);
+                Assert.That(smallDisp, Is.Null);
             }
             finally
             {
@@ -226,6 +241,24 @@ namespace FFXU.Tests.EditMode
                 // Null target rejected too.
                 Assert.That(ClassicLibrary.SwapSkinnedMesh(smr, null), Is.False);
                 Assert.That(smr.sharedMesh, Is.SameAs(meshB));
+
+                // 0-bone blend-shape-only SMR (morphed map foliage) swaps cleanly and preserves blend-shape weights.
+                var meshNoBoneA = MakeSkinnedMesh("FoliageMorphA", boneCount: 0, clothVerts: 4, blendShapes: 1);
+                var meshNoBoneB = MakeSkinnedMesh("FoliageMorphB", boneCount: 0, clothVerts: 4, blendShapes: 1);
+                try
+                {
+                    smr.bones = System.Array.Empty<Transform>();
+                    smr.sharedMesh = meshNoBoneA;
+                    smr.SetBlendShapeWeight(0, 0.42f);
+                    Assert.That(ClassicLibrary.SwapSkinnedMesh(smr, meshNoBoneB), Is.True);
+                    Assert.That(smr.sharedMesh, Is.SameAs(meshNoBoneB));
+                    Assert.That(smr.GetBlendShapeWeight(0), Is.EqualTo(0.42f).Within(1e-4f));
+                }
+                finally
+                {
+                    Object.DestroyImmediate(meshNoBoneB);
+                    Object.DestroyImmediate(meshNoBoneA);
+                }
             }
             finally
             {

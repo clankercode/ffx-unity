@@ -671,6 +671,7 @@ namespace FFXU.Runtime
             }
         }
         private static float[] _blendWeightScratch = Array.Empty<float>();
+        private static readonly List<Matrix4x4> _bindposeScratch = new();
 
         /// <summary>
         /// Lane B188: safely swaps <paramref name="smr"/>'s <c>sharedMesh</c> to <paramref name="target"/>, rejecting
@@ -680,7 +681,9 @@ namespace FFXU.Runtime
         {
             if (smr == null || target == null) return false;
             if (ReferenceEquals(smr.sharedMesh, target)) return true;
-            int targetBinds = target.bindposes.Length;
+            _bindposeScratch.Clear();
+            target.GetBindposes(_bindposeScratch);
+            int targetBinds = _bindposeScratch.Count;
             if (targetBinds > 0 && smr.bones.Length != targetBinds) return false;
             var oldMesh = smr.sharedMesh;
             int saved = 0;

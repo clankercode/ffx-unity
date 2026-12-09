@@ -34,10 +34,6 @@ namespace FFXU.Runtime
     [DefaultExecutionOrder(260)]
     internal sealed class LookSwitchMeshSelfTest : MonoBehaviour
     {
-        private static readonly int ClothBaseId = Shader.PropertyToID("_ClothBase");
-        private static readonly int ClothUvId = Shader.PropertyToID("_ClothUV");
-        private static readonly int ClothTexId = Shader.PropertyToID("_ffx_cloth");
-
         // Owner report 2026-12-09_2348_mihn08 Free-camera vantage framing n216, n217, f051, f085, n130, c001.
         private static readonly Vector3 OwnerCamPos = new(-73.6f, 72.5f, 2483.1f);
         private static readonly Quaternion OwnerCamRot = Quaternion.Euler(14.8f, 139.3f, 0f);
@@ -60,12 +56,9 @@ namespace FFXU.Runtime
         private Quaternion _camRot = Quaternion.identity;
         private float _camFov = 55f;
         private readonly SelfTestInput _input = new();
-        private readonly SelfTestProgress _stall = new("LookSwitchMesh");
-        private readonly MaterialPropertyBlock _mpb = new();
         private Mesh? _bakeMesh;
         private readonly List<Vector3> _verts = new(4096);
         private readonly List<int> _tris = new(12288);
-        private readonly List<Vector4> _uvScratch = new(4096);
 
         private int _totalSwitches;
         private int _framesAudited;
@@ -605,9 +598,7 @@ namespace FFXU.Runtime
                     smr.BakeMesh(_bakeMesh, true);
                     _verts.Clear();
                     _bakeMesh.GetVertices(_verts);
-                    var l2w = smr.transform.localToWorldMatrix;
-                    // Note: BakeMesh(useScale:true) writes vertices in smr local space (with scale already applied if useScale:true,
-                    // wait: transform matrix rotates/translates into world space with unit scale).
+                    // BakeMesh(useScale:true) writes vertices in smr local space with scale already applied.
                     Matrix4x4 tr = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
 
                     float maxDist = 0f;

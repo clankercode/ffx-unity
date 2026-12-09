@@ -169,7 +169,7 @@ namespace FFXU.Runtime.Effects
             if (changed) renderer.sharedMaterials = materials;
         }
 
-        private static readonly MaterialPropertyBlock ResetBlock = new();
+        private static MaterialPropertyBlock _resetBlock;
 
         internal static void Unbind(List<Binding> bindings)
         {
@@ -186,14 +186,15 @@ namespace FFXU.Runtime.Effects
         internal static void ResetBindings(ClassicLibrary.Instance model)
         {
             if (model == null || model.Cloth.Count == 0) return;
+            var block = _resetBlock ??= new MaterialPropertyBlock();
             foreach (var item in model.Cloth)
             {
                 item.Base = int.MinValue;
                 item.Mode = 0;
                 if (item.Renderer == null) continue;
-                item.Renderer.GetPropertyBlock(ResetBlock, item.Submesh);
-                ResetBlock.SetVector(BaseId, Vector4.zero);
-                item.Renderer.SetPropertyBlock(ResetBlock, item.Submesh);
+                item.Renderer.GetPropertyBlock(block, item.Submesh);
+                block.SetVector(BaseId, Vector4.zero);
+                item.Renderer.SetPropertyBlock(block, item.Submesh);
             }
         }
 
@@ -396,6 +397,7 @@ namespace FFXU.Runtime.Effects
                 if (item.Base == int.MinValue && item.Mode == 0) continue;
                 item.Base = int.MinValue;
                 item.Mode = 0;
+                if (item.Renderer == null) continue;
                 item.Renderer.GetPropertyBlock(_block, item.Submesh);
                 _block.SetVector(BaseId, Vector4.zero);
                 item.Renderer.SetPropertyBlock(_block, item.Submesh);

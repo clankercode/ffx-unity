@@ -1976,8 +1976,10 @@ namespace FFXU.Runtime
         internal bool SetOverride(ushort slot, BodyOverride? over)
         {
             if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Bones == null) return false;
+            bool wasOwning = n.Override is { OwnsRoot: true };
             if (over == null && n.Override != null) n.Bones.Rest();
             n.Override = over;
+            if (wasOwning != (over is { OwnsRoot: true })) _actorClothRevision++;
             return true;
         }
 
