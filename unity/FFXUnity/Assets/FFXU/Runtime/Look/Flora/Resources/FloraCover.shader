@@ -58,17 +58,21 @@ Shader "Hidden/FFXU/Look/FloraCover"
         float3 ln = float3(i.n.x * ca - i.n.z * sa, i.n.y, i.n.x * sa + i.n.z * ca);
         float3 world = b.position + lp;
         float weight = i.c.r;
-        float amp = b.kind < .5 ? (sc * .60) : (sc * .20);
-        world += FoliageWindOffsetEx(world, weight * weight, b.seed, amp, b.kind < .5 ? .14 : .08);
+        bool isTuft = b.kind >= 1.5;
+        float amp = isTuft ? (sc * 1.10) : (b.kind < .5 ? (sc * .60) : (sc * .20));
+        float stiff = isTuft ? .05 : (b.kind < .5 ? .14 : .08);
+        world += FoliageWindOffsetEx(world, weight * weight, b.seed, amp, stiff);
 
         float3 baseRgb = g.rgb * b.colour.rgb * _MaterialColour.rgb * (1 + _Emissiveness.rgb);
-        float3 botanical = b.kind < .5 ? lerp(float3(.82, 1.18, .76), float3(.96, 1.12, .72), h2)
-                                       : lerp(float3(.80, 1.15, .82), float3(.92, 1.12, .74), h2);
+        float3 botanical = isTuft
+            ? lerp(float3(.88, 1.08, .68), float3(1.08, 1.05, .64), h2)
+            : (b.kind < .5 ? lerp(float3(.82, 1.18, .76), float3(.96, 1.12, .72), h2)
+                           : lerp(float3(.80, 1.15, .82), float3(.92, 1.12, .74), h2));
         float3 rgb = baseRgb * botanical * i.c.g;
         rgb = FoliageShade(rgb, world, normalize(ln), weight, b.seed, 1, .52, .62);
 
         o.world = world;
-        o.uv = i.uv;
+        o.uv = isTuft ? float2(-1, 0) : i.uv;
         o.colour = rgb;
         o.clip = TransformWorldToHClip(world);
         if (sc <= 0) o.clip = float4(2, 2, 2, 1);
@@ -78,10 +82,15 @@ Shader "Hidden/FFXU/Look/FloraCover"
     float4 CoverFrag(CoverVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
-        float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
-        clip(t.a - .42);
+        float3 atlasCol = float3(1, 1, 1);
+        if (i.uv.x >= 0)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+            clip(t.a - .42);
+            atlasCol = t.rgb * 1.32;
+        }
         float depth = -TransformWorldToView(i.world).z;
-        float3 c = i.colour * (t.rgb * 1.32);
+        float3 c = i.colour * atlasCol;
         c *= FfxuMapShadow(c, i.world, float3(0, 1, 0));
         c = Fog(c, depth);
         c = Curve(c * _ffx_colour_scale);
@@ -91,15 +100,21 @@ Shader "Hidden/FFXU/Look/FloraCover"
     float4 CoverDepthFrag(CoverVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
-        float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
-        clip(t.a - .42);
+        if (i.uv.x >= 0)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+            clip(t.a - .42);
+        }
         return 0;
     }
     float4 CoverDepthNormalsFrag(CoverVaryings i) : SV_Target
     {
         RoomSceneryClip(i.clip);
-        float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
-        clip(t.a - .42);
+        if (i.uv.x >= 0)
+        {
+            float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
+            clip(t.a - .42);
+        }
         return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));
     }
     ENDHLSL
