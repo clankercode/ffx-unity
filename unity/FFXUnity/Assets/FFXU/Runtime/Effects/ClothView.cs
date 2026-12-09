@@ -134,12 +134,13 @@ namespace FFXU.Runtime.Effects
             public Looks.ModelDetail.ClothRetargetMap.DisplacementGroup DisplacementGroup;
             // Lane B201: double-buffered evaluated high-detail texels for previous-update reuse (avoids re-evaluating
             // prev triangles on every update frame under Mono).
-            internal uint CacheUpdate0 = uint.MaxValue, CacheUpdate1 = uint.MaxValue;
+            internal bool CacheValid0, CacheValid1;
+            internal uint CacheUpdate0, CacheUpdate1;
             internal int CacheActor0 = -1, CacheActor1 = -1;
             internal int CacheRoom0 = -1, CacheRoom1 = -1;
             internal int CacheWeighted0, CacheWeighted1;
             internal Vector4[] CacheTexels0, CacheTexels1;
-            internal void InvalidateCache() { CacheUpdate0 = uint.MaxValue; CacheUpdate1 = uint.MaxValue; CacheWeighted0 = 0; CacheWeighted1 = 0; }
+            internal void InvalidateCache() { CacheValid0 = false; CacheValid1 = false; CacheWeighted0 = 0; CacheWeighted1 = 0; }
         }
 
         internal static void Bind(ClassicLibrary.Instance model, Renderer renderer, MeshExtras meta, Material[] materials, Surface[] surfaces, int[] primitives)
@@ -532,16 +533,16 @@ namespace FFXU.Runtime.Effects
                     int pi = interp ? prev.Find(a.Slot, -1, xfer.LowSurface) : -1;
                     var c = cur.Segments[ci];
                     var p = pi >= 0 ? prev.Segments[pi] : c;
-                    var pFrame = pi >= 0 ? prev : cur;
                     var binds = xfer.Binds;
                     int bindCount = binds.Length;
                     dirOffset = next - item.Surface.First;
                     Grow(ref _texels, 2 * (next + bindCount));
-                    Vector4[] curOut = EnsureSwappedTexels(item, a.Slot, cur.Update, cur, c, binds, out int curWeighted);
+                    uint keepForCur = pi >= 0 ? prev.Update : cur.Update;
+                    Vector4[] curOut = EnsureSwappedTexels(item, a.Slot, cur.Update, keepForCur, cur, c, binds, out int curWeighted);
                     Vector4[] prevOut;
                     if (pi >= 0)
                     {
-                        prevOut = EnsureSwappedTexels(item, a.Slot, prev.Update, prev, p, binds, out _);
+                        prevOut = EnsureSwappedTexels(item, a.Slot, prev.Update, cur.Update, prev, p, binds, out _);
                     }
                     else
                     {
@@ -586,14 +587,31 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
+        /// Lane B201: chooses which cache slot (0 or 1) to write for <paramref name="update"/>, never evicting a valid
+        /// slot matching <paramref name="keepUpdate"/> (so fetching <c>prev</c> can never overwrite <c>cur</c> in place
+        /// even when update numbers reset or wrap).
+        /// </summary>
+        internal static bool PickSwappedCacheSlot0(Binding item, int actorSlot, int room, uint keepUpdate)
+        {
+            bool keep0 = item.CacheValid0 && item.CacheUpdate0 == keepUpdate && item.CacheActor0 == actorSlot && item.CacheRoom0 == room;
+            bool keep1 = item.CacheValid1 && item.CacheUpdate1 == keepUpdate && item.CacheActor1 == actorSlot && item.CacheRoom1 == room;
+            if (keep0 && !keep1) return false;
+            if (keep1 && !keep0) return true;
+            bool slot0Stale = !item.CacheValid0 || item.CacheActor0 != actorSlot || item.CacheRoom0 != room;
+            bool slot1Stale = !item.CacheValid1 || item.CacheActor1 != actorSlot || item.CacheRoom1 != room;
+            return slot0Stale || (!slot1Stale && item.CacheUpdate0 < item.CacheUpdate1);
+        }
+
+        /// <summary>
         /// Lane B201: evaluates (or reuses cached) high-detail cloth texels for one update and one swapped surface.
         /// Pre-decodes the low-poly segment once and inlines barycentric evaluation, matching
-        /// <see cref="Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle"/> bit-for-bit.
+        /// <see cref="Looks.ModelDetail.HighDetailClothRetarget.EvalTriangle"/>.
         /// </summary>
         private Vector4[] EnsureSwappedTexels(
             Binding item,
             int actorSlot,
             uint update,
+            uint keepUpdate,
             Frame frame,
             Segment seg,
             Looks.ModelDetail.ClothRetargetMap.TriBind[] binds,
@@ -601,20 +619,17 @@ namespace FFXU.Runtime.Effects
         {
             int bindCount = binds.Length;
             int room = _roomGeneration;
-            if (item.CacheUpdate0 == update && item.CacheActor0 == actorSlot && item.CacheRoom0 == room && item.CacheTexels0 != null && item.CacheTexels0.Length >= bindCount)
+            if (item.CacheValid0 && item.CacheUpdate0 == update && item.CacheActor0 == actorSlot && item.CacheRoom0 == room && item.CacheTexels0 != null && item.CacheTexels0.Length >= bindCount)
             {
                 weightedCount = item.CacheWeighted0;
                 return item.CacheTexels0;
             }
-            if (item.CacheUpdate1 == update && item.CacheActor1 == actorSlot && item.CacheRoom1 == room && item.CacheTexels1 != null && item.CacheTexels1.Length >= bindCount)
+            if (item.CacheValid1 && item.CacheUpdate1 == update && item.CacheActor1 == actorSlot && item.CacheRoom1 == room && item.CacheTexels1 != null && item.CacheTexels1.Length >= bindCount)
             {
                 weightedCount = item.CacheWeighted1;
                 return item.CacheTexels1;
             }
-            // Pick an empty or stale (other actor/room) slot first, otherwise evict the older update so prev stays warm.
-            bool slot0Stale = item.CacheUpdate0 == uint.MaxValue || item.CacheActor0 != actorSlot || item.CacheRoom0 != room;
-            bool slot1Stale = item.CacheUpdate1 == uint.MaxValue || item.CacheActor1 != actorSlot || item.CacheRoom1 != room;
-            bool use0 = slot0Stale || (!slot1Stale && item.CacheUpdate0 < item.CacheUpdate1);
+            bool use0 = PickSwappedCacheSlot0(item, actorSlot, room, keepUpdate);
             frame.DecodeSegment(seg, ref _segPosCur, ref _segWtCur);
             Vector4[] dst;
             if (use0)
@@ -623,6 +638,7 @@ namespace FFXU.Runtime.Effects
                     item.CacheTexels0 = new Vector4[bindCount];
                 dst = item.CacheTexels0;
                 weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst);
+                item.CacheValid0 = true;
                 item.CacheUpdate0 = update;
                 item.CacheActor0 = actorSlot;
                 item.CacheRoom0 = room;
@@ -634,6 +650,7 @@ namespace FFXU.Runtime.Effects
                     item.CacheTexels1 = new Vector4[bindCount];
                 dst = item.CacheTexels1;
                 weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst);
+                item.CacheValid1 = true;
                 item.CacheUpdate1 = update;
                 item.CacheActor1 = actorSlot;
                 item.CacheRoom1 = room;
@@ -654,8 +671,13 @@ namespace FFXU.Runtime.Effects
             Looks.ModelDetail.ClothRetargetMap.TriBind[] binds,
             Vector4[] dst)
         {
-            int last = segCount - 1;
             int bindCount = binds.Length;
+            if (segCount <= 0)
+            {
+                for (int k = 0; k < bindCount; k++) dst[k] = new Vector4(0f, 0f, 0f, -1f);
+                return 0;
+            }
+            int last = segCount - 1;
             int weighted = 0;
             for (int k = 0; k < bindCount; k++)
             {
@@ -683,7 +705,7 @@ namespace FFXU.Runtime.Effects
                     float lenSq = cx * cx + cy * cy + cz * cz;
                     if (lenSq > 1e-6f)
                     {
-                        float s = h / MathF.Sqrt(lenSq);
+                        float s = h / Mathf.Sqrt(lenSq);
                         qx += cx * s;
                         qy += cy * s;
                         qz += cz * s;
@@ -691,8 +713,15 @@ namespace FFXU.Runtime.Effects
                 }
                 if (float.IsFinite(qx) && float.IsFinite(qy) && float.IsFinite(qz))
                 {
-                    if (w > 0f) weighted++;
-                    dst[k] = new Vector4(qx, qy, qz, w);
+                    if (!float.IsFinite(w))
+                    {
+                        dst[k] = Vector4.zero;
+                    }
+                    else
+                    {
+                        if (w > 0f) weighted++;
+                        dst[k] = new Vector4(qx, qy, qz, w);
+                    }
                 }
                 else
                 {

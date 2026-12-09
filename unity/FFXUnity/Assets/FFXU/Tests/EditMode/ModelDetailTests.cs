@@ -452,6 +452,22 @@ namespace FFXU.Tests.EditMode
                     Assert.AreEqual(-1f, dst[k].w);
                 }
             }
+
+            // NaN weight must sanitize to Vector4.zero (never upload NaN to GPU atlas).
+            var nanWeights = new float[] { float.NaN, 0.5f, 0.5f, 1.0f };
+            var nanBinds = new ClothRetargetMap.TriBind[] { new ClothRetargetMap.TriBind(0, 1, 2, 0.5f, 0.25f, 0.25f, 0f) };
+            var nanDst = new Vector4[1];
+            Assert.AreEqual(0, FFXU.Runtime.Effects.ClothView.EvalSwappedSurface(positions, nanWeights, positions.Length, nanBinds, nanDst));
+            Assert.AreEqual(Vector4.zero, nanDst[0]);
+
+            // Cache slot selection must protect keepUpdate even when update numbers jump backward (same-room reload).
+            var binding = new FFXU.Runtime.Effects.ClothView.Binding
+            {
+                CacheValid0 = true, CacheUpdate0 = 2, CacheActor0 = 1, CacheRoom0 = 3,
+                CacheValid1 = true, CacheUpdate1 = 501, CacheActor1 = 1, CacheRoom1 = 3,
+            };
+            // Fetching prev=1 while keeping cur=2 (in slot 0) must evict slot 1, not slot 0.
+            Assert.IsFalse(FFXU.Runtime.Effects.ClothView.PickSwappedCacheSlot0(binding, 1, 3, keepUpdate: 2));
         }
 
         private static void AddBone(
