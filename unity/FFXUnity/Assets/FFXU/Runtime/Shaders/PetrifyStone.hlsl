@@ -12,11 +12,13 @@ float3 FfxuApplyGameHsv(float3 rgb, float4 hsvScale)
     if (hsvScale.w < 0.0) return rgb;
     float minC = min(rgb.r, min(rgb.g, rgb.b));
     float maxC = max(rgb.r, max(rgb.g, rgb.b));
-    float v = maxC + 1e-6;
-    float s = (v - minC) / v + 1e-6;
+    float v = maxC;
+    float s = v > 1e-6 ? (v - minC) / v : 0.0;
     float newS = saturate(s + hsvScale.y * (1.0 / 256.0));
     float newV = saturate(v + hsvScale.z * (1.0 / 256.0));
-    return saturate(((rgb - v) * (newS / s) + v) * (newV / v));
+    float sRatio = s > 1e-6 ? (newS / s) : 0.0;
+    float3 outRgb = v > 1e-6 ? ((rgb - v) * sRatio + v) * (newV / v) : newV.xxx;
+    return saturate(outRgb);
 }
 
 float3 FfxuStoneHash3(float3 p)
@@ -117,7 +119,7 @@ void FfxuStoneSurface(
         float3 warp = float3(coarse - 0.5, medium - 0.5, fine - 0.5) * 0.38;
         float edge = FfxuStoneCrackEdge(sp * 0.58 + warp);
         float patchMask = smoothstep(0.28, 0.68, coarse);
-        crack = smoothstep(0.068, 0.012, edge) * patchMask * crackStrength;
+        crack = smoothstep(0.056, 0.012, edge) * patchMask * crackStrength;
     }
 
     // Derivative bump mapping (Mikkelsen surface gradient) for rough chiseled stone + recessed cracks.
@@ -136,14 +138,14 @@ void FfxuStoneSurface(
         float3 surfGrad = (r1 * dHdx + r2 * dHdy) / (det >= 0.0 ? absDet : -absDet);
         float gLen = length(surfGrad);
         if (gLen > 2.2) surfGrad *= (2.2 / gLen);
-        nStone = normalize(baseNormal - surfGrad * (0.48 * stoneW));
+        nStone = normalize(baseNormal - surfGrad * 0.38);
     }
     outNormal = normalize(lerp(baseNormal, nStone, stoneW));
 
     // Sculpted weathered limestone grey: preserve character facial/cloth luminance detail,
     // compress extremes into mineral range, add mottled mineral warmth/coolness, darken cracks.
     float luma = dot(albedo, float3(0.299, 0.587, 0.114));
-    float stoneLuma = lerp(0.15, 0.78, pow(saturate(luma), 0.90));
+    float stoneLuma = lerp(0.16, 0.78, pow(max(saturate(luma), 1e-6), 0.92));
     stoneLuma *= (0.84 + 0.32 * grain);
     stoneLuma *= lerp(1.0, 0.24, crack);
     float3 mineralTint = lerp(float3(0.84, 0.85, 0.83), float3(0.93, 0.92, 0.89), coarse);

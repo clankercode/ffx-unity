@@ -302,14 +302,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 bool ko = IsKo(b);
                 if (ko && body == null)
                 {
-                    if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot) && Fall(world, view, s, a, b.Index)) _frameBuilt = true;
+                    if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot) && !world.StoneLook.WasPetrified(a.Slot) && Fall(world, view, s, a, b.Index)) _frameBuilt = true;
                 }
                 else if (ko && body is { Returning: true })
                 {
                     // KO'd again on the way back: limp from where it is drawn. Its overrides stay on until the fall's own
                     // replace them (handing back in between would put the bones the game does not pose back to rest)
                     Release(world, body, keepOverrides: true);
-                    if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot) && Fall(world, view, s, a, b.Index)) _frameBuilt = true;
+                    if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot) && !world.StoneLook.WasPetrified(a.Slot) && Fall(world, view, s, a, b.Index)) _frameBuilt = true;
                     // what the new fall did not take over goes back to the game (all of it, when there was no fall)
                     Unhold(world, body);
                 }

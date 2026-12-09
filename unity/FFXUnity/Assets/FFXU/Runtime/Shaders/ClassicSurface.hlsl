@@ -302,7 +302,7 @@ float4 Frag(Varyings i):SV_Target {
     float3 lit=min(albedo*light,1);
     if (stoneW > 1e-4) {
         float3 viewDir = GetWorldSpaceNormalizeViewDir(i.world);
-        float rim = pow(1.0 - saturate(dot(n, viewDir)), 3.2);
+        float rim = pow(max(1.0 - saturate(dot(n, viewDir)), 1e-6), 3.2);
         lit = saturate(lit + float3(0.11, 0.115, 0.11) * (rim * stoneW));
     }
     lit=Fog(lit,depth);

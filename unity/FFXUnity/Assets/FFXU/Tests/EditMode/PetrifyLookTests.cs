@@ -142,6 +142,38 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void HeldPropInheritsStoneInRemasteredOnly()
+        {
+            var look = new ActorStoneLook();
+            ushort flags = ActorStoneLook.FlagHsvEnabled | ActorStoneLook.FlagHsvValid | ActorStoneLook.FlagStoneBattle;
+            var u = Encode(10, (0, flags, 0f, -256f, -64f, 0f));
+            look.LoadForTest(u, u.Length);
+            look.BeginFrame(inBattle: true, level: "kino04", gameTime: 0.0, paused: false, cut: true);
+            look.BeginFrame(inBattle: true, level: "kino04", gameTime: 0.45, paused: false, cut: false);
+
+            // Held prop slot 8 held by petrified slot 0: inherits stone surface + HSV in Remastered.
+            look.Evaluate(8, inBattle: true, classic: false, blend: 1f, cut: false, invScale: 1f, out var remHsv, out var remStone, holderSlot: 0);
+            Assert.That(remStone.x, Is.GreaterThan(0.99f));
+            Assert.That(remHsv.w, Is.GreaterThanOrEqualTo(0f));
+            Assert.That(remHsv.y, Is.EqualTo(-256f).Within(1e-3f));
+
+            // In Classic, held prop stays faithful to the game's per-instance HSV (no inherited stone).
+            look.Evaluate(8, inBattle: true, classic: true, blend: 1f, cut: false, invScale: 1f, out var clsHsv, out var clsStone, holderSlot: 0);
+            Assert.That(clsStone.x, Is.EqualTo(0f));
+            Assert.That(clsHsv.w, Is.LessThan(0f));
+
+            // IsDefault matches cleared state and rejects non-default HSV/stone.
+            Assert.That(ActorStoneLook.IsDefault(ActorStoneLook.DefaultHsv, Vector4.zero), Is.True);
+            Assert.That(ActorStoneLook.IsDefault(remHsv, remStone), Is.False);
+
+            // WasPetrified tracks previous update so same-update shatter cannot ragdoll.
+            var cleared = Encode(11);
+            look.LoadForTest(cleared, cleared.Length, u, u.Length);
+            Assert.That(look.IsPetrified(0), Is.False);
+            Assert.That(look.WasPetrified(0), Is.True);
+        }
+
+        [Test]
         public void BattlerInfoExposesStoneFlagBit()
         {
             var b = new BattlerInfo { Flags = 0x20 };

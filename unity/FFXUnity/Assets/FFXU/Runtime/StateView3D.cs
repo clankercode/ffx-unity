@@ -350,6 +350,8 @@ namespace FFXU.Runtime
             UpdateObjects(view, s);
             BenchProbe.End("objects/total", objectsProbe);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            // lane B193: read current update's HSV/Petrify before BeforeActors (RagdollDirector) checks IsSlotPetrified
+            _stoneLook.Read(host.Game, view.Decoded, s.Update);
             BeforeActors?.Invoke(this, view);
             long actorsProbe = BenchProbe.Begin();
             UpdateActors(view);
@@ -1872,7 +1874,10 @@ namespace FFXU.Runtime
                     ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, _hidden.Mask(a.Slot));
                     n.HiddenApplied = _hidden.Apply(n.Instance, mask, n.HiddenApplied);
                 }
-                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied);
+                int stoneHolder = (!Looks.LiveLook.Classic && inBattle && a.Parent >= 0 && _stoneLook.HasActiveTransitions && !ActorGroup.Disabled)
+                    ? ActorGroup.HolderOf(snapActors, a.Slot, UI.Battle.BattleData.Shared.View)
+                    : -1;
+                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, stoneHolder);
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -2425,9 +2430,12 @@ namespace FFXU.Runtime
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
             Effects.ClothView.ResetBindings(n.Instance);
-            ActorStoneLook.ResetModel(n.Instance);
-            n.HsvApplied = ActorStoneLook.DefaultHsv;
-            n.StoneApplied = Vector4.zero;
+            if (!ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied))
+            {
+                ActorStoneLook.ResetModel(n.Instance);
+                n.HsvApplied = ActorStoneLook.DefaultHsv;
+                n.StoneApplied = Vector4.zero;
+            }
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();
