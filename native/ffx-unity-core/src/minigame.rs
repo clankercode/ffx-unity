@@ -23,6 +23,13 @@
 //! but its interactive drills jump to map 356 (`bltz0006`), which the booster's table leaves out (as is `bltz0002`,
 //! map 352, an unused copy). Matching those events by name covers all of them.
 //!
+//! Lane B190 (speed-fixes) takes blitzball back out (the owner, 2026-12-10: "blitzball is one of the minigames where
+//! it changes to 1x, but we shouldn't do that for blitzball. the player probably wants it fast"). Matches and the
+//! tutorial drills run at the player's speed: while the game's blitzball flag (`g_AtelEventBltzFlag`) is set, a map of
+//! the booster's table (62, 355) is not a hold, and [`BLITZ`] stays defined but off ([`BLITZ_HOLDS`]). FFXU's speed
+//! is the host clock, not the PC booster, so the booster's own table never forced x1 by itself: only this rule
+//! followed it. The chase of Sin (385) and Home's escape keep their x1.
+//!
 //! Lane B177 (minigames-1x-3) adds the timed scenes with neither a clock nor a raw-pad loop. Two shapes, from a
 //! census of the 329 events and 361 monster scripts:
 //! - a challenge loop ([`CHALLENGE`]): a loop that waits a frame, reads the player live (the held pad, the stick or
@@ -75,7 +82,10 @@ pub const BOOSTER_MAGIC: u8 = 4;
 /// cactuars).
 pub const CLOCK: u8 = 5;
 /// A blitzball match or tutorial drill event runs (covers maps outside the booster's table, such as `bltz0006` map 356).
+/// Off since lane B190 ([`BLITZ_HOLDS`]); the number stays reserved.
 pub const BLITZ: u8 = 6;
+/// Whether blitzball holds x1 (lane B170) or runs at the player's speed (lane B190, the owner, 2026-12-10).
+pub const BLITZ_HOLDS: bool = false;
 /// A field worker runs a challenge loop: it reads the player each frame and starts a battle on a fail (Gagazet's
 /// ring throw, the icicles inside Sin).
 pub const CHALLENGE: u8 = 7;
@@ -133,6 +143,8 @@ pub struct Inputs {
     pub clock: bool,
     /// A blitzball match's event runs.
     pub blitz: bool,
+    /// The game's blitzball flag is set (`g_AtelEventBltzFlag`: a `bltz*` event is loaded).
+    pub blitz_loaded: bool,
     /// A worker is inside a challenge loop ([`challenge_loops`]).
     pub challenge: bool,
     /// A guard that starts a battle on touch is walking ([`patrol_ranges`]).
@@ -150,7 +162,9 @@ pub fn reason(i: &Inputs) -> u8 {
     if i.overdrive != crate::overdrive::NONE {
         return OVERDRIVE;
     }
-    if ffx_pcui::spdctrl::map_excluded(i.map, i.in_battle, i.excluded_maps, || i.story) {
+    // blitzball's maps are in the booster's table; since B190 they run at the player's speed
+    if ffx_pcui::spdctrl::map_excluded(i.map, i.in_battle, i.excluded_maps, || i.story) && (BLITZ_HOLDS || !i.blitz_loaded)
+    {
         return BOOSTER_MAP;
     }
     if i.in_battle
@@ -161,7 +175,7 @@ pub fn reason(i: &Inputs) -> u8 {
     if i.clock {
         return CLOCK;
     }
-    if i.blitz {
+    if BLITZ_HOLDS && i.blitz {
         return BLITZ;
     }
     if i.challenge {
@@ -445,10 +459,15 @@ fn is_blitz_match_event(name: &[u8]) -> bool {
     base == b"bltz0006"
 }
 
+/// Whether the game's blitzball flag is set (a `bltz*` event is loaded).
+fn blitz_loaded<S: crate::battle::Source>(src: &S) -> bool {
+    let mut flag = [0u8; 1];
+    src.read(crate::blitz::BLTZ_FLAG, &mut flag) && flag[0] != 0
+}
+
 /// Whether a blitzball match's event runs: the game's `bltz` flag and a match/drill event's name.
 fn blitz_event<S: crate::battle::Source>(src: &S) -> bool {
-    let mut flag = [0u8; 1];
-    if !src.read(crate::blitz::BLTZ_FLAG, &mut flag) || flag[0] == 0 {
+    if !blitz_loaded(src) {
         return false;
     }
     let mut name = [0u8; 32];
@@ -568,7 +587,8 @@ impl Watch {
             overdrive: crate::overdrive::window().kind,
             raw_pad: f.raw.is_some(),
             clock: f.clock.is_some(),
-            blitz: self.upto >= 170 && blitz_event(arena),
+            blitz: BLITZ_HOLDS && self.upto >= 170 && blitz_event(arena),
+            blitz_loaded: blitz_loaded(arena),
             challenge: f.challenge.is_some(),
             patrol: f.patrol.is_some(),
             conveyor: f.conveyor.is_some(),
@@ -970,12 +990,18 @@ mod tests {
 
     #[test]
     fn game_clocks_and_blitzball_matches_are_mini_games() {
-        // the tutorial drills play in map 356 (bltz0006), outside the booster's table
-        let drill = Inputs { map: 356, ..base() };
-        assert_eq!(reason(&drill), NONE, "B163 alone");
-        assert_eq!(reason(&Inputs { blitz: true, ..drill }), BLITZ);
-        // map 62 (real matches, bltz0000) keeps its booster reason
-        assert_eq!(reason(&Inputs { map: 62, blitz: true, ..base() }), BOOSTER_MAP);
+        // lane B190: blitzball runs at the player's speed (matches in map 62, the tutorial in 355, its drills in 356)
+        let drill = Inputs { map: 356, blitz_loaded: true, ..base() };
+        assert_eq!(reason(&drill), NONE, "the drills");
+        assert_eq!(reason(&Inputs { blitz: true, ..drill }), NONE, "the marker is kept but off");
+        let pool = Inputs { map: 62, blitz_loaded: true, ..base() };
+        assert_eq!(reason(&pool), NONE, "a match: the booster's table no longer holds x1 here");
+        assert_eq!(reason(&Inputs { map: 355, ..pool }), NONE, "the tutorial's first room");
+        // the booster's other maps keep x1 (the flag is set only while a bltz* event is loaded, never there)
+        assert_eq!(reason(&Inputs { map: 385, ..base() }), BOOSTER_MAP, "the chase of Sin");
+        assert_eq!(reason(&Inputs { map: 0x118, story: 0x71e, ..base() }), BOOSTER_MAP, "Home's escape");
+        // a timed game in the pool still holds (none exists; the older reasons keep their order)
+        assert_eq!(reason(&Inputs { raw_pad: true, ..pool }), RAW_PAD);
         // the Calm Lands (map 0xdf) with the trainer's clock running
         let calm = Inputs { map: 0xdf, ..base() };
         assert_eq!(reason(&calm), NONE, "walking the Calm Lands");
@@ -983,6 +1009,17 @@ mod tests {
         // the older reasons come first
         assert_eq!(reason(&Inputs { clock: true, raw_pad: true, ..calm }), RAW_PAD);
         assert_eq!(reason(&Inputs { clock: true, blitz: true, ..calm }), CLOCK);
+    }
+
+    #[test]
+    fn blitzball_runs_at_the_players_speed() {
+        // the owner's report (2026-12-10): map 62, event bl/bltz0000, x2; the log said "x1 for a booster map"
+        assert_eq!(reason(&Inputs { map: 62, blitz: true, blitz_loaded: true, ..base() }), NONE);
+        // the flag is the game's own, read from memory: set means a bltz* event is loaded
+        assert!(blitz_loaded(&event(1, b"bl/bltz0000")));
+        assert!(!blitz_loaded(&event(0, b"bl/bltz0000")));
+        // without the flag, map 62 is still the booster's map (no blitzball event loaded)
+        assert_eq!(reason(&Inputs { map: 62, ..base() }), BOOSTER_MAP);
     }
 
     /// The icicles' shape (sins0500 w7 e1): each frame, the player's distance; close enough starts a battle; wait a
@@ -1363,7 +1400,7 @@ mod tests {
         // every older reason keeps its number and comes first
         assert_eq!(reason(&Inputs { challenge: true, raw_pad: true, ..gagazet }), RAW_PAD);
         assert_eq!(reason(&Inputs { challenge: true, clock: true, ..gagazet }), CLOCK);
-        assert_eq!(reason(&Inputs { patrol: true, blitz: true, ..gagazet }), BLITZ);
+        assert_eq!(reason(&Inputs { patrol: true, blitz: true, ..gagazet }), PATROL, "blitzball no longer holds (B190)");
         assert_eq!([RAW_PAD, OVERDRIVE, BOOSTER_MAP, BOOSTER_MAGIC, CLOCK, BLITZ, CHALLENGE, PATROL], [1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
