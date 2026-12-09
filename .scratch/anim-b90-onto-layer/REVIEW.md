@@ -71,8 +71,8 @@ gap the lane left open, is now measured live and passes (check 7).
      was silent in this window.
    - Developer save 14 (ptkl14) had only a silent Tidus. Developer save 80 (mcfr11) had 5 silent party members,
      PASS.
-   - Extra coverage runs on developer saves 71, 13 and 102 were still running when I wrote this. They are optional
-     (the lead said not to wait), and their results are not in this file.
+   - The extra coverage runs then finished, all PASS with no one speaking: developer saves 71 (bvyt04, Tidus), 13
+     (ptkl01, Tidus and Wakka) and 102 (hiku08, 4 party members). 6/6 hunt runs PASS, 0 failures.
    - Yuna's jaw element 64 matches c002.rig.json's `Jaw` bone and socket 13.
 8. **Cost: no re-bench.**
    - Swapped actors get only the follower pass, and only on rigs that have followers. The binding search is O(n²)
