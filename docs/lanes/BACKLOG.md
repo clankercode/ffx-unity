@@ -727,6 +727,22 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`.
+- **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
+  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
+- **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
+  `saves-anywhere-2`** (Opus medium).
+- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
+- **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
+- **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).
+  **Lane B190 `speed-fixes`** (Opus medium).
+- **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
+- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
+- **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
+  own Neon session; left for it.
+
 ## Owner bug reports 2026-12-09 (B169 review run, B170 run)
 
 - **Back faces on stand-in heads and see-through fiends** (Water Flan). **Lane B174 `backfaces`** (Opus; brief
@@ -783,6 +799,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   clip by path after the check; B62 readers share the blocking-read shape (`ModHost.cs:283/329/360`,
   `ModHost.Api2.cs:292/588/594`); other `JsonUtility` uses need a depth guard; the in-step pose check needs an
   assertion that doesn't share the job's formula; lane 9 (root/Hips translation) and lane 10 (authoring, IK).
+- **Mini-games at ×1, part 3** (B170 follow-up; owner "yes to bevelle conveyor"). **Lane B177 `minigames-1x-3`**
+  (Opus, two agents; brief `docs/lanes/briefs/B177-minigames-1x-3.md`). **Landed 8e5f43a6** (owner check 174; agy
+  Neon review: land, 2 commits: header/ABI/GameHost docs for reason 9, conveyor lifecycle + short-script tests).
+  Reason 7 per-frame challenge loops (Gagazet ring throw `mtgz0700` w22, Sin icicles `sins0500` w7-w22), 8 patrols
+  (Macalania escape guards `mcyt0000` w11-w16), 9 the Bevelle conveyor (`bvyt1100` w15 e7 arms junctions w41-w51;
+  ×1 from the first arm to the entry's end, `WaitFrames`-only station loops cut out). State stays a u32, no ABI
+  change. Census over 391 event and 361 monster scripts: no false positives. Native 426/0/2, filtered EditMode
+  40/40, sweep 3/3; live x-boss conveyor drops to ×1 on the sign and holds, cloister room 182 stays ×2; scan
+  13-43 µs. Not seen live: the conveyor's return to ×2 (the self-test can't steer), the ring throw and an active
+  patrol (bytecode census and unit tests only).
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 
