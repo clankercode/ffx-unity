@@ -879,7 +879,7 @@ namespace FFXU.Runtime.Looks.Fire
             return centers;
         }
 
-        private static IEnumerator LoadDevSave(GameHost host, int save, Func<bool> late, Action<string?> onError)
+        internal static IEnumerator LoadDevSave(GameHost host, int save, Func<bool> late, Action<string?> onError)
         {
             var game = host.Game!;
             string? prevLevel = host.View.Current?.World.Level;
@@ -921,7 +921,7 @@ namespace FFXU.Runtime.Looks.Fire
             onError($"timeout_at_{host.View.Current?.World.Map}_{host.View.Current?.World.Level}");
         }
 
-        private static IEnumerator WarpToMap(GameHost host, int targetMap, int entrance, Func<bool> late, Action<string?> onError)
+        internal static IEnumerator WarpToMap(GameHost host, int targetMap, int entrance, Func<bool> late, Action<string?> onError)
         {
             var game = host.Game!;
             if (host.View.Current?.World.Map == targetMap)
