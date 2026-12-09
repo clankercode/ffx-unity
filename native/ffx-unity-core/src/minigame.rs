@@ -1165,7 +1165,9 @@ mod tests {
         assert_eq!(rides, ride);
         assert!(inside(&rides, ride_pc), "waiting out a frame-counted segment is the ride");
         assert!(!inside(&rides, station_pc), "waiting at a station with the player in control is not");
-        assert!(!inside(&rides, start_pc), "waiting for the start is not");
+        assert!(!inside(&rides, start_pc), "waiting for the start (or after a fall-off restart) is not");
+        assert!(!inside(&rides, 0), "another worker or parked entry before the director is not");
+        assert!(!inside(&rides, ride.last().unwrap().end), "after the director entry ends it is over");
         // no older marker sees the conveyor
         for m in [raw_pad_loops, clock_loops, challenge_loops, patrol_ranges] {
             assert!(m(&s).is_empty());
@@ -1183,6 +1185,88 @@ mod tests {
         assert!(none(Belt { read: 0x0121, ..BELT }));
         // a worker that only disarms a junction (a dialog around the step-on trigger) runs no ride
         assert!(none(Belt { arm: 0, ..BELT }));
+    }
+
+    #[test]
+    fn short_and_odd_scripts_do_not_panic_in_any_marker() {
+        let markers: [Marker; 5] = [raw_pad_loops, clock_loops, challenge_loops, patrol_ranges, conveyor_rides];
+        assert!(Script::parse(block(&[], &[0], &[])).is_err());
+        // single-instruction, two-instruction, and out-of-range label/worker operands
+        let cases: Vec<Vec<u8>> = vec![
+            block(&[by_name("end").unwrap()], &[0], &[]),
+            {
+                let mut a = Asm::default();
+                a.op("pushimm", Some(0)).op("func_facc", Some(STOP_MOVE_ALL));
+                block_of(3, &a.0, &[0, 0, 0, 0, 0, 0], &[])
+            },
+            {
+                let mut a = Asm::default();
+                a.op("pushimm", Some((-1i16) as u16))
+                    .op("func_facc", Some(STOP_MOVE_ALL))
+                    .op("pushimm", Some(999))
+                    .op("pushimm", Some(1))
+                    .op("func_facc", Some(TRIGGER_SET_ACTIVE))
+                    .op("jmp", Some(99))
+                    .op("end", None);
+                block_of(1, &a.0, &[0, 0, 0, 0, 0, 0], &[])
+            },
+        ];
+        for bytes in cases {
+            let s = Script::parse(bytes).expect("script");
+            for m in markers {
+                assert!(m(&s).is_empty());
+            }
+        }
+    }
+
+    /// Real bvyt1100 bytecode check: w15 e1 (parked before stepping on), w15 e7's start/restart wait before the first
+    /// junction arm, and every station/finish ControlEnable wait loop are outside the ride ranges, while the armed
+    /// segments are inside.
+    #[test]
+    fn bevelle_conveyor_ride_excludes_start_stations_and_finish_park() {
+        let test = "minigame::bevelle_conveyor_ride_excludes_start_stations_and_finish_park";
+        let Some(game_dir) = crate::test_support::game_dir(test) else { return };
+        let importer = ffx_import::Importer::open(&game_dir).expect("open importer");
+        let table = importer.map_table();
+        let ev = table
+            .levels
+            .iter()
+            .flat_map(|l| l.events.iter())
+            .find(|e| e.name.eq_ignore_ascii_case("bvyt1100"))
+            .expect("bvyt1100 in map table");
+        let c = ffx_script::Container::parse(importer.read(&ev.script).expect("read bvyt1100")).expect("parse");
+        let rides = conveyor_rides(&c.script);
+        assert!(!rides.is_empty());
+        let w15 = &c.script.workers()[15];
+        let code = c.script.decode(w15.range.clone()).expect("decode w15");
+        // e1 parks on WaitForever before the player approaches the conveyor
+        let e1 = entry_range(w15, w15.entries[1]);
+        let e1_wait = code.iter().find(|i| e1.contains(&i.offset) && native_of(i) == Some(WAIT_FOREVER)).unwrap();
+        assert!(!inside(&rides, e1_wait.offset), "parked w15 e1 must stay outside the ride");
+        // e7: pre-arm wait loop (where fall-off/restart also returns via jmp l0) is before the first junction arm
+        let e7 = entry_range(w15, w15.entries[7]);
+        let e7_code: Vec<&ffx_script::Instr> = code.iter().filter(|i| e7.contains(&i.offset)).collect();
+        let first_wait = e7_code.iter().position(|i| native_of(i) == Some(WAIT_FRAMES)).unwrap();
+        assert!(!inside(&rides, e7_code[first_wait + 1].offset), "start/restart wait must stay outside the ride");
+        // every ControlEnable in e7 (7 intermediate stations + final-floor park) immediately enters a WaitFrames loop
+        // whose wait PC must be cut out of the ride
+        let mut stations = 0;
+        for (idx, ins) in e7_code.iter().enumerate() {
+            if native_of(ins) == Some(0x005d) {
+                stations += 1;
+                let wait = e7_code[idx + 1..]
+                    .iter()
+                    .position(|i| native_of(i) == Some(WAIT_FRAMES))
+                    .expect("WaitFrames after ControlEnable");
+                let wait_pc = e7_code[idx + 1 + wait + 1].offset;
+                assert!(!inside(&rides, wait_pc), "station/finish wait after ControlEnable #{stations} must be outside");
+            }
+        }
+        assert_eq!(stations, 8, "7 intermediate stations + final-floor park");
+        // moving segment after the first WaitFrames(20) post-arm is inside the ride
+        let first_ride_wait = e7_code.iter().skip(first_wait + 1).position(|i| native_of(i) == Some(WAIT_FRAMES)).unwrap();
+        let ride_pc = e7_code[first_wait + 1 + first_ride_wait + 1].offset;
+        assert!(inside(&rides, ride_pc), "active moving segment after first arm must be inside the ride");
     }
 
     /// One marker's code ranges in a script.
