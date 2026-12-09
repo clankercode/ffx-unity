@@ -1076,8 +1076,14 @@ B177: a loop that waits, reads the player live with `PadIsHeld`/`PadHeld`/the st
 w7-w22), 8 a patrol (a character worker whose touch entry e5 starts a battle, while it runs an entry that calls
 `MoveStart`: the six Macalania Temple escape guards `mcyt0000` w11-w16). Census (329 events, 361 monster scripts):
 `minigame::tests::only_the_ring_throw_the_icicles_and_the_temple_guards_are_challenges_or_patrols` and
-`minigame::tests::no_monster_script_matches_a_field_marker`. Bevelle's moving floor (`bvyt1100`) is a hold-to-step
-push like the cloister pedestals (no fail, battle or clock): not a mini-game.
+`minigame::tests::no_monster_script_matches_a_field_marker`. 9 the conveyor (the owner, 2026-12-09: the Bevelle
+Cloister's moving floor `bvyt1100`): a director entry (w15 e7) arms junction triggers, workers whose touch entry e5 reads
+the held pad (`PadIsHeld`/`PadHeld`) and stops another worker's moves (`WorkerStopMoveAll`), and moves the player and
+the platform in frame-counted segments, so a turn is a press window that halves at x2. The reason holds from the
+director's first `WorkerTriggerSetActive(junction, 1)` to its entry's end, except in loops that only wait (the station
+waits with the player in control and the park after the last stop). Stepping on (hold a direction 20 frames) and the
+cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_bevelle_conveyor_is_a_conveyor_ride`
+(bvyt1100 w15 only). `FFXU_MINIGAME_PROFILE=b177` drops only the conveyor's marker (the "before" of its cost).
 
 - `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
   [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]
@@ -1091,9 +1097,9 @@ push like the cloister pedestals (no fail, battle or clock): not a mini-game.
   (tutorial drill; a match ignores the warp out, so it runs to the timeout).
   Inside Sin's icicles: `--devsave=108 --minigame-warp=324,0 --minigame-expect=7 --minigame-leave=322,0`.
   No developer save starts a clock game in one talk; reason 5 is covered by the native tests.
-- `--minigame-profile[=b163|b170]`: the observer logs its time per update every 600 updates (`ffxu minigame profile
-  (bNNN)`: mean, p50, p99, max in ns); `=b163` reads only B163's markers and `=b170` B163's and B170's, the "before" of a
-  cost comparison.
+- `--minigame-profile[=b163|b170|b177]`: the observer logs its time per update every 600 updates (`ffxu minigame profile
+  (bNNN)`: mean, p50, p99, max in ns); `=b163` reads only B163's markers, `=b170` B163's and B170's, and `=b177` all
+  but the conveyor, the "before" of a cost comparison.
 
 ## Blitzball (lane B154)
 
