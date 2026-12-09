@@ -50,6 +50,7 @@ namespace FFXU.Runtime.SelfTests
         private Vector3[] _now = System.Array.Empty<Vector3>(), _axes = System.Array.Empty<Vector3>(), _probe = System.Array.Empty<Vector3>();
         private float[] _det = System.Array.Empty<float>();
         private uint _lastUpdate = uint.MaxValue;
+        private string _lastLevel = "";
         private float _alpha = -1f;
         internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults, GameSwitches;
         /// <summary>
@@ -124,22 +125,29 @@ namespace FFXU.Runtime.SelfTests
         internal void NewScene() { _tracks.Clear(); _lastUpdate = uint.MaxValue; }
 
         /// <summary>One frame: the game's bones when the update is new, FFXU's drawn bones always.</summary>
-        internal void Sample(StateView3D world, Snapshot s, float alpha = -1f)
+        internal void Sample(StateView3D world, Snapshot s, float alpha = -1f, bool allActors = false)
         {
             _alpha = alpha;
-            if (!s.World.Battle) return;
+            if (!allActors && !s.World.Battle) return;
+            if (allActors && s.World.Level != _lastLevel)
+            {
+                _lastLevel = s.World.Level;
+                NewScene();
+            }
             bool newUpdate = s.Update != _lastUpdate;
             _lastUpdate = s.Update;
             if (newUpdate) GameUpdates++;
             DrawnFrames++;
             foreach (var a in s.Actors)
             {
-                if (a.Kind != 1 || !GameStateView.Drawn(a) || a.Bones.Count == 0) continue;
+                if ((!allActors && a.Kind != 1) || !GameStateView.Drawn(a) || a.Bones.Count == 0) continue;
                 if (!_tracks.TryGetValue(a.Slot, out var t) || t.Model != a.Model)
                     _tracks[a.Slot] = t = new Track { Model = a.Model };
                 Models.Add(a.Model);
                 if (newUpdate) SampleGame(t, a, s.Update);
-                if (world.Skeleton(a.Slot, _bones, _parents, _elements, _rests)) SampleDrawn(t, a, s.Update);
+                if ((world.RigView(a.Slot)?.Skeleton(_bones, _parents, _elements, _rests) ?? false)
+                    || world.Skeleton(a.Slot, _bones, _parents, _elements, _rests))
+                    SampleDrawn(t, a, s.Update);
             }
         }
 
