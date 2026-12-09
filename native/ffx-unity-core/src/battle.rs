@@ -583,12 +583,14 @@ impl Default for View {
     }
 }
 
-/// The overkills seen so far in the running battle (edges of `+0xf5f`).
+/// The overkills seen so far in the running battle (edges of `+0xf5f`), plus
+/// the per-battle `STATUS_ROM` cache for the Summon list preview.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overkills {
     seen: u32,
     pub count: u16,
     pub ap: u32,
+    aeon_cache: crate::aeon_preview::Cache,
 }
 
 fn list(mem: &mut impl Mem) -> [Turn; TURNS] {
@@ -1118,7 +1120,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     let aeons = command_list
         .as_ref()
         .and_then(crate::aeon_preview::summon_cells)
-        .map(|cells| crate::aeon_preview::read(&mut Overlay::new(source), &cells));
+        .map(|cells| crate::aeon_preview::read_cached(&mut Overlay::new(source), &cells, &mut overkills.aeon_cache));
     profile::add(profile::LIST, list_started);
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
