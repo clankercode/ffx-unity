@@ -273,6 +273,17 @@ Classic, and writes `DIR/fire-screen.tsv`: per fire, the probe numbers (`pr_*`),
 Classic is compared with the bare room, Remastered with its firelight-only picture, so lit ground is not counted as
 flame. `--fire-census-shot-levels=klyt05,...` keeps `screen-map*-{classic,remastered,nofire}.png` per room.
 
+**Field pyreflies (lane B197).** `--selftest-field-pyreflies=DIR` (dev builds) loads each room of
+`--fp-rooms=SAVE[:MAP[:ENTRANCE]],...` (default `47:105`, genk01's cutscene), dwells `--fp-dwell=S` (6) at
+`--fp-speed=X`, then pauses and writes `DIR/census.tsv` (each pyrefly-art draw: program, kind, texture and folder,
+quads, hidden or not) and `DIR/rooms.tsv` (cards, flies, cards left to the game, draws hidden), with
+`<label>-<map>-remastered.png` and `-classic.png` from the same paused frame. `--fp-clip=N` keeps N 60 fps frames of each
+room in the look being run (`--pyreflies=classic` for the game's) under `DIR/clip-<label>-<look>/`, and
+`--fp-clip-both` adds N more frames of the game's own cards with the same camera; `--fp-cost=S` measures the first room Classic / Remastered / Classic again
+(main-thread work, render thread, GPU: mean and p95) into `DIR/cost.txt`; `--fp-cam=fx,fy,fz,ax,ay,az[,fov]` holds a
+free camera (`--fp-cam=auto` aims one at the densest group of cards for the clip and the pictures and logs it as a fixed `--fp-cam` for the other look). It fails when a draw that is not pyrefly art is hidden, when cards have no flies, or when a fly is more
+than 0.75 units from its card.
+
 ## Live look check
 
 F7 (or Settings › Graphics › Look) switches the whole game between the Classic and the Remastered look while playing
