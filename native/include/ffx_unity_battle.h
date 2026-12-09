@@ -104,22 +104,37 @@ int32_t ffxu_battle_spoil_models(ffxu_game *g, uint16_t *out, uint32_t cap);
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);
 /* ffxu_battle_overdrive (lane B28): the Overdrive mini-game's window of the
  * newest update, read from the game's own records (docs/formats/overdrive.md);
- * the game reads the presses and applies the result itself. 128 bytes, little-endian:
- *    0 u32 magic "FXOD"        4 u16 version (2)        6 u16 bytes (128)
- *    8 u32 update             12 u8 kind (0 none, 1 Tidus's Swordplay, 2 Auron's Bushido, 3 Lulu's Fury)
- *   13 u8 the shared timer (1 opened, 2 running)       14 i16 the window's state (1..10)
+ * the game reads the presses and applies the result itself. 208 bytes, little-endian:
+ *    0 u32 magic "FXOD"        4 u16 version (3)        6 u16 bytes (208)
+ *    8 u32 update             12 u8 kind (0 none, 1 Tidus's Swordplay, 2 Auron's Bushido,
+ *                                         3 Lulu's Fury, 4 Wakka's Slots)
+ *   13 u8 the shared timer (1 opened, 2 running)       14 i16 the window's state (1..10;
+ *      Fury 1..9; Slots normalized 1 opening, 2 slide-in, 3 spinning, 4 result hold,
+ *      5 slide-out, 6 finishing)
  *   16 f32 the time limit, s  20 f32 the time left, s   24 f32 the time the game shows
  *   28 i16[8] Swordplay's bar, the game's units: start, y, length, the zone's
  *      first and last point (inclusive), its width, the marker, its step a frame
- *   44 u8 the result (1 hit / the whole sequence)
+ *   44 u8 the result (1 hit / the whole sequence / Slots matched when state >= 4)
  *   45 u8 Bushido: the sequence's length (at most 16)   46 i16 the buttons pressed so far
  *   48 u16[16] Bushido's buttons (pad bits: 0x1000 up, 0x2000 right, 0x4000 down,
  *      0x8000 left, 0x4 L1, 0x8 R1, 0x1 L2, 0x2 R2, 0x10 triangle, 0x20 circle,
  *      0x40 cross, 0x80 square)
  *   80 i16 Fury: the gauge    82 i16 its full width     84 u8 presses   85 u8 the level (hits)
  *   86 u8 directions so far   87 u8 control (0 keyboard: Left and Right in turn; 1 the stick)
- *   88 u8[16] the directions (4 right, 5 down, 6 left, 7 up)   104.. 0
- * Writes 128 bytes to out (cap at least 128); returns 128, 0 without a game. */
+ *   88 u8[16] the directions (4 right, 5 down, 6 left, 7 up)
+ *   version 3 on (Wakka's Slots, kind == 4; all 0 for other kinds):
+ *  104 u8 reel_kind (0 Element, 1 Attack, 2 Status, 3 Aurochs)
+ *  105 u8 bwakk_phase (0..=4) 106 u8 active_reel (0..=3) 107 u8 matched (0 or 1)
+ *  108 u8 spin_visible (0/1)  109 u8 spin_index (0..=3)  110 u8 spin_count (0..=4)
+ *  111 u8 step_state (0..=4)  112 u16 magic_id           114 i16 window_x
+ *  116 i32 max_vel (16.16 FP) 120 u8 result_kind         121 u8 result_hits
+ *  122 u16 result_command (from g_BtlReelEntries[reel_kind] once bwakk_phase >= 3)
+ *  124 3 x 28-byte reel records (offset 124 + 28 * k, k = 0..2):
+ *       +0 i32 pos (16.16 FP)  +4 i32 vel (16.16 FP)      +8 i32 stop_pos (16.16 FP)
+ *      +12 u8 reel_state (0 stopped, 1 accel, 2 spinning, 3 aligning, 4 bouncing)
+ *      +13 u8 strip_len (0..=12) +14 i8 shimmer (-3..=3) +15 u8 center_symbol (0xff if empty)
+ *      +16 u8[12] strip (symbol IDs 0..=10, unused entries 0xff)
+ * Writes 208 bytes to out (cap at least 208); returns 208, 0 without a game. */
 int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
 /* ffxu_battle_sensor (lane B48): Sensor and Scan (Libra) state of the newest
  * update, read from the game's own rules (MsMenuCheckLook, MsMenuCheckChrLook,

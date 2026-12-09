@@ -7,8 +7,8 @@
 use super::with_game;
 use crate::game::Game;
 
-/// Copies the newest update's Overdrive window ("FXOD", 128 bytes) into
-/// `out` (`cap` bytes at least 128). Returns 128, or 0 without a game or room.
+/// Copies the newest update's Overdrive window ("FXOD" v3, 208 bytes) into
+/// `out` (`cap` bytes at least 208). Returns 208, or 0 without a game or room.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battle_overdrive(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
     if out.is_null() || (cap as usize) < crate::overdrive::BYTES {

@@ -217,6 +217,12 @@ pub unsafe extern "C" fn ffxu_set_battle_party(g: *mut Game, party: *const u8, l
 pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.fill_gauge_for_self_check(actor))) }
 }
+/// Self-check only: unlocks all four of Wakka's Slots commands
+/// (`0x3074..=0x3077`) in `g_SaveData`; refused outside `--selftest-overdrive`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_selfcheck_unlock_wakka_reels(g: *mut Game) -> i32 {
+    unsafe { with_game(g, |g| i32::from(g.unlock_wakka_reels_for_self_check())) }
+}
 /// Developer shortcut (lane B92): ends the active battle as a victory through
 /// the game's own end-of-battle path (`Native_7034_BtlSetEndForced(2)`).
 #[unsafe(no_mangle)]

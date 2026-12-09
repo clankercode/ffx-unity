@@ -10,7 +10,7 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.UI.Battle.Overdrive
 {
     /// <summary>
-    /// Lane B28's Overdrive check: <c>--selftest-overdrive[=tidus|auron|lulu|kimahri|yuna|rikku] --devsave=7 [--battle=F,G,N] [--party=HEX]</c>
+    /// Lane B28's Overdrive check: <c>--selftest-overdrive[=tidus|auron|lulu|wakka|wakka-element|wakka-attack|wakka-status|wakka-aurochs|wakka-repeat|wakka-underwater|kimahri|yuna|rikku] --devsave=7 [--battle=F,G,N] [--party=HEX]</c>
     /// (Kimahri's, Yuna's and Rikku's are lists FFXU already draws: the check opens the list and compares each row
     /// FFXU draws with the game's cell, then stops without choosing)
     /// starts that battle, has the native library fill the character's gauge (self-checks only; no developer save has a
@@ -18,6 +18,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
     /// game's own left page. Auron's Bushido: each button the game asks for, pressed in turn, once the game has counted
     /// the one before; it passes when the game scores the whole sequence. Lulu's Fury: Left and Right in turn (the
     /// keyboard's turn), until the time is up; it passes when the game has counted at least two hits and hands them on.
+    /// Wakka's Slots (Element, Attack, Status, Aurochs Reels, consecutive repeat rounds, and underwater Layout B): aims and
+    /// stops each drum with Confirm, verifies reel kind, title, active reel, strips, HD atlas, ResultHold UI, outcome, and result
+    /// hand-off (<c>--wakka-shots=DIR</c> captures spinning, locked, Classic-look, and result frames).
     /// On Tidus's Swordplay bar it presses Confirm once well outside the zone (the game must put the marker back at the start:
     /// that press's update gives the input's delay), then once timed with that delay to land inside the zone. It passes
     /// when the game itself scores the hit (its result byte 1, state 5) and closes the window, with FFXU's bar shown
@@ -107,11 +110,32 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         // Bushido and Fury
         private readonly StringBuilder _seq = new();
         private int _pressedAt = -1, _refused, _turnPresses, _levelSeen = -1;
+        // Wakka's Slots
+        private string _mode = "";
+        private ushort _slotsCmd;
+        private bool _unlockWakkaReels, _slotsExpectLayoutB;
+        private int _repeatRounds = 1, _round = 1;
+        private string? _wakkaShotsDir;
+        private bool _slotsAtlasReady, _slotsOutcomeLogged, _slotsResultLogged, _slotsHasPressed;
+        private bool _slotsTitleMismatchLogged, _slotsActiveMismatchLogged, _loggedActing, _sawActing;
+        private bool _slotsAllReelsHaveTarget, _slotsResultHoldVerified;
+        private int _slotsTargetSymbol = -1, _slotsLastActiveReel = -1, _slotsShotSeenReel = -1, _round1AtlasVersion = -1;
+        private double _slotsSpinStartedAt = -1, _slotsReelStartedAt = -1, _slotsShotReelAt = -1;
+        private ushort _slotsMagicId, _firstMagicId, _secondMagicId;
+        private byte _slotsResultKind, _slotsResultHits, _slotsMatched;
+        private ushort _slotsResultCommand;
+        private byte _slotsFinal0 = SlotsLogic.SymbolEmpty, _slotsFinal1 = SlotsLogic.SymbolEmpty, _slotsFinal2 = SlotsLogic.SymbolEmpty;
+        private int _roundBarFrames, _roundBarShown, _round1BarFrames, _round1BarShown, _round2BarFrames, _round2BarShown;
+        // --wakka-shots=DIR capture stages (01 spinning, 02 reel1 locked, 03 classic look, 04 result)
+        private bool _shot01Taken, _shot02Taken, _shot04Taken, _shotHoldActive;
+        private int _shot01Frames, _shot02Frames, _resultShotFrames, _classicShotStage, _classicShotFrames, _slotsShotsTaken;
+        private double _classicShotAt, _lastShotAt;
+        private bool _classicShotSavedLook, _classicShotChangedLook;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            // the documented --selftest-overdrive=auron|lulu alone, as well as the bare flag (the native gate takes both)
+            // the documented --selftest-overdrive=auron|lulu|wakka... alone, as well as the bare flag (the native gate takes both)
             if (!GameSettings.Flag("selftest-overdrive") && GameSettings.Arg("selftest-overdrive") == null) return;
             new GameObject("Overdrive check").AddComponent<OverdriveSelfTest>();
         }
@@ -120,10 +144,18 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         {
             _started = Time.realtimeSinceStartupAsDouble;
             _cost = GameSettings.Flag("overdrive-cost");
-            (_actor, _kind, _name) = (GameSettings.Arg("selftest-overdrive") ?? "tidus").ToLowerInvariant() switch
+            string mode = (GameSettings.Arg("selftest-overdrive") ?? "tidus").ToLowerInvariant();
+            _mode = mode;
+            (_actor, _kind, _name) = mode switch
             {
                 "auron" => (2, OverdriveWindow.Bushido, "Bushido"),
                 "lulu" => (5, OverdriveWindow.Fury, "Fury"),
+                "wakka" or "wakka-element" => (4, OverdriveWindow.Slots, "Element Reels"),
+                "wakka-attack" => (4, OverdriveWindow.Slots, "Attack Reels"),
+                "wakka-status" => (4, OverdriveWindow.Slots, "Status Reels"),
+                "wakka-aurochs" => (4, OverdriveWindow.Slots, "Aurochs Reels"),
+                "wakka-repeat" => (4, OverdriveWindow.Slots, "Element Reels (repeat)"),
+                "wakka-underwater" => (4, OverdriveWindow.Slots, "Element Reels (underwater)"),
                 // lists FFXU already draws (no mini-game window): the check opens the list and compares it
                 "kimahri" => (3, OverdriveWindow.None, "Ronso Rage"),
                 "yuna" => (1, OverdriveWindow.None, "Grand Summon"),
@@ -139,6 +171,39 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 "heal" => (0, OverdriveWindow.None, "Heal"),
                 _ => (0, OverdriveWindow.Swordplay, "Swordplay"),
             };
+            switch (mode)
+            {
+                case "wakka":
+                case "wakka-element":
+                    _slotsCmd = 0x3074;
+                    break;
+                case "wakka-attack":
+                    _slotsCmd = 0x3075;
+                    _unlockWakkaReels = true;
+                    break;
+                case "wakka-status":
+                    _slotsCmd = 0x3076;
+                    _unlockWakkaReels = true;
+                    break;
+                case "wakka-aurochs":
+                    _slotsCmd = 0x3077;
+                    _unlockWakkaReels = true;
+                    break;
+                case "wakka-repeat":
+                    _slotsCmd = 0x3074;
+                    _repeatRounds = 2;
+                    break;
+                case "wakka-underwater":
+                    _slotsCmd = 0x3074;
+                    _slotsExpectLayoutB = true;
+                    break;
+            }
+            if (GameSettings.Flag("unlock-wakka-reels")) _unlockWakkaReels = true;
+            if (GameSettings.Arg("wakka-shots") is { Length: > 0 } shotsDir)
+            {
+                _wakkaShotsDir = Path.IsPathRooted(shotsDir) ? shotsDir : Path.Combine(Paths.Data, shotsDir);
+                Directory.CreateDirectory(_wakkaShotsDir);
+            }
             _listOnly = _kind == OverdriveWindow.None;
             _gearList = _name is "Weapon" or "Armor";
             // lane B80: --gear-actor=N runs the gear modes on another party member (3 Kimahri, 4 Wakka...)
@@ -191,7 +256,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             switch (_step)
             {
                 case Step.Field when FieldReady(s, now) && _frame > 30:
-                    string[] parts = (GameSettings.Arg("battle") ?? "6,0,0").Split(',');
+                    string[] parts = (GameSettings.Arg("battle") ?? (_slotsExpectLayoutB ? "3,0,0" : "6,0,0")).Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
                     if (GameSettings.Arg("party") is { Length: 16 } party)
@@ -200,6 +265,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                         for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
                         if (!host.Game.SetBattleParty(bytes)) { Finish(false, "--party not written"); break; }
                     }
+                    if (_unlockWakkaReels && !host.Game.SelfCheckUnlockWakkaReels())
+                    { Finish(false, "unlock wakka reels refused: " + host.Error); break; }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle: " + host.Game.LastError); break; }
                     if (!host.Game.SelfCheckFullGauge(_actor)) { Finish(false, "the full gauge was refused: " + host.Error); break; }
                     Go(Step.Turn, now);
@@ -219,7 +286,14 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                     Turn(s, data, host, now);
                     break;
                 case Step.Turn:
-                    if (w.Kind == _kind) { Log($"{_name} opened at update {s.Update} (state {w.State})"); Go(Step.Run, now); break; }
+                    if (_kind == OverdriveWindow.Slots && _round > 1 && !s.World.Battle)
+                    { Finish(false, $"battle ended before {_name} round {_round} ({_log})"); break; }
+                    if (w.Kind == _kind)
+                    {
+                        Log($"{(_repeatRounds > 1 ? $"{_name} round {_round}" : _name)} opened at update {s.Update} (state {w.State})");
+                        Go(Step.Run, now);
+                        break;
+                    }
                     if (w.Open) { Finish(false, $"another Overdrive window opened (kind {w.Kind})"); break; }
                     if (now - _stepAt > 60) { Finish(false, $"the {_name} window never opened ({Where(s, data)})"); break; }
                     Turn(s, data, host, now);
@@ -227,14 +301,26 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 case Step.Run:
                     if (_kind == OverdriveWindow.Swordplay) Bar(s, w, screens, host, now);
                     else if (_kind == OverdriveWindow.Bushido) Sequence(w, screens.Bushido, host, now);
-                    else Turns(w, screens.Fury, host, now);
+                    else if (_kind == OverdriveWindow.Fury) Turns(w, screens.Fury, host, now);
+                    else Slots(s, w, screens, host, now);
                     break;
                 case Step.After:
+                    if (_kind == OverdriveWindow.Slots) CaptureSlotsResult(w);
                     // the window closes (state 10 hands the result to the game, then 0) and the Overdrive runs
-                    if (data.View.ActingActor == _actor && data.View.ActingCommand != 0xffff && _log.ToString().IndexOf("acting", StringComparison.Ordinal) < 0)
+                    if (data.View.ActingActor == _actor && data.View.ActingCommand != 0xffff && !_loggedActing)
+                    {
+                        _loggedActing = true;
+                        _sawActing = true;
                         Log($"acting command 0x{data.View.ActingCommand:x4}");
-                    if (!w.Open && now - _stepAt > 2) { Pass(); break; }
-                    if (now - _stepAt > 20) Finish(false, $"the {_name} window did not close (state {w.State})");
+                    }
+                    if (!w.Open && now - _stepAt > 2)
+                    {
+                        if (_kind == OverdriveWindow.Slots) { AfterSlotsRound(data, host, now); break; }
+                        Pass();
+                        break;
+                    }
+                    double afterLimit = _kind == OverdriveWindow.Slots && _round < _repeatRounds ? 35 : 20;
+                    if (now - _stepAt > afterLimit) Finish(false, $"the {_name} window did not close (state {w.State})");
                     break;
             }
             if (_cost && screens.Showing) { _costFrames++; }
@@ -740,12 +826,34 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             }
             else if (list.Open)
             {
+                if (list.Count == 0) return;
                 int want = -1;
-                // on the left page the first Overdrive (it costs the gauge); in a list under it, its first usable entry
+                // on the left page the first Overdrive (it costs the gauge); in a list under it, either the exact Slots
+                // command requested (0x3074..0x3077) or its first usable entry
                 bool page = list.Window == Page;
-                for (int i = 0; i < list.Count && want < 0; i++)
-                    if (!list.Cells[i].Blank && !list.Cells[i].Locked && (!page || (_gearList ? data.Text?.Kernel(list.Cells[i].Id) == _name : list.Cells[i].Overdrive))) want = i;
-                if (want < 0) { Finish(false, $"no {(_gearList ? _name : "Overdrive")} to choose on the character's page ({Where(s, data)})"); return; }
+                if (!page && _slotsCmd != 0)
+                {
+                    for (int i = 0; i < list.Count && want < 0; i++)
+                        if (!list.Cells[i].Blank && !list.Cells[i].Locked && list.Cells[i].Id == _slotsCmd) want = i;
+                    if (want < 0)
+                    {
+                        var cells = new StringBuilder();
+                        for (int i = 0; i < list.Count; i++)
+                        {
+                            if (list.Cells[i].Blank) continue;
+                            if (cells.Length > 0) cells.Append(", ");
+                            cells.Append($"[{i}]=0x{list.Cells[i].Id:x4}{(list.Cells[i].Locked ? "(locked)" : "")}");
+                        }
+                        Finish(false, $"Slots command 0x{_slotsCmd:x4} ({_name}) not found in sub-menu (cells: {cells}; {Where(s, data)})");
+                        return;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < list.Count && want < 0; i++)
+                        if (!list.Cells[i].Blank && !list.Cells[i].Locked && (!page || (_gearList ? data.Text?.Kernel(list.Cells[i].Id) == _name : list.Cells[i].Overdrive))) want = i;
+                    if (want < 0) { Finish(false, $"no {(_gearList ? _name : "Overdrive")} to choose on the character's page ({Where(s, data)})"); return; }
+                }
                 int step = CommandList.Step(list.Cursor, want, list.Columns, list.Count);
                 press = step != 0 ? step : Confirm;
             }
@@ -915,18 +1023,554 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             _pressUpdate = w.Update;
         }
 
+        /// <summary>
+        /// Wakka's Slots (Element, Attack, Status, Aurochs Reels, consecutive repeat rounds, and underwater Layout B):
+        /// verifies the window state, dynamic title, active reel, strip lengths, HD atlas, and ResultHold UI state,
+        /// stops each spinning drum with Confirm calibrated for 3-of-a-kind matches (with a 3.5 s per-reel fallback so
+        /// it never stalls), and captures up to 4 shots when <c>--wakka-shots=DIR</c> is set.
+        /// </summary>
+        private void Slots(Snapshot s, OverdriveWindow w, OverdriveScreens screens, GameHost host, double now)
+        {
+            var view = screens.Slots;
+            CaptureSlotsResult(w);
+
+            if (view.AtlasReady && !_slotsAtlasReady)
+            {
+                _slotsAtlasReady = true;
+                Log($"Slots HD atlas ready at update {s.Update} (magic {w.SlotsMagicId})");
+            }
+            if (w.State != _lastState)
+            {
+                Log($"round {_round} state {w.State} at update {s.Update} (reelKind {w.SlotsReelKind}, active {w.SlotsActiveReel}, matched {w.SlotsMatched}, magic {w.SlotsMagicId}, left {w.Left:0.00} s)");
+                _lastState = w.State;
+            }
+
+            if (w.State == OverdriveWindow.SlotsSpinning)
+            {
+                if (_slotsSpinStartedAt < 0) _slotsSpinStartedAt = now;
+                _sawRunning = true;
+                _barFrames++;
+                _roundBarFrames++;
+                if (view.Visible) { _barShown++; _roundBarShown++; }
+
+                byte expectedReelKind = (byte)(_slotsCmd - 0x3074);
+                if (w.SlotsReelKind != expectedReelKind)
+                {
+                    Finish(false, $"round {_round}: SlotsReelKind was {w.SlotsReelKind}, expected {expectedReelKind} for {_name} (0x{_slotsCmd:x4})");
+                    return;
+                }
+                if (_round == 2 && _round1AtlasVersion >= 0 && (!view.AtlasReady || view.Atlas.Version != _round1AtlasVersion))
+                {
+                    Finish(false, $"round 2: Slots HD atlas was not reused (ready {view.AtlasReady}, version {view.Atlas.Version}, round 1 version {_round1AtlasVersion}; {_log})");
+                    return;
+                }
+                if (view.Visible)
+                {
+                    string expectedTitle = SlotsLogic.ReelTitle(w.SlotsReelKind);
+                    if (view.TitleShown != expectedTitle)
+                    {
+                        _offBy++;
+                        if (!_slotsTitleMismatchLogged)
+                        {
+                            _slotsTitleMismatchLogged = true;
+                            Log($"Slots title mismatch: shown \"{view.TitleShown}\", expected \"{expectedTitle}\"");
+                        }
+                    }
+                    if (view.ActiveReelShown != w.SlotsActiveReel)
+                    {
+                        _offBy++;
+                        if (!_slotsActiveMismatchLogged)
+                        {
+                            _slotsActiveMismatchLogged = true;
+                            Log($"Slots active reel mismatch: shown {view.ActiveReelShown}, game {w.SlotsActiveReel}");
+                        }
+                    }
+                }
+                for (int k = 0; k < OverdriveWindow.SlotsReels; k++)
+                {
+                    if (w.Reels[k].StripLen == 0)
+                    {
+                        Finish(false, $"round {_round}: Slots reel {k} has StripLen == 0 during spinning (magic {w.SlotsMagicId})");
+                        return;
+                    }
+                }
+                if (w.SlotsActiveReel == 0 && !_slotsAllReelsHaveTarget)
+                {
+                    int initialTarget = PickSlotsTarget(w, 0);
+                    if (initialTarget >= 0)
+                    {
+                        byte tgt = (byte)initialTarget;
+                        _slotsAllReelsHaveTarget = StripContains(w.Reels[0], tgt)
+                            && StripContains(w.Reels[1], tgt)
+                            && StripContains(w.Reels[2], tgt);
+                    }
+                }
+            }
+
+            // Completion: result hold (4) or slide-out (5) with all 3 reels stopped (or finishing state 6)
+            if (w.State >= OverdriveWindow.SlotsResultHold)
+            {
+                if (_classicShotChangedLook)
+                {
+                    Looks.LiveLook.Set(_classicShotSavedLook, "selftest");
+                    _classicShotChangedLook = false;
+                    _classicShotStage = 4;
+                }
+                _slotsFinal0 = ResolvedReelSymbol(w.Reels[0]);
+                _slotsFinal1 = ResolvedReelSymbol(w.Reels[1]);
+                _slotsFinal2 = ResolvedReelSymbol(w.Reels[2]);
+                _slotsMatched = w.SlotsMatched;
+                if (w.SlotsMagicId != 0) _slotsMagicId = w.SlotsMagicId;
+                if (_round == 1 && _round1AtlasVersion < 0 && view.AtlasReady)
+                    _round1AtlasVersion = view.Atlas.Version;
+
+                var outcome = SlotsLogic.EvaluateOutcome(_slotsFinal0, _slotsFinal1, _slotsFinal2);
+
+                if (w.State == OverdriveWindow.SlotsResultHold && view.Visible && !_slotsResultHoldVerified)
+                {
+                    _slotsResultHoldVerified = true;
+                    if (view.StoppedCountShown != OverdriveWindow.SlotsReels)
+                    {
+                        Finish(false, $"round {_round}: SlotsResultHold StoppedCountShown was {view.StoppedCountShown}, expected {OverdriveWindow.SlotsReels} ({_log})");
+                        return;
+                    }
+                    bool matched = _slotsMatched != 0;
+                    if (outcome.Kind != 0)
+                    {
+                        string expectedOutcomeText = matched ? "GOOD!  " + outcome.Label : outcome.Label;
+                        if (view.OutcomeShown != expectedOutcomeText)
+                        {
+                            Finish(false, $"round {_round}: SlotsResultHold OutcomeShown was \"{view.OutcomeShown}\", expected \"{expectedOutcomeText}\" (matched {_slotsMatched}, symbols [{_slotsFinal0},{_slotsFinal1},{_slotsFinal2}]; {_log})");
+                            return;
+                        }
+                        bool hasHit = view.Root.ClassListContains("od-hit");
+                        if (hasHit != matched)
+                        {
+                            Finish(false, $"round {_round}: SlotsResultHold .od-hit was {hasHit}, expected {matched} (matched {_slotsMatched}, outcome \"{outcome.Label}\"; {_log})");
+                            return;
+                        }
+                        bool expectedMissed = !matched && outcome.Kind == 16;
+                        bool hasMissed = view.Root.ClassListContains("od-missed");
+                        if (hasMissed != expectedMissed)
+                        {
+                            Finish(false, $"round {_round}: SlotsResultHold .od-missed was {hasMissed}, expected {expectedMissed} (matched {_slotsMatched}, outcome kind {outcome.Kind}; {_log})");
+                            return;
+                        }
+                    }
+                }
+
+                if (view.StoppedCountShown != OverdriveWindow.SlotsReels && w.State < OverdriveWindow.SlotsSlideOut)
+                    return;
+
+                if (_wakkaShotsDir != null && _round == 1 && !_shot04Taken)
+                {
+                    // Wait a few frames on ResultHold so UI Toolkit renders the Remastered outcome / "GOOD!" banner
+                    bool waitingLook = Looks.LiveLook.Switchable && view.Root.ClassListContains("od-classic") && !_classicShotSavedLook;
+                    if (w.State == OverdriveWindow.SlotsResultHold && view.Visible && (++_resultShotFrames < 3 || waitingLook && _resultShotFrames < 30))
+                        return;
+                    TakeWakkaShot("04-result-remastered.png", now);
+                    _shot04Taken = true;
+                }
+
+                if (!_slotsOutcomeLogged)
+                {
+                    _slotsOutcomeLogged = true;
+                    _sawResult = true;
+                    string goodTag = _slotsMatched != 0 ? " GOOD!" : "";
+                    Log($"round {_round} stopped: [{SlotsLogic.SymbolName(_slotsFinal0)}, {SlotsLogic.SymbolName(_slotsFinal1)}, {SlotsLogic.SymbolName(_slotsFinal2)}] (matched {_slotsMatched}{goodTag}, outcome \"{outcome.Label}\", magic {_slotsMagicId})");
+                }
+                Go(Step.After, now);
+                _clipTail = 300;
+                return;
+            }
+
+            // Closed before result hold/completion was observed
+            if (_sawRunning && !w.Open)
+            {
+                Finish(false, $"round {_round}: the {_name} window closed before result hold/completion ({_log})");
+                return;
+            }
+            if (!_sawRunning && !w.Open) return;
+            if (w.State != OverdriveWindow.SlotsSpinning) return;
+
+            bool holdingForShots = _wakkaShotsDir != null && _round == 1 && HandleWakkaSpinShots(w, view, now);
+            if (holdingForShots)
+            {
+                _shotHoldActive = true;
+                return;
+            }
+            if (_shotHoldActive)
+            {
+                _shotHoldActive = false;
+                _slotsReelStartedAt = now;
+            }
+
+            int active = w.SlotsActiveReel;
+            if (active >= OverdriveWindow.SlotsReels) return;
+            if (active != _slotsLastActiveReel)
+            {
+                _slotsLastActiveReel = active;
+                _slotsReelStartedAt = now;
+                _slotsTargetSymbol = -1;
+            }
+            if (_slotsReelStartedAt < 0) _slotsReelStartedAt = now;
+
+            // Wait for the previous reel to settle onto its locked symbol before aiming the next reel at it
+            if (active > 0 && w.Reels[active - 1].ReelState != SlotsLogic.ReelStopped && now - _slotsReelStartedAt < 2.0)
+                return;
+
+            var reel = w.Reels[active];
+            if (reel.ReelState != SlotsLogic.ReelSpinning) return;
+
+            if (_slotsTargetSymbol < 0)
+                _slotsTargetSymbol = PickSlotsTarget(w, active);
+
+            if (_slotsHasPressed && unchecked(w.Update - _pressUpdate) < 8) return;
+
+            bool timedOut = now - _slotsReelStartedAt >= 3.5 || (w.Left > 0f && w.Left <= 4.5f);
+            bool aimReady = _slotsTargetSymbol < 0 || IsSlotsTargetApproaching(reel, w.SlotsMaxVel, (byte)_slotsTargetSymbol);
+            if (!timedOut && !aimReady) return;
+
+            host.TapUpdates(Confirm, 1);
+            _slotsHasPressed = true;
+            _pressUpdate = w.Update;
+            _trace.Append($" {w.Update}:R{active}@0x{reel.Pos:x}(tgt={_slotsTargetSymbol}{(timedOut ? ",to" : "")})");
+        }
+
+        private bool HandleWakkaSpinShots(OverdriveWindow w, SlotsView view, double now)
+        {
+            if (w.SlotsActiveReel != _slotsShotSeenReel)
+            {
+                _slotsShotSeenReel = w.SlotsActiveReel;
+                _slotsShotReelAt = now;
+            }
+
+            // Never jeopardize the 20 s Slots timer waiting on screenshots
+            if (w.Left > 0f && w.Left < 7.0f)
+            {
+                if (_classicShotChangedLook)
+                {
+                    Looks.LiveLook.Set(_classicShotSavedLook, "selftest");
+                    _classicShotChangedLook = false;
+                }
+                _classicShotStage = 4;
+                return false;
+            }
+
+            // 1. 01-spinning-remastered.png: SlotsSpinning, visible, HD atlas ready, Reel 0 at full speed
+            if (!_shot01Taken)
+            {
+                if (w.SlotsActiveReel == 0 && view.Visible && view.AtlasReady && w.Reels[0].ReelState == SlotsLogic.ReelSpinning)
+                {
+                    if (++_shot01Frames >= 2)
+                    {
+                        TakeWakkaShot("01-spinning-remastered.png", now);
+                        _shot01Taken = true;
+                    }
+                    return true;
+                }
+                return w.SlotsActiveReel == 0 && _slotsSpinStartedAt >= 0 && now - _slotsSpinStartedAt < 4.0;
+            }
+
+            // Brief beat after shot 01 before stopping Reel 0
+            if (w.SlotsActiveReel == 0 && now - _lastShotAt < 0.3) return true;
+
+            // 2. 02-reel1-locked-remastered.png: Reel 0 stopped, ActiveReel == 1, Reel 1 spinning
+            if (!_shot02Taken && w.SlotsActiveReel == 1)
+            {
+                if (w.Reels[0].ReelState == SlotsLogic.ReelStopped && w.Reels[1].ReelState == SlotsLogic.ReelSpinning
+                    && view.Visible && now - _lastShotAt >= 0.3)
+                {
+                    if (++_shot02Frames >= 2)
+                    {
+                        TakeWakkaShot("02-reel1-locked-remastered.png", now);
+                        _shot02Taken = true;
+                    }
+                }
+                return _slotsShotReelAt < 0 || now - _slotsShotReelAt < 4.5;
+            }
+
+            // 3. 03-classic-look.png: toggle Classic while Reel 1/2 spins, wait frames, capture, wait >= 0.35 s, restore
+            if (_shot02Taken && _classicShotStage < 4 && (w.SlotsActiveReel == 1 || w.SlotsActiveReel == 2))
+            {
+                switch (_classicShotStage)
+                {
+                    case 0:
+                        if (now - _lastShotAt < 0.35) return true;
+                        if (Looks.LiveLook.Switchable)
+                        {
+                            _classicShotSavedLook = Looks.LiveLook.Classic;
+                            Looks.LiveLook.Set(true, "selftest");
+                            _classicShotChangedLook = true;
+                            _classicShotStage = 1;
+                            _classicShotFrames = 0;
+                            _classicShotAt = now;
+                        }
+                        else
+                        {
+                            TakeWakkaShot("03-classic-look.png", now);
+                            _classicShotStage = 4;
+                        }
+                        return true;
+                    case 1:
+                        if (view.Root.ClassListContains("od-classic")) _classicShotFrames++;
+                        if (_classicShotFrames >= 5 || now - _classicShotAt > 1.2)
+                        {
+                            TakeWakkaShot("03-classic-look.png", now);
+                            _classicShotStage = 2;
+                            _classicShotFrames = 0;
+                            _classicShotAt = now;
+                        }
+                        return true;
+                    case 2:
+                        _classicShotFrames++;
+                        if (_classicShotFrames >= 5 && now - _classicShotAt >= 0.35)
+                        {
+                            Looks.LiveLook.Set(_classicShotSavedLook, "selftest");
+                            _classicShotChangedLook = false;
+                            _classicShotStage = 3;
+                            _classicShotFrames = 0;
+                            _classicShotAt = now;
+                        }
+                        return true;
+                    case 3:
+                        if (view.Root.ClassListContains("od-classic") == _classicShotSavedLook) _classicShotFrames++;
+                        if (_classicShotFrames >= 4 || now - _classicShotAt > 1.2)
+                            _classicShotStage = 4;
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private void TakeWakkaShot(string fileName, double now)
+        {
+            if (_wakkaShotsDir == null) return;
+            ScreenCapture.CaptureScreenshot(Path.Combine(_wakkaShotsDir, fileName));
+            _lastShotAt = now;
+            _slotsShotsTaken++;
+            Log($"wakka shot {fileName}");
+        }
+
+        private void CaptureSlotsResult(OverdriveWindow w)
+        {
+            if (w.Kind != OverdriveWindow.Slots) return;
+            if (w.SlotsMagicId != 0) _slotsMagicId = w.SlotsMagicId;
+            if (w.SlotsResultKind != 0)
+            {
+                _slotsResultKind = w.SlotsResultKind;
+                _slotsResultHits = w.SlotsResultHits;
+                _slotsResultCommand = w.SlotsResultCommand;
+                if (!_slotsResultLogged)
+                {
+                    _slotsResultLogged = true;
+                    Log($"round {_round} result: kind {_slotsResultKind}, hits {_slotsResultHits}, cmd 0x{_slotsResultCommand:x4}, magic {_slotsMagicId}");
+                    VerifyCapturedSlotsResult();
+                }
+            }
+        }
+
+        private void VerifyCapturedSlotsResult()
+        {
+            if (_slotsResultKind == 0) return;
+            if (_slotsFinal0 == SlotsLogic.SymbolEmpty || _slotsFinal1 == SlotsLogic.SymbolEmpty || _slotsFinal2 == SlotsLogic.SymbolEmpty) return;
+            var expected = SlotsLogic.EvaluateOutcome(_slotsFinal0, _slotsFinal1, _slotsFinal2);
+            if (expected.Kind == 0) return;
+            if (_slotsResultKind != expected.Kind)
+            {
+                Finish(false, $"round {_round}: SlotsResultKind was {_slotsResultKind}, expected {expected.Kind} for [{SlotsLogic.SymbolName(_slotsFinal0)}, {SlotsLogic.SymbolName(_slotsFinal1)}, {SlotsLogic.SymbolName(_slotsFinal2)}] ({_log})");
+                return;
+            }
+            if ((byte)(_slotsCmd - 0x3074) == SlotsLogic.ReelAttack && _slotsResultHits != expected.Hits)
+            {
+                Finish(false, $"round {_round}: Attack Reels SlotsResultHits was {_slotsResultHits}, expected {expected.Hits} for [{SlotsLogic.SymbolName(_slotsFinal0)}, {SlotsLogic.SymbolName(_slotsFinal1)}, {SlotsLogic.SymbolName(_slotsFinal2)}] ({_log})");
+            }
+        }
+
+        private void AfterSlotsRound(BattleData data, GameHost host, double now)
+        {
+            bool confirmed = _sawActing || _slotsResultKind != 0;
+            if (!confirmed)
+            {
+                if (now - _stepAt < 6) return;
+                Finish(false, $"round {_round}: neither ActingActor == {_actor} nor SlotsResultKind != 0 was observed after Slots closed ({_log})");
+                return;
+            }
+            VerifyCapturedSlotsResult();
+            if (_finish) return;
+
+            if (_round == 1)
+            {
+                _firstMagicId = _slotsMagicId;
+                _round1BarFrames = _roundBarFrames;
+                _round1BarShown = _roundBarShown;
+            }
+            else if (_round == 2)
+            {
+                _secondMagicId = _slotsMagicId;
+                _round2BarFrames = _roundBarFrames;
+                _round2BarShown = _roundBarShown;
+            }
+
+            if (_round < _repeatRounds)
+            {
+                // Let Round 1's Overdrive animation finish so Wakka's gauge drains before refilling for Round 2
+                if (data.View.ActingActor != BattleView.NoActor) return;
+                if (_round1BarShown == 0 || _round1BarShown < _round1BarFrames)
+                {
+                    Finish(false, $"round 1: FFXU's {_name} screen shown on {_round1BarShown}/{_round1BarFrames} running frames ({_log})");
+                    return;
+                }
+                Log($"round 1 complete (magic {_firstMagicId}, {SlotsLayoutName(_firstMagicId)}); refilling gauge for round 2");
+                _round++;
+                ResetSlotsRound();
+                if (!host.Game!.SelfCheckFullGauge(_actor))
+                {
+                    Finish(false, "round 2 full gauge refused: " + host.Error);
+                    return;
+                }
+                Go(Step.Turn, now);
+                return;
+            }
+
+            Pass();
+        }
+
+        private void ResetSlotsRound()
+        {
+            _sawRunning = false;
+            _sawResult = false;
+            _slotsOutcomeLogged = false;
+            _slotsResultLogged = false;
+            _slotsHasPressed = false;
+            _loggedActing = false;
+            _sawActing = false;
+            _slotsTargetSymbol = -1;
+            _slotsLastActiveReel = -1;
+            _slotsShotSeenReel = -1;
+            _slotsAllReelsHaveTarget = false;
+            _slotsResultHoldVerified = false;
+            _slotsSpinStartedAt = -1;
+            _slotsReelStartedAt = -1;
+            _slotsShotReelAt = -1;
+            _slotsMagicId = 0;
+            _slotsResultKind = 0;
+            _slotsResultHits = 0;
+            _slotsResultCommand = 0;
+            _slotsMatched = 0;
+            _slotsFinal0 = SlotsLogic.SymbolEmpty;
+            _slotsFinal1 = SlotsLogic.SymbolEmpty;
+            _slotsFinal2 = SlotsLogic.SymbolEmpty;
+            _roundBarFrames = 0;
+            _roundBarShown = 0;
+            _lastState = 0;
+            _pressUpdate = 0;
+            _menuSeen = "";
+        }
+
+        private static byte ResolvedReelSymbol(SlotsReelData r)
+        {
+            if (r.CenterSymbol < SlotsLogic.SymbolCount) return r.CenterSymbol;
+            return SlotsLogic.PaylineSymbol(r.Strip, r.StripLen, r.Pos);
+        }
+
+        private static int PickSlotsTarget(OverdriveWindow w, int active)
+        {
+            if (active == 0)
+            {
+                if (w.SlotsReelKind == SlotsLogic.ReelAttack) return SlotsLogic.SymbolHit2;
+                if (w.SlotsReelKind == SlotsLogic.ReelAurochs) return SlotsLogic.SymbolAurochs;
+                if (w.SlotsReelKind == SlotsLogic.ReelStatus) return SlotsLogic.SymbolSkull;
+                return SlotsLogic.SymbolFire;
+            }
+            byte locked0 = ResolvedReelSymbol(w.Reels[0]);
+            if (locked0 < SlotsLogic.SymbolCount && StripContains(w.Reels[active], locked0))
+                return locked0;
+            if (w.SlotsReelKind == SlotsLogic.ReelAttack) return SlotsLogic.SymbolHit2;
+            if (w.SlotsReelKind == SlotsLogic.ReelAurochs) return SlotsLogic.SymbolAurochs;
+            if (w.SlotsReelKind == SlotsLogic.ReelStatus) return SlotsLogic.SymbolSkull;
+            if (StripContains(w.Reels[active], SlotsLogic.SymbolFire)) return SlotsLogic.SymbolFire;
+            return -1;
+        }
+
+        private static bool StripContains(SlotsReelData r, byte target)
+        {
+            int len = Math.Min((int)r.StripLen, r.Strip.Length);
+            for (int i = 0; i < len; i++)
+                if (r.Strip[i] == target) return true;
+            return false;
+        }
+
+        private static bool IsSlotsTargetApproaching(SlotsReelData r, int maxVel, byte target)
+        {
+            int len = Math.Min((int)r.StripLen, r.Strip.Length);
+            if (len <= 0 || !StripContains(r, target)) return true;
+
+            // From ffx-magic/src/s6_misc.rs (counters_step): reading Confirm in state 2 transitions
+            // immediately to state 3 and floors stop_pos = (pos_at_press >> 16) << 16 with zero extra
+            // symbol overshoot. Predict 2 updates ahead and center the press window around frac = 0x8000
+            // with width >= step + 0x1000 so a spinning reel can never skip it while tolerating +/- 1..2
+            // updates of input latency.
+            int step = r.Vel != 0 && r.Vel != int.MinValue
+                ? Math.Abs(r.Vel)
+                : (maxVel > 0 ? maxVel : SlotsLogic.DefaultMaxVel);
+            int predPos = r.Pos - 2 * step;
+            int predTop = ((predPos >> 16) % len + len) % len;
+            int predCenter = (predTop + 1) % len;
+            int frac = predPos & 0xffff;
+            int window = Math.Min(0x10000, Math.Max(step + 0x1000, 0x4000));
+            int lo = Math.Max(0x0000, (0x10000 - window) / 2);
+            int hi = 0x10000 - lo;
+            return r.Strip[predCenter] == target && frac >= lo && frac < hi;
+        }
+
+        private static string SlotsLayoutName(ushort magicId) => magicId switch
+        {
+            565 or 691 or 693 or 695 or 697 => "Layout A",
+            644 or 692 or 694 or 696 or 698 => "Layout B",
+            _ => "unknown",
+        };
+
         private void Pass()
         {
             if (_barShown == 0) { Finish(false, $"FFXU's {_name} screen was never shown"); return; }
             if (_barShown < _barFrames) { Finish(false, $"FFXU's {_name} screen was hidden on {_barFrames - _barShown} of {_barFrames} running frames"); return; }
             if (_offBy > 0) { Finish(false, $"FFXU's {_name} screen differed from the game's state on {_offBy} frame(s)"); return; }
+            if (_kind == OverdriveWindow.Slots)
+            {
+                if (!_slotsAtlasReady) { Finish(false, $"FFXU's {_name} HD atlas never finished loading ({_log})"); return; }
+                if (_slotsExpectLayoutB)
+                {
+                    string layout = SlotsLayoutName(_slotsMagicId);
+                    if (layout != "Layout B")
+                    {
+                        Finish(false, $"wakka-underwater expected Layout B (644/692/694/696/698), got magic {_slotsMagicId} ({layout}; {_log})");
+                        return;
+                    }
+                    Log($"underwater Layout B verified: magic {_slotsMagicId} ({layout})");
+                }
+                if (_mode == "wakka-attack" && _slotsAllReelsHaveTarget && _slotsMatched == 0)
+                {
+                    Finish(false, $"wakka-attack failed to land a 3-of-a-kind GOOD! match ([{SlotsLogic.SymbolName(_slotsFinal0)}, {SlotsLogic.SymbolName(_slotsFinal1)}, {SlotsLogic.SymbolName(_slotsFinal2)}]; {_log})");
+                    return;
+                }
+                if (_repeatRounds == 2)
+                {
+                    if (_round1BarShown == 0 || _round2BarShown == 0)
+                    { Finish(false, $"repeat Slots did not render on both rounds (r1 {_round1BarShown}/{_round1BarFrames}, r2 {_round2BarShown}/{_round2BarFrames}; {_log})"); return; }
+                    if (_firstMagicId == 0 || _secondMagicId == 0)
+                    { Finish(false, $"repeat Slots missing magic id (r1 {_firstMagicId}, r2 {_secondMagicId}; {_log})"); return; }
+                    Log($"consecutive Slots rounds verified (clean reset, second-round display, atlas reuse): r1 magic {_firstMagicId} ({SlotsLayoutName(_firstMagicId)}, {_round1BarShown}/{_round1BarFrames}), r2 magic {_secondMagicId} ({SlotsLayoutName(_secondMagicId)}, {_round2BarShown}/{_round2BarFrames})");
+                }
+            }
             string cost = "";
             if (_cost)
             {
                 double ms = _costFrames == 0 ? 0 : OverdriveScreens.Ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / _costFrames;
                 cost = $"; COST: the screen's own code {ms:F4} ms a frame over {_costFrames} frame(s) shown";
             }
-            Finish(true, $"{_name}: {_passed} turn(s) passed, the screen shown on {_barShown}/{_barFrames} running frames; {_log}{cost}"
+            string shots = _wakkaShotsDir != null ? $"; shots {_slotsShotsTaken}" : "";
+            Finish(true, $"{_name}: {_passed} turn(s) passed, the screen shown on {_barShown}/{_barFrames} running frames; {_log}{cost}{shots}"
                 + (_clip != null ? $"; clip {_clip.Frames} frame(s)" : ""));
         }
 
@@ -961,6 +1605,11 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         {
             if (_finish) return;
             _finish = true;
+            if (_classicShotChangedLook)
+            {
+                Looks.LiveLook.Set(_classicShotSavedLook, "selftest");
+                _classicShotChangedLook = false;
+            }
             _mouse?.Release();
             if (_trace.Length > 0) Debug.Log($"ffx overdrive: trace (seen/window:marker step){_trace}");
             OverdriveScreens.Measure = false;
