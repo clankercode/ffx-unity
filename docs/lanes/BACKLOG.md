@@ -169,8 +169,10 @@ entry, move it into that lane's brief and delete it here.
     `BattleHudView` does).
   - A `ModdingTests` case with a 100 ms wall-clock budget (`Stopwatch`, ModdingTests.cs:311/355;
     `NativeCapsStopHugeAllocationsAndPatternDos`) failed under machine load during B74's EditMode run (2026-12-06),
-    then passed; by 12:00 it had failed four times that day, always passing on a rerun. Count steps or instructions
-    instead of time, or widen the budget.
+    then passed; by 12:00 it had failed four times that day, always passing on a rerun. **Done 2026-12-09** (it
+    failed release 105's first try): the failing case was `gsub`, timed out before its 1 MiB cap under load. The test
+    is now two: `NativeCapsStopHugeAllocations` (size caps, a 10 s load budget so only the cap can stop them) and
+    `NativeCapsStopPatternDos` (time/step budgets as before); ModdingTests 84/84.
   - **Shop state for Lua mods** (lane B102 `shop`, 2026-12-06): `ShopState`, `ShopModel` and `ShopDriver` are split
     out from `ShopView` (`Runtime/UI/Shop/`); expose read-only shop state (`ffxu.state.shop`) and UI replacement
     hooks once the Lua UI API (B91) lands.
