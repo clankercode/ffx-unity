@@ -849,9 +849,10 @@ namespace FFXU.Runtime
                 var before = Animation.RetargetRig.Decode(prev, e);
                 if (before.Has != 0 && before.Hidden == 0)
                 {
+                    var blended = Animation.RetargetJob.Blend(before, now0, alpha, false, out bool snapped);
                     stepDeg = Quaternion.Angle(before.Rotation, now0.Rotation);
-                    slerpRot = Quaternion.Slerp(before.Rotation, now0.Rotation, alpha);
-                    now0 = Animation.RetargetJob.Blend(before, now0, alpha);
+                    slerpRot = snapped ? (Quaternion)blended.Rotation : Quaternion.Slerp(before.Rotation, now0.Rotation, alpha);
+                    now0 = blended;
                 }
             }
             return Matrix4x4.TRS(now0.Position, now0.Rotation, Vector3.one);
@@ -880,7 +881,7 @@ namespace FFXU.Runtime
                         int e = descs[i].Element;
                         if (e < 0 || e >= a.Bones.Count) continue;
                         var raw = RowMajor(a.Bones[e].Matrix);
-                        if (raw == Matrix4x4.identity || !new Pose(raw).Solid) continue;
+                        if (raw == Matrix4x4.identity || !Pose.FromBoneMatrix(raw).Solid) continue;
                         var drawn = toC * b.BoneTransform(i).localToWorldMatrix;
                         var gameC = RetargetGameC(a, prev, alpha, e, out float stepDeg, out var slerpRot);
                         var (ang, dist) = Animation.RetargetReport.Error(drawn, gameC);
@@ -1612,13 +1613,29 @@ namespace FFXU.Runtime
                 Rotation = Solid ? Quaternion.LookRotation(z * sign,y * sign) : Quaternion.identity;
             }
             public Pose(Vector3 pos, Vector3 scale, Quaternion rot, bool snap = false) { Position=pos; Scale=scale; Rotation=rot; Solid=true; Snap=snap; }
-            // lane B191: a bone mirrored, collapsed, or parented under a collapsed bone snaps to the nearer pose instead
-            // of collapsing on the way or exploding by its parent's inverse HiddenScale (NativePose.Interpolate)
-            public static Pose Interpolate(Pose a, Pose b, float t) => !(a.Solid && b.Solid) ? b
-                : a.Snap || b.Snap || OtherHand(a, b) ? (t < 0.5f ? a : b)
-                : new(Vector3.Lerp(a.Position,b.Position,t), Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t));
+            private Pose(Vector3 collapsedPos) { Position = collapsedPos; Scale = Vector3.zero; Rotation = Quaternion.identity; Solid = false; Snap = true; }
+            /// <summary>Lane B203: decomposes a bone/rigid matrix using the shared collapse and near-singular snap rules.</summary>
+            internal static Pose FromBoneMatrix(Matrix4x4 m)
+            {
+                Vector3 x = m.GetColumn(0), y = m.GetColumn(1), z = m.GetColumn(2);
+                float det = Vector3.Dot(Vector3.Cross(x, y), z);
+                if (PoseBlend.IsCollapsed(x, y, z, det)) return new Pose((Vector3)m.GetColumn(3));
+                return new Pose(m, PoseBlend.NeedsSnapDet(det));
+            }
+            // lane B191 / B203: delegates to the single shared PoseBlend helper (same-hand blend, opposite-hand / snap-only snap)
+            public static Pose Interpolate(Pose a, Pose b, float t)
+            {
+                if (!(a.Solid && b.Solid)) return b;
+                PoseBlend.BlendTRS(
+                    a.Position, a.Rotation, a.Scale, a.Snap,
+                    b.Position, b.Rotation, b.Scale, b.Snap,
+                    t, out var pos, out var rot, out var scale, out bool snapped);
+                return snapped
+                    ? (PoseBlend.PickFirst(t) ? a : b)
+                    : new Pose(pos, scale, rot);
+            }
             internal static bool OtherHand(Pose a, Pose b) =>
-                (a.Scale.x * a.Scale.y * a.Scale.z < 0f) != (b.Scale.x * b.Scale.y * b.Scale.z < 0f);
+                PoseBlend.OtherHand(a.Scale, b.Scale);
         }
 
         /// <summary>
@@ -2146,11 +2163,11 @@ namespace FFXU.Runtime
         {
             position = default; rotation = Quaternion.identity;
             if (element < 0 || element >= a.Bones.Count) return false;
-            var now = new Pose(GameBone(a, element));
+            var now = Pose.FromBoneMatrix(GameBone(a, element));
             if (!now.Solid) return false;
             if (previous != null && element < previous.Bones.Count)
             {
-                var before = new Pose(GameBone(previous, element));
+                var before = Pose.FromBoneMatrix(GameBone(previous, element));
                 if (before.Solid) now = Pose.Interpolate(before, now, alpha);
             }
             position = now.Position; rotation = now.Rotation;
@@ -3025,7 +3042,7 @@ namespace FFXU.Runtime
                 {
                     var (_, parent, element, rest) = _bones[i];
                     var p = parent < 0 ? Matrix4x4.identity : _globals[parent];
-                    bool parentSnap = parent >= 0 && (into[parent].Snap || Mathf.Abs(p.determinant) <= NativePose.BlendMinDet);
+                    bool parentSnap = parent >= 0 && (into[parent].Snap || PoseBlend.NeedsSnapDet(p.determinant));
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
                     {
@@ -3086,8 +3103,8 @@ namespace FFXU.Runtime
                 if (global == Matrix4x4.identity) return null;
                 Vector3 x = global.GetColumn(0), y = global.GetColumn(1), z = global.GetColumn(2);
                 float det = Vector3.Dot(Vector3.Cross(x, y), z);
-                bool collapsed = NativePose.IsCollapsed(x, y, z, det);
-                snap = collapsed || Mathf.Abs(det) <= NativePose.BlendMinDet;
+                bool collapsed = PoseBlend.IsCollapsed(x, y, z, det);
+                snap = collapsed || PoseBlend.NeedsSnapDet(det);
                 return !collapsed ? global : Matrix4x4.TRS(global.GetColumn(3), Quaternion.identity, Vector3.one * HiddenScale);
             }
             public int Tick(Actor a, Actor? prev, long decoded, float alpha, BodyOverride? over = null)
@@ -3121,11 +3138,20 @@ namespace FFXU.Runtime
                     // Lane R5 mixes an override in from that same rest pose.
                     if (!_present[i].Solid)
                     {
-                        SetLocal(_bones[i].Target, mix ? Pose.Interpolate(_rest[i], new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight) : _rest[i]);
+                        if (mix)
+                        {
+                            var os = over!.Scale[i];
+                            SetLocal(_bones[i].Target, Pose.Interpolate(_rest[i], new Pose(over.Position[i], os, over.Rotation[i], PoseBlend.NeedsSnapDet(os.x * os.y * os.z)), over.Weight));
+                        }
+                        else SetLocal(_bones[i].Target, _rest[i]);
                         continue;
                     }
                     var pose = blend ? Pose.Interpolate(_past[i],_present[i],alpha) : _present[i];
-                    if (mix) pose = Pose.Interpolate(pose, new Pose(over!.Position[i], over.Scale[i], over.Rotation[i]), over.Weight);
+                    if (mix)
+                    {
+                        var os = over!.Scale[i];
+                        pose = Pose.Interpolate(pose, new Pose(over.Position[i], os, over.Rotation[i], PoseBlend.NeedsSnapDet(os.x * os.y * os.z)), over.Weight);
+                    }
                     SetLocal(_bones[i].Target,pose);
                     posed++;
                 }
@@ -3148,8 +3174,8 @@ namespace FFXU.Runtime
                     if (id >= a.Models.Count || a.Models[id].Skinned) continue;
                     int i = a.Models[id].Base;
                     if (i >= a.Bones.Count) continue;
-                    var m = new Pose(inv * RowMajor(a.Bones[i].Matrix));
-                    if (blend) m = Pose.Interpolate(new Pose(inv * RowMajor(prev!.Bones[i].Matrix)), m, alpha);
+                    var m = Pose.FromBoneMatrix(inv * RowMajor(a.Bones[i].Matrix));
+                    if (blend) m = Pose.Interpolate(Pose.FromBoneMatrix(inv * RowMajor(prev!.Bones[i].Matrix)), m, alpha);
                     if (m.Solid) SetLocal(t, m);
                     // the game hides a part with a zero matrix: gd-ffx's Solid, a tiny scale at its place
                     else { t.localPosition = m.Position; t.localScale = Vector3.one * 1e-4f; }

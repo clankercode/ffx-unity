@@ -225,7 +225,8 @@ namespace FFXU.Runtime.Animation
                 }
 
                 bool blendThis = blended && alpha < 1f && pastElem.Has != 0 && pastElem.Hidden == 0;
-                var blendedElem = blendThis ? RetargetJob.Blend(pastElem, curElem, alpha) : curElem;
+                bool elemSnapped = false;
+                var blendedElem = blendThis ? RetargetJob.Blend(pastElem, curElem, alpha, false, out elemSnapped) : curElem;
                 Quaternion curGameRot = blendedElem.Rotation;
 
                 bool hasAim = false;
@@ -236,9 +237,10 @@ namespace FFXU.Runtime.Animation
                     && aimCur.Has != 0 && aimCur.Hidden == 0)
                 {
                     hasAimPast = aimPast.Has != 0 && aimPast.Hidden == 0;
+                    bool aimWouldSnap = elemSnapped || (hasAimPast && PoseBlend.ShouldSnap(aimPast.Scale, aimCur.Scale, aimPast.Snap != 0, aimCur.Snap != 0));
                     float3 diff = float3.zero;
                     bool usedSlerpAim = false;
-                    if (blendThis && hasAimPast)
+                    if (blendThis && hasAimPast && !aimWouldSnap)
                     {
                         float3 d0 = aimPast.Position - pastElem.Position;
                         float3 d1 = aimCur.Position - curElem.Position;
@@ -256,8 +258,12 @@ namespace FFXU.Runtime.Animation
                     }
                     if (!usedSlerpAim)
                     {
-                        var aimElem = blendThis && hasAimPast ? RetargetJob.Blend(aimPast, aimCur, alpha) : aimCur;
-                        diff = math.rotate(kInvQ, aimElem.Position - blendedElem.Position);
+                        bool aimSnapped = false;
+                        var aimElem = blendThis && hasAimPast ? RetargetJob.Blend(aimPast, aimCur, alpha, elemSnapped, out aimSnapped) : aimCur;
+                        float3 basePos = blendThis && aimSnapped && !elemSnapped
+                            ? (PoseBlend.PickFirst(alpha) ? pastElem.Position : curElem.Position)
+                            : blendedElem.Position;
+                        diff = math.rotate(kInvQ, aimElem.Position - basePos);
                     }
                     if (math.lengthsq(diff) > 1e-10f)
                     {

@@ -1540,6 +1540,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        and the lower-left **Skip tutorial (End / L3)** button skips at any step.
      - Triangle › Aeons and Customize outside the tutorials use the same pages.
 
+196. **Mirrored limbs blend smoothly on every model** (B203 retarget-snap, a2a4c731).
+     - The Ipiria battle (Mi'ihen Oldroad) or any monster that flips a limb, at ×2 and ×4 in both looks: limbs move
+       smoothly, with no one-frame collapse or tongue spike, and nothing steps at 30 Hz.
+     - A room with high-detail field models on (Settings or `--high-detail-field-models=on`): the same.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
