@@ -1728,7 +1728,9 @@ namespace FFXU.Runtime
                     && a.Hidden == 0 && (a.Flags2 & 0x20u) == 0 && !GameStateView.ZeroSize(a.World);
                 bool prevShown = previous != null && (GameStateView.Drawn(previous) || (!_noVfxActors && _vfxActors.WasDrawn(a.Slot)));
                 float vfxOpacity = _noVfxActors ? 1f : _vfxActors.Opacity(a.Slot, prevShown, f.Alpha, view.Cut);
-                float forced = view.Current is { } current ? ForcedFade(a.Slot, current.Update, actorAlpha) : -1f;
+                // review (B181): a body the game dissolves in its own VFX pass (an aeon's departure) follows the game's
+                // alpha alone; a fallback death fade never hides it under the game's dissolve
+                float forced = view.Current is { } current ? YieldToGame(ForcedFade(a.Slot, current.Update, actorAlpha), vfxDrawn) : -1f;
                 bool shown = ((f.Shown || vfxDrawn) && vfxOpacity > VfxActorDraws.ZeroThreshold)
                     || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
@@ -3018,6 +3020,15 @@ namespace FFXU.Runtime
             float elapsed = (update - fade.start) + Mathf.Clamp01(subUpdate);
             return elapsed >= fade.updates ? 0f : 1f - elapsed / fade.updates;
         }
+
+        /// <summary>
+        /// Review (B181): a fallback death fade (<paramref name="forced"/>, -1 none) as it applies to a body the game
+        /// hands to its VFX pass (<paramref name="vfxDrawn"/>): not at all, the game's own dissolve is its fade.
+        /// </summary>
+        internal static float YieldToGame(float forced, bool vfxDrawn) => vfxDrawn ? -1f : forced;
+
+        /// <summary>Review (B181): whether the game draws <paramref name="slot"/> in its VFX pass this update (its own dissolve).</summary>
+        internal bool GameDissolves(ushort slot) => !_noVfxActors && _vfxActors.IsDrawn(slot);
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
 
