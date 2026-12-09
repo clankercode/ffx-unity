@@ -221,12 +221,27 @@ namespace FFXU.Runtime
             // ---- 3. pictures and clips ----
             var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var m in (GameSettings.Arg("sleeves-models") ?? "").Split(',')) if (m.Trim().Length > 0) wanted.Add(m.Trim());
-            foreach (var p in Party())
+            // In the game's camera kino07 culls Yuna (the bug's own case): shoot in the Third camera, which shows her and
+            // keeps the game running (Free holds it); CameraModes leaves the camera to CloseUp.
+            var modesP = CameraModes.Instance;
+            modesP?.Ask(CameraMode.Third);
+            double byP = Time.realtimeSinceStartupAsDouble + 10;
+            while (modesP != null && modesP.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < byP) { Progress("pictures: waiting for Third"); yield return null; }
+            yield return Seconds(.5, "pictures: Third");
+            var shownNow = Party();
+            Log($"pictures: wanted {(wanted.Count == 0 ? "all" : string.Join(",", wanted))}, shown " +
+                string.Join(",", shownNow.ConvertAll(p => p.Actor.Model)) + (_dir == null ? " (no --sleeves-dir: no files)" : $" -> {_dir}"));
+            int pictured = 0;
+            foreach (var p in shownNow)
             {
                 if (wanted.Count > 0 && !wanted.Contains(p.Actor.Model)) continue;
+                pictured++;
                 yield return Pictures(p.Actor.Slot, p.Actor.Model, p.Visual);
                 if (_finish) yield break;
             }
+            Check(pictured > 0, $"pictures: a wanted party member was on screen ({pictured})");
+            modesP?.Ask(CameraMode.Game);
+            yield return Seconds(.5, "pictures: back to the game camera");
 
             // ---- 4. live switches ----
             yield return Switches();
@@ -318,6 +333,7 @@ namespace FFXU.Runtime
             ClothFallback.Enabled = true;
             world.CloseUp = null;
             yield return Seconds(.5, $"{tag}: done");
+            Log($"pictures {tag}: 6 stills and 2 clips in {_dir ?? "(none)"}");
         }
 
         private IEnumerator ThirdPerson(CameraMode mode = CameraMode.Third, bool optional = false)
