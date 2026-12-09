@@ -1087,7 +1087,7 @@ cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_b
 
 - `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
   [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]
-  [--minigame-battle=F,G,N] [--minigame-walk] [--minigame-seconds=S]`: logs the map, speed and state once a second
+  [--minigame-battle=F,G,N] [--minigame-walk] [--minigame-confirm-any] [--minigame-seconds=S]`: logs the map, speed and state once a second
   (`ffx selftest minigame: tick ...`). With a talk it walks to the worker (or to a game-space point, retrying while a
   scene holds control), talks, and answers each choice window with the next row of `--minigame-rows` (0 first) and
   other waiting windows with Confirm. `REASON` passes once that reason dropped the speed to x1 and the speed came back
@@ -1095,6 +1095,10 @@ cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_b
   hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball drop:
   `--devsave=28 --minigame-warp=62,0 --minigame-expect=3` (real match) or `--minigame-warp=356,0 --minigame-expect=6`
   (tutorial drill; a match ignores the warp out, so it runs to the timeout).
+  `--minigame-confirm-any` confirms every waiting window, not only key-wait ones. The Bevelle conveyor's sign waits
+  for the confirm press in a plain window: `--devsave=71 --cloister-skip=off --minigame-warp=306,0
+  --minigame-talk='306@-20;-460;-44.3' --minigame-confirm-any --minigame-expect=9`. The warp retries while a room
+  load holds the game.
   Inside Sin's icicles: `--devsave=108 --minigame-warp=324,0 --minigame-expect=7 --minigame-leave=322,0`.
   No developer save starts a clock game in one talk; reason 5 is covered by the native tests.
 - `--minigame-profile[=b163|b170|b177]`: the observer logs its time per update every 600 updates (`ffxu minigame profile
