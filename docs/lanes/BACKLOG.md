@@ -768,6 +768,48 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   Classic keeps B184. 237/237, 10 live x-boss runs (CJK, battle, Al Bhed, band). Follow-ups:
   1. during the ~150 ms window fade the fill briefly shows over the stroke at partial alpha;
   2. the lane's cost was measured hidden on x-boss, not x-left `--exclusive` (no per-frame work added).
+- **Hair roots move off the scalp** (genk16_a 0346, Rikku's fringe). **Lane B198 `hair-roots`** (agy; brief
+  `docs/lanes/briefs/B198-hair-roots.md`). **Landed 0d8d9e22** (owner check 189; Opus-high review: land with
+  follow-ups, 3 fixes: root weights per vertex across hair materials, c001 1,124 and c105 840 torn pairs → 0 on all
+  14 models; field self-test waits for bound hair; clip camera follows the head). Roots were pinned only near the
+  model's single highest hair point; now each welded strand is pinned where it meets the opaque scalp (seams,
+  hairline bins, crown fans, Wakka's bandana line) and weighted by geodesic length. 83/83, sweep 3/3, hair +0.07-0.19
+  ms main, render/GPU flat. Follow-ups:
+  1. HD Lulu c106 has one root vertex at weight 0.274 in the player (from the in-game mesh chain, not the raw model;
+     pre-existing in the lane);
+  2. scalp contact is measured to opaque vertices, not triangles: use point-to-triangle distance;
+  3. new near-coincident pairs with weight gaps over 0.3 (c001 12, c102 28, c103 4, c107 1): look in a close-up;
+  4. prep runs on the main thread at model load (up to 27 ms per HD model): move it to the worker step;
+  5. name the inline thresholds with reasons;
+  6. B194 hd-sleeves will edit `HighDetailClothRetarget.ApplyDisplacementUvs` too: merge both sides;
+  7. Lulu c006's front strand tip has weight 0 (strands under 0.08 stay rigid by design): owner's call;
+  8. other field self-tests that sample party models right after `Settled()` may need the same wait.
+- **Petrified fighters just freeze** (kino04_a, Djose Highroad). **Lane B193 `petrify-look`** (agy; brief
+  `docs/lanes/briefs/B193-petrify-look.md`). **Landed fa5fb932** (owner check 190; Opus-high review: land with
+  follow-ups, no fixes). A read-only native observer on the game's `graphicEnableHSV`/`graphicSetHSVParam` (cdecl,
+  fixed lock order, bounded reads, no panics) feeds an AHSV block; Classic now shows the game's own HSV grey, and
+  Remastered adds a procedural limestone with timed in/out transitions, stone props and a pooled 144-chunk crumble
+  on shatter (no ragdoll). Native 472/0/3, clippy clean, EditMode 269/0/2, sweep 3/3, stone on screen +0.02 ms main
+  / +0.07 render / +0.08 GPU. Follow-ups:
+  1. every effect that uses `opu_clut_load` HSV now shows its tint, not only Petrify: owner to confirm none looks
+     wrong;
+  2. `--no-petrify-look` turns off the look only; the native hooks stay on;
+  3. `PetrifySelfTest` monster mode never threw a grenade (devsave 105) and the ×4 cure step never found Soft:
+     harden the item driving or pin a party;
+  4. not seen live: a cure mid-transition at ×4, Petrify → KO → Life, three bursts at once, twenty shatters.
+- **Ipiria's vertices glitch; Sinspawn Gui's head has no CTB portrait** (mihn04_b, kino02). **Lane B191
+  `battle-models`** (Opus; brief `docs/lanes/briefs/B191-battle-models.md`). **Landed de80ab4e** (owner check 191;
+  agy Gemini review: land with follow-ups, 2 fixes). The game mirrors some bones between updates; poses of opposite
+  hand now snap to the nearer one instead of lerping the signed scale through zero. The review found the lane's own
+  clips still exploding on Ipiria's tongue (a collapsed parent bone and its sheared child): collapsed bones and their
+  children now snap together (4640ad46), and the census can no longer excuse jumps or blow-ups as game-hidden
+  (9892d3d2). Ipiria and the lizard family m022/m025/m027/m239: 0 drawn faults at ×1/×2 in both looks. Parts under
+  5% of their body (Gui's head, the Mortiorchis) are pictured on the body at their anchor. Census of 224 battles: 216
+  PASS, 6 SKIP. 279/279, sweep 3/3, cost flat. Follow-ups:
+  1. battle 71-0-0 reaches the unported native 0x00638f50 (like `_CIatan` above);
+  2. m140 in battle 76-0-0 (ssbt03): same-hand turn faults at an idle loop seam, every 80 updates, another class;
+  3. `RetargetJob.Blend` still lerps signed scale: give retargeted models the same opposite-hand snap;
+  4. Ultima and Yojimbo never opened a command window in the multi-part portrait check.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

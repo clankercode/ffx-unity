@@ -1483,6 +1483,30 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Settings › Interface › "Subtitle background" still adds the dark band in Remastered.
      - F7 to Classic: the previous outlined, shadowed look.
 
+189. **Hair stays rooted on the scalp** (B198 hair-roots, 0d8d9e22; build 112). Your report genk16_a (Rikku's
+     fringe bobbing at its base in battle).
+     - Remastered battle with Rikku, Tidus and Yuna (Moonflow north bank): the roots stay on the scalp, Rikku's
+       fringe no longer bobs at its base, no card splits or hangs off along a line, and the tips still sway.
+     - The same at ×2 and ×4.
+     - In the field, Yuna's hair still trails behind her when she runs, and Wakka's pompadour stays steady at ×4.
+     - F7 to Classic: no hair motion at all.
+
+190. **Petrified fighters turn to stone** (B193 petrify-look, fa5fb932; build 113). Your report kino04_a (stone
+     status only froze the characters).
+     - Basilisks on Mushroom Rock Road, Remastered, at ×1, ×2 and ×4: Stone Gaze turns a party member smoothly into
+       rough, cracked grey stone, held weapons included. Soft or Esuna clears it smoothly.
+     - A shatter crumbles into stone pieces beside the game's own effect, with no ragdoll.
+     - F7 to Classic: the game's own flat grey.
+     - Watch other spells and summons that tint characters: the game's own tint now shows for every effect that uses
+       it, not only Petrify. Tell me if any of them looks wrong.
+
+191. **Battle models hold together; small parts get a portrait** (B191 battle-models, de80ab4e; build 113). Your
+     reports mihn04_b (Ipiria's vertices glitching) and kino02 (Sinspawn Gui's head with no CTB portrait).
+     - Mi'ihen Oldroad, Ipiria, at ×1 and ×2 in both looks: watch its idle for about 10 s. No teal polygon or spike
+       shoots from its mouth, and the tail and tongue never pinch.
+     - Mushroom Rock Ridge, Sinspawn Gui, and Seymour Flux on Mt. Gagazet: Gui's head and the Mortiorchis each have
+       a proper picture in the CTB bar.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

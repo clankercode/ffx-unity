@@ -50,6 +50,8 @@ namespace FFXU.Runtime.UI.Battle
         public bool Haste => (Flags & 4) != 0;
         public bool Slow => (Flags & 8) != 0;
         public bool Shown => (Flags & 0x10) != 0;
+        /// <summary>Lane B193: Petrified (stone), matching native battle view flag bit 0x20.</summary>
+        public bool Stone => (Flags & 0x20) != 0;
         public bool Monster => Index >= FirstMonster;
     }
 
