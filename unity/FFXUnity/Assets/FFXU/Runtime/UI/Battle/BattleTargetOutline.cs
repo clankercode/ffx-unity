@@ -44,6 +44,9 @@ namespace FFXU.Runtime.UI.Battle
             HoverFillId = Shader.PropertyToID("_ToHoverFill"),
             WobbleId = Shader.PropertyToID("_ToWobble"),
             WobbleTimeId = Shader.PropertyToID("_ToWobbleTime"),
+            WarpSrcId = Shader.PropertyToID("_ToWarpSrc"),
+            WarpWobbleId = Shader.PropertyToID("_ToWarpWobble"),
+            WarpWobbleTimeId = Shader.PropertyToID("_ToWarpWobbleTime"),
             MaskValueId = Shader.PropertyToID("_ffx_target_mask_value"),
             SceneDepthId = Shader.PropertyToID("_ffx_target_scene_depth"),
             IdScaleId = Shader.PropertyToID("_ffx_target_id_scale");
@@ -376,6 +379,7 @@ namespace FFXU.Runtime.UI.Battle
                 public BattleTargetOutline Owner = null!;
                 public TextureHandle Mask;
                 public TextureHandle SceneDepth;
+                public Mesh? DistortionGrid;
                 public Vector4 Texel;
                 public Vector4 Wobble;
                 public Vector4 IdScale;
@@ -410,8 +414,9 @@ namespace FFXU.Runtime.UI.Battle
                         wobbleTime = (float)(uw.Clock % 1024.0);
                     }
                 }
-                o._lastWobble = wobble;
-                o._lastWobbleTime = wobbleTime;
+                var distortionGrid = Effects.EffectsRuntime.Instance?.Distortion is { Visible: true, Grid: { } g } ? g : null;
+                o._lastWobble = distortionGrid != null ? Vector4.zero : wobble;
+                o._lastWobbleTime = distortionGrid != null ? 0f : wobbleTime;
 
                 if (StateView3D.ClassicCamera is { } cam)
                 {
@@ -478,16 +483,49 @@ namespace FFXU.Runtime.UI.Battle
                             }
                         });
                     }
+                    var ringMask = mask;
+                    var ringWobble = wobble;
+                    float ringWobbleTime = wobbleTime;
+                    if (distortionGrid != null)
+                    {
+                        var warpedDesc = desc;
+                        warpedDesc.name = "FFXU target mask warped";
+                        warpedDesc.msaaSamples = MSAASamples.None;
+                        warpedDesc.clearBuffer = true;
+                        warpedDesc.clearColor = Color.clear;
+                        var warpedMask = graph.CreateTexture(warpedDesc);
+                        using (var builder = graph.AddRasterRenderPass<Data>("FFXU target mask warp", out var pass))
+                        {
+                            pass.Owner = o;
+                            pass.Mask = mask;
+                            pass.DistortionGrid = distortionGrid;
+                            pass.Wobble = wobble;
+                            pass.WobbleTime = wobbleTime;
+                            builder.SetRenderAttachment(warpedMask, 0, AccessFlags.Write);
+                            builder.UseTexture(mask);
+                            builder.AllowGlobalStateModification(true);
+                            builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+                            {
+                                ctx.cmd.SetGlobalTexture(WarpSrcId, p.Mask);
+                                ctx.cmd.SetGlobalVector(WarpWobbleId, p.Wobble);
+                                ctx.cmd.SetGlobalFloat(WarpWobbleTimeId, p.WobbleTime);
+                                ctx.cmd.DrawMesh(p.DistortionGrid!, Matrix4x4.identity, p.Owner._material!, 0, 5);
+                            });
+                        }
+                        ringMask = warpedMask;
+                        ringWobble = Vector4.zero;
+                        ringWobbleTime = 0f;
+                    }
                     using (var builder = graph.AddRasterRenderPass<Data>("FFXU target outline", out var pass))
                     {
                         pass.Owner = o;
-                        pass.Mask = mask;
+                        pass.Mask = ringMask;
                         float scale = Mathf.Max(1f, colorDesc.height / 1080f);
                         pass.Texel = new Vector4(1f / Math.Max(1, desc.width), 1f / Math.Max(1, desc.height), Width * scale, 0);
-                        pass.Wobble = wobble;
-                        pass.WobbleTime = wobbleTime;
+                        pass.Wobble = ringWobble;
+                        pass.WobbleTime = ringWobbleTime;
                         builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
-                        builder.UseTexture(mask);
+                        builder.UseTexture(ringMask);
                         builder.AllowGlobalStateModification(true);
                         builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                         {
@@ -542,13 +580,29 @@ namespace FFXU.Runtime.UI.Battle
                             }
                         }
 
+                        var idRenderTarget = idTex;
+                        if (distortionGrid != null)
+                        {
+                            var rawIdDesc = new TextureDesc(idW, idH)
+                            {
+                                name = "FFXU target id raw",
+                                colorFormat = GraphicsFormat.R8_UNorm,
+                                depthBufferBits = DepthBits.None,
+                                clearBuffer = true,
+                                clearColor = Color.clear,
+                                filterMode = FilterMode.Point,
+                                msaaSamples = MSAASamples.None,
+                            };
+                            idRenderTarget = graph.CreateTexture(rawIdDesc);
+                        }
+
                         using (var builder = graph.AddRasterRenderPass<Data>("FFXU target id", out var pass))
                         {
                             pass.Owner = o;
                             pass.SceneDepth = sceneDepth;
                             pass.UseSceneDepth = useSceneDepth;
                             pass.IdScale = idScale;
-                            builder.SetRenderAttachment(idTex, 0, AccessFlags.Write);
+                            builder.SetRenderAttachment(idRenderTarget, 0, AccessFlags.Write);
                             builder.SetRenderAttachmentDepth(idDepth, AccessFlags.ReadWrite);
                             if (useSceneDepth) builder.UseTexture(sceneDepth, AccessFlags.Read);
                             builder.AllowGlobalStateModification(true);
@@ -583,6 +637,30 @@ namespace FFXU.Runtime.UI.Battle
                                     }
                                 }
                             });
+                        }
+
+                        if (distortionGrid != null)
+                        {
+                            using (var builder = graph.AddRasterRenderPass<Data>("FFXU target id warp", out var pass))
+                            {
+                                pass.Owner = o;
+                                pass.Mask = idRenderTarget;
+                                pass.DistortionGrid = distortionGrid;
+                                pass.Wobble = wobble;
+                                pass.WobbleTime = wobbleTime;
+                                builder.SetRenderAttachment(idTex, 0, AccessFlags.Write);
+                                builder.UseTexture(idRenderTarget);
+                                builder.AllowGlobalStateModification(true);
+                                builder.AllowPassCulling(false);
+                                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+                                {
+                                    ctx.cmd.ClearRenderTarget(false, true, Color.clear);
+                                    ctx.cmd.SetGlobalTexture(WarpSrcId, p.Mask);
+                                    ctx.cmd.SetGlobalVector(WarpWobbleId, p.Wobble);
+                                    ctx.cmd.SetGlobalFloat(WarpWobbleTimeId, p.WobbleTime);
+                                    ctx.cmd.DrawMesh(p.DistortionGrid!, Matrix4x4.identity, p.Owner._material!, 0, 6);
+                                });
+                            }
                         }
 
                         using (var builder = graph.AddUnsafePass<ReadbackData>("FFXU target id readback", out var pass))
