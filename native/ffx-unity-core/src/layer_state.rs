@@ -112,6 +112,7 @@ fn yn_layers(read: Read) -> Option<(u32, u32)> {
 /// - 16-byte header: `MAGIC` ("LYRS"), `update` (u32), `flags` (u32), `count` (u32);
 /// - per layer (24 bytes): `scene` (i16), `id` (i16), `sx` (f32), `sy` (f32),
 ///   `tx` (f32), `ty` (f32), `alpha` (f32).
+///
 /// Returns false (with `out` empty) when `g_PhyreScene` has no 2D layers loaded.
 pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
     out.clear();
