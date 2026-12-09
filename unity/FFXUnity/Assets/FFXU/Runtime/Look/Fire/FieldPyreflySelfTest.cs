@@ -348,11 +348,19 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, phases[p].Item2);
                 EffectsRuntime.Instance?.Draw?.RequestRebuild();
-                for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.5;) yield return null;
-                main.Clear(); render.Clear(); gpu.Clear();
-                int flies = 0, frames = 0;
+                // lane B202: the probes run through the settle so each span's sample buffers (about 1.5 MB, made the
+                // first time a span ends) exist before the window, as BenchTest does; made inside it they were
+                // counted as the look's own allocation (about 400 B a frame per span)
                 BenchProbe.Reset();
                 BenchProbe.On = true;
+                for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.5;)
+                {
+                    yield return null;
+                    BenchProbe.EndFrame();
+                }
+                BenchProbe.ClearSamples();
+                main.Clear(); render.Clear(); gpu.Clear();
+                int flies = 0, frames = 0;
                 long gc0 = Allocation.AllocCounter.TotalBytes();
                 for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < _costSeconds;)
                 {
@@ -378,7 +386,8 @@ namespace FFXU.Runtime.Looks.Fire
                     if (pc.ms_per_frame >= 0.01)
                         probes.Append(' ').Append(pc.marker).Append(' ')
                             .Append(pc.ms_per_frame.ToString("F3", CultureInfo.InvariantCulture)).Append('/')
-                            .Append(pc.p95_ms.ToString("F3", CultureInfo.InvariantCulture));
+                            .Append(pc.p95_ms.ToString("F3", CultureInfo.InvariantCulture))
+                            .Append(pc.alloc_bytes_per_frame >= 0 ? " " + pc.alloc_bytes_per_frame.ToString("F0", CultureInfo.InvariantCulture) + "B" : "");
                 Stats(main, out means[p, 0], out double m95); Stats(render, out means[p, 1], out double r95); Stats(gpu, out means[p, 2], out double g95);
                 string line = string.Format(CultureInfo.InvariantCulture,
                     "{0}: frames {1} flies {2} gc {3:F1} B/frame main work {4:F3}/{5:F3} render {6:F3}/{7:F3} gpu {8:F3}/{9:F3} ms (mean/p95)",

@@ -296,6 +296,9 @@ Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws 
 instead (before/after costs from one player), and `--pyre-smoke-verify` builds every frame both ways and logs
 `ffxu pyre-smoke verify:` every 600 builds (count or index mismatches, vertices off by more than 0.001, the largest
 attribute difference); it costs the managed build again, so never measure with it.
+`--probe-alloc` (lane B202) makes every `BenchProbe` span also count the bytes the shared `AllocCounter` saw
+between its Begin and End; the field self-test's `cost spans` line then shows them per frame after each span's
+times (`probe/smoke.build 0.225/0.283 0B`). Off by default, since it reads the counter twice a span.
 
 ## Live look check
 
