@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 
 namespace FFXU.Runtime.Saves
 {
@@ -175,6 +176,45 @@ namespace FFXU.Runtime.Saves
         }
 
         internal const string AutosaveKind = "autosave";
+
+        /// <summary>
+        /// One order for every save list (lane B187, the owner, 2026-12-10: "older quicksaves appear above newer slot
+        /// saves"): newest first by the time the save was written, quick saves and numbered saves (the autosave
+        /// included) mixed. Ties: a quick save before a numbered save, quick saves by their Q number (higher first),
+        /// numbered saves by their slot (higher first), so the order never depends on the input's order.
+        /// Returns rows: <c>~q</c> (below 0) for <paramref name="quick"/>[q], <c>i</c> for <paramref name="slots"/>[i].
+        /// </summary>
+        internal static List<int> NewestFirst(IReadOnlyList<SaveEntry> quick, IReadOnlyList<(int Slot, long Ticks)> slots)
+        {
+            var rows = new List<int>(quick.Count + slots.Count);
+            var ticks = new long[quick.Count];
+            for (int q = 0; q < quick.Count; q++) { ticks[q] = SaveLibrary.SavedTicks(quick[q]); rows.Add(~q); }
+            for (int i = 0; i < slots.Count; i++) rows.Add(i);
+            rows.Sort((a, b) =>
+            {
+                long ta = a < 0 ? ticks[~a] : slots[a].Ticks, tb = b < 0 ? ticks[~b] : slots[b].Ticks;
+                if (ta != tb) return tb.CompareTo(ta);
+                if ((a < 0) != (b < 0)) return a < 0 ? -1 : 1;
+                if (a < 0)
+                {
+                    var qa = quick[~a]; var qb = quick[~b];
+                    if (qa.sequence != qb.sequence) return qb.sequence.CompareTo(qa.sequence);
+                    return string.CompareOrdinal(qb.id, qa.id);
+                }
+                return slots[b].Slot.CompareTo(slots[a].Slot);
+            });
+            return rows;
+        }
+
+        /// <summary>
+        /// The book a numbered save (a save sphere, F12's Save now) writes to (lane B187). The save screen lets the player
+        /// pick either book whatever the last load was (the owner, 2026-12-10: "once i load a save from 'Anywhere', I
+        /// can't choose to save it as a classic save anymore, even from a save sphere"); it opens on the book the game
+        /// is in. An overwrite always keeps the overwritten save's own book (<paramref name="overwriteClassic"/>);
+        /// otherwise <paramref name="chosen"/> is the tab picked on screen (true Classic), or null for none (F12).
+        /// </summary>
+        internal static bool NumberedSaveClassic(bool anywhereActive, bool? chosen, bool? overwriteClassic = null) =>
+            overwriteClassic ?? chosen ?? !anywhereActive;
     }
 
     /// <summary>
