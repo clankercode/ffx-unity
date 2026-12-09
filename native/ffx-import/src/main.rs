@@ -540,6 +540,7 @@ fn inspect(imp: &ffx_import::Importer, what: &str, names: &[String]) -> Option<E
         "wname" => wname(imp, names),
         "devnames" => each(names, |n| devnames(imp, n)),
         "exits" => each(names, |n| exits(imp, n)),
+        "destinations" => destinations(imp),
         "gamedata" => each(names, |n| gamedata(imp, n)),
         "flash" => flash(imp, names),
         "maps" => maps(imp, names),
@@ -887,4 +888,190 @@ fn rig(imp: &ffx_import::Importer, names: &[String]) -> ExitCode {
             false
         }
     })
+}
+
+/// `destinations`: census of every field event in the archive that defines or sets
+/// a red minimap destination marker (`flag 0x2000`, static in the expansion header's
+/// `+0x18` table or dynamic via `0x0147` / `0x0148` `Native_MinimapSetMarker`), along
+/// with the `story_progress` constants tested in those workers.
+#[allow(clippy::too_many_lines)]
+fn destinations(imp: &ffx_import::Importer) -> ExitCode {
+    use std::collections::BTreeSet;
+    use ffx_script::opcode::{OPCODES, Operand};
+
+    let u32_at = |b: &[u8], o: usize| -> Option<u32> {
+        b.get(o..o + 4)
+            .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    };
+    let u16_at = |b: &[u8], o: usize| -> Option<u16> {
+        b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]]))
+    };
+    let op_id = |name: &str| OPCODES.iter().position(|o| o.name == name);
+    let (Some(pushimm), Some(pushc), Some(pushv)) = (op_id("pushimm"), op_id("pushc"), op_id("pushv")) else {
+        return ExitCode::FAILURE;
+    };
+
+    let table = imp.map_table();
+    let places = imp.place_names("us");
+    let mut rooms_checked = 0usize;
+    let mut events_checked = 0usize;
+    let mut events_with_dest = 0usize;
+    let mut rooms_with_dest = BTreeSet::new();
+
+    for level in &table.levels {
+        if level.kind != "field" {
+            continue;
+        }
+        rooms_checked += 1;
+        for ev in &level.events {
+            let Ok(ebp) = imp.read(&ev.script) else {
+                continue;
+            };
+            if !ebp.starts_with(b"EV") {
+                continue;
+            }
+            events_checked += 1;
+            let Some(hdr) = u32_at(&ebp, 4).map(|v| v as usize) else {
+                continue;
+            };
+            // Static entries in expansion header +0x18 table.
+            let mut static_dests: Vec<(u16, u32)> = Vec::new();
+            let mut all_table_workers: BTreeSet<u16> = BTreeSet::new();
+            if let Some(expand_off) = u32_at(&ebp, hdr + 0x2c).filter(|&o| o != 0)
+                && let Some(t_off) = u32_at(&ebp, hdr + expand_off as usize + 0x18).filter(|&o| o != 0)
+                && let Some(n) = u32_at(&ebp, hdr + t_off as usize)
+            {
+                let base = hdr + t_off as usize;
+                for i in 0..n.min(256) as usize {
+                    if let (Some(flags), Some(wid)) =
+                        (u32_at(&ebp, base + i * 8 + 4), u16_at(&ebp, base + i * 8 + 8))
+                    {
+                        all_table_workers.insert(wid);
+                        if flags & 0x2000 != 0 {
+                            static_dests.push((wid, flags));
+                        }
+                    }
+                }
+            }
+            // Dynamic calls to 0x0147 (self) or 0x0148 (worker) setting bit 0x2000.
+            let mut dyn_dests: Vec<(usize, Option<i32>, Option<u32>)> = Vec::new();
+            let mut story_points: BTreeSet<i32> = BTreeSet::new();
+            if let Ok(container) = ffx_script::Container::parse(ebp) {
+                let script = &container.script;
+                let mut touched_workers: BTreeSet<usize> =
+                    static_dests.iter().map(|&(w, _)| usize::from(w)).collect();
+                for (w, worker) in script.workers().iter().enumerate() {
+                    let Ok(code) = script.decode(worker.range.clone()) else {
+                        continue;
+                    };
+                    let constant = |i: &ffx_script::Instr| -> Option<i32> {
+                        let v = i.operand?;
+                        match usize::from(i.opcode) {
+                            o if o == pushimm => Some(i32::from(v.cast_signed())),
+                            o if o == pushc => script.int_const(w, v),
+                            _ => None,
+                        }
+                    };
+                    for k in 0..code.len() {
+                        let ins = &code[k];
+                        if OPCODES[usize::from(ins.opcode)].operand != Operand::Func {
+                            continue;
+                        }
+                        match ins.operand {
+                            Some(0x0147) => {
+                                let m = k.checked_sub(1).and_then(|j| constant(&code[j]));
+                                if m.is_none_or(|v| (v.cast_unsigned() & 0x2000) != 0) {
+                                    dyn_dests.push((w, Some(i32::try_from(w).unwrap_or(-1)), m.map(i32::cast_unsigned)));
+                                    touched_workers.insert(w);
+                                }
+                            }
+                            Some(0x0148) => {
+                                let m = k.checked_sub(2).and_then(|j| constant(&code[j]));
+                                let target = k.checked_sub(1).and_then(|j| constant(&code[j]));
+                                if m.is_none_or(|v| (v.cast_unsigned() & 0x2000) != 0) {
+                                    dyn_dests.push((w, target, m.map(i32::cast_unsigned)));
+                                    touched_workers.insert(w);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // Gather story_progress constants referenced in any worker of this event that touches destinations.
+                for w in touched_workers {
+                    let Some(worker) = script.workers().get(w) else {
+                        continue;
+                    };
+                    let Ok(code) = script.decode(worker.range.clone()) else {
+                        continue;
+                    };
+                    let constant = |i: &ffx_script::Instr| -> Option<i32> {
+                        let v = i.operand?;
+                        match usize::from(i.opcode) {
+                            o if o == pushimm => Some(i32::from(v.cast_signed())),
+                            o if o == pushc => script.int_const(w, v),
+                            _ => None,
+                        }
+                    };
+                    for k in 0..code.len() {
+                        if usize::from(code[k].opcode) != pushv {
+                            continue;
+                        }
+                        let Some(var) = code[k].operand else {
+                            continue;
+                        };
+                        let Some((loc, _)) = script.variable(w, var) else {
+                            continue;
+                        };
+                        if (loc >> 25) & 7 == 0 && (loc & 0x00ff_ffff) == 0x0a00 {
+                            if let Some(c) = code.get(k + 1).and_then(constant) {
+                                story_points.insert(c);
+                            } else if let Some(c) = k.checked_sub(1).and_then(|j| constant(&code[j])) {
+                                story_points.insert(c);
+                            }
+                        }
+                    }
+                }
+            }
+            if !static_dests.is_empty() || !dyn_dests.is_empty() {
+                events_with_dest += 1;
+                rooms_with_dest.insert(level.key.clone());
+                let place = ev
+                    .place_index
+                    .and_then(|p| places.get(usize::from(p)))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let stat_s: Vec<String> = static_dests
+                    .iter()
+                    .map(|(w, f)| format!("w{w}:0x{f:x}"))
+                    .collect();
+                let dyn_s: Vec<String> = dyn_dests
+                    .iter()
+                    .map(|(from, target, m)| {
+                        format!(
+                            "w{from}->w{}:{}",
+                            target.map_or_else(|| "?".into(), |t| t.to_string()),
+                            m.map_or_else(|| "var".into(), |v| format!("0x{v:x}"))
+                        )
+                    })
+                    .collect();
+                let story_s: Vec<String> = story_points.iter().map(ToString::to_string).collect();
+                println!(
+                    "map={:3} {:10} {:8} place={:?} static=[{}] dynamic=[{}] story=[{}]",
+                    ev.map,
+                    ev.name,
+                    level.key,
+                    place,
+                    stat_s.join(","),
+                    dyn_s.join(","),
+                    story_s.join(",")
+                );
+            }
+        }
+    }
+    println!(
+        "SUMMARY: rooms_checked={rooms_checked} events_checked={events_checked} rooms_with_dest={} events_with_dest={events_with_dest}",
+        rooms_with_dest.len()
+    );
+    ExitCode::SUCCESS
 }
