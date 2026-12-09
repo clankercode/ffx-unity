@@ -1474,6 +1474,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        as thick as before, including the sunlit yellow-green patches.
      - F7 to Classic: unchanged, no grass.
 
+188. **Bold, readable subtitles** (B200 subtitle-weight, 502129c9; build 112). Your report genk13 (thin subtitle
+     letters at 3440×1440, UI scale 0.80).
+     - Remastered at 3440×1440, UI scale 0.8 and 1.0: a Moonflow cutscene (`genk13`, Kimahri) or Luca (`luca01`,
+       Datto), a battle tutorial line, an Al Bhed line with pink letters and a prompt with a button key.
+     - Letters are bold with a full white face, a thin dark stroke outside only and no shadow; the button key keeps a
+       light see-through pill with no black side borders.
+     - Settings › Interface › "Subtitle background" still adds the dark band in Remastered.
+     - F7 to Classic: the previous outlined, shadowed look.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
