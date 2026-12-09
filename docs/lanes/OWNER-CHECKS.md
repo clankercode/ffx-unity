@@ -1269,6 +1269,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - When a keeper swims out, the radar doesn't tilt. Classic (F7) keeps the square look.
      Result:
 
+165. **Mini-games at ×1 when the speed is up: clocks and blitzball** (lane B170 `minigames-1x`; landed d27668ca;
+     next build). Your request: drop to ×1 for timed mini-games (B163 did Jecht Shot and Thunder Plains).
+     - At ×2, play a Calm Lands chocobo course, the Remiem race, a Macalania butterfly hunt, a cactuar hide-and-seek,
+       a blitzball match and the blitzball tutorial drills. Each shows the toast, runs at ×1 while it's on, and goes
+       back to ×2 about 2 s after it ends (blitzball's half-time and results menus too).
+     - Walking, shops and battles (Thunder Plains random battles too) stay at ×2.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

@@ -809,6 +809,14 @@ and room). Grouped by cause; started lanes first.
   game's 1, which was 0.5 in every room). Follow-ups: Thunder Plains holds ×1 for the whole area (owner's call);
   chocobo races, butterfly hunt, Remiem, cactuar/aeon rides not detected; the 20-room texture-video leak loop not run
   (no devsave in control in such a room); the video decodes while minimized (~0.02 ms).
+  **Mini-games ×1, part 2: lane B170 `minigames-1x`** (Opus; brief `docs/lanes/briefs/B170-minigames-1x.md`).
+  **Landed d27668ca** (owner check 165; agy Neon review: land with follow-ups, 2 native fixes: the blitzball
+  tutorial drills `bltz0006` (map 356) count, and stopped, paused or battle-suspended workers no longer hold ×1).
+  Reason 5, a game clock: a running worker that sets window digits with `MsgSetValue` then waits; the census finds
+  10 (Calm Lands courses, Remiem, both butterfly zones, all cactuars), 0 false positives over 329 events and 361
+  monster scripts. Reason 6, a blitzball match (map 62 live). Native 397/0/2, 40/40, sweep 3/3. Follow-ups: four
+  reaction games with no clock (mtgz0700 ring throw, bvyt1100 conveyor, sins0500 icicles, maca0100/0200 escape);
+  a devsave that reaches a clock game for `--selftest-minigame`; Thunder Plains area-wide ×1 still the owner's call.
   The swin02 travel scene shows a boat and place names where a world map is expected (check the game); 3D water past
   the painting at ptkl18; Remastered water as a "sphere" around the boat at swin02 with Classic water beyond it.
   **Lane B164 `water-edges`** (agy, brief `docs/lanes/briefs/B164-water-edges.md`).
