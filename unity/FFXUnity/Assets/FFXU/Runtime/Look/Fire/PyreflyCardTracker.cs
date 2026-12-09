@@ -81,16 +81,23 @@ namespace FFXU.Runtime.Looks.Fire
             public readonly Vector3 FlyPos;
             public readonly float FlyAlpha;
             public readonly Vector3 CardPos;
+            /// <summary>The card's place one update before (the fly moves from there to <see cref="CardPos"/>).</summary>
+            public readonly Vector3 CardPrevPos;
             public readonly float CardAlpha;
             public readonly int ProgIdx;
             public readonly uint Hi32;
             public readonly int MissingUpdates;
 
             public TrackedSnapshot(Vector3 flyPos, float flyAlpha, Vector3 cardPos, float cardAlpha, int progIdx, uint hi32, int missingUpdates)
+                : this(flyPos, flyAlpha, cardPos, cardPos, cardAlpha, progIdx, hi32, missingUpdates) { }
+
+            public TrackedSnapshot(Vector3 flyPos, float flyAlpha, Vector3 cardPos, Vector3 cardPrevPos, float cardAlpha, int progIdx,
+                uint hi32, int missingUpdates)
             {
                 FlyPos = flyPos;
                 FlyAlpha = flyAlpha;
                 CardPos = cardPos;
+                CardPrevPos = cardPrevPos;
                 CardAlpha = cardAlpha;
                 ProgIdx = progIdx;
                 Hi32 = hi32;
@@ -578,7 +585,8 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 ref readonly var t = ref _tracked[i];
                 if (!t.Active) continue;
-                dst[written++] = new TrackedSnapshot(t.LastRenderPos, t.LastRenderAlpha, t.CurPos, t.CurAlpha, t.ProgIdx, t.Hi32, t.MissingUpdates);
+                dst[written++] = new TrackedSnapshot(t.LastRenderPos, t.LastRenderAlpha, t.CurPos, t.HasPrev ? t.PrevPos : t.CurPos,
+                    t.CurAlpha, t.ProgIdx, t.Hi32, t.MissingUpdates);
             }
             return written;
         }

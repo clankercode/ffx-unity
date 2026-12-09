@@ -41,8 +41,11 @@ namespace FFXU.Runtime.Effects.Remaster
         public const float FallbackRadius = 9;
         public const int BurstMaxVertices = MaxBurstFlies * (PyreFlight.MaxSamples * 2 + 4) + Bursts * 4;
         public const int BurstMaxIndices = MaxBurstFlies * ((PyreFlight.MaxSamples - 1) * 6 + 6) + Bursts * 6;
-        /// <summary>Maximum individually placed flies active at once (opening scene pyreflies, etc.) and trail points per fly.</summary>
-        public const int MaxPlaced = 128;
+        /// <summary>
+        /// Maximum individually placed flies active at once (the opening's 64 and the field rooms' 192: Macalania's
+        /// woods draw 115 pyrefly cards at once, lane B197) and trail points per fly.
+        /// </summary>
+        public const int MaxPlaced = 256;
         public const int PlacedMaxSamples = 40;
         private const int TrailScratch = PyreFlight.MaxSamples > PlacedMaxSamples ? PyreFlight.MaxSamples : PlacedMaxSamples;
         public const int PlacedMaxVertices = MaxPlaced * (PlacedMaxSamples * 2 + 4);

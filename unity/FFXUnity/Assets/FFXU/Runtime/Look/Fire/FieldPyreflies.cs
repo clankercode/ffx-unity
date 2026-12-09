@@ -23,7 +23,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// </summary>
         internal const int Capacity = PyreSmoke.MaxPlaced - PyreflyCardTracker.MaxTracked;
         /// <summary>Cards read from one capture.</summary>
-        internal const int MaxCards = 160;
+        internal const int MaxCards = 256;
         /// <summary>How much trail a fly keeps, seconds (the opening's middle program's).</summary>
         internal const float History = 0.70f;
 

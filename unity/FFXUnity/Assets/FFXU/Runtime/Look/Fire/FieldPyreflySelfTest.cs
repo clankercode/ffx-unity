@@ -43,6 +43,7 @@ namespace FFXU.Runtime.Looks.Fire
         private double _speed = 1;
         private (Vector3 From, Vector3 At)? _cam;
         private float _camFov = 40f;
+        private bool _autoCam;
         private bool _done;
         private readonly List<string> _failures = new();
         private readonly PyreflyCardTracker.TrackedSnapshot[] _snap = new PyreflyCardTracker.TrackedSnapshot[PyreSmoke.MaxPlaced];
@@ -76,6 +77,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (float.TryParse(GameSettings.Arg("fp-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out float c) && c > 0) t._costSeconds = c;
             t._clipFrames = Math.Clamp(GameSettings.Int("fp-clip", 0), 0, 1800);
             if (double.TryParse(GameSettings.Arg("fp-speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out double s) && s > 0) t._speed = s;
+            t._autoCam = string.Equals(GameSettings.Arg("fp-cam"), "auto", StringComparison.OrdinalIgnoreCase);
             var cam = GameSettings.Arg("fp-cam")?.Split(',');
             if (cam != null && cam.Length >= 6)
             {
@@ -152,6 +154,11 @@ namespace FFXU.Runtime.Looks.Fire
                 // held: the census, then both pictures at one update
                 bool paused = host.Game.SetPaused(true);
                 for (int i = 0; i < 6; i++) yield return null;
+                if (_autoCam && world != null && AimAtCards(fire.FieldPyreflies, world))
+                {
+                    effects.Draw.RequestRebuild();
+                    for (int i = 0; i < 6; i++) yield return null;
+                }
                 var s = host.View.Current!;
                 string map = FieldPyreflyArt.MapCodeOf(s.World.Level) ?? "?";
                 Census(effects.Draw, fire.FieldPyreflies, room.Label, s, tsv, summary, maxCards, maxFlies);
@@ -177,6 +184,35 @@ namespace FFXU.Runtime.Looks.Fire
             File.WriteAllText(Path.Combine(_outDir, "rooms.tsv"), summary.ToString());
             while (Volatile.Read(ref _pending) > 0 && !Late()) yield return null;
             Finish(_failures.Count == 0, _failures.Count == 0 ? $"{_rooms.Count} room(s)" : string.Join("; ", _failures));
+        }
+
+        /// <summary>--fp-cam=auto: a free camera looking at the cards' middle from the game camera's side, near enough to see them.</summary>
+        private bool AimAtCards(FieldPyreflies fp, StateView3D world)
+        {
+            int n = fp.CopyTrackedSnapshot(_snap);
+            var game = StateView3D.ClassicCamera;
+            if (n == 0 || game == null) return false;
+            Vector3 mid = Vector3.zero;
+            for (int i = 0; i < n; i++) mid += _snap[i].CardPos;
+            mid /= n;
+            float spread = 0f;
+            for (int i = 0; i < n; i++) spread = Mathf.Max(spread, (_snap[i].CardPos - mid).magnitude);
+            Vector3 from = game.transform.position;
+            Vector3 dir = mid - from;
+            float dist = Mathf.Clamp(spread * 2.6f + 6f, 8f, Mathf.Max(8f, dir.magnitude));
+            if (dir.sqrMagnitude < 1e-4f) dir = game.transform.forward;
+            world.CloseUpFov = _camFov;
+            world.CloseUp = (mid - dir.normalized * dist, mid);
+            Log($"camera on {n} card(s) at {mid.x:F1},{mid.y:F1},{mid.z:F1} (spread {spread:F1}, {dist:F1} away)");
+            return true;
+        }
+
+        private static float DistanceToStep(Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector3 ab = b - a;
+            float len2 = ab.sqrMagnitude;
+            float t = len2 > 1e-8f ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / len2) : 0f;
+            return (p - (a + ab * t)).magnitude;
         }
 
         private static bool PyreflyOn => EffectReplacements.Master && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
@@ -215,11 +251,12 @@ namespace FFXU.Runtime.Looks.Fire
                     .Append(Path.GetFileName(d.Texture ?? "")).Append(" @").Append(Folder(d.Texture)).Append('\t')
                     .Append(d.Vertices).Append('\t').Append(d.IndexCount / 6).Append('\t').Append(skip ? 1 : 0).Append('\n');
             }
-            // each fly against its card, in the held update (they sit on the card's place: no blend while held)
+            // each fly against its card: the fly is drawn between the card's last two places (the frame's share of the
+            // update), so its distance is to that step, not to the newest place alone
             int n = fp.CopyTrackedSnapshot(_snap);
             float maxErr = 0f;
             for (int i = 0; i < n; i++)
-                maxErr = Mathf.Max(maxErr, (_snap[i].FlyPos - _snap[i].CardPos).magnitude);
+                maxErr = Mathf.Max(maxErr, DistanceToStep(_snap[i].FlyPos, _snap[i].CardPrevPos, _snap[i].CardPos));
             summary.Append(label).Append('\t').Append(s.World.Map).Append('\t').Append(level).Append('\t')
                 .Append(string.Join(",", programs)).Append('\t').Append(fp.LiveCardCount).Append('\t').Append(fp.ActiveFlyCount)
                 .Append('\t').Append(fp.RefusedCards).Append('\t').Append(hidden).Append('\t').Append(otherHidden).Append('\t')

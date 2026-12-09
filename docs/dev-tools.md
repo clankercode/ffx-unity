@@ -246,7 +246,7 @@ quads, hidden or not) and `DIR/rooms.tsv` (cards, flies, cards left to the game,
 `<label>-<map>-remastered.png` and `-classic.png` from the same paused frame. `--fp-clip=N` keeps N 60 fps frames of each
 room in the look being run (`--pyreflies=classic` for the game's) under `DIR/clip-<label>-<look>/`; `--fp-cost=S` measures the first room Classic / Remastered / Classic again
 (main-thread work, render thread, GPU: mean and p95) into `DIR/cost.txt`; `--fp-cam=fx,fy,fz,ax,ay,az[,fov]` holds a
-free camera. It fails when a draw that is not pyrefly art is hidden, when cards have no flies, or when a fly is more
+free camera (`--fp-cam=auto` aims one at the cards for the pictures). It fails when a draw that is not pyrefly art is hidden, when cards have no flies, or when a fly is more
 than 0.75 units from its card.
 
 ## Live look check
