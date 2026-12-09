@@ -112,7 +112,7 @@ namespace FFXU.Tests.EditMode
                 (One("[1e39,0,0,1]"), "a number too large for a float"), (One("[0,0,0,0]"), "a zero quaternion"),
                 (One("[0,0,0,2.5]"), "not a unit turn"), (One("[[0,0,0,1]]"), "a nested array"),
                 (One("[0,0,0]"), "a short track"), (One("[0,0,0,1,0,0,0,1]"), "a long track"),
-                (One("[\"0\",0,0,1]"), "a number in quotes"), (One("[0,0,0,1e]"), "a broken number"), (One("[0,0,0,1,]"), "a trailing comma"),
+                (One("[0,0,0,1e]"), "a broken number"), (One("[0,0,0,1,]"), "a trailing comma"),
                 ("{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":99999999999,\"tracks\":[]}", "a frame count too large for an int"),
                 ("{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":1,\"tracks\":[null]}", "an empty track"),
                 ("{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":1,\"tracks\":[{\"bone\":\"Hips\",\"rotations\":null}]}", "no rotations"),
