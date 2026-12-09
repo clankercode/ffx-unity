@@ -97,6 +97,9 @@ The rules are in `WaterRules` (EditMode tests: `WaterRulesTests`). The shader do
     `_ScaleBiasRt` and `_AlphaToMaskAvailable` for the main camera afterwards.
   - It draws no SSAO, no shadows and no post effects.
   - The 2D layers and the water itself are left out (`_FfxuWaterMirror`).
+  - Every other `OffscreenCameraGlobals` caller (stages, portraits, loading view, fire probe, map) wraps its draws
+    in `OffscreenRoomClip.Begin`/`End`, which turns `_FfxuSceneryBounds` and `_ffxu_see_from` off and gives them back
+    (lane B207); a census test in `OffscreenStageTests` holds every caller to it.
 
   It shows what the eye cannot see: the underside of the boardwalk, characters facing away, the sky behind. That is
   what makes a dock look like a real dock. It is drawn only while the eye is above the plane and the water is in
