@@ -443,6 +443,7 @@ impl Game {
         crate::formation::reset();
         crate::blitz::reset();
         crate::equipment::reset();
+        crate::spoil_gear::reset();
         crate::party_picker::reset();
         crate::items::reset();
         crate::abilities::reset();
@@ -961,6 +962,8 @@ fn run_game(
     crate::blitz::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
     crate::equipment::observe(s);
+    // lane B182: the results screen's gear won (abilities, owner) for its hover card
+    crate::spoil_gear::observe(s);
     // lane B150: the Triangle menu's character selects (member select, target window, member pages)
     crate::party_picker::observe(s);
     // lane B151: Triangle › Items page state, stored before the snapshot it goes with is published
