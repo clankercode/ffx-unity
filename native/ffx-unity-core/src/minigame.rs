@@ -14,13 +14,14 @@
 //! kami03), each inside a loop that polls them once an update. So the field marker is a worker whose PC is inside
 //! such a loop. Nothing is written to the game.
 //!
-//! Lane B170 (minigames-1x) adds the field games that run against a clock, and the later blitzball matches. Every
-//! timed field game shows its clock the same way: one worker loops setting a window's digits (`MsgSetValue`,
-//! native `0x009e`, and no other native) and then waiting 3 frames. The census finds that loop in exactly ten
-//! workers of the 329 events: the Calm Lands trainer (nagi00), the Remiem race (lmyt00), the butterfly hunt (mcfr01,
-//! mcfr02) and the cactuar hunt (bika00-03, hiku15, ssbt03). A blitzball match runs its event `bltz0000`,
-//! `bltz0002` or `bltz0005` ([`crate::blitz::Layout::of_event`]); the later matches play in map 352, which the
-//! booster's table leaves out.
+//! Lane B170 (minigames-1x) adds the field games that run against a clock, and blitzball match/drill events outside
+//! the booster's map table. Every timed field game shows its clock the same way: one worker loops setting a window's
+//! digits (`MsgSetValue`, native `0x009e`, and no other native) and then waiting 3 frames. The census finds that loop
+//! in exactly ten workers of the 329 events: the Calm Lands trainer (nagi00), the Remiem race (lmyt00), the butterfly
+//! hunt (mcfr01, mcfr02) and the cactuar hunt (bika00-03, hiku15, ssbt03). Real blitzball matches play in map 62
+//! (`bltz0000`, already in the booster's table), and the tutorial starts in map 355 (`bltz0005`, also in the table),
+//! but its interactive drills jump to map 356 (`bltz0006`), which the booster's table leaves out (as is `bltz0002`,
+//! map 352, an unused copy). Matching those events by name covers all of them.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -49,7 +50,7 @@ pub const BOOSTER_MAGIC: u8 = 4;
 /// A field worker runs a game clock: a loop that sets a window's digits and waits (chocobo races, butterflies,
 /// cactuars).
 pub const CLOCK: u8 = 5;
-/// A blitzball match's event runs (any match map, including 352 that the booster's table leaves out).
+/// A blitzball match or tutorial drill event runs (covers maps outside the booster's table, such as `bltz0006` map 356).
 pub const BLITZ: u8 = 6;
 
 /// `PadIsHeldRaw` and `PadIsPressedRaw`.
@@ -216,17 +217,28 @@ fn worker_block(mem: &ArenaMem, arena: &Arena, address: u32) -> Option<(u32, u32
     Some((blk, hdr_len.max(code_off.saturating_add(code_len))))
 }
 
-/// `g_EventName`: the running event's name (`bl/bltz0002`).
+/// `g_EventName`: the running event's name (`bl/bltz0000`).
 const EVENT_NAME: u32 = 0x023c_bc60;
 
-/// Whether a blitzball match's event runs: the game's `bltz` flag and a match event's name.
+/// Whether `name` (`g_EventName`, NUL-terminated ASCII) is a blitzball match or tutorial drill event
+/// (`bltz0000`, `bltz0002`, `bltz0005`, `bltz0006`; excludes `bltz0200` team menus and `bltz0201` result screens).
+fn is_blitz_match_event(name: &[u8]) -> bool {
+    if crate::blitz::Layout::of_event(name).is_some() {
+        return true;
+    }
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let base = name[..end].rsplit(|&b| b == b'/').next().unwrap_or(&name[..end]);
+    base == b"bltz0006"
+}
+
+/// Whether a blitzball match's event runs: the game's `bltz` flag and a match/drill event's name.
 fn blitz_event<S: crate::battle::Source>(src: &S) -> bool {
     let mut flag = [0u8; 1];
     if !src.read(crate::blitz::BLTZ_FLAG, &mut flag) || flag[0] == 0 {
         return false;
     }
     let mut name = [0u8; 32];
-    src.read(EVENT_NAME, &mut name) && crate::blitz::Layout::of_event(&name).is_some()
+    src.read(EVENT_NAME, &mut name) && is_blitz_match_event(&name)
 }
 
 /// The first worker inside a raw-pad loop and the first inside a clock loop: (controller, index) each.
@@ -586,11 +598,13 @@ mod tests {
 
     #[test]
     fn a_blitzball_match_is_its_event_not_the_bltz_flag_alone() {
-        assert!(blitz_event(&event(1, b"bl/bltz0000")), "Luca's first match");
-        assert!(blitz_event(&event(1, b"bl/bltz0002")), "the later matches (map 352)");
-        assert!(blitz_event(&event(1, b"bl/bltz0005")), "the tutorial");
-        assert!(!blitz_event(&event(0, b"bl/bltz0002")), "flag down: the event is unloading");
+        assert!(blitz_event(&event(1, b"bl/bltz0000")), "real matches (map 62)");
+        assert!(blitz_event(&event(1, b"bl/bltz0002")), "unused match copy (map 352)");
+        assert!(blitz_event(&event(1, b"bl/bltz0005")), "the tutorial (map 355)");
+        assert!(blitz_event(&event(1, b"bl/bltz0006")), "the tutorial drills (map 356, outside booster table)");
+        assert!(!blitz_event(&event(0, b"bl/bltz0006")), "flag down: the event is unloading");
         assert!(!blitz_event(&event(1, b"bl/bltz0200")), "the team menus are not a match");
+        assert!(!blitz_event(&event(1, b"bl/bltz0201")), "the result screens are not a match");
         // the game sets the flag for a few other events too (maps 0x17, 0x5d, 0x123)
         assert!(!blitz_event(&event(1, b"kino/kino0400")));
         assert!(!blitz_event(&event(1, b"genk/genk1000")));
@@ -628,11 +642,11 @@ mod tests {
 
     #[test]
     fn game_clocks_and_blitzball_matches_are_mini_games() {
-        // the later blitzball matches play in map 352: the booster's table misses them, the event does not
-        let later = Inputs { map: 352, ..base() };
-        assert_eq!(reason(&later), NONE, "B163 alone");
-        assert_eq!(reason(&Inputs { blitz: true, ..later }), BLITZ);
-        // map 62 (the first match) keeps its booster reason
+        // the tutorial drills play in map 356 (bltz0006), outside the booster's table
+        let drill = Inputs { map: 356, ..base() };
+        assert_eq!(reason(&drill), NONE, "B163 alone");
+        assert_eq!(reason(&Inputs { blitz: true, ..drill }), BLITZ);
+        // map 62 (real matches, bltz0000) keeps its booster reason
         assert_eq!(reason(&Inputs { map: 62, blitz: true, ..base() }), BOOSTER_MAP);
         // the Calm Lands (map 0xdf) with the trainer's clock running
         let calm = Inputs { map: 0xdf, ..base() };
