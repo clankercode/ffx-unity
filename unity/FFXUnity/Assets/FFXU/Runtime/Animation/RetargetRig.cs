@@ -34,10 +34,17 @@ namespace FFXU.Runtime.Animation
         public byte PositionFromGame;
         /// <summary>The game joint (C, less the alignment's offset) to skel: the leg ratio on the Hips, 1/scale otherwise.</summary>
         public float PositionScale;
-        /// <summary>1: the bone takes the element's scale (the identity rig), else unit scale.</summary>
+        /// <summary>1: the bone takes the element's scale (the identity rig or matched c10x), else unit scale.</summary>
         public byte ScaleFromGame;
         /// <summary>Lane B172: the bone's rest rotation in skel (its parents' rests composed), for pack clips.</summary>
         public quaternion RestGlobal;
+        /// <summary>Lane B176: for an unmapped helper bone with no mapped ancestor (and not cloth-driven), the nearest
+        /// mapped bone index it follows rigidly (-1: normal hierarchy).</summary>
+        public int FollowBone;
+        /// <summary>Lane B176: rest position of this helper in <see cref="FollowBone"/>'s rest frame (skel units).</summary>
+        public float3 FollowPosOffset;
+        /// <summary>Lane B176: rest rotation of this helper in <see cref="FollowBone"/>'s rest frame (skel space).</summary>
+        public quaternion FollowRotOffset;
     }
 
     /// <summary>The game's element in C for one update: a rotation and a position (the prototype's "B update").</summary>
@@ -72,21 +79,27 @@ namespace FFXU.Runtime.Animation
         public readonly int Mapped;
         /// <summary>Identity rigs (the check): every element-driven bone on its own element, placed on the game's joints.</summary>
         public readonly bool Identity;
+        /// <summary>Whether a zero-matrix (hidden) game element shrinks its shown bone to <c>HiddenScale</c> (identity and matched c10x).</summary>
+        public readonly bool ShrinkHidden;
+        /// <summary>Lane B176: number of detached unmapped helper roots bound to follow their nearest mapped bone.</summary>
+        public readonly int HelperFollowers;
+        /// <summary>Whether any bone in this rig uses <see cref="RetargetBone.FollowBone"/>.</summary>
+        public bool HasFollowers => HelperFollowers > 0;
         /// <summary>The shown bone index per mapped canonical name (empty for identity).</summary>
         public readonly Dictionary<string, int> ByName;
         /// <summary>The Hips' game-joint scale (skel per C unit), for the log.</summary>
         public float HipsScale => ByName.TryGetValue(CanonicalRig.Hips, out int h) ? Bones[h].PositionScale : 0f;
 
         private RetargetRig(RetargetBone[] bones, int[] elements, quaternion rotation, float scale, float3 offset, int mapped,
-            bool identity, Dictionary<string, int> byName)
+            bool identity, bool shrinkHidden, Dictionary<string, int> byName, int helperFollowers)
         {
             Bones = bones; Elements = elements; AlignRotation = rotation; AlignScale = scale; AlignOffset = offset;
-            Mapped = mapped; Identity = identity; ByName = byName;
+            Mapped = mapped; Identity = identity; ShrinkHidden = shrinkHidden; ByName = byName; HelperFollowers = helperFollowers;
         }
 
         /// <summary>
         /// The identity rig over a classic driver (the game's own skeleton shown): each bone with an element takes the
-        /// element's rotation and joint; the rest keep theirs. Null when the driver carries B90 retarget offsets.
+        /// element's rotation and joint; the rest keep theirs.
         /// </summary>
         public static RetargetRig? IdentityOf(NativeBoneDesc[] descs, Quaternion alignRotation)
         {
@@ -97,13 +110,13 @@ namespace FFXU.Runtime.Animation
             for (int i = 0; i < descs.Length; i++)
             {
                 var d = descs[i];
-                if (d.HasRetargetOffset != 0) return null;
                 var rest = d.RestPose;
                 bones[i] = new RetargetBone
                 {
                     Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
                     RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale, PositionScale = 1f,
                     RestGlobal = math.normalize(math.mul(d.Parent >= 0 ? bones[d.Parent].RestGlobal : quaternion.identity, rest.Rotation)),
+                    FollowBone = -1, FollowRotOffset = quaternion.identity,
                 };
                 if (d.Element < 0) continue;
                 if (!slots.TryGetValue(d.Element, out int slot)) { slot = elements.Count; elements.Add(d.Element); slots.Add(d.Element, slot); }
@@ -112,8 +125,8 @@ namespace FFXU.Runtime.Animation
                 bones[i].ScaleFromGame = 1;
                 mapped++;
             }
-            return new RetargetRig(bones, elements.ToArray(), alignRotation, 1f, float3.zero, mapped, true,
-                new Dictionary<string, int>());
+            return new RetargetRig(bones, elements.ToArray(), alignRotation, 1f, float3.zero, mapped, true, true,
+                new Dictionary<string, int>(), 0);
         }
 
         /// <summary>What each mapped canonical bone aims at, nearest first (the first one mapped on both sides and not at
@@ -166,6 +179,7 @@ namespace FFXU.Runtime.Animation
                     Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
                     RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale,
                     PositionScale = 1f / Mathf.Max(alignScale, 1e-6f), RestGlobal = gRot[i],
+                    FollowBone = -1, FollowRotOffset = quaternion.identity,
                 };
             }
             var byName = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -273,7 +287,8 @@ namespace FFXU.Runtime.Animation
                         bones[hipsBone].PositionScale = ratio;
                         // rotate(K⁻¹, game − offset)·ratio puts the game's ankle on the shown ankle
                         alignOffset = gAnkle - sAnkle / ratio;
-                        return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, byName);
+                        int followers0 = BindUnmappedHelpers(bones, gPos, gRot, null, null);
+                        return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, false, byName, followers0);
                     }
                 }
                 if (hips == HipsScaling.LegLength)
@@ -293,7 +308,148 @@ namespace FFXU.Runtime.Animation
                         bones[hipsBone].PositionScale = shownHeight / game.Height;
                 }
             }
-            return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, byName);
+            int followers = BindUnmappedHelpers(bones, gPos, gRot, null, null);
+            return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, false, byName, followers);
+        }
+
+        /// <summary>
+        /// Lane B176: builds a <see cref="RetargetRig"/> for a swapped high-detail <c>c10x</c> model from
+        /// <see cref="Looks.ModelDetail.ModelRetarget"/>'s matches and its canonical <see cref="RigMap"/>, so <c>c10x</c>
+        /// moves through the exact same <see cref="RetargetJob"/> / drawn-moment layer as every other replacement:
+        /// exact and chain matches take the game's joint pose; jaw (head-local offset, dummy jaws released) and 40 finger
+        /// phalanxes apply their rest-frame offsets while staying anchored at their anatomical rest positions under their
+        /// parent; rolled eyeball rest overrides (<c>c104</c>) live in <see cref="NativeBoneDesc.RestPose"/>; and detached
+        /// unmapped helpers (not cloth-driven) follow their nearest mapped bone.
+        /// </summary>
+        public static RetargetRig BuildFromMatch(
+            NativeBoneDesc[] descs,
+            int[] rawElements,
+            Looks.ModelDetail.SkeletonRetargetMap match,
+            RigMap? shownMap,
+            Quaternion alignRotation,
+            HashSet<int>? clothElements = null)
+        {
+            int n = descs.Length;
+            var bones = new RetargetBone[n];
+            var gRot = new quaternion[n];
+            var gPos = new float3[n];
+            var elements = new List<int>();
+            var slots = new Dictionary<int, int>();
+            int Slot(int element)
+            {
+                if (!slots.TryGetValue(element, out int s)) { s = elements.Count; elements.Add(element); slots.Add(element, s); }
+                return s;
+            }
+            var elemToBone = new Dictionary<int, int>(n);
+            int mapped = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var d = descs[i];
+                var rest = d.RestPose;
+                quaternion pr = d.Parent >= 0 ? gRot[d.Parent] : quaternion.identity;
+                float3 pp = d.Parent >= 0 ? gPos[d.Parent] : float3.zero;
+                gRot[i] = math.normalize(math.mul(pr, rest.Rotation));
+                gPos[i] = pp + math.rotate(pr, rest.Position);
+                int rawElem = i < rawElements.Length ? rawElements[i] : -1;
+                if (rawElem >= 0 && !elemToBone.ContainsKey(rawElem)) elemToBone.Add(rawElem, i);
+
+                var rb = new RetargetBone
+                {
+                    Parent = d.Parent, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
+                    RestPosition = rest.Position, RestRotation = rest.Rotation, RestScale = rest.Scale,
+                    PositionScale = 1f, FollowBone = -1, FollowRotOffset = quaternion.identity, RestGlobal = gRot[i],
+                };
+                if (rawElem >= 0 && match.TryMap(rawElem, out int lowElem, out Matrix4x4 offsetMat, out bool hasOffset))
+                {
+                    rb.Slot = Slot(lowElem);
+                    if (!hasOffset)
+                    {
+                        rb.PositionFromGame = 1;
+                        rb.ScaleFromGame = 1;
+                    }
+                    else
+                    {
+                        rb.Offset = math.normalize((quaternion)offsetMat.rotation);
+                        rb.PositionFromGame = 0;
+                        rb.ScaleFromGame = 0;
+                    }
+                    mapped++;
+                }
+                bones[i] = rb;
+            }
+
+            var byName = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (shownMap != null)
+            {
+                foreach (var b in shownMap.Bones)
+                    if (elemToBone.TryGetValue(b.Element, out int bi) && !byName.ContainsKey(b.Name))
+                        byName.Add(b.Name, bi);
+            }
+            int followers = BindUnmappedHelpers(bones, gPos, gRot, rawElements, clothElements);
+            quaternion rA = math.normalize((quaternion)alignRotation);
+            return new RetargetRig(bones, elements.ToArray(), rA, 1f, float3.zero, mapped, false, true, byName, followers);
+        }
+
+        /// <summary>
+        /// Lane B176 (follow-up 5): binds any detached unmapped helper root (a bone with no mapped ancestor, no mapped
+        /// descendant, and not driven by cloth) to follow its nearest mapped bone rigidly in rest-pose distance. Unmapped
+        /// bones that already hang under a mapped bone (facial rig under Head, fingers under Hand, ponytail under Head)
+        /// already follow their mapped ancestor via their rest pose and are left untouched.
+        /// </summary>
+        internal static int BindUnmappedHelpers(
+            RetargetBone[] bones,
+            float3[] gPos,
+            quaternion[] gRot,
+            int[]? rawElements,
+            HashSet<int>? clothElements)
+        {
+            int n = bones.Length;
+            if (n == 0) return 0;
+            var hasMappedAnc = new bool[n];
+            var hasMappedDesc = new bool[n];
+            var isCloth = new bool[n];
+            for (int i = 0; i < n; i++)
+            {
+                int p = bones[i].Parent;
+                bool mapped = bones[i].Slot >= 0;
+                hasMappedAnc[i] = mapped || (p >= 0 && hasMappedAnc[p]);
+                hasMappedDesc[i] = mapped;
+                bool clothSelf = clothElements != null && rawElements != null && i < rawElements.Length
+                    && clothElements.Contains(rawElements[i]);
+                isCloth[i] = clothSelf || (p >= 0 && isCloth[p]);
+            }
+            for (int i = n - 1; i >= 0; i--)
+            {
+                if (hasMappedDesc[i] && bones[i].Parent >= 0)
+                    hasMappedDesc[bones[i].Parent] = true;
+            }
+
+            var boundFollower = new bool[n];
+            int followers = 0;
+            for (int i = 0; i < n; i++)
+            {
+                int p = bones[i].Parent;
+                if (p >= 0 && boundFollower[p]) { boundFollower[i] = true; continue; }
+                if (bones[i].Slot >= 0 || hasMappedAnc[i] || hasMappedDesc[i] || isCloth[i]) continue;
+
+                int best = -1;
+                float bestDistSq = float.MaxValue;
+                for (int m = 0; m < n; m++)
+                {
+                    if (bones[m].Slot < 0) continue;
+                    float dSq = math.lengthsq(gPos[m] - gPos[i]);
+                    if (dSq < bestDistSq) { bestDistSq = dSq; best = m; }
+                }
+                if (best < 0) continue;
+
+                quaternion invM = math.inverse(gRot[best]);
+                bones[i].FollowBone = best;
+                bones[i].FollowPosOffset = math.rotate(invM, gPos[i] - gPos[best]);
+                bones[i].FollowRotOffset = math.normalize(math.mul(invM, gRot[i]));
+                boundFollower[i] = true;
+                followers++;
+            }
+            return followers;
         }
 
         private static bool IsAncestor(NativeBoneDesc[] descs, int ancestor, int bone)

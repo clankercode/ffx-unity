@@ -28,6 +28,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
         public readonly Dictionary<int, Quaternion> RestRotationOverrides = new();
         /// <summary>High skeleton element -> match kind ("exact", "chain", "jaw", "finger") for census and diagnostics.</summary>
         public readonly Dictionary<int, string> MatchKinds = new();
+        /// <summary>Lane B176: high skeleton bind poses in game space (used when turning matches into a canonical <see cref="Animation.RigMap"/>).</summary>
+        public readonly Dictionary<int, (Vector3 Position, Quaternion Rotation, bool Skinned)> HighBindPoses = new();
+        public int HighBoneCount;
         public int HeadHighElement = -1, HeadLowElement = -1;
         public int JawHighElement = -1, JawLowElement = -1;
         public Quaternion LowJawRestLocal = Quaternion.identity;
@@ -257,11 +260,185 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
             foreach (var kv in highBones)
             {
+                if (kv.Key + 1 > map.HighBoneCount) map.HighBoneCount = kv.Key + 1;
+                map.HighBindPoses[kv.Key] = (WorldPos(kv.Value.World), kv.Value.World.rotation, kv.Value.Skinned);
                 if (kv.Value.Skinned && !map.HighToLowElement.ContainsKey(kv.Key))
                     map.UnmatchedSkinned++;
             }
 
             return map;
+        }
+
+        /// <summary>
+        /// Lane B176: turns <see cref="ModelRetarget"/>'s <c>c00x -&gt; c10x</c> matches into a validated canonical
+        /// <see cref="Animation.RigMap"/> for the <c>c10x</c> model (the same type and checks as <c>&lt;model&gt;.rig.json</c>).
+        /// Preserves B158's midline <c>faceRoot</c> Head and Jaw (never a legacy dummy jaw), maps sockets, and carries
+        /// over <c>Eyelid.*</c> / <c>Tail</c> / <c>Hair.*</c> / <c>Cloth.*</c> chains when <paramref name="importedHighMap"/>
+        /// is available.
+        /// </summary>
+        internal static Animation.RigMap? BuildRigMap(
+            SkeletonRetargetMap map,
+            Animation.RigMap gameMap,
+            Animation.RigMap? importedHighMap,
+            out string error)
+        {
+            error = "";
+            if (map == null || gameMap == null) { error = "missing match or game rig map"; return null; }
+
+            int boneCount = Math.Max(map.HighBoneCount, importedHighMap != null ? importedHighMap.BoneCount : 0);
+            if (boneCount <= 0)
+            {
+                foreach (var kv in map.HighToLowElement)
+                    if (kv.Key + 1 > boneCount) boneCount = kv.Key + 1;
+            }
+            if (boneCount <= 0) { error = "no high skeleton elements"; return null; }
+
+            // Reverse lookup: low element -> best matched high element (exact > chain > jaw > finger, skinned preferred, lowest id).
+            var lowToHigh = new Dictionary<int, int>();
+            var lowToRank = new Dictionary<int, int>();
+            foreach (var kv in map.HighToLowElement)
+            {
+                int h = kv.Key, l = kv.Value;
+                if (h < 0 || h >= boneCount) continue;
+                int rank = MatchRank(map, h);
+                if (!lowToHigh.TryGetValue(l, out int curH) || rank > lowToRank[l] || (rank == lowToRank[l] && h < curH))
+                {
+                    lowToHigh[l] = h;
+                    lowToRank[l] = rank;
+                }
+            }
+
+            var bones = new List<Animation.RigMap.Bone>(gameMap.Bones.Length + 2);
+            var addedBones = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var gb in gameMap.Bones)
+            {
+                int h = -1;
+                if (gb.Name == Animation.CanonicalRig.Head && map.HeadHighElement >= 0 && map.HeadHighElement < boneCount)
+                    h = map.HeadHighElement;
+                else if (gb.Name == Animation.CanonicalRig.Jaw && map.JawHighElement >= 0 && map.JawHighElement < boneCount)
+                    h = map.JawHighElement;
+                else if (lowToHigh.TryGetValue(gb.Element, out int mh))
+                    h = mh;
+
+                if (h >= 0)
+                {
+                    Vector3 pos = gb.RestPosition;
+                    Quaternion rot = gb.RestRotation;
+                    if (map.HighBindPoses.TryGetValue(h, out var bp)) { pos = bp.Position; rot = bp.Rotation; }
+                    else if (importedHighMap != null && importedHighMap.TryBone(gb.Name, out var ihb) && ihb.Element == h)
+                    { pos = ihb.RestPosition; rot = ihb.RestRotation; }
+                    bones.Add(new Animation.RigMap.Bone(gb.Name, h, pos, rot));
+                    addedBones.Add(gb.Name);
+                }
+                else if (importedHighMap != null && importedHighMap.TryBone(gb.Name, out var fallback)
+                    && fallback.Element >= 0 && fallback.Element < boneCount)
+                {
+                    bones.Add(fallback);
+                    addedBones.Add(gb.Name);
+                }
+            }
+            if (importedHighMap != null)
+            {
+                foreach (var hb in importedHighMap.Bones)
+                {
+                    if (!addedBones.Contains(hb.Name) && hb.Element >= 0 && hb.Element < boneCount)
+                    {
+                        bones.Add(hb);
+                        addedBones.Add(hb.Name);
+                    }
+                }
+            }
+
+            var sockets = new List<Animation.RigMap.Socket>(gameMap.Sockets.Length + 2);
+            var addedSockets = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var gs in gameMap.Sockets)
+            {
+                if (gs.Name == Animation.CanonicalRig.SocketJaw && map.JawHighElement >= 0 && map.JawHighElement < boneCount)
+                {
+                    Vector3 off = importedHighMap != null && importedHighMap.TrySocket(gs.Name, out var ihs) ? ihs.Offset : gs.Offset;
+                    int kind = importedHighMap != null && importedHighMap.TrySocket(gs.Name, out var ihs2) ? ihs2.Kind : gs.Kind;
+                    sockets.Add(new Animation.RigMap.Socket(gs.Name, gs.Point, kind, map.JawHighElement, off));
+                    addedSockets.Add(gs.Name);
+                }
+                else if (importedHighMap != null && importedHighMap.TrySocket(gs.Name, out var hs)
+                    && hs.Element >= 0 && hs.Element < boneCount)
+                {
+                    sockets.Add(hs);
+                    addedSockets.Add(gs.Name);
+                }
+                else if (gs.Name == Animation.CanonicalRig.SocketHead && map.HeadHighElement >= 0 && map.HeadHighElement < boneCount)
+                {
+                    sockets.Add(new Animation.RigMap.Socket(gs.Name, gs.Point, gs.Kind, map.HeadHighElement, gs.Offset));
+                    addedSockets.Add(gs.Name);
+                }
+                else if (lowToHigh.TryGetValue(gs.Element, out int sh))
+                {
+                    sockets.Add(new Animation.RigMap.Socket(gs.Name, gs.Point, gs.Kind, sh, gs.Offset));
+                    addedSockets.Add(gs.Name);
+                }
+            }
+            if (importedHighMap != null)
+            {
+                foreach (var hs in importedHighMap.Sockets)
+                {
+                    if (!addedSockets.Contains(hs.Name) && hs.Element >= 0 && hs.Element < boneCount)
+                    {
+                        sockets.Add(hs);
+                        addedSockets.Add(hs.Name);
+                    }
+                }
+            }
+
+            Animation.RigMap.Chain[] chains;
+            if (importedHighMap != null && importedHighMap.Chains.Length > 0)
+            {
+                var validChains = new List<Animation.RigMap.Chain>(importedHighMap.Chains.Length);
+                foreach (var c in importedHighMap.Chains)
+                {
+                    bool ok = c.Elements.Length > 0;
+                    for (int i = 0; ok && i < c.Elements.Length; i++)
+                        if (c.Elements[i] < 0 || c.Elements[i] >= boneCount) ok = false;
+                    if (ok) validChains.Add(c);
+                }
+                chains = validChains.ToArray();
+            }
+            else
+            {
+                var mappedChains = new List<Animation.RigMap.Chain>(gameMap.Chains.Length);
+                foreach (var gc in gameMap.Chains)
+                {
+                    var elems = new List<int>(gc.Elements.Length);
+                    foreach (int le in gc.Elements)
+                        if (lowToHigh.TryGetValue(le, out int he)) elems.Add(he);
+                    if (elems.Count > 0) mappedChains.Add(new Animation.RigMap.Chain(gc.Name, elems.ToArray()));
+                }
+                chains = mappedChains.ToArray();
+            }
+
+            float height = importedHighMap != null && importedHighMap.Height > 0f ? importedHighMap.Height : gameMap.Height;
+            float feetY = importedHighMap != null ? importedHighMap.FeetY : gameMap.FeetY;
+            float hipsHeight = importedHighMap != null && importedHighMap.HipsHeight > 0f ? importedHighMap.HipsHeight : gameMap.HipsHeight;
+            return Animation.RigMap.Create(
+                map.HighModel, gameMap.Kind, "model-retarget", boneCount,
+                height, feetY, hipsHeight, bones.ToArray(), chains, sockets.ToArray(), out error);
+        }
+
+        private static int MatchRank(SkeletonRetargetMap map, int highElem)
+        {
+            int kindRank = 0;
+            if (map.MatchKinds.TryGetValue(highElem, out var kind))
+            {
+                kindRank = kind switch
+                {
+                    "exact" => 40,
+                    "chain" => 30,
+                    "jaw" => 20,
+                    "finger" => 10,
+                    _ => 0,
+                };
+            }
+            bool skinned = map.HighBindPoses.TryGetValue(highElem, out var bp) && bp.Skinned;
+            return kindRank + (skinned ? 1 : 0);
         }
 
         private static int FindHeadHigh(
