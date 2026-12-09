@@ -175,10 +175,21 @@ namespace FFXU.Runtime.Effects
             bindings.Clear();
         }
 
+        private struct ClusterFilterState
+        {
+            public Vector3 FilteredLocal;
+            public Vector3 CurWorld;
+            public Vector3 PrevWorld;
+            public Vector3 LastBonePos;
+            public uint LastUpdate;
+            public bool Initialized;
+        }
+
         private readonly Frame[] _frames = { new Frame(), new Frame() };
         private readonly MaterialPropertyBlock _block = new();
         private readonly HashSet<(string model, int instance, int piece, int ps2, int count)> _unmatched = new();
         private readonly Dictionary<Looks.ModelDetail.ClothRetargetMap.DisplacementGroup, int> _dispOffsets = new();
+        private readonly Dictionary<(int Slot, int Bone, int Cluster), ClusterFilterState> _clusterFilters = new();
         private Texture2D _texture;
         private Vector4[] _texels = new Vector4[Width * 8];
         private bool[] _matched = new bool[64];
@@ -219,6 +230,7 @@ namespace FFXU.Runtime.Effects
             if (_level != world.MapLevel)
             {
                 foreach (var f in _frames) f.Valid = false;
+                _clusterFilters.Clear();
                 _level = world.MapLevel;
             }
             uint priorUpdate = !view.Cut ? view.Previous?.Update ?? now.Update : now.Update;
@@ -467,7 +479,7 @@ namespace FFXU.Runtime.Effects
             ref int vertices,
             ref int weighted)
         {
-            if (group.LowBoneElement < 0 || group.LowBoneElement >= a.Bones.Count || group.TotalSlots <= 0)
+            if (group.LowBoneElement < 0 || group.LowBoneElement >= a.Bones.Count || group.Clusters.Length == 0)
                 return -1;
 
             bool anySeg = false;
@@ -478,57 +490,134 @@ namespace FFXU.Runtime.Effects
             if (!anySeg) return -1;
 
             int baseOffset = next;
-            Grow(ref _texels, 2 * (next + group.TotalSlots));
-            Array.Clear(_texels, 2 * baseOffset, 2 * group.TotalSlots);
+            int slotCount = group.Clusters.Length;
+            Grow(ref _texels, 2 * (next + slotCount));
+            Array.Clear(_texels, 2 * baseOffset, 2 * slotCount);
 
             Matrix4x4 mCur = StateView3D.GameBone(a, group.LowBoneElement);
-            Matrix4x4 mPrev = interp && prevActor != null && group.LowBoneElement < prevActor.Bones.Count
-                ? StateView3D.GameBone(prevActor, group.LowBoneElement)
-                : mCur;
+            Vector3 bonePosCur = new Vector3(mCur.m03, mCur.m13, mCur.m23);
+            if (!Finite(bonePosCur)) bonePosCur = Vector3.zero;
+            Quaternion boneRotCur = ExtractRotation(mCur);
+            Quaternion invBoneRotCur = Quaternion.Inverse(boneRotCur);
 
-            for (int si = 0; si < group.Segments.Length; si++)
+            for (int ciIdx = 0; ciIdx < slotCount; ciIdx++)
             {
-                var seg = group.Segments[si];
-                int ci = cur.Find(a.Slot, -1, seg.LowSurface);
-                if (ci < 0) continue;
-                _matched[ci] = true;
-                int pi = interp ? prev.Find(a.Slot, -1, seg.LowSurface) : -1;
-                var c = cur.Segments[ci];
-                var p = pi >= 0 ? prev.Segments[pi] : c;
-                var pFrame = pi >= 0 ? prev : cur;
-                int count = Math.Min(c.Count, seg.RestInBoneUnity.Length);
-                for (int j = 0; j < count; j++)
+                var cluster = group.Clusters[ciIdx];
+                Vector3 sumDisp = Vector3.zero;
+                float sumWeight = 0f;
+                float sumClothW = 0f;
+                int activeCount = 0;
+
+                for (int k = 0; k < cluster.SegmentIndices.Length; k++)
                 {
-                    Vector3 refCur = mCur.MultiplyPoint3x4(seg.RestInBoneUnity[j]);
-                    Vector3 qCur = cur.Position(c, j);
-                    float wCur = cur.Weight(c, j);
-                    Vector3 dCur = wCur > 0f && Finite(qCur) ? ClampDisplacement(qCur - refCur, 2.0f) : Vector3.zero;
-                    if (wCur > 0f && !Finite(qCur)) wCur = 0f;
-
-                    int pj = Math.Min(j, p.Count - 1);
-                    Vector3 refPrev = pi >= 0 ? mPrev.MultiplyPoint3x4(seg.RestInBoneUnity[j]) : refCur;
-                    Vector3 qPrev = pFrame.Position(p, pj);
-                    float wPrev = pFrame.Weight(p, pj);
-                    Vector3 dPrev = wPrev > 0f && Finite(qPrev) ? ClampDisplacement(qPrev - refPrev, 2.0f) : Vector3.zero;
-                    if (wPrev > 0f && !Finite(qPrev)) wPrev = 0f;
-
-                    int slot = baseOffset + seg.SlotOffset + j;
-                    _texels[2 * slot] = Texel(dPrev, wPrev);
-                    _texels[2 * slot + 1] = Texel(dCur, wCur);
-                    if (wCur > 0f) weighted++;
+                    var seg = group.Segments[cluster.SegmentIndices[k]];
+                    int ci = cur.Find(a.Slot, -1, seg.LowSurface);
+                    if (ci < 0) continue;
+                    _matched[ci] = true;
+                    var c = cur.Segments[ci];
+                    int count = Math.Min(c.Count, seg.RestInBoneUnity.Length);
+                    for (int j = 0; j < count; j++)
+                    {
+                        float wCur = cur.Weight(c, j);
+                        if (wCur <= 0f) continue;
+                        Vector3 qCur = cur.Position(c, j);
+                        if (!Finite(qCur)) continue;
+                        Vector3 refCur = mCur.MultiplyPoint3x4(seg.RestInBoneUnity[j]);
+                        Vector3 d = qCur - refCur;
+                        // Reject wild outlier vertices (> 6 units) so a transient PS2 spike never jerks the cluster.
+                        if (d.sqrMagnitude > 36f) continue;
+                        float tipW = j < seg.SlotWeights.Length ? seg.SlotWeights[j] : 1f;
+                        float weight = wCur * tipW;
+                        sumDisp += d * weight;
+                        sumWeight += weight;
+                        sumClothW += wCur;
+                        activeCount++;
+                        weighted++;
+                    }
+                    segments++;
+                    vertices += count;
                 }
-                segments++;
-                vertices += count;
+
+                Vector3 rawWorld = sumWeight > 1e-5f ? sumDisp / sumWeight : Vector3.zero;
+                float avgW = activeCount > 0 ? Mathf.Clamp01(sumClothW / activeCount) : 0f;
+
+                Vector3 growthWorld = mCur.MultiplyVector(cluster.GrowthDirInBoneUnity);
+                growthWorld = Finite(growthWorld) && growthWorld.sqrMagnitude > 1e-6f ? growthWorld.normalized : Vector3.up;
+                Vector3 shapedWorld = ShapeClusterDisplacement(rawWorld, growthWorld, cluster.MaxDisplacement, cluster.MaxCompression);
+                Vector3 targetLocal = invBoneRotCur * shapedWorld;
+
+                var key = ((int)a.Slot, group.LowBoneElement, ciIdx);
+                _clusterFilters.TryGetValue(key, out var st);
+                Vector3 curWorld, prevWorld;
+                if (st.Initialized && st.LastUpdate == cur.Update)
+                {
+                    // Same game update re-uploaded on rebuild/retry: reuse existing filtered pair without double-stepping.
+                    curWorld = st.CurWorld;
+                    prevWorld = st.PrevWorld;
+                }
+                else
+                {
+                    bool contiguous = interp && prev != null && st.Initialized && st.LastUpdate == prev.Update
+                        && (bonePosCur - st.LastBonePos).sqrMagnitude <= 100f;
+                    bool snap = !contiguous;
+                    Vector3 filteredLocal = FilterClusterDisplacement(st.FilteredLocal, targetLocal, snap, cluster.IsUpright ? 0.30f : 0.40f);
+                    curWorld = boneRotCur * filteredLocal;
+                    prevWorld = snap ? curWorld : st.CurWorld;
+
+                    st.FilteredLocal = filteredLocal;
+                    st.CurWorld = curWorld;
+                    st.PrevWorld = prevWorld;
+                    st.LastBonePos = bonePosCur;
+                    st.LastUpdate = cur.Update;
+                    st.Initialized = true;
+                    _clusterFilters[key] = st;
+                }
+
+                int slot = baseOffset + cluster.SlotIndex;
+                _texels[2 * slot] = Texel(prevWorld, avgW);
+                _texels[2 * slot + 1] = Texel(curWorld, avgW);
             }
 
-            next += group.TotalSlots;
+            next += slotCount;
             return baseOffset;
         }
 
-        private static Vector3 ClampDisplacement(Vector3 d, float maxLen)
+        /// <summary>
+        /// Lane B185: shapes a cluster's coherent world displacement by guarding against inward collapse toward
+        /// the head/bandana along <paramref name="growthWorld"/> and applying C-infinity soft amplitude saturation.
+        /// </summary>
+        internal static Vector3 ShapeClusterDisplacement(Vector3 rawWorld, Vector3 growthWorld, float maxDisp, float maxCompression)
         {
-            float sq = d.sqrMagnitude;
-            return sq > maxLen * maxLen ? d * (maxLen / Mathf.Sqrt(sq)) : d;
+            if (!Finite(rawWorld) || maxDisp <= 0f) return Vector3.zero;
+            float along = Vector3.Dot(rawWorld, growthWorld);
+            if (along < -maxCompression)
+                rawWorld += growthWorld * (-maxCompression - along);
+            float len = rawWorld.magnitude;
+            if (len <= 1e-6f) return Vector3.zero;
+            float soft = maxDisp * len / (maxDisp + len);
+            return rawWorld * (soft / len);
+        }
+
+        /// <summary>
+        /// Lane B185: game-update-stepped exponential smoothing in head-local space, snapping cleanly on cuts/teleports.
+        /// </summary>
+        internal static Vector3 FilterClusterDisplacement(Vector3 previousLocal, Vector3 targetLocal, bool snap, float response)
+        {
+            if (snap) return targetLocal;
+            return Vector3.Lerp(previousLocal, targetLocal, Mathf.Clamp01(response));
+        }
+
+        private static Quaternion ExtractRotation(in Matrix4x4 m)
+        {
+            Vector3 fwd = new Vector3(m.m02, m.m12, m.m22);
+            Vector3 up = new Vector3(m.m01, m.m11, m.m21);
+            if (!Finite(fwd) || !Finite(up) || fwd.sqrMagnitude < 1e-8f || up.sqrMagnitude < 1e-8f)
+                return Quaternion.identity;
+            fwd.Normalize();
+            up.Normalize();
+            if (Vector3.Cross(fwd, up).sqrMagnitude < 1e-6f)
+                return Quaternion.identity;
+            return Quaternion.LookRotation(fwd, up);
         }
 
         /// <summary>
@@ -713,6 +802,6 @@ namespace FFXU.Runtime.Effects
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
         private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
-        public void Dispose() { if (_texture) UnityEngine.Object.Destroy(_texture); }
+        public void Dispose() { _clusterFilters.Clear(); if (_texture) UnityEngine.Object.Destroy(_texture); }
     }
 }
