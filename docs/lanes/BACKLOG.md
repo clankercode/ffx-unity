@@ -727,6 +727,22 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`.
+- **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
+  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
+- **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
+  `saves-anywhere-2`** (Opus medium).
+- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
+- **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
+- **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).
+  **Lane B190 `speed-fixes`** (Opus medium).
+- **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
+- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
+- **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
+  own Neon session; left for it.
+
 ## Owner bug reports 2026-12-09 (B169 review run, B170 run)
 
 - **Back faces on stand-in heads and see-through fiends** (Water Flan). **Lane B174 `backfaces`** (Opus; brief
@@ -749,6 +765,50 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   devsave + `--language=jp` (B171). Blitz|UiText|Message 77/77. Follow-ups: the blitz self-test times out in half 2;
   a picture with five stat rows top right; no picture of the fixed build (8550240b) yet: the review's live run took
   none, so owner check 164 is its first look.
+- **Subtitles without the black band** (luca01, build 103). **Lane B184 `subtitle-look`** (Opus; brief
+  `docs/lanes/briefs/B184-subtitle-look.md`). **Landed 64ffe2c6** (owner check 171; Opus-medium review: land with
+  follow-ups, 1 fix e73234d7: the subtitle font and its CJK bold faces are destroyed with the UI, band tests restore
+  the setting). Bare lines draw in Lato Semibold (OFL) with a 2 px outline and soft shadow, CJK on the bold
+  fallbacks; the battle teal plate is gone too. Settings › Interface › "Subtitle background" (off) brings the band
+  back in Remastered. Filtered 273/0/1, sweep 3/3; cost flat (band +0.05 ms GPU). Follow-ups: one possible hitch on
+  the first subtitle after a load; kind-2 battle windows also lose their plate; `--subtitle-background` is missing
+  from the combined settings view; no matching battle "before" picture; owner to say if Classic keeps the regular
+  weight.
+- **Destination arrow, bug reports over the map, legend** (lchb18, mihn00). **Lane B183 `minimap-2`** (agy; brief
+  `docs/lanes/briefs/B183-minimap-2.md`). **Landed d1eb6f89** (owner check 172; Opus-high review: land with
+  follow-ups, 1 fix 243f142a: name entry yields to the bug report, so one Ctrl+Enter no longer files the report and
+  submits the name; a test scans every capturing view, 8/8 check `BugReports.Active`). New read-only export
+  `ffxu_map_destinations` mirrors the game's guide-map marker read (bounds-checked, capped at 256); the minimap rim,
+  the big map and the bug-report stills draw a pulsing red arrow. Census: 94 rooms / 103 events of 279 rooms set the
+  destination flag. Insert and Ctrl+Enter work over the map, room graph and Esc menu; the legend lists creature dots,
+  the arrow and chests. Native 412/0/2, filtered EditMode 212/0/3, bug-report overlay self-test PASS, sweep 3/3.
+  Follow-ups: `ModWindows.cs:455` passes Insert/Ctrl+Enter to a hovered mod window under the report box;
+  `SphereGridView.cs:604` numpad +/- and Square ignore `BugReports.Active`; the arrow's turn smoothing is
+  approximate; the legend may crowd in narrow windows.
+- **Animation layer part 7: clip overrides for mods.** **Lane B172 `anim-clip-overrides`** (Opus; brief
+  `docs/lanes/briefs/B172-anim-clip-overrides.md`). **Landed 6d8b0336** (owner check 173; glm-5.4 high review, the
+  first glm reviewer: land with follow-ups, 6 fixes with tests). A mod maps a game motion id to a clip
+  (`*.clip.json`, rotations on the person rig) via Lua API 6 `ffxu.anim`; `ClipLayerJob` (Burst) runs after the
+  retarget, with hokan cross-fades and drawn-moment sampling; sample pack `samples/mods/anim-wave`. Review fixes:
+  clips upside down on the c10x high-detail models (their bones hang y-down; `RetargetRig.ClipAlign`, e9729b91;
+  socket probe c101 right hand − head −5.9…−4.1 → +0.4…+2.6), short loops stepping back at ×2/×4 and speed 0, stale
+  sockets under a ragdoll blend, re-registering one key spent a registration, deep-nested clip JSON overflowed the
+  stack (depth > 8 refused), a FIFO asset blocked the main thread. In-step ×1/×2/×4 at 60 and 144 fps: gap 0,
+  backward 0, pose 0.0000°; sweep 3/3; pack cost not measurable (main 3.778 vs 3.766 ms). Not verified live: fades,
+  a picture of a clip on a game model, the watcher-only reload, IL2CPP. Follow-ups: `ModRuntime.cs:912` re-reads the
+  clip by path after the check; B62 readers share the blocking-read shape (`ModHost.cs:283/329/360`,
+  `ModHost.Api2.cs:292/588/594`); other `JsonUtility` uses need a depth guard; the in-step pose check needs an
+  assertion that doesn't share the job's formula; lane 9 (root/Hips translation) and lane 10 (authoring, IK).
+- **Mini-games at ×1, part 3** (B170 follow-up; owner "yes to bevelle conveyor"). **Lane B177 `minigames-1x-3`**
+  (Opus, two agents; brief `docs/lanes/briefs/B177-minigames-1x-3.md`). **Landed 8e5f43a6** (owner check 174; agy
+  Neon review: land, 2 commits: header/ABI/GameHost docs for reason 9, conveyor lifecycle + short-script tests).
+  Reason 7 per-frame challenge loops (Gagazet ring throw `mtgz0700` w22, Sin icicles `sins0500` w7-w22), 8 patrols
+  (Macalania escape guards `mcyt0000` w11-w16), 9 the Bevelle conveyor (`bvyt1100` w15 e7 arms junctions w41-w51;
+  ×1 from the first arm to the entry's end, `WaitFrames`-only station loops cut out). State stays a u32, no ABI
+  change. Census over 391 event and 361 monster scripts: no false positives. Native 426/0/2, filtered EditMode
+  40/40, sweep 3/3; live x-boss conveyor drops to ×1 on the sign and holds, cloister room 182 stays ×2; scan
+  13-43 µs. Not seen live: the conveyor's return to ×2 (the self-test can't steer), the ring throw and an active
+  patrol (bytecode census and unit tests only).
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 

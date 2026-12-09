@@ -43,15 +43,15 @@
 .map-compass-text { color: #84c8ba; font-size: 9px; letter-spacing: 2px; -unity-font-style: bold; margin: 3px 0 0 0; padding: 0; }
 .map-foot {
     position: absolute; left: 0; right: 0; bottom: 0; height: 44px; flex-direction: row; align-items: center;
-    justify-content: space-between; padding: 0 26px 0 22px; background-color: rgba(5, 18, 24, 0.66);
+    justify-content: space-between; padding: 0 18px 0 16px; background-color: rgba(5, 18, 24, 0.66);
     border-top-width: 1px; border-top-color: rgba(132, 200, 186, 0.22);
     border-bottom-left-radius: 17px; border-bottom-right-radius: 17px;
 }
 .map-row { flex-direction: row; align-items: center; }
-.map-legend-item { flex-direction: row; align-items: center; margin-right: 16px; }
-.map-icon { width: 20px; height: 20px; margin-right: 4px; }
-.map-legend-text { color: #cfe3de; font-size: 13px; margin: 0; padding: 0; }
-.map-hint { color: #9dbcb9; font-size: 13px; margin: 0 14px 0 0; padding: 0; }
+.map-legend-item { flex-direction: row; align-items: center; margin-right: 11px; }
+.map-icon { width: 18px; height: 18px; margin-right: 4px; }
+.map-legend-text { color: #cfe3de; font-size: 12px; margin: 0; padding: 0; white-space: nowrap; }
+.map-hint { color: #9dbcb9; font-size: 12px; margin: 0 10px 0 0; padding: 0; white-space: nowrap; }
 .map-pin { position: absolute; left: 50%; top: 50%; width: 0; height: 0; align-items: center; justify-content: flex-end; }
 .map-exit {
     position: absolute; left: 50%; top: 50%; color: #fff0d0; font-size: 14px; white-space: nowrap; margin: 0;

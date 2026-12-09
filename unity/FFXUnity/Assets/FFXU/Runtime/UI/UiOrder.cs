@@ -33,6 +33,7 @@ namespace FFXU.Runtime.UI
         {
             "pause-layer",       // PauseView (Esc menu)
             "saves-layer",       // AnywhereLoadView (Saves page and confirm prompts)
+            "char-rename-layer", // CharacterRenameView (Rename characters page)
             "save-notice-safe",  // Ui._noticeLayer (save toast and F7 look toast)
             "opening",           // OpeningView (boot curtain)
             "pc-report-layer",   // BugReports (Insert)
@@ -117,6 +118,21 @@ namespace FFXU.Runtime.UI
                 moved++;
             }
             return moved;
+        }
+
+        /// <summary>
+        /// Places <paramref name="e"/> immediately after <paramref name="anchor"/> within the same parent (above
+        /// <paramref name="anchor"/>, without climbing over later front-tier layers). No-op when already ordered.
+        /// </summary>
+        internal static bool PlaceAfter(VisualElement e, VisualElement anchor)
+        {
+            var parent = e?.parent;
+            if (parent == null || anchor == null || anchor.parent != parent || e == anchor) return false;
+            int idx = parent.IndexOf(e);
+            int anchorIdx = parent.IndexOf(anchor);
+            if (idx == anchorIdx + 1) return false;
+            e.PlaceInFront(anchor);
+            return true;
         }
 
         /// <summary>

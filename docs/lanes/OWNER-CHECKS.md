@@ -1316,6 +1316,39 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - With it on, every party member, reserves too, gets AP as if they had taken part; with it off, as in the game.
      Result:
 
+171. **Subtitles without the black band** (B184 subtitle-look, 64ffe2c6; build 106). Your report 2026-12-09 luca01.
+     - Subtitles, examine prompts, blitzball and battle tutorial/boss lines are clear semibold text with a thin dark
+       outline and shadow. Try luca01 ("Datto…"), a dark room (Bevelle), Japanese text, the first Besaid tutorial.
+     - Is it readable on bright and dark scenes? Settings › Interface › "Subtitle background" brings the band back
+       (Remastered only).
+     - Classic now uses the semibold face too: keep it, or should Classic keep the regular weight?
+     Result:
+
+172. **Destination arrow and bug reports over the map** (B183 minimap-2, d1eb6f89; build 107). Your reports
+     2026-12-09 lchb18 and mihn00.
+     - Luca bridge or Mi'ihen Highroad with a story objective: a pulsing red arrow on the minimap rim and on the big
+       room map (M), pointing the way the game's own arrow does.
+     - With the big map open (M), press Insert, type a note, file with Ctrl+Enter; Esc cancels without closing the
+       map. Also try Insert over the Room graph and the Esc menu, and on the name-entry screen.
+     - Big map on Mi'ihen: the legend lists creature dots, the objective arrow and opened chests.
+     Result:
+
+173. **Animation clips from mods** (B172 anim-clip-overrides, 6d8b0336; build 107). Animation layer part 7.
+     - Copy `samples/mods/anim-wave` into your mods folder and stand still in Remastered: the leader's idle becomes
+       a wave (right arm raised, forearm waving). Try ×1, ×2 and ×4: the wave follows the game's speed, smooth.
+     - Try it with the high-detail field models on and off: the arm must wave upward, not hang upside down.
+     - Classic shows the game's own idle; removing the mod (or reloading mods) fades back to the game's pose.
+     Result:
+
+174. **More mini-games at ×1, the Bevelle conveyor too** (B177 minigames-1x-3, 8e5f43a6; build 107).
+     - At ×2, enter the icicles inside Sin, the Macalania Temple escape (the guards), Gagazet's ring throw, or the
+       Bevelle Cloister conveyor (confirm the start sign): the toast "Game speed ×1 for the mini-game" shows and the
+       game runs at ×1 while it is active.
+     - The conveyor returns to ×2 about 2 s after each station, after a restart at the sign and on the last floor
+       (not yet seen live: the test can't steer the ride).
+     - Other Bevelle cloister rooms, the cloister pedestals, shops and normal walking stay at ×2.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
