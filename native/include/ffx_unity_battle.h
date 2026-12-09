@@ -99,6 +99,14 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
  * (0 outside a battle or without a game), -1 when out is null or cap is below 8. Kept out of
  * ffxu_battle_view's bytes so its header and tail stay other lanes'. */
 int32_t ffxu_battle_spoil_models(ffxu_game *g, uint16_t *out, uint32_t cap);
+/* ffxu_battle_end_gear (lane B182): the battle results screen's gear won, with what each piece is, as
+ * 20-byte records (as many as fit in cap bytes, at most 6), little-endian:
+ *      0 u16 id (MsGetSaveWeapon's, 0x7000 + i)   2 u16 w_name record   4 u8 character   5 u8 kind (1 armour)
+ *      6 u8 formula   7 u8 power   8 u8 crit   9 u8 ability slots   10 4 x u16 auto-abilities (0x8000 + a_ability;
+ *      0xff or 0 empty)   18 u16 0
+ * Read at each update boundary while the screen runs (g_TkMenuMainActiveMask bit 0x20000). Returns how many
+ * records, 0 while the screen is closed or without a game, -1 when out is null or cap is below 20. */
+int32_t ffxu_battle_end_gear(ffxu_game *g, uint8_t *out, uint32_t cap);
 /* A battler's name in the game's encoding, NUL-terminated (not UTF-8: decode
  * with ffxu_decode_text). Returns its byte length, 0 for none. */
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);

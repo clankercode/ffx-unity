@@ -277,10 +277,14 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"hover on non-cursor row {hoverIdx} did not set InspectIsHover");
                     yield break;
                 }
+                yield return WaitPreview(page, "weapon hover");
+                if (_done) yield break;
                 yield return Capture("03-weapon-hover-compare-remastered.png");
 
                 LiveLook.Set(true, "equipment selftest");
-                yield return WaitSeconds(0.2);
+                yield return WaitSeconds(0.4);
+                yield return WaitPreview(page, "weapon hover classic");
+                if (_done) yield break;
                 yield return Capture("04-weapon-compare-classic.png");
                 LiveLook.Set(false, "equipment selftest");
                 yield return WaitSeconds(0.2);
@@ -383,9 +387,13 @@ namespace FFXU.Runtime.SelfTests
                 page.SetHover(altArmourIdx);
                 yield return WaitSeconds(0.15);
             }
+            yield return WaitPreview(page, "armour hover");
+            if (_done) yield break;
             yield return Capture("05-armour-remastered.png");
             LiveLook.Set(true, "equipment selftest");
-            yield return WaitSeconds(0.2);
+            yield return WaitSeconds(0.4);
+            yield return WaitPreview(page, "armour hover classic");
+            if (_done) yield break;
             yield return Capture("06-armour-classic.png");
             LiveLook.Set(false, "equipment selftest");
             yield return WaitSeconds(0.2);
@@ -604,6 +612,28 @@ namespace FFXU.Runtime.SelfTests
             int slots = g.EffectiveSlots();
             if (filled >= 4) fourAb++;
             if (slots > filled) emptySlot++;
+        }
+
+        /// <summary>
+        /// Lane B182: waits (10 s at most) for the 3D preview to draw the inspected piece, then checks it sits inside
+        /// the panel, lower right, and logs it. A piece without a model (none in the table) passes with a note.
+        /// </summary>
+        private IEnumerator WaitPreview(EquipmentPage page, string step)
+        {
+            var preview = page.Preview;
+            double deadline = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (preview.Want >= 0 && !preview.Ready && Time.realtimeSinceStartupAsDouble < deadline)
+                yield return null;
+            var box = preview.Root.worldBound;
+            var panel = page.PanelBounds;
+            bool inside = box.width > 8f && box.xMin >= panel.xMin - 0.5f && box.xMax <= panel.xMax + 0.5f
+                && box.yMin >= panel.yMin - 0.5f && box.yMax <= panel.yMax + 0.5f;
+            bool lowerRight = box.center.x > panel.center.x && box.center.y > panel.center.y;
+            Debug.Log($"ffx selftest equipment: preview {step} want=0x{preview.Want:x} model={preview.ModelName} "
+                + $"ready={preview.Ready} box={box} panel={panel} inside={inside} lowerRight={lowerRight}");
+            if (!inside || !lowerRight) { Finish(false, $"3D preview out of place ({step}): {box} in {panel}"); yield break; }
+            if (preview.Want >= 0 && preview.ModelName.Length > 0 && !preview.Ready)
+                Finish(false, $"3D preview of {preview.ModelName} not drawn within 10 s ({step})");
         }
 
         private IEnumerator MeasureCost(string label, Ui ui, double seconds)
