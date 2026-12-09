@@ -323,7 +323,7 @@ namespace FFXU.Runtime.Effects.Remaster
 
         // ---- the jobs ------------------------------------------------------------------------------------------------
 
-        // Strict (no fused or reordered float maths) and Mathf's sin/cos/exp/acos (PyreSmokeMath): the same floats as the
+        // Strict (no fused or reordered float maths) and Mathf's sin/cos/exp/atan2 (PyreSmokeMath): the same floats as the
         // managed reference, so a ribbon's ill-conditioned ends (two points a hair apart) and a paused frame come out
         // the same whether the editor runs this job compiled or not
         [BurstCompile(FloatMode = FloatMode.Strict, FloatPrecision = FloatPrecision.High)]
@@ -618,12 +618,9 @@ namespace FFXU.Runtime.Effects.Remaster
                             float l0 = math.length(d0), l1 = math.length(d1);
                             if (l0 > 1e-5f && l1 > 1e-5f)
                             {
-                                float cos = Clamp(math.dot(d0, d1) / (l0 * l1), -1f, 1f);
-                                if (cos < 0.999999f)
-                                {
-                                    float turn = Acos(cos);
-                                    if (turn > 1e-3f) half = MinF(half, 0.3f * (l0 + l1) / turn);
-                                }
+                                float3 u0 = d0 / l0, u1 = d1 / l1;
+                                float turn = Atan2(math.length(math.cross(u0, u1)), math.dot(u0, u1));
+                                if (turn > 1e-3f) half = MinF(half, 0.3f * (l0 + l1) / turn);
                             }
                         }
                     }
@@ -742,7 +739,7 @@ namespace FFXU.Runtime.Effects.Remaster
         internal static float Sin(float x) => (float)math.sin((double)x);
         internal static float Cos(float x) => (float)math.cos((double)x);
         internal static float Exp(float x) => (float)math.exp((double)x);
-        internal static float Acos(float x) => (float)math.acos((double)x);
+        internal static float Atan2(float y, float x) => (float)math.atan2((double)y, (double)x);
         internal static float MaxF(float a, float b) => a > b ? a : b;
         internal static float MinF(float a, float b) => a < b ? a : b;
         internal static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
