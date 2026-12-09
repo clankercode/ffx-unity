@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -20,13 +21,16 @@ namespace FFXU.Runtime.UI.Battle
     /// help box, the party panel or the turn order. Pictures of each aeon go to <c>--aeon-shots=DIR</c> (default
     /// <c>aeon-preview</c> under the data folder) as <c>LABEL-NN-NAME.png</c>. With <c>--aeon-classic</c> the check
     /// runs in the Classic look. <c>--aeon-cost</c> then measures the frame with the card shown and off.
+    /// Before the battle, in the field, the check opens the game's own aeon screen (Triangle › Aeons), keeps pictures
+    /// of it (<c>LABEL-game-NN-*.png</c>) and the records it draws, and each card must then equal those field values
+    /// too (<c>--aeon-no-status</c> skips this).
     /// Developer builds only.
     /// </summary>
     [DefaultExecutionOrder(120)] // after Ui.LateUpdate (100) refreshes BattleData.Shared and BattleMenuView
     internal sealed class AeonPreviewSelfTest : MonoBehaviour
     {
         private const int Confirm = 0x1c, Cancel = 0x2d;
-        private enum Phase { Enter, WaitBattle, OpenSummon, Walk, Hover, Cost, Done }
+        private enum Phase { Status, Enter, WaitBattle, OpenSummon, Walk, Hover, Cost, Done }
 
         private Phase _phase;
         private int _frame, _walkIndex, _hoverIndex, _checked, _cardFrames;
@@ -39,6 +43,18 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<int> _cells = new();
         private readonly List<string> _failures = new();
         private readonly StringBuilder _log = new();
+        private bool _statusBusy;
+        private int _statusShots;
+
+        /// <summary>What the game's own aeon status window showed for one aeon (Triangle › Status).</summary>
+        private sealed class StatusRecord
+        {
+            public string Name = "";
+            public uint Hp, MaxHp, Mp, MaxMp;
+            public byte Gauge, GaugeMax;
+            public readonly byte[] Stats = new byte[8];
+        }
+        private readonly Dictionary<int, StatusRecord> _status = new();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -57,6 +73,7 @@ namespace FFXU.Runtime.UI.Battle
             _label = GameSettings.Arg("aeon-label") ?? "aeon";
             if (GameSettings.Flag("aeon-classic")) Looks.LiveLook.Set(true, "aeon-preview check");
             _started = _phaseAt = Time.realtimeSinceStartupAsDouble;
+            _phase = GameSettings.Flag("aeon-no-status") ? Phase.Enter : Phase.Status;
         }
 
         private void SetPhase(Phase next, double now)
@@ -67,7 +84,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private void LateUpdate()
         {
-            if (_finish || _shotBusy || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
+            if (_finish || _shotBusy || _statusBusy || Ui.Instance is not { } ui || GameHost.Instance is not { } host) return;
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 300)) { Finish(false, $"timed out in phase {_phase}"); return; }
@@ -76,6 +93,12 @@ namespace FFXU.Runtime.UI.Battle
             var data = BattleData.Shared;
             switch (_phase)
             {
+                case Phase.Status:
+                    if (!FieldReady(s, now) || _frame <= 30 || s.Menus.MainMask != 0 || s.Menus.EscMenu) break;
+                    _statusBusy = true;
+                    StartCoroutine(ReadStatusWindow(host, ui));
+                    break;
+
                 case Phase.Enter:
                     if (!FieldReady(s, now) || _frame <= 30) break;
                     string[] parts = (GameSettings.Arg("battle") ?? "8,0,0").Split(',');
@@ -280,6 +303,8 @@ namespace FFXU.Runtime.UI.Battle
             {
                 if (!card.Shown || card.Index != aeon.Index) errors.Add($"the card shows {card.Index}, not aeon {aeon.Index}");
                 Compare(s, aeon, card, errors);
+                if (_status.TryGetValue(aeon.Index, out var st)) CompareStatus(aeon, st, card, errors);
+                else if (_status.Count > 0) errors.Add($"aeon {aeon.Index} has no game record");
                 Clear(ui, card, errors);
             }
             string name = aeon == null ? "?" : card.NameText;
@@ -314,6 +339,112 @@ namespace FFXU.Runtime.UI.Battle
             if (card.MpText != a.Mp + " / " + a.MaxMp) errors.Add($"the card's MP \"{card.MpText}\"");
             for (int i = 0; i < 8; i++)
                 if (!card.StatText(i).EndsWith(" " + a.Stats[i], StringComparison.Ordinal)) errors.Add($"the card's stat {i} \"{card.StatText(i)}\"");
+        }
+
+        /// <summary>The card against the game's own aeon status window for that aeon (read in the field before the battle).</summary>
+        private static void CompareStatus(AeonInfo a, StatusRecord st, AeonPreviewPane card, List<string> errors)
+        {
+            if (a.MaxHp != st.MaxHp) errors.Add($"max HP {a.MaxHp} vs the game record's {st.MaxHp}");
+            if (a.MaxMp != st.MaxMp) errors.Add($"max MP {a.MaxMp} vs the game record's {st.MaxMp}");
+            // the field values hold until the aeon is called: in battle only an aeon on the field has its own
+            if (!a.InBattle && a.Hp != st.Hp) errors.Add($"HP {a.Hp} vs the game record's {st.Hp}");
+            if (!a.InBattle && a.Mp != st.Mp) errors.Add($"MP {a.Mp} vs the game record's {st.Mp}");
+            if (a.GaugeMax != st.GaugeMax) errors.Add($"gauge max {a.GaugeMax} vs the game record's {st.GaugeMax}");
+            if (!a.InBattle && a.Gauge != st.Gauge) errors.Add($"gauge {a.Gauge} vs the game record's {st.Gauge}");
+            for (int i = 0; i < 8; i++)
+                if (a.Stats[i] != st.Stats[i]) errors.Add($"stat {i} {a.Stats[i]} vs the game record's {st.Stats[i]}");
+        }
+
+        /// <summary>
+        /// The game's own aeon screen (Triangle › Aeons, main-menu option 5: <c>MenuSummon_*</c>, drawn by the game):
+        /// opened, pictured, then Confirm (the aeon's status) and R1 to the next aeons (the window's own d-pad flip),
+        /// a picture at each (<c>LABEL-game-NN.png</c>), then closed back to the field. Each picture lists the save
+        /// record (<c>ply_save</c>, what that window draws) of the aeons in the menu's order beside it in the card log,
+        /// so the pictures can be read against the cards.
+        /// </summary>
+        private IEnumerator ReadStatusWindow(GameHost host, Ui ui)
+        {
+            const int Triangle = 0x2f, R1 = 0x20, AeonsId = 5;
+            double start = Time.realtimeSinceStartupAsDouble;
+            bool Late(double limit) => Time.realtimeSinceStartupAsDouble - start > limit;
+            while (((host.View.Current?.Menus.MainMask ?? 0) & 2u) == 0 || (host.View.Current?.Menus.MainOptionList.Count ?? 0) == 0)
+            {
+                if (Late(10)) { Finish(false, "the Triangle menu never opened"); yield break; }
+                host.TapUpdates(Triangle, 2);
+                yield return Wait(0.6);
+            }
+            yield return Wait(0.3);
+            while (true)
+            {
+                var m = host.View.Current!.Menus;
+                int row = -1;
+                for (int i = 0; i < m.MainOptionList.Count; i++) if (m.MainOptionList[i].Id == AeonsId && m.MainOptionList[i].Enabled) row = i;
+                if (row < 0) { Finish(false, "no Aeons row in the Triangle menu (no aeon joined?)"); yield break; }
+                if (m.MainCursor == row) break;
+                if (Late(20)) { Finish(false, "the Triangle cursor never reached Aeons"); yield break; }
+                int scan = ItemsDriver.StepVerticalWrap(m.MainCursor, row, m.MainOptionList.Count);
+                host.TapUpdates(scan == 0 ? 0xd0 : scan, 2);
+                yield return Wait(0.25);
+            }
+            uint before = host.View.Current!.Menus.MainMask;
+            host.TapUpdates(Confirm, 2);
+            while ((host.View.Current?.Menus.MainMask ?? 0) == before)
+            {
+                if (Late(30)) { Finish(false, "the Aeons screen never opened"); yield break; }
+                yield return Wait(0.2);
+            }
+            Debug.Log($"ffx aeon-preview: the game's Aeons screen open (menu mask 0x{host.View.Current?.Menus.MainMask:x})");
+            yield return Wait(1.5);
+            yield return GameShot(host, "list");
+            host.TapUpdates(Confirm, 2);
+            yield return Wait(1.5);
+            Debug.Log($"ffx aeon-preview: after Confirm, menu mask 0x{host.View.Current?.Menus.MainMask:x}");
+            yield return GameShot(host, "first");
+            for (int k = 0; k < 3; k++)
+            {
+                host.TapUpdates(R1, 2);
+                yield return Wait(1.2);
+                yield return GameShot(host, "next" + (k + 1));
+            }
+            // the save records the window draws, in battler order (the window's own order)
+            var save = host.View.Current!.Save.Members;
+            for (int i = 8; i < 18 && i < save.Count; i++)
+            {
+                var r = save[i];
+                var rec = new StatusRecord { Hp = r.Hp, MaxHp = r.MaxHp, Mp = r.Mp, MaxMp = r.MaxMp, Gauge = r.LimitCharge, GaugeMax = r.LimitChargeMax };
+                for (int k = 0; k < 8 && k < r.Stats.Length; k++) rec.Stats[k] = r.Stats[k];
+                _status[i] = rec;
+                string line = FormattableString.Invariant($"game record aeon {i} hp {rec.Hp}/{rec.MaxHp} mp {rec.Mp}/{rec.MaxMp} od {rec.Gauge}/{rec.GaugeMax} stats {string.Join(" ", rec.Stats)}");
+                Debug.Log("ffx aeon-preview: " + line);
+                _log.AppendLine(line);
+            }
+            while ((host.View.Current?.Menus.MainMask ?? 1) != 0)
+            {
+                if (Late(80)) { Finish(false, "the Triangle menu never closed"); yield break; }
+                host.TapUpdates(Cancel, 2);
+                yield return Wait(0.5);
+            }
+            yield return Wait(1.0);
+            _statusBusy = false;
+            _readySince = -1;
+            SetPhase(Phase.Enter, Time.realtimeSinceStartupAsDouble);
+        }
+
+        private IEnumerator GameShot(GameHost host, string what)
+        {
+            yield return new WaitForEndOfFrame();
+            string file = $"{_label}-game-{++_statusShots:00}-{what}.png";
+            ScreenCapture.CaptureScreenshot(Path.Combine(_dir, file));
+            Debug.Log($"ffx aeon-preview: game aeon screen picture {file} (menu mask 0x{host.View.Current?.Menus.MainMask:x})");
+            _log.AppendLine("game aeon screen picture " + file);
+            yield return null;
+            yield return null;
+        }
+
+        private static IEnumerator Wait(double seconds)
+        {
+            double until = Time.realtimeSinceStartupAsDouble + seconds;
+            while (Time.realtimeSinceStartupAsDouble < until) yield return null;
         }
 
         /// <summary>The card covers none of the window, the help box, the party panel or the turn order.</summary>
