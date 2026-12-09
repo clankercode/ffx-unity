@@ -75,6 +75,16 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(SpikeCensus.GameHidden(1f, 1f));
         }
 
+        // lane B191: a census battle that loads no monster model (Sin 82-0-x, Calm Lands 93-22-x) is skipped, not failed
+        [Test]
+        public void ABattleWithoutAMonsterModelIsSkippedNotFailed()
+        {
+            Assert.AreEqual("SKIP", SpikeCensus.Verdict(0, 181), "Calm Lands 93-22-1: 181 updates, no monster model");
+            Assert.AreEqual("SKIP", SpikeCensus.Verdict(0, 0));
+            Assert.AreEqual("PASS", SpikeCensus.Verdict(1, 31));
+            Assert.AreEqual("FAIL", SpikeCensus.Verdict(1, 30), "Sin 82-0-1: a model but too few updates to judge");
+        }
+
         // review (B160): a sample reuses its working arrays (grown only), so the census allocates nothing per frame
         [Test]
         public void TheWorkingArraysAreReusedNotMadeEachSample()
