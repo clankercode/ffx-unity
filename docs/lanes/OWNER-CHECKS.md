@@ -1394,7 +1394,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 180. **Battle visuals: outlines underwater, pyreflies, Scan, aeon KO** (B181 battle-visuals-2, 74f94a20; build 109).
-     Your reports 2026-12-09, and mihn00 2330.
+     Your reports 2026-12-09, mihn00 2330, and mihn00_b 2233 (the Encounter counter mod's health bar over Scan).
      - In an underwater battle, target outlines sit on the bodies as they wobble.
      - A small fiend releases a few pyreflies, a big one many, from its body.
      - The Scan window covers mod windows; pause, the bug report and toasts cover Scan.
