@@ -159,24 +159,33 @@ namespace FFXU.Runtime.Looks.Flora
             public int Flowers, SeedHeads, LeafStart, LeafCount;
         }
 
-        /// <summary>Lane B83: thread-safe worker computation of wildflowers, seed heads, and fallen leaves.</summary>
+        /// <summary>Lane B83/B179: thread-safe worker computation of wildflowers, seed heads, and fallen leaves.</summary>
         internal static BuiltData ComputeData(
             IReadOnlyList<FoliageGrass.ExtractedGround> groundSources,
             IReadOnlyList<ExtractedLeafPart> leafParts,
             IReadOnlyList<Vector3> treeCanopies,
             Func<Vector3, bool>? onGround,
             float? waterLevel,
-            HashSet<int>? skipPlantMatIndices)
+            HashSet<int>? skipPlantMatIndices,
+            FloraBiome biome = FloraBiome.Forest)
         {
             var result = new BuiltData();
+            bool openField = biome == FloraBiome.Field;
             if (groundSources != null && groundSources.Count > 0)
             {
                 var byMat = new Dictionary<int, (List<DetailItem> Flowers, List<DetailItem> Seeds)>();
                 var order = new List<int>();
                 float totalArea = 0f;
                 for (int i = 0; i < groundSources.Count; i++)
-                    totalArea += FoliageGrass.UpArea(groundSources[i].Vertices, groundSources[i].Triangles, groundSources[i].Normals, groundSources[i].LocalToWorld);
-                float density = totalArea > 0f ? Mathf.Min(3.8f, 3200f / totalArea) : 0f;
+                {
+                    var s = groundSources[i];
+                    totalArea += openField && onGround != null
+                        ? OnGroundUpArea(s.Vertices, s.Triangles, s.Normals, s.LocalToWorld, onGround)
+                        : FoliageGrass.UpArea(s.Vertices, s.Triangles, s.Normals, s.LocalToWorld);
+                }
+                float maxDensity = openField ? 9.0f : 3.8f;
+                float budget = openField ? 7500f : 3200f;
+                float density = totalArea > 0f ? Mathf.Min(maxDensity, budget / totalArea) : 0f;
                 for (int i = 0; i < groundSources.Count; i++)
                 {
                     var s = groundSources[i];
@@ -187,7 +196,7 @@ namespace FFXU.Runtime.Looks.Flora
                         order.Add(s.MaterialIndex);
                     }
                     int fb = lists.Flowers.Count, sb = lists.Seeds.Count;
-                    ScatterGrassDetails(s.Vertices, s.Uvs, s.Colours, s.Normals, s.Triangles, s.LocalToWorld, density, lists.Flowers, lists.Seeds);
+                    ScatterGrassDetails(s.Vertices, s.Uvs, s.Colours, s.Normals, s.Triangles, s.LocalToWorld, density, lists.Flowers, lists.Seeds, openField);
                     if (onGround != null)
                     {
                         int ft = lists.Flowers.Count - fb, st = lists.Seeds.Count - sb;
@@ -338,8 +347,39 @@ namespace FFXU.Runtime.Looks.Flora
             return kept - before;
         }
 
+        private static float OnGroundUpArea(Vector3[] vertices, int[] triangles, Vector3[] normals, Matrix4x4 localToWorld, Func<Vector3, bool> onGround)
+        {
+            float area = 0f;
+            bool hasNorm = normals != null && normals.Length == vertices.Length;
+            var nm = localToWorld.inverse.transpose;
+            const float invUnit2 = 1f / (FoliageGrass.UnitsPerMetre * FoliageGrass.UnitsPerMetre);
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
+                var a = localToWorld.MultiplyPoint3x4(vertices[i0]);
+                var b = localToWorld.MultiplyPoint3x4(vertices[i1]);
+                var c = localToWorld.MultiplyPoint3x4(vertices[i2]);
+                var cross = Vector3.Cross(b - a, c - a);
+                float len = cross.magnitude;
+                if (len < 1e-8f) continue;
+                var n = cross / len;
+                if (hasNorm)
+                {
+                    var vn = nm.MultiplyVector(normals[i0] + normals[i1] + normals[i2]);
+                    if (Vector3.Dot(vn, n) < 0f) n = -n;
+                }
+                else if (localToWorld.determinant < 0f) n = -n;
+                if (n.y <= FoliageGrass.UpFacing) continue;
+                var centre = (a + b + c) * (1f / 3f);
+                if (onGround(centre) || onGround(a) || onGround(b) || onGround(c))
+                    area += len * .5f * invUnit2;
+            }
+            return area;
+        }
+
         private static void ScatterGrassDetails(Vector3[] vertices, Vector2[] uvs, Color[] colours, Vector3[] normals,
-            int[] triangles, Matrix4x4 localToWorld, float density, List<DetailItem> flowers, List<DetailItem> seeds)
+            int[] triangles, Matrix4x4 localToWorld, float density, List<DetailItem> flowers, List<DetailItem> seeds,
+            bool openField = false)
         {
             if (density <= 0f) return;
             bool hasUv = uvs != null && uvs.Length == vertices.Length;
@@ -378,14 +418,20 @@ namespace FFXU.Runtime.Looks.Flora
                     float seed = FloraRng.Next(ref state);
                     float patch = FloraRng.PatchNoise(pos.x, pos.z, .035f, 89);
                     // wildflowers grow in scattered little clusters; golden seed heads thread through the grass
-                    bool isFlower = patch > .48f && FloraRng.Next(ref state) < .52f;
+                    bool isFlower = openField
+                        ? (patch > .36f && FloraRng.Next(ref state) < .56f)
+                        : (patch > .48f && FloraRng.Next(ref state) < .52f);
+                    float scale = openField
+                        ? (isFlower ? Mathf.Lerp(.85f, 1.42f, FloraRng.Next(ref state))
+                                    : Mathf.Lerp(.88f, 1.38f, FloraRng.Next(ref state)))
+                        : (isFlower ? Mathf.Lerp(.55f, .92f, FloraRng.Next(ref state))
+                                    : Mathf.Lerp(.68f, 1.05f, FloraRng.Next(ref state)));
                     var item = new DetailItem
                     {
                         Position = pos,
                         Seed = seed,
                         Uv = hasUv ? uvs[i0] * wa + uvs[i1] * wb + uvs[i2] * wc : Vector2.zero,
-                        Scale = isFlower ? Mathf.Lerp(.55f, .92f, FloraRng.Next(ref state))
-                                         : Mathf.Lerp(.68f, 1.05f, FloraRng.Next(ref state)),
+                        Scale = scale,
                         Kind = isFlower ? 0f : 1f,
                         Colour = hasCol ? (Vector4)(colours[i0] * wa + colours[i1] * wb + colours[i2] * wc) : Vector4.one,
                     };

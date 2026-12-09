@@ -44,8 +44,10 @@ namespace FFXU.Tests.EditMode
             {
                 FloraGroundCover.SmallFernMesh(),
                 FloraGroundCover.CloverMesh(),
+                FloraGroundCover.FieldTuftMesh(),
                 FloraBushes.BushClusterMesh(),
                 FloraBushes.FullFernMesh(),
+                FloraBushes.TallGrassClumpMesh(),
                 FloraUnderwater.SeaGrassMesh(),
                 FloraUnderwater.KelpRibbonMesh(),
                 FloraUnderwater.CoralFanMesh(),
@@ -392,6 +394,148 @@ namespace FFXU.Tests.EditMode
             Assert.That(wetResult.AllItems.Count, Is.GreaterThan(50), "real submerged seabed keeps underwater flora");
             foreach (var item in wetResult.AllItems)
                 Assert.That(item.Position.x, Is.LessThanOrEqualTo(80.01f), "no plant escapes onto dry ground");
+        }
+
+        [Test]
+        public void BiomeRulesSeparateOpenFieldsFromForestsAndJungles()
+        {
+            // Mi'ihen Highroad (mihn00): open breezy grass field -> Field (no ferns)
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .58f, HasWater = false, LeafTris = 4472, GrassTris = 810, GroundTris = 9159, TallLeafMats = 12, TallLeafTris = 4472,
+            }), Is.EqualTo(FloraBiome.Field), "Mi'ihen Highroad");
+
+            // Calm Lands (nagi00), Besaid open slopes & village (bsil02, bsvr00), Thunder Plains (kami00) -> Field
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .46f, HasWater = false, LeafTris = 2139, GrassTris = 0, GroundTris = 0, TallLeafMats = 2, TallLeafTris = 2139,
+            }), Is.EqualTo(FloraBiome.Field), "Calm Lands");
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .55f, HasWater = false, LeafTris = 3756, GrassTris = 0, GroundTris = 289, TallLeafMats = 5, TallLeafTris = 3598,
+            }), Is.EqualTo(FloraBiome.Field), "Besaid crossroads slope");
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .55f, HasWater = true, LeafTris = 3999, GrassTris = 1242, GroundTris = 1869, TallLeafMats = 11, TallLeafTris = 3600,
+            }), Is.EqualTo(FloraBiome.Field), "Besaid village open grass");
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .72f, HasWater = true, LeafTris = 0, GrassTris = 0, GroundTris = 0, TallLeafMats = 0, TallLeafTris = 0,
+            }), Is.EqualTo(FloraBiome.Field), "Thunder Plains");
+
+            // Kilika Woods (klyt00), Macalania Woods (mcfr00), Moonflow (genk00), Besaid Waterfall/Valley (bsil05, bsil03) -> Forest
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .10f, HasWater = true, LeafTris = 14177, GrassTris = 46, GroundTris = 31, TallLeafMats = 14, TallLeafTris = 13837,
+            }), Is.EqualTo(FloraBiome.Forest), "Kilika Woods");
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .10f, HasWater = false, LeafTris = 0, GrassTris = 0, GroundTris = 0, TallLeafMats = 0, TallLeafTris = 0,
+            }), Is.EqualTo(FloraBiome.Forest), "Macalania Woods");
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .26f, HasWater = false, LeafTris = 5547, GrassTris = 138, GroundTris = 7118, TallLeafMats = 23, TallLeafTris = 5417,
+            }), Is.EqualTo(FloraBiome.Forest), "Moonflow wooded trail");
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .55f, HasWater = true, LeafTris = 16872, GrassTris = 0, GroundTris = 968, TallLeafMats = 11, TallLeafTris = 16424,
+            }), Is.EqualTo(FloraBiome.Forest), "Besaid waterfall jungle");
+            Assert.That(FloraBiomeRules.Classify(new FloraBiomeSignals
+            {
+                WindStrength = .55f, HasWater = true, LeafTris = 9403, GrassTris = 1080, GroundTris = 669, TallLeafMats = 12, TallLeafTris = 8327,
+            }), Is.EqualTo(FloraBiome.Forest), "Besaid valley jungle");
+        }
+
+        [Test]
+        public void OpenFieldBiomeGeneratesTallGrassAndFlowersWithZeroFerns()
+        {
+            var verts = new[] { new Vector3(0, 0, 0), new Vector3(0, 0, 4), new Vector3(4, 0, 0), new Vector3(4, 0, 4) };
+            var norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            var uvs = new[] { Vector2.zero, Vector2.up, Vector2.right, Vector2.one };
+            var cols = new[] { Color.white, Color.white, Color.white, Color.white };
+            var tris = new[] { 0, 1, 2, 2, 1, 3 };
+            var root = Matrix4x4.Scale(Vector3.one * 10f);
+            var ground = new[]
+            {
+                new FoliageGrass.ExtractedGround
+                {
+                    MaterialIndex = 0, RendererName = "field", Submesh = 0,
+                    Vertices = verts, Normals = norms, Uvs = uvs, Colours = cols, Triangles = tris, LocalToWorld = root,
+                }
+            };
+
+            // Ground cover: Field -> 0 ferns, >0 tall tufts + clovers; Forest -> >0 ferns + clovers, 0 tall tufts
+            var fieldCover = FloraGroundCover.ComputeData(ground, 20f, 14000, null, null, FloraBiome.Field);
+            Assert.That(fieldCover.Ferns, Is.EqualTo(0), "open field ground cover has zero ferns");
+            Assert.That(fieldCover.TallTufts, Is.GreaterThan(0), "open field ground cover grows tall grass tufts");
+            Assert.That(fieldCover.Clovers, Is.GreaterThan(0), "open field ground cover keeps low clover");
+
+            var forestCover = FloraGroundCover.ComputeData(ground, 20f, 14000, null, null, FloraBiome.Forest);
+            Assert.That(forestCover.Ferns, Is.GreaterThan(0), "forest ground cover keeps woodland ferns");
+            Assert.That(forestCover.TallTufts, Is.EqualTo(0), "forest ground cover stays unchanged");
+
+            // Bushes: Field turns small grass islands into tall grass clumps (0 ferns); Forest keeps 3D ferns
+            var islands = new List<FoliageRules.PlantIsland>
+            {
+                new FoliageRules.PlantIsland { Anchor = new Vector3(10, 0, 10), WidthWorld = 8, HeightWorld = 10, Triangles = 6, Kind = FoliageKind.Grass, Colour = Vector4.one },
+                new FoliageRules.PlantIsland { Anchor = new Vector3(40, 0, 10), WidthWorld = 18, HeightWorld = 24, Triangles = 32, Kind = FoliageKind.Leaf, Colour = Vector4.one },
+            };
+            var fieldBushes = FloraBushes.ComputeData(islands, true, 2400, null, null, null, false, FloraBiome.Field);
+            Assert.That(fieldBushes.FernCount, Is.EqualTo(0), "open field bushes have zero 3D ferns");
+            Assert.That(fieldBushes.GrassCount, Is.EqualTo(1), "grass island becomes tall grass clump in open field");
+            Assert.That(fieldBushes.BushCount, Is.EqualTo(1), "large leaf shrub stays a bush");
+
+            var forestBushes = FloraBushes.ComputeData(islands, true, 2400, null, null, null, false, FloraBiome.Forest);
+            Assert.That(forestBushes.FernCount, Is.EqualTo(1), "forest keeps 3D fern");
+            Assert.That(forestBushes.GrassCount, Is.EqualTo(0), "forest stays unchanged");
+
+            // Detail: Field produces richer wildflowers and seed heads than Forest
+            var fieldDetail = FloraDetail.ComputeData(ground, new List<FloraDetail.ExtractedLeafPart>(), new List<Vector3>(), null, null, null, FloraBiome.Field);
+            var forestDetail = FloraDetail.ComputeData(ground, new List<FloraDetail.ExtractedLeafPart>(), new List<Vector3>(), null, null, null, FloraBiome.Forest);
+            Assert.That(fieldDetail.Flowers, Is.GreaterThan(forestDetail.Flowers), "open field grows more wildflowers");
+            Assert.That(fieldDetail.SeedHeads, Is.GreaterThan(0), "open field grows grass seed heads");
+
+            // Joint plants: Field never places crevice ferns; Forest does
+            var relief = new PathReliefMap(4, new float[16], new float[16], new Vector2[16], 0.5f);
+            for (int i = 0; i < 16; i++) { relief.Height[i] = 0.2f; relief.JointMask[i] = 0.8f; }
+            int fieldJointFerns = 0, forestJointFerns = 0;
+            uint rngA = 12345u, rngB = 12345u;
+            for (int k = 0; k < 200; k++)
+            {
+                if (FloraJointPlants.EvaluateJointSample(relief, new Vector2(.5f, .5f), .8f, PathKind.PavedStone, ref rngA, out int kField, out _, allowFerns: false) && kField == 2)
+                    fieldJointFerns++;
+                if (FloraJointPlants.EvaluateJointSample(relief, new Vector2(.5f, .5f), .8f, PathKind.PavedStone, ref rngB, out int kForest, out _, allowFerns: true) && kForest == 2)
+                    forestJointFerns++;
+            }
+            Assert.That(fieldJointFerns, Is.EqualTo(0), "open field paving joints grow zero ferns");
+            Assert.That(forestJointFerns, Is.GreaterThan(0), "forest paving joints keep tiny crevice ferns");
+        }
+
+        [Test]
+        public void VisibilityGateDefersHiddenRoomAndRebuildsMonotonically()
+        {
+            // Battle return / black-fade entry: all 21 non-sky parts disabled -> defer until visible (bounded by timeout)
+            Assert.IsTrue(FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSkyParts: 21, visibleNonSkyParts: 0, waitedSeconds: 0.0));
+            Assert.IsTrue(FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSkyParts: 21, visibleNonSkyParts: 0, waitedSeconds: 0.5));
+            Assert.IsFalse(FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSkyParts: 21, visibleNonSkyParts: 0, waitedSeconds: FloraVisibilityGate.WaitVisibleTimeoutSeconds),
+                "safety timeout prevents waiting forever on a genuinely empty 3D room");
+            Assert.IsFalse(FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSkyParts: 21, visibleNonSkyParts: 1, waitedSeconds: 0.0),
+                "proceeds immediately once any non-sky part is visible");
+            Assert.IsFalse(FloraVisibilityGate.ShouldWaitForVisibleParts(totalNonSkyParts: 0, visibleNonSkyParts: 0, waitedSeconds: 0.0),
+                "rooms with no 3D parts never wait");
+
+            // Monotonic visibility merge: hidden relevant part becoming visible triggers rebuild exactly once
+            var seen = new[] { true, false, false, false };
+            var relevant = new[] { true, true, true, false };
+            // Part 3 (irrelevant) turns on -> no rebuild
+            Assert.That(FloraVisibilityGate.MergeNewlyVisibleRelevant(seen, new[] { true, false, false, true }, relevant), Is.EqualTo(0));
+            // Part 1 (relevant terrain) turns on -> triggers 1 rebuild
+            Assert.That(FloraVisibilityGate.MergeNewlyVisibleRelevant(seen, new[] { true, true, false, true }, relevant), Is.EqualTo(1));
+            // Part 1 flickers off and back on -> already seen, NEVER triggers another rebuild loop
+            Assert.That(FloraVisibilityGate.MergeNewlyVisibleRelevant(seen, new[] { true, false, false, true }, relevant), Is.EqualTo(0));
+            Assert.That(FloraVisibilityGate.MergeNewlyVisibleRelevant(seen, new[] { true, true, false, true }, relevant), Is.EqualTo(0));
+            // Part 2 (another hidden terrain part) turns on later -> triggers 1 rebuild
+            Assert.That(FloraVisibilityGate.MergeNewlyVisibleRelevant(seen, new[] { true, true, true, true }, relevant), Is.EqualTo(1));
         }
     }
 }
