@@ -232,7 +232,8 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 var cam = _builtCam;
                 Vector3 eye = cam.transform.position, forward = cam.transform.forward;
-                float pxPerUnit = cam.pixelHeight / (2f * Mathf.Tan(0.5f * cam.fieldOfView * Mathf.Deg2Rad));
+                float vh = ViewHeight(cam);
+                float pxPerUnit = vh > 1e-4f ? cam.pixelHeight / vh : cam.pixelHeight / (2f * Mathf.Tan(0.5f * cam.fieldOfView * Mathf.Deg2Rad));
                 float closest = float.MaxValue;
                 for (int i = 0; i < jv; i++)
                 {

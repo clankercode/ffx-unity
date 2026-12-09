@@ -716,7 +716,8 @@ namespace FFXU.Runtime.Looks.Fire
                 // a second with the flies out, then hold
                 for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.0;) yield return null;
                 host.Game!.SetPaused(true);
-                for (int i = 0; i < 4; i++) yield return null;
+                // let in-flight game updates and camera interpolation settle before the A/B pair (as FxSelfTest does)
+                for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 0.6;) yield return null;
                 string stem = Path.Combine(Path.GetDirectoryName(_pyreflyBenchFile!)!, "opening-ab");
                 bool abOk = false; string abLine = "";
                 yield return PyreSmoke.JobsAb(stem, (ok, line) => { abOk = ok; abLine = line; });
