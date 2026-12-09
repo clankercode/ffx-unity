@@ -20,8 +20,11 @@ namespace FFXU.Runtime.UI
         private const float StickDeadzone = 0.55f;
 
         private const string KeyboardHelp = "Type a name or click keys · [Enter] Confirm · Blank uses default";
+        private const string ManualKeyboardHelp = "Type a name or click keys · [Enter] Confirm · [Esc] Cancel · Blank uses default";
         private const string XboxHelp = "[D-pad / Stick] Move · [A] Select · [B] Backspace · [LB / RB] Page · [Start] Confirm";
+        private const string ManualXboxHelp = "[D-pad / Stick] Move · [A] Select · [B] Backspace · [LB / RB] Page · [Start] Confirm · Select Cancel to close";
         private const string PlayStationHelp = "[D-pad / Stick] Move · [×] Select · [○] Backspace · [L1 / R1] Page · [Options] Confirm";
+        private const string ManualPlayStationHelp = "[D-pad / Stick] Move · [×] Select · [○] Backspace · [L1 / R1] Page · [Options] Confirm · Select Cancel to close";
 
         private readonly VisualElement _overlay, _panel, _tabsRow, _grid, _actionsRow;
         private readonly ScrollView _gridScroll;
@@ -35,6 +38,7 @@ namespace FFXU.Runtime.UI
 
         private Button? _confirmButton;
         private SubmitSink? _submitOverride;
+        private Action? _manualClosed;
         private FfxGame? _game;
         private GameHost? _host;
         private NameEntrySession? _session;
@@ -42,12 +46,14 @@ namespace FFXU.Runtime.UI
         private List<NameEntryRules.OskPage> _pages = new();
 
         private uint _activeSeq;
-        private bool _open, _releasing, _suppressFilter, _padMode, _playStation, _inActions, _wasBlockedByPause;
-        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy, _enterHandledFrame = -1, _openedFrame = -1;
+        private bool _open, _manual, _releasing, _suppressFilter, _padMode, _playStation, _inActions, _wasBlockedByPause;
+        private int _pageIndex, _keyIndex, _actionIndex, _lastDx, _lastDy, _enterHandledFrame = -1, _cancelHandledFrame = -1, _openedFrame = -1, _manualClosedFrame = -1;
         private double _nextRepeat, _releaseUntil;
         private string _lastError = "";
 
         internal bool Open => _open;
+        internal bool ManualOpen => _open && _manual;
+        internal bool ManualBlocking => ManualOpen || _manualClosedFrame == Time.frameCount;
         internal VisualElement Layer => _overlay;
         internal uint SessionSeq => _activeSeq;
         internal NameEntrySession? Session => _session;
@@ -135,6 +141,27 @@ namespace FFXU.Runtime.UI
             Ui.Show(_overlay, false);
         }
 
+        internal void OpenManual(GameHost? host, NameEntrySession session, SubmitSink submit, Action? onClosed = null)
+        {
+            _host = host ?? _host;
+            _manual = true;
+            _submitOverride = submit;
+            _manualClosed = onClosed;
+            OpenSession(_host, session);
+        }
+
+        internal void CancelManual()
+        {
+            if (!_open || !_manual) return;
+            _manual = false;
+            _manualClosedFrame = Time.frameCount;
+            _submitOverride = null;
+            var onClosed = _manualClosed;
+            _manualClosed = null;
+            Close(_host, Time.realtimeSinceStartupAsDouble, keepReleaseGuard: true);
+            onClosed?.Invoke();
+        }
+
         internal void Tick(GameHost host, FfxGame game, bool blockedByPause, double now)
         {
             _host = host;
@@ -144,7 +171,9 @@ namespace FFXU.Runtime.UI
             {
                 bool held = Keyboard.current?.enterKey.isPressed == true
                     || Keyboard.current?.numpadEnterKey.isPressed == true
+                    || Keyboard.current?.escapeKey.isPressed == true
                     || Gamepad.current?.buttonSouth.isPressed == true
+                    || Gamepad.current?.buttonEast.isPressed == true
                     || Gamepad.current?.startButton.isPressed == true;
                 if (!held || now >= _releaseUntil)
                 {
@@ -154,6 +183,33 @@ namespace FFXU.Runtime.UI
             }
 
             uint seq = game.NameEntrySeq();
+            if (_manual)
+            {
+                if (seq != 0)
+                {
+                    CancelManual();
+                }
+                else
+                {
+                    if (!_open) return;
+                    if (blockedByPause)
+                    {
+                        if (!_wasBlockedByPause) _input.Blur();
+                        _wasBlockedByPause = true;
+                        return;
+                    }
+                    if (_wasBlockedByPause)
+                    {
+                        _wasBlockedByPause = false;
+                        if (!_padMode && host.Focused) FocusInputEnd();
+                    }
+                    if (!host.Focused) return;
+                    if (Time.frameCount == _openedFrame) return;
+                    PollInput(now);
+                    return;
+                }
+            }
+
             if (seq == 0)
             {
                 if (_open) Close(host, now, keepReleaseGuard: true);
@@ -197,6 +253,7 @@ namespace FFXU.Runtime.UI
             _activeSeq = session.seq;
             _openedFrame = Time.frameCount;
             _enterHandledFrame = Time.frameCount;
+            _cancelHandledFrame = Time.frameCount;
             _open = true;
             _releasing = false;
             _lastError = "";
@@ -208,7 +265,7 @@ namespace FFXU.Runtime.UI
 
             host?.Capture(this, true);
 
-            Ui.Text(_title, NameEntryRules.Title(session));
+            Ui.Text(_title, _manual ? NameEntryRules.RenameTitle(session) : NameEntryRules.Title(session));
             string prompt = !string.IsNullOrWhiteSpace(session.prompt)
                 ? session.prompt
                 : (session.target < 0 ? "Enter a password." : "Enter a name.");
@@ -234,14 +291,20 @@ namespace FFXU.Runtime.UI
             FocusInputEnd();
         }
 
-        private void Close(GameHost host, double now, bool keepReleaseGuard)
+        private void Close(GameHost? host, double now, bool keepReleaseGuard)
         {
             _open = false;
+            _manual = false;
             _activeSeq = 0;
             _session = null;
             _allowed = null;
             FfxuKeys.SetInputFocusable(_input, false);
             Ui.Show(_overlay, false);
+            if (host == null)
+            {
+                _releasing = false;
+                return;
+            }
             if (keepReleaseGuard)
             {
                 _releasing = true;
@@ -291,6 +354,8 @@ namespace FFXU.Runtime.UI
                 AddActionButton(NameEntryRules.OskAction.Default, "Default");
             if (_pages.Count > 1)
                 AddActionButton(NameEntryRules.OskAction.NextPage, "Next Page");
+            if (_manual)
+                AddActionButton(NameEntryRules.OskAction.Cancel, "Cancel");
             var confirm = AddActionButton(NameEntryRules.OskAction.Confirm, "Confirm");
             confirm.AddToClassList("name-entry-confirm");
             _confirmButton = confirm;
@@ -374,16 +439,25 @@ namespace FFXU.Runtime.UI
         private void OnInputKeyDown(KeyDownEvent e)
         {
             if (!_open) return;
+            if (Time.frameCount == _openedFrame)
+            {
+                e.StopPropagation();
+                return;
+            }
             if (e.keyCode is KeyCode.Return or KeyCode.KeypadEnter)
             {
                 e.StopPropagation();
-                if (Time.frameCount == _openedFrame) return; // the Enter that opened the screen
                 _enterHandledFrame = Time.frameCount;
                 Submit();
             }
             else if (e.keyCode == KeyCode.Escape)
             {
                 e.StopPropagation();
+                if (_manual)
+                {
+                    _cancelHandledFrame = Time.frameCount;
+                    CancelManual();
+                }
             }
         }
 
@@ -400,6 +474,12 @@ namespace FFXU.Runtime.UI
                     && _enterHandledFrame != Time.frameCount)
                 {
                     Submit();
+                    return;
+                }
+                if (_manual && kb.escapeKey.wasPressedThisFrame && _cancelHandledFrame != Time.frameCount)
+                {
+                    _cancelHandledFrame = Time.frameCount;
+                    CancelManual();
                     return;
                 }
             }
@@ -513,6 +593,9 @@ namespace FFXU.Runtime.UI
                     SwitchPage(_pageIndex + 1);
                     if (!_padMode) FocusInputEnd();
                     break;
+                case NameEntryRules.OskAction.Cancel:
+                    CancelManual();
+                    break;
                 case NameEntryRules.OskAction.Confirm:
                     Submit();
                     break;
@@ -575,6 +658,16 @@ namespace FFXU.Runtime.UI
                     return false;
                 }
                 _lastError = "";
+                if (_manual)
+                {
+                    _manual = false;
+                    _manualClosedFrame = Time.frameCount;
+                    _submitOverride = null;
+                    var onClosed = _manualClosed;
+                    _manualClosed = null;
+                    Close(_host, Time.realtimeSinceStartupAsDouble, keepReleaseGuard: true);
+                    onClosed?.Invoke();
+                }
                 return true;
             }
             if (_game == null) return false;
@@ -628,7 +721,9 @@ namespace FFXU.Runtime.UI
 
         private void UpdateHelp()
         {
-            string help = !_padMode ? KeyboardHelp : (_playStation ? PlayStationHelp : XboxHelp);
+            string help = _manual
+                ? (!_padMode ? ManualKeyboardHelp : (_playStation ? ManualPlayStationHelp : ManualXboxHelp))
+                : (!_padMode ? KeyboardHelp : (_playStation ? PlayStationHelp : XboxHelp));
             Ui.Text(_help, help);
         }
 
@@ -658,9 +753,20 @@ namespace FFXU.Runtime.UI
         // ---- Self-test hooks ----
         internal void OpenForTest(NameEntrySession session, SubmitSink? submitOverride = null)
         {
+            _manual = false;
+            _manualClosed = null;
             _submitOverride = submitOverride;
             OpenSession(null, session);
         }
+
+        internal bool HasActionForTest(NameEntryRules.OskAction action)
+        {
+            for (int i = 0; i < _actionButtons.Count; i++)
+                if (_actionButtons[i].Action == action) return true;
+            return false;
+        }
+
+        internal void RunActionForTest(NameEntryRules.OskAction action) => RunAction(action);
 
         internal void SetTextForTest(string value)
         {
