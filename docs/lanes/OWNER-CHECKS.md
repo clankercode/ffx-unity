@@ -1367,6 +1367,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Triangle › Equipment, both looks: the highlighted piece turns in the lower-right tile and stops behind Esc.
      Result:
 
+177. **Saves newest first, both books from a sphere** (B187 saves-anywhere-2, 59766c88; build 108). Your report
+     2026-12-10 mihn08 0019.
+     - Esc › Saves › Anywhere: the newest save is on top whatever its kind (slot, autosave, quick save).
+     - After any Anywhere load (quick load, the Anywhere tab, or load-anywhere in a battle), a save sphere opens on
+       the Anywhere book; Left/Right or a click switches to Classic, and "New save" there writes a game save.
+     - After a Classic load, a sphere can save on the Anywhere tab too. Left is Anywhere, Right is Classic.
+     - Title › Load: "Copy autosave to a new slot" works even when a numbered save is newer.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
