@@ -96,10 +96,39 @@ namespace FFXU.Runtime.Animation
         public readonly Socket[] Sockets;
 
         private RigMap(MapJson j, RigKind kind, Bone[] bones, Chain[] chains, Socket[] sockets)
+            : this(j.model, kind, j.source, j.bone_count, j.alignment.height, j.alignment.feet_y, j.alignment.hips_height, bones, chains, sockets)
         {
-            Model = j.model; Kind = kind; Source = j.source; BoneCount = j.bone_count;
-            Height = j.alignment.height; FeetY = j.alignment.feet_y; HipsHeight = j.alignment.hips_height;
+        }
+
+        private RigMap(string model, RigKind kind, string source, int boneCount, float height, float feetY, float hipsHeight,
+            Bone[] bones, Chain[] chains, Socket[] sockets)
+        {
+            Model = model; Kind = kind; Source = source; BoneCount = boneCount;
+            Height = height; FeetY = feetY; HipsHeight = hipsHeight;
             Bones = bones; Chains = chains; Sockets = sockets;
+        }
+
+        /// <summary>
+        /// Lane B176: builds and validates a <see cref="RigMap"/> from an in-memory source (e.g.
+        /// <see cref="Looks.ModelDetail.ModelRetarget"/> turning its <c>c00x -&gt; c10x</c> matches into a canonical rig
+        /// map), running the exact same canonical-name, required-bone, socket and chain checks as <see cref="Parse"/>.
+        /// </summary>
+        public static RigMap? Create(
+            string model,
+            RigKind kind,
+            string source,
+            int boneCount,
+            float height,
+            float feetY,
+            float hipsHeight,
+            Bone[] bones,
+            Chain[] chains,
+            Socket[] sockets,
+            out string error)
+        {
+            var map = new RigMap(model, kind, source, boneCount, height, feetY, hipsHeight, bones, chains, sockets);
+            if (!map.CheckTables(out error)) return null;
+            return map;
         }
 
         /// <summary>Parses and checks a map; null with <paramref name="error"/> when it is not a usable FORMAT 2 map.</summary>
@@ -157,6 +186,12 @@ namespace FFXU.Runtime.Animation
                 || Mathf.Abs(a.rotation[0]) > 1e-4f || Mathf.Abs(a.rotation[1]) > 1e-4f || Mathf.Abs(Mathf.Abs(a.rotation[2]) - 1f) > 1e-4f
                 || Mathf.Abs(a.rotation[3]) > 1e-4f)
             { error = "alignment is not mirror-X with half a turn about z"; return false; }
+            return CheckTables(out error);
+        }
+
+        private bool CheckTables(out string error)
+        {
+            if (BoneCount <= 0) { error = "no skeleton"; return false; }
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var b in Bones)
             {
