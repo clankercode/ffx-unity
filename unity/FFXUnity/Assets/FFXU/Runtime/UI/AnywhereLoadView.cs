@@ -37,6 +37,9 @@ namespace FFXU.Runtime.UI
         private readonly HashSet<int> _pages = new(), _loadedPages = new();
         private readonly List<int> _slots = new();
         private readonly List<SaveEntry> _quick = new();
+        /// <summary>The list's rows after the "New save" row, newest first (lane B187, <see cref="SaveRules.NewestFirst"/>):
+        /// <c>~q</c> for <see cref="_quick"/>[q], <c>i</c> for <see cref="_slots"/>[i].</summary>
+        private readonly List<int> _order = new();
         private SaveLibrary? _library;
         private Func<SaveEntry, Texture2D?>? _thumbnail;
         private bool _book, _saving, _busy, _active, _externalBusy, _japanese;
@@ -92,8 +95,8 @@ namespace FFXU.Runtime.UI
             _barItems.Add((_loadLatest, loadLatest));
             _lastSaved = Ui.Label(_menuBar, "save-last");
             var books = Bar(); _panel.Add(books);
-            _anywhere = ActionButton(books, "Anywhere", () => SwitchBook(false));
-            _classic = ActionButton(books, "Classic", () => SwitchBook(true));
+            _anywhere = ActionButton(books, "Anywhere", () => { if (_book) SwitchBook(false); });
+            _classic = ActionButton(books, "Classic", () => { if (!_book) SwitchBook(true); });
             _classic.AddToClassList("save-tab"); _anywhere.AddToClassList("save-tab");
             _body = new VisualElement(); _body.AddToClassList("save-body"); _panel.Add(_body);
             _body.Add(_list); _list.AddToClassList("save-list");
@@ -219,6 +222,7 @@ namespace FFXU.Runtime.UI
             Reveal();
             UpdateTabs();
             _quick.AddRange(rows);
+            for (int q = 0; q < _quick.Count; q++) _order.Add(~q); // a fixture keeps the order it is given
             _latest = _quick.Find(entry => !entry.Stock);
             RefreshIndex();
         }
@@ -271,12 +275,14 @@ namespace FFXU.Runtime.UI
             try
             {
                 // an empty or short slot gets its last good copy back before the list is made
-                var data = await Task.Run(() => (Repairs: library.Repair(), Slots: library.IndexSlotsNewestFirst(classic),
+                var data = await Task.Run(() => (Repairs: library.Repair(), Slots: library.IndexSlotsNewestFirstTimed(classic),
                     Quick: (menu || !classic) && !saving ? library.ReadManagedEntries() : null));
                 if (data.Repairs.Count > 0) Repaired?.Invoke(data.Repairs);
                 if (generation != _generation) return;
-                _slots.AddRange(data.Slots);
+                foreach (var (slot, _) in data.Slots) _slots.Add(slot);
                 if (data.Quick != null && !classic) _quick.AddRange(data.Quick);
+                // one order for the whole book: quick saves and numbered saves mixed by when they were written
+                _order.AddRange(SaveRules.NewestFirst(_quick, data.Slots));
                 _latest = data.Quick is { Count: > 0 } ? data.Quick[0] : null;
                 _status.text = _slots.Count + _quick.Count == 0 && !_saving ? "No saves in this book." : "";
                 if (data.Repairs.Exists(repair => repair.Restored))
@@ -313,13 +319,18 @@ namespace FFXU.Runtime.UI
         /// <summary>Menu mode: whether the last press came from a pad (the hint line names its buttons).</summary>
         internal void SetPad(bool pad) { if (_pad != pad) { _pad = pad; Highlight(); } }
 
-        private int Prefix => _quick.Count + (_saving ? 1 : 0);
+        /// <summary>Rows before the saves: the save screen's "New save".</summary>
+        private int Head => _saving ? 1 : 0;
+        /// <summary>The list row of a numbered save (its index in <see cref="_slots"/>), or -1.</summary>
+        private int SlotRow(int slotIndex) { int at = slotIndex < 0 ? -1 : _order.IndexOf(slotIndex); return at < 0 ? -1 : Head + at; }
+        /// <summary>The list row of a quick save (its index in <see cref="_quick"/>), or -1.</summary>
+        private int QuickRow(int quickIndex) { int at = quickIndex < 0 ? -1 : _order.IndexOf(~quickIndex); return at < 0 ? -1 : Head + at; }
         private void RefreshIndex(int? select = null, string? selectQuick = null)
         {
-            _list.itemsSource = new RowIndices(Prefix + _slots.Count);
-            int index = select.HasValue ? _slots.IndexOf(select.Value) : -1;
-            int quick = selectQuick != null ? _quick.FindIndex(entry => entry.Id == selectQuick) : -1;
-            _list.selectedIndex = quick >= 0 ? quick + (_saving ? 1 : 0) : index >= 0 ? Prefix + index
+            _list.itemsSource = new RowIndices(Head + _order.Count);
+            int index = select.HasValue ? SlotRow(_slots.IndexOf(select.Value)) : -1;
+            int quick = selectQuick != null ? QuickRow(_quick.FindIndex(entry => entry.Id == selectQuick)) : -1;
+            _list.selectedIndex = quick >= 0 ? quick : index >= 0 ? index
                 : _list.itemsSource.Count > 0 ? 0 : -1;
             if (_list.selectedIndex >= 0) _list.ScrollToItem(_list.selectedIndex);
             if (!_menu) _list.Focus();
@@ -330,15 +341,18 @@ namespace FFXU.Runtime.UI
         private void ResetRows()
         {
             ++_generation;
-            _slots.Clear(); _quick.Clear(); _entries.Clear(); _pages.Clear(); _loadedPages.Clear();
+            _slots.Clear(); _quick.Clear(); _order.Clear(); _entries.Clear(); _pages.Clear(); _loadedPages.Clear();
             _latest = null;
             _list.itemsSource = null;
             Cancel();
         }
 
-        private SaveEntry? Entry(int index) => index < 0 ? null
-            : index < Prefix ? (_saving && index == 0 ? null : _quick[index - (_saving ? 1 : 0)])
-            : _entries.TryGetValue(index - Prefix, out var entry) ? entry : null;
+        /// <summary>What a list row shows: <c>~q</c> a quick save, <c>i</c> a numbered slot, or null for "New save" and
+        /// rows outside the list.</summary>
+        private int? RowAt(int index) => index < Head || index - Head >= _order.Count ? null : _order[index - Head];
+        private SaveEntry? Entry(int index) => RowAt(index) is not { } row ? null
+            : row < 0 ? _quick[~row]
+            : _entries.TryGetValue(row, out var entry) ? entry : null;
 
         private static VisualElement MakeRow() => new Row();
         private void BindRow(VisualElement element, int index)
@@ -351,7 +365,7 @@ namespace FFXU.Runtime.UI
             if (_saving && index == 0) { row.Heading.text = "New save"; return; }
             if (entry == null)
             {
-                int slotIndex = index - Prefix;
+                if (RowAt(index) is not { } slotIndex || slotIndex < 0) return;
                 row.Heading.text = _loadedPages.Contains(slotIndex / PageSize)
                     ? "Save unavailable" : $"Save {_slots[slotIndex]}";
                 FetchPage(slotIndex / PageSize);
@@ -573,6 +587,7 @@ namespace FFXU.Runtime.UI
             var entry = Entry(_list.selectedIndex);
             ShowDetails(entry);
             bool idle = !_externalBusy && !_busy && !Confirming;
+            UpdateTabs();
             bool managed = !_saving && idle && _library != null && entry is { Stock: false };
             if (_menu)
             {
@@ -593,7 +608,16 @@ namespace FFXU.Runtime.UI
             _keep.SetEnabled(managed && entry is { Kept: false });
             _delete.SetEnabled(managed);
             _primary.SetEnabled(idle && (_saving ? _list.selectedIndex == 0 || entry is { Id: not "0" } : entry is { Damaged: false }));
-            _copy.SetEnabled(idle && _entries.TryGetValue(0, out var first) && first is { Id: "0", Damaged: false });
+            _copy.SetEnabled(idle && CanCopyAutosave(_slots, _entries));
+        }
+
+        /// <summary>Whether the book has a usable autosave (slot 0 can sit anywhere in <see cref="_slots"/> once
+        /// slots are ordered newest first).</summary>
+        internal static bool CanCopyAutosave(IReadOnlyList<int> slots, IReadOnlyDictionary<int, SaveEntry> entries)
+        {
+            int index = -1;
+            for (int i = 0; i < slots.Count; i++) if (slots[i] == 0) { index = i; break; }
+            return index >= 0 && (!entries.TryGetValue(index, out var entry) || entry is { Id: "0", Damaged: false });
         }
 
         /// <summary>Self-checks: shows a book and highlights one of its saves (a numbered slot by its number, or the
@@ -606,16 +630,15 @@ namespace FFXU.Runtime.UI
             int index;
             if (!stock)
             {
-                index = id.Length == 0 ? (_quick.Count > 0 ? 0 : -1) : _quick.FindIndex(entry => entry.Id == id);
-                if (index >= 0 && _saving) ++index;
+                index = QuickRow(id.Length == 0 ? (_quick.Count > 0 ? 0 : -1) : _quick.FindIndex(entry => entry.Id == id));
             }
             else
             {
                 if (!int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out int slot)) return false;
-                index = _slots.IndexOf(slot);
-                if (index < 0) return false;
-                if (!_entries.ContainsKey(index)) { FetchPage(index / PageSize); return false; }
-                index += Prefix;
+                int slotIndex = _slots.IndexOf(slot);
+                if (slotIndex < 0) return false;
+                if (!_entries.ContainsKey(slotIndex)) { FetchPage(slotIndex / PageSize); return false; }
+                index = SlotRow(slotIndex);
             }
             if (index < 0) return false;
             _list.selectedIndex = index;
@@ -625,8 +648,24 @@ namespace FFXU.Runtime.UI
 
         // ---- Self-checks and tests: what the page shows ----
         internal SaveEntry? Selected => Entry(_list.selectedIndex);
+        /// <summary>Self-checks (lane B187): each listed save in list order, as "Q-n", "Save n" or "Autosave", with
+        /// when it was written (UTC ticks: a quick save's own time, a numbered slot's file time).</summary>
+        internal List<(string Name, long Ticks)> RowsForTest(IReadOnlyList<(int Slot, long Ticks)> slotTimes)
+        {
+            var rows = new List<(string, long)>(_order.Count);
+            foreach (int row in _order)
+            {
+                if (row < 0) { rows.Add((_quick[~row].ShortName, SaveLibrary.SavedTicks(_quick[~row]))); continue; }
+                int slot = _slots[row];
+                long ticks = 0;
+                foreach (var t in slotTimes) if (t.Slot == slot) ticks = t.Ticks;
+                rows.Add((slot == 0 ? "Autosave" : "Save " + slot.ToString(CultureInfo.InvariantCulture), ticks));
+            }
+            return rows;
+        }
         internal bool Listed => _active && !_busy && !_externalBusy && _list.itemsSource != null;
         internal bool ClassicBook => _book;
+        internal bool TabsEnabled => _anywhere.enabledSelf && _classic.enabledSelf;
         internal int QuickCount => _quick.Count;
         internal int SlotCount => _slots.Count;
         internal string Prompt => _prompt.text;
@@ -665,8 +704,10 @@ namespace FFXU.Runtime.UI
         {
             _classic.EnableInClassList("save-tab-selected", _book);
             _anywhere.EnableInClassList("save-tab-selected", !_book);
-            _classic.SetEnabled(!_saving && _library != null);
-            _anywhere.SetEnabled(!_saving && _library != null);
+            bool canSwitch = _library != null && !_externalBusy && !_busy && !Confirming;
+            _classic.SetEnabled(canSwitch);
+            _anywhere.SetEnabled(canSwitch);
+            if (_saving) _title.text = _book ? "Save game · Classic book" : "Save game · Anywhere book";
         }
 
         private string Location(SaveEntry entry)
@@ -769,7 +810,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>The game's controls on this screen (the owner, 2026-12-04: "I would like to be able to press 'c'
-        /// (confirm)"): Up and Down move through the saves, Left and Right switch the book (loading only), Confirm
+        /// (confirm)"): Up and Down move through the saves, Left and Right switch the book, Confirm
         /// chooses (the highlighted save, or "New save"), and a confirmation takes Left/Right to pick Cancel or the
         /// action. Back stays with the caller. Called once a frame by the screen's owner with that frame's presses.
         /// In menu mode (the Esc menu's Saves page) Up from the first save reaches the action bar, and Confirm on a
@@ -802,7 +843,9 @@ namespace FFXU.Runtime.UI
                 if (index != _list.selectedIndex) { _list.selectedIndex = index; _list.ScrollToItem(index); }
                 if (!_menu) _list.Focus();
             }
-            else if ((left || right) && !_saving && _book != left) SwitchBook(left ? false : true);
+            // lane B187: the save screen switches books too, so a sphere can save to either book after any load
+            // Left: the Anywhere tab, Right: the Classic tab (their order on screen); only a change reads the list again
+            else if (left != right && _book != right) SwitchBook(right);
             else if (confirm && _menu)
             {
                 if (Entry(_list.selectedIndex) == null) return;
