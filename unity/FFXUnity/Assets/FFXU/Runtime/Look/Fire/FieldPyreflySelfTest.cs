@@ -6,7 +6,7 @@
 //   --fp-clip=N                       N frames (60 fps cap) of each room in the look being run (clip-<room>/)
 //   --fp-cost=S                       S seconds each of pyreflies Classic / Remastered / Classic in the first room
 //   --fp-speed=X                      the game's speed while in the rooms (default 1)
-//   --fp-cam=fx,fy,fz,ax,ay,az[,fov]  a fixed camera for the pictures (default: the game's)
+//   --fp-cam=fx,fy,fz,ax,ay,az[,fov]  a fixed camera for the clip and pictures (default: the game's); auto: aimed at the cards
 //
 // For each room: every pyrefly-art draw of the capture by program and texture (census.tsv), and the cards, flies and
 // hidden draws then; held paused, a picture with the game's cards (pyreflies Classic) and one with FFXU's
@@ -148,6 +148,7 @@ namespace FFXU.Runtime.Looks.Fire
                     maxCards = Math.Max(maxCards, fire.FieldPyreflies.LiveCardCount);
                     maxFlies = Math.Max(maxFlies, fire.FieldPyreflies.ActiveFlyCount);
                 }
+                if (_clipFrames > 0 && _autoCam && world != null) AimAtCards(fire.FieldPyreflies, world);
                 if (_clipFrames > 0)
                     yield return RecordFrames(Path.Combine(_outDir, $"clip-{room.Label}-{(LiveLook.Classic ? "classic" : PyreflyOn ? "remastered" : "pyreflies-classic")}"), _clipFrames);
 
@@ -186,24 +187,45 @@ namespace FFXU.Runtime.Looks.Fire
             Finish(_failures.Count == 0, _failures.Count == 0 ? $"{_rooms.Count} room(s)" : string.Join("; ", _failures));
         }
 
-        /// <summary>--fp-cam=auto: a free camera looking at the cards' middle from the game camera's side, near enough to see them.</summary>
+        /// <summary>
+        /// --fp-cam=auto: a free camera looking at the densest group of cards from the game camera's side, near enough to see
+        /// them (before the clip and the pictures; it logs the same camera as a fixed --fp-cam for the other look's run).
+        /// </summary>
         private bool AimAtCards(FieldPyreflies fp, StateView3D world)
         {
             int n = fp.CopyTrackedSnapshot(_snap);
             var game = StateView3D.ClassicCamera;
             if (n == 0 || game == null) return false;
+            // the densest group: the card with the most others near it, and those others (a lone far card is left out)
+            const float Near = 60f;
+            int best = 0, bestCount = -1;
+            for (int i = 0; i < n; i++)
+            {
+                int count = 0;
+                for (int j = 0; j < n; j++)
+                    if ((_snap[j].CardPos - _snap[i].CardPos).sqrMagnitude <= Near * Near) count++;
+                if (count > bestCount) { bestCount = count; best = i; }
+            }
             Vector3 mid = Vector3.zero;
-            for (int i = 0; i < n; i++) mid += _snap[i].CardPos;
-            mid /= n;
+            int used = 0;
+            for (int i = 0; i < n; i++)
+                if ((_snap[i].CardPos - _snap[best].CardPos).sqrMagnitude <= Near * Near) { mid += _snap[i].CardPos; used++; }
+            mid /= used;
             float spread = 0f;
-            for (int i = 0; i < n; i++) spread = Mathf.Max(spread, (_snap[i].CardPos - mid).magnitude);
+            for (int i = 0; i < n; i++)
+            {
+                float d = (_snap[i].CardPos - mid).magnitude;
+                if (d <= Near * 1.5f) spread = Mathf.Max(spread, d);
+            }
             Vector3 from = game.transform.position;
             Vector3 dir = mid - from;
             float dist = Mathf.Clamp(spread * 2.6f + 6f, 8f, Mathf.Max(8f, dir.magnitude));
             if (dir.sqrMagnitude < 1e-4f) dir = game.transform.forward;
             world.CloseUpFov = _camFov;
-            world.CloseUp = (mid - dir.normalized * dist, mid);
-            Log($"camera on {n} card(s) at {mid.x:F1},{mid.y:F1},{mid.z:F1} (spread {spread:F1}, {dist:F1} away)");
+            Vector3 eye = mid - dir.normalized * dist;
+            world.CloseUp = (eye, mid);
+            Log($"camera on {used} of {n} card(s) at {mid.x:F1},{mid.y:F1},{mid.z:F1} (spread {spread:F1}, {dist:F1} away; "
+                + $"--fp-cam={eye.x:F1},{eye.y:F1},{eye.z:F1},{mid.x:F1},{mid.y:F1},{mid.z:F1})");
             return true;
         }
 
