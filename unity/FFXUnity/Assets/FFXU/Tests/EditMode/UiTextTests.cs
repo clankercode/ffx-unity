@@ -34,20 +34,20 @@ namespace FFXU.Tests.EditMode
                 },
             };
 
-            text.Bind(null, 1); // English
-            Assert.That(text.Language, Is.EqualTo("en"));
+            text.Bind(null, 1); // English ("us")
+            Assert.That(text.Language, Is.EqualTo("us"));
             Assert.That(text.Member(snap, 0), Is.EqualTo("Tidus"));
             Assert.That(text.Member(snap, 0), Is.EqualTo("Tidus"), "cached on repeated lookup");
-            Assert.That(calls, Is.EqualTo(new[] { "en" }));
+            Assert.That(calls, Is.EqualTo(new[] { "us" }));
 
             text.Bind(null, 0); // Japanese
             Assert.That(text.Language, Is.EqualTo("jp"));
             Assert.That(text.Member(snap, 0), Is.EqualTo("おてたげ"), "follows active JP charset, matching the game");
-            Assert.That(calls, Is.EqualTo(new[] { "en", "jp" }));
+            Assert.That(calls, Is.EqualTo(new[] { "us", "jp" }));
 
-            text.Bind(null, 1); // Back to English
+            text.Bind(null, 1); // Back to English ("us")
             Assert.That(text.Member(snap, 0), Is.EqualTo("Tidus"));
-            Assert.That(calls, Is.EqualTo(new[] { "en", "jp", "en" }));
+            Assert.That(calls, Is.EqualTo(new[] { "us", "jp", "us" }));
         }
 
         [Test]
