@@ -37,8 +37,7 @@ namespace FFXU.Runtime.UI.Blitz
         private readonly List<Line> _techLines = new(), _setupLines = new();
         private Vector2 _size;
         private int _techKey = int.MinValue, _setupKey = int.MinValue;
-        private bool _techShown, _setupShown;
-        private readonly StringBuilder _sb = new();
+        private bool _techShown, _setupShown, _setupMark, _classic;
 
         private sealed class Line
         {
@@ -78,6 +77,8 @@ namespace FFXU.Runtime.UI.Blitz
         /// <summary>For the checks.</summary>
         internal bool TechsShown => _techShown;
         internal bool SetupShown => _setupShown;
+        internal VisualElement TechBox => _tech;
+        internal VisualElement SetupBox => _setup;
         internal string TechText => Dump(_techHead, _techLines);
         internal string SetupText => Dump(_setupHead, _setupLines);
 
@@ -92,6 +93,18 @@ namespace FFXU.Runtime.UI.Blitz
             return b.ToString();
         }
 
+        /// <summary>
+        /// Where the set-up card sits in the panel: Set Mark (msg 37) in the empty right half; "Mark:" (msg 39) in the
+        /// empty bottom-left panel so it stays clear of the top-right "Mark:" choice window and the middle help text.
+        /// </summary>
+        internal static Vector2 SetupOrigin(Vector2 panelSize, bool markMode)
+        {
+            var frame = MessageView.DesignFrame(panelSize);
+            return markMode
+                ? new Vector2(frame.x + frame.width * 0.025f, frame.y + frame.height * 0.56f)
+                : new Vector2(frame.x + frame.width * 0.60f, frame.y + frame.height * 0.28f);
+        }
+
         private void Place(Vector2 size)
         {
             if (!(size.x > 0f) || !(size.y > 0f)) return;
@@ -100,9 +113,15 @@ namespace FFXU.Runtime.UI.Blitz
             // beside the game's play menu (top left of its frame) and clear of the radar on the right
             _tech.style.left = frame.x + frame.width * 0.035f;
             _tech.style.top = frame.y + frame.height * 0.30f;
-            // in the team menus' empty right half, under the game's "Mark:"/"No Mark" windows
-            _setup.style.left = frame.x + frame.width * 0.60f;
-            _setup.style.top = frame.y + frame.height * 0.30f;
+            PlaceSetup();
+        }
+
+        private void PlaceSetup()
+        {
+            if (!(_size.x > 0f) || !(_size.y > 0f)) return;
+            var at = SetupOrigin(_size, _setupMark);
+            _setup.style.left = at.x;
+            _setup.style.top = at.y;
         }
 
         /// <summary>Hides both (no match or team menu, a menu over the game, a battle).</summary>
@@ -112,9 +131,26 @@ namespace FFXU.Runtime.UI.Blitz
             if (_setupShown) { _setupShown = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
         }
 
+        /// <summary>Per drawn frame: hides while a menu covers the game and syncs the Classic look (F7).</summary>
+        internal void Cover(bool blocked)
+        {
+            if (blocked) Hide();
+            SyncLook();
+        }
+
+        private void SyncLook()
+        {
+            bool classic = Looks.LiveLook.Classic;
+            if (classic == _classic) return;
+            _classic = classic;
+            _tech.EnableInClassList("blitz-card-classic", classic);
+            _setup.EnableInClassList("blitz-card-classic", classic);
+        }
+
         /// <summary>Once per new game update, after the radar has read <paramref name="state"/>.</summary>
         internal void Render(BlitzState state, Snapshot s, UiText text, bool blocked)
         {
+            SyncLook();
             if (blocked || s.World.Battle || text.Game == null) { Hide(); return; }
             if (_size == Vector2.zero) Place(_parent.layout.size);
             bool techs = TechCardWanted(state);
@@ -143,7 +179,7 @@ namespace FFXU.Runtime.UI.Blitz
             return -1;
         }
 
-        private void RenderTechs(BlitzState state, UiText text)
+        internal void RenderTechs(BlitzState state, UiText? text)
         {
             int key = state.HolderHp * 31 + state.Holder;
             for (int i = 0; i < state.TechCount; i++) key = key * 17 + state.TechId[i] * 7 + state.TechFlags[i] + state.TechCost[i];
@@ -153,20 +189,21 @@ namespace FFXU.Runtime.UI.Blitz
                 _techKey = key;
                 Ui.Text(_techHead, "Techniques  <color=#ffe085>" + Num(state.HolderHp) + " HP</color>");
                 int n = 0;
-                if (state.TechCount == 0)
+                for (int i = 0; i < state.TechCount; i++)
+                {
+                    byte flags = state.TechFlags[i];
+                    if ((flags & (BlitzState.TechShoot | BlitzState.TechPass)) == 0) continue;
+                    var line = LineAt(_tech, _techLines, n++);
+                    string kind = (flags & BlitzState.TechShoot) != 0 ? "Shoot" : "Pass";
+                    string name = Name(text, FfxGame.BlitzTechs, state.TechId[i]);
+                    bool on = (flags & BlitzState.TechAffordable) != 0;
+                    string tag = " <size=80%><color=#9fc3c8>" + kind + "</color></size>";
+                    Set(line, name + tag, Num(state.TechCost[i]) + " HP", !on, false);
+                }
+                if (n == 0)
                 {
                     var none = LineAt(_tech, _techLines, n++);
                     Set(none, "<i>None equipped</i>", "", false, false);
-                }
-                for (int i = 0; i < state.TechCount; i++)
-                {
-                    var line = LineAt(_tech, _techLines, n++);
-                    byte flags = state.TechFlags[i];
-                    string kind = (flags & BlitzState.TechShoot) != 0 ? "Shoot" : (flags & BlitzState.TechPass) != 0 ? "Pass" : "";
-                    string name = Name(text, FfxGame.BlitzTechs, state.TechId[i]);
-                    bool on = (flags & BlitzState.TechAffordable) != 0;
-                    string tag = kind.Length > 0 ? " <size=80%><color=#9fc3c8>" + kind + "</color></size>" : "";
-                    Set(line, name + tag, Num(state.TechCost[i]) + " HP", !on, false);
                 }
                 for (int i = n; i < _techLines.Count; i++) Ui.Show(_techLines[i].Row, false);
             }
@@ -175,9 +212,11 @@ namespace FFXU.Runtime.UI.Blitz
 
         private void RenderSetup(BlitzState state, UiText text, int message, int cursor)
         {
+            bool markMode = message == MarkMessage;
+            if (markMode != _setupMark) { _setupMark = markMode; PlaceSetup(); }
             int marker = state.Marker < Positions ? state.Marker : -1;
             int key = message * 1000 + cursor * 10 + (marker + 1);
-            for (int i = 0; i < state.Setup.Length; i += 3) key = key * 7 + state.Setup[i];
+            for (int i = 0; i < state.Setup.Length; i++) key = key * 7 + state.Setup[i];
             for (int i = 0; i < BlitzState.Slots; i++) key = key * 5 + state.Player[i];
             if (key != _setupKey)
             {
@@ -257,12 +296,12 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         /// <summary>A name from the game's macro dictionary, "#id" when it isn't read yet.</summary>
-        private static string Name(UiText text, int dict, int entry)
+        private static string Name(UiText? text, int dict, int entry)
         {
             if (entry == 0xff) return "—";
-            var bytes = text.Game?.BlitzName(dict, entry);
+            var bytes = text?.Game?.BlitzName(dict, entry);
             if (bytes == null) return "#" + Num(entry);
-            var name = MessageView.Clean(text.Raw(bytes));
+            var name = MessageView.Clean(text!.Raw(bytes));
             return name.Length > 0 ? EscapeRich(name) : "#" + Num(entry);
         }
 

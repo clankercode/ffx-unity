@@ -684,6 +684,60 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BlitzCardsPlaceMarkClearOfChoiceWindowAndFollowClassicLook()
+        {
+            foreach (var panel in new[] { new UnityEngine.Vector2(1280f, 720f), new UnityEngine.Vector2(1707f, 720f) })
+            {
+                var frame = FFXU.Runtime.UI.MessageView.DesignFrame(panel);
+                var setMark = BlitzCards.SetupOrigin(panel, markMode: false);
+                var mark = BlitzCards.SetupOrigin(panel, markMode: true);
+                Assert.That(setMark.x, Is.GreaterThanOrEqualTo(frame.x + frame.width * 0.58f),
+                    $"{panel}: Set Mark card sits in empty right half");
+                Assert.That(mark.x, Is.LessThan(frame.x + frame.width * 0.05f),
+                    $"{panel}: Mark card sits in empty bottom-left panel, clear of top-right Mark choice window");
+                Assert.That(mark.y, Is.GreaterThanOrEqualTo(frame.y + frame.height * 0.54f),
+                    $"{panel}: Mark card clears top-left player list");
+            }
+
+            var root = new UnityEngine.UIElements.VisualElement();
+            var cards = new BlitzCards(root);
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                cards.Cover(false);
+                Assert.That(cards.TechBox.ClassListContains("blitz-card-classic"), Is.True);
+                Assert.That(cards.SetupBox.ClassListContains("blitz-card-classic"), Is.True);
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                cards.Cover(false);
+                Assert.That(cards.TechBox.ClassListContains("blitz-card-classic"), Is.False);
+                Assert.That(cards.SetupBox.ClassListContains("blitz-card-classic"), Is.False);
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+            }
+
+            // non-pass/non-shoot techs (tackle/passive, flags == 0) are omitted from the Action Commands tech card
+            var state = new BlitzState();
+            state.Flags = BlitzState.FlagActive | BlitzState.FlagActionMenu;
+            state.Holder = 0; state.HolderHp = 119; state.TechCount = 3;
+            state.TechId[0] = 3; state.TechFlags[0] = BlitzState.TechShoot; state.TechCost[0] = 140;
+            state.TechId[1] = 23; state.TechFlags[1] = 0; state.TechCost[1] = 30; // Tackle: not pass/shoot
+            state.TechId[2] = 14; state.TechFlags[2] = BlitzState.TechPass | BlitzState.TechAffordable; state.TechCost[2] = 50;
+            cards.RenderTechs(state, null);
+            Assert.That(cards.TechText, Does.Contain("#3").And.Contain("Shoot").And.Contain("| 140 HP (off)"));
+            Assert.That(cards.TechText, Does.Contain("#14").And.Contain("Pass").And.Contain("| 50 HP"));
+            Assert.That(cards.TechText, Does.Not.Contain("#23"), "tackle/passive techs are not shown on pass/shoot card");
+
+            // only non-pass/non-shoot techs equipped -> None equipped
+            state.TechCount = 1;
+            state.TechId[0] = 23; state.TechFlags[0] = 0; state.TechCost[0] = 30;
+            cards.RenderTechs(state, null);
+            Assert.That(cards.TechText, Does.Contain("None equipped"));
+        }
+
+        [Test]
         public void TheRadarTextIsTheScoreAndTheClock()
         {
             Assert.That(BlitzRadar.ScoreText(2, 1), Is.EqualTo("<color=#60B0FF>2</color> – <color=#FF9648>1</color>"));
