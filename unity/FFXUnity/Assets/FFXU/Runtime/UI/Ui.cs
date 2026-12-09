@@ -442,6 +442,7 @@ namespace FFXU.Runtime.UI
                     _opening.Tick(host, game, Flash, now);
                 }
                 Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
+                if (Pause.Warm) _field?.Picker?.WarmUpTick();
                 if (host.StartupPackPending || host.View.Current is not { } s)
                 {
                     _fieldBackdrop.Tick(false);
@@ -1099,6 +1100,8 @@ namespace FFXU.Runtime.UI
     {
         internal FfxGame Game { get; private set; }
         internal string Language { get; private set; }
+        /// <summary>EditMode test hook: overrides <see cref="FfxGame.DecodeText"/> without a live native handle.</summary>
+        internal Func<byte[], string, string> DecodeOverrideForTest { get; set; }
         private readonly Dictionary<string, string> _raw = new(), _decoded = new();
         private readonly Dictionary<(int, bool), string> _loc = new();
         private readonly Dictionary<int, string> _kernel = new(), _kernelHelp = new(), _grid = new();
@@ -1122,11 +1125,13 @@ namespace FFXU.Runtime.UI
 
         private string Cached(byte[] bytes, Dictionary<string, string> cache, bool plain)
         {
-            if (bytes.Length == 0) return "";
+            if (bytes == null || bytes.Length == 0) return "";
             string key = Convert.ToBase64String(bytes);
             if (cache.TryGetValue(key, out var value)) return value;
             if (cache.Count >= 512) cache.Clear();
-            value = Game.DecodeText(bytes, Language);
+            value = DecodeOverrideForTest != null
+                ? DecodeOverrideForTest(bytes, Language ?? "en")
+                : Game.DecodeText(bytes, Language);
             return cache[key] = plain ? MessageView.Clean(value) : value;
         }
 
@@ -1219,9 +1224,22 @@ namespace FFXU.Runtime.UI
             return value;
         }
 
+        /// <summary>
+        /// Decodes a party member's or aeon's live save name (<c>g_SaveChrNames</c>, <c>g_SaveData + 0x634c</c>)
+        /// through the game's active <see cref="Language"/> charset, matching the game's own draw path
+        /// (<c>TOGetSaveChrName</c> 0x008ac850 → <c>TOGetFontInfo</c> 0x008b7240 and <c>Text_ToUtf8</c> 0x00645f50,
+        /// which only ever load one charset table for <c>TOGetFFXLang()</c>). Normal PC save loads end in
+        /// <c>TkMenuCopyLoadedSave</c> 0x008b54a0 → <c>setDefaultPlayerName</c> 0x00787470: names still at their
+        /// default become the active language's default, custom names are converted only between scripts 1 and
+        /// 9/10, and every name's language byte is set (<c>isNeedRenamePlayer</c> 0x00787370 only flags the
+        /// rename popup). Developer saves (<c>TkDebugLoadViewerSave</c> 0x008b55e0) are a bare memcpy over
+        /// <c>g_SaveData</c> with none of that, so the game itself shows Western devsave names garbled under
+        /// <c>--language=jp</c> as well (lane B171; checked in ffx-rust by the B171 review).
+        /// </summary>
         internal string Member(Snapshot s, int index)
         {
-            var named = index >= 0 && index < s.Save.Members.Count ? Raw(s.Save.Members[index].Name) : "";
+            var members = s?.Save?.Members;
+            var named = members != null && index >= 0 && index < members.Count ? Raw(members[index].Name) : "";
             return named.Length == 0 ? $"#{index}" : named;
         }
     }

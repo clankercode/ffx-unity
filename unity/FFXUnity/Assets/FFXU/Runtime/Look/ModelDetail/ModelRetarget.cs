@@ -14,7 +14,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
     /// <summary>
     /// Maps each bone index of a high-poly <see cref="StateView3D.BoneDriver"/> to the corresponding snapshot
     /// element index of the game's low-poly actor, plus an optional rigid rest-frame offset matrix
-    /// (<c>R_low^-1 * R_high</c> in Unity character space) for joints whose local axes differ (jaw, fingers).
+    /// (<c>R_low^-1 * R_high</c> in Unity character space) for joints whose local axes differ (jaw, fingers),
+    /// and neutral rest-pose rotation repairs for unmatched face bones exported rolled in bind pose (e.g. Kimahri eyes).
     /// </summary>
     internal sealed class SkeletonRetargetMap
     {
@@ -23,7 +24,15 @@ namespace FFXU.Runtime.Looks.ModelDetail
         public readonly Dictionary<int, int> HighToLowElement = new();
         /// <summary>High skeleton element -> Unity-space offset matrix O_U = R_low_U^-1 * R_high_U (only when non-identity).</summary>
         public readonly Dictionary<int, Matrix4x4> HighOffsets = new();
-        public int ExactMatches, ChainMatches, FingerMatches, JawMatches, UnmatchedSkinned;
+        /// <summary>High skeleton element -> Unity-space local rest rotation override for unmatched bones with rolled bind pose.</summary>
+        public readonly Dictionary<int, Quaternion> RestRotationOverrides = new();
+        /// <summary>High skeleton element -> match kind ("exact", "chain", "jaw", "finger") for census and diagnostics.</summary>
+        public readonly Dictionary<int, string> MatchKinds = new();
+        public int HeadHighElement = -1, HeadLowElement = -1;
+        public int JawHighElement = -1, JawLowElement = -1;
+        public Quaternion LowJawRestLocal = Quaternion.identity;
+        public Quaternion HighJawRestLocal = Quaternion.identity;
+        public int ExactMatches, ChainMatches, FingerMatches, JawMatches, EyeballRestFixes, UnmatchedSkinned;
 
         public SkeletonRetargetMap(string lowModel, string highModel)
         {
@@ -53,20 +62,22 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
     internal static class ModelRetarget
     {
-        private readonly struct GltfBone
+        internal readonly struct GltfBone
         {
             public readonly int Element;
             public readonly int ParentElement;
             public readonly Vector3 LocalTranslation;
+            public readonly Quaternion LocalRotation;
             public readonly Matrix4x4 Local;
             public readonly Matrix4x4 World;
             public readonly bool Skinned;
 
-            public GltfBone(int element, int parentElement, Vector3 localT, Matrix4x4 local, Matrix4x4 world, bool skinned)
+            public GltfBone(int element, int parentElement, Vector3 localT, Quaternion localR, Matrix4x4 local, Matrix4x4 world, bool skinned)
             {
                 Element = element;
                 ParentElement = parentElement;
                 LocalTranslation = localT;
+                LocalRotation = localR;
                 Local = local;
                 World = world;
                 Skinned = skinned;
@@ -105,7 +116,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 var map = BuildFromBones(lowModel, lowBones, highModel, highBones, retargetFingers, retargetJaw);
                 Debug.Log(
                     $"ffx model-detail: retarget {lowModel}->{highModel}: exact={map.ExactMatches}, chain={map.ChainMatches}, " +
-                    $"fingers={map.FingerMatches}, jaw={map.JawMatches}, unmatched_skinned={map.UnmatchedSkinned}");
+                    $"fingers={map.FingerMatches}, jaw={map.JawMatches} (H[{map.JawHighElement}]<-L[{map.JawLowElement}]), " +
+                    $"eye_rest_fix={map.EyeballRestFixes}, unmatched_skinned={map.UnmatchedSkinned}");
                 Cache[key] = map;
                 return map;
             }
@@ -117,7 +129,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             }
         }
 
-        private static SkeletonRetargetMap BuildFromBones(
+        internal static SkeletonRetargetMap BuildFromBones(
             string lowModel,
             Dictionary<int, GltfBone> lowBones,
             string highModel,
@@ -164,13 +176,16 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 if (bestLow >= 0)
                 {
                     map.HighToLowElement[h] = bestLow;
+                    map.MatchKinds[h] = "exact";
                     usedLow.Add(bestLow);
                     map.ExactMatches++;
                 }
             }
 
-            // Pass 2: structural child-chain match (solves Auron c003->c103 whose left shoulder bone 48 vs 88
-            // differs by a single bind rotation while all downstream bone lengths and local axes match bit-for-bit).
+            // Pass 2: structural child-chain match (solves Auron c003->c103 left shoulder and Seymour c008->c108 head/hair
+            // chains whose parent differs by a bind rotation while downstream bone lengths and local axes match).
+            // Lane B158: require compatible local orientation (rotDot > 0.95) so 90-180 deg flipped thumb/finger roots
+            // are never stolen without rest-frame offsets.
             bool progress = true;
             for (int iter = 0; iter < 16 && progress; iter++)
             {
@@ -196,6 +211,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                         var lb = lowBones[lk];
                         float tDiff = Vector3.Distance(hb.LocalTranslation, lb.LocalTranslation);
                         float rotDot = MinAxisDot(hb.Local, lb.Local);
+                        if (rotDot < 0.95f) continue;
                         bool matchByLength = hb.LocalTranslation.magnitude > 0.25f && tDiff < 0.025f;
                         bool matchBySoleJoint = soleHighChild && unmatchedLowKids == 1 && tDiff < 0.02f;
                         bool matchByLocalFrame = tDiff < 0.02f && rotDot > 0.99f && hb.LocalTranslation.magnitude < 0.02f;
@@ -212,6 +228,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     if (bestLow >= 0)
                     {
                         map.HighToLowElement[h] = bestLow;
+                        map.MatchKinds[h] = "chain";
                         usedLow.Add(bestLow);
                         map.ChainMatches++;
                         progress = true;
@@ -219,45 +236,24 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 }
             }
 
-            // Pass 3: close-position match for joints with slightly rotated local frames (e.g. Wakka wrists/hands),
-            // carrying the exact rest-frame offset O_U = S * (R_low^-1 * R_high) * S.
-            foreach (int h in highOrder)
+            // Pass 3: Detect head + face root, repair rolled eyeball bind-pose rotations (e.g. Kimahri c104 45/49),
+            // and map the high-poly jaw bone to the low-poly jaw bone (option point 13).
+            int headHigh = FindHeadHigh(map, highBones, highChildren, highOrder);
+            int faceRoot = -1;
+            if (headHigh >= 0)
             {
-                if (map.HighToLowElement.ContainsKey(h)) continue;
-                var hb = highBones[h];
-                if (!hb.Skinned) continue;
-                Vector3 hp = WorldPos(hb.World);
-                int bestLow = -1;
-                float bestDist = 0.08f;
-                foreach (var kv in lowBones)
-                {
-                    int l = kv.Key;
-                    if (usedLow.Contains(l)) continue;
-                    var lb = kv.Value;
-                    if (!lb.Skinned) continue;
-                    float d = Vector3.Distance(hp, WorldPos(lb.World));
-                    if (d < bestDist)
-                    {
-                        bestDist = d;
-                        bestLow = l;
-                    }
-                }
-                if (bestLow >= 0)
-                {
-                    map.HighToLowElement[h] = bestLow;
-                    usedLow.Add(bestLow);
-                    SetOffsetIfNeeded(map, h, lowBones[bestLow].World, hb.World);
-                    map.ExactMatches++;
-                }
+                map.HeadHighElement = headHigh;
+                map.HeadLowElement = map.HighToLowElement[headHigh];
+                faceRoot = FindFaceRoot(headHigh, map, highBones, highChildren);
+                if (faceRoot >= 0)
+                    TryRepairEyeballRest(map, faceRoot, highBones, highChildren);
+                if (retargetJaw)
+                    TryMapJaw(map, headHigh, faceRoot, lowBones, highBones, lowChildren, highChildren, usedLow);
             }
 
-            // Pass 4 (optional): Jaw retargeting.
-            if (retargetJaw)
-                TryMapJaw(map, lowBones, highBones, lowChildren, highChildren, usedLow);
-
-            // Pass 5 (optional): Finger retargeting.
+            // Pass 4 (optional): Chain-coherent finger retargeting for both hands (excluding the head subtree).
             if (retargetFingers)
-                TryMapFingers(map, lowBones, highBones, lowChildren, highChildren, highOrder);
+                TryMapFingers(map, headHigh, lowBones, highBones, lowChildren, highChildren, highOrder);
 
             foreach (var kv in highBones)
             {
@@ -268,65 +264,210 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return map;
         }
 
+        private static int FindHeadHigh(
+            SkeletonRetargetMap map,
+            Dictionary<int, GltfBone> highBones,
+            Dictionary<int, List<int>> highChildren,
+            List<int> highOrder)
+        {
+            // Head is midline (|x| < 0.6), non-root, and directly parents the rich facial rig (faceRoot owning
+            // >= 20 unmatched skinned descendants; wrists and torso bones are never mistaken for the head).
+            int headHigh = -1;
+            foreach (int h in highOrder)
+            {
+                if (!map.HighToLowElement.ContainsKey(h)) continue;
+                if (highBones[h].ParentElement < 0) continue;
+                if (Mathf.Abs(WorldPos(highBones[h].World).x) > 0.6f) continue;
+                if (FindFaceRoot(h, map, highBones, highChildren) < 0) continue;
+                int cnt = CountUnmatchedSkinnedDescendants(h, highBones, highChildren, map.HighToLowElement);
+                if (cnt >= 24)
+                    headHigh = h;
+            }
+            return headHigh;
+        }
+
+        private static int FindFaceRoot(
+            int headHigh,
+            SkeletonRetargetMap map,
+            Dictionary<int, GltfBone> highBones,
+            Dictionary<int, List<int>> highChildren)
+        {
+            if (!highChildren.TryGetValue(headHigh, out var kids)) return -1;
+            int best = -1;
+            int bestCount = 19;
+            foreach (int k in kids)
+            {
+                if (map.HighToLowElement.ContainsKey(k) || !highBones[k].Skinned) continue;
+                int cnt = CountUnmatchedSkinnedDescendants(k, highBones, highChildren, map.HighToLowElement);
+                if (cnt > bestCount)
+                {
+                    bestCount = cnt;
+                    best = k;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Lane B158: FFX high-detail eyeball gimbals share the pattern <c>faceRoot -> eyeYaw -> eyePitch -> eyeball</c>,
+        /// where <c>eyePitch</c> sits at zero translation with a ~90 deg Y local rotation and neutral <c>eyeYaw</c> is its
+        /// exact inverse. When a model is exported with <c>eyeYaw</c> rolled in bind pose (Kimahri <c>c104</c> elements
+        /// 45/49, rolled 129.3 deg around X so pupils face into the skull until animated), override its rest rotation back
+        /// to neutral look-forward.
+        /// </summary>
+        private static void TryRepairEyeballRest(
+            SkeletonRetargetMap map,
+            int faceRoot,
+            Dictionary<int, GltfBone> highBones,
+            Dictionary<int, List<int>> highChildren)
+        {
+            if (!highChildren.TryGetValue(faceRoot, out var kids)) return;
+            foreach (int a in kids)
+            {
+                if (map.HighToLowElement.ContainsKey(a)) continue;
+                if (!highChildren.TryGetValue(a, out var akids) || akids.Count != 1) continue;
+                int b = akids[0];
+                var bb = highBones[b];
+                if (bb.LocalTranslation.magnitude > 0.02f) continue;
+                if (!highChildren.TryGetValue(b, out var bkids)) continue;
+                bool hasSkinnedEye = false;
+                for (int i = 0; i < bkids.Count; i++)
+                {
+                    if (highBones[bkids[i]].Skinned) { hasSkinnedEye = true; break; }
+                }
+                if (!hasSkinnedEye) continue;
+
+                Quaternion qb = bb.LocalRotation;
+                if (Mathf.Abs(qb.x) >= 0.05f || Mathf.Abs(qb.z) >= 0.05f
+                    || Mathf.Abs(qb.y) <= 0.65f || Mathf.Abs(qb.w) <= 0.65f)
+                    continue;
+
+                Quaternion invQb = Quaternion.Inverse(qb);
+                if (Quaternion.Angle(highBones[a].LocalRotation, invQb) > 10f)
+                {
+                    map.RestRotationOverrides[a] = MirrorX(invQb);
+                    map.EyeballRestFixes++;
+                }
+            }
+        }
+
         private static void TryMapJaw(
             SkeletonRetargetMap map,
+            int headHigh,
+            int faceRoot,
             Dictionary<int, GltfBone> lowBones,
             Dictionary<int, GltfBone> highBones,
             Dictionary<int, List<int>> lowChildren,
             Dictionary<int, List<int>> highChildren,
             HashSet<int> usedLow)
         {
-            int headHigh = -1;
-            int mostFace = 14;
-            foreach (var kv in map.HighToLowElement)
-            {
-                int h = kv.Key;
-                int cnt = CountUnmatchedSkinnedDescendants(h, highBones, highChildren, map.HighToLowElement);
-                if (cnt >= 15 && (headHigh < 0 || IsDescendant(h, headHigh, highBones)))
-                {
-                    headHigh = h;
-                    mostFace = cnt;
-                }
-            }
-            if (headHigh < 0 || mostFace < 15) return;
             int headLow = map.HighToLowElement[headHigh];
 
+            // Low-model jaw (option point 13) is a midline skinned leaf descendant of headLow.
+            // Allow candidates even if Pass 1/2 matched them to a legacy dummy bone outside faceRoot (Auron 47, Kimahri 18, Lulu 177).
             var lowJawCandidates = new List<int>();
-            CollectDescendants(headLow, lowChildren, lowJawCandidates);
-            lowJawCandidates.RemoveAll(l => l == headLow || usedLow.Contains(l) || !lowBones[l].Skinned);
+            var lowHeadDesc = new List<int>();
+            CollectDescendants(headLow, lowChildren, lowHeadDesc);
+            foreach (int l in lowHeadDesc)
+            {
+                if (l == headLow || !lowBones[l].Skinned) continue;
+                if (lowChildren.TryGetValue(l, out var lkids) && lkids.Count > 0) continue;
+                if (Mathf.Abs(WorldPos(lowBones[l].World).x) > 0.3f) continue;
+                lowJawCandidates.Add(l);
+            }
             if (lowJawCandidates.Count == 0) return;
 
-            var highFace = new List<int>();
-            CollectDescendants(headHigh, highChildren, highFace);
-            highFace.RemoveAll(h => h == headHigh || map.HighToLowElement.ContainsKey(h) || !highBones[h].Skinned);
-
-            foreach (int lj in lowJawCandidates)
+            // High-model jaw is a midline skinned child of faceRoot that owns >= 2 skinned descendants (lower lip/chin/teeth).
+            var highJawCandidates = new List<int>();
+            if (faceRoot >= 0 && highChildren.TryGetValue(faceRoot, out var fkids))
             {
-                Vector3 lp = WorldPos(lowBones[lj].World);
-                int bestHigh = -1;
-                float bestDist = 0.50f;
-                foreach (int hj in highFace)
+                foreach (int hj in fkids)
                 {
-                    float d = Vector3.Distance(lp, WorldPos(highBones[hj].World));
+                    if (map.HighToLowElement.ContainsKey(hj) || !highBones[hj].Skinned) continue;
+                    if (Mathf.Abs(WorldPos(highBones[hj].World).x) > 0.15f) continue;
+                    if (CountUnmatchedSkinnedDescendants(hj, highBones, highChildren, map.HighToLowElement) >= 2)
+                        highJawCandidates.Add(hj);
+                }
+            }
+            if (highJawCandidates.Count == 0)
+            {
+                var fallback = new List<int>();
+                CollectDescendants(headHigh, highChildren, fallback);
+                foreach (int hj in fallback)
+                {
+                    if (hj == headHigh || map.HighToLowElement.ContainsKey(hj) || !highBones[hj].Skinned) continue;
+                    if (Mathf.Abs(WorldPos(highBones[hj].World).x) <= 0.15f)
+                        highJawCandidates.Add(hj);
+                }
+            }
+
+            int bestHigh = -1;
+            int bestLow = -1;
+            float bestDist = 0.60f;
+            foreach (int hj in highJawCandidates)
+            {
+                Vector3 hp = WorldPos(highBones[hj].World);
+                foreach (int lj in lowJawCandidates)
+                {
+                    float d = Vector3.Distance(hp, WorldPos(lowBones[lj].World));
                     if (d < bestDist && MinAxisDot(lowBones[lj].World, highBones[hj].World) < -0.5f)
                     {
                         bestDist = d;
                         bestHigh = hj;
+                        bestLow = lj;
                     }
                 }
-                if (bestHigh >= 0)
+            }
+
+            if (bestHigh >= 0 && bestLow >= 0)
+            {
+                // Release any legacy dummy bone outside faceRoot that stole bestLow in Pass 1/2.
+                if (faceRoot >= 0)
                 {
-                    map.HighToLowElement[bestHigh] = lj;
-                    usedLow.Add(lj);
-                    SetOffsetIfNeeded(map, bestHigh, lowBones[lj].World, highBones[bestHigh].World);
-                    map.JawMatches++;
-                    break;
+                    var faceSet = new HashSet<int>();
+                    var faceList = new List<int>();
+                    CollectDescendants(faceRoot, highChildren, faceList);
+                    for (int i = 0; i < faceList.Count; i++) faceSet.Add(faceList[i]);
+
+                    var stale = new List<int>();
+                    foreach (var kv in map.HighToLowElement)
+                    {
+                        if (kv.Value == bestLow && !faceSet.Contains(kv.Key))
+                            stale.Add(kv.Key);
+                    }
+                    foreach (int oldH in stale)
+                    {
+                        if (map.MatchKinds.TryGetValue(oldH, out var mk))
+                        {
+                            if (mk == "exact") map.ExactMatches--;
+                            else if (mk == "chain") map.ChainMatches--;
+                        }
+                        map.HighToLowElement.Remove(oldH);
+                        map.HighOffsets.Remove(oldH);
+                        map.MatchKinds.Remove(oldH);
+                    }
                 }
+
+                map.HighToLowElement[bestHigh] = bestLow;
+                map.MatchKinds[bestHigh] = "jaw";
+                map.JawHighElement = bestHigh;
+                map.JawLowElement = bestLow;
+                map.LowJawRestLocal = MirrorX((lowBones[headLow].World.inverse * lowBones[bestLow].World).rotation);
+                map.HighJawRestLocal = MirrorX(highBones[bestHigh].LocalRotation);
+                usedLow.Add(bestLow);
+                // Compute jaw rest offset in head-local space (mirroring TryMapFingers' wrist-local offset) so models
+                // whose high/low heads differ slightly in bind pose (e.g. Seymour c008->c108: 10.55 deg) keep 0.0 deg
+                // jaw-to-faceRoot rest error.
+                Matrix4x4 lowInHead = lowBones[headLow].World.inverse * lowBones[bestLow].World;
+                Matrix4x4 highInHead = highBones[headHigh].World.inverse * highBones[bestHigh].World;
+                SetOffsetIfNeeded(map, bestHigh, lowInHead, highInHead);
+                map.JawMatches++;
             }
         }
 
         private static void TryMapFingers(
             SkeletonRetargetMap map,
+            int headHigh,
             Dictionary<int, GltfBone> lowBones,
             Dictionary<int, GltfBone> highBones,
             Dictionary<int, List<int>> lowChildren,
@@ -334,69 +475,144 @@ namespace FFXU.Runtime.Looks.ModelDetail
             List<int> highOrder)
         {
             var wrists = new List<(int HighWrist, int LowWrist)>();
-            foreach (var kv in map.HighToLowElement)
+            foreach (int h in highOrder)
             {
-                int h = kv.Key, l = kv.Value;
+                if (!map.HighToLowElement.TryGetValue(h, out int l)) continue;
+                if (headHigh >= 0 && (h == headHigh || IsDescendant(h, headHigh, highBones))) continue;
+
                 int unmatchedHigh = CountUnmatchedSkinnedDescendants(h, highBones, highChildren, map.HighToLowElement);
-                if (unmatchedHigh < 4 || unmatchedHigh > 24) continue;
+                if (unmatchedHigh < 12 || unmatchedHigh > 28) continue;
 
                 bool childHasAll = false;
+                int fingerChainRoots = 0;
                 if (highChildren.TryGetValue(h, out var kids))
                 {
                     foreach (int k in kids)
                     {
-                        if (map.HighToLowElement.ContainsKey(k)
-                            && CountUnmatchedSkinnedDescendants(k, highBones, highChildren, map.HighToLowElement) == unmatchedHigh)
-                        { childHasAll = true; break; }
+                        if (map.HighToLowElement.ContainsKey(k))
+                        {
+                            if (CountUnmatchedSkinnedDescendants(k, highBones, highChildren, map.HighToLowElement) == unmatchedHigh)
+                            { childHasAll = true; break; }
+                        }
+                        else if (highBones[k].Skinned)
+                        {
+                            int chainCount = 1 + CountUnmatchedSkinnedDescendants(k, highBones, highChildren, map.HighToLowElement);
+                            if (chainCount >= 2) fingerChainRoots++;
+                        }
                     }
                 }
-                if (childHasAll) continue;
+                if (childHasAll || fingerChainRoots < 4) continue;
+                wrists.Add((h, l));
+            }
 
-                var lowDesc = new List<int>();
-                CollectDescendants(l, lowChildren, lowDesc);
-                lowDesc.RemoveAll(x => x == l || !lowBones[x].Skinned);
-                if (lowDesc.Count >= 2 && lowDesc.Count <= 10)
-                    wrists.Add((h, l));
+            // Build set of low bones already matched to a SKINNED high bone (e.g. Kimahri grip bones 35..39 / 62..66)
+            // so finger chains never mix with weapon-grip bones.
+            var lowMatchedToSkinnedHigh = new HashSet<int>();
+            foreach (var kv in map.HighToLowElement)
+            {
+                if (highBones.TryGetValue(kv.Key, out var hb) && hb.Skinned)
+                    lowMatchedToSkinnedHigh.Add(kv.Value);
             }
 
             foreach (var (hw, lw) in wrists)
             {
-                var lowHandBones = new List<int>();
-                CollectDescendants(lw, lowChildren, lowHandBones);
-                lowHandBones.RemoveAll(x => x == lw || !lowBones[x].Skinned);
-                if (lowHandBones.Count == 0) continue;
+                var lowDescAll = new List<int>();
+                CollectDescendants(lw, lowChildren, lowDescAll);
+
+                var lowFingerSet = new HashSet<int>();
+                foreach (int x in lowDescAll)
+                {
+                    if (x == lw || !lowBones[x].Skinned || lowMatchedToSkinnedHigh.Contains(x)) continue;
+                    // Exclude intermediate palm hub that splits into >= 3 skinned finger chains (Auron 56/104).
+                    int skKids = 0;
+                    if (lowChildren.TryGetValue(x, out var lkids))
+                    {
+                        for (int i = 0; i < lkids.Count; i++)
+                            if (lowBones[lkids[i]].Skinned) skKids++;
+                    }
+                    if (skKids >= 3) continue;
+                    lowFingerSet.Add(x);
+                }
+
+                var lowChains = new List<List<int>>();
+                foreach (int l in lowDescAll)
+                {
+                    if (!lowFingerSet.Contains(l) || lowFingerSet.Contains(lowBones[l].ParentElement)) continue;
+                    var chain = new List<int> { l };
+                    int cur = l;
+                    while (lowChildren.TryGetValue(cur, out var nextKids))
+                    {
+                        int next = -1;
+                        for (int i = 0; i < nextKids.Count; i++)
+                        {
+                            if (lowFingerSet.Contains(nextKids[i])) { next = nextKids[i]; break; }
+                        }
+                        if (next < 0) break;
+                        chain.Add(next);
+                        cur = next;
+                    }
+                    lowChains.Add(chain);
+                }
+                if (lowChains.Count == 0) continue;
 
                 Matrix4x4 lowWristInv = lowBones[lw].World.inverse;
                 Matrix4x4 highWristInv = highBones[hw].World.inverse;
 
-                var highDesc = new List<int>();
-                CollectDescendants(hw, highChildren, highDesc);
-                foreach (int h in highOrder)
+                if (!highChildren.TryGetValue(hw, out var hkids)) continue;
+                foreach (int k in hkids)
                 {
-                    if (!highDesc.Contains(h) || h == hw || map.HighToLowElement.ContainsKey(h)) continue;
-                    var hb = highBones[h];
-                    if (!hb.Skinned) continue;
-
-                    Matrix4x4 highInWrist = highWristInv * hb.World;
-                    Vector3 hp = WorldPos(highInWrist);
-                    int bestLow = -1;
-                    Matrix4x4 bestLowInWrist = Matrix4x4.identity;
-                    float bestDist = float.MaxValue;
-                    foreach (int l in lowHandBones)
+                    if (map.HighToLowElement.ContainsKey(k) || !highBones[k].Skinned) continue;
+                    var sub = new List<int>();
+                    CollectDescendants(k, highChildren, sub);
+                    var highChain = new List<int>();
+                    foreach (int h in highOrder)
                     {
-                        Matrix4x4 lowInWrist = lowWristInv * lowBones[l].World;
-                        float d = Vector3.Distance(hp, WorldPos(lowInWrist));
-                        if (d < bestDist)
+                        if (sub.Contains(h) && highBones[h].Skinned && !map.HighToLowElement.ContainsKey(h))
+                            highChain.Add(h);
+                    }
+                    if (highChain.Count < 2) continue;
+
+                    // Pair this entire high finger chain to the closest low finger chain at the knuckle/root.
+                    Vector3 hp0 = WorldPos(highWristInv * highBones[highChain[0]].World);
+                    List<int>? bestLowChain = null;
+                    float bestRootDist = float.MaxValue;
+                    for (int ci = 0; ci < lowChains.Count; ci++)
+                    {
+                        var lc = lowChains[ci];
+                        float d = Vector3.Distance(hp0, WorldPos(lowWristInv * lowBones[lc[0]].World));
+                        if (d < bestRootDist)
                         {
-                            bestDist = d;
-                            bestLow = l;
-                            bestLowInWrist = lowInWrist;
+                            bestRootDist = d;
+                            bestLowChain = lc;
                         }
                     }
-                    if (bestLow >= 0)
+                    if (bestLowChain == null) continue;
+
+                    // Map phalanxes monotonically along the paired low chain so no finger ever folds back or mixes chains.
+                    int minLowIdx = 0;
+                    for (int hi = 0; hi < highChain.Count; hi++)
                     {
-                        map.HighToLowElement[h] = bestLow;
-                        SetOffsetIfNeeded(map, h, bestLowInWrist, highInWrist);
+                        int h = highChain[hi];
+                        Matrix4x4 highInWrist = highWristInv * highBones[h].World;
+                        int li = 0;
+                        if (bestLowChain.Count > 1 && hi > 1)
+                        {
+                            Vector3 hp = WorldPos(highInWrist);
+                            float bestD = float.MaxValue;
+                            li = minLowIdx;
+                            for (int idx = minLowIdx; idx < bestLowChain.Count; idx++)
+                            {
+                                float d = Vector3.Distance(hp, WorldPos(lowWristInv * lowBones[bestLowChain[idx]].World));
+                                if (d < bestD) { bestD = d; li = idx; }
+                            }
+                            if (li > minLowIdx) minLowIdx = li;
+                        }
+
+                        int l = bestLowChain[li];
+                        Matrix4x4 lowInWrist = lowWristInv * lowBones[l].World;
+                        map.HighToLowElement[h] = l;
+                        map.MatchKinds[h] = "finger";
+                        SetOffsetIfNeeded(map, h, lowInWrist, highInWrist);
                         map.FingerMatches++;
                     }
                 }
@@ -422,6 +638,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return m;
         }
 
+        /// <summary>Conjugates a quaternion by Mirror = diag(-1, 1, 1, 1), matching glTFast's glTF-to-Unity axis flip.</summary>
+        internal static Quaternion MirrorX(Quaternion q) => new Quaternion(q.x, -q.y, -q.z, q.w);
+
         private static Dictionary<int, List<int>> BuildChildLists(Dictionary<int, GltfBone> bones)
         {
             var children = new Dictionary<int, List<int>>();
@@ -432,6 +651,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 if (!children.TryGetValue(p, out var list)) children[p] = list = new List<int>();
                 list.Add(kv.Key);
             }
+            foreach (var list in children.Values) list.Sort();
             return children;
         }
 
@@ -516,19 +736,21 @@ namespace FFXU.Runtime.Looks.ModelDetail
             for (int i = 0; i < count; i++) parentIdx[i] = -1;
             var locals = new Matrix4x4[count];
             var localTrans = new Vector3[count];
+            var localRots = new Quaternion[count];
             var elems = new int[count];
 
             const string prefix = "SkeletonNode_";
             for (int i = 0; i < count; i++)
             {
                 elems[i] = -1;
+                localRots[i] = Quaternion.identity;
                 if (nodes[i] is not JObject obj) { locals[i] = Matrix4x4.identity; continue; }
                 string? name = GltfExtras.Str(obj["name"]);
                 if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
                     && int.TryParse(name.AsSpan(prefix.Length), out int e))
                     elems[i] = e;
 
-                locals[i] = ReadNodeLocalMatrix(obj, out localTrans[i]);
+                locals[i] = ReadNodeLocalMatrix(obj, out localTrans[i], out localRots[i]);
                 if (obj["children"] is JArray kids)
                 {
                     foreach (var kv in kids)
@@ -571,12 +793,12 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 {
                     if (elems[p] >= 0) { pe = elems[p]; break; }
                 }
-                result[elems[i]] = new GltfBone(elems[i], pe, localTrans[i], locals[i], worlds[i], skinnedNodes.Contains(i));
+                result[elems[i]] = new GltfBone(elems[i], pe, localTrans[i], localRots[i], locals[i], worlds[i], skinnedNodes.Contains(i));
             }
             return result;
         }
 
-        private static Matrix4x4 ReadNodeLocalMatrix(JObject obj, out Vector3 trans)
+        private static Matrix4x4 ReadNodeLocalMatrix(JObject obj, out Vector3 trans, out Quaternion rot)
         {
             if (obj["matrix"] is JArray mat && mat.Count == 16)
             {
@@ -588,6 +810,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                         (float)(GltfExtras.Number(mat[col * 4 + 2]) ?? 0),
                         (float)(GltfExtras.Number(mat[col * 4 + 3]) ?? 0)));
                 trans = new Vector3(m.m03, m.m13, m.m23);
+                rot = m.rotation;
                 return m;
             }
             Vector3 t = Vector3.zero, s = Vector3.one;
@@ -599,6 +822,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (obj["scale"] is JArray sa && sa.Count == 3)
                 s = new Vector3((float)(GltfExtras.Number(sa[0]) ?? 1), (float)(GltfExtras.Number(sa[1]) ?? 1), (float)(GltfExtras.Number(sa[2]) ?? 1));
             trans = t;
+            rot = r;
             return Matrix4x4.TRS(t, r, s);
         }
 

@@ -18,21 +18,32 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
 ## High-detail field models (experimental, default Off)
 
 - In **field rooms only** (Remastered), swaps playable party models `c001`–`c008` to their higher-detail cutscene
-  counterparts (`c101`–`c108`, 1.53x–2.38x triangles, 2048² textures) using 5-pass bind-pose GLB skeleton retargeting
+  counterparts (`c101`–`c108`, 1.53x–2.38x triangles, 2048² textures) using bind-pose GLB skeleton retargeting
   (`ModelRetarget.cs`, zero-GC Burst `PoseJobs.cs` offsets).
 - **Battle always uses normal battle models** (`Snapshot.World.Battle || IsBattleLevel`). Cutscenes that already
   request `c10x` keep their own pool key and full native facial/cloth animation.
-- Handles B90's three compatibility gaps on swapped `c00x -> c10x` field actors:
-  1. **Cloth (`HighDetailClothDrape.cs`):** single-bone horizontal protruding cloth strips (e.g. Yuna's earring and
-     obi tassels, Auron's straps) are draped downward into a natural static rest pose; multi-bone animated chains
-     (Lulu's braids, Rikku's scarf tails) stay bone-driven.
-  2. **Blinking (`ProceduralBlink.cs`):** lightweight procedural eyelid-bone blink on `c101`–`c106` and `c108`
+- Handles compatibility gaps on swapped `c00x -> c10x` field actors (lanes B90, B116, B158):
+  1. **Jaw, eyes, and fingers (`ModelRetarget.cs`):** disambiguates the midline head from lateral wrists, maps
+     `faceRoot`'s real jaw (option point 13) to the low model's jaw while releasing legacy dummy jaw copies
+     (`c103/c104/c106/c108`), repairs rolled eyeball gimbal rest poses (`c104` Kimahri elements 45/49), and pairs
+     all 40 finger phalanxes per character via chain-coherent wrist matching with rest-frame offsets.
+  2. **Live cloth & hair transfer (`HighDetailClothRetarget.cs`, `ClothView.cs`, `HighDetailClothDrape.cs`):**
+     drives matched `c10x` cloth submeshes (Lulu's braids, Yuna's sleeves/obi/earring/skirt, Auron's coat/straps,
+     Kimahri's mane/braids, Rikku's scarf/braids, Seymour's sleeves/robe, Tidus's hood/shorts) from `c00x`'s live
+     PS2 cloth simulation via barycentric surface transfer, and transfers unclaimed single-bone cloth motion onto
+     overlapping rigid `c10x` hair submeshes (Wakka `c005 -> c105` hair) via bone-local world displacement.
+     `HighDetailClothDrape.cs` remains as a rest-pose fallback for unmatched strips.
+  3. **Blinking (`ProceduralBlink.cs`):** lightweight procedural eyelid-bone blink on `c101`–`c106` and `c108`
      (`c107` Rikku already uses `txAn`; Auron `c103` and Lulu `c106` drive their single visible eye).
-  3. **`HiddenParts` (`ModelDetailSettings.RemapHiddenPartsMask`):** maps `c001 -> c101` head/body bits and avoids
+  4. **`HiddenParts` (`ModelDetailSettings.RemapHiddenPartsMask`):** maps `c001 -> c101` head/body bits and avoids
      forwarding incompatible arm/skirt/accessory toggle bits to `c102`–`c108`'s unified body model id.
+  5. **Face self-shadowing (`Look/Shadows/Shadows.hlsl`):** adds receiver-side slope-scaled normal bias and
+     grazing-angle fade on `FfxuKeyShadow` to eliminate diagonal shadow-acne striping across high-detail faces
+     without touching ground shadows.
 - CLI override: `--high-detail-field-models=on|off` (alias `--high-poly-models=on|off`).
 
 ## Self-test & verification
 
-- EditMode tests: `tools/unity.sh test EditMode ModelDetailTests`.
+- EditMode tests: `tools/unity.sh test EditMode "ModelDetail|ModelRetarget|ProceduralBlink"`.
+- Live jaw correlation, cloth/hair transfer, and 60 fps capture check: `--selftest-hd-faces` (`HdFacesSelfTest.cs`).
 - Live capture / live toggle / 20-room leak probe: `--selftest-model-detail` (`ModelDetailSelfTest.cs`).
