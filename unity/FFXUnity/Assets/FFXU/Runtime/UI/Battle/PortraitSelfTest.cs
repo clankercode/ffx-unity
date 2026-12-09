@@ -229,6 +229,9 @@ namespace FFXU.Runtime.UI.Battle
                 var b = v.Battlers[i];
                 if (b.Dead || (!b.Shown && !b.InOrder && portraits.CellOf(b.Index) < 0)) continue;
                 string name = text != null ? data.Name(s, text, b.Index) : b.Index.ToString();
+                // lane B191: a part that never takes a turn (Sinspawn Gui's arms) has no row in the turn bar: no picture
+                // is asked of it
+                if (!b.InOrder && portraits.CellOf(b.Index) < 0) { line.Append($"; {name} ({b.Index}): not in the turn bar"); continue; }
                 int cell = portraits.CellOf(b.Index);
                 if (cell < 0 || !portraits.Ready(cell)) { missing++; line.Append($"; {name} ({b.Index}): no picture"); continue; }
                 var slug = new System.Text.StringBuilder();

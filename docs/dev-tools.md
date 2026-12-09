@@ -110,6 +110,20 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking). With `--pose-tap`, `--pose-fight` also has each fighter attack the first target in a battle, to watch a scene past it. It changes what the game does, so it is opt-in and for a run's own data folder only. It fails within 5 s if a command window stops responding to its presses.
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-size` also measures each shown fiend's and aeon's size every 2 s: the spread of its posed bones in the game against the spread of the bones drawn (`ffx pose: size ... ratio R ... ok|DIFFERS`). The run fails if any ratio is more than 10% from 1, or if no fiend or aeon was measured. With `--pose-size`, the run also fails within 5 s if the game's update counter stops.
+- `--pose-spikes=S` (lane B160, `SpikeCensus`): in the battle, S seconds of every monster's bones, as the game holds
+  them each update and as FFXU draws them each frame, fighting (Attack on the first target). It counts **game** faults
+  (the game's own element matrices jump, turn, mirror or collapse for one update) and **drawn** faults (FFXU's bones do
+  it while the game's did not). Lane B191 added: a drawn bone whose size (its matrix's determinant) falls under 5 % of
+  both its neighbours' for a frame (`Dips`, any signs); the game's own **hand switches** (a bone's matrix turning into
+  its mirror image between two updates); and, per drawn fault, the game's determinants at the two updates blended and
+  the blend's alpha. `--pose-idle` runs it without fighting (the monsters idle; a boss's opening talk does not hold it
+  up), and `--pose-battles=F,G,N;F,G,N;...` runs one battle after another in one process, leaving each as an escape
+  (or a win when it cannot be escaped), with one summary per battle and a total (`ffx pose: idle census battle ...`).
+  It also logs every monster bound to another (`bound part in battle ...`). `.scratch/battle-models/census-battles.txt`
+  in lane B191 is a 224-battle list covering all 330 battle monster models.
+- `--pose-clip-still` (lane B191, with `--pose-closeup=MODEL --pose-clip=N --pose-shots=DIR`): the close-up clip holds
+  the camera still at the model's front quarter, framing its whole body, instead of turning round its head: a monster's
+  idle as the bar or the battle shows it, every frame at 60 fps.
 - `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on test-box (the GPU box). With `--pose-watch=S` (and `--pose-shots`, no `--pose-closeup`), `--pose-clip=N` keeps N frames at 60 fps of the scene itself (`watch-clip/NNNN.jpg` and `clip.csv`), and `--pose-watch-actor=MODEL` writes a per-update bone and cloth trace (`trace-MODEL.txt`).
 - `--selftest-motion-blend --devsave=7 --assume-focus --mute` (lane B157, `MotionBlendSelfTest`): waits for field control, logs the leader and one NPC's motion id, frame, speed, hokan (`+0x73a`), next hokan (`+0x73c`), remaining hokan countdown (`+0x752`), live clip start/end/length (`+0x718`/`+0x71c`/`+0x720`, 8.8 fixed), and loop counts (`+0x724`/`+0x726`) across stand → walk → stand, and verifies that the hokan countdown runs down across a motion change and the clip range matches the active motion. Off and zero-cost when not passed.
 
@@ -141,6 +155,14 @@ avatar, the party's and the aeons' included, has a light outline against its fla
 the canvas alpha channel (lane B87, `PortraitOutlineMask`, no colour key). Party slots render at 2× the large slot size
 with a 128 px floor into a 4× MSAA `R16G16B16A16_SFloat` canvas and box-downsample for small rows so thin sub-pixel parts
 (such as Lulu's hair pins) stay outlined on every frame; fiends render at 2× their slot size on the same mask.
+
+**Parts pictured by their body** (lane B191). A monster bound to another battler's actor (`Actor.Parent`,
+`MsBindChrToChr`) whose own drawn box is under 5 % of that body's (`BattlePortraits.PicturedByBody`) is only an anchor:
+Sinspawn Gui's head (m160, a 0.5-unit box on the 186-unit m117 whose face it stands for). Its avatar draws the body's
+model, centred on the part's place (the game's head point, else the anchor's own box) at 22 % of the body's size
+(`PartFrame`), logged as `framed part of its body`. A real separate part (the Gui's arms, m161, half the body's size)
+keeps its own model. Parts that never take a turn (the arms) have no turn-bar row and no avatar; the portrait check
+lists them as `not in the turn bar`.
 
 `--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
 every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.

@@ -50,7 +50,11 @@ namespace FFXU.Runtime.SelfTests
         private Vector3[] _now = System.Array.Empty<Vector3>(), _axes = System.Array.Empty<Vector3>(), _probe = System.Array.Empty<Vector3>();
         private float[] _det = System.Array.Empty<float>();
         private uint _lastUpdate = uint.MaxValue;
-        internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults;
+        private float _alpha = -1f;
+        internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults, GameSwitches;
+        private int _handLines;
+        /// <summary>Lane B191: the models with a drawn fault (the census's count of affected models).</summary>
+        internal readonly SortedSet<string> DrawnModels = new(System.StringComparer.Ordinal);
         internal readonly HashSet<string> Models = new();
         internal readonly List<string> Lines = new();
         // per model and kind ("m022 game turn"), and the motions the game faults fell in
@@ -74,9 +78,31 @@ namespace FFXU.Runtime.SelfTests
             return ka != 0 && ka == kc && kb != ka;
         }
 
-        /// <summary>One frame: the game's bones when the update is new, FFXU's drawn bones always.</summary>
-        internal void Sample(StateView3D world, Snapshot s)
+        /// <summary>A collapse counts when the size in the middle falls under this share of the smaller one around it.</summary>
+        internal const float DipShare = 0.05f;
+
+        /// <summary>
+        /// Lane B191: whether a bone's determinant fell towards zero at <paramref name="b"/> against both sides, whatever their
+        /// signs (relative, so a model drawn at any size counts the same). <see cref="Flips"/> wants the same sign on both
+        /// sides, so it misses the collapse a blend draws between a bone and its mirror image (+ to - through 0).
+        /// </summary>
+        internal static bool Dips(float a, float b, float c)
         {
+            float lo = Mathf.Min(Mathf.Abs(a), Mathf.Abs(c));
+            return lo > 0f && float.IsFinite(b) && Mathf.Abs(b) < DipShare * lo;
+        }
+
+        /// <summary>Lane B191: whether a bone's matrix turned into its mirror image (or back) between two updates.</summary>
+        internal static bool SwitchesHand(float a, float b) =>
+            Mathf.Abs(a) > 1e-12f && Mathf.Abs(b) > 1e-12f && (a < 0f) != (b < 0f);
+
+        /// <summary>Lane B191: a new battle starts: forget every slot's last frames (a slot's next monster starts afresh).</summary>
+        internal void NewScene() { _tracks.Clear(); _lastUpdate = uint.MaxValue; }
+
+        /// <summary>One frame: the game's bones when the update is new, FFXU's drawn bones always.</summary>
+        internal void Sample(StateView3D world, Snapshot s, float alpha = -1f)
+        {
+            _alpha = alpha;
             if (!s.World.Battle) return;
             bool newUpdate = s.Update != _lastUpdate;
             _lastUpdate = s.Update;
@@ -140,6 +166,15 @@ namespace FFXU.Runtime.SelfTests
                     if (Lines.Count < 60 && (!flip || GameFaults < 20))
                         Lines.Add($"game {t.Model}#{a.Slot} update {update - 1} element {i} motion 0x{a.Motion:x} frame {a.MotionFrame:F1}: {(flip ? $"det {t.DetA[i]:G3} -> {t.DetB[i]:G3} -> {det[i]:G3}" : "")}{(jump ? $" jump {(t.GameB[i] - (t.GameA[i] + now[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}{(turn ? $" turn {(t.GameProbeB[i] - (t.GameProbeA[i] + probe[i]) * 0.5f).magnitude:F1} of size {t.Size:F1}" : "")}");
                 }
+            if (t.GameSeen >= 1)
+                for (int i = 0; i < n; i++)
+                {
+                    if (!SwitchesHand(t.DetB[i], det[i])) continue;
+                    GameSwitches++;
+                    Count($"{t.Model} game hand");
+                    if (Lines.Count < 60 && _handLines++ < 12)
+                        Lines.Add($"hand {t.Model}#{a.Slot} update {update} element {i} motion 0x{a.Motion:x} frame {a.MotionFrame:F1}: det {t.DetB[i]:G3} -> {det[i]:G3}");
+                }
             System.Array.Copy(t.GameB, t.GameA, n); System.Array.Copy(now, t.GameB, n);
             System.Array.Copy(t.GameProbeB, t.GameProbeA, n); System.Array.Copy(probe, t.GameProbeB, n);
             System.Array.Copy(t.DetB, t.DetA, n); System.Array.Copy(det, t.DetB, n);
@@ -180,18 +215,22 @@ namespace FFXU.Runtime.SelfTests
                 for (int i = 0; i < n; i++)
                 {
                     bool jump = IsSpike(t.DrawnA[i], t.DrawnB[i], now[i], JumpShare * size);
-                    bool flip = !jump && Flips(t.DrawnDetA[i], t.DrawnDetB[i], det[i]);
+                    bool flip = !jump && (Flips(t.DrawnDetA[i], t.DrawnDetB[i], det[i]) || Dips(t.DrawnDetA[i], t.DrawnDetB[i], det[i]));
                     bool turn = !jump && !flip && t.DrawnUnit[i] > 0f
                         && IsSpike(t.DrawnProbeA[i], t.DrawnProbeB[i], probe[i], JumpShare * size);
                     if (!jump && !flip && !turn) continue;
                     DrawnFaults++;
+                    DrawnModels.Add(t.Model);
                     Count($"{t.Model} drawn {(flip ? "flip" : jump ? "jump" : "turn")}");
                     if (Lines.Count < 60)
                         Lines.Add($"drawn {t.Model}#{a.Slot} at update {update} bone {i} ({_bones[i].name}, element {_elements[i]}): "
                             + (jump ? $"out {(t.DrawnB[i] - (t.DrawnA[i] + now[i]) * 0.5f).magnitude:F3}"
                                 : flip ? $"det {t.DrawnDetA[i]:G3} -> {t.DrawnDetB[i]:G3} -> {det[i]:G3}"
                                 : $"turn {(t.DrawnProbeB[i] - (t.DrawnProbeA[i] + probe[i]) * 0.5f).magnitude:F3}")
-                            + $" of size {size:F3}");
+                            + $" of size {size:F3}"
+                            + (_elements[i] >= 0 && _elements[i] < t.DetB.Length
+                                ? $"; game det {t.DetA[_elements[i]]:G3} -> {t.DetB[_elements[i]]:G3}" : "")
+                            + $"; alpha {_alpha:F2}, frame {t.DrawnSeen}");
                 }
             System.Array.Copy(t.DrawnB, t.DrawnA, n); System.Array.Copy(now, t.DrawnB, n);
             System.Array.Copy(t.DrawnProbeB, t.DrawnProbeA, n); System.Array.Copy(probe, t.DrawnProbeB, n);
@@ -213,7 +252,9 @@ namespace FFXU.Runtime.SelfTests
         {
             var sb = new StringBuilder();
             sb.Append($"{Models.Count} monster model(s) [{string.Join(",", Models)}], {GameUpdates} update(s), {DrawnFrames} frame(s): ");
-            sb.Append($"{GameFaults} game fault(s), {DrawnFaults} drawn fault(s)");
+            sb.Append($"{GameFaults} game fault(s), {DrawnFaults} drawn fault(s) in {DrawnModels.Count} model(s)");
+            if (DrawnModels.Count > 0) sb.Append($" [{string.Join(",", DrawnModels)}]");
+            sb.Append($", {GameSwitches} game hand switch(es)");
             if (_counts.Count > 0)
             {
                 sb.Append(" [");

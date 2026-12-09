@@ -45,6 +45,26 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(SpikeCensus.IsSpike(place, place, place, 1f), "the bone's own place never moved");
         }
 
+        // lane B191: a blend between a bone and its mirror image collapses it on the way (+ to - through 0)
+        [Test]
+        public void ACollapseBetweenTwoSizesIsADipWhateverTheSigns()
+        {
+            Assert.IsTrue(SpikeCensus.Dips(9e-5f, 4e-8f, 5e-4f), "the Ipiria's element 107: a 2000x drop for a frame");
+            Assert.IsTrue(SpikeCensus.Dips(1f, 0.001f, -1f), "half way between a bone and its mirror image");
+            Assert.IsFalse(SpikeCensus.Dips(1f, 0.6f, 0.9f), "a bone that shrinks a little");
+            Assert.IsFalse(SpikeCensus.Dips(0f, 0f, 1f), "a hidden bone shown");
+            Assert.IsFalse(SpikeCensus.Dips(1f, float.NaN, 1f), "an unreadable frame");
+        }
+
+        [Test]
+        public void AHandSwitchIsASignChangeBetweenTwoSolidMatrices()
+        {
+            Assert.IsTrue(SpikeCensus.SwitchesHand(1f, -1f));
+            Assert.IsTrue(SpikeCensus.SwitchesHand(-2e-5f, 3e-5f), "small bones too");
+            Assert.IsFalse(SpikeCensus.SwitchesHand(1f, 2f), "same hand");
+            Assert.IsFalse(SpikeCensus.SwitchesHand(0f, -1f), "a hidden bone shown mirrored");
+        }
+
         // review (B160): a sample reuses its working arrays (grown only), so the census allocates nothing per frame
         [Test]
         public void TheWorkingArraysAreReusedNotMadeEachSample()
