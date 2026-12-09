@@ -247,22 +247,13 @@ namespace FFXU.Runtime
         private void TickWaitPetrify(GameHost host, Interop.FfxGame game, Snapshot s, StateView3D world, double now)
         {
             // Check if a shatter happened immediately (e.g. Petrify Grenade on a vulnerable monster).
-            if (_mode == "monster")
+            if (_mode == "monster" && (StoneBursts() > 0 || ObservedShatters() > 0))
             {
-                bool evShatter = false;
-                var events = s.Effects.Events;
-                for (int i = 0; i < events.Count; i++)
-                {
-                    if (StoneCrumble.IsShatterEvent(events[i])) { evShatter = true; break; }
-                }
-                if (StoneBursts() > 0 || evShatter)
-                {
-                    _sawShatterEvent = true;
-                    Debug.Log($"ffx selftest petrify: monster shatter detected! bursts={StoneBursts()} chunks={StoneChunks()} classic={Looks.LiveLook.Classic} disabled={_expectDisabled}");
-                    _step = Step.CaptureShatter;
-                    _stepSince = now;
-                    return;
-                }
+                _sawShatterEvent = true;
+                Debug.Log($"ffx selftest petrify: monster shatter detected! observed={ObservedShatters()} bursts={StoneBursts()} chunks={StoneChunks()} classic={Looks.LiveLook.Classic} disabled={_expectDisabled}");
+                _step = Step.CaptureShatter;
+                _stepSince = now;
+                return;
             }
 
             // Look for a petrified target (party member in party mode, monster in monster mode).
@@ -782,6 +773,7 @@ namespace FFXU.Runtime
 
         private static int StoneBursts() => EffectsRuntime.Instance?.RemasterFx?.StoneCrumble.SpawnedBursts ?? 0;
         private static int StoneChunks() => EffectsRuntime.Instance?.RemasterFx?.StoneCrumble.ActiveChunks ?? 0;
+        private static int ObservedShatters() => EffectsRuntime.Instance?.RemasterFx?.ObservedShatters ?? 0;
 
         private void Finish(bool ok, string detail)
         {
