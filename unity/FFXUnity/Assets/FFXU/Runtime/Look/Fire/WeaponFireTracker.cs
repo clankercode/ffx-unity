@@ -154,6 +154,7 @@ namespace FFXU.Runtime.Looks.Fire
                 float margin = hasBounds ? Mathf.Clamp(0.5f * MaxComponent(wb.size), 2.0f, 6.0f) : 0f;
                 float weaponDiag = hasBounds ? wb.size.magnitude : 0f;
                 Bounds shownBounds = wb;
+                Bounds wb0 = wb; // the weapon's shown box, unexpanded
                 if (hasBounds) wb.Expand(2f * margin); // margin on each side
                 Matrix4x4 w2l = wep.worldToLocalMatrix;
                 Vector3 wepPos = wep.position;
@@ -249,6 +250,10 @@ namespace FFXU.Runtime.Looks.Fire
                     float cy = sumWorldY / kept;
                     Vector3 worldCentre = wep.localToWorldMatrix.MultiplyPoint3x4(lc);
                     worldCentre.y = Mathf.Lerp(minWorldY, cy, 0.55f);
+                    // the plume stands on its gear: mid-swing the sprites trail behind the weapon, so their centre can
+                    // sit metres off it (a blade whose clipped run is too short lands here too); keep the base in the
+                    // weapon's own shown box (+BladeRunSlack)
+                    if (hasBounds) worldCentre = ClampToBox(worldCentre, wb0, BladeRunSlack);
                     localBase = w2l.MultiplyPoint3x4(worldCentre);
                     float spanX = wMax.x - wMin.x, spanY = wMax.y - wMin.y, spanZ = wMax.z - wMin.z;
                     float horiz = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
@@ -534,6 +539,13 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         private static float MaxComponent(Vector3 v) => Mathf.Max(v.x, Mathf.Max(v.y, v.z));
+
+        /// <summary>Lane B178: <paramref name="p"/> moved to the nearest point of <paramref name="box"/> grown by <paramref name="slack"/> each side.</summary>
+        internal static Vector3 ClampToBox(Vector3 p, Bounds box, float slack)
+        {
+            Vector3 min = box.min - new Vector3(slack, slack, slack), max = box.max + new Vector3(slack, slack, slack);
+            return new Vector3(Mathf.Clamp(p.x, min.x, max.x), Mathf.Clamp(p.y, min.y, max.y), Mathf.Clamp(p.z, min.z, max.z));
+        }
 
         /// <summary>
         /// Lane B178: the part of the run <paramref name="centre"/> ± <paramref name="dir"/>·<paramref name="half"/>
