@@ -83,6 +83,102 @@ namespace FFXU.Runtime.UI.Battle
         private static readonly List<Vector3> Vertices = new();
         private static readonly List<BoneWeight> Weights = new();
         private static readonly List<Matrix4x4> Binds = new();
+        private static readonly List<SkinnedMeshRenderer> Skins = new();
+
+        /// <summary>
+        /// Lane B173: samples a body through <see cref="Animation.IRigView"/> (its shown skinned renderers and canonical
+        /// <c>Head</c>/<c>Neck</c> bone, never matching <c>"SkeletonNode_"</c> strings). Falls back to
+        /// <paramref name="model"/>'s parts for rigid-only models or unmapped Classic rigs.
+        /// </summary>
+        internal static PortraitBody? Sample(ClassicLibrary.Instance model, Animation.IRigView? rig, int most = Most)
+        {
+            if (rig == null || !rig.Mapped)
+            {
+                Animation.RigReadAudit.NotePortraitBody(mapped: false);
+                return Sample(model, (string?)null, most);
+            }
+            Animation.RigReadAudit.NotePortraitBody(mapped: true);
+            Transform? headTransform = rig.PosedSocketNode(Animation.CanonicalRig.SocketHead, Animation.CanonicalRig.Head)
+                ?? rig.Bone(Animation.CanonicalRig.Head)
+                ?? rig.Bone(Animation.CanonicalRig.Neck);
+            Skins.Clear();
+            rig.SkinnedRenderers(Skins);
+            try
+            {
+                int total = 0;
+                for (int i = 0; i < Skins.Count; i++)
+                {
+                    var s = Skins[i];
+                    if (s != null && s.enabled && s.sharedMesh is { isReadable: true } m) total += m.vertexCount;
+                }
+                if (total == 0) return Sample(model, (string?)null, most);
+                return SampleSkinned(Skins, total, headTransform, most);
+            }
+            finally
+            {
+                Skins.Clear();
+            }
+        }
+
+        private static PortraitBody? SampleSkinned(List<SkinnedMeshRenderer> skins, int total, Transform? headTransform, int most)
+        {
+            if (total == 0 || most <= 0) return null;
+            var local = new List<Vector3>(most);
+            var rest = new List<Vector3>(most);
+            var space = new List<int>(most);
+            var spaces = new List<Transform?>();
+            var restOf = new List<Matrix4x4>();
+            var index = new Dictionary<Transform, int>();
+            bool anyBox = false;
+            Transform? head = null;
+            var headRest = Matrix4x4.identity;
+            Bounds whole = default;
+            float parts = 0;
+            float step = Mathf.Max(1f, total / (float)most), next = 0;
+            int seen = 0;
+            for (int si = 0; si < skins.Count; si++)
+            {
+                var skin = skins[si];
+                if (skin == null || !skin.enabled || skin.sharedMesh is not { isReadable: true } mesh) continue;
+                mesh.GetVertices(Vertices);
+                mesh.GetBoneWeights(Weights);
+                mesh.GetBindposes(Binds);
+                var bones = skin.bones;
+                if (Weights.Count != Vertices.Count || Binds.Count == 0) continue;
+                var at = skin.transform.localToWorldMatrix;
+                var box = Carry(at, mesh.bounds);
+                if (anyBox) whole.Encapsulate(box); else { whole = box; anyBox = true; }
+                parts += box.size.x * box.size.y * box.size.z;
+                if (headTransform != null && head == null)
+                    for (int k = 0; k < bones.Length && k < Binds.Count; k++)
+                        if (ReferenceEquals(bones[k], headTransform) && Binds[k] != Matrix4x4.identity)
+                        { head = bones[k]; headRest = at * Binds[k].inverse; break; }
+                for (int v = 0; v < Vertices.Count && local.Count < most; v++, seen++)
+                {
+                    if (seen < next) continue;
+                    next += step;
+                    var p = Vertices[v];
+                    var w = Weights[v];
+                    int b = w.boneIndex0; float weight = w.weight0;
+                    if (w.weight1 > weight) { b = w.boneIndex1; weight = w.weight1; }
+                    if (w.weight2 > weight) { b = w.boneIndex2; weight = w.weight2; }
+                    if (w.weight3 > weight) { b = w.boneIndex3; weight = w.weight3; }
+                    if (b < 0 || b >= bones.Length || b >= Binds.Count || bones[b] == null) continue;
+                    Transform t = bones[b];
+                    Vector3 l = Binds[b].MultiplyPoint3x4(p);
+                    Matrix4x4 into = at * Binds[b].inverse;
+                    Vector3 r = at.MultiplyPoint3x4(p);
+                    if (!Finite(l) || !Finite(r)) continue;
+                    if (!index.TryGetValue(t, out int s)) { s = spaces.Count; index.Add(t, s); spaces.Add(t); restOf.Add(into); }
+                    local.Add(l); rest.Add(r); space.Add(s);
+                }
+            }
+            Vertices.Clear(); Weights.Clear(); Binds.Clear();
+            if (local.Count == 0) return null;
+            float volume = Mathf.Max(whole.size.x * whole.size.y * whole.size.z, 1e-6f);
+            return new PortraitBody(local.ToArray(), rest.ToArray(), space.ToArray(), spaces.ToArray(), restOf.ToArray(), true,
+                parts / volume, head, headRest);
+        }
 
         /// <summary>
         /// The body's points (null when no drawn part's mesh can be read). <paramref name="headBone"/> names the bone the

@@ -72,7 +72,11 @@ namespace FFXU.Runtime.UI.Battle
             // (-2: not looked for yet, -1: not found), and the body's size when it was first framed
             public int Head = -2, Crown = -1;
             public Transform? HeadBone, CrownBone;
+            public Vector3 CrownLocal;
+            public bool HasCrownLocal;
             public float Height;
+            /// <summary>Lane B173: whether this DrawList was built against a mapped IRigView (reset if toggled).</summary>
+            public bool Mapped;
 
             // lane B28: a fiend's or an aeon's face, the part of its skin its head point's bone moves (-2: not looked
             // for yet, -1: none), as a box in that bone's space
@@ -465,15 +469,129 @@ namespace FFXU.Runtime.UI.Battle
         private const string BoneName = "SkeletonNode_";
         private static readonly List<Matrix4x4> Binds = new();
         private static readonly List<(int Element, float Y, Transform Bone)> Bound = new();
+        private static readonly List<SkinnedMeshRenderer> RigSkins = new();
+
+        /// <summary>
+        /// Lane B173: resolves a person's head and crown bones through <see cref="Animation.IRigView"/> (canonical
+        /// <c>Head</c>/<c>Neck</c> bones and head subtree / skinned top, never <c>"SkeletonNode_"</c> strings).
+        /// </summary>
+        internal static bool FindHeadFromRig(Animation.IRigView rig, out Transform? headBone, out Transform? crownBone,
+            out Vector3 crownLocal, out bool hasCrownLocal, out float rigHeight)
+        {
+            headBone = null; crownBone = null; crownLocal = Vector3.zero; hasCrownLocal = false; rigHeight = 0f;
+            var head = rig.Bone(Animation.CanonicalRig.Head) ?? rig.PosedSocketNode(Animation.CanonicalRig.SocketHead, Animation.CanonicalRig.Head);
+            var neck = rig.Bone(Animation.CanonicalRig.Neck) ?? rig.PosedSocketNode(Animation.CanonicalRig.SocketNeck, Animation.CanonicalRig.Neck);
+            if (head == null) head = neck;
+            if (head == null) return false;
+
+            headBone = head;
+            // Pick the highest descendant of Head that sits above Head (e.g. HeadTop on StandInHumanoid; excludes
+            // hanging hair/ponytail chains below Head).
+            float headY = head.position.y;
+            Transform? bestCrown = null;
+            float bestY = headY + 1e-3f;
+            FindHighestDescendant(head, ref bestCrown, ref bestY);
+            if (bestCrown != null)
+            {
+                crownBone = bestCrown;
+                hasCrownLocal = false;
+            }
+            else
+            {
+                // Model has no bone above Head: estimate crown from vertices weighted to Head, else Neck->Head span.
+                crownBone = head;
+                hasCrownLocal = true;
+                float topUp = 0f;
+                Vector3 upInHead = head.InverseTransformDirection(Vector3.up);
+                if (upInHead.sqrMagnitude < 1e-6f) upInHead = Vector3.up;
+                else upInHead.Normalize();
+                RigSkins.Clear();
+                rig.SkinnedRenderers(RigSkins);
+                for (int s = 0; s < RigSkins.Count; s++)
+                {
+                    var skin = RigSkins[s];
+                    if (skin == null || !skin.enabled || skin.sharedMesh is not { isReadable: true } mesh) continue;
+                    var bones = skin.bones;
+                    int j = -1;
+                    for (int k = 0; k < bones.Length; k++) if (ReferenceEquals(bones[k], head)) { j = k; break; }
+                    if (j < 0) continue;
+                    mesh.GetVertices(FaceVertices); mesh.GetBoneWeights(FaceWeights); mesh.GetBindposes(Binds);
+                    if (FaceWeights.Count == FaceVertices.Count && j < Binds.Count)
+                    {
+                        var into = Binds[j];
+                        for (int v = 0; v < FaceVertices.Count; v++)
+                        {
+                            var w = FaceWeights[v];
+                            int most = w.boneIndex0; float wt = w.weight0;
+                            if (w.weight1 > wt) { most = w.boneIndex1; wt = w.weight1; }
+                            if (w.weight2 > wt) { most = w.boneIndex2; wt = w.weight2; }
+                            if (w.weight3 > wt) { most = w.boneIndex3; wt = w.weight3; }
+                            if (most != j) continue;
+                            Vector3 lp = into.MultiplyPoint3x4(FaceVertices[v]);
+                            float proj = Vector3.Dot(lp, upInHead);
+                            if (proj > topUp) topUp = proj;
+                        }
+                    }
+                    FaceVertices.Clear(); FaceWeights.Clear(); Binds.Clear();
+                }
+                RigSkins.Clear();
+                if (topUp > 1e-4f)
+                    crownLocal = upInHead * topUp;
+                else if (neck != null)
+                {
+                    float span = Vector3.Distance(head.position, neck.position);
+                    crownLocal = head.InverseTransformPoint(head.position + Vector3.up * Mathf.Max(span * 2f, 0.2f));
+                }
+                else
+                {
+                    crownLocal = Vector3.zero;
+                    hasCrownLocal = false;
+                }
+            }
+
+            float crownWorldY = hasCrownLocal ? head.TransformPoint(crownLocal).y : crownBone.position.y;
+            float baseY = float.PositiveInfinity;
+            if (rig.RootTransform != null) baseY = rig.RootTransform.position.y;
+            if (rig.Bone(Animation.CanonicalRig.LeftFoot) is { } fl) baseY = Mathf.Min(baseY, fl.position.y);
+            if (rig.Bone(Animation.CanonicalRig.RightFoot) is { } fr) baseY = Mathf.Min(baseY, fr.position.y);
+            if (float.IsFinite(baseY) && crownWorldY > baseY + 1e-3f) rigHeight = crownWorldY - baseY;
+            return true;
+        }
+
+        private static void FindHighestDescendant(Transform parent, ref Transform? best, ref float bestY)
+        {
+            int count = parent.childCount;
+            for (int i = 0; i < count; i++)
+            {
+                var child = parent.GetChild(i);
+                float y = child.position.y;
+                if (y > bestY) { bestY = y; best = child; }
+                FindHighestDescendant(child, ref best, ref bestY);
+            }
+        }
 
         /// <summary>
         /// The head of a model that stands upright as bound: of the bones in the top sixth of its height, the lowest
         /// (the head's own) and the highest (the crown). A bone's snapshot element is in its name. Which way is up
         /// in the bound pose is read off the posed bones (most keep their order from feet to head).
         /// </summary>
-        private static void FindHead(ClassicLibrary.Instance model, DrawList list, Actor a)
+        private static void FindHead(ClassicLibrary.Instance model, DrawList list, Actor a, Animation.IRigView? rig)
         {
             list.Head = list.Crown = -1;
+            list.HeadBone = list.CrownBone = null;
+            list.HasCrownLocal = false;
+            if (rig is { Mapped: true } && FindHeadFromRig(rig, out var hb, out var cb, out var cl, out bool hasCl, out float rigHeight))
+            {
+                list.Head = list.Crown = 0;
+                list.HeadBone = hb;
+                list.CrownBone = cb;
+                list.CrownLocal = cl;
+                list.HasCrownLocal = hasCl;
+                if (rig.IsReplacement && rigHeight > 1e-2f) list.Height = rigHeight;
+                Animation.RigReadAudit.NotePortraitHead(mapped: true);
+                return;
+            }
+            Animation.RigReadAudit.NotePortraitHead(mapped: false);
             Bound.Clear();
             foreach (var part in model.Parts)
             {
@@ -703,20 +821,26 @@ namespace FFXU.Runtime.UI.Battle
         /// height when first framed, so reserve and active pictures are the same scale. Upper bounds when the
         /// skeleton has no head to find.
         /// </summary>
-        private static bool AimReserve(ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius)
+        private static bool AimReserve(ClassicLibrary.Instance model, DrawList list, Animation.IRigView? rig,
+            out Vector3 centre, out Vector3 direction, out float radius)
         {
             centre = Vector3.zero; direction = ReserveDirection; radius = 0;
             if (!BodyBounds(model.Parts, out var box)) return false;
             if (list.Head == -2)
             {
-                FindHeadStaged(model, list);
+                list.Height = 0f;
+                FindHeadStaged(model, list, rig);
                 // the idle stands upright with its arms down, as an active member does when first framed; a member
                 // in its rest pose holds its arms out, so its height is the box's, never its arm span
-                list.Height = box.size.y > 1e-3f ? box.size.y : Mathf.Max(box.size.x, box.size.z);
+                if (list.Height <= 1e-3f)
+                    list.Height = box.size.y > 1e-3f ? box.size.y : Mathf.Max(box.size.x, box.size.z);
             }
             if (!(list.Height > 1e-3f)) return false;
             if (list.HeadBone != null && list.CrownBone != null)
-                PersonFrame(list.HeadBone.position, list.CrownBone.position, list.Height, out centre, out radius);
+            {
+                Vector3 crownPos = list.HasCrownLocal ? list.HeadBone.TransformPoint(list.CrownLocal) : list.CrownBone.position;
+                PersonFrame(list.HeadBone.position, crownPos, list.Height, out centre, out radius);
+            }
             else
             {
                 radius = .19f * list.Height;
@@ -729,9 +853,23 @@ namespace FFXU.Runtime.UI.Battle
         /// Lane B145: <see cref="FindHead"/> for a model the game does not pose (a reserve member): which way is up in
         /// the bound pose is read off the bones as FFXU stages them (upright, on <c>HiddenLayer</c>).
         /// </summary>
-        private static void FindHeadStaged(ClassicLibrary.Instance model, DrawList list)
+        private static void FindHeadStaged(ClassicLibrary.Instance model, DrawList list, Animation.IRigView? rig)
         {
             list.Head = list.Crown = -1;
+            list.HeadBone = list.CrownBone = null;
+            list.HasCrownLocal = false;
+            if (rig is { Mapped: true } && FindHeadFromRig(rig, out var hb, out var cb, out var cl, out bool hasCl, out float rigHeight))
+            {
+                list.Head = list.Crown = 0;
+                list.HeadBone = hb;
+                list.CrownBone = cb;
+                list.CrownLocal = cl;
+                list.HasCrownLocal = hasCl;
+                if (rig.IsReplacement && rigHeight > 1e-2f) list.Height = rigHeight;
+                Animation.RigReadAudit.NotePortraitHead(mapped: true);
+                return;
+            }
+            Animation.RigReadAudit.NotePortraitHead(mapped: false);
             Bound.Clear();
             foreach (var part in model.Parts)
             {
@@ -809,10 +947,12 @@ namespace FFXU.Runtime.UI.Battle
                 if (!model.Root.activeInHierarchy) return Skip(ref c, "reserve model inactive");
                 if (world.IsReserveIdlePending((ushort)slot)) return Skip(ref c, "reserve idle loading");
                 list = ListOf(model, now);
+                var reserveRig = world.RigView((ushort)slot);
+                SyncListMapped(list, reserveRig);
                 if (list.Draws.Count == 0) return Skip(ref c, "nothing to draw");
                 if (now - list.First < 0.08) return Skip(ref c, "new");
-                if (!AimReserve(model, list, out centre, out direction, out radius)) return Skip(ref c, "no reserve framing");
-                close = 0; _path = list.HeadBone != null ? "reserve person" : "reserve (no head)"; _box = Vector3.zero; _headIn = new Vector3(float.NaN, 0, 0);
+                if (!AimReserve(model, list, reserveRig, out centre, out direction, out radius)) return Skip(ref c, "no reserve framing");
+                close = 0; _path = list.HeadBone != null ? (reserveRig is { Mapped: true } ? "reserve person (rig)" : "reserve person") : "reserve (no head)"; _box = Vector3.zero; _headIn = new Vector3(float.NaN, 0, 0);
             }
             else
             {
@@ -830,10 +970,12 @@ namespace FFXU.Runtime.UI.Battle
                     return Skip(ref c, preWhy);
                 culled = !GameStateView.Drawn(actor!);
                 list = ListOf(model!, now);
+                var rig = world.RigView((ushort)b.Slot);
+                SyncListMapped(list, rig);
                 // a model is skinned when a camera first draws it: its first frames have nothing to show
                 if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
                     return Skip(ref c, postWhy);
-                if (!Aim(actor!, b, model!, list, out centre, out direction, out radius, out close)) return Skip(ref c, "no framing");
+                if (!Aim(actor!, b, model!, list, rig, out centre, out direction, out radius, out close)) return Skip(ref c, "no framing");
             }
             c.Close = close; c.Path = _path; c.Box = _box; c.HeadIn = _headIn;
             if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
@@ -1284,10 +1426,28 @@ namespace FFXU.Runtime.UI.Battle
         /// followed as the bone moves. The picture holds it (<see cref="FaceFrame"/>). False when the table, the bone
         /// or a readable skin is missing (framed on the point instead).
         /// </summary>
-        private static bool Face(ClassicLibrary.Instance model, DrawList list, Vector3 head, Bounds box, out Vector3 centre, out float radius, out float reach)
+        private static void SyncListMapped(DrawList list, Animation.IRigView? rig)
+        {
+            bool mapped = rig is { Mapped: true };
+            if (list.Mapped == mapped) return;
+            list.Mapped = mapped;
+            list.Head = -2;
+            list.Crown = -1;
+            list.HeadBone = list.CrownBone = null;
+            list.HasCrownLocal = false;
+            list.Face = -2;
+            list.FaceBone = null;
+            list.FaceLogged = false;
+            list.Sampled = false;
+            list.Body = null;
+            list.Mode = PortraitMode.Auto;
+            list.Shapes.Clear();
+        }
+
+        private static bool Face(ClassicLibrary.Instance model, DrawList list, Animation.IRigView? rig, Vector3 head, Bounds box, out Vector3 centre, out float radius, out float reach)
         {
             centre = head; radius = 0; reach = 0;
-            if (list.Face == -2) FindFace(model, list);
+            if (list.Face == -2) FindFace(model, list, rig);
             if (list.Face < 0 || list.FaceBone == null) return false;
             var m = list.FaceBone.localToWorldMatrix;
             Vector3 lo = list.FaceMin, hi = list.FaceMax;
@@ -1317,9 +1477,55 @@ namespace FFXU.Runtime.UI.Battle
             return element;
         }
 
-        private static void FindFace(ClassicLibrary.Instance model, DrawList list)
+        private static void FindFace(ClassicLibrary.Instance model, DrawList list, Animation.IRigView? rig)
         {
             list.Face = -1;
+            if (rig is { Mapped: true })
+            {
+                Animation.RigReadAudit.NotePortraitBody(mapped: true);
+                var headTransform = rig.PosedSocketNode(Animation.CanonicalRig.SocketHead, Animation.CanonicalRig.Head)
+                    ?? rig.Bone(Animation.CanonicalRig.Head)
+                    ?? rig.Bone(Animation.CanonicalRig.Neck);
+                if (headTransform == null) return;
+                int mappedCount = 0, mappedTotal = 0;
+                Vector3 mappedMin = Vector3.positiveInfinity, mappedMax = Vector3.negativeInfinity;
+                Transform? mappedFound = null;
+                RigSkins.Clear();
+                rig.SkinnedRenderers(RigSkins);
+                for (int si = 0; si < RigSkins.Count; si++)
+                {
+                    var skin = RigSkins[si];
+                    if (skin == null || !skin.enabled || skin.sharedMesh is not { isReadable: true } mesh) continue;
+                    var bones = skin.bones;
+                    int j = -1;
+                    for (int k = 0; k < bones.Length; k++) if (ReferenceEquals(bones[k], headTransform)) { j = k; break; }
+                    mappedTotal += mesh.vertexCount;
+                    if (j < 0) continue;
+                    mesh.GetVertices(FaceVertices); mesh.GetBoneWeights(FaceWeights); mesh.GetBindposes(Binds);
+                    if (FaceWeights.Count != FaceVertices.Count || j >= Binds.Count) continue;
+                    var into = Binds[j];
+                    mappedFound = bones[j];
+                    for (int v = 0; v < FaceVertices.Count; v++)
+                    {
+                        var w = FaceWeights[v];
+                        int most = w.boneIndex0; float weight = w.weight0;
+                        if (w.weight1 > weight) { most = w.boneIndex1; weight = w.weight1; }
+                        if (w.weight2 > weight) { most = w.boneIndex2; weight = w.weight2; }
+                        if (w.weight3 > weight) { most = w.boneIndex3; weight = w.weight3; }
+                        if (most != j) continue;
+                        var p = into.MultiplyPoint3x4(FaceVertices[v]);
+                        if (float.IsNaN(p.x + p.y + p.z) || float.IsInfinity(p.x + p.y + p.z)) continue;
+                        mappedMin = Vector3.Min(mappedMin, p); mappedMax = Vector3.Max(mappedMax, p); mappedCount++;
+                    }
+                }
+                RigSkins.Clear();
+                FaceVertices.Clear(); FaceWeights.Clear(); Binds.Clear();
+                if (mappedFound == null || mappedCount < FaceLeast) return;
+                list.Face = mappedCount; list.FaceBone = mappedFound; list.FaceMin = mappedMin; list.FaceMax = mappedMax;
+                Debug.Log($"ffx portraits: {model.Root.name}'s face (rig {headTransform.name}) ({mappedCount} of {mappedTotal} vertices, {Vector3.Distance(mappedMin, mappedMax):F2} across)");
+                return;
+            }
+            Animation.RigReadAudit.NotePortraitBody(mapped: false);
             int element = HeadElement(model);
             if (element < 0) { Debug.Log($"ffx portraits: {model.Root.name} has no head point in its table"); return; }
             string bone = BoneName + element;
@@ -1433,7 +1639,8 @@ namespace FFXU.Runtime.UI.Battle
         /// (its head and shoulders too when it stands tall), from the side its opponents are on (so it is seen
         /// from the front), a little to one side and above.
         /// </summary>
-        private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, out Vector3 centre, out Vector3 direction, out float radius, out float close)
+        private bool Aim(Actor a, BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Animation.IRigView? rig,
+            out Vector3 centre, out Vector3 direction, out float radius, out float close)
         {
             close = 0; _path = null;
             var root = GameStateView.FieldPoint(a.Position);
@@ -1448,23 +1655,34 @@ namespace FFXU.Runtime.UI.Battle
             bool person = b.Index < 8;
             // lane B37: everyone else in a mode read off its shape (PortraitFraming)
             if (!person && ForcedMode != PortraitMode.Legacy)
-                return Modes(b, model, list, root, box, out centre, out direction, out radius, out close);
+                return Modes(b, model, list, rig, root, box, out centre, out direction, out radius, out close);
             int bones = a.Bones.Count;
             if (person)
             {
                 // The head's bones are found once, in the pose the model was bound in, and followed from then on:
                 // a leap, a raised arm or a fall keeps the face in the picture.
-                if (list.Head == -2) { FindHead(model, list, a); list.Height = Mathf.Max(h, w); }
+                if (list.Head == -2)
+                {
+                    list.Height = 0f;
+                    FindHead(model, list, a, rig);
+                    if (list.Height <= 1e-3f) list.Height = Mathf.Max(h, w);
+                }
                 if (list.HeadBone != null && list.CrownBone != null)
                 {
                     // the bones as the model is posed this frame (between two of the game's poses), not the
                     // newest snapshot's: in a fast move those are further apart than the picture is wide
-                    PersonFrame(list.HeadBone.position, list.CrownBone.position, list.Height, out centre, out radius);
-                    _path = "person";
+                    Vector3 crownPos = list.HasCrownLocal ? list.HeadBone.TransformPoint(list.CrownLocal) : list.CrownBone.position;
+                    PersonFrame(list.HeadBone.position, crownPos, list.Height, out centre, out radius);
+                    _path = rig is { Mapped: true } ? "person (rig)" : "person";
                 }
                 else { radius = .36f * size.magnitude; _path = "person (no head)"; }
             }
-            else if (b.HasHead && Face(model, list, GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)), box, out var faceCentre, out float faceRadius, out float faceReach))
+            else if (TryMappedHeadPoint(rig, out var mappedFaceHead) && Face(model, list, rig, mappedFaceHead, box, out var faceCentre, out float faceRadius, out float faceReach))
+            {
+                centre = faceCentre; radius = faceRadius; close = faceReach;
+                _path = "face (rig)";
+            }
+            else if (b.HasHead && Face(model, list, rig, GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)), box, out faceCentre, out faceRadius, out faceReach))
             {
                 // lane B28: on the part of the body the game's head point hangs on (its point 1's bone), not on all of it
                 centre = faceCentre; radius = faceRadius; close = faceReach;
@@ -1481,23 +1699,32 @@ namespace FFXU.Runtime.UI.Battle
             {
                 // head and shoulders: the bones near the top say where the head is
                 radius = Mathf.Max(.30f * h, .50f * w);
-                float top = min.y, band;
-                for (int i = 0; i < bones; i++)
+                if (TryMappedHeadPoint(rig, out var mappedTopHead))
                 {
-                    var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
-                    if (box.Contains(p) && p.y > top) top = p.y;
+                    centre = mappedTopHead;
+                    centre.y = mappedTopHead.y - .15f * radius;
+                    _path = "tall (rig)";
                 }
-                if (top <= min.y) top = max.y;
-                band = top - .12f * h;
-                Vector3 sum = Vector3.zero; int n = 0;
-                for (int i = 0; i < bones; i++)
+                else
                 {
-                    var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
-                    if (box.Contains(p) && p.y >= band) { sum += p; n++; }
+                    float top = min.y, band;
+                    for (int i = 0; i < bones; i++)
+                    {
+                        var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
+                        if (box.Contains(p) && p.y > top) top = p.y;
+                    }
+                    if (top <= min.y) top = max.y;
+                    band = top - .12f * h;
+                    Vector3 sum = Vector3.zero; int n = 0;
+                    for (int i = 0; i < bones; i++)
+                    {
+                        var p = GameStateView.BonePoint(a.World, a.Bones[i].Matrix);
+                        if (box.Contains(p) && p.y >= band) { sum += p; n++; }
+                    }
+                    if (n > 0) centre = sum / n;
+                    centre.y = top - .50f * radius;
+                    _path = "tall";
                 }
-                if (n > 0) centre = sum / n;
-                centre.y = top - .50f * radius;
-                _path = "tall";
             }
             // all of it: a little inside its box, whose corners a body does not reach
             else { radius = .30f * size.magnitude; _path = "all"; }
@@ -1564,19 +1791,40 @@ namespace FFXU.Runtime.UI.Battle
         /// pose, whatever pose the body is first seen in; a rigid body's over its first <see cref="RigidFrames"/> frames);
         /// the picture is then fit, each frame, to the part of the posed body the mode frames, as the camera sees it.
         /// </summary>
-        private bool Modes(BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Vector3 root, Bounds box,
+        private static bool TryMappedHeadPoint(Animation.IRigView? rig, out Vector3 head)
+        {
+            head = default;
+            if (rig is not { Mapped: true }) return false;
+            if (rig.SocketFrame(Animation.CanonicalRig.SocketHead, out head, out _)) return true;
+            if (rig.SocketFrame(Animation.CanonicalRig.SocketNeck, out head, out _)) return true;
+            if (rig.Bone(Animation.CanonicalRig.Head) is { } hb) { head = hb.position; return true; }
+            if (rig.Bone(Animation.CanonicalRig.Neck) is { } nb) { head = nb.position; return true; }
+            return false;
+        }
+
+        private bool Modes(BattlerInfo b, ClassicLibrary.Instance model, DrawList list, Animation.IRigView? rig, Vector3 root, Bounds box,
             out Vector3 centre, out Vector3 direction, out float radius, out float close)
         {
             close = 0; centre = box.center; direction = Vector3.forward; radius = 0;
             if (!list.Sampled)
             {
                 list.Sampled = true;
-                int element = b.HasHead ? HeadElement(model) : -1;
-                list.Body = PortraitBody.Sample(model, element >= 0 ? BoneName + element : null);
+                if (rig is { Mapped: true })
+                {
+                    list.Body = PortraitBody.Sample(model, rig);
+                }
+                else
+                {
+                    Animation.RigReadAudit.NotePortraitBody(mapped: false);
+                    int element = b.HasHead ? HeadElement(model) : -1;
+                    list.Body = PortraitBody.Sample(model, element >= 0 ? BoneName + element : null);
+                }
             }
             int count = list.Body != null ? list.Body.Pose(Posed) : 0;
             if (count < 8) count = BoxCorners(model);
-            var head = b.HasHead ? GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ)) : new Vector3(box.center.x, box.max.y, box.center.z);
+            var head = TryMappedHeadPoint(rig, out var mappedHead) ? mappedHead
+                : b.HasHead ? GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ))
+                : new Vector3(box.center.x, box.max.y, box.center.z);
             if (list.Mode == PortraitMode.Auto && !Decide(b, model, list, box, head, count)) return false;
             var mode = list.Mode;
             direction = Facing(b, root);
