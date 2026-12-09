@@ -59,6 +59,12 @@ namespace FFXU.Runtime.UI
         /// Lane B200: the Remastered subtitle face (Lato Bold) for bare lines; <see cref="SubtitleFont"/> when it is missing.
         /// </summary>
         internal StyleFontDefinition SubtitleBoldFont { get; private set; } = new StyleFontDefinition(StyleKeyword.Null);
+        /// <summary>Tests (review of B200): pins subtitle font definitions without running Awake.</summary>
+        internal void SetSubtitleFontsForTest(StyleFontDefinition semibold, StyleFontDefinition bold)
+        {
+            SubtitleFont = semibold;
+            SubtitleBoldFont = bold;
+        }
         private BattleHudView _hud;
         private FieldMenuBackdrop _fieldBackdrop;
         private FieldMenuView _field;

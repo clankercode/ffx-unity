@@ -127,6 +127,10 @@ namespace FFXU.Runtime.UI
         internal string BodyTextForTest(int id) =>
             _windows.TryGetValue(id, out var w) ? w.Body.text : null;
 
+        /// <summary>Tests (review of B200): the font definition currently set on the body label of window <paramref name="id"/>.</summary>
+        internal StyleFontDefinition BodyFontForTest(int id) =>
+            _windows.TryGetValue(id, out var w) ? w.Body.style.unityFontDefinition : new StyleFontDefinition(StyleKeyword.Null);
+
         /// <summary>Tests: whether the window's soft band is drawn.</summary>
         internal bool BandShownForTest(int id) =>
             _windows.TryGetValue(id, out var w) && w.Band.style.display.value == DisplayStyle.Flex;
@@ -1457,8 +1461,9 @@ namespace FFXU.Runtime.UI
             private void SyncStyle()
             {
                 bool heavy = HeavyStyle(Bare, FFXU.Runtime.Looks.LiveLook.Classic);
-                if (heavy == Heavy && _styled) return;
+                if (heavy == Heavy && Bare == _styledBare && _styled) return;
                 _styled = true;
+                _styledBare = Bare;
                 Heavy = heavy;
                 Panel.EnableInClassList("message-heavy", heavy);
                 Ui.Show(Fill, heavy);
@@ -1468,7 +1473,7 @@ namespace FFXU.Runtime.UI
                 Fill.style.unityFontDefinition = Body.style.unityFontDefinition;
                 Ui.Text(Body, heavy ? _strokeBody : _rawBody);
             }
-            private bool _styled;
+            private bool _styled, _styledBare;
 
             /// <summary>
             /// Lane B154: the soft band behind a bare line in the Remastered look: a feathered, low-alpha dark shade
