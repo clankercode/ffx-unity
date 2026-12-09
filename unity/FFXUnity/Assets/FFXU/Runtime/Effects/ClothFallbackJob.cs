@@ -220,10 +220,10 @@ namespace FFXU.Runtime.Effects
                         var w = Weights[o + i];
                         float3 p = float3.zero;
                         float sum = 0f;
-                        if (w.weight0 > 0 && w.boneIndex0 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex0], rest) * w.weight0; sum += w.weight0; }
-                        if (w.weight1 > 0 && w.boneIndex1 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex1], rest) * w.weight1; sum += w.weight1; }
-                        if (w.weight2 > 0 && w.boneIndex2 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex2], rest) * w.weight2; sum += w.weight2; }
-                        if (w.weight3 > 0 && w.boneIndex3 < t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex3], rest) * w.weight3; sum += w.weight3; }
+                        if (w.weight0 > 0 && (uint)w.boneIndex0 < (uint)t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex0], rest) * w.weight0; sum += w.weight0; }
+                        if (w.weight1 > 0 && (uint)w.boneIndex1 < (uint)t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex1], rest) * w.weight1; sum += w.weight1; }
+                        if (w.weight2 > 0 && (uint)w.boneIndex2 < (uint)t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex2], rest) * w.weight2; sum += w.weight2; }
+                        if (w.weight3 > 0 && (uint)w.boneIndex3 < (uint)t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex3], rest) * w.weight3; sum += w.weight3; }
                         s = sum > 1e-4f ? p / sum : p;
                     }
                     if (!Fin(s)) { r.Status = SkinBad; Results[k] = r; return; }

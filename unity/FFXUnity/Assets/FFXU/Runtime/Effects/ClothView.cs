@@ -261,12 +261,14 @@ namespace FFXU.Runtime.Effects
             int prevModels, int curModels,
             int prevActorRev, int curActorRev,
             int prevLookRev, int curLookRev,
-            int prevDetailRev, int curDetailRev) =>
+            int prevDetailRev, int curDetailRev,
+            bool prevOwnCamera = false, bool curOwnCamera = false) =>
             prevPending != curPending
             || prevModels != curModels
             || prevActorRev != curActorRev
             || prevLookRev != curLookRev
-            || prevDetailRev != curDetailRev;
+            || prevDetailRev != curDetailRev
+            || prevOwnCamera != curOwnCamera;
 
         private readonly Frame[] _frames = { new Frame(), new Frame() };
         private readonly MaterialPropertyBlock _block = new();
@@ -601,7 +603,7 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         private void AfterGame(Binding item, int at, int count)
         {
-            if (ClothFallback.GameDrew(item, _update, _texels, at, count, Time.frameCount)) _handoffs++;
+            if (ClothFallback.GameDrew(item, _update, _texels, at, count, Time.frameCount, _roomGeneration)) _handoffs++;
         }
 
         /// <summary>For the checks: the game's cloth of the surface just given to the C# cloth.</summary>
@@ -702,14 +704,20 @@ namespace FFXU.Runtime.Effects
                 }
                 bool wasStart = ClothFallbackJob.BatchStart[b];
                 int lastFrame = st.LastFrame;
-                ClothFallback.AfterJob(st, r, wasStart, _update, entry.Reentry);
+                bool reentry = entry.Reentry;
+                if (reentry)
+                {
+                    entry.Reentry = false;
+                    _fallback[_batchAt[b]] = entry;
+                }
+                ClothFallback.AfterJob(st, r, wasStart, _update, reentry, _roomGeneration);
                 st.LastFrame = frame;
-                if (entry.Reentry) FallbackReentryPeakStretch = Mathf.Max(FallbackReentryPeakStretch, st.MaxStretch);
+                if (reentry) FallbackReentryPeakStretch = Mathf.Max(FallbackReentryPeakStretch, st.MaxStretch);
                 if (!st.Snapped && dt > 0f) FallbackPeakPinSpeed = Mathf.Max(FallbackPeakPinSpeed, st.PinMove / dt);
-                if (TraceStretch > 0 && (st.MaxStretch > 1.5f && entry.Reentry || st.MaxStretch > 3f || st.MaxSlip > 300f))
+                if (TraceStretch > 0 && (st.MaxStretch > 1.5f && reentry || st.MaxStretch > 3f || st.MaxSlip > 300f))
                 {
                     TraceStretch--;
-                    Debug.Log($"ffx cloth trace: {entry.Model} reentry {entry.Reentry} stretch {st.MaxStretch:F1} speed {st.MaxSpeed:F0} slip {st.MaxSlip:F0} start {wasStart} " +
+                    Debug.Log($"ffx cloth trace: {entry.Model} reentry {reentry} stretch {st.MaxStretch:F1} speed {st.MaxSpeed:F0} slip {st.MaxSlip:F0} start {wasStart} " +
                         $"snapped {st.Snapped} status {r.Status} frame {frame} last {lastFrame} cut {cut} dt {dt:F3} " +
                         $"hasGame {st.HasGame} gameAge {_update - st.GameUpdate} pinMove {st.PinMove:F2} limit " +
                         $"{ClothFallback.PinJumpBind(dt):F1}; {ClothFallback.WorstEdge(st)}");

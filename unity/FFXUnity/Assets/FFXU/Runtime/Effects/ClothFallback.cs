@@ -471,6 +471,7 @@ namespace FFXU.Runtime.Effects
             // back into the game's cloth (the hand-off) when it simulates the surface again
             public Vector4[] GamePrev = Array.Empty<Vector4>(), GameCur = Array.Empty<Vector4>();
             public uint GameUpdate;
+            public int GameRoom;
             public bool HasGame;
             /// <summary>The game update the hand-off back to the game's cloth last counted down at.</summary>
             public uint HandoffUpdate;
@@ -493,12 +494,13 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>Keeps the game's texels of this surface (<paramref name="at"/>: where they are in the atlas).</summary>
-        internal static void RecordGame(ClothView.Binding item, uint update, Vector4[] texels, int at, int count)
+        internal static void RecordGame(ClothView.Binding item, uint update, Vector4[] texels, int at, int count, int room = 0)
         {
             var st = item.Fallback ??= new State();
             if (st.GameCur.Length != count) { st.GameCur = new Vector4[count]; st.GamePrev = new Vector4[count]; }
             for (int i = 0; i < count; i++) { st.GamePrev[i] = texels[2 * (at + i)]; st.GameCur[i] = texels[2 * (at + i) + 1]; }
             st.GameUpdate = update;
+            st.GameRoom = room;
             st.HasGame = true;
         }
 
@@ -509,15 +511,22 @@ namespace FFXU.Runtime.Effects
         /// texels are kept for a later cull only once it has held the surface through the whole hand-off (a re-cull before
         /// then settles from the skin, not from the game's bind-pose restart). True when it blended this update.
         /// </summary>
-        internal static bool GameDrew(ClothView.Binding item, uint update, Vector4[] texels, int at, int count, int frame)
+        internal static bool GameDrew(ClothView.Binding item, uint update, Vector4[] texels, int at, int count, int frame, int room = 0)
         {
             var st = item.Fallback;
-            if (st == null || !Enabled)
+            if (!Enabled)
             {
                 item.Handoff = 0;
-                RecordGame(item, update, texels, at, count);
+                if (st != null) { st.Running = false; st.OffScreen = false; }
                 return false;
             }
+            if (st == null)
+            {
+                item.Handoff = 0;
+                RecordGame(item, update, texels, at, count, room);
+                return false;
+            }
+            st.OffScreen = false;
             if (st.Running && st.Topo != null && st.LastFrame >= frame - 1)
             {
                 st.HasGame = false;
@@ -528,10 +537,14 @@ namespace FFXU.Runtime.Effects
                 }
                 else { st.Running = false; item.Handoff = 0; }
             }
-            else if (item.Handoff > 0 && st.HandoffUpdate != update)
+            else
             {
-                item.Handoff--;
-                st.HandoffUpdate = update;
+                st.Running = false;
+                if (item.Handoff > 0 && st.HandoffUpdate != update)
+                {
+                    item.Handoff--;
+                    st.HandoffUpdate = update;
+                }
             }
             bool blended = false;
             if (item.Handoff > 0 && st.Topo != null && st.Topo.Count == count && SkinNow(st))
@@ -539,7 +552,7 @@ namespace FFXU.Runtime.Effects
                 BlendInto(st, texels, at, item.Handoff);
                 blended = true;
             }
-            if (item.Handoff == 0) RecordGame(item, update, texels, at, count);
+            if (item.Handoff == 0) RecordGame(item, update, texels, at, count, room);
             return blended;
         }
 
@@ -547,6 +560,7 @@ namespace FFXU.Runtime.Effects
         {
             if (item.Fallback == null) return;
             item.Fallback.Running = false;
+            item.Fallback.OffScreen = false;
             item.Handoff = 0;
         }
 
@@ -741,7 +755,7 @@ namespace FFXU.Runtime.Effects
                 {
                     if (t.Rep[i] < 0) continue;
                     var w = t.Weights[i];
-                    if (w.weight0 <= 0) continue;
+                    if (w.weight0 <= 0 || (uint)w.boneIndex0 >= (uint)st.SkinM.Length) continue;
                     var m = st.SkinM[w.boneIndex0];
                     scale += new Vector3(m.m00, m.m10, m.m20).magnitude;
                     k++;
@@ -801,12 +815,12 @@ namespace FFXU.Runtime.Effects
                     Vector3 r = t.Rest[i];
                     Vector3 p = Vector3.zero;
                     float sum = 0f;
-                    if (w.weight0 > 0) { p += st.SkinM[w.boneIndex0].MultiplyPoint3x4(r) * w.weight0; sum += w.weight0; }
-                    if (w.weight1 > 0) { p += st.SkinM[w.boneIndex1].MultiplyPoint3x4(r) * w.weight1; sum += w.weight1; }
-                    if (w.weight2 > 0) { p += st.SkinM[w.boneIndex2].MultiplyPoint3x4(r) * w.weight2; sum += w.weight2; }
-                    if (w.weight3 > 0) { p += st.SkinM[w.boneIndex3].MultiplyPoint3x4(r) * w.weight3; sum += w.weight3; }
+                    if (w.weight0 > 0 && (uint)w.boneIndex0 < (uint)st.SkinM.Length) { p += st.SkinM[w.boneIndex0].MultiplyPoint3x4(r) * w.weight0; sum += w.weight0; }
+                    if (w.weight1 > 0 && (uint)w.boneIndex1 < (uint)st.SkinM.Length) { p += st.SkinM[w.boneIndex1].MultiplyPoint3x4(r) * w.weight1; sum += w.weight1; }
+                    if (w.weight2 > 0 && (uint)w.boneIndex2 < (uint)st.SkinM.Length) { p += st.SkinM[w.boneIndex2].MultiplyPoint3x4(r) * w.weight2; sum += w.weight2; }
+                    if (w.weight3 > 0 && (uint)w.boneIndex3 < (uint)st.SkinM.Length) { p += st.SkinM[w.boneIndex3].MultiplyPoint3x4(r) * w.weight3; sum += w.weight3; }
                     st.Skin[i] = sum > 1e-4f ? p / sum : st.SkinM.Length > 0 ? p : r;
-                    if (k < 4 && w.weight0 > 0) { scale += new Vector3(st.SkinM[w.boneIndex0].m00, st.SkinM[w.boneIndex0].m10, st.SkinM[w.boneIndex0].m20).magnitude; k++; }
+                    if (k < 4 && w.weight0 > 0 && (uint)w.boneIndex0 < (uint)st.SkinM.Length) { scale += new Vector3(st.SkinM[w.boneIndex0].m00, st.SkinM[w.boneIndex0].m10, st.SkinM[w.boneIndex0].m20).magnitude; k++; }
                 }
                 st.Scale = k > 0 ? scale / k : 1f;
                 st.CapCount = 0;
@@ -879,7 +893,7 @@ namespace FFXU.Runtime.Effects
         /// After <see cref="ClothFallbackJob.Run"/> skinned (and, unless it had to start, stepped) the surface: a start
         /// (first frame, cut, warp, non-finite) runs here as in <see cref="Advance"/>; otherwise the job's diagnostics.
         /// </summary>
-        internal static void AfterJob(State st, ClothFallbackJob.Result r, bool start, uint update, bool fresh = false)
+        internal static void AfterJob(State st, ClothFallbackJob.Result r, bool start, uint update, bool fresh = false, int room = 0)
         {
             var t = st.Topo!;
             st.Snapped = false;
@@ -889,7 +903,7 @@ namespace FFXU.Runtime.Effects
                 st.PinMove = r.PinMove;
                 // fresh: the surface comes back from off screen; the game's texels may be from long ago and elsewhere,
                 // so only this update's are used (otherwise it settles from the skin of this frame)
-                Start(st, update, (r.Status & ClothFallbackJob.NotFinite) != 0 || fresh ? 0u : 3u);
+                Start(st, update, (r.Status & ClothFallbackJob.NotFinite) != 0 || fresh ? 0u : 3u, room);
                 st.Snapped = true;
                 st.HasSkinPrev = true;
                 Array.Copy(st.Skin, st.SkinPrev, t.Count);
@@ -901,10 +915,10 @@ namespace FFXU.Runtime.Effects
             st.PinMove = r.PinMove;
         }
 
-        private static void Start(State st, uint update, uint gameGap)
+        private static void Start(State st, uint update, uint gameGap, int room = 0)
         {
             var t = st.Topo!;
-            bool fromGame = st.HasGame && st.GameCur.Length == t.Count && update >= st.GameUpdate
+            bool fromGame = st.HasGame && st.GameRoom == room && st.GameCur.Length == t.Count && update >= st.GameUpdate
                 && update - st.GameUpdate <= gameGap;
             st.StartedFromGame = fromGame;
             for (int i = 0; i < t.Count; i++)
@@ -1133,16 +1147,17 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Blends the game's texels of the surface (at <paramref name="at"/>) toward where the C# cloth had it, by
-        /// <paramref name="left"/> of <see cref="HandoffUpdates"/> + 1 at the current texel and one more step at the
-        /// previous, so the weight falls continuously across updates. Exact against the shader's
+        /// Blends the game's texels of the surface (at <paramref name="at"/>) toward where the C# cloth had it, from
+        /// <paramref name="left"/> / <see cref="HandoffUpdates"/> at the previous texel down to
+        /// (<paramref name="left"/> − 1) / <see cref="HandoffUpdates"/> at the current, so the weight falls continuously
+        /// from 1 down to 0 across the hand-off updates with no step at the end. Exact against the shader's
         /// <c>lerp(skin, c.xyz, c.w)</c>: the result is <c>lerp(game, target, k)</c>.
         /// </summary>
         internal static void BlendInto(State st, Vector4[] texels, int at, int left)
         {
             var t = st.Topo;
             if (t == null || left <= 0) return;
-            float kc = Mathf.Clamp01(left / (HandoffUpdates + 1f)), kp = Mathf.Clamp01((left + 1) / (HandoffUpdates + 1f));
+            float kc = Mathf.Clamp01((left - 1) / (float)HandoffUpdates), kp = Mathf.Clamp01(left / (float)HandoffUpdates);
             for (int i = 0; i < t.Count; i++)
             {
                 if (t.Rep[i] < 0 || t.Pinned[i]) continue;
