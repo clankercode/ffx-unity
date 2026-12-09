@@ -1340,6 +1340,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Classic shows the game's own idle; removing the mod (or reloading mods) fades back to the game's pose.
      Result:
 
+174. **More mini-games at ×1, the Bevelle conveyor too** (B177 minigames-1x-3, 8e5f43a6; build 107).
+     - At ×2, enter the icicles inside Sin, the Macalania Temple escape (the guards), Gagazet's ring throw, or the
+       Bevelle Cloister conveyor (confirm the start sign): the toast "Game speed ×1 for the mini-game" shows and the
+       game runs at ×1 while it is active.
+     - The conveyor returns to ×2 about 2 s after each station, after a restart at the sign and on the last floor
+       (not yet seen live: the test can't steer the ride).
+     - Other Bevelle cloister rooms, the cloister pedestals, shops and normal walking stay at ×2.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
