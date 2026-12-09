@@ -134,14 +134,16 @@ namespace FFXU.Runtime.Saves
             }
         }
 
-        internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, Task<byte[]?>? thumbnail = null)
+        /// <param name="classic">The book to write to (lane B187: the save screen's tab, whatever the last load was);
+        /// null: the book the game is in (F12's Save now).</param>
+        internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, Task<byte[]?>? thumbnail = null, bool? classic = null)
         {
             if (Busy) return;
-            bool classic = !game.AnywhereActive;
-            Save(game, classic ? null : thumbnail);
+            bool toClassic = SaveRules.NumberedSaveClassic(game.AnywhereActive, classic, overwrite?.Classic);
+            Save(game, toClassic ? null : thumbnail); // Classic saves keep the game's own art
             if (_packed == null) return;
             _numbered = true;
-            _classic = classic;
+            _classic = toClassic;
             _overwrite = overwrite;
         }
 
