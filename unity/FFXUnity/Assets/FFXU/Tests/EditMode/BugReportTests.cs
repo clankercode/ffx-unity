@@ -184,5 +184,32 @@ namespace FFXU.Tests
                 Assert.That(src, Does.Contain("BugReports.Active"), $"{rel} must yield input while BugReports.Active is true");
             }
         }
+
+        /// <summary>
+        /// Review of B183: Insert now opens the bug report over views that capture the input, so every runtime view that
+        /// captures it and reads the keyboard must step aside while the box is up (its Ctrl+Enter or Esc otherwise also
+        /// reaches the view underneath: name entry submitted the name). Found by a scan, not a list, so a new view is held
+        /// to the rule too.
+        /// </summary>
+        [Test]
+        public void EveryCapturingViewThatReadsTheKeyboardYieldsToTheBugReport()
+        {
+            string runtimeDir = Path.Combine(Application.dataPath, "FFXU/Runtime");
+            var capture = new Regex(@"\.Capture\(\s*(this|_saves)\s*,\s*true\s*\)");
+            var missing = new List<string>();
+            int checkedFiles = 0;
+            foreach (string file in Directory.GetFiles(runtimeDir, "*.cs", SearchOption.AllDirectories))
+            {
+                string rel = file.Substring(runtimeDir.Length + 1).Replace('\\', '/');
+                if (rel.StartsWith("SelfTests/") || rel.EndsWith("SelfTest.cs") || rel.EndsWith("Test.cs")) continue;
+                if (rel == "Debug/BugReports.cs") continue; // the box itself
+                string src = File.ReadAllText(file);
+                if (!capture.IsMatch(src) || !src.Contains("Keyboard.current")) continue;
+                checkedFiles++;
+                if (!src.Contains("BugReports.Active")) missing.Add(rel);
+            }
+            Assert.That(checkedFiles, Is.GreaterThanOrEqualTo(8), "the scan should find the capturing views (map, menus, editors, name entry)");
+            Assert.That(missing, Is.Empty, "capturing views that read the keyboard without stepping aside for BugReports.Active");
+        }
     }
 }
