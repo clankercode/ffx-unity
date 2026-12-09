@@ -964,6 +964,10 @@ namespace FFXU.Modding
 
         private readonly List<FireTuningEntry> _fireTunings = new List<FireTuningEntry>(4);
 
+        // ---- API 7 (lane B180): the blitzball record behind the radar ----------------------------------------------
+
+        public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => Ui.Instance?.Blitz?.State;
+
         public ModFireState ReadFireState() => new ModFireState(
             Runtime.Looks.Fire.FireLook.On,
             Runtime.Looks.Fire.FireLook.WeaponFireOn,

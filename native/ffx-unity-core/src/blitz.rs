@@ -26,6 +26,12 @@
 //! workers' position blocks (`AtelGetPosWorkAdrs`: `+0x558`, `+0x284` for types
 //! 5 and 6, none for type 4).
 //!
+//! Lane B180 (blitz-ui-3): record v2 adds what the menus need: the pass cursor's target (`v169[cursor]` while
+//! window 0 shows the "Pass to:" message), the holder's equipped techniques with the HP each costs (`v310[id]` from
+//! storage 4 plus the pass or shoot base cost) and whether the game would offer it, every swimmer's facing (its
+//! character's `ROT`, `chr + 0x158`, through the worker's handle `+0x9c`), the message each window shows, and for the
+//! team menus (`bltz0200`, room 347) the players' stats, ids and marks.
+//!
 //! Runs as an update-boundary observer on the game's thread. While no match runs
 //! it reads one byte and allocates nothing. Never writes to guest memory.
 
@@ -50,8 +56,16 @@ const MAX_VARS: u32 = 2048;
 
 /// Wire format constants (`native/include/ffx_unity_blitz.h`).
 pub const MAGIC: [u8; 4] = *b"FXBZ";
-pub const VERSION: u16 = 1;
-pub const BYTES: usize = 384;
+pub const VERSION: u16 = 2;
+pub const BYTES: usize = 800;
+/// The v1 record's size: v2 keeps its first 384 bytes as they were.
+pub const BYTES_V1: usize = 384;
+/// Equipped techniques a player can hold (`v7` caps at 5; `v6` keeps 5 a player).
+pub const TECHS: usize = 5;
+/// The team menus' per-slot stat rows: HP, SP, EN, AT, PA, BL, SH, CA.
+pub const SETUP_STATS: usize = 8;
+/// Message windows the script has.
+pub const WINDOWS: usize = 8;
 pub const SLOTS: usize = 16;
 pub const STATS: usize = 4;
 
@@ -62,6 +76,17 @@ pub const FLAG_HALF_END: u16 = 0x04;
 pub const FLAG_LATER_MATCH: u16 = 0x08;
 pub const FLAG_BALL: u16 = 0x10;
 pub const FLAG_TUTORIAL: u16 = 0x20;
+/// Lane B180: the team menus (`bltz0200`): no match, only the set-up block of the record is filled.
+pub const FLAG_SETUP: u16 = 0x40;
+/// Lane B180: window 0 shows the Action Commands (Pass / Shoot / Dribble) for a holder of ours.
+pub const FLAG_ACTION_MENU: u16 = 0x80;
+/// Lane B180: window 0 shows "Pass to:" and `pass_target` is the swimmer its cursor is on.
+pub const FLAG_PASS_MENU: u16 = 0x100;
+
+/// Technique flags in the record.
+pub const TECH_AFFORDABLE: u8 = 0x01;
+pub const TECH_SHOOT: u8 = 0x02;
+pub const TECH_PASS: u8 = 0x04;
 
 /// The match variables, by `bltz0000` number (findings §1.1, l4-results).
 mod v {
@@ -83,6 +108,47 @@ mod v {
     pub const BREAKTHROUGH: u32 = 257;
     pub const ACTION: u32 = 258;
     pub const PASS_TO: u32 = 259;
+    // lane B180
+    /// Per slot: the swimmer's HP now (`i32`).
+    pub const HP: u32 = 42;
+    /// Per slot: the HP a plain pass costs (the Action Commands' "Pass n HP").
+    pub const PASS_COST: u32 = 62;
+    /// Per slot: the HP a plain shot costs.
+    pub const SHOOT_COST: u32 = 64;
+    /// The four players "Pass to:" lists, in its rows' order.
+    pub const PASS_CANDIDATES: u32 = 169;
+    /// Per slot: the player (an id into `v6`/`v7`).
+    pub const PLAYER: u32 = 173;
+    /// Per slot: the bits that bar techniques (shoot needs < 4, pass < 64).
+    pub const BARRED: u32 = 281;
+    /// Per technique id: its HP cost (storage 4, 61 entries).
+    pub const TECH_COST: u32 = 310;
+    /// Save: each player's techniques, 5 a player (`v6[player * 5 + k]`).
+    pub const EQUIPPED: u32 = 6;
+    /// Save: how many techniques each player has equipped.
+    pub const EQUIPPED_COUNT: u32 = 7;
+}
+
+/// The team menus' variables (`bltz0200`'s own numbers).
+mod setup {
+    /// HP, SP, EN, AT, PA, BL, SH, CA per slot (`i32[16]`): the arrays the Team Data panel draws (`v62` is next EXP).
+    pub const STATS: [u32; super::SETUP_STATS] = [60, 71, 65, 63, 66, 68, 67, 69];
+    /// Per slot: the player id (`MacroDicText(26, id)` is his name).
+    pub const PLAYER: u32 = 85;
+    /// Per slot of ours: the opponent slot he marks (255 none); the save's marks.
+    pub const MARKS: u32 = 23;
+    /// The row picked in "Set Mark" (the marker, a slot of ours) while "Mark:" is up.
+    pub const MARKER: u32 = 74;
+}
+
+/// Messages the menus are drawn from, by layout (lane B180).
+mod msg {
+    /// "Pass to:" (`bltz0000` 42, `bltz0002` 60).
+    pub const PASS_FIRST: u32 = 42;
+    pub const PASS_LATER: u32 = 60;
+    /// `bltz0000`'s Action Commands (18-25) and technique picks (26-41: "Normal / {tech} n HP / Back"). The later
+    /// match's own numbers aren't known (its text falls back to the `.ebp`'s), so its menus set no flag.
+    pub const ACTION_FIRST: std::ops::RangeInclusive<u32> = 18..=41;
 }
 
 /// Which match script runs.
@@ -94,6 +160,8 @@ pub enum Layout {
     Later,
     /// `bltz0005`: the Luca tutorial (its own table: only the holder and the slot base).
     Tutorial,
+    /// `bltz0200`: the team menus (room 347; lane B180). Not a match: only [`setup`]'s variables, by its own numbers.
+    SetUp,
 }
 
 impl Layout {
@@ -113,6 +181,7 @@ impl Layout {
                 v::SLOT_BASE => Some(80),
                 _ => None,
             },
+            Layout::SetUp => Some(n),
         }
     }
 
@@ -134,13 +203,24 @@ impl Layout {
         }
     }
 
-    /// The layout of the event named `name` (`bl/bltz0000`), `None` for any other event.
+    /// The layout of the match event named `name` (`bl/bltz0000`), `None` for any other event (the team menus too:
+    /// see [`Layout::of_any_event`]).
     #[must_use]
     pub fn of_event(name: &[u8]) -> Option<Layout> {
+        match Self::of_any_event(name) {
+            Some(Layout::SetUp) | None => None,
+            l => l,
+        }
+    }
+
+    /// As [`Layout::of_event`], with the team menus (`bltz0200`) as [`Layout::SetUp`].
+    #[must_use]
+    pub fn of_any_event(name: &[u8]) -> Option<Layout> {
         let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let name = &name[..end];
         let base = name.rsplit(|&b| b == b'/').next().unwrap_or(name);
         match base {
+            b"bltz0200" => Some(Layout::SetUp),
             b"bltz0000" => Some(Layout::First),
             b"bltz0002" => Some(Layout::Later),
             b"bltz0005" => Some(Layout::Tutorial),
@@ -176,6 +256,33 @@ pub struct BlitzState {
     pub ball: [f32; 3],
     pub slots: [[f32; 3]; SLOTS],
     pub stats: [[i16; SLOTS]; STATS],
+    // lane B180 (v2)
+    /// The slot "Pass to:"'s cursor is on, `0xff` none.
+    pub pass_target: u8,
+    /// "Pass to:"'s cursor row, -1 none.
+    pub pass_cursor: i8,
+    /// The four slots "Pass to:" lists (`v169`), `0xff` unknown.
+    pub pass_candidates: [u8; 4],
+    /// Bit `s` set when `yaw[s]` is the game's.
+    pub yaw_mask: u16,
+    /// Each swimmer's facing, radians (`chr + 0x158`, as the field's actors' yaw).
+    pub yaw: [f32; SLOTS],
+    /// The holder's HP and the HP a plain pass and a plain shot cost him.
+    pub holder_hp: i16,
+    pub pass_base: i16,
+    pub shoot_base: i16,
+    pub tech_count: u8,
+    /// The holder's barring bits (`v281`), clamped to 255.
+    pub barred: u8,
+    /// The holder's equipped techniques: `(id, flags, cost)`.
+    pub techs: [(u8, u8, i16); TECHS],
+    /// The team menus: the marker being set (`v74`, a slot of ours), `0xff` none.
+    pub marker: u8,
+    pub players: [u8; SLOTS],
+    pub marks: [u8; SLOTS],
+    pub setup_stats: [[i16; SLOTS]; SETUP_STATS],
+    /// The message each window shows (an index into the event's table), `0xff` none or past 254.
+    pub window_msg: [u8; WINDOWS],
 }
 
 impl Default for BlitzState {
@@ -201,6 +308,22 @@ impl Default for BlitzState {
             ball: [0.0; 3],
             slots: [[0.0; 3]; SLOTS],
             stats: [[0; SLOTS]; STATS],
+            pass_target: 0xff,
+            pass_cursor: -1,
+            pass_candidates: [0xff; 4],
+            yaw_mask: 0,
+            yaw: [0.0; SLOTS],
+            holder_hp: 0,
+            pass_base: 0,
+            shoot_base: 0,
+            tech_count: 0,
+            barred: 0,
+            techs: [(0, 0, 0); TECHS],
+            marker: 0xff,
+            players: [0xff; SLOTS],
+            marks: [0xff; SLOTS],
+            setup_stats: [[0; SLOTS]; SETUP_STATS],
+            window_msg: [0xff; WINDOWS],
         }
     }
 }
@@ -240,6 +363,9 @@ struct Vars {
     block: u32,
     table: u32,
     storage0: u32,
+    /// Worker 0's header (every header of a block has the same storage-4 offset: checked over `bltz0000`'s 41 and
+    /// `bltz0200`'s headers).
+    header0: u32,
 }
 
 impl Vars {
@@ -253,12 +379,12 @@ impl Vars {
         let h0: u32 = rd(src, blk + block::HEADERS)?;
         let table_off: u32 = rd(src, blk.wrapping_add(h0) + header::VARS)?;
         let storage0: u32 = rd(src, c + ctrl::STORAGE0)?;
-        Some(Vars { layout, block: blk, table: blk.wrapping_add(table_off), storage0 })
+        Some(Vars { layout, block: blk, table: blk.wrapping_add(table_off), storage0, header0: blk.wrapping_add(h0) })
     }
 
     /// Element `index` of `bltz0000` variable `n`, widened to `i32` (`f32` truncated); `None` when the
-    /// script has no such variable, the index is past its length, its storage isn't 0 or 6, or memory
-    /// isn't mapped.
+    /// script has no such variable, the index is past its length, its storage isn't 0, 4 or 6, or memory
+    /// isn't mapped. Storage 4 is the header's area (`AtelGetRealVarAdrs`: header `+0x30` + the block).
     fn get<S: Source>(&self, src: &S, n: u32, index: u32) -> Option<i32> {
         let n = self.layout.number(n)?;
         if n >= MAX_VARS {
@@ -279,6 +405,10 @@ impl Vars {
         };
         let base = match var::storage(word) {
             0 => self.storage0,
+            4 => {
+                let st4: u32 = rd(src, self.header0 + header::STORAGE4)?;
+                self.block.wrapping_add(st4)
+            }
             6 => {
                 let st6: u32 = rd(src, self.block + block::STORAGE6)?;
                 self.block.wrapping_add(st6)
@@ -304,7 +434,8 @@ impl Vars {
 }
 
 /// Worker `id`'s position in ctrl work 0, `None` when it has none or it isn't sane.
-fn worker_position<S: Source>(src: &S, id: u32) -> Option<[f32; 3]> {
+/// Ctrl work 0's worker `id` (an actor), `None` past the actors or unmapped.
+fn worker_address<S: Source>(src: &S, id: u32) -> Option<u32> {
     let c = CTRL_WORKS;
     let count: u16 = rd(src, c + ctrl::WORKERS)?;
     let classes = Classes {
@@ -319,6 +450,11 @@ fn worker_position<S: Source>(src: &S, id: u32) -> Option<[f32; 3]> {
     }
     #[allow(clippy::cast_possible_wrap)] // below the worker count
     let w = base.wrapping_add(worker_offset(id as i32, classes));
+    Some(w)
+}
+
+fn worker_position<S: Source>(src: &S, id: u32) -> Option<[f32; 3]> {
+    let w = worker_address(src, id)?;
     let h: u32 = rd(src, w + worker::HEADER)?;
     let kind: u8 = rd(src, h)?;
     let pos = match kind {
@@ -330,12 +466,180 @@ fn worker_position<S: Source>(src: &S, id: u32) -> Option<[f32; 3]> {
     (p.iter().all(|x| x.is_finite() && x.abs() < 1.0e6)).then_some(p)
 }
 
+/// `g_ChrArray` and its count (`fxevents::CHR_ARRAY`/`CHR_COUNT`): the field characters, 0x880 bytes each.
+const CHR_ARRAY: u32 = 0x023c_44e4;
+const CHR_COUNT: u32 = 0x023c_44e0;
+const CHR_SIZE: u32 = 0x880;
+
+/// Worker `id`'s facing: its character's `ROT` through the handle at `+0x9c`; `None` without a character in the
+/// array or a sane angle.
+fn worker_yaw<S: Source>(src: &S, id: u32) -> Option<f32> {
+    let w = worker_address(src, id)?;
+    let handle: u32 = rd(src, w + worker::CHAR_HANDLE)?;
+    let chrs: u32 = rd(src, CHR_ARRAY)?;
+    let count: u32 = rd::<u32, S>(src, CHR_COUNT)?.min(256);
+    let delta = handle.checked_sub(chrs)?;
+    if handle == 0 || chrs == 0 || !delta.is_multiple_of(CHR_SIZE) || delta / CHR_SIZE >= count {
+        return None;
+    }
+    let yaw: f32 = rd(src, handle + crate::heading::ROT)?;
+    (yaw.is_finite() && yaw.abs() < 1.0e3).then_some(yaw)
+}
+
+/// `g_AtelMsgWindows` (2 banks of 8 windows, 0x2c bytes: `+8` the text `Native_MsgSetText` put, `+0x14` the
+/// state) and the bank in use; the event's message table is `context + 0x34` (`Msg_Text`), falling back to the
+/// `.ebp`'s own (`g_EventEbpMessages`).
+const MSG_WINDOWS: u32 = 0x0132_6d70;
+const MSG_BANK: u32 = 0x0132_6b82;
+const MSG_CONTEXT: u32 = 0x0132_6b28;
+const EBP_MESSAGES: u32 = 0x023c_bd60;
+/// The text boxes' records (`TOFuncPadMessageSelect`): `+2` the cursor, `+4`/`+5` the rows.
+const MSG_TABLE: u32 = 0x0186_8a90;
+/// Messages looked for in the table (the match scripts have about 80, the team menus about 60).
+const MAX_MESSAGES: u32 = 160;
+
+/// Message `i`'s text address as `Msg_Text(i)` gives it, `None` past the table.
+fn message_address<S: Source>(src: &S, i: u32) -> Option<u32> {
+    let ctx: u32 = rd(src, MSG_CONTEXT)?;
+    let table: u32 = rd(src, ctx.wrapping_add(0x34))?;
+    if table == 0 {
+        return None;
+    }
+    let off: u16 = rd(src, table.wrapping_add(i * 8))?;
+    if off != 0 {
+        return Some(table.wrapping_add(u32::from(off)));
+    }
+    let ebp: u32 = rd(src, EBP_MESSAGES)?;
+    let off: u16 = rd(src, ebp.wrapping_add(i * 8))?;
+    (ebp != 0 && off != 0).then(|| ebp.wrapping_add(u32::from(off)))
+}
+
+/// The message each open window of the bank in use shows, by matching its text address to the table's.
+fn window_messages<S: Source>(src: &S) -> [u8; WINDOWS] {
+    let mut out = [0xff; WINDOWS];
+    let bank = u32::from(rd::<i8, S>(src, MSG_BANK).unwrap_or(0).clamp(0, 1).cast_unsigned());
+    let mut texts = [0u32; WINDOWS];
+    let mut open = 0usize;
+    for (w, text) in (0u32..).zip(texts.iter_mut()) {
+        let at = MSG_WINDOWS + (bank * 8 + w) * 0x2c;
+        if rd::<u16, S>(src, at + 0x14).unwrap_or(0) == 0 {
+            continue;
+        }
+        *text = rd::<u32, S>(src, at + 8).unwrap_or(0);
+        if *text != 0 {
+            open += 1;
+        }
+    }
+    if open == 0 {
+        return out;
+    }
+    for i in 0..MAX_MESSAGES {
+        let Some(at) = message_address(src, i) else { continue };
+        for (w, &text) in texts.iter().enumerate() {
+            if text == at && out[w] == 0xff {
+                #[allow(clippy::cast_possible_truncation)] // below 160
+                {
+                    out[w] = i as u8;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Window `w`'s cursor row, -1 while it lays out no rows (`ffx-state`'s `choice`).
+fn window_cursor<S: Source>(src: &S, w: u32) -> i8 {
+    let Some(rec) = rd::<u32, S>(src, MSG_TABLE + 4 * w).filter(|&r| r != 0) else { return -1 };
+    let b = |o: u32| rd::<i8, S>(src, rec.wrapping_add(o));
+    match (b(2), b(4), b(5)) {
+        (Some(cursor), Some(first), Some(end)) if end > first && cursor >= first => cursor - first,
+        _ => -1,
+    }
+}
+
 fn event_layout<S: Source>(src: &S) -> Option<Layout> {
     let mut name = [0u8; EVENT_NAME_BYTES];
     if !src.read(EVENT_NAME, &mut name) {
         return None;
     }
-    Layout::of_event(&name)
+    Layout::of_any_event(&name)
+}
+
+#[allow(clippy::cast_possible_truncation)] // clamped first
+fn short(v: Option<i32>) -> i16 {
+    v.map_or(0, |x| x.clamp(-32768, 32767) as i16)
+}
+
+/// The holder's equipped techniques, what each costs him and whether the game would list it (lane B180): the pass
+/// list (`v209`, ids 14-22) and the shoot list (`v206`, ids 1-13 and 60) hold an equipped id when `v42[h] >=
+/// v310[id] + base[h]` and the holder isn't barred (`v281[h]` < 64 to pass, < 4 to shoot).
+fn read_techs<S: Source>(src: &S, vars: &Vars, s: &mut BlitzState, h: u32) {
+    s.holder_hp = short(vars.get(src, v::HP, h));
+    s.pass_base = short(vars.get(src, v::PASS_COST, h));
+    s.shoot_base = short(vars.get(src, v::SHOOT_COST, h));
+    let barred = vars.get(src, v::BARRED, h).unwrap_or(0);
+    s.barred = byte(Some(barred), 0);
+    let Some(player) = vars.get(src, v::PLAYER, h).filter(|p| (0..60).contains(p)) else { return };
+    #[allow(clippy::cast_sign_loss)] // in 0..60
+    let player = player as u32;
+    let count = vars.get(src, v::EQUIPPED_COUNT, player).unwrap_or(0).clamp(0, TECHS as i32);
+    let hp = i32::from(s.holder_hp);
+    let mut n = 0usize;
+    #[allow(clippy::cast_sign_loss)] // clamped to 0..5
+    for k in 0..count as u32 {
+        let Some(id) = vars.get(src, v::EQUIPPED, player * 5 + k).filter(|id| (1..61).contains(id)) else { continue };
+        let shoot = (1..=13).contains(&id) || id == 60;
+        let pass = (14..=22).contains(&id);
+        #[allow(clippy::cast_sign_loss)] // in 1..61
+        let own = vars.get(src, v::TECH_COST, id as u32).unwrap_or(0);
+        let (base, gate) = if shoot {
+            (i32::from(s.shoot_base), 4)
+        } else if pass {
+            (i32::from(s.pass_base), 64)
+        } else {
+            (0, 0)
+        };
+        let cost = own + base;
+        let mut flags = 0u8;
+        if shoot {
+            flags |= TECH_SHOOT;
+        }
+        if pass {
+            flags |= TECH_PASS;
+        }
+        if (shoot || pass) && hp >= cost && barred < gate {
+            flags |= TECH_AFFORDABLE;
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // in 1..61
+        {
+            s.techs[n] = (id as u8, flags, short(Some(cost)));
+        }
+        n += 1;
+    }
+    #[allow(clippy::cast_possible_truncation)] // at most 5
+    {
+        s.tech_count = n as u8;
+    }
+}
+
+/// The team menus (`bltz0200`): every slot's stats, player and mark, and the marker being set.
+fn read_setup<S: Source>(src: &S, vars: &Vars, s: &mut BlitzState) {
+    for (k, &n) in setup::STATS.iter().enumerate() {
+        for (slot, value) in (0u32..).zip(s.setup_stats[k].iter_mut()) {
+            *value = short(vars.get(src, n, slot));
+        }
+    }
+    for (slot, p) in (0u32..).zip(s.players.iter_mut()) {
+        *p = byte(vars.get(src, setup::PLAYER, slot), 0xff);
+    }
+    for (slot, m) in (0u32..).zip(s.marks.iter_mut()) {
+        *m = byte(vars.get(src, setup::MARKS, slot), 0xff);
+    }
+    s.marker = match vars.get(src, setup::MARKER, 0) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // in 0..6
+        Some(m) if (0..6).contains(&m) => m as u8,
+        _ => 0xff,
+    };
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped first
@@ -363,11 +667,17 @@ pub fn read<S: Source>(src: &S, update: u32) -> BlitzState {
     let Some(vars) = Vars::find(src, layout) else { return s };
     let get = |n: u32| vars.get(src, n, 0);
 
+    s.window_msg = window_messages(src);
+    if layout == Layout::SetUp {
+        s.flags = FLAG_SETUP;
+        read_setup(src, &vars, &mut s);
+        return s;
+    }
     s.flags = FLAG_ACTIVE;
     match layout {
         Layout::Later => s.flags |= FLAG_LATER_MATCH,
         Layout::Tutorial => s.flags |= FLAG_TUTORIAL,
-        Layout::First => {}
+        Layout::First | Layout::SetUp => {}
     }
     if get(v::MENU).unwrap_or(0) != 0 {
         s.flags |= FLAG_MENU;
@@ -412,16 +722,60 @@ pub fn read<S: Source>(src: &S, update: u32) -> BlitzState {
         s.ball = p;
         s.flags |= FLAG_BALL;
     }
+    if s.slot_base != 0 {
+        for slot in 0..layout.slots() {
+            if let Some(yaw) = worker_yaw(src, u32::from(s.slot_base) + slot as u32) {
+                s.yaw[slot] = yaw;
+                s.yaw_mask |= 1 << slot;
+            }
+        }
+    }
+    if layout != Layout::Tutorial {
+        read_menus(src, &vars, layout, &mut s);
+    }
     s
 }
 
-/// Encodes `s` into the fixed 384-byte `"FXBZ"` v1 wire record.
+/// The match's menus (lane B180): "Pass to:" and its cursor's target, and the holder's techniques while the
+/// Action Commands are up.
+fn read_menus<S: Source>(src: &S, vars: &Vars, layout: Layout, s: &mut BlitzState) {
+    for (k, c) in (0u32..).zip(s.pass_candidates.iter_mut()) {
+        *c = match vars.get(src, v::PASS_CANDIDATES, k) {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // in 0..16
+            Some(x) if (0..SLOTS as i32).contains(&x) => x as u8,
+            _ => 0xff,
+        };
+    }
+    let (pass, action) = match layout {
+        Layout::Later => (msg::PASS_LATER, 0..=0),
+        _ => (msg::PASS_FIRST, msg::ACTION_FIRST),
+    };
+    let ours = s.holder < 8;
+    let shown = u32::from(s.window_msg[0]);
+    if ours && shown == pass {
+        s.flags |= FLAG_PASS_MENU;
+        s.pass_cursor = window_cursor(src, 0);
+        if let Ok(row) = usize::try_from(s.pass_cursor)
+            && let Some(&target) = s.pass_candidates.get(row)
+        {
+            s.pass_target = target;
+        }
+    }
+    if ours && shown != 0 && action.contains(&shown) {
+        s.flags |= FLAG_ACTION_MENU;
+    }
+    if s.holder < 16 {
+        read_techs(src, vars, s, u32::from(s.holder));
+    }
+}
+
+/// Encodes `s` into the fixed 800-byte `"FXBZ"` v2 wire record (its first 384 bytes are v1's).
 #[must_use]
 pub fn encode(s: &BlitzState) -> [u8; BYTES] {
     let mut b = [0u8; BYTES];
     b[0..4].copy_from_slice(&MAGIC);
     b[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    #[allow(clippy::cast_possible_truncation)] // 384
+    #[allow(clippy::cast_possible_truncation)] // 800
     b[6..8].copy_from_slice(&(BYTES as u16).to_le_bytes());
     b[8..12].copy_from_slice(&s.update.to_le_bytes());
     b[12..14].copy_from_slice(&s.flags.to_le_bytes());
@@ -453,7 +807,122 @@ pub fn encode(s: &BlitzState) -> [u8; BYTES] {
             b[at..at + 2].copy_from_slice(&value.to_le_bytes());
         }
     }
+    encode_v2(s, &mut b);
     b
+}
+
+/// The v2 block (`ffx_unity_blitz.h`): bytes 384..800.
+fn encode_v2(s: &BlitzState, b: &mut [u8; BYTES]) {
+    b[384] = s.pass_target;
+    b[385] = s.pass_cursor.to_le_bytes()[0];
+    b[386..390].copy_from_slice(&s.pass_candidates);
+    b[390] = s.tech_count;
+    b[391] = s.barred;
+    b[392..394].copy_from_slice(&s.yaw_mask.to_le_bytes());
+    for (i, y) in s.yaw.iter().enumerate() {
+        b[396 + 4 * i..400 + 4 * i].copy_from_slice(&y.to_le_bytes());
+    }
+    b[460..462].copy_from_slice(&s.holder_hp.to_le_bytes());
+    b[462..464].copy_from_slice(&s.pass_base.to_le_bytes());
+    b[464..466].copy_from_slice(&s.shoot_base.to_le_bytes());
+    for (i, &(id, flags, cost)) in s.techs.iter().enumerate() {
+        let at = 468 + 4 * i;
+        b[at] = id;
+        b[at + 1] = flags;
+        b[at + 2..at + 4].copy_from_slice(&cost.to_le_bytes());
+    }
+    b[488] = s.marker;
+    b[492..508].copy_from_slice(&s.players);
+    b[508..524].copy_from_slice(&s.marks);
+    for (k, row) in s.setup_stats.iter().enumerate() {
+        for (slot, value) in row.iter().enumerate() {
+            let at = 524 + 2 * (k * SLOTS + slot);
+            b[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    b[780..788].copy_from_slice(&s.window_msg);
+}
+
+/// `g_MacroDic` (`0x01869eb0`): the loaded macro dictionary's section pointers, as `MacroDic_Section` reads them
+/// (`table - 0x4c + code * 4`; the save's English flag is 0 on PC).
+const MACRO_DIC: u32 = 0x0186_9eb0;
+/// `g_SaveChrNames` (`0x01132ddc`): the 18 party/aeon custom names, 0x14 bytes each, NUL-terminated.
+/// Macro dictionary 26 stores Tidus (0) as `[0x13, 0x30]` and Wakka (1) as `[0x13, 0x34]`.
+const SAVE_CHR_NAMES: u32 = 0x0113_2ddc;
+const SAVE_CHR_NAME_STRIDE: u32 = 0x14;
+const SAVE_CHR_NAME_SLOTS: u32 = 18;
+/// The dictionaries the team menus and the techniques use (`Native_MacroDicText`'s first argument).
+pub const DICT_PLAYERS: u32 = 26;
+pub const DICT_TECHS: u32 = 27;
+/// The longest name copied.
+pub const MAX_NAME: usize = 64;
+
+/// Reads party/aeon character `id`'s custom name from the save (`0x01132ddc + id * 0x14`), `None` if out of range
+/// or unmapped.
+fn save_chr_name<S: Source>(src: &S, id: u32) -> Option<Vec<u8>> {
+    if id >= SAVE_CHR_NAME_SLOTS {
+        return None;
+    }
+    let at = SAVE_CHR_NAMES.wrapping_add(id * SAVE_CHR_NAME_STRIDE);
+    let mut out = Vec::new();
+    for i in 0..SAVE_CHR_NAME_STRIDE {
+        let c: u8 = rd(src, at.wrapping_add(i))?;
+        if c == 0 {
+            return Some(out);
+        }
+        out.push(c);
+    }
+    Some(out)
+}
+
+/// Entry `entry` of macro dictionary `dict` (`Native_MacroDicText(dict, entry)`): the game-encoded bytes up to
+/// their 00, `None` when the dictionary isn't loaded or the entry isn't readable. Expands party-character name
+/// codes `[0x13, 0x30 + id]` (Tidus and Wakka in dictionary 26) from `SAVE_CHR_NAMES`.
+pub fn dictionary_text<S: Source>(src: &S, dict: u32, entry: u32) -> Option<Vec<u8>> {
+    if !(19..=34).contains(&dict) || entry > 0x3ff {
+        return None;
+    }
+    let table: u32 = rd(src, MACRO_DIC)?;
+    if table == 0 {
+        return None;
+    }
+    let section: u32 = rd(src, table.wrapping_sub(0x4c).wrapping_add(dict * 4))?;
+    if section == 0 {
+        return None;
+    }
+    let first: u16 = rd(src, section)?;
+    if u32::from(first) / 4 <= entry {
+        return None;
+    }
+    let off: u16 = rd(src, section.wrapping_add(entry * 4))?;
+    let at = section.wrapping_add(u32::from(off));
+    let mut out = Vec::new();
+    let mut i = 0u32;
+    while (i as usize) < MAX_NAME {
+        let c: u8 = rd(src, at.wrapping_add(i))?;
+        if c == 0 {
+            return Some(out);
+        }
+        if c == 0x13 {
+            let arg: u8 = rd(src, at.wrapping_add(i + 1))?;
+            i += 2;
+            if arg >= 0x30
+                && let Some(chr) = save_chr_name(src, u32::from(arg - 0x30))
+            {
+                let room = MAX_NAME.saturating_sub(out.len());
+                out.extend_from_slice(&chr[..chr.len().min(room)]);
+                continue;
+            }
+            if out.len() + 2 <= MAX_NAME {
+                out.push(c);
+                out.push(arg);
+            }
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    Some(out)
 }
 
 /// Fast-path flag: false while no match runs, so the observer and ABI stay lock-free.
@@ -464,13 +933,73 @@ fn newest() -> &'static Mutex<BlitzState> {
     STATE.get_or_init(|| Mutex::new(BlitzState::default()))
 }
 
+/// The players' and techniques' names, read at the update boundary while the dictionary is loaded (lane B180).
+#[derive(Default)]
+struct Names {
+    /// `g_MacroDic`'s first table when these were read; a new table (a language switch, a reload) reads again.
+    table: u32,
+    /// Tidus's raw save name slot (`SAVE_CHR_NAMES`, 20 bytes): if renamed or another save loads, refresh too.
+    tidus: [u8; SAVE_CHR_NAME_STRIDE as usize],
+    players: Vec<Vec<u8>>,
+    techs: Vec<Vec<u8>>,
+}
+
+/// The entries read per dictionary: the blitzball players (a team of 60 ids) and the 61 techniques.
+const NAME_ENTRIES: u32 = 64;
+
+fn names() -> &'static Mutex<Names> {
+    static NAMES: OnceLock<Mutex<Names>> = OnceLock::new();
+    NAMES.get_or_init(|| Mutex::new(Names::default()))
+}
+
+/// Reads both dictionaries again when the loaded table or Tidus's custom name moved: zero allocation otherwise.
+fn refresh_names<S: Source>(src: &S) {
+    let table: u32 = rd(src, MACRO_DIC).unwrap_or(0);
+    let mut tidus = [0u8; SAVE_CHR_NAME_STRIDE as usize];
+    let _ = src.read(SAVE_CHR_NAMES, &mut tidus);
+    let mut cache = names().lock().unwrap_or_else(PoisonError::into_inner);
+    if table == 0 || (table == cache.table && tidus == cache.tidus) {
+        return;
+    }
+    let read = |dict| (0..NAME_ENTRIES).map(|e| dictionary_text(src, dict, e).unwrap_or_default()).collect();
+    let players: Vec<Vec<u8>> = read(DICT_PLAYERS);
+    let techs: Vec<Vec<u8>> = read(DICT_TECHS);
+    // a dictionary still loading reads empty: try again on the next update
+    if players.iter().all(Vec::is_empty) {
+        return;
+    }
+    *cache = Names { table, tidus, players, techs };
+}
+
+/// Copies entry `entry` of dictionary `dict` ([`DICT_PLAYERS`] or [`DICT_TECHS`]) into `out` (with a closing 0
+/// when `out` has room for `len + 1` bytes), returning its length or 0 when not read. Zero heap allocation.
+pub fn copy_name(dict: u32, entry: u32, out: Option<&mut [u8]>) -> usize {
+    let cache = names().lock().unwrap_or_else(PoisonError::into_inner);
+    let list = match dict {
+        DICT_PLAYERS => &cache.players,
+        DICT_TECHS => &cache.techs,
+        _ => return 0,
+    };
+    let Some(bytes) = list.get(entry as usize).filter(|n| !n.is_empty()) else {
+        return 0;
+    };
+    if let Some(buf) = out
+        && buf.len() > bytes.len()
+    {
+        buf[..bytes.len()].copy_from_slice(bytes);
+        buf[bytes.len()] = 0;
+    }
+    bytes.len()
+}
+
 /// Clears the cached match on game stop.
 pub fn reset() {
     ACTIVE.store(false, Ordering::Release);
     *newest().lock().unwrap_or_else(PoisonError::into_inner) = BlitzState::default();
+    *names().lock().unwrap_or_else(PoisonError::into_inner) = Names::default();
 }
 
-/// Whether a match ran on the newest game update.
+/// Whether a match (or the team menus) ran on the newest game update.
 #[must_use]
 pub fn is_active() -> bool {
     ACTIVE.load(Ordering::Acquire)
@@ -494,9 +1023,15 @@ pub fn observe(shared: &Arc<Shared>) {
             }
             return;
         }
-        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&arena, snap.update)))
-            .unwrap_or_else(|_| BlitzState { update: snap.update, ..BlitzState::default() });
-        let active = (s.flags & FLAG_ACTIVE) != 0;
+        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let state = read(&arena, snap.update);
+            if (state.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0 {
+                refresh_names(&arena);
+            }
+            state
+        }))
+        .unwrap_or_else(|_| BlitzState { update: snap.update, ..BlitzState::default() });
+        let active = (s.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0;
         *newest().lock().unwrap_or_else(PoisonError::into_inner) = s;
         ACTIVE.store(active, Ordering::Release);
     }));
@@ -710,6 +1245,203 @@ mod tests {
         assert_eq!(s.holder, 0xff);
     }
 
+    /// Points variable `n` (`layout`'s own number) at `storage` + `off`, `kind`, `length` elements.
+    fn desc(f: &Fake, n: u32, kind: u32, storage: u32, off: u32, length: u16) {
+        let d = BLOCK + TABLE_OFF + n * var::SIZE;
+        f.u32(d, (kind << 28) | (storage << 25) | off);
+        f.u16(d + var::LENGTH, length);
+    }
+
+    const ST4_OFF: u32 = 0x0001_c2c0;
+    const CHRS: u32 = 0x0700_0000;
+    const CTX: u32 = 0x0800_0000;
+    const MSGS: u32 = 0x0800_1000;
+    const REC: u32 = 0x0800_2000;
+
+    /// Tidus (player 0) in slot 0 holds the ball with `hp` HP; he has Jecht Shot (1), Sphere Shot (3) and the pass
+    /// tech 14 equipped; the plain pass costs him 10, the plain shot 20.
+    fn with_holder(f: &Fake, hp: i32, barred: u16) {
+        let st6 = BLOCK + ST6_OFF;
+        f.put(st6 + 0x10 * v::HOLDER, &[0]);
+        desc(f, v::HP, var::I32, 6, 0x4000, 16);
+        desc(f, v::PASS_COST, var::I32, 6, 0x4100, 16);
+        desc(f, v::SHOOT_COST, var::I32, 6, 0x4200, 16);
+        desc(f, v::PLAYER, var::U8, 6, 0x4300, 16);
+        desc(f, v::BARRED, var::U16, 6, 0x4400, 16);
+        desc(f, v::PASS_CANDIDATES, var::U8, 6, 0x4500, 4);
+        desc(f, v::TECH_COST, var::I32, 4, 0x1_daa4, 61);
+        desc(f, v::EQUIPPED, var::U8, 0, 0x1266, 300);
+        desc(f, v::EQUIPPED_COUNT, var::U8, 0, 0x1392, 60);
+        f.put(st6 + 0x4000, &hp.to_le_bytes());
+        f.put(st6 + 0x4100, &10i32.to_le_bytes());
+        f.put(st6 + 0x4200, &20i32.to_le_bytes());
+        f.put(st6 + 0x4300, &[0]);
+        f.u16(st6 + 0x4400, barred);
+        f.put(st6 + 0x4500, &[1, 2, 3, 4]);
+        f.u32(BLOCK + 0x200 + header::STORAGE4, ST4_OFF);
+        let costs: [i32; 61] = core::array::from_fn(|i| if i == 1 { 120 } else if i == 3 { 90 } else { 40 });
+        for (i, c) in costs.iter().enumerate() {
+            f.put(BLOCK + ST4_OFF + 0x1_daa4 + 4 * i as u32, &c.to_le_bytes());
+        }
+        f.put(SAVE + 0x1266, &[1, 3, 14, 0, 0]);
+        f.put(SAVE + 0x1392, &[3]);
+    }
+
+    /// Window 0 shows message `msg` with its cursor on row `row` (of 4).
+    fn with_window(f: &Fake, msg: u32, row: i8) {
+        f.put(MSG_BANK, &[0]);
+        f.u32(MSG_CONTEXT, CTX);
+        f.u32(CTX + 0x34, MSGS);
+        for i in 0..MAX_MESSAGES {
+            f.u16(MSGS + i * 8, 0x800 + 0x10 * i as u16);
+        }
+        f.u16(MSG_WINDOWS + 0x14, 2);
+        f.u32(MSG_WINDOWS + 8, MSGS + 0x800 + 0x10 * msg);
+        f.u32(MSG_TABLE, REC);
+        f.put(REC + 2, &[(2 + row) as u8, 0, 2, 6]);
+    }
+
+    #[test]
+    fn the_pass_menu_names_the_swimmer_its_cursor_is_on() {
+        let f = fake(Layout::First, b"bl/bltz0000");
+        with_holder(&f, 500, 0);
+        with_window(&f, msg::PASS_FIRST, 2);
+        let s = read(&f, 1);
+        assert_eq!(s.window_msg[0], 42);
+        assert_ne!(s.flags & FLAG_PASS_MENU, 0);
+        assert_eq!(s.pass_candidates, [1, 2, 3, 4]);
+        assert_eq!((s.pass_cursor, s.pass_target), (2, 3));
+        // the Action Commands up instead: no pass target
+        with_window(&f, 20, 0);
+        let s = read(&f, 2);
+        assert_eq!(s.flags & (FLAG_PASS_MENU | FLAG_ACTION_MENU), FLAG_ACTION_MENU);
+        assert_eq!(s.pass_target, 0xff);
+        // an opponent holds it: the menus are the AI's, never ours
+        f.put(BLOCK + ST6_OFF + 0x10 * v::HOLDER, &[9]);
+        with_window(&f, msg::PASS_FIRST, 1);
+        let s = read(&f, 3);
+        assert_eq!(s.flags & (FLAG_PASS_MENU | FLAG_ACTION_MENU), 0);
+        assert_eq!(s.pass_target, 0xff);
+    }
+
+    #[test]
+    fn the_holders_techniques_carry_the_games_costs_and_gates() {
+        let f = fake(Layout::First, b"bl/bltz0000");
+        // 119 HP: Jecht Shot costs 120 + 20, Sphere Shot 90 + 20, the pass tech 40 + 10 (owner report 1902)
+        with_holder(&f, 119, 0);
+        let s = read(&f, 1);
+        assert_eq!((s.holder_hp, s.pass_base, s.shoot_base, s.tech_count), (119, 10, 20, 3));
+        assert_eq!(s.techs[0], (1, TECH_SHOOT, 140));
+        assert_eq!(s.techs[1], (3, TECH_SHOOT | TECH_AFFORDABLE, 110));
+        assert_eq!(s.techs[2], (14, TECH_PASS | TECH_AFFORDABLE, 50));
+        // barred from shooting techniques (4 and up), not from passing ones (under 64)
+        with_holder(&f, 500, 4);
+        let s = read(&f, 2);
+        assert_eq!(s.techs[0].1 & TECH_AFFORDABLE, 0);
+        assert_eq!(s.techs[1].1 & TECH_AFFORDABLE, 0);
+        assert_ne!(s.techs[2].1 & TECH_AFFORDABLE, 0);
+        assert_eq!(s.barred, 4);
+        // nothing equipped
+        f.put(SAVE + 0x1392, &[0]);
+        assert_eq!(read(&f, 3).tech_count, 0);
+    }
+
+    #[test]
+    fn every_swimmer_faces_as_its_character_does() {
+        let f = fake(Layout::First, b"bl/bltz0000");
+        f.u32(CHR_ARRAY, CHRS);
+        f.u32(CHR_COUNT, 40);
+        for slot in 0..16u32 {
+            let w = WORK + (2 + slot) * 0xb58;
+            let chr = CHRS + slot * CHR_SIZE;
+            f.u32(w + worker::CHAR_HANDLE, chr);
+            f.f32(chr + crate::heading::ROT, 0.1 * slot as f32);
+        }
+        // slot 5's handle points between characters, slot 6's angle isn't finite
+        f.u32(WORK + 7 * 0xb58 + worker::CHAR_HANDLE, CHRS + 5 * CHR_SIZE + 4);
+        f.f32(CHRS + 6 * CHR_SIZE + crate::heading::ROT, f32::NAN);
+        let s = read(&f, 1);
+        assert_eq!(s.yaw_mask, !((1u16 << 5) | (1 << 6)));
+        assert!((s.yaw[3] - 0.3).abs() < 1e-6);
+        assert_eq!(s.yaw[5], 0.0);
+    }
+
+    #[test]
+    fn the_team_menus_read_stats_players_and_marks() {
+        assert_eq!(Layout::of_event(b"bl/bltz0200"), None, "not a match: minigames keep ignoring it");
+        assert_eq!(Layout::of_any_event(b"bl/bltz0200"), Some(Layout::SetUp));
+        let f = fake(Layout::SetUp, b"bl/bltz0200");
+        let st6 = BLOCK + ST6_OFF;
+        for (k, &n) in setup::STATS.iter().enumerate() {
+            desc(&f, n, var::I32, 6, 0x5000 + 0x40 * k as u32, 16);
+            for slot in 0..16u32 {
+                f.put(st6 + 0x5000 + 0x40 * k as u32 + 4 * slot, &((k as i32 + 1) * 10 + slot as i32).to_le_bytes());
+            }
+        }
+        desc(&f, setup::PLAYER, var::I32, 6, 0x3f4, 16);
+        for slot in 0..16u32 {
+            f.put(st6 + 0x3f4 + 4 * slot, &(slot as i32 + 30).to_le_bytes());
+        }
+        desc(&f, setup::MARKS, var::U8, 0, 0x1455, 16);
+        f.put(SAVE + 0x1455, &[255, 9, 255, 255, 255, 255]);
+        desc(&f, setup::MARKER, var::I32, 6, 0x360, 1);
+        f.put(st6 + 0x360, &1i32.to_le_bytes());
+        let s = read(&f, 4);
+        assert_eq!(s.flags, FLAG_SETUP);
+        assert_eq!(setup::STATS[0], 60, "bltz0200 HP is v60 (v62 is next EXP)");
+        assert_eq!(s.setup_stats[0][0], 10, "HP of slot 0");
+        assert_eq!(s.setup_stats[2][7], 37, "EN of slot 7");
+        assert_eq!(s.setup_stats[3][12], 52, "AT of slot 12");
+        assert_eq!((s.players[0], s.players[15]), (30, 45));
+        assert_eq!((s.marks[0], s.marks[1]), (255, 9));
+        assert_eq!(s.marker, 1);
+        // no match fields in the team menus
+        assert_eq!((s.holder, s.slot_mask, s.tech_count), (0xff, 0, 0));
+        let b = encode(&s);
+        assert_eq!(u16::from_le_bytes([b[12], b[13]]), FLAG_SETUP);
+        assert_eq!(b[488], 1);
+        assert_eq!((b[492], b[509]), (30, 9));
+        let at = 524 + 2 * (2 * SLOTS + 7);
+        assert_eq!(i16::from_le_bytes([b[at], b[at + 1]]), 37);
+    }
+
+    #[test]
+    fn dictionary_text_reads_the_games_section() {
+        let f = Fake::default();
+        let table = 0x0900_0100;
+        let section = 0x0900_1000;
+        f.u32(MACRO_DIC, table);
+        f.u32(table - 0x4c + 26 * 4, section);
+        // two entries: offsets at +0 and +4 (the hiragana halves at +2 and +6)
+        f.u16(section, 8);
+        f.u16(section + 4, 12);
+        f.put(section + 8, &[0x50, 0x51, 0]);
+        f.put(section + 12, &[0x52, 0]);
+        assert_eq!(dictionary_text(&f, 26, 0), Some(vec![0x50, 0x51]));
+        assert_eq!(dictionary_text(&f, 26, 1), Some(vec![0x52]));
+        assert_eq!(dictionary_text(&f, 26, 2), None, "past the section's entries");
+        assert_eq!(dictionary_text(&f, 27, 0), None, "a dictionary not loaded");
+        assert_eq!(dictionary_text(&f, 99, 0), None);
+    }
+
+    #[test]
+    fn dictionary_text_expands_tidus_and_wakka_from_save_names() {
+        let f = Fake::default();
+        let table = 0x0900_0100;
+        let section = 0x0900_1000;
+        f.u32(MACRO_DIC, table);
+        f.u32(table - 0x4c + 26 * 4, section);
+        // entries 0 (Tidus: [0x13, 0x30]) and 1 (Wakka: [0x13, 0x34]), as macrodic.dcp stores them
+        f.u16(section, 8);
+        f.u16(section + 4, 12);
+        f.put(section + 8, &[0x13, 0x30, 0]);
+        f.put(section + 12, &[0x13, 0x34, 0]);
+        f.put(SAVE_CHR_NAMES, &[0x64, 0x78, 0x73, 0x84, 0x82, 0]);
+        f.put(SAVE_CHR_NAMES + 4 * SAVE_CHR_NAME_STRIDE, &[0x67, 0x70, 0x7a, 0x7a, 0x70, 0]);
+        assert_eq!(dictionary_text(&f, 26, 0), Some(vec![0x64, 0x78, 0x73, 0x84, 0x82]));
+        assert_eq!(dictionary_text(&f, 26, 1), Some(vec![0x67, 0x70, 0x7a, 0x7a, 0x70]));
+    }
+
     #[test]
     fn encodes_the_wire_record() {
         let f = fake(Layout::First, b"bl/bltz0000");
@@ -731,5 +1463,11 @@ mod tests {
         assert_eq!(f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]), 170.0);
         let at = 256 + 2 * (3 * SLOTS + 15);
         assert_eq!(i16::from_le_bytes([b[at], b[at + 1]]), 6915);
+        // v2: nothing set reads as none
+        assert_eq!((b[384], b[385] as i8), (0xff, -1));
+        assert_eq!(&b[386..390], &[0xff; 4]);
+        assert_eq!(b[488], 0xff);
+        assert_eq!(&b[780..788], &[0xff; 8]);
+        assert!(b[788..].iter().all(|&x| x == 0));
     }
 }
