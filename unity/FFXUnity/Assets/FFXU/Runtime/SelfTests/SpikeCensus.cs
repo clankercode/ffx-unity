@@ -52,6 +52,12 @@ namespace FFXU.Runtime.SelfTests
         private uint _lastUpdate = uint.MaxValue;
         private float _alpha = -1f;
         internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults, GameSwitches;
+        /// <summary>
+        /// Lane B191: drawn faults split by the game's own two poses of the element: hidden when either has a determinant
+        /// near zero (the game shows the element at size 0 for an update, so it is drawn so too), the rest blending's own.
+        /// Counted in full, unlike the at most 60 lines printed.
+        /// </summary>
+        internal int DrawnHidden, DrawnOwn;
         private int _handLines;
         /// <summary>Lane B191: the models with a drawn fault (the census's count of affected models).</summary>
         internal readonly SortedSet<string> DrawnModels = new(System.StringComparer.Ordinal);
@@ -71,6 +77,9 @@ namespace FFXU.Runtime.SelfTests
         }
 
         /// <summary>Whether a bone matrix's determinant went through a collapse or a mirror at <paramref name="b"/> and came back.</summary>
+        /// <summary>Lane B191: either of the game's two poses of an element is hidden (determinant under 1e-6).</summary>
+        internal static bool GameHidden(float detA, float detB) => Mathf.Abs(detA) < 1e-6f || Mathf.Abs(detB) < 1e-6f;
+
         internal static bool Flips(float a, float b, float c)
         {
             static int Kind(float d) => Mathf.Abs(d) < 1e-6f ? 0 : d > 0 ? 1 : -1;
@@ -220,6 +229,9 @@ namespace FFXU.Runtime.SelfTests
                         && IsSpike(t.DrawnProbeA[i], t.DrawnProbeB[i], probe[i], JumpShare * size);
                     if (!jump && !flip && !turn) continue;
                     DrawnFaults++;
+                    if (GameHidden(_elements[i] >= 0 && _elements[i] < t.DetB.Length ? t.DetA[_elements[i]] : 1f,
+                            _elements[i] >= 0 && _elements[i] < t.DetB.Length ? t.DetB[_elements[i]] : 1f)) DrawnHidden++;
+                    else DrawnOwn++;
                     DrawnModels.Add(t.Model);
                     Count($"{t.Model} drawn {(flip ? "flip" : jump ? "jump" : "turn")}");
                     if (Lines.Count < 60)
@@ -252,7 +264,7 @@ namespace FFXU.Runtime.SelfTests
         {
             var sb = new StringBuilder();
             sb.Append($"{Models.Count} monster model(s) [{string.Join(",", Models)}], {GameUpdates} update(s), {DrawnFrames} frame(s): ");
-            sb.Append($"{GameFaults} game fault(s), {DrawnFaults} drawn fault(s) in {DrawnModels.Count} model(s)");
+            sb.Append($"{GameFaults} game fault(s), {DrawnFaults} drawn fault(s) ({DrawnHidden} on a game-hidden element, {DrawnOwn} other) in {DrawnModels.Count} model(s)");
             if (DrawnModels.Count > 0) sb.Append($" [{string.Join(",", DrawnModels)}]");
             sb.Append($", {GameSwitches} game hand switch(es)");
             if (_counts.Count > 0)
