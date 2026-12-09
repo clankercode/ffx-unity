@@ -106,11 +106,13 @@ public ref struct StateReader
     /// <summary><paramref name="n"/> floats, into <paramref name="was"/> when it has that many.</summary>
     public float[] Floats(float[]? was, int n)
     {
+        if ((uint)n > (uint)(_b.Length - _at) / 4u)
+            throw new FormatException("game-state snapshot cut short");
+        if (n == 0) return was != null && was.Length == 0 ? was : Array.Empty<float>();
         var f = was != null && was.Length == n ? was : new float[n];
-        if (n == 0) return f;
         if (BitConverter.IsLittleEndian)
         {
-            var bytes = Take(checked(n * 4));
+            var bytes = Take(n * 4);
             MemoryMarshal.Cast<byte, float>(bytes).CopyTo(f);
             return f;
         }

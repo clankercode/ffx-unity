@@ -36,12 +36,22 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(expectedDouble, reader.F64());
             Assert.AreEqual(expectedVec, reader.Vec3());
 
-            // Empty read succeeds without consuming bytes; truncated read throws FormatException.
+            // Empty read succeeds without consuming bytes; truncated/huge read throws FormatException before allocating.
             Assert.AreEqual(0, reader.Floats(null, 0).Length);
             Assert.Throws<FormatException>(() =>
             {
                 var shortReader = new StateReader(new byte[7]);
                 shortReader.Floats(null, 2);
+            });
+            Assert.Throws<FormatException>(() =>
+            {
+                var hugeReader = new StateReader(new byte[8]);
+                hugeReader.Floats(null, int.MaxValue / 2);
+            });
+            Assert.Throws<FormatException>(() =>
+            {
+                var negReader = new StateReader(new byte[8]);
+                negReader.Floats(null, -1);
             });
         }
 

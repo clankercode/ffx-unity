@@ -470,12 +470,7 @@ namespace FFXU.Runtime.Looks.Water
 
         private void OnLookChanged(bool classic) => Sync();
 
-        private void LateUpdate()
-        {
-            long t = BenchProbe.Begin();
-            Sync();
-            BenchProbe.End("water/sync", t);
-        }
+        private void LateUpdate() => Sync();
 
         private void Sync()
         {
@@ -558,7 +553,7 @@ namespace FFXU.Runtime.Looks.Water
         {
             float method = !reflections ? 0 : Method == WaterReflectionMethod.ScreenSpace ? 2 : 1;
             var sea = WaterRules.SeaTuning.For(Sea);
-            // y (drawn) is set by BeforeRender when the mirror is drawn this frame: never an old picture
+            // y (drawn) is set by PrepareMirrorPass when the mirror is enqueued this frame: never an old picture
             Shader.SetGlobalVector(PlaneId, new Vector4(_plane?.Height ?? 0, 0, PlaneReach, 1));
             Shader.SetGlobalVector(ReflectId, new Vector4(method, Ripple, F0Override ?? F0, DebugView));
             Shader.SetGlobalVector(ClearId, new Vector4(clear ? 1 : 0, Tint, 0, 0));
@@ -571,23 +566,20 @@ namespace FFXU.Runtime.Looks.Water
 
         private bool PrepareMirrorPass(ScriptableRenderContext context, Camera main, UniversalAdditionalCameraData mainData)
         {
-            if (_mirrorPass == null || MirrorFrame == Time.frameCount || HiddenFrame == Time.frameCount) return false;
-            long tBefore = BenchProbe.Begin();
+            if (_mirrorPass == null) return false;
             // re-sync in case F7 or a UI Toolkit click changed the setting after LateUpdate
             Sync();
             _visWanted = false;
-            if (!OnDemandRendering.willCurrentFrameRender) { BenchProbe.End("water/before_render", tBefore); return false; }
+            if (!OnDemandRendering.willCurrentFrameRender) return false;
             if (Media.MovieView.Instance is { PictureVisible: true } || IsUnderwater)
             {
                 _wasPlanar = false;
-                BenchProbe.End("water/before_render", tBefore);
                 return false;
             }
             if (_plane is not { } plane || Look != WaterLook.ClearReflections || Method != WaterReflectionMethod.Planar
                 || !main.isActiveAndEnabled || main.pixelWidth <= 0 || main.pixelHeight <= 0 || MirrorHeld)
             {
                 _wasPlanar = false;
-                BenchProbe.End("water/before_render", tBefore);
                 return false;
             }
             if (!_wasPlanar || main.pixelWidth != _lastPixelW || main.pixelHeight != _lastPixelH)
@@ -597,7 +589,7 @@ namespace FFXU.Runtime.Looks.Water
                 _lastPixelW = main.pixelWidth;
                 _lastPixelH = main.pixelHeight;
             }
-            if (!Wanted(main, plane)) { _visWanted = false; BenchProbe.End("water/before_render", tBefore); return false; }
+            if (!Wanted(main, plane)) { _visWanted = false; return false; }
             // lane B127: the visibility test runs with the world camera this frame; its result comes back a frame or two
             // late. A camera cut starts over (drawn), so a new view's first frame has its mirror.
             _visWanted = _visPass != null && VisibilityGate;
@@ -610,7 +602,6 @@ namespace FFXU.Runtime.Looks.Water
                 HiddenFrame = Time.frameCount;
                 _shownSince = float.NaN;
                 _fadeIn = true;
-                BenchProbe.End("water/before_render", tBefore);
                 return false;
             }
             // back after being hidden: fade in from the game's own look (never a stale or black mirror)
@@ -622,11 +613,9 @@ namespace FFXU.Runtime.Looks.Water
             bool enqueued = EnqueueMirror(context, main, mainData, plane);
             long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - started;
             MirrorMs = elapsed * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            BenchProbe.AddTicks("water/mirror", elapsed);
             // the water may read it this frame only if the mirror pass was enqueued
             if (enqueued) Shader.SetGlobalVector(PlaneId, new Vector4(plane.Height, 1, PlaneReach, MirrorStrength));
             else MirrorStrength = 1;
-            BenchProbe.End("water/before_render", tBefore);
             return enqueued;
         }
 
@@ -661,7 +650,6 @@ namespace FFXU.Runtime.Looks.Water
             // Mirror draws no shadows and no lighting probes: skip shadow-caster culling.
             cullParams.cullingOptions &= ~CullingOptions.ShadowCasters;
 
-            long tCull = BenchProbe.Begin();
             LowCulled = Probe == 1 ? 0 : CullSmall(main, plane, size.y, Quality == 0 ? LowCullPixels : 0);
             CullingResults cullResults;
             try { cullResults = context.Cull(ref cullParams); }
@@ -670,7 +658,6 @@ namespace FFXU.Runtime.Looks.Water
                 for (int i = 0; i < _culled.Count; i++) if (_culled[i] != null) _culled[i].forceRenderingOff = false;
                 _culled.Clear();
             }
-            BenchProbe.End("water/cull", tCull);
 
             _mirrorSize = size;
             _mirrorPass!.Prepare(cam, cullResults, mask, size, main.backgroundColor, view, oblique, mirrorEye);
@@ -770,7 +757,12 @@ namespace FFXU.Runtime.Looks.Water
         private void BeginCamera(ScriptableRenderContext context, Camera camera)
         {
             if (camera != StateView3D.ClassicCamera) return;
-            var camData = camera.GetUniversalAdditionalCameraData();
+            if (_mainCam != camera || _mainCamData == null)
+            {
+                _mainCam = camera;
+                _mainCamData = camera.GetUniversalAdditionalCameraData();
+            }
+            var camData = _mainCamData;
             if (camData == null) return;
             PrepareMirrorPass(context, camera, camData);
             // lane B127: the visibility test, with the world camera, while the mirror is wanted this frame
