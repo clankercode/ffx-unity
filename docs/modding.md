@@ -431,7 +431,8 @@ quaternions; they are normalised).
 
 Each `ffxu.state.party[i]` and `ffxu.state.battlers[i]` gains, while a drawn character stands for it (nil otherwise):
 `slot`, `motion` (the whole `Actor.Motion`), `motion_frame`, `motion_speed` and `motion_done` (the game's blend into
-the motion has finished: bit `0x10000` of its flags). Event `motion(slot, motion, frame)` fires once per drawn
+the motion has finished: bit `0x10000` of its flags). `motion_frame` is read when asked for, so it is always the
+current update's frame and costs nothing while unread. Event `motion(slot, motion, frame)` fires once per drawn
 character whose motion changed in a game update (never while no mod handles it). API 1 to 5 mods see none of this.
 
 ```lua
