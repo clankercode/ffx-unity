@@ -55,6 +55,20 @@
 }
 .ap-list-overdrives { color: #ffd59a; }
 
+/* Magus Sisters (0x30ff): compact three-sister summary inside the same card width */
+.ap-sister { margin-top: 4px; padding-top: 4px; border-top-width: 1px; border-top-color: #345960; }
+.ap-sister-head { flex-direction: row; justify-content: space-between; align-items: center; height: 18px; }
+.ap-sister-name { margin: 0; padding: 0; font-size: 14px; color: #ffe1aa; -unity-font-style: bold; }
+.ap-sister-state { margin: 0; padding: 0; font-size: 12px; color: #9fbfb8; }
+.ap-sister.ap-ko .ap-sister-state { color: #ff9d8a; -unity-font-style: bold; }
+.ap-sister-meter { margin: 1px 0 2px 0; }
+.ap-sister-meter .ap-meter-head { height: 16px; }
+.ap-sister-meter .ap-tag { font-size: 12px; }
+.ap-sister-meter .ap-value { font-size: 13px; }
+.ap-sister-meter .ap-meter { height: 3px; margin-top: 1px; }
+.ap-sister-meter .ap-fill { height: 3px; }
+.ap-sister-stats { margin: 1px 0 0 0; padding: 0; height: 15px; font-size: 11px; color: #b1dccc; }
+
 /* the classic look: the game's plainer navy window, square corners, white text */
 .ap-classic { background-color: rgba(10, 14, 40, 0.92); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px; }
 .ap-classic .ap-avatar { border-radius: 2px; background-color: #1d2248; border-color: #c9cde8; }
@@ -71,3 +85,7 @@
 .ap-classic .ap-caption { color: #fff27a; }
 .ap-classic .ap-list { color: #ffffff; }
 .ap-classic .ap-list-overdrives { color: #fff27a; }
+.ap-classic .ap-sister { border-top-color: #5a5f88; }
+.ap-classic .ap-sister-name { color: #ffffff; }
+.ap-classic .ap-sister-state { color: #c9cde8; }
+.ap-classic .ap-sister-stats { color: #c9cde8; }

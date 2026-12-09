@@ -38,6 +38,11 @@ use crate::battle::{List, Overlay, Source};
 /// The first aeon's battler index (Valefor) and the last (Mindy).
 pub const FIRST_AEON: u16 = 8;
 pub const LAST_AEON: u16 = 17;
+/// The Magus Sisters' combined Summon list entry (`MsGetSaveWindow(..., 5)`
+/// pushes `0x30ff` instead of 15, 16, 17 once the sisters are obtained).
+pub const MAGUS_SISTERS: u16 = 0x30ff;
+pub const FIRST_SISTER: u16 = 15;
+pub const LAST_SISTER: u16 = 17;
 /// At most this many ids in each of an aeon's two command lists.
 pub const MAX_COMMANDS: usize = 32;
 /// The labels sent: the eight stats, then the two command lists' captions.
@@ -94,12 +99,21 @@ pub struct Preview {
 }
 
 /// The aeons a list's cells name, in the list's order: `None` unless every
-/// used cell is an aeon's battler index (a summon list).
+/// used cell is an aeon's battler index (`8..=17`) or the Magus Sisters'
+/// combined entry (`0x30ff`, expanded to `15..=17`).
 #[must_use]
 pub fn summon_cells(list: &List) -> Option<Vec<u16>> {
     let mut out = Vec::new();
     for c in &list.cells {
         if c.id == 0xff {
+            continue;
+        }
+        if c.id == MAGUS_SISTERS {
+            for sister in FIRST_SISTER..=LAST_SISTER {
+                if !out.contains(&sister) {
+                    out.push(sister);
+                }
+            }
             continue;
         }
         if !(FIRST_AEON..=LAST_AEON).contains(&c.id) {
@@ -358,6 +372,12 @@ mod tests {
     #[test]
     fn only_a_summon_list_is_read() {
         assert_eq!(summon_cells(&cells(&[8, 0xff, 9])), Some(vec![8, 9]));
+        assert_eq!(
+            summon_cells(&cells(&[8, 9, MAGUS_SISTERS])),
+            Some(vec![8, 9, 15, 16, 17]),
+            "Magus Sisters entry 0x30ff expands to Cindy, Sandy and Mindy",
+        );
+        assert_eq!(summon_cells(&cells(&[MAGUS_SISTERS, 0x3001])), None, "a mixed command list");
         assert_eq!(summon_cells(&cells(&[8, 0x3001])), None, "a command list");
         assert_eq!(summon_cells(&cells(&[0, 1])), None, "the party");
         assert_eq!(summon_cells(&cells(&[0xff])), None);

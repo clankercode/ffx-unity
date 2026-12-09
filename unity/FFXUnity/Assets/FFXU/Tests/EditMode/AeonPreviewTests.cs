@@ -142,14 +142,33 @@ namespace FFXU.Tests
         public void OnlyAListOfAeonsIsASummonList()
         {
             Assert.That(BattleData.SummonListOpen(List(8, 9, 10)), Is.True);
+            Assert.That(BattleData.SummonListOpen(List(8, 9, AeonPreviewPane.MagusSisters)), Is.True, "Summon list with Magus Sisters (0x30ff)");
             Assert.That(BattleData.SummonListOpen(List(ListCell.Empty, 12)), Is.True, "Grand Summon after a blank cell");
             Assert.That(BattleData.SummonListOpen(List(0x3001, 0x3002)), Is.False, "a magic list");
             Assert.That(BattleData.SummonListOpen(List(1, 2)), Is.False, "party members (Change)");
             Assert.That(BattleData.SummonListOpen(List(8, 0x3001)), Is.False, "a mixed list: the native reader reads none");
+            Assert.That(BattleData.SummonListOpen(List(AeonPreviewPane.MagusSisters, 0x3001)), Is.False, "Magus Sisters mixed with a normal command");
             Assert.That(BattleData.SummonListOpen(List(ListCell.Empty)), Is.False, "only blank cells");
             Assert.That(BattleData.SummonListOpen(List()), Is.False);
             var shut = List(8); shut.Open = false;
             Assert.That(BattleData.SummonListOpen(shut), Is.False);
+        }
+
+        [Test]
+        public void MagusSistersCellResolvesToCindyWhenThreeSistersArePresent()
+        {
+            var m = new AeonPreviewModel();
+            var cindy = new Aeon { Index = 15, Flags = 1, Hp = 3000, MaxHp = 3000, Mp = 50, MaxMp = 50, Gauge = 10, GaugeMax = 20 };
+            var sandy = new Aeon { Index = 16, Flags = 1, Hp = 2500, MaxHp = 2500, Mp = 80, MaxMp = 80, Gauge = 5, GaugeMax = 20 };
+            var mindy = new Aeon { Index = 17, Flags = 1, Hp = 2000, MaxHp = 2000, Mp = 120, MaxMp = 120, Gauge = 20, GaugeMax = 20 };
+            var bytes = Encode(2, Labels, Valefor(), cindy, sandy, mindy);
+            Assert.That(m.Parse(bytes, bytes.Length), Is.True);
+            var list = List(8, AeonPreviewPane.MagusSisters);
+            Assert.That(AeonPreviewPane.IsMagusSistersCell(list, 0), Is.False);
+            Assert.That(AeonPreviewPane.IsMagusSistersCell(list, 1), Is.True);
+            Assert.That(AeonPreviewPane.AeonAt(list, m, 1)!.Index, Is.EqualTo(15));
+            Assert.That(m.Find(16)!.Hp, Is.EqualTo(2500));
+            Assert.That(m.Find(17)!.Gauge, Is.EqualTo(20));
         }
 
         [Test]

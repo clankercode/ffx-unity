@@ -99,8 +99,8 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
  * (0 outside a battle or without a game), -1 when out is null or cap is below 8. Kept out of
  * ffxu_battle_view's bytes so its header and tail stay other lanes'. */
 int32_t ffxu_battle_spoil_models(ffxu_game *g, uint16_t *out, uint32_t cap);
-/* ffxu_battle_aeons (lane B189): the aeons of the open Summon list (its cells battler indices 8..17;
- * Summon and Grand Summon) with what FFXU's preview card shows, read from each aeon's battle actor
+/* ffxu_battle_aeons (lane B189): the aeons of the open Summon list (its cells battler indices 8..17
+ * or 0x30ff for the Magus Sisters, expanded to 15..17; Summon and Grand Summon) with what FFXU's preview card shows, read from each aeon's battle actor
  * (MsSetRamChrData fills all 18 at the battle's start), its status window's command lists
  * (MenuSummon_BuildCommandList's rule) and menu text 11's captions. Read-only. Little-endian:
  *    0 u32 magic "FXAE"   4 u16 version (1)   6 u16 record size R (40)   8 u32 update

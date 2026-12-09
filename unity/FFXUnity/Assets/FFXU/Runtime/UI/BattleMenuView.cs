@@ -442,9 +442,9 @@ namespace FFXU.Runtime.UI
             if (!targeting && known && compare.Open) _gear.Render(compare, text, _panel, _helpBox, Looks.LiveLook.Classic);
             else _gear.Hide();
             // lane B189: the aeon under the game's cursor (or the one a mouse hover is walking it to) in a Summon list
-            var aeon = !targeting && known
-                ? AeonPreviewPane.AeonAt(list, BattleData.Shared.Aeons, AeonPreviewPane.CardCell(_commands.Pending, cursor)) : null;
-            if (aeon != null) _aeon.Render(aeon, BattleData.Shared.Aeons, s, text, _panel, _helpBox, Looks.LiveLook.Classic);
+            int aeonCell = !targeting && known ? AeonPreviewPane.CardCell(_commands.Pending, cursor) : -1;
+            var aeon = aeonCell >= 0 ? AeonPreviewPane.AeonAt(list, BattleData.Shared.Aeons, aeonCell) : null;
+            if (aeon != null) _aeon.Render(aeon, BattleData.Shared.Aeons, s, text, _panel, _helpBox, Looks.LiveLook.Classic, AeonPreviewPane.IsMagusSistersCell(list, aeonCell));
             else _aeon.Hide(release: targeting || !BattleData.SummonListOpen(list)); // a blank cell keeps the model loaded
             // the game's help line for the command under its cursor (empty while the game shows none). While aiming,
             // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities, statuses and help text.
