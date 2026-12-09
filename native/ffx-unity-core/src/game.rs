@@ -987,6 +987,8 @@ fn run_game(
     crate::ap_share::register(&mut table); // optional full-party AP share at battle end
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
+    crate::skeleton_bounds::register(&mut table); // lane B195: native fast path for updateBoundsFromSkeleton
+    crate::calc_element::register(&mut table); // lane B195: native fast path for Ch_CalcElement
     crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras
     crate::vfx_actors::register(&mut table); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
     crate::actor_hsv::register(&mut table); // lane B193: per-character HSV pass state and Petrify (stone) status

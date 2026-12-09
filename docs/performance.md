@@ -542,4 +542,52 @@ What changed:
   bushes, underwater and detail → budgeted `CreateUnityAssets` → single-frame atomic `Reveal`), with flora layers
   pre-created in `Awake()`.
 
+## Cutscene host speed & interpolation smoothness (lane B195)
+
+Profiled on Mushroom Rock Ridge (`kino02`, devsave 41 crusade gathering and devsave 42 25-actor command center) and
+across a 15-scene cutscene census (10 areas), "framiness" in cutscenes at ×2 had three shared root causes:
+
+1. **Host CPU bottleneck in skinned character updates:** `Phyre_PRendering_PMeshInstance_updateBoundsFromSkeleton`
+   (`0x004f96a0`, 43–50% of `FFXApplication_animate` via `PhyreMalloc` + ~100k inner `Exec::call`s/update) and
+   `Ch_CalcElement` (`0x00832760`, 34–44% of `FFXApplication_animate` spent in `JobScheduleWait_Ch_CalcMiddle_Batch`
+   waiting on 4 worker threads making ~26k `FFXVu0*`/`_CIcos`/`_CIsin` `Exec::call`s/update). Pushing host `frame_ms`
+   above 16.7 ms at ×2 triggered a tick-folding spiral (`2.5–5.1` ticks/update, collapsing host rate to 11–24 upd/s) or,
+   where `Sg_CanSpeedUp` refuses catch-up (`kino02` s42, `mihn06`), capped game speed at ~30 ticks/s (half speed at ×2).
+   - Fixed with bit-exact native Rust fast paths in `native/ffx-unity-core/src/skeleton_bounds.rs`
+     (`FFXU_FAST_SKELETON_BOUNDS=0` to disable) and `native/ffx-unity-core/src/calc_element.rs`
+     (`FFXU_FAST_CALC_ELEMENT=0` to disable), using `ffx_bridge::x87`, `ffx_system::math`, and
+     `ffx_host::crt_math::intrinsic` with zero arena allocations and atomic pre-validation fallback.
+2. **Snapshot interval EMA poisoning (`native/ffx-unity-core/src/snapshots.rs`):** the `0.9 / 0.1` EMA let a single
+   200–500 ms cutscene character-load hitch (`TkCh_Allocate2` / `Ch_ReadSync`) inflate `interval` for 30+ updates,
+   causing `Alpha` to crawl `0..0.3` and jump forward on every snapshot. Replaced with a 5-sample outlier-rejecting
+   trimmed-median `IntervalTracker` that resets on room change.
+3. **Unblended cutscene screen fades/filters and lighting/fog:** `ScreenFilterView.Tick` (`Effects/ScreenFilterView.cs`,
+   `EffectsRuntime.cs`) and `ClassicMaterials.SetLook` (`ClassicMaterials.cs`, `StateView3D.cs`) updated only on snapshot
+   arrival (44–83% still frames during fades). Both now blend smoothly by `view.Alpha` between `Previous` and `Current`
+   and snap cleanly on `view.Cut` or subtract-mode change.
+
+Measured on test-box (`--exclusive`, Remastered, 60 fps cap, Vulkan). GPU during the runs:
+- Before Run 1 (`20261210-033309-3703144`): others 0.8% avg, 1.1% max (43 samples); GPU busy 26% avg; shader 800-800 MHz, mem 100-875 MHz; box CPU busy 15% avg, 32% max.
+- Before Run 2 (`20261210-035241-7683`): others 0.8% avg, 1.1% max (55 samples); GPU busy 24% avg; shader 800-800 MHz, mem 100-875 MHz; box CPU busy 27% avg, 43% max.
+- After Run 1 (`20261210-042654-1119315`): others 0.7% avg, 1.0% max (41 samples); GPU busy 21% avg; shader 800-800 MHz, mem 100-875 MHz; box CPU busy 14% avg, 22% max.
+- After Run 2 (`20261210-042332-1000223`): others 0.8% avg, 1.4% max (70 samples); GPU busy 22% avg; shader 800-800 MHz, mem 100-875 MHz; box CPU busy 16% avg, 30% max.
+
+| Scene | Host upd/s | ticks/upd | host update_ms | host frame_ms | Unity work mean/p95/p99 | render mean/p95/p99 | GPU mean/p95/p99 |
+|---|---|---|---|---|---|---|---|
+| `kino02` gather ×1 | 30.1 → 29.9 | 1.01 → 1.01 | 20.6 → **10.6** | 27.6 → **17.1** | 6.14/9.73/11.02 → 6.42/8.32/9.29 | 1.11/1.48/1.87 → 1.22/1.53/1.92 | 4.23/5.04/5.45 → 4.12/5.29/5.40 |
+| `kino02` gather ×2 | 23.8 → **59.0** | 2.53 → **1.03** | 34.7 → **9.3** | 42.0 → **16.1** | 5.79/9.87/10.83 → 7.80/11.11/15.38 | 1.13/1.63/1.85 → 1.16/1.57/2.03 | 4.53/6.00/6.14 → 4.20/5.05/5.52 |
+| `kino02` gather ×4 | 18.5 → **33.1** | 4.53 → **3.68** | 48.4 → **23.6** | 54.3 → **30.2** | 5.99/9.22/11.22 → 7.50/13.87/16.48 | 1.19/1.57/1.86 → 1.15/1.63/1.80 | 4.19/4.79/5.27 → 4.47/5.22/6.16 |
+| `kino02` s42 ×2 | 30.0 → **60.0** | 1.01 → 1.01 | 28.0 → **9.8** | 33.3 → **15.1** | 6.71/9.85/10.09 → 8.25/9.81/10.99 | 1.16/1.47/1.57 → 1.16/1.48/1.83 | 4.02/5.08/5.34 → 4.04/5.10/5.38 |
+| `kino02` s42 ×4 | 29.7 → **64.7** | 1.01 → 1.00 | 28.4 → **10.1** | 33.6 → **15.4** | 6.26/10.00/10.34 → 7.73/10.62/12.80 | 1.13/1.47/1.65 → 1.18/1.50/1.71 | 3.99/5.06/5.15 → 3.96/4.31/5.11 |
+| `s44` (`kino07` ×2) | 11.2 → **44.6** | 5.07 → **1.34** | 82.2 → **16.3** | 96.0 → **23.2** | 5.94/11.81/16.19 → 8.03/12.06/17.15 | 1.08/1.47/1.75 → 1.05/1.38/1.89 | 4.23/5.29/5.36 → 4.26/5.19/5.37 |
+| `s39` (`kino01` ×2) | 20.1 → **45.5** | 2.42 → **1.07** | 55.1 → **18.5** | 68.7 → **27.5** | 6.40/12.36/44.76 → 8.04/14.52/41.87 | 0.99/1.42/1.85 → 0.99/1.58/2.57 | 3.62/4.76/5.11 → 3.78/4.72/5.14 |
+| `s36` (`mihn06` ×2) | 31.5 → **55.4** | 1.01 → 1.01 | 23.8 → **8.8** | 31.7 → **14.2** | 8.96/22.89/53.68 → 8.97/14.98/35.87 | 1.35/1.83/4.48 → 1.23/1.70/2.02 | 4.59/4.93/5.32 → 4.55/5.10/5.38 |
+| `s30` (`luca01` ×2) | 21.5 → **48.9** | 2.50 → **1.09** | 53.6 → **17.1** | 63.9 → **23.5** | 6.90/13.95/32.94 → 7.87/14.34/41.77 | 1.09/1.51/2.18 → 1.08/1.70/2.11 | 4.88/5.36/6.07 → 5.02/5.57/6.07 |
+| `s24` (`lchb13` ×2) | 20.3 → **36.1** | 2.28 → **1.48** | 44.6 → **10.8** | 67.9 → **28.4** | 7.30/20.49/34.67 → 8.02/17.17/31.23 | 1.40/1.93/3.12 → 1.40/2.01/2.29 | 5.32/5.84/6.61 → 5.31/5.83/6.46 |
+| `s17` (`klyt01` ×2) | 20.6 → **41.2** | 2.86 → **1.37** | 39.4 → **15.2** | 56.1 → **25.3** | 6.57/11.73/15.67 → 7.54/10.87/15.34 | 1.49/2.03/2.72 → 1.43/1.84/2.04 | 5.80/6.22/6.69 → 5.72/6.23/6.60 |
+| `s72` (`bvyt05` ×2) | 45.0 → **59.9** | 1.34 → **1.01** | 15.5 → **6.8** | 22.0 → **12.5** | 6.41/8.89/10.90 → 7.21/8.66/9.39 | 0.88/1.17/1.22 → 0.91/1.15/1.23 | 4.77/5.21/5.71 → 4.95/5.84/5.96 |
+| `s4` (`cdsp07` ×2) | 33.7 → **48.8** | 1.49 → **1.07** | 15.9 → **7.2** | 32.2 → **18.9** | 5.32/7.41/9.52 → 6.08/7.73/9.10 | 1.12/1.55/1.72 → 1.08/1.41/1.78 | 5.60/6.09/6.35 → 5.35/5.72/5.82 |
+| `s1`/`s2` (Baaj ×2) | 11.0/7.2 → **16.6/10.2** | 5.25/8.31 → **3.59/6.08** | 49.8/91.8 → **27.3/56.5** | 101.8/150.3 → **61.1/105.7** | 6.21–6.31 → 6.60–6.68 mean | 1.08–1.72 → 1.11–1.76 mean | 4.80–5.49 → 4.97–5.44 mean |
+
+
 

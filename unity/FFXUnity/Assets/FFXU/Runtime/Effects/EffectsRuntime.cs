@@ -61,10 +61,11 @@ namespace FFXU.Runtime.Effects
                 _capture = Draw.Revision;
                 Fade.Tick(Draw.Capture); Distortion.Tick(Draw.Capture);
             }
+            Filter.Tick(view.Previous, s, view.Alpha, view.Cut);
             if (_decoded != view.Decoded)
             {
                 _decoded = view.Decoded;
-                Filter.Tick(s); Effects.Tick(s);
+                Effects.Tick(s);
             }
             long mid = Stopwatch.GetTimestamp();
             int actorRev = world.ActorClothRevision;
