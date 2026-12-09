@@ -321,7 +321,7 @@ namespace FFXU.Runtime
             for (int i = 0; i < snap.Actors.Count; i++)
             {
                 var a = snap.Actors[i];
-                if (!world.IsModelSwapped(a.Slot)) continue;
+                if (!a.Drawn || !world.IsModelSwapped(a.Slot)) continue;
                 var map = world.ActorRetargetMap(a.Slot);
                 if (map == null) continue;
 
@@ -343,7 +343,7 @@ namespace FFXU.Runtime
 
                 if (tr.JawTransform == null)
                     tr.JawTransform = world.ActorRawBoneTransform(a.Slot, map.JawHighElement);
-                if (tr.JawTransform == null) continue;
+                if (tr.JawTransform == null || !tr.JawTransform.gameObject.activeInHierarchy) continue;
 
                 Matrix4x4 lowHeadW = StateView3D.GameBone(a, map.HeadLowElement);
                 Matrix4x4 lowJawW = StateView3D.GameBone(a, map.JawLowElement);
