@@ -498,7 +498,11 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> bool {
                     }
                 } else {
                     for off in [0xe4u32, 0xe8, 0xec] {
-                        if !read_f32(arena, el.wrapping_add(off)).is_finite() {
+                        let a = read_f32(arena, el.wrapping_add(off));
+                        if !a.is_finite()
+                            || (a.abs() >= 65536.0
+                                && trig_pair(e, cos_fn, sin_fn, round_trip(a)).is_none())
+                        {
                             return false;
                         }
                     }
@@ -581,6 +585,7 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> bool {
     } else if given_world != 0 {
         let arena = e.arena();
         write_matrix(arena, chr.wrapping_add(0x250), &IDENTITY);
+        write_matrix(arena, world_addr, &IDENTITY);
         write_matrix(arena, chr.wrapping_add(0x210), &IDENTITY);
         let w = read_matrix(arena, given_world);
         write_matrix(arena, world_addr, &w);
@@ -744,7 +749,9 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> bool {
                 write_matrix(arena, em_addr, &em);
             }
             if has_quat {
-                let _ = call_cdecl(e, quat_addr, &[el]);
+                if call_cdecl(e, quat_addr, &[el]).is_none() {
+                    return true;
+                }
                 if skip_upload {
                     None
                 } else {
@@ -789,7 +796,9 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> bool {
         let restore_addr = e.mem().rebase(RESTORE_SKELETON_MATRIX);
         for bone in [0x6bu32, 0x6c] {
             let inst = read_u32(e.arena(), chr.wrapping_add(0x830));
-            let _ = call_cdecl(e, restore_addr, &[inst, bone]);
+            if call_cdecl(e, restore_addr, &[inst, bone]).is_none() {
+                return true;
+            }
         }
     }
 
@@ -805,6 +814,16 @@ mod tests {
         assert!(enabled_for(None));
         assert!(enabled_for(Some(std::ffi::OsStr::new("1"))));
         assert!(!enabled_for(Some(std::ffi::OsStr::new("0"))));
+    }
+
+    #[test]
+    fn the_hook_chains_onto_the_ported_entry() {
+        let mut table = ffx_host::ports::table();
+        assert!(
+            table.get(CH_CALC_ELEMENT).is_some(),
+            "Ch_CalcElement (0x00832760) must be registered"
+        );
+        assert!(table.chain(CH_CALC_ELEMENT, Link::Rust(hook)));
     }
 
     #[test]
@@ -923,9 +942,8 @@ mod tests {
                 write_matrix(&arena, out_fast + j * 0x40, &sentinel);
                 write_matrix(&arena, out_ref + j * 0x40, &sentinel);
             }
-            assert!(validate_upload_list(&arena, chr_id, list, &written));
-
             write_u32(&arena, inst + 0xc, out_fast);
+            assert!(validate_upload_list(&arena, chr_id, list, &written));
             upload_skeleton_matrices(&arena, chr_id, list, &buf, &mut scratch);
 
             write_u32(&arena, inst + 0xc, out_ref);

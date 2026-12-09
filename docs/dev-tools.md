@@ -1379,7 +1379,7 @@ filters) across cutscene plans:
 - `--cutscene-probe=41,42,43`: loads each developer save, waits for the map to settle, and logs map, story, control,
   actor/object/effect counts and nearby actors.
 - `--cutscene-plan=ENTRY,...`: each entry is `save[@speed[@fps[@secs]]]` with optional `:walk=SPEC` (`wMS`, `u/d/l/rMS`,
-  `c` confirm), `:reload`, `:wait=MS`, `:confirm`, `:battle=F-G-N`, `:win`, `:label=NAME`. Writes `DIR/LABEL.csv` plus
+  `c` confirm), `:reload`, `:wait=MS`, `:forward=MS`, `:confirm`, `:noconfirm`, `:battle=F-G-N`, `:win`, `:label=NAME`. Writes `DIR/LABEL.csv` plus
   mover tracks and logs work (main minus `Gfx.WaitForPresentOnGfxThread`/`WaitForTargetFPS`), render, GPU (mean/p95/p99),
   host update/render/frame times, and still shares.
 - `--cutscene-clip=N` (with `--cutscene-clip-scale=2`): captures the first `N` rendered frames of each entry to

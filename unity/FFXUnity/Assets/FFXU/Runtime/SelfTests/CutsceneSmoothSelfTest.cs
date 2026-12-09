@@ -22,10 +22,10 @@ namespace FFXU.Runtime
     /// <item><c>--cutscene-probe=41,42,43</c>: loads each developer save, waits briefly for the map to settle,
     /// logs map/level/story/playerControl/actors/objects/effects/eventFrame, and moves on.</item>
     /// <item><c>--cutscene-plan=ENTRY,...</c>: each entry is <c>save[@speed[@fps[@secs]]]</c> (defaults: speed 2,
-    /// fps 60, secs 8; optional <c>:wait=MS</c>, <c>:forward=MS</c>, <c>:confirm</c>, <c>:label=NAME</c>,
-    /// <c>:battle=F-G-N</c>, <c>:win</c>). Measures Unity frame work/render/GPU/gap, host cadence/cost, Alpha
-    /// clamp/stall rate, and stepping (StillShare) for camera pos/rot/fov, characters, bones, map objects,
-    /// effects, sky and screen filters.</item>
+    /// fps 60, secs 8; optional <c>:walk=SPEC</c>, <c>:reload</c>, <c>:wait=MS</c>, <c>:forward=MS</c>,
+    /// <c>:confirm</c>, <c>:noconfirm</c>, <c>:label=NAME</c>, <c>:battle=F-G-N</c>, <c>:win</c>). Measures Unity
+    /// frame work/render/GPU/gap, host cadence/cost, Alpha clamp/stall rate, and stepping (StillShare) for camera
+    /// pos/rot/fov, characters, bones, map objects, effects, sky and screen filters.</item>
     /// <item><c>--cutscene-clip=N</c> (with <c>--cutscene-clip-scale=2</c>): keeps the first N rendered frames
     /// of each entry as JPEGs under <c>DIR/&lt;label&gt;/NNNN.jpg</c>.</item>
     /// </list>
@@ -247,7 +247,10 @@ namespace FFXU.Runtime
                 else if (opt.StartsWith("battle=", StringComparison.Ordinal))
                 {
                     var bp = opt.Substring(7).Split('-');
-                    if (bp.Length == 3 && int.TryParse(bp[0], out int f) && int.TryParse(bp[1], out int g) && int.TryParse(bp[2], out int n))
+                    if (bp.Length == 3
+                        && int.TryParse(bp[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int f)
+                        && int.TryParse(bp[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int g)
+                        && int.TryParse(bp[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n))
                         e.Battle = (f, g, n);
                 }
             }
