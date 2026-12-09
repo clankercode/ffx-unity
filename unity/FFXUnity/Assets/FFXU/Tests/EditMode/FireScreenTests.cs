@@ -16,8 +16,10 @@ public sealed class FireScreenTests
     {
         LiveLook.ForgetForTest();
         // lane B178: the weapon-fire tests change these statics
+        FireLook.WeaponFireEnabled = true;
         FireLook.BladeFireEnabled = true;
         FireLook.GearFireEnabled = true;
+        FireLook.Override = null;
         FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
     }
 
@@ -899,5 +901,36 @@ public sealed class FireScreenTests
         Assert.That(n, Is.InRange(3, WeaponFireTracker.MaxBladePlumes));
         float spread = Vector3.Distance(sources[0].Base, sources[n - 1].Base);
         Assert.That(spread, Is.InRange(3.5f, 7.5f), "the plumes run the fire's world length, within the blade");
+    }
+
+    [Test]
+    public void TurningOffWeaponFireOrFireLookStillRefreshesToRestoreClassicSprites()
+    {
+        // review fix: turning off FireLook.WeaponFireEnabled (e.g. ffxu.fire.tune{weapon_fire=false}) or FireLook.On
+        // skipped RefreshWeaponFires, leaving ActiveWeapons, WeaponFireTaken, and paused classic skips stale.
+        var fire = new FireReplacement();
+        int refreshes = 0;
+        fire.RefreshWeaponFires = () =>
+        {
+            refreshes++;
+            if (!FireLook.WeaponFireOn) fire.UpdateWeaponFires(Array.Empty<FireSource>(), 0);
+        };
+        var ctx = new FFXU.Runtime.Effects.Remaster.EffectContext(1f / 60f, 1.0, null, null, false, null, Matrix4x4.identity);
+        fire.UpdateWeaponFires(new[] { new FireSource { Base = Vector3.up, Radius = 1f, Height = 2f, IsWeaponFire = true } }, 1);
+        Assert.That(fire.ActiveWeaponFires, Is.EqualTo(1));
+
+        FireLook.Override = true;
+        FireLook.WeaponFireEnabled = false;
+        fire.Tick(null, ctx);
+        Assert.That(refreshes, Is.EqualTo(1), "RefreshWeaponFires runs when weapon_fire turns off");
+        Assert.That(fire.ActiveWeaponFires, Is.EqualTo(0), "stale weapon fire sources are cleared");
+
+        fire.UpdateWeaponFires(new[] { new FireSource { Base = Vector3.up, Radius = 1f, Height = 2f, IsWeaponFire = true } }, 1);
+        FireLook.WeaponFireEnabled = true;
+        FireLook.Override = false;
+        fire.Tick(null, ctx);
+        Assert.That(refreshes, Is.EqualTo(2), "RefreshWeaponFires runs when FireLook.On turns off");
+        Assert.That(fire.ActiveWeaponFires, Is.EqualTo(0), "stale weapon fire sources are cleared when fire turns off");
+        fire.Dispose();
     }
 }

@@ -491,6 +491,8 @@ namespace FFXU.Runtime.Looks.Fire
                     _weaponFires.Reset();
                     EffectReplacements.SkipWeaponFire = false;
                     EffectReplacements.NeedsWeaponFireOwners = false;
+                    EffectReplacements.WeaponFireTaken = null;
+                    if (NoteTaken(null)) EffectsRuntime.Instance?.Draw?.RequestRebuild();
                     Fire?.SuspendExtraFires();
                     ReleaseAll();
                     _lastDetectRevision = -1;
@@ -643,6 +645,8 @@ namespace FFXU.Runtime.Looks.Fire
                     Fire.ResetAnchors();
                     _weaponFires.Reset();
                     EffectReplacements.NeedsWeaponFireOwners = false;
+                    EffectReplacements.WeaponFireTaken = null;
+                    if (NoteTaken(null)) EffectsRuntime.Instance?.Draw?.RequestRebuild();
                     RoomSetupCount = 0;
                     _roomSeenIds.Clear();
                     _fpIdCache.Clear();
@@ -657,7 +661,14 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 else
                 {
-                    if (!FireLook.On || !master) ReleaseProbe();
+                    if (!FireLook.On || !master)
+                    {
+                        ReleaseProbe();
+                        _weaponFires.Reset();
+                        EffectReplacements.NeedsWeaponFireOwners = false;
+                        EffectReplacements.WeaponFireTaken = null;
+                        if (NoteTaken(null)) EffectsRuntime.Instance?.Draw?.RequestRebuild();
+                    }
                     Fire.SuspendExtraFires();
                 }
                 ReleaseAll();
