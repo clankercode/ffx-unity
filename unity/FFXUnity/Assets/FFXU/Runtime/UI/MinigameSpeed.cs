@@ -76,6 +76,7 @@ namespace FFXU.Runtime.UI
             6 => "a blitzball match",
             7 => "a challenge loop",
             8 => "a patrol",
+            9 => "the conveyor",
             _ => "none",
         };
     }
