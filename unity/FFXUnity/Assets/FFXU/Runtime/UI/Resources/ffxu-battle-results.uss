@@ -41,7 +41,7 @@
     flex-grow: 1; min-width: 60px; height: 10px; margin: 0 10px 0 4px;
     background-color: #1b363c; border-width: 1px; border-color: #345960; border-radius: 5px; overflow: hidden;
 }
-.br-bar-fill { height: 100%; width: 0; background-color: #84c8ba; border-radius: 4px; }
+.br-bar-fill { height: 100%; width: 100%; translate: -100% 0; background-color: #84c8ba; border-radius: 4px; }
 .br-pips { flex-direction: row; align-items: center; width: 92px; flex-shrink: 0; padding-left: 2px; }
 .br-pip {
     width: 10px; height: 10px; margin: 0 3px; rotate: 45deg;
@@ -57,7 +57,7 @@
 .br-ap-cell .br-amount { align-self: flex-end; transform-origin: 100% 50%; }
 .br-amount-dim, .br-amount-lit { margin: 0; padding: 0; white-space: nowrap; -unity-font-style: bold; -unity-text-align: middle-left; }
 .br-amount-dim { color: rgba(244, 245, 236, 0.26); }
-.br-amount-clip { position: absolute; left: 0; top: 0; bottom: 0; width: 0; overflow: hidden; }
+.br-amount-clip { position: absolute; left: 0; top: 0; bottom: 0; width: 0; overflow: hidden; translate: -100000px 0; }
 .br-amount-lit { position: absolute; left: 0; top: 0; bottom: 0; }
 .br-amount-edge { position: absolute; right: 0; top: 12%; bottom: 12%; width: 2px; background-color: #fff3d6; opacity: 0.9; }
 .br-ap .br-amount-dim, .br-ap .br-amount-lit { font-size: 22px; }
