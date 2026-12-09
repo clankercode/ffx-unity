@@ -893,6 +893,17 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   +0.18 ms; 0 B in spans; look 0.00003/255 at 3440×1440; EditMode 199/0/4; sweep 3/3 exact. Follow-ups:
   1. burst-only meshes still rebuild on paused frames (`PyreSmoke.TickInner`, about 0.18 ms now);
   2. the 64-fly death still fails B109's 0.5 ms/burst GPU draw gate (+1.25 ms GPU), as before B202.
+- **Offscreen passes ran with the main camera's globals** (B201 follow-ups 1, 2 and 6). **Lane B204
+  `mirror-params`** (agy; brief `docs/lanes/briefs/B204-mirror-params.md`). **Landed 279df5a1** (owner check 198;
+  Opus-high review: land with follow-ups, 1 docs fix 72e7e884, URP 6.3 parity checked line by line).
+  `OffscreenCameraGlobals` sets URP's per-camera globals (matrices with GL flip, screen/ZBuffer/ortho params, mip
+  bias, time, `_ScaleBiasRt`) for the water mirror pass and 7 hand-drawn stages (spoils, enemy preview, portraits,
+  party picker, loading view, fire probe, map); URP's own camera setup restores them; 0 B GC; dev-only
+  `--mirror-legacy-globals` for A/B. GPU probe: legacy FAILs at 50% + FSR1 and 16:9, fixed PASS 4/4 rooms; genk10
+  ×1.5 cost flat; EditMode 102/102 + 127/127; sweep 3/3 exact. Follow-ups:
+  1. stage draws still run `SeeThroughClip`/`RoomSceneryClip` with atlas-size screen UV: zero `_FfxuSceneryBounds`
+     in `BeginStudioGlobals` (check a 21:9 2D room with the results screen open);
+  2. `OffscreenCameraGlobals.Perspective` reads time per call: hoist it for looped drawers if a cost lane wants it.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

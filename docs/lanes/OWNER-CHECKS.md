@@ -1550,6 +1550,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        (Ochu) and the opening campfire: flies and their ribbons look the same as in 115 at ×1, ×2, ×4 and paused,
        and the F3 frame time is lower (zkrn03 about 3.4 ms less main-thread work).
 
+198. **Water reflections and 3D previews right at any render scale** (B204 mirror-params, 279df5a1).
+     - Remastered, Graphics › Render scale 50% with FSR 1, then 100%, at 16:9 and 21:9: Luca or Kilika water
+       reflections line up with the scenery and stay sharp, with no offset, stretch or blur band.
+     - The results-screen spoils models, the battle portraits, the party picker and the loading-screen showcase look
+       as in 116 at both scales.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
