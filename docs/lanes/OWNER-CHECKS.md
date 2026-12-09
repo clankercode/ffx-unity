@@ -1180,6 +1180,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      gate is refused, and talking to the attendant starts the match.
      Result:
 
+156. **Animation layer, part 4: the game's moves on a stand-in body** (lane B168 `anim-retarget`; landed 47ac84ea;
+     next build). A developer tool, not a feature to play with yet: later lanes put new character models on it.
+     Start the build with `--anim-standin=all` (or `--anim-standin=c001` for Tidus only) on devsave 7, then devsave
+     12 with `--battle=34,0,0`.
+     - Every character is a plain blue and skin-coloured capsule figure that walks, runs, turns and fights with the
+       game's own moves.
+     - Feet stay on the ground without much sliding; weapons sit in the figure's hand.
+     - Without the switch, nothing looks different from the last build, in both looks (F7).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

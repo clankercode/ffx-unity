@@ -1256,6 +1256,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Follow-ups: `--selftest-model-detail --md-verify-live` fails in Remastered after F7 (mesh stays smooth; also on
   build 098, not B166); `is_current_rig_file` parses each whole map; devsave 7 `--battle=8,0,4` stalls (use devsave
   12 `--battle=34,0,0`); a content-pack loader, lane 4 RigRetarget + Hips scaling, lane 8 readers.
+  **B168 `anim-retarget` landed 47ac84ea** (lane 4; Opus lane; independent Opus-high review: land with follow-ups,
+  2 fixes: props on the stand-in follow the B166 sockets, stand-ins share one mesh and material pair instead of
+  leaking them on every trim, room change and F7). Burst RetargetJob in PoseBatch (§4.2 `K⁻¹ R(G_e) O` + child swing,
+  §4.4 blend at Alpha), Hips scaled by leg length, code-built StandInHumanoid (`--anim-standin=<model>|all`). Identity
+  0.0000° (EditMode), sweep 3/3 exact, filtered EditMode 230/0/1, 4 live stand-in runs PASS; Classic cost flat, all
+  on the stand-in +0.04-0.13 ms mean (socket placement about +0.09 ms for 6 props), 0 B GC. Follow-ups for lanes 5-8:
+  socket cost (read the job output, cache the attach relation), retarget.pack p99, NPC foot slide up to 9.5% of
+  height/s (IK lane baseline), an identity test with an independent slerp reference and the single-frame 0.48°/0.52°
+  NPC peaks, unmapped helpers (tail, hair).
 
 ## Remaster look
 
