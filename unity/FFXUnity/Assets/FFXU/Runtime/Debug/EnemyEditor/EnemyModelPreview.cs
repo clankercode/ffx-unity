@@ -111,6 +111,10 @@ namespace FFXU.Runtime.DebugTools
             if (want.Length == 0) _failed = true;
         }
 
+        /// <summary>Pure fallback rule: run the synchronous command buffer only when URP has not rendered since the previous frame.</summary>
+        internal static bool ShouldUseFallback(int rpFrame, int requestedFrame, int drawnFrame, int frameCount) =>
+            rpFrame < frameCount - 1 && requestedFrame > 0 && requestedFrame < frameCount && drawnFrame < frameCount;
+
         internal void Tick(float dt, ClassicLibrary? library, bool open)
         {
             if (_disposed || !open || _modelName.Length == 0)
@@ -127,8 +131,8 @@ namespace FFXU.Runtime.DebugTools
             }
             _pivot.localRotation = Quaternion.Euler(0f, _spinAge * 360f / TurnSeconds, 0f);
 
-            bool rpActive = _rpFrame >= Time.frameCount - 1;
-            if (!rpActive && _requestedFrame > 0 && _requestedFrame < Time.frameCount && _drawnFrame < Time.frameCount)
+            int frame = Time.frameCount;
+            if (ShouldUseFallback(_rpFrame, _requestedFrame, _drawnFrame, frame))
             {
                 EnsureTarget();
                 if (BuildCommands())
@@ -139,8 +143,11 @@ namespace FFXU.Runtime.DebugTools
                     MarkDrawn();
                 }
             }
-            _renderRequested = true;
-            _requestedFrame = Time.frameCount;
+            if (_drawnFrame < frame)
+            {
+                _renderRequested = true;
+                _requestedFrame = frame;
+            }
         }
 
         internal void Release()
@@ -339,11 +346,13 @@ namespace FFXU.Runtime.DebugTools
 
         private void BeforeRendering(ScriptableRenderContext context, List<Camera> cameras)
         {
-            if (_disposed || !_renderRequested || _drawnFrame == Time.frameCount || cameras.Count == 0)
+            if (_disposed || cameras.Count == 0)
                 return;
             // lane B160: never inside the water mirror's inverted render (models inside out), only the world's
             if (!OffscreenStage.Allow(cameras)) return;
             _rpFrame = Time.frameCount;
+            if (!_renderRequested || _drawnFrame == Time.frameCount)
+                return;
             EnsureTarget();
             if (!BuildCommands()) return;
             context.ExecuteCommandBuffer(_commands!);
@@ -445,7 +454,8 @@ namespace FFXU.Runtime.DebugTools
         private static void HideFromWorld()
         {
             var cam = Camera.main;
-            if (cam != null) cam.cullingMask &= ~(1 << ShowcaseLayer);
+            if (cam != null && (cam.cullingMask & (1 << ShowcaseLayer)) != 0)
+                cam.cullingMask &= ~(1 << ShowcaseLayer);
         }
 
         private static void DestroyObject(Object obj)

@@ -536,6 +536,9 @@ pub struct View {
     /// `g_BtlCountsBattle` (`0x02310ea0`, populated as monsters die during the
     /// battle so 3D models can pre-import before the results screen opens).
     pub spoil_models: Vec<u16>,
+    /// Lane B189: the aeons of the open summon list (`None` unless the open
+    /// list is one), for `ffxu_battle_aeons` (kept out of the "FXBV" bytes).
+    pub aeons: Option<crate::aeon_preview::Preview>,
 }
 
 /// The game's live target lists (`TOBtlMakeTargetTargetBit`, lane B92).
@@ -575,16 +578,19 @@ impl Default for View {
             swap_status: SWAP_UNAVAILABLE,
             reserve: Vec::new(),
             spoil_models: Vec::new(),
+            aeons: None,
         }
     }
 }
 
-/// The overkills seen so far in the running battle (edges of `+0xf5f`).
+/// The overkills seen so far in the running battle (edges of `+0xf5f`), plus
+/// the per-battle `STATUS_ROM` cache for the Summon list preview.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overkills {
     seen: u32,
     pub count: u16,
     pub ap: u32,
+    aeon_cache: crate::aeon_preview::Cache,
 }
 
 fn list(mem: &mut impl Mem) -> [Turn; TURNS] {
@@ -1110,6 +1116,11 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         SWAP_UNAVAILABLE
     };
     let reserve = if battle_active { reserve_members(&mem) } else { Vec::new() };
+    // lane B189: the summon list's aeons, in an overlay of their own (the command checks' locals)
+    let aeons = command_list
+        .as_ref()
+        .and_then(crate::aeon_preview::summon_cells)
+        .map(|cells| crate::aeon_preview::read_cached(&mut Overlay::new(source), &cells, &mut overkills.aeon_cache));
     profile::add(profile::LIST, list_started);
     // the order as it stands: the port without the menu command
     MENU_COMMAND_SET.set(&mut mem, 0);
@@ -1149,6 +1160,7 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
         swap_status: swap,
         reserve,
         spoil_models: spoil_models(&mem),
+        aeons,
     }
 }
 
