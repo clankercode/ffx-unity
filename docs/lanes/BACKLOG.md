@@ -746,6 +746,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   6. no live 20-battle leak run of the terrain mesh;
   7. no lying-underwater picture (Echuilles found no ground and fell back to the party's feet);
   8. the aeon Arrive step fails on Luca (pre-existing on ffxu-dev).
+- **Grass on the Moonflow North Bank Road** (genk16 0350, "probably shouldn't have grass"). **Lane B199
+  `flora-rooms`** (Opus; brief `docs/lanes/briefs/B199-flora-rooms.md`). **Landed 99e6176f** (owner check 187;
+  Opus-high review: land with follow-ups, 1 fix 023b4321: the grass mask's lower hue edge 46-56°, not the lane's
+  52-62°, which cut sunlit yellow-green grass by 13-28% in Besaid). Ground materials must read as vegetation
+  (green share, cyan stone, cracked or smooth stone rejected) and sky-less, windless rooms get no ground grass; no
+  room lists. Census of 224 rooms: outdoor grassy rooms 29→22, indoor 3→0; genk16, kino04, guad00/06, dome03/07,
+  bjyt10, lchb13/14 bare; liked rooms keep 94-100% of their blades. 70/70, sweep 3/3, cost flat in bsvr00.
+  Follow-ups:
+  1. a census check listing kept ground grass within 10% of a threshold (Mi'ihen FineGrain, bsil03, mihn04);
+  2. mixed grass/dirt verge textures get no blades: grow sparse grass from the per-texel mask instead;
+  3. the indoor gate could test the ceiling's material (leaves vs rock) if a green sky-less canopy room is wanted;
+  4. `FoliageRules.MeasureTexture` allocates ~80 KB per material at room load: pool the buffers;
+  5. `tools/foliage-census.py` has no indoor gate (lchb13 3 mats offline, 0 at runtime);
+  6. mask changes should report the visible blade share, not only CPU blade counts.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
