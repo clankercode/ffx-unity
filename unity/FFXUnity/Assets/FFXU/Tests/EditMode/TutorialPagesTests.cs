@@ -416,5 +416,19 @@ namespace FFXU.Tests
                 Assert.That(CutsceneSkip.HasBlockingMenu(s), Is.True);
             }
         }
+
+        [Test]
+        public void SkipTutorialButtonLabelReflectsRebindAndIdleTickAllocatesNothing()
+        {
+            Assert.That(SkipTutorialButton.FormatLabel(UnityEngine.InputSystem.Key.End), Is.EqualTo("Skip tutorial  (End / L3)"));
+            Assert.That(SkipTutorialButton.FormatLabel(UnityEngine.InputSystem.Key.K), Is.EqualTo("Skip tutorial  (K / L3)"));
+            Assert.That(SkipTutorialButton.FormatLabel(UnityEngine.InputSystem.Key.None), Is.EqualTo("Skip tutorial  (L3)"));
+
+            var c = new SkipTutorialButton.Controller();
+            System.Func<bool> cached = () => true;
+            System.Action tick = () => c.Tick(false, false, false, cached, 1.0);
+            tick();
+            Assert.That(Allocations.Least(tick), Is.EqualTo(0));
+        }
     }
 }
