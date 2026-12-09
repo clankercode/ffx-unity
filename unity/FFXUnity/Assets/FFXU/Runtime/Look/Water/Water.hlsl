@@ -265,7 +265,12 @@ float4 FfxuWater(float3 world, float3 normal, float3 tangent, float4 uvs, float4
             below *= lerp(1, lerp(hue, 1, through), _FfxuWaterClear.y);
         }
     }
-    if (_FfxuWaterReflect.w > .5) return float4(_FfxuWaterReflect.w > 1.5 ? R.xxx : s.xxx, 1);
+    if (_FfxuWaterReflect.w > .5)
+    {
+        bool refView = _FfxuWaterReflect.w > 1.5;
+        if (refView && mode > .5 && mode < 1.5) return float4(Rbase.xxx, a);
+        return float4(refView ? R.xxx : s.xxx, 1);
+    }
 
     // Clear applies to the water body under the surface reflection (so shallow water keeps its Fresnel reflection
     // rather than attenuating R by 1 - s); total weights R + (1 - R)*sIn + (1 - R)*(1 - sIn) = 1.
