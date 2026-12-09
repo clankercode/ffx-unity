@@ -735,4 +735,18 @@ public sealed class FireScreenTests
         Assert.That(WeaponFireTracker.ClipRun(Vector3.zero, Vector3.right, 2f, blade, out t0, out t1), Is.True);
         Assert.That(t1 - t0, Is.EqualTo(4f).Within(1e-4f));
     }
+
+    [Test]
+    public void AOnePlumeBaseStaysOnItsWeapon()
+    {
+        // lane B178: a compact plume (or a blade whose clipped run was too short) stands on its gear, never metres off
+        var gear = new Bounds(new Vector3(0f, 10f, 0f), new Vector3(2f, 2f, 2f)); // 9..11 on y, -1..1 on x/z
+        Vector3 trailing = new Vector3(4f, 10f, -3f);
+        Vector3 p = WeaponFireTracker.ClampToBox(trailing, gear, WeaponFireTracker.BladeRunSlack);
+        Assert.That(p.x, Is.EqualTo(1f + WeaponFireTracker.BladeRunSlack).Within(1e-4f));
+        Assert.That(p.z, Is.EqualTo(-1f - WeaponFireTracker.BladeRunSlack).Within(1e-4f));
+        Assert.That(p.y, Is.EqualTo(10f).Within(1e-4f), "inside on y: unchanged");
+        Vector3 inside = new Vector3(0.5f, 9.5f, 0f);
+        Assert.That(WeaponFireTracker.ClampToBox(inside, gear, 0.25f), Is.EqualTo(inside), "a base on the gear stays");
+    }
 }
