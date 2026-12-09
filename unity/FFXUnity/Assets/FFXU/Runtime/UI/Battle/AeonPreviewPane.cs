@@ -36,8 +36,8 @@ namespace FFXU.Runtime.UI.Battle
         private EnemyModelPreview? _preview;
         private readonly StringBuilder _sb = new();
         private string? _language;
-        private int _version = -1, _index = -1;
-        private bool _classic, _shown, _released = true;
+        private int _version = -1, _index = -1, _modelId = -1;
+        private bool _classic, _shown, _released = true, _wantModel;
         private BattleHudView.HpState _hpState;
 
         internal VisualElement Root => _root;
@@ -140,14 +140,19 @@ namespace FFXU.Runtime.UI.Battle
             return id < FirstAeon || id > LastAeon ? null : aeons.Find(id);
         }
 
-        /// <summary>Hides the card (no summon list, a target being picked, the window shut).</summary>
-        internal void Hide()
+        /// <summary>
+        /// Hides the card (no summon list, a target being picked, the window shut). <paramref name="release"/> frees the
+        /// turning model's texture and instance: when the list closes, not on a blank cell inside it (so walking past
+        /// one does not reload the model).
+        /// </summary>
+        internal void Hide(bool release = true)
         {
-            if (!_released)
+            _wantModel = false;
+            if (release && !_released)
             {
-                // the model's texture and instance go as soon as the list closes
                 _released = true;
                 _preview?.Release();
+                _modelId = -1;
                 _model.image = null;
             }
             if (!_shown && _root.resolvedStyle.display == DisplayStyle.None) return;
@@ -215,7 +220,6 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Text(_commands, Names(text, a.Commands, a.CommandCount));
             Ui.Text(_overdrivesCaption, Label(aeons, text, AeonPreviewModel.OverdrivesCaption, "Overdrive"));
             Ui.Text(_overdrives, Names(text, a.Overdrives, a.OverdriveCount));
-            if (_preview != null) _preview.SetModel(PartyPickerState.ModelName(a.Model));
         }
 
         private static float Ratio(int value, int max) => max <= 0 ? 0 : Mathf.Clamp01((float)value / max);
@@ -259,15 +263,33 @@ namespace FFXU.Runtime.UI.Battle
             int cell = portraits != null && a.Slot >= 0 ? portraits.CellOf(a.Index) : -1;
             bool live = _portrait != null && _portrait.Show(cell);
             if (_portrait != null) Ui.Show(_portrait, live);
-            bool model = false;
+            _wantModel = !live;
             if (!live)
             {
                 _preview ??= new EnemyModelPreview(PortraitSize);
-                _preview.SetModel(PartyPickerState.ModelName(a.Model));
-                _preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
-                model = _preview.Ready && _preview.Texture != null;
-                if (model && !ReferenceEquals(_model.image, _preview.Texture)) _model.image = _preview.Texture;
+                // set only when the aeon changes: SetModel makes a new string each call
+                if (a.Model != _modelId) { _modelId = a.Model; _preview.SetModel(PartyPickerState.ModelName(a.Model)); }
             }
+            ShowAvatar(live);
+        }
+
+        /// <summary>
+        /// Every frame (from <see cref="BattleMenuView.Place"/>), not once per game update: the model turns smoothly and
+        /// at its own speed whatever the frame rate.
+        /// </summary>
+        internal void Tick()
+        {
+            if (!_wantModel || _released || _preview == null) return;
+            long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            _preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
+            ShowAvatar(false);
+            if (Measure) Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        }
+
+        private void ShowAvatar(bool live)
+        {
+            bool model = !live && _preview != null && _preview.Ready && _preview.Texture != null;
+            if (model && !ReferenceEquals(_model.image, _preview!.Texture)) _model.image = _preview.Texture;
             Ui.Show(_model, model);
             Ui.Show(_initial, !live && !model);
             PortraitKind = live ? "live" : model ? "model" : "initial";
@@ -285,12 +307,13 @@ namespace FFXU.Runtime.UI.Battle
             if (float.IsNaN(safeWidth) || safeWidth <= 0 || float.IsNaN(window.width) || window.width <= 0) return false;
             // before its first layout the card's own height is unknown: lay it out hidden first
             if (float.IsNaN(height) || height <= 0) { _root.style.visibility = Visibility.Hidden; Ui.Show(_root, true); return false; }
-            _root.style.visibility = StyleKeyword.Null;
             _party ??= safe.Q("battle-party");
             _ctb ??= safe.Q(className: "ctb-bar");
             var fit = GearPlacement.Fit(new Vector2(safeWidth, safeHeight), new Vector2(Width, height), BattleLayout.Margin, Gap,
                 window, BoxIfShown(help), BoxIfShown(_party), BoxIfShown(_ctb));
-            if (fit == null) { Placement = "none"; return false; }
+            // nowhere fits (a small or 4:3 window): hidden, never left at its last place over the turn order
+            if (fit == null) { Placement = "none"; _root.style.visibility = Visibility.Hidden; return false; }
+            _root.style.visibility = StyleKeyword.Null;
             var (pos, scale, where) = fit.Value;
             if (_root.style.left.value.value != pos.x) _root.style.left = pos.x;
             if (_root.style.top.value.value != pos.y) _root.style.top = pos.y;

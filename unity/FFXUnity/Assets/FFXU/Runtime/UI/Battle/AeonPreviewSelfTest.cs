@@ -21,9 +21,10 @@ namespace FFXU.Runtime.UI.Battle
     /// help box, the party panel or the turn order. Pictures of each aeon go to <c>--aeon-shots=DIR</c> (default
     /// <c>aeon-preview</c> under the data folder) as <c>LABEL-NN-NAME.png</c>. With <c>--aeon-classic</c> the check
     /// runs in the Classic look. <c>--aeon-cost</c> then measures the frame with the card shown and off.
-    /// Before the battle, in the field, the check opens the game's own aeon screen (Triangle › Aeons), keeps pictures
-    /// of it (<c>LABEL-game-NN-*.png</c>) and the records it draws, and each card must then equal those field values
-    /// too (<c>--aeon-no-status</c> skips this).
+    /// Before the battle, in the field, the check opens the game's own aeon screen (Triangle › Aeons) and keeps
+    /// pictures of it (<c>LABEL-game-NN-*.png</c>; nothing compares those pictures automatically), then keeps the save
+    /// records as they stood in the field, and each card must equal those field values too (<c>--aeon-no-status</c>
+    /// skips this). That second comparison reads the same <c>ply_save</c> source as the first, taken earlier.
     /// Developer builds only.
     /// </summary>
     [DefaultExecutionOrder(120)] // after Ui.LateUpdate (100) refreshes BattleData.Shared and BattleMenuView
@@ -46,7 +47,7 @@ namespace FFXU.Runtime.UI.Battle
         private bool _statusBusy;
         private int _statusShots;
 
-        /// <summary>What the game's own aeon status window showed for one aeon (Triangle › Status).</summary>
+        /// <summary>One aeon's save record as it stood in the field, before the battle (the data the game's Aeons screen draws).</summary>
         private sealed class StatusRecord
         {
             public string Name = "";
@@ -304,7 +305,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (!card.Shown || card.Index != aeon.Index) errors.Add($"the card shows {card.Index}, not aeon {aeon.Index}");
                 Compare(s, aeon, card, errors);
                 if (_status.TryGetValue(aeon.Index, out var st)) CompareStatus(aeon, st, card, errors);
-                else if (_status.Count > 0) errors.Add($"aeon {aeon.Index} has no game record");
+                else if (_status.Count > 0) errors.Add($"aeon {aeon.Index} has no field save record");
                 Clear(ui, card, errors);
             }
             string name = aeon == null ? "?" : card.NameText;
@@ -341,18 +342,18 @@ namespace FFXU.Runtime.UI.Battle
                 if (!card.StatText(i).EndsWith(" " + a.Stats[i], StringComparison.Ordinal)) errors.Add($"the card's stat {i} \"{card.StatText(i)}\"");
         }
 
-        /// <summary>The card against the game's own aeon status window for that aeon (read in the field before the battle).</summary>
+        /// <summary>The card against the aeon's field save record (taken before the battle, while the game's Aeons screen was open).</summary>
         private static void CompareStatus(AeonInfo a, StatusRecord st, AeonPreviewPane card, List<string> errors)
         {
-            if (a.MaxHp != st.MaxHp) errors.Add($"max HP {a.MaxHp} vs the game record's {st.MaxHp}");
-            if (a.MaxMp != st.MaxMp) errors.Add($"max MP {a.MaxMp} vs the game record's {st.MaxMp}");
+            if (a.MaxHp != st.MaxHp) errors.Add($"max HP {a.MaxHp} vs the field save record's {st.MaxHp}");
+            if (a.MaxMp != st.MaxMp) errors.Add($"max MP {a.MaxMp} vs the field save record's {st.MaxMp}");
             // the field values hold until the aeon is called: in battle only an aeon on the field has its own
-            if (!a.InBattle && a.Hp != st.Hp) errors.Add($"HP {a.Hp} vs the game record's {st.Hp}");
-            if (!a.InBattle && a.Mp != st.Mp) errors.Add($"MP {a.Mp} vs the game record's {st.Mp}");
-            if (a.GaugeMax != st.GaugeMax) errors.Add($"gauge max {a.GaugeMax} vs the game record's {st.GaugeMax}");
-            if (!a.InBattle && a.Gauge != st.Gauge) errors.Add($"gauge {a.Gauge} vs the game record's {st.Gauge}");
+            if (!a.InBattle && a.Hp != st.Hp) errors.Add($"HP {a.Hp} vs the field save record's {st.Hp}");
+            if (!a.InBattle && a.Mp != st.Mp) errors.Add($"MP {a.Mp} vs the field save record's {st.Mp}");
+            if (a.GaugeMax != st.GaugeMax) errors.Add($"gauge max {a.GaugeMax} vs the field save record's {st.GaugeMax}");
+            if (!a.InBattle && a.Gauge != st.Gauge) errors.Add($"gauge {a.Gauge} vs the field save record's {st.Gauge}");
             for (int i = 0; i < 8; i++)
-                if (a.Stats[i] != st.Stats[i]) errors.Add($"stat {i} {a.Stats[i]} vs the game record's {st.Stats[i]}");
+                if (a.Stats[i] != st.Stats[i]) errors.Add($"stat {i} {a.Stats[i]} vs the field save record's {st.Stats[i]}");
         }
 
         /// <summary>
@@ -414,7 +415,7 @@ namespace FFXU.Runtime.UI.Battle
                 var rec = new StatusRecord { Hp = r.Hp, MaxHp = r.MaxHp, Mp = r.Mp, MaxMp = r.MaxMp, Gauge = r.LimitCharge, GaugeMax = r.LimitChargeMax };
                 for (int k = 0; k < 8 && k < r.Stats.Length; k++) rec.Stats[k] = r.Stats[k];
                 _status[i] = rec;
-                string line = FormattableString.Invariant($"game record aeon {i} hp {rec.Hp}/{rec.MaxHp} mp {rec.Mp}/{rec.MaxMp} od {rec.Gauge}/{rec.GaugeMax} stats {string.Join(" ", rec.Stats)}");
+                string line = FormattableString.Invariant($"field save record aeon {i} hp {rec.Hp}/{rec.MaxHp} mp {rec.Mp}/{rec.MaxMp} od {rec.Gauge}/{rec.GaugeMax} stats {string.Join(" ", rec.Stats)}");
                 Debug.Log("ffx aeon-preview: " + line);
                 _log.AppendLine(line);
             }
