@@ -1277,6 +1277,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Walking, shops and battles (Thunder Plains random battles too) stay at ×2.
      Result:
 
+166. **Animation layer, part 8: everything reads the stand-ins' bones** (lane B173 `anim-readers-2`; landed
+     aa77f3cf; next build). A developer tool, like 159. Start with `--anim-standin=all` on devsave 12 with
+     `--battle=34,0,0`, then devsave 7 in the field.
+     - The turn-order portraits frame the stand-ins' heads; pyreflies rise from their bodies when one falls.
+     - A falling stand-in ragdolls with its weapon in its hand, lies on the floor, and gets back up holding it.
+     - Shadows sit under the stand-ins' feet; cloth and hair follow them.
+     - Without the switch, both looks (F7) are as in the last build.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

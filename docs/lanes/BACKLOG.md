@@ -1342,6 +1342,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   lane 7 hand IK for big NPCs' held props (n050/f099 14-15 units off), lane 8 sockets read pre-override globals and
   a non-uniform root scale (`RetargetRig.cs:510`), host cadence in battle at ×4 (late updates, `update_ms` p95
   32-50 ms), the `StateView3D.cs:2008` prop-previous guard nit, the devsave-7 room-warp "leader did not walk" flake.
+  **B173 `anim-readers-2` landed aa77f3cf** (lane 8; agy lane; Opus-medium review: land with follow-ups, 1 fix +
+  1 test 6c410166: classic ragdoll plans measure the stored meshes again, not the renderer's smoothed/draped mesh).
+  Every §2.3 bone reader on `IRigView`: ragdolls, grip and run cycle, CTB portraits, `BodySampler`/pyreflies,
+  `GameFramesMovers`, `GroundShadowView`, `LoopSubdivider`; `RetargetRigView` for stand-ins; `ClothChains` (unmapped
+  helpers follow cloth or the nearest bone; never on Classic); `BodyOverride` blended before socket reads; the
+  non-uniform root scale and the `ElementFrame` nit fixed. Filtered EditMode 277/0/2, sweep 3/3 exact, live x-boss
+  stand-in battle PASS, stand-in work 2.361 ms vs Classic 2.912. Follow-ups (lanes 9-10): FindTip, aeon bounds and
+  weapon part count still read `ActorModel`; Classic-equal fixtures should give the renderer a different mesh; x-boss
+  hand-back 0.23 vs x-left 0.03; content packs need cloth-chain tables before Game cloth mode can follow PS2 points.
 
 ## Remaster look
 
