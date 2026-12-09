@@ -68,13 +68,20 @@ Varyings Vert(Attributes i) {
 #if FFX_CLOTH
     o.cloth=0;
     if (_ClothBase.y > .5) {
-        float k=_ClothUV<2.5 ? i.colourRG.x : _ClothUV<3.5 ? i.colourBA.x : _ClothUV<4.5 ? i.uv4.x : _ClothUV<5.5 ? i.uv5.x : _ClothUV<6.5 ? i.uv6.x : i.uv7.x;
-        int n=2*(int)(_ClothBase.x + round(k));
+        float2 clothUv=_ClothUV<2.5 ? i.colourRG : _ClothUV<3.5 ? i.colourBA : _ClothUV<4.5 ? i.uv4 : _ClothUV<5.5 ? i.uv5 : _ClothUV<6.5 ? i.uv6 : i.uv7;
+        int n=2*(int)(_ClothBase.x + round(clothUv.x));
         float4 a=LOAD_TEXTURE2D(_ffx_cloth,int2(n%512,n/512));
         float4 b=LOAD_TEXTURE2D(_ffx_cloth,int2((n+1)%512,(n+1)/512));
         float4 c=lerp(a,b,_ffx_cloth_alpha);
-        o.cloth=float2(saturate(c.w),length(o.world-c.xyz)*saturate(c.w));
-        o.world=lerp(o.world,c.xyz,o.cloth.x);
+        if (_ClothBase.z > .5) {
+            // lane B158: world-space displacement transfer (e.g. Wakka c005 hair cloth onto c105 hair)
+            float w=saturate(c.w)*saturate(clothUv.y);
+            o.cloth=float2(w,length(c.xyz)*w);
+            o.world+=c.xyz*w;
+        } else {
+            o.cloth=float2(saturate(c.w),length(o.world-c.xyz)*saturate(c.w));
+            o.world=lerp(o.world,c.xyz,o.cloth.x);
+        }
     }
 #endif
     o.clip=TransformWorldToHClip(o.world);
@@ -234,7 +241,7 @@ float4 Frag(Varyings i):SV_Target {
 #endif
 #if FFX_CHARACTER
     float3 n=normalize(i.normal), light=_ffx_ambient;
-    float key=_ShadowReceive>.5 ? FfxuKeyShadow(i.world) : 1;
+    float key=_ShadowReceive>.5 ? FfxuKeyShadow(i.world, n) : 1;
     for(int k=0;k<3;k++) {float h=dot(_ffx_light_dirs[k].xyz,n)*.5+.5; light+=_ffx_light_colours[k].xyz*h*h*(k==0 ? key : 1);}
     float3 lit=Fog(min((c*_VertexColour*_MaterialColour).rgb*light,1),depth);
     #if FFX_CLOTH

@@ -571,8 +571,15 @@ Button.items-sort-btn-focused:hover {
     border-bottom-color: #2f535a;
 }
 
+.items-target-head-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+}
+
 .items-target-header {
-    margin: 0 0 4px 0;
+    margin: 0;
     padding: 0;
     font-size: 13px;
     color: #84c8ba;
@@ -615,9 +622,20 @@ Button.items-sort-btn-focused:hover {
     white-space: normal;
 }
 
+.items-target-content {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
 .items-target-list {
     flex-direction: column;
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    min-height: 0;
     overflow: hidden;
 }
 
