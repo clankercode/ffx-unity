@@ -251,6 +251,8 @@ namespace FFXU.Runtime.Looks.Hair
     internal sealed class PartyHairRootsSelfTest : MonoBehaviour
     {
         private const double StallSeconds = 15;
+        // Field and swapped HD models bind their hair driver after the room settles; the clip waits this long for it.
+        private const double ClipTargetWaitSeconds = 10;
         private static readonly int
             HairActiveId = Shader.PropertyToID("_FfxuHairActive"),
             HairDisp0Id = Shader.PropertyToID("_FfxuHairDisp0"),
@@ -428,6 +430,15 @@ namespace FFXU.Runtime.Looks.Hair
                 yield return CaptureCloseUpClip(host, world, clipDir, targetModel, clipSec);
             }
 
+            // Review fix (B198): the first field phase sampled before any party model had bound its hair driver
+            // ("0 party hair actors sampled" on kino07 and HD kami01); wait for one first, as the clip does.
+            double hairUntil = Time.realtimeSinceStartupAsDouble + ClipTargetWaitSeconds;
+            while (!AnyPartyHairBound(host, world) && Time.realtimeSinceStartupAsDouble < hairUntil)
+            {
+                Progress("waiting for party hair");
+                yield return null;
+            }
+
             foreach (bool classic in looks)
             {
                 if (!LiveLook.Pinned) LiveLook.Set(classic, "selftest-hair-roots");
@@ -488,34 +499,59 @@ namespace FFXU.Runtime.Looks.Hair
                 Finish(true, $"hair roots measured ({mode}, map={world.MapLevel})");
         }
 
+        private static bool AnyPartyHairBound(GameHost host, StateView3D world)
+        {
+            var actors = host.View.Actors();
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i].Actor;
+                if (!actors[i].Shown || a.Hidden != 0 || a.Parent >= 0) continue;
+                string model = a.Model ?? "";
+                string visual = world.VisualModelName(a.Slot) ?? model;
+                if (PartyHairProfile.ForModel(visual) == null && PartyHairProfile.ForModel(model) == null) continue;
+                var inst = world.ActorModel(a.Slot);
+                if (inst?.HairInfo != null && inst.HairRenderer != null) return true;
+            }
+            return false;
+        }
+
         private IEnumerator CaptureCloseUpClip(GameHost host, StateView3D world, string dir, string targetModel, float seconds)
         {
             string fullDir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
             Directory.CreateDirectory(fullDir);
 
-            // Locate target actor with HairInfo + HairRenderer
+            // Locate target actor with HairInfo + HairRenderer. Review fix (B198): field models (and swapped HD models)
+            // bind their hair a few frames to seconds after the room settles, so a single look missed every field clip;
+            // keep looking for up to ClipTargetWaitSeconds before giving up.
             Transform? headBone = null;
             PartyHairMeshInfo? info = null;
-            var actors = host.View.Actors();
-            for (int i = 0; i < actors.Count; i++)
+            double findUntil = Time.realtimeSinceStartupAsDouble + ClipTargetWaitSeconds;
+            while (true)
             {
-                var f = actors[i];
-                if (!f.Shown || f.Actor.Hidden != 0 || f.Actor.Parent >= 0) continue;
-                string m = f.Actor.Model ?? "";
-                string vis = world.VisualModelName(f.Actor.Slot) ?? m;
-                if (!m.Equals(targetModel, StringComparison.OrdinalIgnoreCase) && !vis.Equals(targetModel, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var inst = world.ActorModel(f.Actor.Slot);
-                if (inst?.HairInfo != null && inst.HairRenderer != null)
+                var actors = host.View.Actors();
+                for (int i = 0; i < actors.Count; i++)
                 {
-                    var bones = inst.HairRenderer.bones;
-                    if (bones != null && (uint)inst.HairInfo.HeadUnityBone < (uint)bones.Length)
+                    var f = actors[i];
+                    if (!f.Shown || f.Actor.Hidden != 0 || f.Actor.Parent >= 0) continue;
+                    string m = f.Actor.Model ?? "";
+                    string vis = world.VisualModelName(f.Actor.Slot) ?? m;
+                    if (!m.Equals(targetModel, StringComparison.OrdinalIgnoreCase) && !vis.Equals(targetModel, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var inst = world.ActorModel(f.Actor.Slot);
+                    if (inst?.HairInfo != null && inst.HairRenderer != null)
                     {
-                        headBone = bones[inst.HairInfo.HeadUnityBone];
-                        info = inst.HairInfo;
-                        break;
+                        var bones = inst.HairRenderer.bones;
+                        if (bones != null && (uint)inst.HairInfo.HeadUnityBone < (uint)bones.Length)
+                        {
+                            headBone = bones[inst.HairInfo.HeadUnityBone];
+                            info = inst.HairInfo;
+                            break;
+                        }
                     }
                 }
+                if (headBone != null || Time.realtimeSinceStartupAsDouble >= findUntil) break;
+                Progress($"waiting for clip target {targetModel}");
+                yield return null;
             }
 
             if (headBone == null || info == null)
