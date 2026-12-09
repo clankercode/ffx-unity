@@ -192,6 +192,7 @@ namespace FFXU.Runtime.DebugTools
         {
             var host = GameHost.Instance;
             if (host == null || !host.Started || host.Game == null) return;
+            if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
             var keys = Keyboard.current;
             var pad = Gamepad.current;
             if (_job != null)

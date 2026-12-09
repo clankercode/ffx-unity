@@ -725,6 +725,7 @@ namespace FFXU.Runtime.DebugTools
 
         private bool HandleOpenInput(Keyboard? kb, Gamepad? gp)
         {
+            if (BugReports.Active) return false; // lane B183: the bug report box owns all input while open
             // Sync Search focus state with UI Toolkit focus (mouse clicks in/out of search field).
             bool searchFocused = IsSearchFocused();
             if (searchFocused && _inputState != RoomGraphInputState.Search)
