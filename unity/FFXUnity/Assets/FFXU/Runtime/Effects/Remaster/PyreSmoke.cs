@@ -136,7 +136,8 @@ namespace FFXU.Runtime.Effects.Remaster
         private Camera _builtCam;
         private Vector3 _builtCamPos;
         private Quaternion _builtCamRot;
-        private float _builtViewHeight, _builtNear;
+        private float _builtViewHeight, _builtNear, _builtAspect;
+        private int _builtPixelWidth, _builtPixelHeight;
         private int _vertexCount, _indexCount;
         private Mesh _mesh;
         private Material _material;
@@ -156,6 +157,8 @@ namespace FFXU.Runtime.Effects.Remaster
         internal int Vertices => _vertexCount;
         internal int Indices => _indexCount;
         internal long Builds { get; private set; }
+        /// <summary>Burst-only ticks that kept the last mesh because the game was paused and nothing changed (lane B207).</summary>
+        internal long PausedBuildsSkipped { get; private set; }
         public int MostLights { get; private set; }
         /// <summary>Lane B197: placed flies left out of the last build, wholly outside the view.</summary>
         public int PlacedCulled { get; private set; }
@@ -829,13 +832,21 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             if (_placedActiveCount == 0)
             {
+                _placedDirty = false;
+                var camera = c.Camera;
+                if (!any || camera == null) { _vertexCount = _indexCount = 0; _meshDirty = false; _builtValid = false; return; }
+                Hook();
+                // lane B207 (B79's rule for the burst-only path too): a paused frame keeps the last mesh when nothing it
+                // was built from changed. Burst ages stop with the clock; a new or ended burst (Play, Kill, MakeRoom)
+                // clears _builtValid; the camera's pose, projection, pixel size and gamma (F7, a resize, a render scale or
+                // speed change) are CameraChanged's; the jobs/managed switch is _builtByJobs.
+                if (c.Dt <= 0f && !_meshDirty && _builtByJobs == UseJobs && !CameraChanged(camera, c.Gamma))
+                {
+                    PausedBuildsSkipped++;
+                    return;
+                }
                 _vertexCount = _indexCount = 0;
                 _meshDirty = false;
-                _placedDirty = false;
-                if (!any) { _builtValid = false; return; }
-                var camera = c.Camera;
-                if (camera == null) { _builtValid = false; return; }
-                Hook();
                 Build(camera, c.Gamma);
                 return;
             }
@@ -1022,6 +1033,10 @@ namespace FFXU.Runtime.Effects.Remaster
             if (!_builtValid || !ReferenceEquals(camera, _builtCam) || gamma != _builtGamma) return true;
             var eye = camera.transform;
             if (eye.position != _builtCamPos || eye.rotation != _builtCamRot) return true;
+            // lane B207: the pixel size and aspect too (a resize or render scale change while paused; the placed flies'
+            // frustum cull reads the aspect)
+            if (camera.pixelWidth != _builtPixelWidth || camera.pixelHeight != _builtPixelHeight || camera.aspect != _builtAspect)
+                return true;
             return ViewHeight(camera) != _builtViewHeight || camera.nearClipPlane != _builtNear;
         }
 
@@ -1034,6 +1049,9 @@ namespace FFXU.Runtime.Effects.Remaster
             _builtCamRot = eye.rotation;
             _builtViewHeight = ViewHeight(camera);
             _builtNear = camera.nearClipPlane;
+            _builtPixelWidth = camera.pixelWidth;
+            _builtPixelHeight = camera.pixelHeight;
+            _builtAspect = camera.aspect;
             _builtGamma = gamma;
         }
 
