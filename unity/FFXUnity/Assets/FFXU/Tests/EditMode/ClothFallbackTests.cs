@@ -818,5 +818,45 @@ namespace FFXU.Tests.EditMode
             TestContext.WriteLine($"census: {parts} parts, {transfers} transfers, {fallbacks} with a C# cloth, {autoPinned} pinned at their bone");
             Assert.That(parts, Is.GreaterThan(0));
         }
+
+        [Test]
+        public void ClearCachesDisposesNativeBuffersAndAllowsReallocation()
+        {
+            var t = Sheet(3, 4);
+            var st = Rig(t, out _);
+            JobStep(st, 1f / 60f);
+            Assert.IsTrue(ClothFallbackJob.HasBuffers, "native buffers created by Run");
+            ClothFallback.ClearCaches();
+            Assert.IsFalse(ClothFallbackJob.HasBuffers, "ClearCaches disposes all persistent native buffers");
+            JobStep(st, 1f / 60f);
+            Assert.IsTrue(ClothFallbackJob.HasBuffers, "subsequent Run reallocates cleanly");
+            for (int i = 0; i < t.Count; i++) Assert.IsTrue(float.IsFinite(st.X[i].x + st.X[i].y + st.X[i].z));
+        }
+
+        [Test]
+        public void PruneClearsDestroyedMeshesAcrossTwentyRoomChanges()
+        {
+            ClothFallback.ClearCaches();
+            for (int room = 0; room < 20; room++)
+            {
+                var mesh = new Mesh { name = $"room-{room}-cloth" };
+                mesh.SetVertices(new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1), new Vector3(1, 0, 1) });
+                mesh.SetUVs(2, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(2, 0), new Vector2(3, 0) });
+                mesh.SetColors(new[] { new Color(0.2f, 0, 0, 1), new Color(0.2f, 0, 0, 1), Color.white, Color.white });
+                mesh.SetTriangles(new[] { 0, 2, 1, 1, 2, 3 }, 0);
+                var go = new GameObject($"room-{room}-actor");
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                var item = new ClothView.Binding { Renderer = mr, Submesh = 0, Surface = new ClothView.Surface(0, 0, 0, 4, 2) };
+                var st = ClothFallback.Prepare(item, new List<ClothView.Binding> { item });
+                Assert.IsNotNull(st);
+                JobStep(st!, 1f / 60f);
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                ClothFallback.Prune();
+                var counts = ClothFallback.CacheCounts();
+                Assert.AreEqual((0, 0, 0), counts, $"room {room}: destroyed meshes pruned without leaking");
+            }
+        }
     }
 }

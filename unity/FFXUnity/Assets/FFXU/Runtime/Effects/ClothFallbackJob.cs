@@ -54,7 +54,9 @@ namespace FFXU.Runtime.Effects
         private static bool _hooked;
         // the topologies packed last time, in order: their constants are not copied again while the list holds
         private static readonly List<ClothFallback.Topology> _packed = new();
-        private static readonly List<int> _packedSlot = new(), _packedEdge = new();
+
+        internal static bool HasBuffers => _tasks.IsCreated;
+        internal static void ClearPacked() => _packed.Clear();
 
         /// <summary>Surfaces of this frame (filled by the caller, then <see cref="Run"/>).</summary>
         internal static readonly List<ClothFallback.State> Batch = new();
@@ -88,7 +90,7 @@ namespace FFXU.Runtime.Effects
 
             bool same = !grown && _packed.Count == n;
             for (int k = 0; same && k < n; k++) same = ReferenceEquals(_packed[k], Batch[k].Topo);
-            if (!same) { _packed.Clear(); _packedSlot.Clear(); _packedEdge.Clear(); }
+            if (!same) _packed.Clear();
 
             var x = _x.Reinterpret<Vector3>(); var v = _v.Reinterpret<Vector3>(); var sp = _skinPrev.Reinterpret<Vector3>();
             var m4 = _matrices.Reinterpret<Matrix4x4>();
@@ -109,7 +111,7 @@ namespace FFXU.Runtime.Effects
                     NativeArray<int>.Copy(t.EdgeA, 0, _edgeA, edge, ec);
                     NativeArray<int>.Copy(t.EdgeB, 0, _edgeB, edge, ec);
                     NativeArray<float>.Copy(t.EdgeLen, 0, _edgeLen, edge, ec);
-                    _packed.Add(t); _packedSlot.Add(slot); _packedEdge.Add(edge);
+                    _packed.Add(t);
                 }
                 bool start = BatchStart[k];
                 if (!start)
@@ -169,13 +171,14 @@ namespace FFXU.Runtime.Effects
             Application.quitting += Dispose;
 #if UNITY_EDITOR
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += Dispose;
+            UnityEditor.EditorApplication.quitting += Dispose;
 #endif
         }
 
         /// <summary>Frees the shared buffers (on quit, before a domain reload, and when the caches are cleared).</summary>
         internal static void Dispose()
         {
-            _packed.Clear(); _packedSlot.Clear(); _packedEdge.Clear();
+            _packed.Clear();
             Free(ref _tasks); Free(ref _results); Free(ref _rest); Free(ref _x); Free(ref _v); Free(ref _p); Free(ref _skin);
             Free(ref _skinPrev); Free(ref _capA); Free(ref _capB); Free(ref _weights); Free(ref _flags); Free(ref _anchor);
             Free(ref _edgeA); Free(ref _edgeB); Free(ref _tether); Free(ref _edgeLen); Free(ref _capR); Free(ref _matrices);

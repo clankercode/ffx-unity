@@ -584,7 +584,7 @@ namespace FFXU.Runtime.Effects
             return st;
         }
 
-        private static void Prune()
+        internal static void Prune()
         {
             var dead = new List<(Mesh, int, int, int, int)>();
             foreach (var k in Topologies.Keys) if (k.Mesh == null) dead.Add(k);
@@ -592,9 +592,22 @@ namespace FFXU.Runtime.Effects
             var deadB = new List<(Mesh, ulong)>();
             foreach (var k in Bodies.Keys) if (k.Mesh == null) deadB.Add(k);
             foreach (var k in deadB) Bodies.Remove(k);
+            var deadW = new List<Mesh>();
+            foreach (var m in WarnedUnreadable) if (m == null) deadW.Add(m);
+            foreach (var m in deadW) WarnedUnreadable.Remove(m);
+            if (dead.Count > 0) ClothFallbackJob.ClearPacked();
         }
 
-        internal static void ClearCaches() { Topologies.Clear(); Bodies.Clear(); }
+        internal static (int Topologies, int Bodies, int Warned) CacheCounts() =>
+            (Topologies.Count, Bodies.Count, WarnedUnreadable.Count);
+
+        internal static void ClearCaches()
+        {
+            Topologies.Clear();
+            Bodies.Clear();
+            WarnedUnreadable.Clear();
+            ClothFallbackJob.Dispose();
+        }
 
         private static Topology? BuildFromMesh(Mesh mesh, int submesh, ClothView.Surface s)
         {

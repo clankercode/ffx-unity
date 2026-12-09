@@ -378,6 +378,7 @@ namespace FFXU.Runtime.Effects
             {
                 foreach (var f in _frames) f.Valid = false;
                 _clusterFilters.Clear();
+                ClothFallback.Prune();
                 _roomGeneration++;
                 _level = world.MapLevel;
             }
@@ -1545,6 +1546,6 @@ namespace FFXU.Runtime.Effects
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
         private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
-        public void Dispose() { _clusterFilters.Clear(); if (_texture) UnityEngine.Object.Destroy(_texture); }
+        public void Dispose() { _clusterFilters.Clear(); _fallback.Clear(); ClothFallbackJob.Dispose(); if (_texture) UnityEngine.Object.Destroy(_texture); }
     }
 }
