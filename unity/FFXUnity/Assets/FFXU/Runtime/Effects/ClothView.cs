@@ -313,6 +313,8 @@ namespace FFXU.Runtime.Effects
         public (int Surfaces, int Slots, float MaxStretch, float MaxSpeed, int Snaps, int Handoffs) FallbackShown { get; private set; }
         /// <summary>Lane B194: highest edge stretch and slot speed (bind units/s) the C# cloth reached since the last reset.</summary>
         public float FallbackPeakStretch, FallbackPeakSpeed;
+        /// <summary>Edge-steps measured and how many were stretched (self-test diagnostics, reset by the test).</summary>
+        public long FallbackEdges, FallbackStretched;
         public int Updates { get; private set; }
         public int Late { get; private set; }
         public int MovingUpdates { get; private set; }
@@ -678,6 +680,7 @@ namespace FFXU.Runtime.Effects
                 slots += st.Topo.Free;
                 if (st.Snapped) snaps++;
                 stretch = Mathf.Max(stretch, st.MaxStretch);
+                FallbackEdges += st.Edges; FallbackStretched += st.Stretched;
                 speed = Mathf.Max(speed, st.MaxSpeed);
             }
             FallbackPeakStretch = Mathf.Max(FallbackPeakStretch, stretch);

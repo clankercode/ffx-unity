@@ -56,6 +56,8 @@ namespace FFXU.Runtime.Effects
         internal const float MaxSpeedBind = 600f;
         /// <summary>Kept away from a body capsule (bind units).</summary>
         internal const float CollisionMargin = 0.08f;
+        /// <summary>An edge longer than this times its rest (or skinned) length counts as stretched in the diagnostics.</summary>
+        internal const float StretchedRatio = 1.3f;
 
         private static HashSet<string> ParseForced(string? arg)
         {
@@ -388,6 +390,8 @@ namespace FFXU.Runtime.Effects
             public Vector3[] Offset = Array.Empty<Vector3>();
             // diagnostics of the last step
             public float MaxStretch, MaxSpeed;
+            /// <summary>Edges measured in the last step and how many were over <see cref="StretchedRatio"/> (diagnostics).</summary>
+            public int Edges, Stretched;
             public bool Snapped;
         }
 
@@ -794,6 +798,7 @@ namespace FFXU.Runtime.Effects
         {
             var t = st.Topo!;
             float stretch = 0f;
+            int edges = 0, over = 0;
             for (int e = 0; e < t.EdgeA.Length; e++)
             {
                 // an edge between two pins follows the skin, not the cloth
@@ -802,8 +807,12 @@ namespace FFXU.Runtime.Effects
                 // in some poses (shoulders), and cloth that follows it is not over-stretched
                 float rest = Mathf.Max(t.EdgeLen[e] * st.Scale, Vector3.Distance(st.Skin[t.EdgeA[e]], st.Skin[t.EdgeB[e]]));
                 if (rest <= 1e-6f) continue;
-                stretch = Mathf.Max(stretch, Vector3.Distance(st.X[t.EdgeA[e]], st.X[t.EdgeB[e]]) / rest);
+                float r = Vector3.Distance(st.X[t.EdgeA[e]], st.X[t.EdgeB[e]]) / rest;
+                stretch = Mathf.Max(stretch, r);
+                edges++;
+                if (r > StretchedRatio) over++;
             }
+            st.Edges = edges; st.Stretched = over;
             float speed = 0f;
             for (int i = 0; i < t.Count; i++) if (t.Rep[i] >= 0 && !t.Pinned[i]) speed = Mathf.Max(speed, st.V[i].magnitude);
             st.MaxStretch = stretch;
