@@ -116,7 +116,7 @@ namespace FFXU.Runtime.Looks.Water
         /// from a run in which no mirror was ever drawn: what Classic after the mirror must still look like.
         /// </summary>
         internal static bool MirrorHeld;
-        internal Vector2Int MirrorSize => _rt != null ? new Vector2Int(_rt.width, _rt.height) : Vector2Int.zero;
+        internal Vector2Int MirrorSize => _mirrorSize;
         /// <summary>Lane B127: the last frame the visibility test kept the mirror from drawing (the water is hidden).</summary>
         internal int HiddenFrame { get; private set; } = -1;
         /// <summary>Lane B127: the last visibility result (the share of the view where water shows; -1 none yet).</summary>
@@ -150,7 +150,8 @@ namespace FFXU.Runtime.Looks.Water
             ReflectId = Shader.PropertyToID("_FfxuWaterReflect"), ClearId = Shader.PropertyToID("_FfxuWaterClear"),
             SeaId = Shader.PropertyToID("_FfxuWaterSea"), BoundsId = Shader.PropertyToID("_FfxuWaterBounds"),
             SeaExtraId = Shader.PropertyToID("_FfxuWaterSeaExtra"),
-            MirrorId = Shader.PropertyToID("_FfxuWaterMirror"), ShadowId = Shader.PropertyToID("_FfxuShadow");
+            MirrorId = Shader.PropertyToID("_FfxuWaterMirror"), ShadowId = Shader.PropertyToID("_FfxuShadow"),
+            SeeFromId = Shader.PropertyToID("_ffxu_see_from"), WorldSpaceCameraPosId = Shader.PropertyToID("_WorldSpaceCameraPos");
         internal const string Keyword = "FFXU_WATER_CLEAR";
 
         private readonly List<Material> _materials = new();
@@ -169,13 +170,12 @@ namespace FFXU.Runtime.Looks.Water
         private string _level = "";
         private int _parts = -1;
         private IReadOnlyList<ClassicLibrary.Part>? _partsRef;
-        private bool _mirroredScanned, _renderingMirror;
+        private bool _mirroredScanned;
         private (WaterLook Look, WaterRules.Clarity Clarity, int Debug) _applied = ((WaterLook)(-1), default, -1);
 
         private Camera? _mirror;
-        private UniversalAdditionalCameraData? _mirrorData;
-        private RenderTexture? _rt;
-        private UniversalRenderPipeline.SingleCameraRequest? _request;
+        private Vector2Int _mirrorSize;
+        private MirrorPass? _mirrorPass;
         private Camera? _mainCam;
         private UniversalAdditionalCameraData? _mainCamData;
         private bool _mainDepthRequested;
@@ -196,7 +196,6 @@ namespace FFXU.Runtime.Looks.Water
         private Vector4 _rect;
         private readonly Vector4[] _clipA = new Vector4[16], _clipB = new Vector4[16];
         private readonly UnityEngine.Rendering.ProfilingSampler _sampler = new UnityEngine.Rendering.ProfilingSampler("FFXU water mirror");
-        private UnityEngine.Events.UnityAction _beforeRender = null!;
         private Action<ScriptableRenderContext, Camera> _beginCamera = null!, _endCamera = null!;
         private Action<bool> _lookChanged = null!;
 
@@ -212,17 +211,16 @@ namespace FFXU.Runtime.Looks.Water
         private void Awake()
         {
             Instance = this;
-            _beforeRender = BeforeRender;
             _beginCamera = BeginCamera;
             _endCamera = (_, camera) => { if (camera == StateView3D.ClassicCamera) RequestVisibility(); };
             _lookChanged = OnLookChanged;
             _visDone = OnVisibility;
-            Application.onBeforeRender += _beforeRender;
             RenderPipelineManager.beginCameraRendering += _beginCamera;
             RenderPipelineManager.endCameraRendering += _endCamera;
             LiveLook.Changed += _lookChanged;
             Shader.SetGlobalFloat(MirrorId, 0);
             Shader.SetGlobalTexture(ReflectionId, Texture2D.blackTexture);
+            _mirrorPass = new MirrorPass(_sampler);
             var visShader = Resources.Load<Shader>("WaterVisibility");
             if (visShader != null && SystemInfo.supportsAsyncGPUReadback)
             {
@@ -234,14 +232,13 @@ namespace FFXU.Runtime.Looks.Water
 
         private void OnDestroy()
         {
-            Application.onBeforeRender -= _beforeRender;
             RenderPipelineManager.beginCameraRendering -= _beginCamera;
             RenderPipelineManager.endCameraRendering -= _endCamera;
             LiveLook.Changed -= _lookChanged;
             SyncCameraDepth(false);
             ClearRoom();
             if (_mirror != null) Destroy(_mirror.gameObject);
-            if (_rt != null) { _rt.Release(); Destroy(_rt); }
+            _mirrorPass = null;
             CoreUtils.Destroy(_visMat);
             _visMat = null;
             _visPass?.Dispose();
@@ -300,6 +297,7 @@ namespace FFXU.Runtime.Looks.Water
             _applied = ((WaterLook)(-1), default, -1);
             _wasPlanar = false;
             _visWanted = false;
+            _mirrorSize = Vector2Int.zero;
             ResetVisibility();
         }
 
@@ -472,7 +470,12 @@ namespace FFXU.Runtime.Looks.Water
 
         private void OnLookChanged(bool classic) => Sync();
 
-        private void LateUpdate() => Sync();
+        private void LateUpdate()
+        {
+            long t = BenchProbe.Begin();
+            Sync();
+            BenchProbe.End("water/sync", t);
+        }
 
         private void Sync()
         {
@@ -564,26 +567,28 @@ namespace FFXU.Runtime.Looks.Water
             Shader.SetGlobalVector(SeaExtraId, sea.ToExtraVector());
         }
 
-        // ---- the mirror ---------------------------------------------------------------------------------------------------
+        // ---- the mirror (lane B201: in-RenderGraph pass on ClassicCamera, eliminating SubmitRenderRequest) ------------
 
-        private void BeforeRender()
+        private bool PrepareMirrorPass(ScriptableRenderContext context, Camera main, UniversalAdditionalCameraData mainData)
         {
-            if (_renderingMirror || MirrorFrame == Time.frameCount || HiddenFrame == Time.frameCount) return;
+            if (_mirrorPass == null || MirrorFrame == Time.frameCount || HiddenFrame == Time.frameCount) return false;
+            long tBefore = BenchProbe.Begin();
             // re-sync in case F7 or a UI Toolkit click changed the setting after LateUpdate
             Sync();
             _visWanted = false;
-            if (!OnDemandRendering.willCurrentFrameRender) return;
+            if (!OnDemandRendering.willCurrentFrameRender) { BenchProbe.End("water/before_render", tBefore); return false; }
             if (Media.MovieView.Instance is { PictureVisible: true } || IsUnderwater)
             {
                 _wasPlanar = false;
-                return;
+                BenchProbe.End("water/before_render", tBefore);
+                return false;
             }
-            var main = StateView3D.ClassicCamera;
             if (_plane is not { } plane || Look != WaterLook.ClearReflections || Method != WaterReflectionMethod.Planar
-                || main == null || !main.isActiveAndEnabled || main.pixelWidth <= 0 || main.pixelHeight <= 0 || MirrorHeld)
+                || !main.isActiveAndEnabled || main.pixelWidth <= 0 || main.pixelHeight <= 0 || MirrorHeld)
             {
                 _wasPlanar = false;
-                return;
+                BenchProbe.End("water/before_render", tBefore);
+                return false;
             }
             if (!_wasPlanar || main.pixelWidth != _lastPixelW || main.pixelHeight != _lastPixelH)
             {
@@ -592,7 +597,7 @@ namespace FFXU.Runtime.Looks.Water
                 _lastPixelW = main.pixelWidth;
                 _lastPixelH = main.pixelHeight;
             }
-            if (!Wanted(main, plane)) { _visWanted = false; return; }
+            if (!Wanted(main, plane)) { _visWanted = false; BenchProbe.End("water/before_render", tBefore); return false; }
             // lane B127: the visibility test runs with the world camera this frame; its result comes back a frame or two
             // late. A camera cut starts over (drawn), so a new view's first frame has its mirror.
             _visWanted = _visPass != null && VisibilityGate;
@@ -605,20 +610,73 @@ namespace FFXU.Runtime.Looks.Water
                 HiddenFrame = Time.frameCount;
                 _shownSince = float.NaN;
                 _fadeIn = true;
-                return;
+                BenchProbe.End("water/before_render", tBefore);
+                return false;
             }
             // back after being hidden: fade in from the game's own look (never a stale or black mirror)
             _shownSince = WaterRules.ShownSince(_shownSince, _fadeIn, Time.unscaledTime);
             _fadeIn = true;
             MirrorStrength = WaterRules.Fade(Time.unscaledTime - _shownSince);
-            bool rendered;
+
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            using (new ProfilingScope(_sampler))
-                rendered = RenderMirror(main, plane);
-            MirrorMs = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            // the water may read it this frame only if the mirror actually drew
-            if (rendered) Shader.SetGlobalVector(PlaneId, new Vector4(plane.Height, 1, PlaneReach, MirrorStrength));
+            bool enqueued = EnqueueMirror(context, main, mainData, plane);
+            long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - started;
+            MirrorMs = elapsed * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            BenchProbe.AddTicks("water/mirror", elapsed);
+            // the water may read it this frame only if the mirror pass was enqueued
+            if (enqueued) Shader.SetGlobalVector(PlaneId, new Vector4(plane.Height, 1, PlaneReach, MirrorStrength));
             else MirrorStrength = 1;
+            BenchProbe.End("water/before_render", tBefore);
+            return enqueued;
+        }
+
+        private bool EnqueueMirror(ScriptableRenderContext context, Camera main, UniversalAdditionalCameraData mainData, WaterRules.Plane plane)
+        {
+            float scale = Quality == 0 ? .25f : .5f;
+            var size = WaterRules.ReflectionSize(main.pixelWidth, main.pixelHeight, scale);
+            var cam = MirrorCamera();
+            int mask = Probe == 1 ? 0 : main.cullingMask;
+            cam.cullingMask = mask;
+            cam.nearClipPlane = main.nearClipPlane;
+            cam.farClipPlane = main.farClipPlane;
+            cam.fieldOfView = main.fieldOfView;
+            cam.aspect = main.aspect;
+            var mirror = WaterRules.Mirror(plane.Height);
+            var view = main.worldToCameraMatrix * mirror;
+            var eye = main.transform.position;
+            var mirrorEye = new Vector3(eye.x, 2 * plane.Height - eye.y, eye.z);
+            cam.transform.SetPositionAndRotation(mirrorEye, main.transform.rotation);
+            cam.worldToCameraMatrix = view;
+            var proj = main.projectionMatrix;
+            cam.projectionMatrix = proj;
+            // the near plane on the water: nothing under the surface shows in the mirror
+            var cpos = view.MultiplyPoint(new Vector3(0, plane.Height, 0));
+            var cnormal = view.MultiplyVector(Vector3.up).normalized;
+            var oblique = cam.CalculateObliqueMatrix(new Vector4(cnormal.x, cnormal.y, cnormal.z, -Vector3.Dot(cpos, cnormal)));
+            cam.projectionMatrix = oblique;
+            // lane B127: cull to the part of the view the water covers (what can show in it, with the ripple's margin)
+            cam.cullingMatrix = WaterRules.CullingFor(_rect, proj) * view;
+
+            if (!cam.TryGetCullingParameters(out var cullParams)) return false;
+            // Mirror draws no shadows and no lighting probes: skip shadow-caster culling.
+            cullParams.cullingOptions &= ~CullingOptions.ShadowCasters;
+
+            long tCull = BenchProbe.Begin();
+            LowCulled = Probe == 1 ? 0 : CullSmall(main, plane, size.y, Quality == 0 ? LowCullPixels : 0);
+            CullingResults cullResults;
+            try { cullResults = context.Cull(ref cullParams); }
+            finally
+            {
+                for (int i = 0; i < _culled.Count; i++) if (_culled[i] != null) _culled[i].forceRenderingOff = false;
+                _culled.Clear();
+            }
+            BenchProbe.End("water/cull", tCull);
+
+            _mirrorSize = size;
+            _mirrorPass!.Prepare(cam, cullResults, mask, size, main.backgroundColor, view, oblique, mirrorEye);
+            mainData.scriptableRenderer.EnqueuePass(_mirrorPass);
+            MirrorFrame = Time.frameCount;
+            return true;
         }
 
         /// <summary>Lane B127: the visibility test starts over (a new room, a camera cut): the mirror draws at once.</summary>
@@ -669,75 +727,6 @@ namespace FFXU.Runtime.Looks.Water
             return coverage >= WaterRules.MinScreenCoverage;
         }
 
-        private bool RenderMirror(Camera main, WaterRules.Plane plane)
-        {
-            float scale = Quality == 0 ? .25f : .5f;
-            var size = WaterRules.ReflectionSize(main.pixelWidth, main.pixelHeight, scale);
-            if (_rt == null || !_rt.IsCreated() || _rt.width != size.x || _rt.height != size.y)
-            {
-                if (_rt != null) { Shader.SetGlobalTexture(ReflectionId, Texture2D.blackTexture); _rt.Release(); Destroy(_rt); }
-                _rt = new RenderTexture(new RenderTextureDescriptor(size.x, size.y, GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormat.D24_UNorm_S8_UInt))
-                    { name = "FFXU water mirror", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-                if (!_rt.Create()) { _rt.Release(); Destroy(_rt); _rt = null; return false; }
-                _request = null;
-            }
-            var cam = MirrorCamera();
-            cam.cullingMask = Probe == 1 ? 0 : main.cullingMask;
-            cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = main.backgroundColor;
-            cam.nearClipPlane = main.nearClipPlane;
-            cam.farClipPlane = main.farClipPlane;
-            cam.fieldOfView = main.fieldOfView;
-            cam.aspect = main.aspect;
-            cam.allowHDR = false;
-            cam.allowMSAA = false;
-            var mirror = WaterRules.Mirror(plane.Height);
-            var view = main.worldToCameraMatrix * mirror;
-            var eye = main.transform.position;
-            cam.transform.SetPositionAndRotation(new Vector3(eye.x, 2 * plane.Height - eye.y, eye.z), main.transform.rotation);
-            cam.worldToCameraMatrix = view;
-            var proj = main.projectionMatrix;
-            cam.projectionMatrix = proj;
-            // the near plane on the water: nothing under the surface shows in the mirror
-            var cpos = view.MultiplyPoint(new Vector3(0, plane.Height, 0));
-            var cnormal = view.MultiplyVector(Vector3.up).normalized;
-            cam.projectionMatrix = cam.CalculateObliqueMatrix(new Vector4(cnormal.x, cnormal.y, cnormal.z, -Vector3.Dot(cpos, cnormal)));
-            // lane B127: cull to the part of the view the water covers (what can show in it, with the ripple's margin)
-            cam.cullingMatrix = WaterRules.CullingFor(_rect, proj) * view;
-            _request ??= new UniversalRenderPipeline.SingleCameraRequest { destination = _rt };
-            if (!RenderPipeline.SupportsRenderRequest(cam, _request)) return false;
-            // the mirror flips the view's handedness, so the other faces are culled; no SSAO and no shadows in the
-            // mirror (renderShadows = false leaves the main shadow map untouched, so zero _FfxuShadow too)
-            var ssao = Ssao();
-            bool ssaoOn = ssao != null && ssao.isActive;
-            var savedShadow = Shader.GetGlobalVector(ShadowId);
-            bool savedInvert = GL.invertCulling;
-            _renderingMirror = true;
-            if (ssaoOn) ssao!.SetActive(false);
-            // Set and reset global mirror state around the request itself: URP's endCameraRendering runs after
-            // SubmitRenderRequest's context.Submit(), so any reset queued there would leak to later cameras.
-            Shader.SetGlobalVector(ShadowId, Vector4.zero);
-            Shader.SetGlobalFloat(MirrorId, 1);
-            GL.invertCulling = true;
-            // lane B127: Low leaves the small map parts out of the mirror (a coarser cull: fewer draws to submit)
-            // (both qualities leave out the parts wholly under the water, which the mirror's near plane hides anyway)
-            LowCulled = Probe == 1 ? 0 : CullSmall(main, plane, size.y, Quality == 0 ? LowCullPixels : 0);
-            try { RenderPipeline.SubmitRenderRequest(cam, _request); }
-            finally
-            {
-                for (int i = 0; i < _culled.Count; i++) if (_culled[i] != null) _culled[i].forceRenderingOff = false;
-                _culled.Clear();
-                GL.invertCulling = savedInvert;
-                Shader.SetGlobalFloat(MirrorId, 0);
-                Shader.SetGlobalVector(ShadowId, savedShadow);
-                if (ssaoOn) ssao!.SetActive(true);
-                _renderingMirror = false;
-            }
-            Shader.SetGlobalTexture(ReflectionId, _rt);
-            MirrorFrame = Time.frameCount;
-            return true;
-        }
-
         private readonly List<Renderer> _culled = new();
 
         /// <summary>
@@ -767,26 +756,6 @@ namespace FFXU.Runtime.Looks.Water
             return _culled.Count;
         }
 
-        private ScriptableRendererFeature? _ssao;
-        private RenderPipelineAsset? _ssaoPipeline;
-        private bool _ssaoFound;
-
-        /// <summary>The active pipeline's SSAO feature (switched off while the mirror draws), refreshed if the pipeline changes.</summary>
-        private ScriptableRendererFeature? Ssao()
-        {
-            var current = GraphicsSettings.currentRenderPipeline;
-            if (_ssaoFound && ReferenceEquals(_ssaoPipeline, current)) return _ssao;
-            _ssaoPipeline = current;
-            _ssaoFound = true;
-            _ssao = null;
-            if (current is UniversalRenderPipelineAsset asset)
-                foreach (var data in asset.rendererDataList)
-                    if (data != null)
-                        foreach (var f in data.rendererFeatures)
-                            if (f is ScreenSpaceAmbientOcclusion) { _ssao = f; return f; }
-            return null;
-        }
-
         private Camera MirrorCamera()
         {
             if (_mirror != null) return _mirror;
@@ -795,34 +764,168 @@ namespace FFXU.Runtime.Looks.Water
             _mirror = go.AddComponent<Camera>();
             _mirror.enabled = false;
             _mirror.cameraType = CameraType.Reflection;
-            _mirrorData = _mirror.GetUniversalAdditionalCameraData();
-            _mirrorData.renderShadows = false;
-            _mirrorData.renderPostProcessing = false;
-            _mirrorData.requiresColorOption = CameraOverrideOption.Off;
-            _mirrorData.requiresDepthOption = CameraOverrideOption.Off;
-            _mirrorData.antialiasing = AntialiasingMode.None;
             return _mirror;
         }
 
-        // the mirror view leaves the water and the 2D layers out (ClassicSurface.hlsl): set in order with its draws,
-        // and ensure every other camera sees normal culling and MirrorId = 0
         private void BeginCamera(ScriptableRenderContext context, Camera camera)
         {
-            bool isMirror = _mirror != null && camera == _mirror;
-            if (_mirror != null)
-            {
-                var cmd = CommandBufferPool.Get();
-                cmd.SetGlobalFloat(MirrorId, isMirror ? 1 : 0);
-                if (!isMirror) cmd.SetInvertCulling(false);
-                context.ExecuteCommandBuffer(cmd);
-                CommandBufferPool.Release(cmd);
-            }
+            if (camera != StateView3D.ClassicCamera) return;
+            var camData = camera.GetUniversalAdditionalCameraData();
+            if (camData == null) return;
+            PrepareMirrorPass(context, camera, camData);
             // lane B127: the visibility test, with the world camera, while the mirror is wanted this frame
-            if (!isMirror && _visWanted && _visPass != null && camera == StateView3D.ClassicCamera && _plane is { } plane
-                && _visPending < 3)
+            if (_visWanted && _visPass != null && _plane is { } plane && _visPending < 3)
             {
                 _visPass.Prepare(plane.Height, _visAreas, _visAreaCount, _visGeneration);
-                camera.GetUniversalAdditionalCameraData().scriptableRenderer.EnqueuePass(_visPass);
+                camData.scriptableRenderer.EnqueuePass(_visPass);
+            }
+        }
+
+        /// <summary>
+        /// Lane B201: renders the planar reflection directly inside <see cref="StateView3D.ClassicCamera"/>'s URP
+        /// RenderGraph instead of calling <c>RenderPipeline.SubmitRenderRequest</c> on a second camera (which paid a
+        /// full second RenderGraph compile, <c>context.Submit()</c>, and SSAO toggle on the main thread every frame).
+        /// </summary>
+        private sealed class MirrorPass : ScriptableRenderPass
+        {
+            private static readonly ShaderTagId[] ShaderTags =
+            {
+                new ShaderTagId("UniversalForward"),
+                new ShaderTagId("UniversalForwardOnly"),
+                new ShaderTagId("SRPDefaultUnlit"),
+            };
+
+            private Camera _mirrorCam = null!;
+            private CullingResults _cullResults;
+            private int _cullingMask;
+            private Vector2Int _size;
+            private Color _background;
+            private Matrix4x4 _mirrorView, _mirrorProj;
+            private Vector3 _mirrorEye;
+            private bool _ready;
+
+            internal MirrorPass(ProfilingSampler sampler)
+            {
+                profilingSampler = sampler;
+                // Runs right before URP's SetupRenderGraphCameraProperties (UniversalRendererRenderGraph.cs), so
+                // URP unconditionally restores all main-camera matrices, y-flip, and shader globals before shadows,
+                // prepasses, and opaques — whether ClassicCamera targets an intermediate RT or the backbuffer.
+                renderPassEvent = RenderPassEvent.BeforeRendering;
+            }
+
+            internal void Prepare(
+                Camera mirrorCam,
+                CullingResults cullResults,
+                int cullingMask,
+                Vector2Int size,
+                Color background,
+                Matrix4x4 mirrorView,
+                Matrix4x4 mirrorProj,
+                Vector3 mirrorEye)
+            {
+                _mirrorCam = mirrorCam;
+                _cullResults = cullResults;
+                _cullingMask = cullingMask;
+                _size = size;
+                _background = background;
+                _mirrorView = mirrorView;
+                _mirrorProj = mirrorProj;
+                _mirrorEye = mirrorEye;
+                _ready = true;
+            }
+
+            private sealed class Data
+            {
+                public RendererListHandle OpaqueList;
+                public RendererListHandle TransparentList;
+                public Matrix4x4 MirrorView, MirrorProj;
+                public Vector4 MirrorEye;
+                public Vector4 SavedShadow, SavedSeeFrom;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                if (!_ready || _size.x <= 0 || _size.y <= 0) return;
+                _ready = false;
+
+                var cameraData = frameData.Get<UniversalCameraData>();
+                var color = graph.CreateTexture(new TextureDesc(_size.x, _size.y)
+                {
+                    colorFormat = GraphicsFormat.R8G8B8A8_UNorm,
+                    filterMode = FilterMode.Bilinear,
+                    wrapMode = TextureWrapMode.Clamp,
+                    clearBuffer = true,
+                    clearColor = _background,
+                    name = "FFXU water mirror",
+                });
+                var depth = graph.CreateTexture(new TextureDesc(_size.x, _size.y)
+                {
+                    format = GraphicsFormatUtility.GetDepthStencilFormat(24),
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    clearBuffer = true,
+                    clearColor = Color.clear,
+                    name = "FFXU water mirror depth",
+                });
+
+                var opaqueDraw = new DrawingSettings(ShaderTags[0], new SortingSettings(_mirrorCam) { criteria = cameraData.defaultOpaqueSortFlags })
+                {
+                    enableDynamicBatching = false,
+                    enableInstancing = true,
+                    perObjectData = PerObjectData.None,
+                };
+                var transpDraw = new DrawingSettings(ShaderTags[0], new SortingSettings(_mirrorCam) { criteria = SortingCriteria.CommonTransparent })
+                {
+                    enableDynamicBatching = false,
+                    enableInstancing = true,
+                    perObjectData = PerObjectData.None,
+                };
+                for (int i = 1; i < ShaderTags.Length; i++)
+                {
+                    opaqueDraw.SetShaderPassName(i, ShaderTags[i]);
+                    transpDraw.SetShaderPassName(i, ShaderTags[i]);
+                }
+
+                var opaqueFilter = new FilteringSettings(RenderQueueRange.opaque, _cullingMask);
+                var transpFilter = new FilteringSettings(RenderQueueRange.transparent, _cullingMask);
+
+                var opaqueParams = new RendererListParams(_cullResults, opaqueDraw, opaqueFilter);
+                var transpParams = new RendererListParams(_cullResults, transpDraw, transpFilter);
+
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU water mirror", out var pass, profilingSampler);
+                pass.OpaqueList = graph.CreateRendererList(opaqueParams);
+                pass.TransparentList = graph.CreateRendererList(transpParams);
+                pass.MirrorView = _mirrorView;
+                pass.MirrorProj = _mirrorProj;
+                pass.MirrorEye = new Vector4(_mirrorEye.x, _mirrorEye.y, _mirrorEye.z, 0f);
+                pass.SavedShadow = Shader.GetGlobalVector(ShadowId);
+                pass.SavedSeeFrom = Shader.GetGlobalVector(SeeFromId);
+
+                builder.UseRendererList(pass.OpaqueList);
+                builder.UseRendererList(pass.TransparentList);
+                builder.SetRenderAttachment(color, 0, AccessFlags.WriteAll);
+                builder.SetRenderAttachmentDepth(depth, AccessFlags.WriteAll);
+                builder.SetGlobalTextureAfterPass(color, ReflectionId);
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+                {
+                    var cmd = ctx.cmd;
+                    cmd.SetGlobalFloat(MirrorId, 1f);
+                    cmd.SetGlobalVector(ShadowId, Vector4.zero);
+                    cmd.SetGlobalVector(SeeFromId, Vector4.zero);
+                    cmd.SetGlobalVector(WorldSpaceCameraPosId, p.MirrorEye);
+                    cmd.SetViewProjectionMatrices(p.MirrorView, p.MirrorProj);
+                    cmd.SetInvertCulling(true);
+
+                    cmd.DrawRendererList(p.OpaqueList);
+                    cmd.DrawRendererList(p.TransparentList);
+
+                    cmd.SetInvertCulling(false);
+                    cmd.SetGlobalFloat(MirrorId, 0f);
+                    cmd.SetGlobalVector(ShadowId, p.SavedShadow);
+                    cmd.SetGlobalVector(SeeFromId, p.SavedSeeFrom);
+                });
             }
         }
 

@@ -404,6 +404,56 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0f, w, 1e-5f);
         }
 
+        [Test]
+        public void ClothViewEvalSwappedSurfaceMatchesEvalTriangleAndHandlesSentinels()
+        {
+            var positions = new Vector3[]
+            {
+                new Vector3(1.5f, 2.0f, -3.0f),
+                new Vector3(3.5f, 2.5f, -2.0f),
+                new Vector3(1.0f, 4.0f, -1.5f),
+                new Vector3(float.NaN, 0f, 0f),
+            };
+            var weights = new float[] { 0.8f, 0.4f, 0.2f, 1.0f };
+            var binds = new ClothRetargetMap.TriBind[]
+            {
+                new ClothRetargetMap.TriBind(0, 1, 2, 0.5f, 0.25f, 0.25f, 0.25f),
+                new ClothRetargetMap.TriBind(0, 1, 2, 0.2f, 0.3f, 0.5f, 0f),
+                // Out-of-range index clamps to last valid vertex (3 -> NaN -> sentinel w = -1).
+                new ClothRetargetMap.TriBind(0, 1, 99, 0.3f, 0.3f, 0.4f, 0f),
+                // Zero-weight point.
+                new ClothRetargetMap.TriBind(0, 1, 2, 0.5f, 0.5f, 0f, -0.1f),
+            };
+            weights[0] = 0f; weights[1] = 0f; // bind 3 has weight 0, bind 0/1 have positive weight via vertex 2 (0.2)
+
+            var dst = new Vector4[binds.Length];
+            int weighted = FFXU.Runtime.Effects.ClothView.EvalSwappedSurface(positions, weights, positions.Length, binds, dst);
+            Assert.AreEqual(2, weighted);
+
+            for (int k = 0; k < binds.Length; k++)
+            {
+                var b = binds[k];
+                int last = positions.Length - 1;
+                int ia = Mathf.Min(b.A, last), ib = Mathf.Min(b.B, last), ic = Mathf.Min(b.C, last);
+                HighDetailClothRetarget.EvalTriangle(
+                    positions[ia], positions[ib], positions[ic],
+                    weights[ia], weights[ib], weights[ic],
+                    b, out var expPos, out float expW);
+                bool ok = float.IsFinite(expPos.x) && float.IsFinite(expPos.y) && float.IsFinite(expPos.z);
+                if (ok)
+                {
+                    Assert.AreEqual(expPos.x, dst[k].x, 1e-5f);
+                    Assert.AreEqual(expPos.y, dst[k].y, 1e-5f);
+                    Assert.AreEqual(expPos.z, dst[k].z, 1e-5f);
+                    Assert.AreEqual(expW, dst[k].w, 1e-5f);
+                }
+                else
+                {
+                    Assert.AreEqual(-1f, dst[k].w);
+                }
+            }
+        }
+
         private static void AddBone(
             Dictionary<int, ModelRetarget.GltfBone> dict,
             int elem,
