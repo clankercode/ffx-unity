@@ -738,7 +738,7 @@ namespace FFXU.Runtime
                 if (b?.Retarget is not { } st || !b.RetargetActive || n.Frame is not { } a || n.Root == null) continue;
                 var r = st.Report ??= new Animation.RetargetReport.Numbers { NextLog = now + 1f };
                 var toC = n.Root.transform.worldToLocalMatrix;
-                var prev = st.LastBlend ? n.FramePrevious : null;
+                var prev = st.LastBlend && st.LastAlpha < 1f ? n.FramePrevious : null;
                 float alpha = st.LastAlpha;
                 if (st.Rig.Identity)
                 {
@@ -2005,12 +2005,24 @@ namespace FFXU.Runtime
                 Quaternion turn;
                 if (retarget != null)
                 {
-                    var prev = retarget.LastBlend ? holder.FramePrevious : null;
-                    float alpha = retarget.LastAlpha;
+                    bool blendProp = retarget.LastBlend && retarget.LastAlpha < 1f && prop.FramePrevious != null;
+                    var prev = blendProp ? holder.FramePrevious : null;
+                    float alpha = blendProp ? retarget.LastAlpha : 1f;
                     long decoded = holder.Bones!.Decoded;
-                    if (!retarget.ElementFrame(w.ParentBone, holder.Bones!, h, prev, decoded, alpha, out var sockPos, out var sockRot)) continue;
-                    if (!retarget.GameElementWorldPose(w.ParentBone, holder.Bones!, holder.Root.transform, h, prev, decoded, alpha, out var handAt, out var handTurn)) continue;
-                    CarryGrip(handAt, handTurn, sockPos, sockRot, root.position, root.rotation, out at, out turn);
+                    if (!retarget.ElementFrame(w.ParentBone, holder.Bones!, h, retarget.LastBlend && retarget.LastAlpha < 1f ? holder.FramePrevious : null, decoded, retarget.LastAlpha, out var sockPos, out var sockRot)) continue;
+                    if (blendProp)
+                    {
+                        if (!retarget.GameElementWorldPose(w.ParentBone, holder.Bones!, holder.Root.transform, h, prev, decoded, alpha, out var handAt, out var handTurn)) continue;
+                        CarryGrip(handAt, handTurn, sockPos, sockRot, root.position, root.rotation, out at, out turn);
+                    }
+                    else
+                    {
+                        // Motion cut or prop warp: measure grip strictly at current update (t=1.0) so a holder's motion
+                        // snap and an interpolated prop root never disagree and detach the weapon.
+                        if (!GameBonePose(h, null, 1f, w.ParentBone, out var handAt, out var handTurn)) continue;
+                        var wCur = GameStateView.FieldTransform(w.World);
+                        CarryGrip(handAt, handTurn, sockPos, sockRot, wCur.Origin, wCur.Rotation, out at, out turn);
+                    }
                 }
                 else
                 {

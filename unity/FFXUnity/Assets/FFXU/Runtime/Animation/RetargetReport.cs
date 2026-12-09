@@ -2,9 +2,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using System.Text;
 using FFXU.Api;
 using Unity.Mathematics;
 using UnityEngine;
@@ -79,7 +76,7 @@ namespace FFXU.Runtime.Animation
         {
             if (identity)
                 return FormattableString.Invariant(
-                    $"ffx retarget report: {model} identity frames={n.Frames} bones={n.Bones} max={n.MaxAngle:F4}deg mean={(n.Bones > 0 ? n.SumAngle / n.Bones : 0):F4}deg maxDist={n.MaxDistance:F5}");
+                    $"ffx retarget report: {model} identity frames={n.Frames} bones={n.Bones} max={n.MaxAngle:F4}deg mean={(n.Bones > 0 ? n.SumAngle / n.Bones : 0):F4}deg maxSlerp={n.MaxSlerpDiff:F4}deg maxDist={n.MaxDistance:F5}");
             double slide = n.SlidePerSecond;
             return FormattableString.Invariant(
                 $"ffx retarget report: {model} standin frames={n.Frames} planted={n.Left.PlantedSeconds + n.Right.PlantedSeconds:F2}s slide={slide:F3}u/s ({(height > 0 ? slide / height * 100 : 0):F2}% height/s) gameTravel={n.Left.GameTravel + n.Right.GameTravel:F2} drawnTravel={n.Left.DrawnTravel + n.Right.DrawnTravel:F2}");
@@ -113,6 +110,7 @@ namespace FFXU.Runtime.Animation
             public Vector3 UpdateStartHips, UpdateEndHips;
             public Quaternion[] PrevDrawn = Array.Empty<Quaternion>();
             public Quaternion[] PrevGame = Array.Empty<Quaternion>();
+            public bool[] HasPrevBone = Array.Empty<bool>();
             public Vector3[] PrevAimDir = Array.Empty<Vector3>();
             public bool[] HasPrevAim = Array.Empty<bool>();
             public Quaternion[] UpdateStartRot = Array.Empty<Quaternion>();
@@ -160,6 +158,7 @@ namespace FFXU.Runtime.Animation
                     BoneCount = n,
                     PrevDrawn = new Quaternion[n],
                     PrevGame = new Quaternion[n],
+                    HasPrevBone = new bool[n],
                     PrevAimDir = new Vector3[n],
                     HasPrevAim = new bool[n],
                     UpdateStartRot = new Quaternion[n],
@@ -173,7 +172,7 @@ namespace FFXU.Runtime.Animation
             bool blended = st.LastBlend;
             float alpha = st.LastAlpha;
             bool newUpdate = !tr.PrevValid || tr.PrevDecoded != decoded;
-            bool motionChanged = tr.PrevValid && tr.PrevDecoded != decoded && a.Motion != tr.PrevMotion;
+            bool motionChanged = tr.PrevValid && !cut && tr.PrevDecoded != decoded && a.Motion != tr.PrevMotion;
             if (motionChanged)
             {
                 if (blended) HokanBlends++;
@@ -216,12 +215,17 @@ namespace FFXU.Runtime.Animation
             {
                 var rb = rig.Bones[b];
                 if (rb.Slot < 0) continue;
-                if (!driver.TryReadRetargetGlobal(b, out _, out var drawnRot)) continue;
-                if (!driver.TryReadRetargetElement(rb.Slot, out var curElem, out var pastElem)) continue;
-                if (curElem.Has == 0 || curElem.Hidden != 0) continue;
+                if (!driver.TryReadRetargetGlobal(b, out _, out var drawnRot)
+                    || !driver.TryReadRetargetElement(rb.Slot, out var curElem, out var pastElem)
+                    || curElem.Has == 0 || curElem.Hidden != 0)
+                {
+                    tr.HasPrevBone[b] = false;
+                    tr.HasPrevAim[b] = false;
+                    continue;
+                }
 
-                var blendedElem = blended && pastElem.Has != 0 && pastElem.Hidden == 0
-                    ? RetargetJob.Blend(pastElem, curElem, alpha) : curElem;
+                bool blendThis = blended && alpha < 1f && pastElem.Has != 0 && pastElem.Hidden == 0;
+                var blendedElem = blendThis ? RetargetJob.Blend(pastElem, curElem, alpha) : curElem;
                 Quaternion curGameRot = blendedElem.Rotation;
 
                 bool hasAim = false;
@@ -231,10 +235,30 @@ namespace FFXU.Runtime.Animation
                 if (rb.AimSlot >= 0 && driver.TryReadRetargetElement(rb.AimSlot, out aimCur, out aimPast)
                     && aimCur.Has != 0 && aimCur.Hidden == 0)
                 {
-                    var aimElem = blended && aimPast.Has != 0 && aimPast.Hidden == 0
-                        ? RetargetJob.Blend(aimPast, aimCur, alpha) : aimCur;
                     hasAimPast = aimPast.Has != 0 && aimPast.Hidden == 0;
-                    float3 diff = math.rotate(kInvQ, aimElem.Position - blendedElem.Position);
+                    float3 diff = float3.zero;
+                    bool usedSlerpAim = false;
+                    if (blendThis && hasAimPast)
+                    {
+                        float3 d0 = aimPast.Position - pastElem.Position;
+                        float3 d1 = aimCur.Position - curElem.Position;
+                        float l0 = math.lengthsq(d0), l1 = math.lengthsq(d1);
+                        if (l0 > 1e-12f && l1 > 1e-12f)
+                        {
+                            float3 u0 = d0 * math.rsqrt(l0), u1 = d1 * math.rsqrt(l1);
+                            if (math.dot(u0, u1) < 0.9f)
+                            {
+                                quaternion step = math.slerp(quaternion.identity, RetargetJob.Arc(u0, u1), math.saturate(alpha));
+                                diff = math.rotate(kInvQ, math.rotate(step, u0));
+                                usedSlerpAim = true;
+                            }
+                        }
+                    }
+                    if (!usedSlerpAim)
+                    {
+                        var aimElem = blendThis && hasAimPast ? RetargetJob.Blend(aimPast, aimCur, alpha) : aimCur;
+                        diff = math.rotate(kInvQ, aimElem.Position - blendedElem.Position);
+                    }
                     if (math.lengthsq(diff) > 1e-10f)
                     {
                         curAimDir = math.normalize(diff);
@@ -253,35 +277,34 @@ namespace FFXU.Runtime.Animation
                     }
                 }
 
-                if (!snapped)
+                if (!snapped && tr.HasPrevBone[b])
                 {
-                    float gameDeg = Quaternion.Angle(tr.PrevGame[b], curGameRot);
-                    if (hasAim && tr.HasPrevAim[b])
-                    {
-                        float aimDeg = Vector3.Angle(tr.PrevAimDir[b], curAimDir);
-                        if (aimDeg > gameDeg) gameDeg = aimDeg;
-                    }
-                    float drawnDeg = Quaternion.Angle(tr.PrevDrawn[b], drawnRot);
+                    float rotDeg = ExactAngle(tr.PrevGame[b], curGameRot);
+                    float aimDeg = hasAim && tr.HasPrevAim[b] ? Vector3.Angle(tr.PrevAimDir[b], curAimDir) : 0f;
+                    float gameDeg = hasAim ? Mathf.Max(rotDeg, aimDeg) : rotDeg;
+                    // For an aimed bone, simultaneous twist + aim swing can combine up to sqrt(rot^2 + aim^2)
+                    float boundDeg = hasAim ? Mathf.Sqrt(rotDeg * rotDeg + aimDeg * aimDeg) : rotDeg;
+                    float drawnDeg = ExactAngle(tr.PrevDrawn[b], drawnRot);
                     if (gameDeg > frameMaxGameDeg) frameMaxGameDeg = gameDeg;
                     if (drawnDeg > frameMaxDrawnDeg) frameMaxDrawnDeg = drawnDeg;
 
-                    float excess = drawnDeg - gameDeg;
-                    if (excess > frameWorstExcess)
+                    float excess = drawnDeg - boundDeg;
+                    if (frameWorstBone < 0 || excess > frameWorstExcess)
                     {
                         frameWorstExcess = excess;
                         frameWorstDrawn = drawnDeg;
-                        frameWorstGame = gameDeg;
+                        frameWorstGame = boundDeg;
                         frameWorstBone = b;
                     }
 
                     // Backward check within the same update when alpha advanced strictly forward
                     if (!newUpdate && alpha > tr.PrevAlpha + 1e-4f && tr.HasUpdateBounds[b])
                     {
-                        float spanDeg = Quaternion.Angle(tr.UpdateStartRot[b], tr.UpdateEndRot[b]);
+                        float spanDeg = ExactAngle(tr.UpdateStartRot[b], tr.UpdateEndRot[b]);
                         if (spanDeg > 0.5f)
                         {
-                            float prevRem = Quaternion.Angle(tr.PrevDrawn[b], tr.UpdateEndRot[b]);
-                            float curRem = Quaternion.Angle(drawnRot, tr.UpdateEndRot[b]);
+                            float prevRem = ExactAngle(tr.PrevDrawn[b], tr.UpdateEndRot[b]);
+                            float curRem = ExactAngle(drawnRot, tr.UpdateEndRot[b]);
                             if (curRem > prevRem + 0.15f) frameBackward = true;
                         }
                     }
@@ -289,6 +312,7 @@ namespace FFXU.Runtime.Animation
 
                 tr.PrevDrawn[b] = drawnRot;
                 tr.PrevGame[b] = curGameRot;
+                tr.HasPrevBone[b] = true;
                 tr.PrevAimDir[b] = curAimDir;
                 tr.HasPrevAim[b] = hasAim;
             }
@@ -313,11 +337,11 @@ namespace FFXU.Runtime.Animation
                     if (frameMaxDrawnDeg < 1e-3f) RepeatFrames++;
                 }
 
-                // Jump check: allow small angular margin (1.5 deg + 25% of game step) for combined twist + aim swing
+                // Jump check: drawn step must stay within the game's motion bound over that interval
                 if (frameWorstBone >= 0 && frameWorstDrawn > frameWorstGame * 1.25f + 1.5f)
                     JumpFrames++;
 
-                if (frameWorstBone >= 0 && frameWorstExcess > WorstExcessDeg)
+                if (frameWorstBone >= 0 && (WorstFrame < 0 || frameWorstExcess > WorstExcessDeg))
                 {
                     WorstExcessDeg = frameWorstExcess;
                     WorstDrawnDeg = frameWorstDrawn;
@@ -353,6 +377,21 @@ namespace FFXU.Runtime.Animation
                     rot = math.mul(RetargetJob.Arc(math.normalize(have), math.normalize(want)), rot);
             }
             return math.normalize(rot);
+        }
+
+        /// <summary>Exact angular difference in degrees via 4*atan2 (never clamps angles below 0.16 deg to 0 as Unity's Quaternion.Angle does).</summary>
+        internal static float ExactAngle(Quaternion a, Quaternion b)
+        {
+            double ax = a.x, ay = a.y, az = a.z, aw = a.w;
+            double an = Math.Sqrt(ax * ax + ay * ay + az * az + aw * aw);
+            if (an > 0) { ax /= an; ay /= an; az /= an; aw /= an; }
+            double bx = b.x, by = b.y, bz = b.z, bw = b.w;
+            double bn = Math.Sqrt(bx * bx + by * by + bz * bz + bw * bw);
+            if (bn > 0) { bx /= bn; by /= bn; bz /= bn; bw /= bn; }
+            if (ax * bx + ay * by + az * bz + aw * bw < 0) { bx = -bx; by = -by; bz = -bz; bw = -bw; }
+            double dx = ax - bx, dy = ay - by, dz = az - bz, dw = aw - bw;
+            double sx = ax + bx, sy = ay + by, sz = az + bz, sw = aw + bw;
+            return (float)(4.0 * Math.Atan2(Math.Sqrt(dx * dx + dy * dy + dz * dz + dw * dw), Math.Sqrt(sx * sx + sy * sy + sz * sz + sw * sw)) * (180.0 / Math.PI));
         }
 
         public string Summary()

@@ -682,15 +682,21 @@ namespace FFXU.Tests.EditMode
                 Assert.That(worstDist, Is.LessThan(1e-3f), $"independent slerp identity worst dist {worstDist:F6}");
                 TestContext.WriteLine($"independent slerp reference worst {worstAng:F5} deg, {worstDist:F7} units");
 
-                // Also confirm the analytical nlerp-vs-slerp peak at a large single-update turn (75 deg -> ~0.52 deg at t=0.21, 0 deg at t=0.5)
+                // Large single-update turn (75 deg): SlerpLikeUnity (|dot| < 0.95) switches to exact slerp so
+                // RetargetJob.Blend matches Quaternion.Slerp to < 0.001 deg (eliminating plain nlerp's ~0.52 deg peak
+                // seen on NPCs n175/n176 at 75-82 deg single-update turns), while staying nlerp for |dot| >= 0.95.
                 var q0 = Quaternion.identity;
                 var q1 = Quaternion.AngleAxis(75f, Vector3.up);
                 var e0 = new RetargetElement { Rotation = q0, Position = float3.zero, Scale = new float3(1f), Has = 1 };
                 var e1 = new RetargetElement { Rotation = q1, Position = float3.zero, Scale = new float3(1f), Has = 1 };
                 float diff21 = ExactAngle(RetargetJob.Blend(e0, e1, 0.2113f).Rotation, Quaternion.Slerp(q0, q1, 0.2113f));
                 float diff50 = ExactAngle(RetargetJob.Blend(e0, e1, 0.5f).Rotation, Quaternion.Slerp(q0, q1, 0.5f));
-                Assert.That(diff21, Is.InRange(0.45f, 0.60f), "75 deg single-update turn produces ~0.52 deg nlerp-vs-slerp peak");
-                Assert.That(diff50, Is.LessThan(1e-3f), "nlerp and slerp agree at midpoint t=0.5");
+                Assert.That(diff21, Is.LessThan(0.01f), "75 deg turn uses slerp branch and matches Quaternion.Slerp");
+                Assert.That(diff50, Is.LessThan(0.01f), "midpoint agrees with Quaternion.Slerp");
+                // Confirm why plain nlerp produced the ~0.52 deg peak at 75 deg before B169
+                var plainNlerp = math.normalize(new quaternion(math.lerp(((quaternion)q0).value, ((quaternion)q1).value, 0.2113f)));
+                Assert.That(ExactAngle(plainNlerp, Quaternion.Slerp(q0, q1, 0.2113f)), Is.InRange(0.45f, 0.60f),
+                    "plain nlerp at 75 deg has ~0.52 deg deviation from slerp");
             }
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
@@ -781,6 +787,9 @@ namespace FFXU.Tests.EditMode
             var hiddenPrev = Pose(4, 0f);
             hiddenPrev.Alpha = 0f;
             Assert.IsFalse(RetargetState.Blends(Pose(4, 1f), hiddenPrev), "appearing from alpha 0 snaps");
+            var zeroPrev = Pose(4, 0f);
+            zeroPrev.World = new float[16];
+            Assert.IsFalse(RetargetState.Blends(Pose(4, 1f), zeroPrev), "appearing from zero-size matrix snaps");
 
             // Live batch check: unblended motion change (hokan=1) snaps to Current at alpha=0.25, while hokan=4 blends
             var node = new GameObject("node");
@@ -802,6 +811,11 @@ namespace FFXU.Tests.EditMode
                 var aBlend = GamePerson(1f, Vector3.zero); aBlend.Motion = 20; aBlend.MotionHokan = 4;
 
                 batch.BeginFrame();
+                batch.Enqueue(driver, aSnap, null, 10, 1f, null, retarget: true);
+                batch.Execute();
+                Vector3 atFull = bones[elbow].position;
+
+                batch.BeginFrame();
                 batch.Enqueue(driver, a0, null, 1, 1f, null, retarget: true);
                 batch.Execute();
                 Vector3 at0 = bones[elbow].position;
@@ -812,6 +826,7 @@ namespace FFXU.Tests.EditMode
                 batch.Execute();
                 Assert.IsFalse(st.LastBlend, "hokan 1 motion change snapped");
                 Vector3 atSnapped = bones[elbow].position;
+                Assert.That(Vector3.Distance(atSnapped, atFull), Is.LessThan(1e-4f), "snapped pose equals alpha=1 pose");
 
                 // Reset to a0, then hokan 4 motion change at alpha 0.25 -> must blend partway between at0 and atSnapped
                 batch.BeginFrame();
@@ -857,6 +872,7 @@ namespace FFXU.Tests.EditMode
 
                 var a0 = WithAttach(0f, new Vector3(0.2f, 0.1f, 0.3f), Quaternion.Euler(10, 70, -20));
                 var a1 = WithAttach(0.6f, new Vector3(0.2f, 0.1f, 0.3f), Quaternion.Euler(10, 70, -20));
+                var a2 = WithAttach(1.0f, new Vector3(0.2f, 0.1f, 0.3f), Quaternion.Euler(10, 70, -20));
 
                 batch.BeginFrame();
                 batch.Enqueue(driver, a0, null, 1, 1f, null, retarget: true);
@@ -875,9 +891,29 @@ namespace FFXU.Tests.EditMode
 
                     Assert.IsTrue(st.ElementFrame(17, driver, a1, a0, 2, alpha, out var sockPos, out var sockRot));
                     Assert.IsTrue(st.GameElementWorldPose(17, driver, node.transform, a1, a0, 2, alpha, out var gamePos, out var gameRot));
-                    Assert.That(Quaternion.Angle(sockRot, gameRot), Is.LessThan(0.05f), $"alpha={alpha}: attach frame matches game element turn");
+                    Assert.That(ExactAngle(sockRot, gameRot), Is.LessThan(0.05f), $"alpha={alpha}: attach frame matches game element turn");
                     Assert.That(Vector3.Distance(sockPos, bones[handIdx].position), Is.GreaterThan(0.1f), "attach offset carried from hand");
+
+                    // Also check mapped element GameElementWorldPose reads batch buffers directly
+                    Assert.IsTrue(st.GameElementWorldPose(7, driver, node.transform, a1, a0, 2, alpha, out var mappedPos, out var mappedRot));
+                    Assert.That(ExactAngle(mappedRot, RetargetJob.Blend(RetargetRig.Decode(a0, 7), RetargetRig.Decode(a1, 7), alpha).Rotation), Is.LessThan(0.05f));
+                    Assert.That(mappedPos.sqrMagnitude, Is.GreaterThan(0f));
                 }
+
+                // Update 3 (consecutive): exercises ViaCache reuse path
+                batch.BeginFrame();
+                batch.Enqueue(driver, a2, a1, 3, 0.5f, null, retarget: true);
+                batch.Execute();
+                Assert.IsTrue(st.ElementFrame(17, driver, a2, a1, 3, 0.5f, out var sock3Pos, out var sock3Rot));
+                Assert.IsTrue(st.GameElementWorldPose(17, driver, node.transform, a2, a1, 3, 0.5f, out _, out var game3Rot));
+                Assert.That(ExactAngle(sock3Rot, game3Rot), Is.LessThan(0.05f), "update 3 ViaCache reuse matches game turn");
+                Assert.That(Vector3.Distance(sock3Pos, bones[handIdx].position), Is.GreaterThan(0.1f));
+
+                // Invalidate resets RetargetState and GameElementWorldPose safely falls back to Decode
+                driver.Invalidate();
+                Assert.AreEqual(-1, st.Decoded);
+                Assert.IsTrue(st.GameElementWorldPose(7, driver, node.transform, a2, null, 3, 1f, out _, out var fallbackRot));
+                Assert.That(ExactAngle(fallbackRot, RetargetRig.Decode(a2, 7).Rotation), Is.LessThan(0.05f));
             }
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
         }
@@ -885,8 +921,8 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void DrawnMomentSmoothnessHasNoRepeatsBackwardsOrJumpsAcrossRates()
         {
-            // B169 item 1: verifies RetargetSmoothness over simulated 60 fps and 144 fps at x1 and x4 (larger steps/update),
-            // including a hokan-4 blended motion change and a hokan-1 snap.
+            // B169 item 1: verifies RetargetSmoothness over simulated 60 fps and 144 fps at x1 and x4 (including a 150 deg
+            // limb swing in one update), plus a hokan-4 blended motion change, a hokan-1 snap, and alpha-clamped frames.
             var node = new GameObject("node");
             var batch = new PoseBatch();
             try
@@ -905,11 +941,11 @@ namespace FFXU.Tests.EditMode
                     driver.Invalidate();
                     Actor? prev = null;
                     int frameIndex = 0;
-                    for (uint u = 1; u <= 6; u++)
+                    for (uint u = 1; u <= 7; u++)
                     {
                         var cur = GamePerson((u - 1) * stepScale, new Vector3(0, 0.1f * u, 0));
-                        cur.Motion = u >= 4 ? 20u : 10u;
-                        cur.MotionHokan = u == 4 ? (ushort)4 : (ushort)4;
+                        cur.Motion = u >= 6 ? 30u : u >= 4 ? 20u : 10u;
+                        cur.MotionHokan = u == 6 ? (ushort)1 : (ushort)4;
                         for (int sub = 0; sub < framesPerUpdate; sub++)
                         {
                             float alpha = (sub + 1f) / framesPerUpdate;
@@ -924,11 +960,93 @@ namespace FFXU.Tests.EditMode
                     Assert.AreEqual(0, smooth.BackwardSteps, $"fpu={framesPerUpdate} step={stepScale}: no backwards");
                     Assert.AreEqual(0, smooth.JumpFrames, $"fpu={framesPerUpdate} step={stepScale}: no jumps");
                     Assert.Greater(smooth.MovingFrames, 0);
-                    Assert.AreEqual(1, smooth.HokanBlends, "blended motion change recorded");
-                    Assert.AreEqual(0, smooth.UnblendedMotionSnaps);
+                    Assert.AreEqual(1, smooth.HokanBlends, "hokan-4 motion change blended");
+                    Assert.AreEqual(1, smooth.UnblendedMotionSnaps, "hokan-1 motion change snapped");
                 }
+
+                // Alpha-clamped detection (Finding #3 regression): holding Alpha=1.0 across two frames increments AlphaClampedFrames
+                var clampSmooth = new RetargetSmoothness();
+                driver.Invalidate();
+                var c0 = GamePerson(0f, Vector3.zero);
+                var c1 = GamePerson(0.5f, Vector3.zero);
+                batch.BeginFrame(); batch.Enqueue(driver, c0, null, 1, 1f, null, retarget: true); batch.Execute();
+                clampSmooth.Record(1, "c900", driver, c0, 1, 1, false, 0);
+                batch.BeginFrame(); batch.Enqueue(driver, c1, c0, 2, 1f, null, retarget: true); batch.Execute();
+                clampSmooth.Record(1, "c900", driver, c1, 2, 2, false, 1);
+                batch.BeginFrame(); batch.Enqueue(driver, c1, c0, 2, 1f, null, retarget: true); batch.Execute();
+                clampSmooth.Record(1, "c900", driver, c1, 2, 2, false, 2);
+                Assert.AreEqual(1, clampSmooth.AlphaClampedFrames, "repeated Alpha=1.0 on same update counted as alphaClamped");
+                Assert.AreEqual(0, clampSmooth.RepeatFrames, "alphaClamped is not counted as a retarget repeat");
+                Assert.AreEqual(0, clampSmooth.Cuts, "normal blended update arriving at Alpha=1.0 is not a cut");
+
+                // Large x4 limb swing (150 deg in a single folded update): spherical aim avoids chord-collapse whip
+                var bigSmooth = new RetargetSmoothness();
+                driver.Invalidate();
+                var b0 = GamePerson(0f, Vector3.zero);
+                var b1 = GamePerson(2.5f, Vector3.zero); // 2.5 * 60 = 150 deg arm swing in one update!
+                batch.BeginFrame(); batch.Enqueue(driver, b0, null, 1, 1f, null, retarget: true); batch.Execute();
+                bigSmooth.Record(1, "c900", driver, b0, 1, 1, false, 0);
+                int idx = 1;
+                foreach (float alpha in new[] { 0.2f, 0.4f, 0.6f, 0.8f, 1.0f })
+                {
+                    batch.BeginFrame(); batch.Enqueue(driver, b1, b0, 2, alpha, null, retarget: true); batch.Execute();
+                    bigSmooth.Record(1, "c900", driver, b1, 2, 2, false, idx++);
+                }
+                Assert.AreEqual(0, bigSmooth.JumpFrames, "150 deg single-update swing has no chord-collapse whip");
+                Assert.AreEqual(0, bigSmooth.BackwardSteps, "150 deg single-update swing has no backward steps");
+                Assert.That(bigSmooth.MaxFrameStepDeg, Is.LessThan(35f), $"150 deg / 5 frames = ~30 deg/frame (got {bigSmooth.MaxFrameStepDeg:F1})");
             }
             finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void RosterSwapPreservesExistingElementBuffersWithoutCorruptingNewState()
+        {
+            // Finding #1 regression: attaching/swapping RetargetState on a driver already in _roster must save the old
+            // _rosterRetarget[a] state and never overwrite the new state's buffers with slot 0's elements.
+            var n1 = new GameObject("a1");
+            var n2 = new GameObject("a2");
+            var batch = new PoseBatch();
+            try
+            {
+                var game = GameMap();
+                var i1 = StandInHumanoid.Build(n1.transform);
+                var i2 = StandInHumanoid.Build(n2.transform);
+                var d1 = new StateView3D.BoneDriver(i1);
+                var d2 = new StateView3D.BoneDriver(i2);
+                Transform[] BonesOf(StateView3D.BoneDriver d)
+                {
+                    var arr = new Transform[d.BoneCount];
+                    for (int i = 0; i < arr.Length; i++) arr[i] = d.BoneTransform(i);
+                    return arr;
+                }
+                var rig1 = RetargetRig.Build(game, StandInHumanoid.CanonicalNames(BonesOf(d1)), d1.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero);
+                var rig2 = RetargetRig.Build(game, StandInHumanoid.CanonicalNames(BonesOf(d2)), d2.Descs,
+                    StandInHumanoid.Alignment, StandInHumanoid.UnitsPerMetre, Vector3.zero);
+                d1.Retarget = new RetargetState(rig1);
+                // Frame 1: d1 retargeted, d2 classic
+                var p0 = GamePerson(0f, Vector3.zero);
+                var p1 = GamePerson(0.8f, Vector3.zero);
+                batch.BeginFrame();
+                batch.Enqueue(d1, p0, null, 1, 1f, null, retarget: true);
+                batch.Enqueue(d2, p0, null, 1, 1f, null, retarget: false);
+                batch.Execute();
+
+                // Now attach a fresh RetargetState onto d2 while d1 stays in the roster mid-update
+                var freshState = new RetargetState(rig2);
+                d2.Retarget = freshState;
+                batch.BeginFrame();
+                batch.Enqueue(d1, p1, p0, 2, 0.5f, null, retarget: true);
+                batch.Enqueue(d2, p1, p0, 2, 0.5f, null, retarget: true);
+                batch.Execute();
+
+                Assert.IsTrue(d1.Retarget.LastReusedPast, "d1 preserved its Past across roster rebuild");
+                Assert.AreEqual(2, freshState.Decoded, "fresh state decoded cleanly");
+                Assert.That(Vector3.Distance(BonesOf(d1)[5].position, BonesOf(d2)[5].position), Is.LessThan(1e-4f),
+                    "both stand-ins posed identically after roster swap");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(n1); Object.DestroyImmediate(n2); }
         }
     }
 }

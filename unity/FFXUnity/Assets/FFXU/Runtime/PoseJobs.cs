@@ -421,6 +421,8 @@ namespace FFXU.Runtime
             if (_frame.Count == 0)
             {
                 if (_roster.Count > 0 || _transforms.isCreated) ClearRoster();
+                LastRetargeted = 0;
+                LastRetargetDecodes = 0;
                 return 0;
             }
 
@@ -428,7 +430,12 @@ namespace FFXU.Runtime
             long tTotal = probe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             if (!RosterMatches()) RebuildRoster();
-            if (_totalBones == 0) return 0;
+            if (_totalBones == 0)
+            {
+                LastRetargeted = 0;
+                LastRetargetDecodes = 0;
+                return 0;
+            }
 
             int actorCount = _frame.Count;
             EnsureCapacity(ref _actorParams, actorCount);
@@ -700,9 +707,10 @@ namespace FFXU.Runtime
                     st.PastValid = blend;
                     st.PresentOf = item.Current;
                 }
-                bool blendNow = blend && st.PastValid && item.Alpha < 1f;
-                st.LastAlpha = blendNow ? item.Alpha : 1f;
-                st.LastBlend = blendNow;
+                bool canBlend = blend && st.PastValid;
+                bool blendNow = canBlend && item.Alpha < 1f;
+                st.LastAlpha = canBlend ? math.saturate(item.Alpha) : 1f;
+                st.LastBlend = canBlend;
                 _retargetTasks[t++] = new Animation.RetargetTask
                 {
                     BoneStart = d.BatchOffset,
@@ -932,7 +940,7 @@ namespace FFXU.Runtime
                         savedPast[b] = _buf1[idx];
                     }
                 }
-                if (saveElems && d.Retarget is { } st)
+                if (saveElems && a < _rosterRetarget.Count && _rosterRetarget[a] is { } st)
                 {
                     int en = st.Rig.Elements.Length;
                     if (en > 0 && st.BatchElementOffset + en <= _retargetElemBuf0.Length)
@@ -975,6 +983,7 @@ namespace FFXU.Runtime
             _disposed = true;
             SaveRosterToDrivers();
             _roster.Clear();
+            _rosterRetarget.Clear();
             _frame.Clear();
             if (_transforms.isCreated) _transforms.Dispose();
             if (_descs.IsCreated) _descs.Dispose();
