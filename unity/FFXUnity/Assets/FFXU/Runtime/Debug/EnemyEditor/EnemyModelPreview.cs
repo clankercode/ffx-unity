@@ -20,7 +20,7 @@ namespace FFXU.Runtime.DebugTools
     internal sealed class EnemyModelPreview : IDisposable
     {
         private const int ShowcaseLayer = 31;
-        private const int TargetSize = 256;
+        private const int DefaultSize = 256;
         private const float Fov = 28f;
         private const float TurnSeconds = 10f;
 
@@ -65,6 +65,7 @@ namespace FFXU.Runtime.DebugTools
         private Task<ClassicLibrary.Instance?>? _instantiateTask;
         private CancellationTokenSource _cancel = new CancellationTokenSource();
         private RenderTexture? _target;
+        private readonly int _size;
         private CommandBuffer? _commands;
 
         private string _modelName = "";
@@ -78,9 +79,15 @@ namespace FFXU.Runtime.DebugTools
         internal bool Ready => _ready && _drawnOnce;
         internal bool Failed => _failed;
         internal string ModelName => _modelName;
+        /// <summary>The frame the preview last drew (model close-up pictures wait for a fresh one).</summary>
+        internal int DrawnFrame => _drawnFrame;
+        /// <summary>The draws of the staged model (its materials are the model's own, shared with the library).</summary>
+        internal int DrawCount => _draws.Count;
+        internal Material DrawMaterial(int i) => _draws[i].Material;
 
-        internal EnemyModelPreview()
+        internal EnemyModelPreview(int size = DefaultSize)
         {
+            _size = Mathf.Clamp(size, 64, 2048);
             var right = Vector3.Cross(Vector3.up, CameraDir).normalized;
             _studioDirs[0] = (CameraDir + 0.55f * Vector3.up + 0.45f * right).normalized;
             _studioDirs[1] = (-CameraDir + 0.30f * Vector3.up - 0.60f * right).normalized;
@@ -90,6 +97,9 @@ namespace FFXU.Runtime.DebugTools
         }
 
         private void OnQuitting() => Dispose();
+
+        /// <summary>Turns the model to <paramref name="degrees"/> about its vertical axis (the preview turns on from there).</summary>
+        internal void TurnTo(float degrees) => _spinAge = degrees * TurnSeconds / 360f;
 
         internal void SetModel(string? modelName)
         {
@@ -212,7 +222,7 @@ namespace FFXU.Runtime.DebugTools
 
         private void EnsureTarget()
         {
-            if (_target != null && _target.width == TargetSize && _target.height == TargetSize) return;
+            if (_target != null && _target.width == _size && _target.height == _size) return;
             if (_target != null)
             {
                 _target.Release();
@@ -221,7 +231,7 @@ namespace FFXU.Runtime.DebugTools
             }
             var colorFmt = PortraitOutlineMask.ResolveAtlasFormat();
             var depthFmt = PortraitOutlineMask.ResolveDepthFormat();
-            var desc = new RenderTextureDescriptor(TargetSize, TargetSize, colorFmt, depthFmt)
+            var desc = new RenderTextureDescriptor(_size, _size, colorFmt, depthFmt)
             {
                 msaaSamples = 4,
                 bindMS = false,
