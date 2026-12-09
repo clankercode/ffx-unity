@@ -183,6 +183,8 @@ namespace FFXU.Runtime.Effects
             public Vector3 LastBonePos;
             public uint LastUpdate;
             public bool Initialized;
+            /// <summary>Review B185: the model instance the state was filtered for (a re-rented slot snaps).</summary>
+            public object Owner;
         }
 
         private readonly Frame[] _frames = { new Frame(), new Frame() };
@@ -395,7 +397,7 @@ namespace FFXU.Runtime.Effects
                     var group = item.DisplacementGroup;
                     if (!_dispOffsets.TryGetValue(group, out int dispOffset))
                     {
-                        dispOffset = UploadDisplacementGroup(a, prevActor, interp, cur, prev, group, ref next, ref segments, ref vertices, ref weighted);
+                        dispOffset = UploadDisplacementGroup(a, model, interp, cur, prev, group, ref next, ref segments, ref vertices, ref weighted);
                         _dispOffsets[group] = dispOffset;
                     }
                     int offset = dispOffset >= 0 ? dispOffset : int.MinValue;
@@ -469,7 +471,7 @@ namespace FFXU.Runtime.Effects
 
         private int UploadDisplacementGroup(
             Api.Actor a,
-            Api.Actor prevActor,
+            ClassicLibrary.Instance owner,
             bool interp,
             Frame cur,
             Frame prev,
@@ -548,6 +550,8 @@ namespace FFXU.Runtime.Effects
 
                 var key = ((int)a.Slot, group.LowBoneElement, ciIdx);
                 _clusterFilters.TryGetValue(key, out var st);
+                // review B185: a slot re-rented to another model instance (pool swap, look or detail switch) starts fresh.
+                if (st.Initialized && !ReferenceEquals(st.Owner, owner)) st = default;
                 Vector3 curWorld, prevWorld;
                 if (st.Initialized && st.LastUpdate == cur.Update)
                 {
@@ -574,6 +578,7 @@ namespace FFXU.Runtime.Effects
                     st.LastBonePos = bonePosCur;
                     st.LastUpdate = cur.Update;
                     st.Initialized = true;
+                    st.Owner = owner;
                     _clusterFilters[key] = st;
                 }
 
