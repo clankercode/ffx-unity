@@ -1105,11 +1105,12 @@ namespace FFXU.Runtime
             foreach (var name in done) _staging.Remove(name);
         }
 
-        private void SyncAttachedDetailMesh(ClassicLibrary.Instance inst)
+        private void SyncAttachedDetailMesh(ActorNode n)
         {
-            if (Looks.LiveLook.ClassicOnly) return;
+            if (n.Instance == null || Looks.LiveLook.ClassicOnly) return;
+            if (n.View.IsReplacement) { Animation.RigReadAudit.NoteLoopSubdividerSkipped(); return; }
             bool wantSmooth = Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;
-            if (inst.AppliedSmooth != wantSmooth && !inst.SyncDetailMeshes(wantSmooth))
+            if (n.Instance.AppliedSmooth != wantSmooth && !n.Instance.SyncDetailMeshes(wantSmooth))
                 _detailMeshSyncPending = true;
         }
 
@@ -1122,9 +1123,9 @@ namespace FFXU.Runtime
             inst.Root.transform.SetParent(root.transform, false);
             inst.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
             inst.Root.SetActive(true);
-            SyncAttachedDetailMesh(inst);
             var node = new ActorNode(root, 0, gameModel, visual, key) { Instance = inst };
             Attach(node, key.GetHashCode());
+            SyncAttachedDetailMesh(node);
             _ready.Add((key, node));
         }
 
@@ -1526,9 +1527,9 @@ namespace FFXU.Runtime
             bool wantSmooth = Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;
             bool allReady = true;
             foreach (var n in _actors.Values)
-                if (n.Instance != null && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
+                if (n.Instance != null && !n.View.IsReplacement && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
             foreach (var n in _claimed.Values)
-                if (n.Instance != null && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
+                if (n.Instance != null && !n.View.IsReplacement && !n.Instance.SyncDetailMeshes(wantSmooth)) allReady = false;
             _detailMeshSyncPending = !allReady;
         }
         private void UpdateActors(GameStateView view)
@@ -1612,8 +1613,8 @@ namespace FFXU.Runtime
                     if (n.Instance != null)
                     {
                         n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180); // exporter FlipXY, not a handedness conversion
-                        SyncAttachedDetailMesh(n.Instance);
                         Attach(n, a.Slot * 31 + n.Model.GetHashCode());
+                        SyncAttachedDetailMesh(n);
                         n.Instance.Root.SetActive(true);
                         attaches++;
                     }
@@ -2286,14 +2287,14 @@ namespace FFXU.Runtime
                 if (_ready[i].Name == key)
                 {
                     var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id;
-                    if (n.Instance != null) SyncAttachedDetailMesh(n.Instance);
+                    SyncAttachedDetailMesh(n);
                     return n;
                 }
             for (int i = _actorPool.Count - 1; i >= 0; i--)
                 if (_actorPool[i].Name == key)
                 {
                     var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id;
-                    if (n.Instance != null) SyncAttachedDetailMesh(n.Instance);
+                    SyncAttachedDetailMesh(n);
                     return n;
                 }
             return null;
@@ -2312,8 +2313,8 @@ namespace FFXU.Runtime
                 if (n.Instance != null)
                 {
                     n.Instance.Root.transform.localRotation = Quaternion.Euler(0, 0, 180);
-                    SyncAttachedDetailMesh(n.Instance);
                     Attach(n, n.PoolKey.GetHashCode());
+                    SyncAttachedDetailMesh(n);
                     Pool(n);
                 }
                 else Destroy(n.Root);

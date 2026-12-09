@@ -14,6 +14,20 @@ namespace FFXU.Runtime.Looks.ModelDetail
 {
     internal static class LoopSubdivider
     {
+        /// <summary>
+        /// Lane B173: classic low-poly hand smoothing stays classic-only and is skipped on replacement models
+        /// (spec 2026-12-07 §4.5).
+        /// </summary>
+        internal static bool ShouldSmooth(Animation.IRigView? rig, string kind, string name)
+        {
+            if (rig is { IsReplacement: true })
+            {
+                Animation.RigReadAudit.NoteLoopSubdividerSkipped();
+                return false;
+            }
+            return ModelDetailSettings.ShouldSmoothModel(kind, name);
+        }
+
         internal sealed class BlendShapeData
         {
             public readonly string Name;
