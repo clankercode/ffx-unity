@@ -240,6 +240,9 @@ namespace FFXU.Runtime.UI
                 if (!_padMode && host.Focused) FocusInputEnd();
             }
             if (!host.Focused) return;
+            // Review of B183: Insert now opens the bug report over name entry (pad mode, no text field focused); its
+            // Ctrl+Enter must not also submit the name, nor the pad move the grid behind the box.
+            if (BugReports.Active) return;
             // The press that led into the screen (the dialogue's last confirm) neither types nor confirms here.
             if (Time.frameCount == _openedFrame) return;
             PollInput(now);

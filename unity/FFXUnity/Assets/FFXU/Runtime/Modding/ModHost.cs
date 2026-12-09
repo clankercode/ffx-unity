@@ -17,6 +17,8 @@ namespace FFXU.Modding
         Update, Frame, MapLoaded, BattleStart, BattleEnd, MenuOpened,
         // API 2 (lane B91)
         Turn, Damage, RoomEnter, LookChanged, MenuOpen, MenuClose, ItemGot, Key,
+        // API 6 (lane B172)
+        Motion,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -61,6 +63,18 @@ namespace FFXU.Modding
         string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire);
         /// <summary>Lane B161 (API 5): clears any Remastered fire tuning owned by <paramref name="modId"/>.</summary>
         void ClearFireTuning(string modId);
+        /// <summary>Lane B172 (API 6): reads the clip file of <paramref name="request"/> (already contained in the mod's
+        /// folder and size-checked) and registers it for the motion. The registration's id (&gt; 0), or 0 with
+        /// <paramref name="error"/> (an unreadable clip, a bone the rig lacks, a motion another mod replaces).</summary>
+        int RegisterClipOverride(string modId, ModClipRequest request, out string error);
+        /// <summary>Lane B172 (API 6): removes one of <paramref name="modId"/>'s clip registrations.</summary>
+        bool ClearClipOverride(string modId, int id);
+        /// <summary>Lane B172 (API 6): removes all of <paramref name="modId"/>'s clip registrations (stop, reload).</summary>
+        void ClearClipOverrides(string modId);
+        /// <summary>Lane B172 (API 6): the canonical bones and sockets the rig map found for <paramref name="model"/>.</summary>
+        bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error);
+        /// <summary>Lane B172 (API 6): socket <paramref name="name"/> of the character in <paramref name="slot"/>, as drawn this frame.</summary>
+        bool ReadSocket(int slot, string name, out ModSocket frame, out string error);
     }
 
     /// <summary>
@@ -86,9 +100,12 @@ namespace FFXU.Modding
         {
             "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened",
             "turn", "damage", "room_enter", "look_changed", "menu_open", "menu_close", "item_got", "key",
+            "motion",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
+        /// <summary>The first event of API 6 (lane B172).</summary>
+        private const int FirstApi6Event = (int)ModEvent.Motion;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -510,6 +527,7 @@ end";
             if (m.Manifest.Api >= 2) Api2(m, ffxu, ui); // lane B91
             if (m.Manifest.Api >= 3) Api3(m, ffxu); // lane B134
             if (m.Manifest.Api >= 5) Api5(m, ffxu); // lane B161
+            if (m.Manifest.Api >= 6) Api6(m, ffxu); // lane B172
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -697,6 +715,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             if (e >= FirstApi2Event && m.Manifest.Api < 2) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 2 (mod.toml says api = {m.Manifest.Api})");
+            if (e >= FirstApi6Event && m.Manifest.Api < 6) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 6 (mod.toml says api = {m.Manifest.Api})");
             (m.Handlers[e] ??= new List<DynValue>()).Add(fn);
             return DynValue.Nil;
         }
@@ -783,6 +802,8 @@ end";
             Fire(e, DynValue.NewNumber(a), DynValue.NewNumber(b), DynValue.NewString(c ?? ""), 3);
         public void Fire(ModEvent e, string a, double b, string c) =>
             Fire(e, DynValue.NewString(a ?? ""), DynValue.NewNumber(b), DynValue.NewString(c ?? ""), 3);
+        public void Fire(ModEvent e, double a, double b, double c) =>
+            Fire(e, DynValue.NewNumber(a), DynValue.NewNumber(b), DynValue.NewNumber(c), 3);
 
         private void Fire(ModEvent e, DynValue a, DynValue b, DynValue c, int count)
         {
@@ -846,6 +867,7 @@ end";
             StopApi2(m);
             StopApi3(m);
             StopApi5(m);
+            StopApi6(m);
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -929,6 +951,7 @@ end";
             }
             if (m.Battlers != null) PushBattlers(m, all);
             if (m.Manifest.Api >= 2) PushState2(m, all);
+            if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 
         private static void Member(Table t, ModPartyMember now, ModPartyMember was, bool all)

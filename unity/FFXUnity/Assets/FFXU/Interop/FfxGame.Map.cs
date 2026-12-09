@@ -37,5 +37,34 @@ namespace FFXU.Interop
             if (_game == IntPtr.Zero || into == null || into.Length < 16) return false;
             return ffxu_walk_kind_map(_game, into, (uint)into.Length) == 16;
         }
+
+        /// <summary>
+        /// Lane B183: one active field minimap destination marker (<c>AtelGetGuideMapActorInfo</c>, flag <c>0x2000</c>),
+        /// in field space (y down). Layout matches <c>ffxu_map_destination</c> in <c>ffx_unity_map.h</c>.
+        /// </summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MapDestination
+        {
+            public float X, Y, Z;
+            public float StartX, StartZ;
+            public float EndX, EndZ;
+            public uint Worker;
+            public uint Flags;
+            public bool IsLine => (Flags & 1u) != 0;
+        }
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_map_destinations(IntPtr g, [Out] MapDestination[] out_, uint cap);
+
+        /// <summary>
+        /// Lane B183: copies the active field minimap destination markers into <paramref name="into"/> and returns
+        /// how many were written (0 before the game runs, outside a field event, or when none are shown).
+        /// </summary>
+        public int ReadMapDestinations(MapDestination[] into)
+        {
+            if (_game == IntPtr.Zero || into == null || into.Length == 0) return 0;
+            int n = ffxu_map_destinations(_game, into, (uint)into.Length);
+            return n > 0 ? Math.Min(n, into.Length) : 0;
+        }
     }
 }

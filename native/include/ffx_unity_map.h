@@ -19,4 +19,19 @@ float ffxu_camera_near(ffxu_game *g);
  * (cap at least 16) and returns 16, or 0 before the game runs or without room. */
 int32_t ffxu_walk_kind_map(ffxu_game *g, uint32_t *out, uint32_t cap);
 
+/* Lane B183: one active field minimap destination marker (AtelGetGuideMapActorInfo
+ * with flag 0x2000 and worker +0x36 bit 11 set), in field space (y down). */
+typedef struct {
+    float x, y, z;
+    float start_x, start_z;
+    float end_x, end_z;
+    uint32_t worker;
+    uint32_t flags; /* bit 0: two-point line worker (types 2 and 5) */
+} ffxu_map_destination;
+
+/* Lane B183: copies active destination markers from ctrl work 0's guide-map
+ * marker table into out (up to cap) and returns how many were written, or 0
+ * before the game runs, without an active field event, or with none visible. */
+int32_t ffxu_map_destinations(ffxu_game *g, ffxu_map_destination *out, uint32_t cap);
+
 #endif
