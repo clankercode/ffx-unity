@@ -213,9 +213,20 @@ namespace FFXU.Runtime.UI.Blitz
         /// Ground-plane unit attack vector (from our goal toward the opponents' goal) derived from the keepers' own
         /// positions in <paramref name="state"/>: slots 5 and 13 in a full match (swapped automatically if teams swap
         /// ends at halftime or if <paramref name="playerIsTeamB"/> is true), and target keeper slot 5 in the tutorial.
-        /// Keeps <paramref name="fallback"/> when keepers are not yet placed (e.g. at origin during init).
+        /// Keeps <paramref name="fallback"/> when keepers are not yet placed (e.g. at origin during init). The result is
+        /// snapped to the nearest pool axis (the goals sit on the game's z axis, x = 0, in every <c>bltz</c> script), so a
+        /// keeper who swims out of his goal to block a shot never tilts the plot.
         /// </summary>
-        internal static Vector2 ResolveAttack(BlitzState state, Vector2 fallback, bool playerIsTeamB = false)
+        internal static Vector2 ResolveAttack(BlitzState state, Vector2 fallback, bool playerIsTeamB = false) =>
+            SnapToAxis(ResolveRawAttack(state, fallback, playerIsTeamB));
+
+        /// <summary>The nearest of game +x, -x, +z, -z to <paramref name="a"/> (a unit vector).</summary>
+        internal static Vector2 SnapToAxis(Vector2 a) =>
+            Math.Abs(a.x) > Math.Abs(a.y)
+                ? new Vector2(a.x < 0f ? -1f : 1f, 0f)
+                : new Vector2(0f, a.y < 0f ? -1f : 1f);
+
+        private static Vector2 ResolveRawAttack(BlitzState state, Vector2 fallback, bool playerIsTeamB)
         {
             var safeFallback = NormalizeAttack(fallback);
             if (state == null || !state.Active) return safeFallback;

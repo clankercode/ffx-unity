@@ -291,6 +291,28 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AKeeperOffHisLineDoesNotTiltThePlot()
+        {
+            // review: the keepers come out of their goals to block a shot; the goals stay on the z axis, so the plot must
+            // stay square to it (opponents' goal straight left, ours straight right), in both halves and for either team
+            var cases = new[]
+            {
+                (our: new UnityEngine.Vector2(-300f, -200f), their: new UnityEngine.Vector2(0f, 580f), teamB: false, z: 1f),
+                (our: new UnityEngine.Vector2(0f, -580f), their: new UnityEngine.Vector2(350f, 250f), teamB: false, z: 1f),
+                (our: new UnityEngine.Vector2(250f, 300f), their: new UnityEngine.Vector2(-200f, -580f), teamB: false, z: -1f),
+                (our: new UnityEngine.Vector2(-300f, -200f), their: new UnityEngine.Vector2(0f, 580f), teamB: true, z: -1f),
+            };
+            foreach (var c in cases)
+            {
+                var s = MatchWithKeepers(c.our.x, c.our.y, c.their.x, c.their.y);
+                var a = BlitzRadar.ResolveAttack(s, BlitzRadar.DefaultAttack, c.teamB);
+                Assert.That(a.x, Is.EqualTo(0f), $"no tilt for {c}");
+                Assert.That(a.y, Is.EqualTo(c.z), $"attack sign for {c}");
+            }
+            Assert.That(BlitzRadar.SnapToAxis(new UnityEngine.Vector2(0.9f, -0.2f)), Is.EqualTo(new UnityEngine.Vector2(1f, 0f)));
+        }
+
+        [Test]
         public void BiggerRadarClearsStatBoxesAndClockAtEveryAspectRatio()
         {
             var panels = new[]
