@@ -267,40 +267,20 @@ namespace FFXU.Runtime.Animation
 
         // ---- the per-update decode (the "B update") ----
 
-        private static readonly quaternion HalfTurnZ = new quaternion(0f, 0f, 1f, 0f);
-        // Matches UnityEngine.Matrix4x4.operator== (per column sqrMagnitude < 9.99999944e-11f), as the classic path tests it.
-        private const float IdentityEpsSq = 9.99999944e-11f;
-
         /// <summary>
         /// The game's element <paramref name="element"/> of <paramref name="a"/> in C: K·RowMajor(G) taken apart into a
         /// rotation and a position. Not posed (Has 0) when outside the skeleton, the identity (unposed) or without size (a
-        /// hidden part: a replacement shrinks nothing, spec §4.2).
+        /// hidden part: a replacement shrinks nothing, spec §4.2). Delegates to <see cref="DecodeRetargetElementsJob.DecodeMatrix"/>
+        /// so managed callers and the Burst job share one implementation.
         /// </summary>
         public static RetargetElement Decode(Actor a, int element)
         {
             if (element < 0 || element >= a.Bones.Count || a.Bones[element].Matrix is not { Length: >= 16 } m) return default;
-            // StateView3D.RowMajor: Mirror * G * Mirror, columns
-            float3 c0 = new float3(m[0], -m[1], -m[2]);
-            float3 c1 = new float3(-m[4], m[5], m[6]);
-            float3 c2 = new float3(-m[8], m[9], m[10]);
-            float3 c3 = new float3(-m[12], m[13], m[14]);
-            if (math.lengthsq(c0 - new float3(1, 0, 0)) < IdentityEpsSq && math.lengthsq(c1 - new float3(0, 1, 0)) < IdentityEpsSq
-                && math.lengthsq(c2 - new float3(0, 0, 1)) < IdentityEpsSq && math.lengthsq(c3) < IdentityEpsSq
-                && math.abs(m[15] - 1f) * math.abs(m[15] - 1f) < IdentityEpsSq)
-                return default;
-            if (!math.all(math.isfinite(c3))) return default;
-            float det = math.dot(math.cross(c0, c1), c2);
-            if (!math.isfinite(det) || math.abs(det) <= 1e-10f)
-                return new RetargetElement { Rotation = HalfTurnZ, Position = math.rotate(HalfTurnZ, c3), Scale = new float3(1f), Has = 1, Hidden = 1 };
-            float sign = det < 0f ? -1f : 1f;
-            quaternion r = quaternion.LookRotationSafe(c2 * sign, c1 * sign);
-            return new RetargetElement
-            {
-                Rotation = math.normalize(math.mul(HalfTurnZ, r)),
-                Position = math.rotate(HalfTurnZ, c3),
-                Scale = new float3(math.length(c0), math.length(c1), math.length(c2)) * sign,
-                Has = 1,
-            };
+            return DecodeRetargetElementsJob.DecodeMatrix(
+                m[0], m[1], m[2],
+                m[4], m[5], m[6],
+                m[8], m[9], m[10],
+                m[12], m[13], m[14], m[15]);
         }
 
         public void DecodeAll(Actor a, RetargetElement[] into)
@@ -312,6 +292,9 @@ namespace FFXU.Runtime.Animation
     /// <summary>
     /// A retargeted character's per-driver state (lives on its <c>BoneDriver</c>): the rig and the two updates' decoded
     /// elements, swapped rather than decoded again when the new update's past is the one decoded before (as lane B71).
+    /// Lane B169: element decoding runs in Burst (<see cref="DecodeRetargetElementsJob"/>) into the pose batch's
+    /// double-buffered native element arrays; <see cref="Present"/> and <see cref="Past"/> keep the saved snapshot across
+    /// roster rebuilds.
     /// </summary>
     internal sealed class RetargetState
     {
@@ -320,6 +303,11 @@ namespace FFXU.Runtime.Animation
         public long Decoded = -1;
         public Actor? PresentOf;
         public bool PastValid;
+        /// <summary>Lane B169: slice offset into the pose batch's element buffers, and which buffer holds Present.</summary>
+        public int BatchElementOffset;
+        public bool PresentInBuf1;
+        /// <summary>For tests: whether the last update reused Present as Past instead of decoding Previous.</summary>
+        public bool LastReusedPast;
         /// <summary>For the checks and the report: the last frame's blend (1: snapped).</summary>
         public float LastAlpha = 1f;
         public bool LastBlend;
@@ -335,9 +323,34 @@ namespace FFXU.Runtime.Animation
             Past = new RetargetElement[Present.Length];
         }
 
-        // review: the shown bone each read game element drives (first wins), and the element an unmapped one rides
+        /// <summary>Clears cached decode state (on pooling or toggling the retarget path off and on).</summary>
+        public void ResetDecoded()
+        {
+            Decoded = -1;
+            PresentOf = null;
+            PastValid = false;
+            LastReusedPast = false;
+            LastBlend = false;
+            LastAlpha = 1f;
+            _via.Clear();
+        }
+
+        // review (B168) + lane B169: shown bone per game element, and per-update cached attach-point relation
         private Dictionary<int, int>? _boneOfElement;
-        private readonly Dictionary<int, int> _via = new Dictionary<int, int>();
+        private Dictionary<int, int>? _slotOfElement;
+
+        private struct ViaCache
+        {
+            public int Via;
+            public int ViaSlot;
+            public long Decoded;
+            public Actor? CurOf;
+            public RetargetElement CurElem, PrevElem;
+            public Vector3 CurRelPos, PrevRelPos;
+            public Quaternion CurRelRot, PrevRelRot;
+            public bool HasCur, HasPrev;
+        }
+        private readonly Dictionary<int, ViaCache> _via = new Dictionary<int, ViaCache>();
 
         /// <summary>The shown bone the game's <paramref name="element"/> poses (-1: none).</summary>
         public int ShownBoneOf(int element)
@@ -355,55 +368,197 @@ namespace FFXU.Runtime.Animation
             return _boneOfElement.TryGetValue(element, out int i) ? i : -1;
         }
 
+        /// <summary>The element slot in <see cref="RetargetRig.Elements"/> for game <paramref name="element"/> (-1: none).</summary>
+        public int SlotOf(int element)
+        {
+            if (_slotOfElement == null)
+            {
+                _slotOfElement = new Dictionary<int, int>();
+                for (int s = 0; s < Rig.Elements.Length; s++)
+                    if (!_slotOfElement.ContainsKey(Rig.Elements[s])) _slotOfElement.Add(Rig.Elements[s], s);
+            }
+            return _slotOfElement.TryGetValue(element, out int slot) ? slot : -1;
+        }
+
+        /// <summary>
+        /// Lane B169: the game's element <paramref name="element"/> in world space at the drawn moment, matching the
+        /// retarget job's own blend (<see cref="RetargetJob.Blend"/>). Reads from the batch's decoded element buffers
+        /// when the element is in <see cref="RetargetRig.Elements"/> or from the per-update attach cache, avoiding
+        /// redundant matrix decodes on between-update frames.
+        /// </summary>
+        public bool GameElementWorldPose(int element, StateView3D.BoneDriver shown, Transform holderRoot,
+            Actor a, Actor? previous, long decoded, float alpha, out Vector3 position, out Quaternion rotation)
+        {
+            position = default;
+            rotation = Quaternion.identity;
+            RetargetElement elem;
+            int slot = SlotOf(element);
+            if (slot >= 0 && shown.TryReadRetargetElement(slot, out var cur, out var past))
+            {
+                if (cur.Has == 0 || cur.Hidden != 0) return false;
+                elem = previous != null && PastValid && alpha < 1f && past.Has != 0 && past.Hidden == 0
+                    ? RetargetJob.Blend(past, cur, alpha) : cur;
+            }
+            else if (_via.TryGetValue(element, out var cached) && cached.Decoded == decoded && ReferenceEquals(cached.CurOf, a) && cached.HasCur)
+            {
+                elem = previous != null && cached.HasPrev && alpha < 1f && cached.PrevElem.Has != 0 && cached.PrevElem.Hidden == 0
+                    ? RetargetJob.Blend(cached.PrevElem, cached.CurElem, alpha) : cached.CurElem;
+            }
+            else
+            {
+                var curDec = RetargetRig.Decode(a, element);
+                if (curDec.Has == 0 || curDec.Hidden != 0) return false;
+                if (previous != null && alpha < 1f)
+                {
+                    var prevDec = RetargetRig.Decode(previous, element);
+                    if (prevDec.Has != 0 && prevDec.Hidden == 0) curDec = RetargetJob.Blend(prevDec, curDec, alpha);
+                }
+                elem = curDec;
+            }
+            position = holderRoot.TransformPoint(elem.Position);
+            rotation = holderRoot.rotation * (Quaternion)elem.Rotation;
+            return true;
+        }
+
         /// <summary>
         /// The shown frame (world, unit scale) of the game's <paramref name="element"/> on a retargeted model, so a prop
         /// gripped in the game element's frame hangs from the shown limb (spec §4.5, B166's sockets): a mapped element is
-        /// its shown bone turned back by the rest offset (<c>R_shown · O⁻¹ = R(G_e)</c> before the aim swing); an unmapped
-        /// one (an attach point) rides the mapped element nearest it in the game's pose, picked once, carried by their
-        /// relation this update. The game's elements are read as drawn (<c>StateView3D.GameBonePose</c>).
+        /// its shown bone read directly from the Burst job's output (<see cref="StateView3D.BoneDriver.TryReadRetargetGlobal"/>)
+        /// turned back by the rest offset (<c>R_shown · O⁻¹ = R(G_e)</c> before the aim swing); an unmapped attach point
+        /// rides the mapped element nearest it in the game's pose, with their character-space relation cached once per update.
         /// </summary>
-        public bool ElementFrame(int element, StateView3D.BoneDriver shown, Actor a, Actor? previous, float alpha, out Matrix4x4 frame)
+        public bool ElementFrame(int element, StateView3D.BoneDriver shown, Actor a, Actor? previous, long decoded, float alpha,
+            out Vector3 position, out Quaternion rotation)
         {
-            if (MappedFrame(element, shown, out frame)) return true;
-            if (!StateView3D.GameBonePose(a, previous, alpha, element, out var at, out var turn)) return false;
-            if (!_via.TryGetValue(element, out int via))
+            if (MappedFrame(element, shown, out position, out rotation)) return true;
+            if (!_via.TryGetValue(element, out var cache))
             {
-                via = -1;
+                var at = RetargetRig.Decode(a, element);
+                if (at.Has == 0 || at.Hidden != 0) return false;
+                int via = -1, viaSlot = -1;
                 float least = float.MaxValue;
                 for (int k = 0; k < Rig.Elements.Length; k++)
                 {
                     int e = Rig.Elements[k];
-                    if (e == element || ShownBoneOf(e) < 0 || !StateView3D.GameBonePose(a, previous, alpha, e, out var p, out _)) continue;
-                    float d = (p - at).sqrMagnitude;
-                    if (d < least) { least = d; via = e; }
+                    if (e == element || ShownBoneOf(e) < 0) continue;
+                    RetargetElement p;
+                    if (!shown.TryReadRetargetElement(k, out p, out _)) p = RetargetRig.Decode(a, e);
+                    if (p.Has == 0 || p.Hidden != 0) continue;
+                    float d = math.lengthsq(p.Position - at.Position);
+                    if (d < least) { least = d; via = e; viaSlot = k; }
                 }
                 if (via < 0) return false;
-                _via[element] = via;
+                cache = new ViaCache { Via = via, ViaSlot = viaSlot, Decoded = -1 };
             }
-            if (!MappedFrame(via, shown, out var viaShown)
-                || !StateView3D.GameBonePose(a, previous, alpha, via, out var viaAt, out var viaTurn)) return false;
-            frame = viaShown * (Matrix4x4.TRS(viaAt, viaTurn, Vector3.one).inverse * Matrix4x4.TRS(at, turn, Vector3.one));
+            if (cache.Decoded != decoded || !ReferenceEquals(cache.CurOf, a))
+            {
+                bool reuse = previous != null && cache.HasCur && cache.Decoded >= 0 && decoded == cache.Decoded + 1
+                    && ReferenceEquals(previous, cache.CurOf);
+                if (reuse)
+                {
+                    cache.PrevElem = cache.CurElem;
+                    cache.PrevRelPos = cache.CurRelPos;
+                    cache.PrevRelRot = cache.CurRelRot;
+                    cache.HasPrev = true;
+                }
+                else
+                {
+                    cache.HasPrev = false;
+                }
+                var curElem = RetargetRig.Decode(a, element);
+                RetargetElement curVia;
+                if (cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out curVia, out _))
+                    curVia = RetargetRig.Decode(a, cache.Via);
+                cache.HasCur = curElem.Has != 0 && curElem.Hidden == 0 && curVia.Has != 0 && curVia.Hidden == 0;
+                if (cache.HasCur)
+                {
+                    cache.CurElem = curElem;
+                    RelativePose(curVia, curElem, out cache.CurRelPos, out cache.CurRelRot);
+                }
+                if (previous != null && !reuse)
+                {
+                    var prevElem = RetargetRig.Decode(previous, element);
+                    RetargetElement prevVia;
+                    if (!PastValid || cache.ViaSlot < 0 || !shown.TryReadRetargetElement(cache.ViaSlot, out _, out prevVia))
+                        prevVia = RetargetRig.Decode(previous, cache.Via);
+                    cache.HasPrev = prevElem.Has != 0 && prevElem.Hidden == 0 && prevVia.Has != 0 && prevVia.Hidden == 0;
+                    if (cache.HasPrev)
+                    {
+                        cache.PrevElem = prevElem;
+                        RelativePose(prevVia, prevElem, out cache.PrevRelPos, out cache.PrevRelRot);
+                    }
+                }
+                cache.Decoded = decoded;
+                cache.CurOf = a;
+                _via[element] = cache;
+            }
+            if (!cache.HasCur || !MappedFrame(cache.Via, shown, out var viaPos, out var viaRot)) return false;
+            Vector3 relPos;
+            Quaternion relRot;
+            if (previous != null && cache.HasPrev && alpha < 1f)
+            {
+                relPos = Vector3.Lerp(cache.PrevRelPos, cache.CurRelPos, alpha);
+                relRot = Quaternion.Slerp(cache.PrevRelRot, cache.CurRelRot, alpha);
+            }
+            else
+            {
+                relPos = cache.CurRelPos;
+                relRot = cache.CurRelRot;
+            }
+            float rootScale = shown.InstanceRoot != null && shown.InstanceRoot.parent != null
+                ? shown.InstanceRoot.parent.localScale.x : 1f;
+            position = viaPos + viaRot * (relPos * rootScale);
+            rotation = viaRot * relRot;
             return true;
         }
 
-        private bool MappedFrame(int element, StateView3D.BoneDriver shown, out Matrix4x4 frame)
+        /// <summary>Compatibility overload returning a unit-scale <see cref="Matrix4x4"/>.</summary>
+        public bool ElementFrame(int element, StateView3D.BoneDriver shown, Actor a, Actor? previous, float alpha, out Matrix4x4 frame)
         {
+            if (ElementFrame(element, shown, a, previous, shown.Decoded, alpha, out var pos, out var rot))
+            {
+                frame = Matrix4x4.TRS(pos, rot, Vector3.one);
+                return true;
+            }
             frame = Matrix4x4.identity;
+            return false;
+        }
+
+        private static void RelativePose(in RetargetElement via, in RetargetElement elem, out Vector3 relPos, out Quaternion relRot)
+        {
+            quaternion invVia = math.inverse(via.Rotation);
+            relPos = math.rotate(invVia, elem.Position - via.Position);
+            relRot = math.normalize(math.mul(invVia, elem.Rotation));
+        }
+
+        private bool MappedFrame(int element, StateView3D.BoneDriver shown, out Vector3 position, out Quaternion rotation)
+        {
+            position = default;
+            rotation = Quaternion.identity;
             int b = ShownBoneOf(element);
-            if (b < 0 || b >= shown.BoneCount || shown.BoneTransform(b) is not { } t) return false;
-            var offset = (Quaternion)Rig.Bones[b].Offset;
-            frame = Matrix4x4.TRS(t.position, t.rotation * Quaternion.Inverse(offset), Vector3.one);
+            if (b < 0 || b >= shown.BoneCount) return false;
+            var invOffset = Quaternion.Inverse((Quaternion)Rig.Bones[b].Offset);
+            if (shown.TryReadRetargetGlobal(b, out var skelPos, out var skelRot) && shown.InstanceRoot != null)
+            {
+                var root = shown.InstanceRoot;
+                position = root.TransformPoint(skelPos);
+                rotation = root.rotation * (skelRot * invOffset);
+                return true;
+            }
+            if (shown.BoneTransform(b) is not { } t) return false;
+            position = t.position;
+            rotation = t.rotation * invOffset;
             return true;
         }
 
         /// <summary>
-        /// The two updates for this frame (main thread, on update frames only). <paramref name="blend"/> says whether the
-        /// past is the character an update before (no cut, no warp, no motion change without the game's own blend).
+        /// The two updates for this frame (managed fallback when not decoded by <see cref="DecodeRetargetElementsJob"/>).
         /// </summary>
         public void Update(Actor current, Actor? previous, long decoded, bool blend)
         {
-            if (Decoded == decoded) return;
+            if (Decoded == decoded && ReferenceEquals(PresentOf, current)) return;
             bool reuse = blend && Decoded >= 0 && decoded == Decoded + 1 && ReferenceEquals(previous, PresentOf);
+            LastReusedPast = reuse;
             Decoded = decoded;
             if (reuse) (Past, Present) = (Present, Past);
             Rig.DecodeAll(current, Present);
@@ -414,10 +569,21 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>
         /// Whether a frame blends its two updates: the previous update must be this character's (the view gives null at a
-        /// cut or a warp), and a motion change the game does not blend (no hokan) snaps, as a cut does.
+        /// cut, battle transition, or warp beyond <see cref="GameStateView.Span"/>), the character was visible and sized
+        /// on the previous update, and a motion or clip-span change the game does not blend (<c>MotionHokan &lt;= 1</c>:
+        /// 0 and 1 both step 1/1 in a single update with no interpolation, lane B157) snaps, while a blended motion change
+        /// (<c>MotionHokan &gt; 1</c>) blends smoothly at every speed.
         /// </summary>
-        public static bool Blends(Actor current, Actor? previous) =>
-            previous != null && previous.Bones.Count == current.Bones.Count
-            && !(previous.Motion != current.Motion && current.MotionHokan == 0);
+        public static bool Blends(Actor current, Actor? previous)
+        {
+            if (previous == null || previous.Bones.Count != current.Bones.Count) return false;
+            if (previous.Alpha <= 0f || GameStateView.ZeroSize(previous.World)) return false;
+            if (previous.Motion != current.Motion) return current.MotionHokan > 1;
+            if (current.MotionLength > 0f && previous.MotionLength > 0f
+                && (Mathf.Abs(current.MotionStart - previous.MotionStart) > 1e-3f
+                    || Mathf.Abs(current.MotionLength - previous.MotionLength) > 1e-3f))
+                return current.MotionHokan > 1;
+            return true;
+        }
     }
 }

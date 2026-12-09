@@ -187,7 +187,7 @@ public sealed class GameStateView
     {
         if (p == null || c == null || ReferenceEquals(p, c))
             return false;
-        if (p.World.Map != c.World.Map || p.World.Level != c.World.Level)
+        if (p.World.Map != c.World.Map || p.World.Level != c.World.Level || p.World.Battle != c.World.Battle)
             return true;
         if (!p.Camera.Valid || !c.Camera.Valid)
             return false;
