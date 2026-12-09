@@ -42,6 +42,7 @@ namespace FFXU.Runtime.Looks.Fire
         private float _dwell = 6f, _costSeconds;
         private int _clipFrames;
         private bool _clipBoth;
+        private readonly List<BenchCost> _probeCosts = new();
         private double _speed = 1;
         private (Vector3 From, Vector3 At)? _cam;
         private float _camFov = 40f;
@@ -272,7 +273,7 @@ namespace FFXU.Runtime.Looks.Fire
             string level = s.World.Level;
             string map = FieldPyreflyArt.MapCodeOf(level) ?? "";
             var programs = new HashSet<string>(StringComparer.Ordinal);
-            int hidden = 0, otherHidden = 0;
+            int hidden = 0, otherHidden = 0, coreOnly = 0, coreOnlyHidden = 0;
             bool on = PyreflyOn;
             for (int i = 0; i < frame.Draws.Count; i++)
             {
@@ -282,6 +283,8 @@ namespace FFXU.Runtime.Looks.Fire
                 bool skip = on && fp.SkipsDrawQuiet(i);
                 if (skip) hidden++;
                 if (skip && kind == FieldPyreflyArt.Kind.Other) otherHidden++;
+                // the shared core sheet in a program that never drew a wisp this room is another effect's glow
+                if (kind == FieldPyreflyArt.Kind.Core && !fp.DrewWisp(id)) { coreOnly++; if (skip) coreOnlyHidden++; }
                 if (kind == FieldPyreflyArt.Kind.Other && !LooksLikeWisp(d.Texture)) continue;
                 if (id != null) programs.Add(id);
                 tsv.Append(label).Append('\t').Append(s.World.Map).Append('\t').Append(level).Append('\t').Append(frame.Update)
@@ -301,8 +304,9 @@ namespace FFXU.Runtime.Looks.Fire
                 .Append(maxErr.ToString("F3", CultureInfo.InvariantCulture)).Append('\n');
             Log($"{label} map {s.World.Map} {level} update {frame.Update}: programs [{string.Join(",", programs)}] "
                 + $"cards {fp.LiveCardCount} (max {maxCards}) flies {fp.ActiveFlyCount} (max {maxFlies}) refused {fp.RefusedCards} "
-                + $"hidden {hidden} other-hidden {otherHidden} fly-card max {maxErr:F3}; {fp.Describe()}");
+                + $"hidden {hidden} other-hidden {otherHidden} core-only {coreOnly} (hidden {coreOnlyHidden}) fly-card max {maxErr:F3}; {fp.Describe()}");
             if (otherHidden > 0) _failures.Add($"{label}: {otherHidden} draw(s) that are not pyrefly art hidden");
+            if (coreOnlyHidden > 0) _failures.Add($"{label}: {coreOnlyHidden} core draw(s) of a program without wisps hidden");
             if (on && maxCards > 0 && maxFlies == 0) _failures.Add($"{label}: {maxCards} card(s) but no Remastered pyrefly");
             if (on && maxErr > 0.75f) _failures.Add($"{label}: a fly {maxErr:F2} from its card");
         }
@@ -343,6 +347,8 @@ namespace FFXU.Runtime.Looks.Fire
                 for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.5;) yield return null;
                 main.Clear(); render.Clear(); gpu.Clear();
                 int flies = 0, frames = 0;
+                BenchProbe.Reset();
+                BenchProbe.On = true;
                 long gc0 = Allocation.AllocCounter.TotalBytes();
                 for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < _costSeconds;)
                 {
@@ -356,15 +362,27 @@ namespace FFXU.Runtime.Looks.Fire
                     }
                     if (recRender.Valid && recRender.LastValue > 0) render.Add(recRender.LastValue * 1e-6);
                     if (recGpu.Valid && recGpu.LastValue > 0) gpu.Add(recGpu.LastValue * 1e-6);
+                    BenchProbe.EndFrame();
                 }
                 long gc1 = Allocation.AllocCounter.TotalBytes();
+                BenchProbe.On = false;
+                _probeCosts.Clear();
+                BenchProbe.Report(_probeCosts, frames);
+                _probeCosts.Sort((a, b) => b.ms_per_frame.CompareTo(a.ms_per_frame));
+                var probes = new StringBuilder();
+                foreach (var pc in _probeCosts)
+                    if (pc.ms_per_frame >= 0.01)
+                        probes.Append(' ').Append(pc.marker).Append(' ')
+                            .Append(pc.ms_per_frame.ToString("F3", CultureInfo.InvariantCulture)).Append('/')
+                            .Append(pc.p95_ms.ToString("F3", CultureInfo.InvariantCulture));
                 Stats(main, out means[p, 0], out double m95); Stats(render, out means[p, 1], out double r95); Stats(gpu, out means[p, 2], out double g95);
                 string line = string.Format(CultureInfo.InvariantCulture,
                     "{0}: frames {1} flies {2} gc {3:F1} B/frame main work {4:F3}/{5:F3} render {6:F3}/{7:F3} gpu {8:F3}/{9:F3} ms (mean/p95)",
                     phases[p].Item1, frames, flies, gc0 >= 0 && gc1 >= gc0 && frames > 0 ? (gc1 - gc0) / (double)frames : -1,
                     means[p, 0], m95, means[p, 1], r95, means[p, 2], g95);
-                sb.Append(line).Append('\n');
+                sb.Append(line).Append('\n').Append("  spans (mean/p95 ms):").Append(probes).Append('\n');
                 Log("cost " + line);
+                Log("cost spans " + phases[p].Item1 + ":" + probes);
             }
             EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, was);
             string delta = string.Format(CultureInfo.InvariantCulture,
