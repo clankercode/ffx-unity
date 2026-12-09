@@ -198,15 +198,8 @@ namespace FFXU.Runtime.Animation
             }
         }
 
-        public static quaternion Mix(quaternion a, quaternion b, float t)
-        {
-            float4 qa = a.value, qb = b.value;
-            float dot = math.dot(qa, qb);
-            if (dot < 0f) { dot = -dot; qb = -qb; }
-            return dot >= 0.95f
-                ? math.normalize(new quaternion(math.lerp(qa, qb, t)))
-                : math.slerp(new quaternion(qa), new quaternion(qb), t);
-        }
+        public static quaternion Mix(quaternion a, quaternion b, float t) =>
+            PoseBlend.MixRotation(a, b, t);
 
         /// <summary>
         /// Where the clip is at the drawn moment, in clip frames (spec §4.3): the game's motion frame

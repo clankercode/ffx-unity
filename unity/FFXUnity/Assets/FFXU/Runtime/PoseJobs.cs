@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using FFXU.Api;
 using Unity.Burst;
 using Unity.Collections;
@@ -11,6 +12,103 @@ using UnityEngine.Jobs;
 
 namespace FFXU.Runtime
 {
+    /// <summary>
+    /// Lane B191 / B203: single shared bone-transform blend rule used by every pose path
+    /// (<see cref="NativePose"/>, <see cref="StateView3D.Pose"/>, <see cref="Animation.RetargetJob"/>,
+    /// <see cref="Animation.RetargetState"/>, <see cref="Animation.RetargetRigView"/>, and <see cref="ReserveIdle"/>).
+    /// Same-hand non-snap poses lerp position/scale and mix rotation; opposite-hand poses (a bone mirrored between
+    /// updates so signed scale would pass through zero and rotation would jump ~180°) or collapsed/near-singular
+    /// poses and their children snap as a whole to the nearer update (<c>t &lt; 0.5f ? a : b</c>).
+    /// </summary>
+    internal static class PoseBlend
+    {
+        /// <summary>Minimum global determinant for safe local-space or element blending (matching upstream gd-ffx).</summary>
+        internal const float BlendMinDet = 1e-6f;
+
+        /// <summary>Minimum determinant below which a matrix is considered collapsed/degenerate.</summary>
+        internal const float MinDet = 1e-10f;
+
+        /// <summary>Sheared-flat threshold: |det| &lt; ShearMinRatio * |x||y||z| collapses to HiddenScale.</summary>
+        internal const float ShearMinRatio = 1e-4f;
+
+        /// <summary>
+        /// Whether a game global 3x3 matrix is collapsed/degenerate — non-finite, tiny determinant (&lt;= 1e-10), or
+        /// sheared flat (|det| &lt; 1e-4 of its column-length box, where column decomposition inflates volume and flips
+        /// determinant sign from float32 cancellation).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool IsCollapsed(float3 x, float3 y, float3 z, float det)
+        {
+            if (!math.isfinite(det)) return true;
+            float absDet = math.abs(det);
+            if (absDet <= MinDet) return true;
+            float box = math.length(x) * math.length(y) * math.length(z);
+            return absDet < ShearMinRatio * box;
+        }
+
+        /// <summary>Whether a determinant is non-finite or too close to singular to blend safely (|det| &lt;= <see cref="BlendMinDet"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool NeedsSnapDet(float det) =>
+            !math.isfinite(det) || math.abs(det) <= BlendMinDet;
+
+        /// <summary>
+        /// Whether two signed scales have opposite handedness (one negative determinant, one positive). No linear
+        /// scale blend between them keeps the bone's size: signed scale crosses zero halfway.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool OtherHand(float3 scaleA, float3 scaleB) =>
+            (scaleA.x * scaleA.y * scaleA.z < 0f) != (scaleB.x * scaleB.y * scaleB.z < 0f);
+
+        /// <summary>Whether blending between two poses must snap to the nearer update instead of interpolating.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool ShouldSnap(float3 scaleA, float3 scaleB, bool snapA = false, bool snapB = false) =>
+            snapA || snapB || OtherHand(scaleA, scaleB);
+
+        /// <summary>Whether a snapped blend at <paramref name="t"/> picks the first (older) pose rather than the second.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool PickFirst(float t) => t < 0.5f;
+
+        /// <summary>
+        /// Shortest-path rotation blend matching Unity's <c>Quaternion.Slerp</c>: nlerp when |dot| &gt;= 0.95 (&lt; ~36°),
+        /// exact slerp for larger single-update turns (×2/×4 folded ticks).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static quaternion MixRotation(quaternion a, quaternion b, float t)
+        {
+            float4 qa = a.value, qb = b.value;
+            float dot = math.dot(qa, qb);
+            if (dot < 0f) { dot = -dot; qb = -qb; }
+            return dot >= 0.95f
+                ? math.normalize(new quaternion(math.lerp(qa, qb, t)))
+                : math.slerp(new quaternion(qa), new quaternion(qb), t);
+        }
+
+        /// <summary>
+        /// Shared Burst-safe TRS pose blend: same-hand non-snap poses lerp position/scale and mix rotation;
+        /// opposite-hand or snap-only poses snap as a whole to <c>t &lt; 0.5f ? a : b</c>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void BlendTRS(
+            float3 posA, quaternion rotA, float3 scaleA, bool snapA,
+            float3 posB, quaternion rotB, float3 scaleB, bool snapB,
+            float t,
+            out float3 pos, out quaternion rot, out float3 scale, out bool snapped)
+        {
+            if (ShouldSnap(scaleA, scaleB, snapA, snapB))
+            {
+                snapped = true;
+                if (PickFirst(t)) { pos = posA; rot = rotA; scale = scaleA; }
+                else { pos = posB; rot = rotB; scale = scaleB; }
+                return;
+            }
+            snapped = false;
+            t = math.saturate(t);
+            pos = math.lerp(posA, posB, t);
+            rot = MixRotation(rotA, rotB, t);
+            scale = math.lerp(scaleA, scaleB, t);
+        }
+    }
+
     /// <summary>
     /// Lane B77: blittable local pose for Burst character posing jobs, matching <c>StateView3D.Pose</c>.
     /// </summary>
@@ -60,53 +158,31 @@ namespace FFXU.Runtime
         /// <summary>
         /// Minimum global determinant for safe local-space blending (matching upstream gd-ffx <c>StateView3D.Locals</c>).
         /// </summary>
-        internal const float BlendMinDet = 1e-6f;
+        internal const float BlendMinDet = PoseBlend.BlendMinDet;
 
-        /// <summary>
-        /// Lane B191 review: whether a game global 3x3 matrix is collapsed/degenerate — non-finite, tiny determinant
-        /// (&lt;= 1e-10), or sheared flat (|det| &lt; 1e-4 of its column-length box, where <see cref="FromColumns"/> would
-        /// inflate volume and flip determinant sign from float32 cancellation).
-        /// </summary>
-        internal static bool IsCollapsed(float3 x, float3 y, float3 z, float det)
-        {
-            if (!math.isfinite(det)) return true;
-            float absDet = math.abs(det);
-            if (absDet <= 1e-10f) return true;
-            float box = math.length(x) * math.length(y) * math.length(z);
-            return absDet < 1e-4f * box;
-        }
+        /// <summary>Delegates to <see cref="PoseBlend.IsCollapsed"/>.</summary>
+        internal static bool IsCollapsed(float3 x, float3 y, float3 z, float det) =>
+            PoseBlend.IsCollapsed(x, y, z, det);
 
-        /// <summary>
-        /// Lane B191: whether two poses are mirror images of each other (one's matrix has a negative determinant, the
-        /// other's a positive one). No blend between them keeps the bone's size: the signed scale passes through zero
-        /// half way, so the bone and every vertex it carries collapse onto one point for a frame (the Ipiria's idle).
-        /// </summary>
+        /// <summary>Delegates to <see cref="PoseBlend.OtherHand"/>.</summary>
         public static bool OtherHand(NativePose a, NativePose b) =>
-            (a.Scale.x * a.Scale.y * a.Scale.z < 0f) != (b.Scale.x * b.Scale.y * b.Scale.z < 0f);
+            PoseBlend.OtherHand(a.Scale, b.Scale);
 
         public static NativePose Interpolate(NativePose a, NativePose b, float t)
         {
             if (a.Solid == 0 || b.Solid == 0) return b;
-            // a bone the game mirrors, collapses, or parents under a collapsed bone snaps to the nearer pose instead
-            // of collapsing through zero or exploding by its parent's inverse HiddenScale (lane B191)
-            if (a.Solid == SnapOnly || b.Solid == SnapOnly || OtherHand(a, b)) return t < 0.5f ? a : b;
-            t = math.saturate(t);
+            PoseBlend.BlendTRS(
+                a.Position, a.Rotation, a.Scale, a.Solid == SnapOnly,
+                b.Position, b.Rotation, b.Scale, b.Solid == SnapOnly,
+                t, out var pos, out var rot, out var scale, out bool snapped);
+            if (snapped) return PoseBlend.PickFirst(t) ? a : b;
             return new NativePose
             {
-                Position = math.lerp(a.Position, b.Position, t),
-                Scale = math.lerp(a.Scale, b.Scale, t),
-                Rotation = SlerpLikeUnity(a.Rotation, b.Rotation, t),
+                Position = pos,
+                Scale = scale,
+                Rotation = rot,
                 Solid = 1,
             };
-        }
-
-        // Matches UnityEngine.Quaternion.Slerp (nlerp when |dot| >= 0.95, avoiding acos/sin on typical 30 Hz bone steps).
-        private static quaternion SlerpLikeUnity(quaternion a, quaternion b, float t)
-        {
-            float dt = math.dot(a, b);
-            if (dt < 0f) { dt = -dt; b.value = -b.value; }
-            if (dt >= 0.95f) return math.normalize(new quaternion(math.lerp(a.value, b.value, t)));
-            return math.slerp(a, b, t);
         }
     }
 
@@ -177,7 +253,7 @@ namespace FFXU.Runtime
                 if (!parentSnap && hasParent)
                 {
                     float pDet = math.dot(math.cross(p.c0.xyz, p.c1.xyz), p.c2.xyz);
-                    parentSnap = !math.isfinite(pDet) || math.abs(pDet) <= NativePose.BlendMinDet;
+                    parentSnap = PoseBlend.NeedsSnapDet(pDet);
                 }
 
                 NativePose outPose = default;
@@ -201,7 +277,7 @@ namespace FFXU.Runtime
                     if (!isIdentity)
                     {
                         float gDet = math.dot(math.cross(c0.xyz, c1.xyz), c2.xyz);
-                        bool collapsed = NativePose.IsCollapsed(c0.xyz, c1.xyz, c2.xyz, gDet);
+                        bool collapsed = PoseBlend.IsCollapsed(c0.xyz, c1.xyz, c2.xyz, gDet);
                         float3 gx, gy, gz;
                         float3 gt = c3.xyz;
                         if (!collapsed)
@@ -237,7 +313,7 @@ namespace FFXU.Runtime
 
                         if (local.Solid != 0)
                         {
-                            if (collapsed || parentSnap || math.abs(gDet) <= NativePose.BlendMinDet)
+                            if (collapsed || parentSnap || PoseBlend.NeedsSnapDet(gDet))
                                 local.Solid = NativePose.SnapOnly;
                             outPose = local;
                             GlobalsScratch[scratchBase + i] = math.mul(p, float4x4.TRS(local.Position, local.Rotation, local.Scale));
