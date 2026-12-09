@@ -1,8 +1,8 @@
-ready 9045af45
+ready 35ce9d2c
 
 # B196 aeon-tutorial: report
 
-Branch `lane/aeon-tutorial`, code at 9045af45 (merged with ffxu-dev 06b091a9). Lane commits: aebdef67 (native
+Branch `lane/aeon-tutorial`, code at 9045af45, merged again with ffxu-dev d34e1771 at 35ce9d2c (docs only). Lane commits: aebdef67 (native
 reader), d2229f77 (pages, skip, setting, tests), ddfd1d47 + 3a3473e7 + bebb499c (live check), 709ae804 (docs).
 
 ## Census: story tutorials on the tutorial controller (menu slot 0x16, `TkMenuCtrlTuto`)
@@ -56,9 +56,13 @@ controller.
 
 ## Pictures (all in `.scratch/`)
 
-- Before: the owner's screenshot (read-only)
-  `/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0311_genk00/screenshot.png`, black but
-  for one message window.
+- Before, two owner reports of the same class (read-only):
+  - Aeons: `/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0311_genk00/screenshot.png`,
+    MainMask 0x400080 (slot 0x16 + 7), black but for one message window.
+  - Customize: `/data/projects/ffx-unity/.scratch/owner-2026-12-10/reports/2026-12-10_0350_guad00/screenshot.png`
+    (build 109, guad00, ×2: "customize tutorial is blank (and should be skippable when we implement it)"),
+    MainMask 4194816 = 0x400200 (slot 0x16 + 9). The live guad00 runs below pass with this exact mask
+    (`mainMask=0x400200 page=Customize slot=9 tutorial=True`), drawn and skippable.
 - After, Belgemine's aeon tutorial (60 per run):
   `.scratch/aeon-tutorial/shots/{play,skip,auto}-remastered/`, `{play,skip}-classic/`. For example
   `play-remastered/play-remastered-05-step-04.png` (Aeons commands + Skip tutorial button) and
