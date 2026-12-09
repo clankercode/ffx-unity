@@ -66,6 +66,7 @@ pub fn enabled_for(env: Option<&std::ffi::OsStr>) -> bool {
 
 /// Chains the fast path onto `0x004f96a0` before boot.
 pub fn register(table: &mut Table) {
+    crate::fast_verify::configure();
     ENABLED.store(
         enabled_for(std::env::var_os("FFXU_FAST_SKELETON_BOUNDS").as_deref()),
         Ordering::Relaxed,
@@ -77,14 +78,12 @@ pub fn register(table: &mut Table) {
 
 /// Calls handled by the fast path since boot (diagnostics).
 #[must_use]
-#[allow(dead_code)]
 pub fn fast_calls() -> u64 {
     FAST_CALLS.load(Ordering::Relaxed)
 }
 
 /// Calls that fell back to the original port since boot (diagnostics).
 #[must_use]
-#[allow(dead_code)]
 pub fn fallback_calls() -> u64 {
     FALLBACK_CALLS.load(Ordering::Relaxed)
 }
@@ -92,6 +91,9 @@ pub fn fallback_calls() -> u64 {
 fn hook(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !ENABLED.load(Ordering::Relaxed) {
         return next.call(e, args);
+    }
+    if crate::fast_verify::enabled() {
+        return verify(e, args, next);
     }
     let this = args.ecx;
     let start_min_addr = e.mem().rebase(START_MIN);
@@ -103,6 +105,78 @@ fn hook(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
     FALLBACK_CALLS.fetch_add(1, Ordering::Relaxed);
     next.call(e, args)
+}
+
+/// Verify mode (`FFXU_FAST_VERIFY=1`, review of B195): what the fast path writes is compared with
+/// what the game's own function writes on the same input (`crate::fast_verify`).
+pub static VERIFY: crate::fast_verify::Stats = crate::fast_verify::Stats::new(
+    "skeleton_bounds",
+    [
+        "early_out", "full", "joints", "boxes", "nonfinite_out", "", "", "", "", "", "", "",
+    ],
+);
+
+fn verify(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    use crate::fast_verify::{Diff, Spans};
+    let this = args.ecx;
+    let start_min_addr = e.mem().rebase(START_MIN);
+    let start_max_addr = e.mem().rebase(START_MAX);
+    let (spans, bounds, early, joints, bones) = {
+        let arena = e.arena();
+        let word = |a: u32| read_u32(arena, a).unwrap_or(0);
+        let mesh = word(this);
+        let bounds = word(this.wrapping_add(0x1c));
+        let bones = word(mesh.wrapping_add(8)) & 0x7fff_ffff;
+        let joints = word(mesh.wrapping_add(0x18)) & 0x7fff_ffff;
+        let early = bounds == 0 || bones == 0 || word(mesh.wrapping_add(0x14)) == 0;
+        let mut spans = Spans::default();
+        spans.add(arena, bounds, 0x20);
+        spans.save(arena);
+        (spans, bounds, early, joints, bones)
+    };
+    let fast_ret = try_update_bounds(e.arena(), this, start_min_addr, start_max_addr);
+    let mut fast = Vec::new();
+    spans.read(e.arena(), &mut fast);
+    spans.restore(e.arena());
+    let Some(fast_ret) = fast_ret else {
+        let mut before = Vec::new();
+        spans.read(e.arena(), &mut before);
+        if let Some(d) = spans.diff(&fast, &before) {
+            // a refusal must leave memory as it was
+            VERIFY.record(&format!("instance {this:#010x} refused but wrote"), Some(d), spans.len());
+        }
+        FALLBACK_CALLS.fetch_add(1, Ordering::Relaxed);
+        VERIFY.fallbacks.fetch_add(1, Ordering::Relaxed);
+        return next.call(e, args);
+    };
+    FAST_CALLS.fetch_add(1, Ordering::Relaxed);
+    let game_ret = next.call(e, args);
+    let mut game = Vec::new();
+    spans.read(e.arena(), &mut game);
+    let mut diff = spans.diff(&fast, &game);
+    if diff.is_none() && game_ret.eax != fast_ret {
+        diff = Some(Diff {
+            addr: 0,
+            span: 0,
+            offset: 0,
+            count: 4,
+            fast: fast_ret.to_le_bytes(),
+            game: game_ret.eax.to_le_bytes(),
+        });
+    }
+    VERIFY.branch(usize::from(!early), 1);
+    if !early {
+        VERIFY.branch(2, u64::from(joints));
+        VERIFY.branch(3, u64::from(bones));
+        let nonfinite = fast
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|w| !f32::from_le_bytes(*w).is_finite());
+        VERIFY.branch(4, u64::from(nonfinite));
+    }
+    VERIFY.record(&format!("instance {this:#010x} bounds {bounds:#010x}"), diff, spans.len() + 4);
+    game_ret
 }
 
 #[inline]

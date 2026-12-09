@@ -107,14 +107,12 @@ pub fn register(table: &mut Table) {
 
 /// Calls handled by the fast path since boot (diagnostics).
 #[must_use]
-#[allow(dead_code)]
 pub fn fast_calls() -> u64 {
     FAST_CALLS.load(Ordering::Relaxed)
 }
 
 /// Calls that fell back to the original port since boot (diagnostics).
 #[must_use]
-#[allow(dead_code)]
 pub fn fallback_calls() -> u64 {
     FALLBACK_CALLS.load(Ordering::Relaxed)
 }
@@ -124,12 +122,135 @@ fn hook(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return next.call(e, args);
     }
     let chr = args.arg(Conv::Cdecl, 0);
+    if crate::fast_verify::enabled() {
+        return verify(e, args, next, chr);
+    }
     if try_calc_element(e, chr) {
         FAST_CALLS.fetch_add(1, Ordering::Relaxed);
         return Ret::VOID;
     }
     FALLBACK_CALLS.fetch_add(1, Ordering::Relaxed);
     next.call(e, args)
+}
+
+/// Verify mode (`FFXU_FAST_VERIFY=1`, review of B195): what the fast path writes is compared with
+/// what the game's own `Ch_CalcElement` writes on the same input (`crate::fast_verify`).
+pub static VERIFY: crate::fast_verify::Stats = crate::fast_verify::Stats::new(
+    "calc_element",
+    [
+        "parent", "given_world", "own_world", "pitch", "elements", "given", "angles", "quat",
+        "skip_upload", "uploads", "restore_66", "id_206a",
+    ],
+);
+
+/// Every span `Ch_CalcElement` (or the fast path) may write for `chr`: the character's angle and
+/// matrices (`+0x150..+0x290`), all its elements (`0x160` bytes each, with their matrices, the given
+/// matrix word `+0xc8` and what `Ch_ElemCalcQuaternion` writes), and each skinned mesh's uploaded
+/// joint matrices under both instance lists (`+0x830`, `+0x838`).
+fn verify_spans(arena: &Arena, chr: u32, spans: &mut crate::fast_verify::Spans) {
+    if chr == 0 || !arena.is_mapped(chr, 0x840) {
+        return;
+    }
+    spans.add(arena, chr.wrapping_add(0x150), 0x140);
+    let hdr = read_u32(arena, chr.wrapping_add(0x1c0));
+    let elems = read_u32(arena, chr.wrapping_add(0x328));
+    if hdr != 0 && arena.is_mapped(hdr, 0x10) {
+        let n = usize::from(read_u16(arena, hdr.wrapping_add(0xa)));
+        spans.add(arena, elems, n * ELEM_STRIDE as usize);
+    }
+    for off in [0x830u32, 0x838] {
+        let list = read_u32(arena, chr.wrapping_add(off));
+        if list == 0 || !arena.is_mapped(list, 0x14) {
+            continue;
+        }
+        let meshes = read_u32(arena, list) & 0x7fff_ffff;
+        let items = read_u32(arena, list.wrapping_add(4));
+        if meshes > MAX_MESHES || !arena.is_mapped(items, meshes as usize * 4) {
+            continue;
+        }
+        for i in 0..meshes {
+            let inst = read_u32(arena, items.wrapping_add(4 * i));
+            if inst == 0 || !arena.is_mapped(inst, 0x10) {
+                continue;
+            }
+            let skel = read_u32(arena, inst);
+            if skel == 0 || !arena.is_mapped(skel.wrapping_add(0x18), 4) {
+                continue;
+            }
+            let count = read_u32(arena, skel.wrapping_add(0x18)) & 0x7fff_ffff;
+            if count <= MAX_UPLOAD_JOINTS {
+                spans.add(arena, read_u32(arena, inst.wrapping_add(0xc)), count as usize * 0x40);
+            }
+        }
+    }
+}
+
+/// Which of the original's branches this call takes (for the verify counts), read before either run.
+fn verify_branches(e: &Exec, chr: u32) {
+    let arena = e.arena();
+    let parent = read_u32(arena, chr.wrapping_add(0x19c));
+    let given_world = read_u32(arena, chr.wrapping_add(0x10c));
+    let own = parent == 0 && given_world == 0;
+    VERIFY.branch(0, u64::from(parent != 0));
+    VERIFY.branch(1, u64::from(parent == 0 && given_world != 0));
+    VERIFY.branch(2, u64::from(own));
+    VERIFY.branch(3, u64::from(own && read_f32(arena, chr.wrapping_add(0x160)) != 0.0));
+    let hdr = read_u32(arena, chr.wrapping_add(0x1c0));
+    let elems = read_u32(arena, chr.wrapping_add(0x328));
+    let n = u32::from(read_u16(arena, hdr.wrapping_add(0xa)));
+    let skip = read_u32(arena, e.mem().rebase(NO_SKELETON_UPLOAD)) != 0;
+    let (mut given, mut angles, mut quat) = (0u64, 0u64, 0u64);
+    for k in 0..n {
+        let el = elems.wrapping_add(k.wrapping_mul(ELEM_STRIDE));
+        if read_u32(arena, el.wrapping_add(0xc8)) != 0 {
+            given += 1;
+        } else {
+            angles += 1;
+            quat += u64::from(read_u32(arena, el.wrapping_add(0xcc)) != 0);
+        }
+    }
+    VERIFY.branch(4, u64::from(n));
+    VERIFY.branch(5, given);
+    VERIFY.branch(6, angles);
+    VERIFY.branch(7, quat);
+    VERIFY.branch(8, u64::from(skip));
+    let uploads = !skip && read_u16(arena, hdr.wrapping_add(8)) != 0;
+    VERIFY.branch(9, u64::from(uploads));
+    let id = read_u16(arena, chr);
+    let restore = uploads && id == 0x66 && read_u32(arena, e.mem().rebase(RESTORE_66)) != 0;
+    VERIFY.branch(10, u64::from(restore));
+    VERIFY.branch(11, u64::from(id == 0x206a));
+}
+
+fn verify(e: &mut Exec, args: &Args, next: Next, chr: u32) -> Ret {
+    use crate::fast_verify::Spans;
+    let mut spans = Spans::default();
+    verify_spans(e.arena(), chr, &mut spans);
+    spans.save(e.arena());
+    if !try_calc_element(e, chr) {
+        let (mut after, mut before) = (Vec::new(), Vec::new());
+        spans.read(e.arena(), &mut after);
+        spans.restore(e.arena());
+        spans.read(e.arena(), &mut before);
+        if let Some(d) = spans.diff(&after, &before) {
+            // a refusal must leave memory as it was
+            VERIFY.record(&format!("chr {chr:#010x} refused but wrote"), Some(d), spans.len());
+        }
+        FALLBACK_CALLS.fetch_add(1, Ordering::Relaxed);
+        VERIFY.fallbacks.fetch_add(1, Ordering::Relaxed);
+        return next.call(e, args);
+    }
+    FAST_CALLS.fetch_add(1, Ordering::Relaxed);
+    let mut fast = Vec::new();
+    spans.read(e.arena(), &mut fast);
+    spans.restore(e.arena());
+    verify_branches(e, chr);
+    let ret = next.call(e, args);
+    let mut game = Vec::new();
+    spans.read(e.arena(), &mut game);
+    let id = read_u16(e.arena(), chr);
+    VERIFY.record(&format!("chr {chr:#010x} id {id:#06x}"), spans.diff(&fast, &game), spans.len());
+    ret
 }
 
 #[inline]
