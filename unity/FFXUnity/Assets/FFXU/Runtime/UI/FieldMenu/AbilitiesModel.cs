@@ -79,6 +79,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const int MaxVisibleLines = 12;
         public const int DefaultVisibleLines = 8;
         public const int MaxTargets = 16;
+        public const int DefaultTargetVisibleLines = 5;
 
         /// <summary>The kernel command names the game's own menus use for the categories.</summary>
         public const int NameSkill = 0x3113, NameSpecial = 0x3114, NameBlack = 0x3115, NameWhite = 0x3116;
@@ -94,6 +95,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string EmptyMessage { get; private set; } = "";
         public bool ListFocused { get; private set; }
 
+        public ListWindow ListWindow { get; private set; }
         public int FirstLine { get; private set; }
         public int VisibleLines { get; private set; } = DefaultVisibleLines;
         /// <summary>
@@ -102,9 +104,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// </summary>
         public int FitLines = MaxVisibleLines;
         public int TotalLines { get; private set; }
-        public bool ShowScrollBar => TotalLines > VisibleLines;
-        public float ScrollFraction => TotalLines > VisibleLines ? (float)FirstLine / (TotalLines - VisibleLines) : 0f;
-        public float ScrollThumbFraction => TotalLines > 0 ? Math.Min(1f, (float)VisibleLines / TotalLines) : 1f;
+        public bool ShowScrollBar => ListWindow.CanScroll;
+        public float ScrollFraction => ListWindow.ScrollFraction;
+        public float ScrollThumbFraction => ListWindow.ThumbFraction;
         public string ScrollText { get; private set; } = "";
 
         public string DetailName { get; private set; } = "";
@@ -119,6 +121,10 @@ namespace FFXU.Runtime.UI.FieldMenu
         public bool TargetAeons { get; private set; }
         public string TargetHeader { get; private set; } = "";
         public string TargetSubPrompt { get; private set; } = "";
+        public int TargetFitLines = DefaultTargetVisibleLines;
+        public int TargetTotal { get; private set; }
+        public ListWindow TargetWindow { get; private set; }
+        public string TargetScrollText { get; private set; } = "";
 
         public string Hint { get; private set; } = "";
         public string BackLabel { get; private set; } = "Back";
@@ -154,11 +160,23 @@ namespace FFXU.Runtime.UI.FieldMenu
             return -1;
         }
 
-        public void Build(AbilitiesState s, Snapshot? snapshot, IAbilitiesText text)
+        public void Build(
+            AbilitiesState s,
+            Snapshot? snapshot,
+            IAbilitiesText text,
+            int listScrollOverride = -1,
+            int targetScrollOverride = -1)
         {
             Tabs.Clear(); Cells.Clear(); Targets.Clear();
             Visible = s.Open;
-            if (!Visible) return;
+            if (!Visible)
+            {
+                ListWindow = default;
+                TargetWindow = default;
+                TargetTotal = 0;
+                TargetScrollText = "";
+                return;
+            }
 
             // ---- member ----
             CanSwitchMember = s.Members > 1;
@@ -185,24 +203,19 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (seenCount == seen.Length) break;
             }
 
-            // ---- list window ----
+            // ---- list window (shared ListWindow: cursor-pinned unless scrolled via scrollbar) ----
             TargetOpen = s.TargetOpen;
             TargetFocused = s.TargetOpen;
             ListFocused = !s.TargetOpen;
-            TotalLines = (s.RowCount + Columns - 1) / Columns;
             int lines = s.VisibleLines > 0 ? s.VisibleLines : DefaultVisibleLines;
-            VisibleLines = Math.Clamp(lines, 1, Math.Clamp(FitLines, 1, MaxVisibleLines));
-            int first = Math.Clamp(s.TopLine, 0, Math.Max(0, TotalLines - VisibleLines));
-            // the game's top line lags a scroll by an update or two: keep the cursor's line in view
-            if (cursor >= 0)
-            {
-                int line = cursor / Columns;
-                if (line < first) first = line;
-                else if (line >= first + VisibleLines) first = line - VisibleLines + 1;
-            }
-            FirstLine = first;
-            ScrollText = TotalLines > VisibleLines ? $"{first + 1}–{Math.Min(TotalLines, first + VisibleLines)} / {TotalLines}" : "";
-            int start = first * Columns, end = Math.Min(s.RowCount, (first + VisibleLines) * Columns);
+            int visLines = Math.Clamp(lines, 1, Math.Clamp(FitLines, 1, MaxVisibleLines));
+            int prefFirst = listScrollOverride >= 0 ? listScrollOverride : s.TopLine;
+            ListWindow = ListWindow.Compute(s.RowCount, Columns, visLines, prefFirst, cursor, pinCursor: listScrollOverride < 0);
+            TotalLines = ListWindow.TotalLines;
+            VisibleLines = ListWindow.VisibleLines;
+            FirstLine = ListWindow.FirstLine;
+            ScrollText = ListWindow.LineRangeText();
+            int start = ListWindow.FirstItem, end = Math.Min(s.RowCount, ListWindow.FirstItem + ListWindow.ItemCount);
             for (int i = start; i < end; i++)
             {
                 var r = s.Rows[i];
@@ -233,7 +246,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Description = s.HelpLength > 0 ? text.Raw(s.Help, s.HelpLength) : "";
             }
 
-            // ---- target select ----
+            // ---- target select (windowed so >5 aeons scroll cleanly around the cursor) ----
             TargetSingle = s.TargetSingle;
             TargetAeons = s.TargetAeons;
             if (TargetOpen)
@@ -242,11 +255,32 @@ namespace FFXU.Runtime.UI.FieldMenu
                 TargetSubPrompt = s.TargetSingle
                     ? (s.TargetMask != 0 ? "Choose who to cast it on" : "No one can be cast on")
                     : (s.TargetMask != 0 ? "Casts on every member who needs it" : "No one needs it");
+                Span<int> validRows = stackalloc int[MaxTargets];
+                Span<byte> validChrs = stackalloc byte[MaxTargets];
                 int n = Math.Min((int)s.TargetCount, MaxTargets);
+                int count = 0;
+                int cursorSlot = -1;
                 for (int i = 0; i < n; i++)
                 {
                     byte chr = s.TargetAeons ? s.Summons[i] : (i < AbilitiesState.MaxPlayers ? s.Players[i] : (byte)0xff);
                     if (chr == 0xff) continue;
+                    if (s.TargetSingle && s.TargetCursor == i) cursorSlot = count;
+                    validRows[count] = i;
+                    validChrs[count] = chr;
+                    count++;
+                }
+                TargetTotal = count;
+                int targetVis = Math.Clamp(TargetFitLines, 1, MaxTargets);
+                int prefTargetFirst = targetScrollOverride >= 0 ? targetScrollOverride : TargetWindow.FirstLine;
+                TargetWindow = ListWindow.Compute(count, 1, targetVis, prefTargetFirst, cursorSlot,
+                    pinCursor: targetScrollOverride < 0 && s.TargetSingle);
+                TargetScrollText = TargetWindow.ItemRangeText();
+                int tStart = TargetWindow.FirstItem;
+                int tEnd = Math.Min(count, tStart + TargetWindow.ItemCount);
+                for (int k = tStart; k < tEnd; k++)
+                {
+                    int i = validRows[k];
+                    byte chr = validChrs[k];
                     uint hp = 0, maxHp = 0, mp = 0, maxMp = 0;
                     if (snapshot != null && chr < snapshot.Save.Members.Count)
                     {
@@ -261,6 +295,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             else
             {
                 TargetHeader = ""; TargetSubPrompt = "";
+                TargetTotal = 0;
+                TargetWindow = default;
+                TargetScrollText = "";
             }
 
             Prompt = TargetOpen ? (s.TargetSingle ? "Select a target" : "Confirm to cast")
@@ -284,12 +321,14 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>A key of everything drawn, so the page rebuilds only when it changes.</summary>
         public static ulong ChangeKey(AbilitiesState s, Snapshot? snapshot, bool classic,
-            string? language = null, int glyphVersion = 0)
+            string? language = null, int glyphVersion = 0, int listScrollOverride = -1, int targetScrollOverride = -1)
         {
             ulong h = 1469598103934665603UL;
             void Mix(ulong v) { h ^= v; h *= 1099511628211UL; }
             Mix(classic ? 1UL : 0UL);
             Mix((ulong)glyphVersion);
+            Mix((ulong)(listScrollOverride + 2));
+            Mix((ulong)(targetScrollOverride + 2));
             if (language != null) for (int i = 0; i < language.Length; i++) Mix(language[i]);
             Mix(s.Flags); Mix(s.Chr); Mix(s.Members); Mix(s.Mp); Mix(s.MaxMp); Mix(s.CtrlState);
             Mix((ulong)(s.CursorRow + 2)); Mix(s.Column); Mix(s.VisibleLines); Mix((ulong)(s.TopLine + 2)); Mix((ulong)s.RowCount);
