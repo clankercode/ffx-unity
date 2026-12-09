@@ -882,6 +882,15 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   2. the retarget job snaps when a parent's drawn scale product is under 1e-6: a rig authored at about 0.01 scale
      would snap every bone (none does today);
   3. add a real >256-bone rig test once such a model ships.
+- **PyreSmoke's build costs 3.6 ms with 70+ flies** (B192 follow-up 1). **Lane B202 `smoke-cost`** (Opus; brief
+  `docs/lanes/briefs/B202-smoke-cost.md`). **Landed 83c22cae** (owner check 197; agy Neon review: land, 4 fixes:
+  `atan2` ribbon turn cap in both paths (Burst-vs-managed 72× closer), BenchProbe alloc depth reset and
+  self-count, opening A/B pause settle + `ViewHeight`, edge/lifecycle/determinism tests). Ribbon and core geometry
+  in three Burst jobs (`PyreSmoke.Jobs.cs`), completed inside `Build`; `--pyre-smoke-managed` keeps the old path.
+  x-left exclusive: zkrn03 `smoke.build` 3.85 → 0.27 ms, Rem−Cla main +4.27 → +0.42 ms; 64-fly death +2.96 →
+  +0.18 ms; 0 B in spans; look 0.00003/255 at 3440×1440; EditMode 199/0/4; sweep 3/3 exact. Follow-ups:
+  1. burst-only meshes still rebuild on paused frames (`PyreSmoke.TickInner`, about 0.18 ms now);
+  2. the 64-fly death still fails B109's 0.5 ms/burst GPU draw gate (+1.25 ms GPU), as before B202.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
