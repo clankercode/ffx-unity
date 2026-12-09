@@ -876,6 +876,165 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheHeavyStyleIsEveryRemasteredBareLine()
+        {
+            // lane B200: Remastered bare lines are bold with the stroke outside; Classic and windows with a plate are not
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: true, classic: false), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: true, classic: true), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: false, classic: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: false, classic: true), Is.False);
+        }
+
+        [Test]
+        public void ARemasteredBareLineDrawsItsFillOverTheStrokeAndFollowsTheLook()
+        {
+            bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground;
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = false;
+                host = new UnityEngine.GameObject("Subtitle heavy style test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("Kimahri never fail again.", 256, 448, bare: true);
+                Assert.That(view.HeavyForTest(15, out string fill), Is.True, "Remastered bare line: heavy style");
+                Assert.That(fill, Does.Contain("Kimahri never fail again."), "the fill carries the body's text");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.HeavyForTest(15, out _), Is.False, "Classic at once: no fill, B184's look");
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                Assert.That(view.HeavyForTest(15, out _), Is.True, "back to Remastered at once");
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
+                view.SyncBands();
+                Assert.That(view.HeavyForTest(15, out _), Is.True, "the band setting keeps the heavy text");
+                view.ShowForTest("A window with a plate.", 256, 448, bare: false);
+                Assert.That(view.HeavyForTest(15, out _), Is.False, "a window with a plate: plain text, no fill");
+            }
+            finally
+            {
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void HeavyStrokeLayerStripsMarkTagsOnlyAndRestoresThemInClassic()
+        {
+            // review of lane B200: button <mark> tags outlined on the dark stroke layer turned into an opaque grey slab
+            string plain = "Kimahri <color=#ff8be0>Peyd</color> never fail.";
+            Assert.That(FFXU.Runtime.UI.MessageView.StripMarks(plain), Is.SameAs(plain), "no allocation when no mark tag");
+            string marked = "Press <mark=#ffffff26 padding=\"4,4,0,0\"><b>S</b></mark> to confirm.";
+            Assert.That(FFXU.Runtime.UI.MessageView.StripMarks(marked), Is.EqualTo("Press <b>S</b> to confirm."));
+
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                host = new UnityEngine.GameObject("Subtitle mark strip test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("Press {0b:20} to confirm.", 256, 448, bare: true);
+                Assert.That(view.HeavyForTest(15, out string fill), Is.True);
+                Assert.That(fill, Does.Contain("<mark="), "fill keeps the button pill");
+                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "heavy stroke drops mark so it is not outlined");
+                Assert.That(view.BodyTextForTest(15), Does.Contain("<b>"), "stroke keeps bold glyph styling");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BodyTextForTest(15), Does.Contain("<mark="), "Classic restores the button pill on Body");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void ClassicBareToggleStillUpdatesTheSubtitleFont()
+        {
+            // review of lane B200: in Classic Heavy is always false, so SyncStyle must still re-apply the font when
+            // Bare toggles between plated (Regular) and bare (Semibold) on a reused window
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            UnityEngine.TextCore.Text.FontAsset semi = null, bold = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+                host = new UnityEngine.GameObject("Classic bare font test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                semi = UnityEngine.ScriptableObject.CreateInstance<UnityEngine.TextCore.Text.FontAsset>();
+                bold = UnityEngine.ScriptableObject.CreateInstance<UnityEngine.TextCore.Text.FontAsset>();
+                var semiDef = new UnityEngine.UIElements.StyleFontDefinition(UnityEngine.UIElements.FontDefinition.FromSDFFont(semi));
+                var boldDef = new UnityEngine.UIElements.StyleFontDefinition(UnityEngine.UIElements.FontDefinition.FromSDFFont(bold));
+                ui.SetSubtitleFontsForTest(semiDef, boldDef);
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+
+                view.ShowForTest("Plated first.", 256, 448, bare: false);
+                Assert.That(view.BodyFontForTest(15).keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Null), "plated: inherit Regular");
+
+                view.ShowForTest("Bare in Classic.", 256, 448, bare: true);
+                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(semi), "Classic bare: Lato Semibold");
+
+                view.ShowForTest("Plated again.", 256, 448, bare: false);
+                Assert.That(view.BodyFontForTest(15).keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Null), "back to plated: Regular");
+
+                view.ShowForTest("Bare again.", 256, 448, bare: true);
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(bold), "F7 Remastered bare: Lato Bold");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+                if (semi != null) UnityEngine.Object.DestroyImmediate(semi);
+                if (bold != null) UnityEngine.Object.DestroyImmediate(bold);
+            }
+        }
+
+        [Test]
+        public void FillSharesBodyWrapperAndHidesWithEmptyBody()
+        {
+            // review of lane B200: Body and Fill live in one wrapper (BodyWrap) so Yoga stretches Fill in the same pass
+            // with no GeometryChangedEvent lag, and empty body hides both layers together
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                host = new UnityEngine.GameObject("Fill wrapper test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("Kimahri never fail again.", 256, 448, bare: true);
+                Assert.That(view.FillWrappedForTest(15, out bool shown), Is.True, "Body and Fill share BodyWrap");
+                Assert.That(shown, Is.True, "non-empty body shows wrapper");
+                view.ShowForTest("", 256, 448, bare: true);
+                Assert.That(view.FillWrappedForTest(15, out shown), Is.True);
+                Assert.That(shown, Is.False, "empty body hides wrapper (both stroke and fill)");
+            }
+            finally
+            {
+                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void CjkSubtitleFallbacksBuildWhenEitherSubtitleFaceExists()
+        {
+            // review of lane B200: Lato Bold must still receive CJK bold fallbacks if Lato Semibold is absent
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: false, hasBold: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: true, hasBold: false), Is.True);
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: false, hasBold: true), Is.True);
+            Assert.That(FFXU.Runtime.UI.Ui.NeedsSubtitleFallbacks(hasSemibold: true, hasBold: true), Is.True);
+        }
+
+        [Test]
         public void BareBandFollowsTheLookWithoutAWindowUpdate()
         {
             // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
