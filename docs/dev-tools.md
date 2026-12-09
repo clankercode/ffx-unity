@@ -1134,10 +1134,17 @@ spec §4.5, §4.7), so a replacement model can be shown later without the reader
 - **`--rig-seam=identity`** (Remastered only; Classic ignores it): until content packs replace models, every character
   is shown through its own rig map as a replacement would be, so the named paths run live: the first-person eye on
   the `Head` socket, ground shadows from `Foot.L`/`Foot.R`/`Hips`/`Chest`/`Head`, held props on sockets.
-- **Readers moved:** ragdoll grips and nearest bone (`RagdollDirector.GamePose`), the camera's eye and body size
-  (`CameraModes`), ground-shadow sampling (`GroundShadowView.SampleCasterModel`), and the blink (`ProceduralBlink`
-  reads the first joint of the shown model's `Eyelid.L`/`Eyelid.R` chains; a model without a map does not blink).
-  Ragdoll bodies, cloth, portraits and `BodySampler` are lane 8.
+- **Readers moved:** ragdoll grips, bodies, plans, run cycles and weapon hand-back (`RagdollModels`, `RagdollPlan`,
+  `RagdollDirector`), cloth modes and unmapped helper chains (`ClothChains`, `ClothView`), CTB and fiend portraits
+  (`BattlePortraits`, `PortraitFraming`, `PortraitBody.Sample`), `BodySampler` (`PyreSmoke`), `GameFramesMovers`, the
+  camera's eye and body size (`CameraModes`), ground-shadow sampling (`GroundShadowView`), and the blink
+  (`ProceduralBlink`). Classic-only `LoopSubdivider` is skipped on replacement models.
+- **`--anim-cloth=game|physics|off`** overrides the cloth mode of replacement models' unmapped hair/cloth chains
+  (`ClothChainDriver`: `Physics` game-clock Verlet springs, `Game` following `ClothView`'s PS2 cloth simulation, or
+  `Off`).
+- **`--selftest-anim-readers`** (battle default with `--devsave=12 --battle=34,0,0 --anim-standin=all`, or field with
+  `--anim-readers-field --devsave=7 --anim-standin=all`; `--anim-readers-shots=DIR` for stills) exercises every §2.3
+  reader on replacements and prints the `RigReadAudit` summary.
 - **Census:** `FFXU_RIG_CENSUS_DIR=<cache>/chr tools/unity.sh test EditMode RigMap` loads every map and counts it
   against spec §2.4 (856 maps, 259 party and NPC people); without the variable the test is ignored.
 - A model without a usable map keeps its classic path and logs once:

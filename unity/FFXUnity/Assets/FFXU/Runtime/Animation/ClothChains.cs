@@ -187,7 +187,9 @@ namespace FFXU.Runtime.Animation
                 int p = rig.Bones[i].Parent;
                 // Root of an unmapped subtree: either rootless or its direct parent is mapped
                 if (p >= 0 && rig.Bones[p].Slot < 0) continue;
-                // Walk linear chains of unmapped bones (skip single leaf markers like HeadTop / Fingers / ToeEnd)
+                string rootName = driver.BoneTransform(i)?.name ?? "";
+                if (!IsAutoClothBone(rootName)) continue;
+                // Walk linear chains of unmapped cloth/hair/tail bones (skip single leaf markers)
                 var chain = new List<int>(6);
                 int cur = i;
                 while (cur >= 0 && !visited[cur] && rig.Bones[cur].Slot < 0)
@@ -204,7 +206,6 @@ namespace FFXU.Runtime.Animation
                     cur = next;
                 }
                 if (chain.Count < 2) continue;
-                string rootName = driver.BoneTransform(chain[0])?.name ?? $"Chain.{result.Count}";
                 string chainName = ClassifyChainName(rootName, result.Count);
                 result.Add(new ClothChainSpec
                 {
@@ -214,6 +215,25 @@ namespace FFXU.Runtime.Animation
                 });
             }
             return result;
+        }
+
+        /// <summary>
+        /// Whether a bone name belongs to an automatically discovered cloth/hair/tail chain (excludes structural
+        /// anatomy such as unmapped toes, fingers, shoulders, jaw or head-top markers).
+        /// </summary>
+        internal static bool IsAutoClothBone(string boneName)
+        {
+            if (string.IsNullOrEmpty(boneName)) return false;
+            return boneName.StartsWith("Tail", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Hair", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Cloth", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Skirt", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Cape", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Scarf", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Ribbon", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Tassel", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Braid", StringComparison.OrdinalIgnoreCase)
+                || boneName.StartsWith("Ponytail", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string ClassifyChainName(string boneName, int index)
