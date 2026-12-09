@@ -708,15 +708,17 @@ namespace FFXU.Runtime
                 var toC = n.Root.transform.worldToLocalMatrix;
                 var prev = st.LastBlend ? n.FramePrevious : null;
                 float alpha = st.LastAlpha;
+                // the game's element in the node's space at the drawn moment, blended as spec §4.4 says (nlerp, lerp)
                 Matrix4x4 GameC(int e)
                 {
-                    var now0 = new Pose(GameRoot(a).inverse * GameBone(a, e));
-                    if (prev != null && e < prev.Bones.Count)
+                    var now0 = Animation.RetargetRig.Decode(a, e);
+                    if (now0.Has == 0 || now0.Hidden != 0) return Matrix4x4.zero;
+                    if (prev != null)
                     {
-                        var before = new Pose(GameRoot(prev).inverse * GameBone(prev, e));
-                        if (before.Solid && now0.Solid) now0 = Pose.Interpolate(before, now0, alpha);
+                        var before = Animation.RetargetRig.Decode(prev, e);
+                        if (before.Has != 0 && before.Hidden == 0) now0 = Animation.RetargetJob.Blend(before, now0, alpha);
                     }
-                    return now0.Solid ? Matrix4x4.TRS(now0.Position, now0.Rotation, Vector3.one) : Matrix4x4.zero;
+                    return Matrix4x4.TRS(now0.Position, now0.Rotation, Vector3.one);
                 }
                 if (st.Rig.Identity)
                 {
