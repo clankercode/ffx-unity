@@ -83,6 +83,14 @@ namespace FFXU.Runtime.Looks.Flora
         /// <summary>Whether tropical/woodland ferns (ground cover, 3D bush-ferns, crevice ferns) belong in this biome.</summary>
         public static bool AllowsFerns(FloraBiome biome) => biome == FloraBiome.Forest;
 
+        /// <summary>
+        /// Lane B199: whether a room is indoors from its wind profile (&lt;= <see cref="IndoorWindMax"/>) or geometric
+        /// sky/ceiling enclosure (&gt;= <see cref="PathPavingRules.MaxJointPlantIndoorFactor"/>). Indoor rooms never
+        /// grow outdoor ground grass, wildflower meadows, or room-wide outdoor moss.
+        /// </summary>
+        public static bool IsIndoorRoom(float windStrength, float indoorFactor) =>
+            windStrength <= IndoorWindMax || indoorFactor >= PathPavingRules.MaxJointPlantIndoorFactor;
+
         /// <summary>Human-readable summary of generated flora kinds for a room's biome (logs and census).</summary>
         public static string DescribeKinds(FloraBiome biome, bool naturalRoom, bool hasGround)
         {
