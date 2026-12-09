@@ -1,6 +1,6 @@
 # Classic effects and cloth
 
-The classic camera draws the FXDR main and DTT streams after transparent world geometry into the gamma target. DTT can sample a copy without reading its own attachment. FrameBuffer draws and the distortion grid sample that copy at the game's y-down UVs (v = 0 is the top of the screen). The copy is the full camera target. Flip V only where the copy's v = 0 is the visual bottom (`UNITY_UV_STARTS_AT_TOP` is off: OpenGL). On Vulkan the copy's v = 0 is the visual top; flipping there inverts the screen. ClassicPost then adds glow and decodes the image; after-post effects, capture fades, the distortion grid and filter slots run in that order before presentation/UI. As in gd-ffx's default path the grid samples the current image (no temporal smear), and the cross-fade and motion blur filter slots requiring frame history are not drawn.
+The classic camera draws the FXDR main and DTT streams after transparent world geometry into the gamma target. DTT samples a resolved single-sample copy (`EffectRenderPasses.Copy`, MSAA resolved) without reading its own attachment. The distortion grid's captured UVs are y-down (`v = 0` is the visual top, flipped by `ffx-host`), so `ClassicScreenEffects.shader` flips V only on OpenGL (`!UNITY_UV_STARTS_AT_TOP`, where the copy's `v = 0` is the visual bottom). By contrast, FXDR `FrameBuffer` draws (`KeDttSpr`/`KeDttMdl`) carry y-up UVs in the game's 16:9 frame (`v = 0` is the visual bottom): `ClassicEffect.shader` recovers each vertex's distortion offset against the game camera's 16:9 projection (`StateView3D.GameViewProjection`, bound by `FrameBufferSample`), scales it by `Viewport.LayerScaleX/Y` (flipping V on `UNITY_UV_STARTS_AT_TOP`), adds it to `GetNormalizedScreenSpaceUV`, and clamps within half a copy texel. That keeps fire, magic and water distortions aligned at every aspect ratio (16:9, 21:9, 4:3, portrait), render scale, upscaler, MSAA mode, `EffectBlend` frame and camera mode, with a safe local fallback when behind the game camera. ClassicPost then adds glow and decodes the image; after-post effects, capture fades, the distortion grid and filter slots run in that order before presentation/UI. As in gd-ffx's default path the grid samples the current image (no temporal smear), and the cross-fade and motion blur filter slots requiring frame history are not drawn.
 
 FXDR reuses one ordered mesh and its staging buffers; CLTH reuses two capture frames and a float-texture atlas. The glTF primitive numbers select cloth vertices after skinning, and neighboring snapshots supply their world positions and weights. `FFX_NO_CLOTH=1` disables cloth; `FFX_CLOTH_DEBUG=1` tints vertices by their cloth displacement. The F9 frame view (B5's `FpsOverlay`) shows rolling effects and cloth CPU time and the most recent tick's managed allocation total (not total player or renderer allocations), read from `EffectsRuntime`; F1-F4 are the game's boosters and nothing here binds them.
 
@@ -130,3 +130,23 @@ allocation per frame); `PyreSmokeTests` (EditMode: the flight, the same trail at
 fiend-only take, no allocation per frame, the setting and its override); `--selftest-fx-footsteps --devsave=7` and `--selftest-fx-pyreflies --devsave=7` on the real
 game, with `--shot-dir=`, `--fx-fps=N`, `--fx-expect-classic` (under `--look=classic`: nothing taken, nothing
 skipped, no footprint pool) and `--fx-list-quads` (where each small classic draw falls in the pictures).
+
+**Petrify look and shatter crumble (lane B193):**
+- Native read-only observer (`native/ffx-unity-core/src/actor_hsv.rs`, `ffxu_actor_hsv` in
+  `native/include/ffx_unity_actor_hsv.h`) watches `graphicEnableHSV` (`0x0064_0100`) and
+  `graphicSetHSVParam` (`0x0064_3340`) alongside `BtlChr` stone status (`+0xdce` / `+0x606` bit 2)
+  and `g_EtChr` stone lock (`+0x17` bit 0).
+- In both Classic and Remastered, `ActorStoneLook` uploads `_FfxuHsvScale` per submesh so
+  `ClassicCharacter` and `ClassicCloth` (`PetrifyStone.hlsl`) restore the game's `HSVPass`
+  desaturation/value shift.
+- In Remastered, `ActorStoneLook` also ramps `_FfxuStoneParams` on the game clock (smooth across
+  ×1/×2/×4, cleared on cure/battle end/model pool) to render a rough, porous, lightly cracked
+  limestone surface, freezes `PartyHairRuntime` sway while petrified, and prevents `RagdollDirector`
+  from ragdolling a shattering stone party member.
+- On petrify shatter (`FxEvent.Death` kind 7, part `0x39`), `RemasterRuntime` keeps the game's own
+  shatter effect intact and triggers `StoneCrumble` (shader `FFXU/Remaster/StoneChunk`, 1 instanced
+  draw call, fixed pool, zero per-frame allocations) to scatter angular stone chunks sampled from
+  the fighter's posed mesh via `BodySampler`.
+- Checks: `PetrifyLookTests` (EditMode); `--selftest-petrify=party --devsave=45 --battle=30,0,4 --petrify-cure --petrify-shots=DIR`
+  and `--selftest-petrify=monster --devsave=N --battle=F,G,N --petrify-shots=DIR` (`--no-petrify-look`
+  for before shots).

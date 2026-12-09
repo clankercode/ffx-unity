@@ -95,7 +95,7 @@ namespace FFXU.Tests
             public FFXU.Runtime.UI.Blitz.BlitzState Blitz;
             public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => Blitz;
 
-            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire)
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null)
             {
                 FireTunings[modId] = (brightness, warmth, weaponFire);
                 FireState = new ModFireState(
@@ -104,7 +104,9 @@ namespace FFXU.Tests
                     FireState.Active,
                     FireState.WeaponActive,
                     brightness ?? FireState.Brightness,
-                    warmth ?? FireState.Warmth);
+                    warmth ?? FireState.Warmth,
+                    bladeFire ?? FireState.BladeFire,
+                    gearFire ?? FireState.GearFire);
                 return null;
             }
 
@@ -1839,7 +1841,13 @@ ffxu.on('update', function() show('upd') end)");
                 "local bad1, e1 = ffxu.fire.tune({ brightness = 99 })\n" +
                 "ffxu.log('bad1:' .. tostring(bad1) .. ':' .. tostring(e1))\n" +
                 "local bad2, e2 = ffxu.fire.tune({ unknown = 1 })\n" +
-                "ffxu.log('bad2:' .. tostring(bad2) .. ':' .. tostring(e2))\n",
+                "ffxu.log('bad2:' .. tostring(bad2) .. ':' .. tostring(e2))\n" +
+                "ffxu.log('kinds:' .. tostring(st2.blade_fire) .. ':' .. tostring(st2.gear_fire))\n" +
+                "local ok3 = ffxu.fire.tune({ gear_fire = false })\n" +
+                "local st3 = ffxu.fire.state()\n" +
+                "ffxu.log('gear:' .. tostring(ok3) .. ':' .. tostring(st3.blade_fire) .. ':' .. tostring(st3.gear_fire))\n" +
+                "local bad3, e3 = ffxu.fire.tune({ blade_fire = 1 })\n" +
+                "ffxu.log('bad3:' .. tostring(bad3) .. ':' .. tostring(e3))\n",
                 Toml("fire-tuner", api: 5));
             Write("api4-check", "ffxu.log('f4:' .. tostring(ffxu.fire))", Toml("api4-check", api: 4));
 
@@ -1853,6 +1861,10 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(logs, Does.Contain("st2:false:1.25:1.125"));
             Assert.That(logs, Does.Contain("bad1:false:brightness must be a number in 0.5..1.5"));
             Assert.That(logs, Does.Contain("bad2:false:unknown fire option 'unknown'"));
+            // lane B178: per kind, Remastered flames or the game's own sprites
+            Assert.That(logs, Does.Contain("kinds:true:true"));
+            Assert.That(logs, Does.Contain("gear:true:true:false"));
+            Assert.That(logs, Does.Contain("bad3:false:blade_fire must be true or false"));
             Assert.That(_services.FireTunings.ContainsKey("fire-tuner"), Is.True);
 
             // Disabling the mod clears its tuning back to defaults.

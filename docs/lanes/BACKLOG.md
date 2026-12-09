@@ -727,11 +727,102 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-10 (builds 105/109)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
+- **KO bodies sink into the ground** (kino02 0207, Sinspawn Gui). **Lane B192 `ko-ragdoll`** (agy; brief
+  `docs/lanes/briefs/B192-ko-ragdoll.md`). **Landed 40c05759** (owner check 186; Opus-high review: land with
+  follow-ups, 1 diagnostics commit). The floor box sits under the arena (sampled from opaque, upward-facing map
+  triangles near the party's feet, outliers over 40 u ignored), and raised arenas get a terrain MeshCollider seen only
+  by the ragdoll bodies. Lowest bone 0.00/−0.01 above the floor, 0 rescues on b34, Ochu, Luca ×4; Classic unchanged;
+  248/248, sweep 3/3, ragdolls 0.369 ms falling / 0.241 lying, 0 B per frame. Follow-ups:
+  1. the first KO of a battle stalls 16-19 ms on x-left (5-9 on x-boss), almost all reading the map's triangles on
+     that frame: sample the arena at battle load or the first command window, or read with
+     `Mesh.AcquireReadOnlyMeshData` in a job;
+  2. the `below` branch (`RagdollDirector.cs:597-615`) drops the box without resampling or keeping the terrain;
+  3. after a full rebuild mid-battle, lying bodies keep a stale `Floor`;
+  4. a missing material counts as opaque ground (`RagdollFloor.cs:435`);
+  5. the marker Y can step at ledges;
+  6. no live 20-battle leak run of the terrain mesh;
+  7. no lying-underwater picture (Echuilles found no ground and fell back to the party's feet);
+  8. the aeon Arrive step fails on Luca (pre-existing on ffxu-dev).
+- **Grass on the Moonflow North Bank Road** (genk16 0350, "probably shouldn't have grass"). **Lane B199
+  `flora-rooms`** (Opus; brief `docs/lanes/briefs/B199-flora-rooms.md`). **Landed 99e6176f** (owner check 187;
+  Opus-high review: land with follow-ups, 1 fix 023b4321: the grass mask's lower hue edge 46-56°, not the lane's
+  52-62°, which cut sunlit yellow-green grass by 13-28% in Besaid). Ground materials must read as vegetation
+  (green share, cyan stone, cracked or smooth stone rejected) and sky-less, windless rooms get no ground grass; no
+  room lists. Census of 224 rooms: outdoor grassy rooms 29→22, indoor 3→0; genk16, kino04, guad00/06, dome03/07,
+  bjyt10, lchb13/14 bare; liked rooms keep 94-100% of their blades. 70/70, sweep 3/3, cost flat in bsvr00.
+  Follow-ups:
+  1. a census check listing kept ground grass within 10% of a threshold (Mi'ihen FineGrain, bsil03, mihn04);
+  2. mixed grass/dirt verge textures get no blades: grow sparse grass from the per-texel mask instead;
+  3. the indoor gate could test the ceiling's material (leaves vs rock) if a green sky-less canopy room is wanted;
+  4. `FoliageRules.MeasureTexture` allocates ~80 KB per material at room load: pool the buffers;
+  5. `tools/foliage-census.py` has no indoor gate (lchb13 3 mats offline, 0 at runtime);
+  6. mask changes should report the visible blade share, not only CPU blade counts.
+- **Subtitle letters too thin to read** (genk13 0339, 3440×1440, UI 0.80). **Lane B200 `subtitle-weight`** (agy;
+  brief `docs/lanes/briefs/B200-subtitle-weight.md`). **Landed 502129c9** (owner check 188; agy Neon review: land,
+  4 fixes: button pills on the stroke layer, Classic bare/plated font switch, fill layer in the same layout pass as
+  the text and hidden with an empty line, CJK bold fallbacks). B184's centred 2 px outline covered half of each
+  stem; Remastered bare lines now draw a dark stroke layer grown outward under a white Lato Bold fill, no shadow.
+  Classic keeps B184. 237/237, 10 live x-boss runs (CJK, battle, Al Bhed, band). Follow-ups:
+  1. during the ~150 ms window fade the fill briefly shows over the stroke at partial alpha;
+  2. the lane's cost was measured hidden on x-boss, not x-left `--exclusive` (no per-frame work added).
+- **Hair roots move off the scalp** (genk16_a 0346, Rikku's fringe). **Lane B198 `hair-roots`** (agy; brief
+  `docs/lanes/briefs/B198-hair-roots.md`). **Landed 0d8d9e22** (owner check 189; Opus-high review: land with
+  follow-ups, 3 fixes: root weights per vertex across hair materials, c001 1,124 and c105 840 torn pairs → 0 on all
+  14 models; field self-test waits for bound hair; clip camera follows the head). Roots were pinned only near the
+  model's single highest hair point; now each welded strand is pinned where it meets the opaque scalp (seams,
+  hairline bins, crown fans, Wakka's bandana line) and weighted by geodesic length. 83/83, sweep 3/3, hair +0.07-0.19
+  ms main, render/GPU flat. Follow-ups:
+  1. HD Lulu c106 has one root vertex at weight 0.274 in the player (from the in-game mesh chain, not the raw model;
+     pre-existing in the lane);
+  2. scalp contact is measured to opaque vertices, not triangles: use point-to-triangle distance;
+  3. new near-coincident pairs with weight gaps over 0.3 (c001 12, c102 28, c103 4, c107 1): look in a close-up;
+  4. prep runs on the main thread at model load (up to 27 ms per HD model): move it to the worker step;
+  5. name the inline thresholds with reasons;
+  6. B194 hd-sleeves will edit `HighDetailClothRetarget.ApplyDisplacementUvs` too: merge both sides;
+  7. Lulu c006's front strand tip has weight 0 (strands under 0.08 stay rigid by design): owner's call;
+  8. other field self-tests that sample party models right after `Settled()` may need the same wait.
+- **Petrified fighters just freeze** (kino04_a, Djose Highroad). **Lane B193 `petrify-look`** (agy; brief
+  `docs/lanes/briefs/B193-petrify-look.md`). **Landed fa5fb932** (owner check 190; Opus-high review: land with
+  follow-ups, no fixes). A read-only native observer on the game's `graphicEnableHSV`/`graphicSetHSVParam` (cdecl,
+  fixed lock order, bounded reads, no panics) feeds an AHSV block; Classic now shows the game's own HSV grey, and
+  Remastered adds a procedural limestone with timed in/out transitions, stone props and a pooled 144-chunk crumble
+  on shatter (no ragdoll). Native 472/0/3, clippy clean, EditMode 269/0/2, sweep 3/3, stone on screen +0.02 ms main
+  / +0.07 render / +0.08 GPU. Follow-ups:
+  1. every effect that uses `opu_clut_load` HSV now shows its tint, not only Petrify: owner to confirm none looks
+     wrong;
+  2. `--no-petrify-look` turns off the look only; the native hooks stay on;
+  3. `PetrifySelfTest` monster mode never threw a grenade (devsave 105) and the ×4 cure step never found Soft:
+     harden the item driving or pin a party;
+  4. not seen live: a cure mid-transition at ×4, Petrify → KO → Life, three bursts at once, twenty shatters.
+- **Ipiria's vertices glitch; Sinspawn Gui's head has no CTB portrait** (mihn04_b, kino02). **Lane B191
+  `battle-models`** (Opus; brief `docs/lanes/briefs/B191-battle-models.md`). **Landed de80ab4e** (owner check 191;
+  agy Gemini review: land with follow-ups, 2 fixes). The game mirrors some bones between updates; poses of opposite
+  hand now snap to the nearer one instead of lerping the signed scale through zero. The review found the lane's own
+  clips still exploding on Ipiria's tongue (a collapsed parent bone and its sheared child): collapsed bones and their
+  children now snap together (4640ad46), and the census can no longer excuse jumps or blow-ups as game-hidden
+  (9892d3d2). Ipiria and the lizard family m022/m025/m027/m239: 0 drawn faults at ×1/×2 in both looks. Parts under
+  5% of their body (Gui's head, the Mortiorchis) are pictured on the body at their anchor. Census of 224 battles: 216
+  PASS, 6 SKIP. 279/279, sweep 3/3, cost flat. Follow-ups:
+  1. battle 71-0-0 reaches the unported native 0x00638f50 (like `_CIatan` above);
+  2. m140 in battle 76-0-0 (ssbt03): same-hand turn faults at an idle loop seam, every 80 updates, another class;
+  3. `RetargetJob.Blend` still lerps signed scale: give retargeted models the same opposite-hand snap;
+  4. Ultima and Yojimbo never opened a command window in the multi-part portrait check.
+
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/`.
 - **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
-  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
+  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`). **Landed 2d75111c** (owner check 185; Opus-high review:
+  land with follow-ups, no fixes). The Y flip from 0f7cc0e is gone; distortion samples project with the game's 16:9
+  view-projection, anchored at the fragment, so 21:9/4:3/portrait, FFXU cameras and ×2/×4 blending stay right; MSAA
+  resolved before the copy (no extra copy when MSAA is off). EditMode 237/0/4 skipped, self-test PASS 21:9, 4:3 ×4
+  MSAA 4×, portrait ×2; cost flat (azit03, summon). The lane's SSR double-flip and MSAA-depth worries are refuted.
+  Follow-ups: depth readers (fire, underwater, footprints, falling water) should prefer `cameraDepthTexture`; the
+  self-test needs `--language=en` and falls back to battle 3,0,0; `GameViewProjectionFor` uses the current camera for
+  captures more than one update old; OpenGL, FSR1 and FXAA not run by the reviewer.
 - **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
   `saves-anywhere-2`** (Opus medium). **Landed 59766c88** (owner check 177; agy Neon review: land, 4 fixes with
   tests). One order rule `SaveRules.NewestFirst` for every list (all kinds mixed, newest write first, stable ties);
@@ -775,7 +866,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   looks, sweep 3/3. Follow-ups: the enemy-aeon kill is not run live (needs an HP-write test hook or a devsave near
   that kill); `AeonKoSelfTest` needs `--language=en` (match by kernel id); dissolve smoothness at ×2/×4 and a
   20-battle leak run not measured; `PyreSmoke.SmokeWidthScale` hardcodes 12f; magic 279's opaque white quads.
-- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
+- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`. **Landed
+  783cbd4e** (owner check 183; agy Neon review: land with follow-ups, 5 fixes: Set-Up HP read next EXP (v62 → v60)
+  and Tidus/Wakka shown as #0/#1, spurious MessageView row lines on blank tails (482-table census, non-blitz menus
+  pixel-identical), Mark card over the choice window + Classic look + only pass/shoot techs, Mod API 7 `holder_hp`/
+  `techs` with 0 techs + `ball` guard, live equipped-tech capture). Native 455 + clippy clean, EditMode 202/202,
+  `--blitz-menus` x-boss PASS both looks, sweep 3/3. Follow-ups: nudge the Mark card down when the game's `w0` tech
+  line is open (Graav); Set Techs cell text sits high in its row.
+- **Battle fire: Lulu's Fire, Auron's flame sword, Dual Horn** (owner 2026-12-09 2002/2010/2225/2233). **Lane B178
+  `battle-fire`** (Opus). **Landed 2a69d7f8** (owner check 184; agy Neon review: land, 3 fixes: turning weapon fire
+  or the fire look off now restores the game's sprites, weapon swaps/rebuilds leave no stale fire + zero-length
+  blades keep blade style, elongation cached per model + bool-only `IsWeaponShown`). Lead merge kept both sides of
+  `ModdingTests` (B180's `ReadBlitzState` + B178's `blade_fire`/`gear_fire`). EditMode 354/354, native 456/0/3,
+  sweep 3/3, cost within noise. Follow-up: on long blades the 4 plumes read as separate cones; denser sheet or
+  Classic blades if the owner prefers.
 - **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
   own Neon session; left for it.
 

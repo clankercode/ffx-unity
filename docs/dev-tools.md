@@ -110,10 +110,35 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--pose-watch=S` follows a `--loadpack` scene for S seconds instead, with a report after each map change (`--pose-tap` confirms through the talking). With `--pose-tap`, `--pose-fight` also has each fighter attack the first target in a battle, to watch a scene past it. It changes what the game does, so it is opt-in and for a run's own data folder only. It fails within 5 s if a command window stops responding to its presses.
 - `--pose-shots=DIR` saves a picture with each report. A headless run needs `--assume-focus` for the harness's key presses to reach the game.
 - `--pose-size` also measures each shown fiend's and aeon's size every 2 s: the spread of its posed bones in the game against the spread of the bones drawn (`ffx pose: size ... ratio R ... ok|DIFFERS`). The run fails if any ratio is more than 10% from 1, or if no fiend or aeon was measured. With `--pose-size`, the run also fails within 5 s if the game's update counter stops.
+- `--pose-spikes=S` (lane B160, `SpikeCensus`): in the battle, S seconds of every monster's bones, as the game holds
+  them each update and as FFXU draws them each frame, fighting (Attack on the first target). It counts **game** faults
+  (the game's own element matrices jump, turn, mirror or collapse for one update) and **drawn** faults (FFXU's bones do
+  it while the game's did not). Lane B191 added: a drawn bone whose size (its matrix's determinant) falls under 5 % of
+  both its neighbours' for a frame (`Dips`, any signs); the game's own **hand switches** (a bone's matrix turning into
+  its mirror image between two updates); and, per drawn fault, the game's determinants at the two updates blended and
+  the blend's alpha. `--pose-idle` runs it without fighting (the monsters idle; a boss's opening talk does not hold it
+  up), and `--pose-battles=F,G,N;F,G,N;...` runs one battle after another in one process, leaving each as an escape
+  (or a win when it cannot be escaped), with one summary per battle and a total (`ffx pose: idle census battle ...`).
+  It also logs every monster bound to another (`bound part in battle ...`). Every battle after the first starts from the
+  run's `--devsave` loaded again: the field after an escape never starts the next requested battle (`no battle after 600
+  updates`), so pass `--devsave`. A battle that does not start within 20 s is skipped. `.scratch/battle-models/census-battles.txt`
+  in lane B191 is a 224-battle list covering all 330 battle monster models.
+- `--pose-clip-still` (lane B191, with `--pose-closeup=MODEL --pose-clip=N --pose-shots=DIR`): the close-up clip holds
+  the camera still at the model's front quarter, framing its whole body, instead of turning round its head: a monster's
+  idle as the bar or the battle shows it, every frame at 60 fps.
 - `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on x-left (the GPU box). With `--pose-watch=S` (and `--pose-shots`, no `--pose-closeup`), `--pose-clip=N` keeps N frames at 60 fps of the scene itself (`watch-clip/NNNN.jpg` and `clip.csv`), and `--pose-watch-actor=MODEL` writes a per-update bone and cloth trace (`trace-MODEL.txt`).
 - `--selftest-motion-blend --devsave=7 --assume-focus --mute` (lane B157, `MotionBlendSelfTest`): waits for field control, logs the leader and one NPC's motion id, frame, speed, hokan (`+0x73a`), next hokan (`+0x73c`), remaining hokan countdown (`+0x752`), live clip start/end/length (`+0x718`/`+0x71c`/`+0x720`, 8.8 fixed), and loop counts (`+0x724`/`+0x726`) across stand → walk → stand, and verifies that the hokan countdown runs down across a motion change and the clip range matches the active motion. Off and zero-cost when not passed.
 
 **Character size.** A model is drawn at the size in its root matrix, as the game's own drawing does (`StateView3D.RootScale`). Checked in a picture on a real GPU: Valefor, 4.00, beside Yuna in battle 34. Known, not verified in a picture: `f010` in `mcfr11` (developer save 80), whose root matrix gives 1.30. A bone the game doesn't pose in an update (its element left at the identity) is put back to its rest pose, and its children are placed under that pose. It doesn't keep the last pose it was given. Klikk (`m158`) poses element 1 in Baaj's cutscene but not in its battle; keeping the stale pose drew it about twice its size, or off screen at near cameras. The Al Bhed's guns, whose bones are never posed, were drawn only in part the same way. A zero element (the game hides that part) shrinks to a point at its place.
+
+**Mirrored and collapsed bones** (lane B191). Between two game updates FFXU blends each bone's place, size and turn. A bone the
+game turns into its mirror image between two updates (its matrix's determinant changes sign: the Ipiria's tongue bones,
+elements 107-110 of m023, several times a second in its idle) has no blend that keeps its size: a size lerp from +s to
+-s passes through 0 and collapses vertices onto a point for a frame. Likewise, a bone whose game matrix collapses to near
+zero (`|det| <= 1e-6` or sheared flat `|det| < 1e-4 * |x||y||z|`) is substituted with `HiddenScale` when degenerate and
+marked snap-only along with its descendants (`NativePose.SnapOnly`, `StateView3D.Pose.Snap`), so parent and child snap
+together at `t < 0.5 ? a : b` instead of exploding by the parent's inverse `HiddenScale`. Bones of one solid hand blend
+as before.
 
 **Hidden parts.** The game hides a character's model parts with each model's hide flag (`Ch_ModelSetHide`: Rikku's face with goggles after Klikk, `Native_7080_ChrSetAltParts`, and any part with `Native_5054_ChrSetPartHide`). The state API's snapshot has no such flag, so the native core reads it for the drawn update (`ffxu_hidden_parts`, `native/include/ffx_unity_parts.h`). `HiddenParts` then cuts away the submeshes of those model ids (the importer's `ffx_model_id`) with a per-submesh `_AlphaThreshold` above any alpha. The pose reports log `hidden models ... (applied ...)` and each part's state (`parts [model on|off bounds]`).
 
@@ -141,6 +166,15 @@ avatar, the party's and the aeons' included, has a light outline against its fla
 the canvas alpha channel (lane B87, `PortraitOutlineMask`, no colour key). Party slots render at 2× the large slot size
 with a 128 px floor into a 4× MSAA `R16G16B16A16_SFloat` canvas and box-downsample for small rows so thin sub-pixel parts
 (such as Lulu's hair pins) stay outlined on every frame; fiends render at 2× their slot size on the same mask.
+
+**Parts pictured by their body** (lane B191). A monster bound to another battler's actor (`Actor.Parent`,
+`MsBindChrToChr`) whose own drawn box is under 5 % of that body's (`BattlePortraits.PicturedByBody`) is only an anchor:
+Sinspawn Gui's head (m160, a 0.5-unit box on the 186-unit m117 whose face it stands for). Its avatar draws the body's
+model, centred on the part's place (the game's head point, else the anchor's own box) at 22 % of the body's size
+(`PartFrame`), logged as `framed part of its body`. A real separate part (the Gui's arms, m161, half the body's size)
+keeps its own model. Parts that never take a turn (the arms) have no turn-bar row and no avatar; the portrait check
+lists them as `not in the turn bar`, and so does any battler in the game's turn order but not in the bar's rows yet
+(Tanker at the first window). Only a battler with a row and no picture fails it.
 
 `--selftest-portraits --devsave=N --battle=F,G,N [--portrait-large] [--portrait-shots=DIR]` starts that battle, waits for
 every avatar, and saves each one as the bar shows it (`DIR/F-G-N-INDEX-NAME.png`), the avatar texture and the screen.
@@ -201,6 +235,16 @@ sets the campfire's reach for a whole run.
 game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--torch-bob-frames=N`,
 `--torch-bob-map=M,E`, `--torch-bob-campfire`) to `DIR/frames.jsonl` and `DIR/summary.txt`. Add `--torch-bob-clip` to
 save 60 fps JPEGs per speed under `DIR/clip-<phase>/` for `ffmpeg -framerate 60`.
+Lane B178, battle weapon fire: with `--battle=F,G,N`, `--party=HEX16` sets the party, `--give-firestrike=CHR[,CHR]`
+(save indices: 0 Tidus, 2 Auron, 5 Lulu; self-checks only, also under `--selftest-overdrive`) puts Firestrike on their
+equipped weapons, and `--torch-bob-weapon-shots=N` (`--torch-bob-weapon-gap=S`, `--torch-bob-attack` to confirm each
+turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's weapon-fire draws by owner with drawn and
+unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
+weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
+`blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+`--torch-bob-weapon-cost=S` then measures S seconds each of weapon fire off, on, off, on in the running battle
+(VSync off; attacks go on with `--torch-bob-attack`): main-thread work less present waits, render thread and GPU
+(mean/p50/p95/p99), as `cost weapon-fire=` lines in the census and the log.
 
 **Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
 room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs
@@ -1205,7 +1249,12 @@ placed players) are shown in place, never picked. Cutscene lines in the game's s
 battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). Lane B184: they are clear semibold
 text (Lato Semibold, with the CJK families' bold faces as fallbacks) with a 2 px dark outline and a soft drop shadow,
 nothing behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for
-one run) brings back B154's feathered dark band in Remastered; Classic never has it.
+one run) brings back B154's feathered dark band in Remastered; Classic never has it. Lane B200 (the owner, genk13:
+"semibold or heavier ... stroke is okay but should only be outside. no shadow"): in Remastered they are Lato Bold with
+the dark stroke outside the glyph only and no shadow (`MessageView.HeavyStyle`). UI Toolkit centres
+`-unity-text-outline` on the glyph's edge, so the body label draws the stroke (a dark face and a 3.5 px dark outline)
+and a sibling label (`.message-fill`, inside `.message-body`) draws the whole white glyph over it. Classic keeps B184's
+semibold, outlined and shadowed text.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
@@ -1237,6 +1286,7 @@ one run) brings back B154's feathered dark band in Remastered; Classic never has
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
+  Lane B200: `--blitz-ui-scale=P` (80..130) sets the Interface scale for the run's pictures (not saved).
   Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
@@ -1361,3 +1411,8 @@ tools/xleft.sh run --headless --fresh --timeout 300 -- --devsave=7 --anim-standi
 
 - `tools/make-wave-clip.py [out]` writes the sample's clip (an original wave from sines).
 - Tests: `tools/unity.sh test EditMode "ClipOverride|Modding"`.
+
+## Petrify look and shatter check (lane B193)
+
+- **`--selftest-petrify=party|monster|probe`** (`Runtime/SelfTests/PetrifySelfTest.cs`): enters a battle (`--battle=30,0,4` on `--devsave=45` for Djose Highroad's two Basilisks, or `--battle=6,0,0` on `--devsave=105` with Rikku/Lulu for monster petrify/shatter), verifies `ActorStoneLook` reads the game's HSV pass and Petrify status, captures wide and close-up Remastered and Classic pictures (`--petrify-shots=DIR`), checks Soft/Esuna cure clearing (`--petrify-cure`), checks `--petrify-speed=N` (e.g. `2` or `4`), and verifies Remastered `StoneCrumble` chunks + zero ragdolls on shatter (`--petrify-shatter`). `--no-petrify-look` disables B193 for before pictures. `BenchTest` also accepts `--bench-wait-petrify` with `--bench=battle --devsave=45 --battle=30,0,4` to start its 10 s VSync-off window once a party member is petrified.
+- Tests: `tools/unity.sh test EditMode "Battle|Status|Petrif|Material"`.

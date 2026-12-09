@@ -1423,6 +1423,90 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Equip › Weapon/Armor: the compare pane is still beside the list.
      Result:
 
+183. **Blitzball menus: names, HP, Mark card, techniques** (B180 blitz-ui-3, 783cbd4e; build 110). Your report
+     bltz02 0039.
+     - Set-Up and Set Mark: hovering a player (Tidus and Wakka too) shows their real name and real HP and stats.
+     - Assign Positions: placed players line up with the other rows, nothing overlaps.
+     - "Mark:": the comparison card sits in the bottom-left panel, clear of the opponent list; F7 gives it the square
+       Classic frame.
+     - Action Commands with Sphere Shot or Jecht Shot equipped: the Techniques card lists only pass and shoot
+       techniques with their HP cost, greyed when you can't afford them.
+     - In a match, Pass shows a green ring on the teammate the cursor is on; radar arrows turn smoothly.
+     - A Save Sphere still shows "Play blitzball" / "Board airship" greyed on their own line; other choice windows look
+       as before.
+     Result:
+
+184. **Battle fire on weapons** (B178 battle-fire, 2a69d7f8; build 110). Your reports 2026-12-09 mihn00 2002, 2010,
+     2225 and 2233.
+     - A Mi'ihen fight with Tidus, Auron and Lulu (Firestrike weapons), Remastered: flames sit along Tidus's and
+       Auron's blades and follow swings and Auron's Bushido; Lulu's doll carries one flame.
+     - No stray flames on heads, in the grass, on arms or shields, or floating in front of a monster (the Dual Horn)
+       while a character is off screen.
+     - Equip a different weapon mid-battle: no old fire left behind.
+     - F7 to Classic: the game's own fire sprites, nothing doubled or missing.
+     - Fire/Fira/Firaga, Overdrive explosions, monster fire and field torches look as before.
+     - Tell me if the sword flames should be a denser sheet, or the game's own sprites, instead of four flames.
+     Result:
+
+185. **Effects bend only what is behind them** (B186 fx-reflections, 2d75111c; build 110). Your report mihn00_a 2356
+     (Ifrit battle).
+     - Summon Ifrit or cast Fire on Mi'ihen: the heat shimmer bends the scene directly behind the flames, never sky or
+       sea pasted from another part of the screen.
+     - The same in a 21:9 or 4:3 window, at ×2 and ×4, and with Anti-aliasing MSAA 4×.
+     - Field fires and braziers (Kilika, the Al Bhed ship) and water look as before.
+     Result:
+
+186. **KO bodies lie on the visible ground** (B192 ko-ragdoll, 40c05759; build 111). Your report kino02 (Sinspawn
+     Gui, bodies under the dirt).
+     - Mushroom Rock Ridge, Sinspawn Gui, Remastered at ×1 and ×2: let Tidus and Yuna be KO'd. They lie on top of the
+       dirt with no clipping, and get up cleanly after a Phoenix Down.
+     - The same on a raised arena (Luca dock, Ochu's forest floor) and a deck (the S.S. Liki).
+     - On the first KO of a battle there may be a short stutter (about 10-20 ms); it is a known follow-up.
+     - F7 to Classic during a KO: the game's own KO pose, no ragdoll.
+     Result:
+
+187. **Grass only where the ground is grassy** (B199 flora-rooms, 99e6176f; build 112). Your report genk16 (thick
+     grass on the Moonflow North Bank Road).
+     - Remastered, Moonflow North Bank Road (`genk16`): the flagstones and road are bare; plants grow only on the
+       verges.
+     - Mushroom Rock (`kino04`), Guadosalam (`guad00`, `guad06`) and Zanarkand Dome (`dome03`): no grass.
+     - Besaid (`bsil00`-`bsil03`, `bsvr00`), Mi'ihen (`mihn00`-`mihn08`) and the Moonflow south bank (`genk00`): grass
+       as thick as before, including the sunlit yellow-green patches.
+     - F7 to Classic: unchanged, no grass.
+
+188. **Bold, readable subtitles** (B200 subtitle-weight, 502129c9; build 112). Your report genk13 (thin subtitle
+     letters at 3440×1440, UI scale 0.80).
+     - Remastered at 3440×1440, UI scale 0.8 and 1.0: a Moonflow cutscene (`genk13`, Kimahri) or Luca (`luca01`,
+       Datto), a battle tutorial line, an Al Bhed line with pink letters and a prompt with a button key.
+     - Letters are bold with a full white face, a thin dark stroke outside only and no shadow; the button key keeps a
+       light see-through pill with no black side borders.
+     - Settings › Interface › "Subtitle background" still adds the dark band in Remastered.
+     - F7 to Classic: the previous outlined, shadowed look.
+
+189. **Hair stays rooted on the scalp** (B198 hair-roots, 0d8d9e22; build 112). Your report genk16_a (Rikku's
+     fringe bobbing at its base in battle).
+     - Remastered battle with Rikku, Tidus and Yuna (Moonflow north bank): the roots stay on the scalp, Rikku's
+       fringe no longer bobs at its base, no card splits or hangs off along a line, and the tips still sway.
+     - The same at ×2 and ×4.
+     - In the field, Yuna's hair still trails behind her when she runs, and Wakka's pompadour stays steady at ×4.
+     - F7 to Classic: no hair motion at all.
+
+190. **Petrified fighters turn to stone** (B193 petrify-look, fa5fb932; build 113). Your report kino04_a (stone
+     status only froze the characters).
+     - Basilisks on Mushroom Rock Road, Remastered, at ×1, ×2 and ×4: Stone Gaze turns a party member smoothly into
+       rough, cracked grey stone, held weapons included. Soft or Esuna clears it smoothly.
+     - A shatter crumbles into stone pieces beside the game's own effect, with no ragdoll.
+     - F7 to Classic: the game's own flat grey.
+     - Watch other spells and summons that tint characters: the game's own tint now shows for every effect that uses
+       it, not only Petrify. Tell me if any of them looks wrong.
+
+191. **Battle models hold together; small parts get a portrait** (B191 battle-models, de80ab4e; build 113). Your
+     reports mihn04_b (Ipiria's vertices glitching) and kino02 (Sinspawn Gui's head with no CTB portrait).
+     - Mi'ihen Oldroad, Ipiria, at ×1 and ×2 in both looks: watch its idle for about 10 s. No teal polygon or spike
+       shoots from its mouth, and the tail and tongue never pinch.
+     - Mushroom Rock Ridge, Sinspawn Gui, and Seymour Flux on Mt. Gagazet: Gui's head and the Mortiorchis each have
+       a proper picture in the CTB bar.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

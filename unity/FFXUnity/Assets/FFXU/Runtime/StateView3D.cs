@@ -50,6 +50,11 @@ namespace FFXU.Runtime
         private readonly VfxActorDraws _vfxActors = new(); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
         /// <summary>Lane B181, for before/after pictures: <c>--no-vfx-actors</c> hides VFX-drawn actors when <c>Actor.Drawn</c> is false.</summary>
         private readonly bool _noVfxActors = GameSettings.Flag("no-vfx-actors");
+        private readonly ActorStoneLook _stoneLook = new(); // lane B193: game HSV pass and Remastered stone surface for petrified fighters
+        /// <summary>Lane B193: true when the character in <paramref name="slot"/> is currently petrified.</summary>
+        internal bool IsSlotPetrified(ushort slot) => _stoneLook.IsPetrified(slot);
+        /// <summary>Lane B193: per-actor HSV/stone look controller (for diagnostics and self-tests).</summary>
+        internal ActorStoneLook StoneLook => _stoneLook;
         private long _decoded = -1;
         private float _globalTime = -1;
         private BesaidTest? _test;
@@ -141,6 +146,31 @@ namespace FFXU.Runtime
         /// <summary>A room load hold keeps the game until its room is in (the screen is not that room's yet).</summary>
         internal bool LoadHeld => _loadHold.Holding;
         public static Camera? ClassicCamera => Instance?._camera;
+        /// <summary>Lane B186: un-interpolated 16:9 game View-Projection matrices (logical clip space, before
+        /// CameraModes overrides) for the current and previous game snapshots, so FrameBuffer draws can recover
+        /// exact per-vertex distortion offsets matching <c>Capture.Update</c> without 30 Hz interpolation drift.</summary>
+        internal static Matrix4x4 GameViewProjection { get; private set; } = Matrix4x4.identity;
+        internal static bool HasGameViewProjection { get; private set; }
+        private static long _gameVpCurrentUpdate = -1, _gameVpPreviousUpdate = -1;
+        private static Matrix4x4 _gameVpPrevious = Matrix4x4.identity;
+        internal static bool IsGameCameraActive => Instance != null && Instance.CloseUp == null
+            && (Cameras.CameraModes.Instance is not { } m || m.Drawn == Cameras.CameraMode.Game);
+
+        internal static Matrix4x4 WorldToCameraOf(Vector3 origin, Quaternion rotation) =>
+            Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * Matrix4x4.Rotate(Quaternion.Inverse(rotation)) * Matrix4x4.Translate(-origin);
+
+        internal static Matrix4x4 GameViewProjectionFor(long captureUpdate) =>
+            captureUpdate >= 0 && captureUpdate == _gameVpPreviousUpdate ? _gameVpPrevious : GameViewProjection;
+
+        private static Matrix4x4 SnapshotGameVp(FFXU.Api.Camera cam, float near)
+        {
+            var t = GameStateView.CameraTransform(cam.World);
+            float squeeze = cam.Squeezed ? 4f / 3f : 1f;
+            float far = CameraFarClip(cam.Far * GameStateView.Scale);
+            var proj = Viewport.Projection(Viewport.For(Viewport.GameAspect), cam.FovY, squeeze,
+                new Vector2(cam.ShiftX, cam.ShiftY), cam.Squeezed ? cam.OffsetY : 0f, near, far);
+            return proj * WorldToCameraOf(t.Origin, t.Rotation);
+        }
         /// <summary>Lane B22, for the checks only: when set, the camera looks from <c>From</c> at <c>At</c> instead of the game's view.</summary>
         internal (Vector3 From, Vector3 At)? CloseUp;
         /// <summary>Lanes B90/B116: optional field of view (degrees) while <see cref="CloseUp"/> is active (default 30).</summary>
@@ -195,6 +225,11 @@ namespace FFXU.Runtime
         private void Awake()
         {
             Instance = this;
+            HasGameViewProjection = false;
+            GameViewProjection = Matrix4x4.identity;
+            _gameVpCurrentUpdate = -1;
+            _gameVpPreviousUpdate = -1;
+            _gameVpPrevious = Matrix4x4.identity;
             HideCharacters = GameSettings.Flag("hide-actors");
             _test = GameSettings.Flag("selftest-effects-battle") ? null : BesaidTest.Create(this);
         }
@@ -298,6 +333,21 @@ namespace FFXU.Runtime
                         s.World.SceneLoading || MapLevel != s.World.Level));
                 _camera.projectionMatrix = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0,
                     _camera.nearClipPlane, _camera.farClipPlane);
+                if (s.Camera is { Valid: true } rawCam)
+                {
+                    GameViewProjection = SnapshotGameVp(rawCam, _camera.nearClipPlane);
+                    _gameVpCurrentUpdate = s.Update;
+                    HasGameViewProjection = true;
+                }
+                if (view.Previous is { Camera: { Valid: true } prevCam } prevSnap)
+                {
+                    _gameVpPrevious = SnapshotGameVp(prevCam, _camera.nearClipPlane);
+                    _gameVpPreviousUpdate = prevSnap.Update;
+                }
+                else
+                {
+                    _gameVpPreviousUpdate = -1;
+                }
                 CutsceneCap.Tick(frame, Time.unscaledDeltaTime);
                 _layers.Tick(s, _camera.farClipPlane, c);
                 // lane B22, checks only (--pose-closeup): look at one character's part from close by instead
@@ -345,6 +395,8 @@ namespace FFXU.Runtime
             UpdateObjects(view, s);
             BenchProbe.End("objects/total", objectsProbe);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            // lane B193: read current update's HSV/Petrify before BeforeActors (RagdollDirector) checks IsSlotPetrified
+            _stoneLook.Read(host.Game, view.Decoded, s.Update);
             BeforeActors?.Invoke(this, view);
             long actorsProbe = BenchProbe.Begin();
             UpdateActors(view);
@@ -1539,20 +1591,27 @@ namespace FFXU.Runtime
             public readonly Vector3 Position, Scale;
             public readonly Quaternion Rotation;
             public readonly bool Solid;
+            public readonly bool Snap;
             public Matrix4x4 Matrix => Matrix4x4.TRS(Position, Rotation, Scale);
-            public Pose(Matrix4x4 m)
+            public Pose(Matrix4x4 m, bool snap = false)
             {
                 Position = m.GetColumn(3);
                 Vector3 x = m.GetColumn(0), y = m.GetColumn(1), z = m.GetColumn(2);
                 var det = Vector3.Dot(Vector3.Cross(x,y),z);
                 Solid = Mathf.Abs(det) > 1e-10f;
+                Snap = snap;
                 var sign = det < 0 ? -1f : 1f;
                 Scale = new Vector3(x.magnitude,y.magnitude,z.magnitude) * sign;
                 Rotation = Solid ? Quaternion.LookRotation(z * sign,y * sign) : Quaternion.identity;
             }
-            public Pose(Vector3 pos, Vector3 scale, Quaternion rot) { Position=pos; Scale=scale; Rotation=rot; Solid=true; }
-            public static Pose Interpolate(Pose a, Pose b, float t) => a.Solid && b.Solid ? new(Vector3.Lerp(a.Position,b.Position,t),
-                Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t)) : b;
+            public Pose(Vector3 pos, Vector3 scale, Quaternion rot, bool snap = false) { Position=pos; Scale=scale; Rotation=rot; Solid=true; Snap=snap; }
+            // lane B191: a bone mirrored, collapsed, or parented under a collapsed bone snaps to the nearer pose instead
+            // of collapsing on the way or exploding by its parent's inverse HiddenScale (NativePose.Interpolate)
+            public static Pose Interpolate(Pose a, Pose b, float t) => !(a.Solid && b.Solid) ? b
+                : a.Snap || b.Snap || OtherHand(a, b) ? (t < 0.5f ? a : b)
+                : new(Vector3.Lerp(a.Position,b.Position,t), Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t));
+            internal static bool OtherHand(Pose a, Pose b) =>
+                (a.Scale.x * a.Scale.y * a.Scale.z < 0f) != (b.Scale.x * b.Scale.y * b.Scale.z < 0f);
         }
 
         /// <summary>
@@ -1598,6 +1657,9 @@ namespace FFXU.Runtime
             public Animation.IRigView View => RetargetView != null ? RetargetView : MappedView != null && !Looks.LiveLook.Classic ? MappedView : this;
             /// <summary>Lane B22: the hidden models last applied to <see cref="Instance"/>'s submeshes.</summary>
             public ulong HiddenApplied;
+            /// <summary>Lane B193: last HSV pass and Remastered stone surface values applied to <see cref="Instance"/>.</summary>
+            public Vector4 HsvApplied = ActorStoneLook.DefaultHsv;
+            public Vector4 StoneApplied;
             public BodyOverride? Override;
             public ActorFader? Fader;
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
@@ -1642,16 +1704,26 @@ namespace FFXU.Runtime
             foreach (var n in _actors.Values) n.Seen = false;
             // lane B22: the parts the game hides, for the update drawn
             // lane B181: characters drawn/faded through PhyreScene_DrawMostVFX (aeon KO, dismiss, summon)
+            // lane B193: per-character HSV pass state and Petrify (stone) status
             if (GameHost.Instance?.Game is { } game && view.Current is { } drawnState)
             {
                 _hidden.Read(game, view.Decoded, drawnState.Update);
                 if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
+                _stoneLook.Read(game, view.Decoded, drawnState.Update);
             }
             bool inBattle = IsBattleSnapshot(view.Current);
             uint gameUpdate = view.Current?.Update ?? 0;
             int magic = view.Current?.Effects.Magic ?? 0;
             var snapActors = view.Current?.Actors;
             var battleView = UI.Battle.BattleData.Shared.View;
+            if (view.Current is { } stoneCur)
+            {
+                bool stonePaused = stoneCur.World.Paused || stoneCur.Menus.EscMenu || GameStateView.Frozen;
+                double stoneTime = !view.Cut && view.Previous is { } stonePrev && stonePrev.World.Level == stoneCur.World.Level
+                    ? stonePrev.GameTime + (stoneCur.GameTime - stonePrev.GameTime) * Mathf.Clamp01(view.Alpha)
+                    : stoneCur.GameTime;
+                _stoneLook.BeginFrame(inBattle, MapLevel, stoneTime, stonePaused, view.Cut);
+            }
             if (view.Current is { World: { Battle: false } })
             {
                 if (_portraitSlots.Count > 0) _portraitSlots.Clear();
@@ -1687,6 +1759,7 @@ namespace FFXU.Runtime
                 else if (n == null || n.Id != a.Id || n.PoolKey != key)
                 {
                     _deathFades.Remove(a.Slot);
+                    _stoneLook.ClearSlot(a.Slot);
                     _reserveRestApplied.Remove(a.Slot);
                     _reserveClips.Remove(a.Slot);
                     if (n != null) ReleaseNode(n);
@@ -1853,6 +1926,10 @@ namespace FFXU.Runtime
                     ulong mask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(n.GameModel, n.Model, _hidden.Mask(a.Slot));
                     n.HiddenApplied = _hidden.Apply(n.Instance, mask, n.HiddenApplied);
                 }
+                int stoneHolder = (!Looks.LiveLook.Classic && inBattle && a.Parent >= 0 && _stoneLook.HasActiveTransitions && !ActorGroup.Disabled)
+                    ? ActorGroup.HolderOf(snapActors, a.Slot, UI.Battle.BattleData.Shared.View)
+                    : -1;
+                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, stoneHolder);
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -1934,7 +2011,7 @@ namespace FFXU.Runtime
                     _deathFades.Remove(pair.Key);
                     _missing.Add(pair.Key);
                 }
-            foreach (var slot in _missing) { ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
+            foreach (var slot in _missing) { _stoneLook.ClearSlot(slot); ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -2300,6 +2377,73 @@ namespace FFXU.Runtime
             return into.Count > before;
         }
 
+        private readonly Dictionary<string, float> _weaponElongation = new(16, StringComparer.Ordinal);
+
+        /// <summary>
+        /// Lane B178 (review): fast per-frame visibility check for a held weapon actor (no bounds or mesh scan).
+        /// </summary>
+        internal bool IsWeaponShown(ushort slot)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var parts = n.Instance.Parts;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var r = parts[i].Renderer;
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B178: whether actor <paramref name="slot"/> (a held weapon) is drawn in the world this frame: placed,
+        /// active, not on <see cref="HiddenLayer"/> (posed only for its CTB portrait) and with a shown part. Gives its
+        /// shown parts' world bounds and how elongated its largest mesh is (longest local extent over the middle one,
+        /// cached per model).
+        /// </summary>
+        internal bool WeaponShown(ushort slot, out Bounds worldBounds, out float elongation)
+        {
+            worldBounds = default;
+            elongation = 1f;
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var parts = n.Instance.Parts;
+            bool any = false;
+            bool cached = !string.IsNullOrEmpty(n.PoolKey) && _weaponElongation.TryGetValue(n.PoolKey, out elongation);
+            float biggest = -1f;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                var r = p.Renderer;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (!any) { worldBounds = r.bounds; any = true; } else worldBounds.Encapsulate(r.bounds);
+                if (cached) continue;
+                var mesh = p.Mesh != null ? p.Mesh
+                    : r is SkinnedMeshRenderer skin ? skin.sharedMesh
+                    : r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+                if (mesh == null) continue;
+                Vector3 e = mesh.bounds.size;
+                float vol = e.x * e.y * e.z + e.sqrMagnitude;
+                if (vol <= biggest) continue;
+                biggest = vol;
+                elongation = Elongation(e);
+            }
+            if (!any) return false;
+            if (!cached && biggest >= 0f && !string.IsNullOrEmpty(n.PoolKey))
+                _weaponElongation[n.PoolKey] = elongation;
+            return true;
+        }
+
+        /// <summary>Lane B178: a box's longest side over its middle one (1 for a cube; a sword is 5-15).</summary>
+        internal static float Elongation(Vector3 size)
+        {
+            float a = Mathf.Abs(size.x), b = Mathf.Abs(size.y), c = Mathf.Abs(size.z);
+            float max = Mathf.Max(a, Mathf.Max(b, c));
+            float min = Mathf.Min(a, Mathf.Min(b, c));
+            float mid = a + b + c - max - min;
+            return max / Mathf.Max(mid, 1e-3f);
+        }
+
         /// <summary>
         /// Lane B108: the enabled, shown renderers of <paramref name="slot"/> plus every actor bound to it in
         /// <paramref name="actors"/> (weapons and other held props, following <see cref="Actor.Parent"/> chains via
@@ -2405,6 +2549,12 @@ namespace FFXU.Runtime
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
             Effects.ClothView.ResetBindings(n.Instance);
+            if (!ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied))
+            {
+                ActorStoneLook.ResetModel(n.Instance);
+                n.HsvApplied = ActorStoneLook.DefaultHsv;
+                n.StoneApplied = Vector4.zero;
+            }
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();
@@ -2679,12 +2829,12 @@ namespace FFXU.Runtime
                 if (_batch != null)
                 {
                     var p = _batch.ReadPresent(BatchOffset + i, PresentInBuf1);
-                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation, p.Solid == NativePose.SnapOnly) : default;
                 }
                 if (HasBatchPose)
                 {
                     var p = _savedPresent[i];
-                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation, p.Solid == NativePose.SnapOnly) : default;
                 }
                 return _present[i];
             }
@@ -2868,14 +3018,16 @@ namespace FFXU.Runtime
                 {
                     var (_, parent, element, rest) = _bones[i];
                     var p = parent < 0 ? Matrix4x4.identity : _globals[parent];
+                    bool parentSnap = parent >= 0 && (into[parent].Snap || Mathf.Abs(p.determinant) <= NativePose.BlendMinDet);
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
                     {
                         if (!probe)
                         {
-                            if (GameGlobal(RowMajor(a.Bones[element].Matrix)) is { } global)
+                            var rm = RowMajor(a.Bones[element].Matrix);
+                            if (GameGlobal(rm, out bool snap) is { } global)
                             {
-                                var local = new Pose(SplitPose(p, global));
+                                var local = new Pose(SplitPose(p, global), snap || parentSnap);
                                 if (local.Solid) { into[i] = local; _globals[i] = p * local.Matrix; continue; }
                             }
                         }
@@ -2885,12 +3037,12 @@ namespace FFXU.Runtime
                             var rm = RowMajor(a.Bones[element].Matrix);
                             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
                             tRow += t1 - t0;
-                            var global = GameGlobal(rm);
+                            var global = GameGlobal(rm, out bool snap);
                             long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
                             tGlobal += t2 - t1;
                             if (global is { } g)
                             {
-                                var local = new Pose(SplitPose(p, g));
+                                var local = new Pose(SplitPose(p, g), snap || parentSnap);
                                 if (local.Solid)
                                 {
                                     into[i] = local;
@@ -2919,10 +3071,17 @@ namespace FFXU.Runtime
             /// unposed (the identity): the bone then keeps its rest pose. A zero matrix is the game hiding the bone's part
             /// (gd-ffx's Solid): a tiny scale at its place, so the part shrinks to a point and its children follow.
             /// </summary>
-            internal static Matrix4x4? GameGlobal(Matrix4x4 global)
+            internal static Matrix4x4? GameGlobal(Matrix4x4 global) => GameGlobal(global, out _);
+
+            internal static Matrix4x4? GameGlobal(Matrix4x4 global, out bool snap)
             {
+                snap = false;
                 if (global == Matrix4x4.identity) return null;
-                return new Pose(global).Solid ? global : Matrix4x4.TRS(global.GetColumn(3), Quaternion.identity, Vector3.one * HiddenScale);
+                Vector3 x = global.GetColumn(0), y = global.GetColumn(1), z = global.GetColumn(2);
+                float det = Vector3.Dot(Vector3.Cross(x, y), z);
+                bool collapsed = NativePose.IsCollapsed(x, y, z, det);
+                snap = collapsed || Mathf.Abs(det) <= NativePose.BlendMinDet;
+                return !collapsed ? global : Matrix4x4.TRS(global.GetColumn(3), Quaternion.identity, Vector3.one * HiddenScale);
             }
             public int Tick(Actor a, Actor? prev, long decoded, float alpha, BodyOverride? over = null)
             {
@@ -2994,6 +3153,14 @@ namespace FFXU.Runtime
         }
         private void OnDestroy()
         {
+            if (Instance == this)
+            {
+                HasGameViewProjection = false;
+                GameViewProjection = Matrix4x4.identity;
+                _gameVpCurrentUpdate = -1;
+                _gameVpPreviousUpdate = -1;
+                _gameVpPrevious = Matrix4x4.identity;
+            }
             _portraitReserveSlots.Clear();
             _reserveRestApplied.Clear();
             _reserveClips.Clear();
