@@ -399,8 +399,10 @@ registrations go too. A character that was playing a cleared clip fades back to 
   1 once the game's blend is done). A cut (a room change, a battle start, a load) snaps; a motion the game
   changes without a blend (hokan ≤ 1) snaps; a last loop the game parks counts as finished.
 - **Rotations only, on the canonical rig.** Each track is the bone's turn away from its rest in the canonical frame
-  (Unity's: y up, the character facing +z, its right +x); the drawn bone's global is `Q · rest global`. A bone without
-  a track rides its parent. `hips_position` is read and kept for tools, never applied.
+  (Unity's: y up, the character facing +z, its right +x); the drawn bone's global is `Q · rest global`. A model whose
+  bones hang in another frame (the game's own models come in y-down) gets the same turn in its own, so one clip reads
+  the same on every model. A bone without a track rides its parent. `hips_position` is read and kept for tools, never
+  applied.
 
 ### The clip file
 

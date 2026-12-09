@@ -112,6 +112,8 @@ namespace FFXU.Runtime.Animation
             int n = Math.Min(rig.Bones.Length, driver.BoneCount);
             if (!_globals.TryGetValue(rig, out var g) || g.Length < n) _globals[rig] = g = new quaternion[rig.Bones.Length];
             float max = -1f;
+            // the job's frame change too: the clip's turn is made in the canonical frame
+            quaternion toClip = rig.ClipAlign, fromClip = math.inverse(toClip);
             for (int i = 0; i < n; i++)
             {
                 var b = rig.Bones[i];
@@ -119,7 +121,7 @@ namespace FFXU.Runtime.Animation
                 int code = tracks[i];
                 int shape = code >= 0 ? code : code <= -2 ? -2 - code : -1;
                 g[i] = shape >= 0
-                    ? math.normalize(math.mul(reg.Clip.Sample(shape, frame, reg.Loop), b.RestGlobal))
+                    ? math.normalize(math.mul(fromClip, math.mul(reg.Clip.Sample(shape, frame, reg.Loop), math.mul(toClip, b.RestGlobal))))
                     : math.normalize(math.mul(p, b.RestRotation));
                 if (code < 0) continue;
                 quaternion want = math.normalize(math.mul(math.inverse(p), g[i]));

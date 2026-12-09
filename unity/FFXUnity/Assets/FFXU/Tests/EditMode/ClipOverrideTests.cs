@@ -257,6 +257,41 @@ namespace FFXU.Tests.EditMode
             public void Dispose() => Object.DestroyImmediate(Node);
         }
 
+        /// <summary>
+        /// The stand-in said the way the game's own models come in (a glTF import, as <c>BuildFromMatch</c> rigs them):
+        /// the bones hang y-down under an instance root turned half about z. The same character at the same place, with
+        /// every bone's frame turned half about x from the stand-in's.
+        /// </summary>
+        private sealed class YDownStandIn : IDisposable
+        {
+            public readonly GameObject Node = new GameObject("node");
+            public readonly StateView3D.BoneDriver Driver;
+            public readonly Transform[] Bones;
+            public readonly RetargetRig Rig;
+
+            public YDownStandIn()
+            {
+                var inst = StandInHumanoid.Build(Node.transform);
+                var root = inst.Root.transform;
+                var turn = Quaternion.Inverse(Quaternion.Euler(0f, 0f, 180f)) * StandInHumanoid.Alignment;
+                foreach (Transform t in root)
+                {
+                    t.localPosition = turn * t.localPosition;
+                    t.localRotation = turn * t.localRotation;
+                }
+                root.localRotation = Quaternion.Euler(0f, 0f, 180f);
+                Driver = new StateView3D.BoneDriver(inst);
+                Bones = new Transform[Driver.BoneCount];
+                for (int i = 0; i < Bones.Length; i++) Bones[i] = Driver.BoneTransform(i);
+                Rig = RetargetRig.Build(RetargetTests.GameMap(), StandInHumanoid.CanonicalNames(Bones), Driver.Descs,
+                    root.localRotation, StandInHumanoid.UnitsPerMetre, Vector3.zero);
+                Driver.Retarget = new RetargetState(Rig);
+            }
+
+            public int B(string name) => Array.FindIndex(Bones, b => b.name == name);
+            public void Dispose() => Object.DestroyImmediate(Node);
+        }
+
         private static Actor Person(uint motion, float frame, ushort hokan = 1, ushort left = 1, bool done = true)
         {
             var a = RetargetTests.GamePerson(0f, Vector3.zero);
@@ -305,6 +340,59 @@ namespace FFXU.Tests.EditMode
                 batch.Execute();
                 Assert.That(batch.LastClipLayered, Is.EqualTo(0));
                 Assert.IsTrue(s.Bones[arm].localRotation.Equals(gameArm), "Classic never shows an override");
+            }
+            finally { batch.Dispose(); }
+        }
+
+        [Test]
+        public void AClipTurnsTheSameWayOnAModelWhoseBonesHangYDown()
+        {
+            // The game's own models (c10x through BuildFromMatch) hang y-down under an instance root turned half about z,
+            // so the canonical clip frame is their bones' frame turned half about x: a z turn that raises the stand-in's
+            // right arm lowers it there, unless the clip is taken into the model's frame.
+            using var plain = new StandIn();
+            using var yDown = new YDownStandIn();
+            var clip = Swing(frames: 8);
+            ClipOverrides.Register("t", "c900", 0x1093, clip, true, 0, null, out var error);
+            Assert.That(ClipOverrides.Count, Is.EqualTo(1), error);
+            uint motion = ClipOverrides.CharacterOfModel("c900") << 16 | 0x1093;
+            Assert.That(Quaternion.Angle(plain.Rig.ClipAlign, Quaternion.identity), Is.LessThan(1e-4f), "the stand-in hangs in the clip frame");
+            Assert.That(Quaternion.Angle(yDown.Rig.ClipAlign, Quaternion.Euler(180f, 0f, 0f)), Is.LessThan(0.01f));
+            Assert.That(Quaternion.Angle(yDown.Rig.Bones[yDown.B(CanonicalRig.RightUpperArm)].RestGlobal, Quaternion.Euler(180f, 0f, 0f)),
+                Is.LessThan(0.01f), "the arm's rest global in the model's own space");
+            int up = plain.B(CanonicalRig.RightUpperArm), low = plain.B(CanonicalRig.RightLowerArm);
+            int yUp = yDown.B(CanonicalRig.RightUpperArm), yLow = yDown.B(CanonicalRig.RightLowerArm);
+
+            var batch = new PoseBatch();
+            try
+            {
+                // the game's own pose: the two are the same character at the same place
+                batch.BeginFrame();
+                batch.Enqueue(plain.Driver, Person(7, 0), null, 1, 1f, null, retarget: true, clips: true);
+                batch.Enqueue(yDown.Driver, Person(7, 0), null, 1, 1f, null, retarget: true, clips: true);
+                batch.Execute();
+                Assert.That(batch.LastClipLayered, Is.EqualTo(0));
+                Assert.That(yDown.Bones.Length, Is.EqualTo(plain.Bones.Length));
+                for (int i = 0; i < plain.Bones.Length; i++)
+                {
+                    Assert.That(Vector3.Distance(plain.Bones[i].position, yDown.Bones[i].position), Is.LessThan(1e-3f), plain.Bones[i].name);
+                    Assert.That(Quaternion.Angle(plain.Bones[i].rotation, yDown.Bones[i].rotation), Is.LessThan(0.05f), plain.Bones[i].name);
+                }
+
+                // the clip (game frame 2 of 8: the arm 60° up about z) on both
+                batch.BeginFrame();
+                batch.Enqueue(plain.Driver, Person(motion, 2), null, 2, 1f, null, retarget: true, clips: true);
+                batch.Enqueue(yDown.Driver, Person(motion, 2), null, 2, 1f, null, retarget: true, clips: true);
+                batch.Execute();
+                Assert.That(batch.LastClipLayered, Is.EqualTo(2));
+                var a = plain.Bones[low].position - plain.Bones[up].position;
+                var b = yDown.Bones[yLow].position - yDown.Bones[yUp].position;
+                Assert.That(a.y, Is.GreaterThan(0.5f * a.magnitude), $"the stand-in's right arm goes up: {a}");
+                Assert.That(Vector3.Angle(a, b), Is.LessThan(0.05f), $"the same turn on the y-down model: {a} vs {b}");
+                // the global the sockets read (the instance root's space) says the same
+                Assert.IsTrue(batch.TryReadRetargetGlobal(yDown.Driver.BatchOffset + yUp, out _, out var g));
+                var viaGlobal = yDown.Driver.InstanceRoot.rotation * (Vector3)math.rotate(g, yDown.Rig.Bones[yLow].RestPosition);
+                Assert.That(Vector3.Angle(viaGlobal, b), Is.LessThan(0.05f), "the recomputed global");
             }
             finally { batch.Dispose(); }
         }
@@ -394,6 +482,7 @@ namespace FFXU.Tests.EditMode
                 tasks[0] = new ClipLayerTask
                 {
                     BoneStart = 0, BoneCount = n, HasClip = 1, ClipStart = 0, ClipFrames = 2, Loop = 1, Frame = 0f, Weight = 1f,
+                    ClipAlign = quaternion.identity,
                     HasFollowers = followers ? (byte)1 : (byte)0,
                 };
                 new ClipLayerJob

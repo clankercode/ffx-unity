@@ -1221,7 +1221,9 @@ for it.
 ### Clip overrides (lane B172)
 
 A pack's clip in place of a game motion (docs/modding.md, API 6) plays in `ClipLayerJob`, after the retarget in the
-pose batch. With nothing registered the batch does no clip work at all.
+pose batch. With nothing registered the batch does no clip work at all. The clip's turn is made in the canonical frame
+and taken into each model's own bone frame (`RetargetRig.ClipAlign`: identity for the stand-in, a half turn about x for
+the game's y-down models).
 
 - **`--selftest-game-frames`** with a clip on screen appends a `clip:` summary per case and writes
   `DIR/LABEL-clip.csv`: per drawn frame and clip-layered character, the update, alpha, motion, the game frame drawn,

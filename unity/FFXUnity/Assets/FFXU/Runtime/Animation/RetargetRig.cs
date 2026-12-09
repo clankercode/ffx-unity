@@ -87,6 +87,10 @@ namespace FFXU.Runtime.Animation
         public bool HasFollowers => HelperFollowers > 0;
         /// <summary>The shown bone index per mapped canonical name (empty for identity).</summary>
         public readonly Dictionary<string, int> ByName;
+        /// <summary>Lane B172: skel → the canonical clip frame of pack clips (y up, facing +z, right +x: the stand-in's
+        /// own space). Identity for the stand-in; a game model comes in y-down under an instance root turned half about
+        /// z, so its bones' frame is the canonical one turned half about x.</summary>
+        public readonly quaternion ClipAlign;
         /// <summary>The Hips' game-joint scale (skel per C unit), for the log.</summary>
         public float HipsScale => ByName.TryGetValue(CanonicalRig.Hips, out int h) ? Bones[h].PositionScale : 0f;
 
@@ -95,6 +99,8 @@ namespace FFXU.Runtime.Animation
         {
             Bones = bones; Elements = elements; AlignRotation = rotation; AlignScale = scale; AlignOffset = offset;
             Mapped = mapped; Identity = identity; ShrinkHidden = shrinkHidden; ByName = byName; HelperFollowers = helperFollowers;
+            // both shown spaces (skel, and the stand-in's) sit in C through their alignment: skel → C → the stand-in's
+            ClipAlign = math.normalize(math.mul(math.inverse((quaternion)StandInHumanoid.Alignment), rotation));
         }
 
         /// <summary>
