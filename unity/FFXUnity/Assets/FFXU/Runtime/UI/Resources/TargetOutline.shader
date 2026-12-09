@@ -200,5 +200,91 @@ Shader "Hidden/FFXU/UI/TargetOutline"
             half4 Frag(Varyings i) : SV_Target { return half4(_ffx_target_mask_value); }
             ENDHLSL
         }
+        Pass
+        {
+            Name "GridWarp"
+            Cull Off ZWrite Off ZTest Always
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            TEXTURE2D(_ToWarpSrc);
+            float4 _ToWarpWobble;
+            float _ToWarpWobbleTime;
+            struct Attributes { float3 p : POSITION; float4 c : COLOR; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 p : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes i)
+            {
+                // Matches ClassicScreenEffects.shader Grid pass identically so outlines and ID picking
+                // follow the game's underwater distortion grid pixel-for-pixel on Vulkan and OpenGL.
+                Varyings o;
+                o.p = float4(i.p.x * 2 - 1, 1 - i.p.y * 2, 0, 1);
+                o.uv = i.uv;
+                #if !UNITY_UV_STARTS_AT_TOP
+                    o.uv.y = 1 - o.uv.y;
+                #endif
+                return o;
+            }
+            float2 WobbleUV(float2 uv)
+            {
+                if (_ToWarpWobble.w <= 0.0001 || _ToWarpWobble.x <= 0.0001) return uv;
+                float2 size = _ScaledScreenParams.xy;
+                float2 pixel = uv * size;
+                float t = _ToWarpWobbleTime * _ToWarpWobble.z;
+                float k = 6.2831853 * _ToWarpWobble.y / size.y;
+                float2 bend = float2(sin(pixel.y * k + t) + .5 * sin(pixel.y * k * 2.3 - t * 1.3),
+                                     sin(pixel.x * k * .8 + t * .9) + .5 * sin(pixel.x * k * 1.9 + t * 1.7));
+                float2 at = clamp(pixel + bend * _ToWarpWobble.x * size.y * _ToWarpWobble.w, .5, size - .5);
+                return at / size;
+            }
+            float4 Frag(Varyings i) : SV_Target
+            {
+                return SAMPLE_TEXTURE2D_LOD(_ToWarpSrc, sampler_LinearClamp, WobbleUV(i.uv), 0);
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "GridWarpPoint"
+            Cull Off ZWrite Off ZTest Always
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            TEXTURE2D(_ToWarpSrc);
+            float4 _ToWarpWobble;
+            float _ToWarpWobbleTime;
+            struct Attributes { float3 p : POSITION; float4 c : COLOR; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 p : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(Attributes i)
+            {
+                Varyings o;
+                o.p = float4(i.p.x * 2 - 1, 1 - i.p.y * 2, 0, 1);
+                o.uv = i.uv;
+                #if !UNITY_UV_STARTS_AT_TOP
+                    o.uv.y = 1 - o.uv.y;
+                #endif
+                return o;
+            }
+            float2 WobbleUV(float2 uv)
+            {
+                if (_ToWarpWobble.w <= 0.0001 || _ToWarpWobble.x <= 0.0001) return uv;
+                float2 size = _ScaledScreenParams.xy;
+                float2 pixel = uv * size;
+                float t = _ToWarpWobbleTime * _ToWarpWobble.z;
+                float k = 6.2831853 * _ToWarpWobble.y / size.y;
+                float2 bend = float2(sin(pixel.y * k + t) + .5 * sin(pixel.y * k * 2.3 - t * 1.3),
+                                     sin(pixel.x * k * .8 + t * .9) + .5 * sin(pixel.x * k * 1.9 + t * 1.7));
+                float2 at = clamp(pixel + bend * _ToWarpWobble.x * size.y * _ToWarpWobble.w, .5, size - .5);
+                return at / size;
+            }
+            float4 Frag(Varyings i) : SV_Target
+            {
+                return SAMPLE_TEXTURE2D_LOD(_ToWarpSrc, sampler_PointClamp, WobbleUV(i.uv), 0);
+            }
+            ENDHLSL
+        }
     }
 }

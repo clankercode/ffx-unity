@@ -25,6 +25,9 @@ namespace FFXU.Runtime.UI
         private static readonly ConditionalWeakTable<VisualElement, object> Fronts = new ConditionalWeakTable<VisualElement, object>();
         private static readonly object Mark = new object();
 
+        /// <summary>Safe-area layer that hosts modal in-battle game windows such as Scan, above every battle overlay and feedback pop.</summary>
+        internal const string ScanLayerName = "battle-scan-safe";
+
         /// <summary>
         /// Every front-tier layer on the game UI root, in one place. Elements with these names (or marked with
         /// <see cref="MarkFront"/>) stay in the front tier and are never moved behind the Esc menu by <see cref="Settle"/>.
@@ -42,6 +45,20 @@ namespace FFXU.Runtime.UI
             "test-helper-layer", // TestHelper
             "operations-layer",  // OperationsMenu (F9)
         };
+
+        /// <summary>
+        /// Game-UI layers that sit above FFXU and mod overlays (monster HP bars, follow labels, mod windows):
+        /// battle results backdrop and the game's safe area (battle HUD/menus, field menus, shops, game messages).
+        /// </summary>
+        private static bool IsGameUiAnchor(VisualElement e) =>
+            e != null && (e.name == "battle-results-backdrop" || e.name == SafeArea.Name);
+
+        /// <summary>
+        /// Modal game windows (Scan) that sit above both FFXU/mod overlays and floating battle feedback
+        /// (damage pops, target marks), while remaining below the front tier (Esc menu, toasts, bug report).
+        /// </summary>
+        internal static bool IsModalGameWindow(VisualElement e) =>
+            e != null && e.name == ScanLayerName;
 
         /// <summary>Marks a layer of the root's front tier: <see cref="Settle"/> never moves it.</summary>
         internal static VisualElement MarkFront(VisualElement e)
@@ -65,36 +82,72 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Adds a non-front overlay (battle pops, target marks) to <paramref name="root"/> just behind the first front-tier
-        /// layer, so it paints over the game's safe-area UI while staying under the Esc menu, toasts, bug report and
-        /// developer panels even before the menu is ever opened.
+        /// Adds an FFXU or mod overlay layer (floating monster HP bars, follow labels, mod windows) to
+        /// <paramref name="root"/> under the game's UI tier (before the battle results backdrop and safe area),
+        /// so Scan, battle windows, field menus, shops and game messages always draw on top of it.
+        /// </summary>
+        internal static VisualElement AddUnderGameUi(VisualElement root, VisualElement e)
+        {
+            if (root == null || e == null) return e;
+            int at = FirstGameUiIndex(root);
+            if (at >= 0) root.Insert(at, e);
+            else AddUnderFront(root, e);
+            return e;
+        }
+
+        /// <summary>
+        /// Moves an already-attached overlay layer just before the game's UI tier when it sits after it.
+        /// </summary>
+        internal static bool PlaceUnderGameUi(VisualElement e)
+        {
+            var root = e?.parent;
+            if (root == null || IsFront(e) || IsModalGameWindow(e)) return false;
+            int at = FirstGameUiIndex(root);
+            if (at < 0) return PlaceUnderFront(e);
+            if (root.IndexOf(e) < at) return false;
+            e.PlaceBehind(root[at]);
+            return true;
+        }
+
+        private static int FirstGameUiIndex(VisualElement root)
+        {
+            for (int i = 0; i < root.childCount; i++)
+                if (IsGameUiAnchor(root[i])) return i;
+            return -1;
+        }
+
+        /// <summary>
+        /// Adds a non-front battle feedback element (battle pops, target marks) to <paramref name="root"/> just behind
+        /// the first modal game window (Scan) or front-tier layer, so it paints over the standing battle HUD while
+        /// staying under Scan, the Esc menu, toasts, bug report and developer panels.
         /// </summary>
         internal static VisualElement AddUnderFront(VisualElement root, VisualElement e)
         {
             if (root == null || e == null) return e;
-            int first = FirstFrontIndex(root);
+            int first = FirstFeedbackCeilingIndex(root);
             if (first >= 0) root.Insert(first, e);
             else root.Add(e);
             return e;
         }
 
         /// <summary>
-        /// Moves an already-attached non-front element just behind the first front-tier sibling when it landed after one.
+        /// Moves an already-attached non-front feedback element just behind the first modal game window (Scan) or
+        /// front-tier sibling when it landed after one.
         /// </summary>
         internal static bool PlaceUnderFront(VisualElement e)
         {
             var root = e?.parent;
-            if (root == null || IsFront(e)) return false;
-            int first = FirstFrontIndex(root);
+            if (root == null || IsFront(e) || IsModalGameWindow(e)) return false;
+            int first = FirstFeedbackCeilingIndex(root);
             if (first < 0 || root.IndexOf(e) < first) return false;
             e.PlaceBehind(root[first]);
             return true;
         }
 
-        private static int FirstFrontIndex(VisualElement root)
+        private static int FirstFeedbackCeilingIndex(VisualElement root)
         {
             for (int i = 0; i < root.childCount; i++)
-                if (IsFront(root[i])) return i;
+                if (IsModalGameWindow(root[i]) || IsFront(root[i])) return i;
             return -1;
         }
 

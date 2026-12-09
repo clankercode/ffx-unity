@@ -21,6 +21,7 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<VisualElement> _elemPills = new List<VisualElement>();
 
         // Scan (Libra) popup panel
+        private readonly VisualElement? _scanLayer;
         private readonly VisualElement _scanPanel;
         private readonly Label _scanName;
         private readonly Label _scanHp;
@@ -71,7 +72,7 @@ namespace FFXU.Runtime.UI.Battle
             _scanPanel.EnableInClassList("scan-classic", classic);
         }
 
-        internal SensorView(VisualElement safe, VisualElement helpBox, Label helpLabel, bool classic)
+        internal SensorView(VisualElement safe, VisualElement helpBox, Label helpLabel, bool classic, VisualElement? scanHost = null)
         {
             _classic = classic;
             _helpBox = helpBox;
@@ -88,11 +89,13 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_metaBox, false);
             _helpBox.Insert(0, _metaBox);
 
-            // Scan (Libra) popup window: centered in the battle safe area.
+            // Scan (Libra) popup window: centered in the battle safe area, hosted on the dedicated modal-game-window
+            // layer when provided so every battle overlay, mod bar, damage pop and target mark stays underneath it.
+            _scanLayer = scanHost;
             _scanPanel = new VisualElement { name = "battle-scan", pickingMode = PickingMode.Ignore };
             _scanPanel.AddToClassList("scan-panel");
             _scanPanel.EnableInClassList("scan-classic", classic);
-            safe.Add(_scanPanel);
+            (scanHost ?? safe).Add(_scanPanel);
 
             var head = Box(_scanPanel, "scan-head");
             Ui.Label(head, "scan-badge", "SCAN");
@@ -282,6 +285,14 @@ namespace FFXU.Runtime.UI.Battle
             pill.EnableInClassList("sensor-chip", kindCls == "sensor-chip");
             for (int i = 0; i < SensorModel.Elements.Length; i++)
                 pill.EnableInClassList(SensorModel.Elements[i].Css, elemCls == SensorModel.Elements[i].Css);
+        }
+
+        /// <summary>Moves the dedicated Scan layer off screen while the Esc menu covers battle (same pattern as BattleHudView.Cover).</summary>
+        internal void Cover(bool covered)
+        {
+            if (_scanLayer == null) return;
+            var at = covered ? new Translate(-100000, 0) : new Translate(0, 0);
+            if (_scanLayer.style.translate.value.x.value != at.x.value) _scanLayer.style.translate = at;
         }
 
         /// <summary>Renders the Scan (Libra) popup window whenever the game's Scan window is open.</summary>

@@ -56,9 +56,10 @@ namespace FFXU.Tests
         [TestCase(0f, 12)]
         [TestCase(6f, 12)]
         [TestCase(12f, 12)]
-        [TestCase(16f, 24)]
-        [TestCase(24f, 48)]
-        [TestCase(30f, 64)]
+        [TestCase(14f, 12)]
+        [TestCase(18f, 22)]
+        [TestCase(24f, 37)]
+        [TestCase(35f, 64)]
         [TestCase(200f, 64)]
         [TestCase(1e38f, 64)]
         [TestCase(float.MaxValue, 64)]
@@ -67,6 +68,68 @@ namespace FFXU.Tests
         [TestCase(float.NegativeInfinity, 12)]
         public void TheBodyRadiusSetsTheFlyCount(float radius, int expected) =>
             Assert.That(PyreSmoke.CountForRadius(radius), Is.EqualTo(expected));
+
+        [Test]
+        public void BodySamplerBulkRadiusIgnoresThinFinsAndScalesBosses()
+        {
+            var go = new GameObject("BodySamplerBulkTest");
+            var finnedMesh = new Mesh();
+            var bossMesh = new Mesh();
+            try
+            {
+                // Small torso (200 vertices on a radius-6 sphere) + thin outstretched fins/tail/spear (56 vertices at r=26).
+                var finnedVerts = new Vector3[256];
+                for (int i = 0; i < 200; i++)
+                {
+                    float a = i * 2.3999632f;
+                    float y = 1f - 2f * (i + 0.5f) / 200f;
+                    float r = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y));
+                    finnedVerts[i] = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r) * 6f;
+                }
+                for (int i = 200; i < 256; i++)
+                {
+                    float t = (i - 200) / 55f;
+                    finnedVerts[i] = (i & 1) == 0 ? new Vector3(0f, 8f + 18f * t, -6f - 18f * t) : new Vector3(6f + 18f * t, -6f - 12f * t, 6f + 16f * t);
+                }
+                finnedMesh.vertices = finnedVerts;
+
+                var mf = go.AddComponent<MeshFilter>();
+                var mr = go.AddComponent<MeshRenderer>();
+                mf.sharedMesh = finnedMesh;
+                var inst = new ClassicLibrary.Instance(go, new[] { new ClassicLibrary.Part(mr, finnedMesh, Array.Empty<int>()) });
+
+                var sampler = new BodySampler();
+                var pts = new Vector3[PyreSmoke.Points];
+                int n = sampler.Sample(inst, pts, 123u);
+                Assert.That(n, Is.EqualTo(PyreSmoke.Points));
+                Assert.That(sampler.Radius, Is.GreaterThan(20f), "AABB half-diagonal is inflated by thin fins/tail");
+                Assert.That(sampler.BulkRadius, Is.LessThan(12f), "median bulk radius stays near the small torso");
+                Assert.That(PyreSmoke.CountForRadius(sampler.BulkRadius), Is.EqualTo(PyreSmoke.Flies), "small finned fiends release the small count, not near-boss counts");
+
+                // Bulky boss (256 vertices across a radius-40 shell).
+                var bossVerts = new Vector3[256];
+                for (int i = 0; i < 256; i++)
+                {
+                    float a = i * 2.3999632f;
+                    float y = 1f - 2f * (i + 0.5f) / 256f;
+                    float r = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y));
+                    bossVerts[i] = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r) * 40f;
+                }
+                bossMesh.vertices = bossVerts;
+                mf.sharedMesh = bossMesh;
+                var bossInst = new ClassicLibrary.Instance(go, new[] { new ClassicLibrary.Part(mr, bossMesh, Array.Empty<int>()) });
+                int nb = sampler.Sample(bossInst, pts, 456u);
+                Assert.That(nb, Is.EqualTo(PyreSmoke.Points));
+                Assert.That(sampler.BulkRadius, Is.GreaterThan(36f), "bulky boss keeps its large bulk radius");
+                Assert.That(PyreSmoke.CountForRadius(sampler.BulkRadius), Is.EqualTo(PyreSmoke.MaxFlies), "bulky boss reaches the 64-fly cap");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(finnedMesh);
+                UnityEngine.Object.DestroyImmediate(bossMesh);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
 
         [Test]
         public void TheBodyOpacityFollowsTheGamesActorAlpha()
@@ -167,7 +230,7 @@ namespace FFXU.Tests
                 // Eight simultaneous big deaths at the exact same time: oldest-first tie-breaking by start order
                 // must never end a burst that just started, even after slot 0 is reused.
                 for (int i = 0; i < PyreSmoke.Bursts; i++)
-                    smoke.Play(new Vector3(i * 20, 0, 0), 30, (uint)(500 + i), 0, 0);
+                    smoke.Play(new Vector3(i * 20, 0, 0), 40, (uint)(500 + i), 0, 0);
                 Assert.That(smoke.Started, Is.EqualTo(PyreSmoke.Bursts));
                 Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.MaxFlies));
                 int maxBursts = PyreSmoke.MaxBurstFlies / PyreSmoke.MaxFlies;
@@ -356,7 +419,7 @@ namespace FFXU.Tests
                 camera.transform.SetPositionAndRotation(new Vector3(0, 0, -100), Quaternion.identity);
                 smoke.Play(Vector3.zero, 24, 991u, 0, 2.5f);
                 smoke.Tick(null, new EffectContext(1f / 60, 0, null, camera, true, null, Matrix4x4.identity));
-                Assert.That(smoke.LastFlyCount, Is.EqualTo(48));
+                Assert.That(smoke.LastFlyCount, Is.EqualTo(PyreSmoke.CountForRadius(24)));
                 Assert.That(smoke.MostLights, Is.GreaterThan(PyreSmoke.Flies), "the mesh build walks the big burst's whole array");
                 Assert.That(smoke.Vertices, Is.LessThanOrEqualTo(PyreSmoke.MaxVertices));
                 Assert.That(smoke.Indices, Is.LessThanOrEqualTo(PyreSmoke.MaxIndices));
