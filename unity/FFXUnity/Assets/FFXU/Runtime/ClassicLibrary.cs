@@ -353,12 +353,16 @@ namespace FFXU.Runtime
                 foreach (var made in _materials) if (made.Key.Item1 == index) into.Add(made.Value);
             }
 
-            internal async Task<Instance?> Instantiate(Transform parent, CancellationToken cancel, bool drapeCloth = false)
+            internal async Task<Instance?> Instantiate(
+                Transform parent,
+                CancellationToken cancel,
+                bool drapeCloth = false,
+                ClothRetargetMap? clothRetarget = null)
             {
                 var root = new GameObject(_kind + " " + _name);
                 root.SetActive(false);
                 root.transform.SetParent(parent, false);
-                var result = new Instance(root, this, drapeCloth);
+                var result = new Instance(root, this, drapeCloth, clothRetarget);
                 var inst = new GameObjectInstantiator(_import, root.transform, settings: new InstantiationSettings {
                     Mask = GLTFast.ComponentType.Mesh, SceneObjectCreation = SceneObjectCreation.Never,
                     SkinUpdateWhenOffscreen = true
@@ -395,7 +399,12 @@ namespace FFXU.Runtime
                     for (int i = 0; i < mats.Length; i++) mats[i] = MaterialFor(mesh.materialIndices[i], order);
                     r.sharedMaterials = mats;
                     var clothSurfaces = mesh.meshIndex < _extras.Cloth.Length ? _extras.Cloth[mesh.meshIndex] : Array.Empty<Effects.ClothView.Surface>();
-                    if (_kind == "chr") Effects.ClothView.Bind(result, r, meta, mats, clothSurfaces, mesh.primitiveIndices);
+                    if (_kind == "chr")
+                    {
+                        Effects.ClothView.Bind(result, r, meta, mats, clothSurfaces, mesh.primitiveIndices);
+                        if (clothRetarget != null && clothRetarget.DisplacementTargets.Count > 0)
+                            Effects.ClothView.BindDisplacement(result, r, meta, mats, mesh.meshIndex, mesh.primitiveIndices, clothRetarget);
+                    }
                     Looks.ShadowSettings.Renderer(r, _kind, meta.ObjId); // lane R7: casters (Remastered only)
                     // lane B22: each submesh's game model id (submesh i is primitive primitiveIndices[i])
                     var ids = mesh.meshIndex < _extras.PrimitiveModelIds.Length ? _extras.PrimitiveModelIds[mesh.meshIndex] : Array.Empty<int>();
@@ -416,7 +425,7 @@ namespace FFXU.Runtime
                                 clothMask[i] = true;
                         }
                     }
-                    result.Parts.Add(new Part(r, mesh.mesh, meta, node, number, submeshModels, clothMask));
+                    result.Parts.Add(new Part(r, mesh.mesh, meta, node, number, submeshModels, clothMask, mesh.meshIndex, mesh.primitiveIndices));
                 };
                 try
                 {
@@ -482,8 +491,10 @@ namespace FFXU.Runtime
                             _ = EnsureSmoothedAsync(part.Mesh, skin, part.ClothSubmeshes, CancellationToken.None);
                         }
                     }
-                    Mesh target = drapeCloth && part.ClothSubmeshes != null
-                        ? GetOrCreateDraped(baseMesh, part.ClothSubmeshes)
+                    bool wantSwappedMesh = drapeCloth && (part.ClothSubmeshes != null
+                        || (instance.ClothRetarget != null && instance.ClothRetarget.DisplacementTargets.Count > 0));
+                    Mesh target = wantSwappedMesh
+                        ? GetOrCreateDraped(baseMesh, part.ClothSubmeshes, part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget)
                         : baseMesh;
                     if (part.Renderer is SkinnedMeshRenderer smr)
                     {
@@ -568,12 +579,44 @@ namespace FFXU.Runtime
                 }
             }
 
-            private Mesh GetOrCreateDraped(Mesh baseMesh, bool[] clothMask)
+            private Mesh GetOrCreateDraped(
+                Mesh baseMesh,
+                bool[]? clothMask,
+                int meshIndex,
+                int[]? primitiveIndices,
+                ClothRetargetMap? clothRetarget)
             {
                 if (_drapedMeshes.TryGetValue(baseMesh, out var cached)) return cached;
-                var draped = HighDetailClothDrape.DrapeHorizontalClothStrips(baseMesh, clothMask, out int count);
-                if (count > 0)
-                    Debug.Log($"ffx model-detail: draped {count} horizontal cloth strip(s) on {_name} [{baseMesh.name}]");
+                var draped = clothMask != null
+                    ? HighDetailClothDrape.DrapeHorizontalClothStrips(baseMesh, clothMask, out int count)
+                    : baseMesh;
+                if (clothMask != null && !ReferenceEquals(draped, baseMesh))
+                    Debug.Log($"ffx model-detail: draped horizontal cloth strip(s) on {_name} [{baseMesh.name}]");
+
+                if (clothRetarget != null && clothRetarget.DisplacementTargets.Count > 0
+                    && meshIndex >= 0 && primitiveIndices != null)
+                {
+                    bool needsDisp = false;
+                    int subCount = Math.Min(draped.subMeshCount, primitiveIndices.Length);
+                    for (int s = 0; s < subCount; s++)
+                    {
+                        if (clothRetarget.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out _))
+                        {
+                            needsDisp = true;
+                            break;
+                        }
+                    }
+                    if (needsDisp)
+                    {
+                        if (ReferenceEquals(draped, baseMesh))
+                        {
+                            draped = UnityEngine.Object.Instantiate(baseMesh);
+                            draped.name = baseMesh.name + " (SwappedCloth)";
+                        }
+                        if (HighDetailClothRetarget.ApplyDisplacementUvs(draped, meshIndex, primitiveIndices, clothRetarget))
+                            Debug.Log($"ffx model-detail: bound hair cloth displacement UVs on {_name} [{baseMesh.name}]");
+                    }
+                }
                 _drapedMeshes[baseMesh] = draped;
                 return draped;
             }
@@ -603,6 +646,7 @@ namespace FFXU.Runtime
             internal readonly List<Effects.ClothView.Binding> Cloth = new();
             internal readonly Asset? OwnerAsset;
             internal readonly bool DrapeCloth;
+            internal readonly ClothRetargetMap? ClothRetarget;
             internal bool AppliedSmooth;
             // lane B120 (clear-gaps): far-scenery bottom-rim skirt renderers and owned meshes
             internal readonly List<Renderer> Skirts = new();
@@ -610,8 +654,8 @@ namespace FFXU.Runtime
             internal bool SkirtsBuilt;
             internal Color HorizonFallback = FarScenerySkirt.DefaultFallbackColour;
             internal FarScenerySkirt.OpaqueSeal HorizonSeal;
-            public Instance(GameObject root, Asset? ownerAsset = null, bool drapeCloth = false)
-            { Root = root; OwnerAsset = ownerAsset; DrapeCloth = drapeCloth; }
+            public Instance(GameObject root, Asset? ownerAsset = null, bool drapeCloth = false, ClothRetargetMap? clothRetarget = null)
+            { Root = root; OwnerAsset = ownerAsset; DrapeCloth = drapeCloth; ClothRetarget = clothRetarget; }
             internal void DisposeCloth() => Effects.ClothView.Unbind(Cloth);
             /// <summary>Lane B116: live-switches this instance between smooth and original hand meshes.</summary>
             internal bool SyncDetailMeshes(bool wantSmooth) =>
@@ -637,8 +681,30 @@ namespace FFXU.Runtime
             public readonly int[] SubmeshModels;
             /// <summary>Lane B116: per-submesh cloth lock mask (null for non-cloth / non-chr parts).</summary>
             public readonly bool[]? ClothSubmeshes;
-            public Part(Renderer renderer, Mesh mesh, MeshExtras meta, uint node, int number, int[]? submeshModels = null, bool[]? clothSubmeshes = null)
-            { Renderer = renderer; Mesh = mesh; Meta = meta; Node = node; Number = number; SubmeshModels = submeshModels ?? Array.Empty<int>(); ClothSubmeshes = clothSubmeshes; }
+            /// <summary>Lane B158: glTF mesh index and primitive indices per submesh for swapped cloth transfer.</summary>
+            public readonly int MeshIndex;
+            public readonly int[]? PrimitiveIndices;
+            public Part(
+                Renderer renderer,
+                Mesh mesh,
+                MeshExtras meta,
+                uint node,
+                int number,
+                int[]? submeshModels = null,
+                bool[]? clothSubmeshes = null,
+                int meshIndex = -1,
+                int[]? primitiveIndices = null)
+            {
+                Renderer = renderer;
+                Mesh = mesh;
+                Meta = meta;
+                Node = node;
+                Number = number;
+                SubmeshModels = submeshModels ?? Array.Empty<int>();
+                ClothSubmeshes = clothSubmeshes;
+                MeshIndex = meshIndex;
+                PrimitiveIndices = primitiveIndices;
+            }
         }
         public void Dispose()
         {
