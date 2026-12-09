@@ -141,6 +141,31 @@ namespace FFXU.Runtime
         /// <summary>A room load hold keeps the game until its room is in (the screen is not that room's yet).</summary>
         internal bool LoadHeld => _loadHold.Holding;
         public static Camera? ClassicCamera => Instance?._camera;
+        /// <summary>Lane B186: un-interpolated 16:9 game View-Projection matrices (logical clip space, before
+        /// CameraModes overrides) for the current and previous game snapshots, so FrameBuffer draws can recover
+        /// exact per-vertex distortion offsets matching <c>Capture.Update</c> without 30 Hz interpolation drift.</summary>
+        internal static Matrix4x4 GameViewProjection { get; private set; } = Matrix4x4.identity;
+        internal static bool HasGameViewProjection { get; private set; }
+        private static long _gameVpCurrentUpdate = -1, _gameVpPreviousUpdate = -1;
+        private static Matrix4x4 _gameVpPrevious = Matrix4x4.identity;
+        internal static bool IsGameCameraActive => Instance != null && Instance.CloseUp == null
+            && (Cameras.CameraModes.Instance is not { } m || m.Drawn == Cameras.CameraMode.Game);
+
+        internal static Matrix4x4 WorldToCameraOf(Vector3 origin, Quaternion rotation) =>
+            Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * Matrix4x4.Rotate(Quaternion.Inverse(rotation)) * Matrix4x4.Translate(-origin);
+
+        internal static Matrix4x4 GameViewProjectionFor(long captureUpdate) =>
+            captureUpdate >= 0 && captureUpdate == _gameVpPreviousUpdate ? _gameVpPrevious : GameViewProjection;
+
+        private static Matrix4x4 SnapshotGameVp(FFXU.Api.Camera cam, float near)
+        {
+            var t = GameStateView.CameraTransform(cam.World);
+            float squeeze = cam.Squeezed ? 4f / 3f : 1f;
+            float far = CameraFarClip(cam.Far * GameStateView.Scale);
+            var proj = Viewport.Projection(Viewport.For(Viewport.GameAspect), cam.FovY, squeeze,
+                new Vector2(cam.ShiftX, cam.ShiftY), cam.Squeezed ? cam.OffsetY : 0f, near, far);
+            return proj * WorldToCameraOf(t.Origin, t.Rotation);
+        }
         /// <summary>Lane B22, for the checks only: when set, the camera looks from <c>From</c> at <c>At</c> instead of the game's view.</summary>
         internal (Vector3 From, Vector3 At)? CloseUp;
         /// <summary>Lanes B90/B116: optional field of view (degrees) while <see cref="CloseUp"/> is active (default 30).</summary>
@@ -195,6 +220,11 @@ namespace FFXU.Runtime
         private void Awake()
         {
             Instance = this;
+            HasGameViewProjection = false;
+            GameViewProjection = Matrix4x4.identity;
+            _gameVpCurrentUpdate = -1;
+            _gameVpPreviousUpdate = -1;
+            _gameVpPrevious = Matrix4x4.identity;
             HideCharacters = GameSettings.Flag("hide-actors");
             _test = GameSettings.Flag("selftest-effects-battle") ? null : BesaidTest.Create(this);
         }
@@ -298,6 +328,21 @@ namespace FFXU.Runtime
                         s.World.SceneLoading || MapLevel != s.World.Level));
                 _camera.projectionMatrix = Viewport.Projection(frame, c.FovY, squeeze, c.Shift, c.Squeezed ? c.OffsetY : 0,
                     _camera.nearClipPlane, _camera.farClipPlane);
+                if (s.Camera is { Valid: true } rawCam)
+                {
+                    GameViewProjection = SnapshotGameVp(rawCam, _camera.nearClipPlane);
+                    _gameVpCurrentUpdate = s.Update;
+                    HasGameViewProjection = true;
+                }
+                if (view.Previous is { Camera: { Valid: true } prevCam } prevSnap)
+                {
+                    _gameVpPrevious = SnapshotGameVp(prevCam, _camera.nearClipPlane);
+                    _gameVpPreviousUpdate = prevSnap.Update;
+                }
+                else
+                {
+                    _gameVpPreviousUpdate = -1;
+                }
                 CutsceneCap.Tick(frame, Time.unscaledDeltaTime);
                 _layers.Tick(s, _camera.farClipPlane, c);
                 // lane B22, checks only (--pose-closeup): look at one character's part from close by instead
@@ -2300,6 +2345,73 @@ namespace FFXU.Runtime
             return into.Count > before;
         }
 
+        private readonly Dictionary<string, float> _weaponElongation = new(16, StringComparer.Ordinal);
+
+        /// <summary>
+        /// Lane B178 (review): fast per-frame visibility check for a held weapon actor (no bounds or mesh scan).
+        /// </summary>
+        internal bool IsWeaponShown(ushort slot)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var parts = n.Instance.Parts;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var r = parts[i].Renderer;
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B178: whether actor <paramref name="slot"/> (a held weapon) is drawn in the world this frame: placed,
+        /// active, not on <see cref="HiddenLayer"/> (posed only for its CTB portrait) and with a shown part. Gives its
+        /// shown parts' world bounds and how elongated its largest mesh is (longest local extent over the middle one,
+        /// cached per model).
+        /// </summary>
+        internal bool WeaponShown(ushort slot, out Bounds worldBounds, out float elongation)
+        {
+            worldBounds = default;
+            elongation = 1f;
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var parts = n.Instance.Parts;
+            bool any = false;
+            bool cached = !string.IsNullOrEmpty(n.PoolKey) && _weaponElongation.TryGetValue(n.PoolKey, out elongation);
+            float biggest = -1f;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                var r = p.Renderer;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (!any) { worldBounds = r.bounds; any = true; } else worldBounds.Encapsulate(r.bounds);
+                if (cached) continue;
+                var mesh = p.Mesh != null ? p.Mesh
+                    : r is SkinnedMeshRenderer skin ? skin.sharedMesh
+                    : r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+                if (mesh == null) continue;
+                Vector3 e = mesh.bounds.size;
+                float vol = e.x * e.y * e.z + e.sqrMagnitude;
+                if (vol <= biggest) continue;
+                biggest = vol;
+                elongation = Elongation(e);
+            }
+            if (!any) return false;
+            if (!cached && biggest >= 0f && !string.IsNullOrEmpty(n.PoolKey))
+                _weaponElongation[n.PoolKey] = elongation;
+            return true;
+        }
+
+        /// <summary>Lane B178: a box's longest side over its middle one (1 for a cube; a sword is 5-15).</summary>
+        internal static float Elongation(Vector3 size)
+        {
+            float a = Mathf.Abs(size.x), b = Mathf.Abs(size.y), c = Mathf.Abs(size.z);
+            float max = Mathf.Max(a, Mathf.Max(b, c));
+            float min = Mathf.Min(a, Mathf.Min(b, c));
+            float mid = a + b + c - max - min;
+            return max / Mathf.Max(mid, 1e-3f);
+        }
+
         /// <summary>
         /// Lane B108: the enabled, shown renderers of <paramref name="slot"/> plus every actor bound to it in
         /// <paramref name="actors"/> (weapons and other held props, following <see cref="Actor.Parent"/> chains via
@@ -2994,6 +3106,14 @@ namespace FFXU.Runtime
         }
         private void OnDestroy()
         {
+            if (Instance == this)
+            {
+                HasGameViewProjection = false;
+                GameViewProjection = Matrix4x4.identity;
+                _gameVpCurrentUpdate = -1;
+                _gameVpPreviousUpdate = -1;
+                _gameVpPrevious = Matrix4x4.identity;
+            }
             _portraitReserveSlots.Clear();
             _reserveRestApplied.Clear();
             _reserveClips.Clear();

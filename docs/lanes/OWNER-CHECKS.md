@@ -1423,6 +1423,39 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Equip › Weapon/Armor: the compare pane is still beside the list.
      Result:
 
+183. **Blitzball menus: names, HP, Mark card, techniques** (B180 blitz-ui-3, 783cbd4e; build 110). Your report
+     bltz02 0039.
+     - Set-Up and Set Mark: hovering a player (Tidus and Wakka too) shows their real name and real HP and stats.
+     - Assign Positions: placed players line up with the other rows, nothing overlaps.
+     - "Mark:": the comparison card sits in the bottom-left panel, clear of the opponent list; F7 gives it the square
+       Classic frame.
+     - Action Commands with Sphere Shot or Jecht Shot equipped: the Techniques card lists only pass and shoot
+       techniques with their HP cost, greyed when you can't afford them.
+     - In a match, Pass shows a green ring on the teammate the cursor is on; radar arrows turn smoothly.
+     - A Save Sphere still shows "Play blitzball" / "Board airship" greyed on their own line; other choice windows look
+       as before.
+     Result:
+
+184. **Battle fire on weapons** (B178 battle-fire, 2a69d7f8; build 110). Your reports 2026-12-09 mihn00 2002, 2010,
+     2225 and 2233.
+     - A Mi'ihen fight with Tidus, Auron and Lulu (Firestrike weapons), Remastered: flames sit along Tidus's and
+       Auron's blades and follow swings and Auron's Bushido; Lulu's doll carries one flame.
+     - No stray flames on heads, in the grass, on arms or shields, or floating in front of a monster (the Dual Horn)
+       while a character is off screen.
+     - Equip a different weapon mid-battle: no old fire left behind.
+     - F7 to Classic: the game's own fire sprites, nothing doubled or missing.
+     - Fire/Fira/Firaga, Overdrive explosions, monster fire and field torches look as before.
+     - Tell me if the sword flames should be a denser sheet, or the game's own sprites, instead of four flames.
+     Result:
+
+185. **Effects bend only what is behind them** (B186 fx-reflections, 2d75111c; build 110). Your report mihn00_a 2356
+     (Ifrit battle).
+     - Summon Ifrit or cast Fire on Mi'ihen: the heat shimmer bends the scene directly behind the flames, never sky or
+       sea pasted from another part of the screen.
+     - The same in a 21:9 or 4:3 window, at ×2 and ×4, and with Anti-aliasing MSAA 4×.
+     - Field fires and braziers (Kilika, the Al Bhed ship) and water look as before.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

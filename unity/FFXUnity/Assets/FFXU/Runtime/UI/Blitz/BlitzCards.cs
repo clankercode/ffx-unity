@@ -1,0 +1,310 @@
+// FFXU (lane B180, blitz-ui-3): the holder's techniques beside the play menu, and the team menus' player cards.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using FFXU.Api;
+using FFXU.Interop;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI.Blitz
+{
+    /// <summary>
+    /// Two read-only cards drawn from the game's own blitzball data (<see cref="BlitzState"/>, read natively once per
+    /// game update; nothing here writes game state or takes input):
+    /// <list type="bullet">
+    /// <item>In a match, while the game shows our holder's Action Commands or its technique pick: every technique he
+    /// has equipped, shot or pass, with its HP cost as the game charges it (the technique's own plus the plain pass or
+    /// shot's), greyed where the game leaves it off its list (not enough HP, or too many opponents in the way). The
+    /// game lists only the ones it offers, so a holder short of HP saw no techniques at all (the owner, 2026-12-09
+    /// 19:02).</item>
+    /// <item>In the team menus (<c>bltz0200</c>): on Set Mark, the player under the game's cursor (the pointer moves
+    /// it there) with all his stats; on "Mark:", the marker's stats against each opponent's, EN and AT first (the
+    /// owner, 2026-12-09 19:07).</item>
+    /// </list>
+    /// </summary>
+    internal sealed class BlitzCards
+    {
+        /// <summary>bltz0200's messages: Set Mark (our six and Done) and "Mark:" (their six and No Mark).</summary>
+        internal const int SetMarkMessage = 37, MarkMessage = 39;
+        internal const int Positions = 6;
+        private static readonly string[] PositionNames = { "LF", "RF", "MF", "LD", "RD", "GL" };
+
+        private readonly VisualElement _parent, _tech, _setup;
+        private readonly Label _techHead, _setupHead;
+        private readonly List<Line> _techLines = new(), _setupLines = new();
+        private Vector2 _size;
+        private int _techKey = int.MinValue, _setupKey = int.MinValue;
+        private bool _techShown, _setupShown, _setupMark, _classic;
+
+        private sealed class Line
+        {
+            internal readonly VisualElement Row;
+            internal readonly Label Name, Value;
+            internal Line(VisualElement parent)
+            {
+                Row = new VisualElement { pickingMode = PickingMode.Ignore };
+                Row.AddToClassList("blitz-card-row");
+                parent.Add(Row);
+                Name = Ui.Label(Row, "blitz-card-name");
+                Name.enableRichText = true;
+                Value = Ui.Label(Row, "blitz-card-value");
+                Value.enableRichText = true;
+            }
+        }
+
+        internal BlitzCards(VisualElement parent)
+        {
+            _parent = parent;
+            _tech = Card("blitz-techs", out _techHead);
+            _setup = Card("blitz-setup", out _setupHead);
+            _parent.RegisterCallback<GeometryChangedEvent>(e => Place(e.newRect.size));
+        }
+
+        private VisualElement Card(string name, out Label head)
+        {
+            var card = new VisualElement { name = name, pickingMode = PickingMode.Ignore };
+            card.AddToClassList("blitz-card");
+            _parent.Add(card);
+            head = Ui.Label(card, "blitz-card-head");
+            head.enableRichText = true;
+            Ui.Show(card, false);
+            return card;
+        }
+
+        /// <summary>For the checks.</summary>
+        internal bool TechsShown => _techShown;
+        internal bool SetupShown => _setupShown;
+        internal VisualElement TechBox => _tech;
+        internal VisualElement SetupBox => _setup;
+        internal string TechText => Dump(_techHead, _techLines);
+        internal string SetupText => Dump(_setupHead, _setupLines);
+
+        private static string Dump(Label head, List<Line> lines)
+        {
+            var b = new StringBuilder(head.text);
+            foreach (var l in lines)
+                if (l.Row.style.display != DisplayStyle.None)
+                    b.Append('\n').Append(MessageView.Clean(l.Name.text)).Append(" | ").Append(MessageView.Clean(l.Value.text))
+                        .Append(l.Row.ClassListContains("blitz-card-off") ? " (off)" : "")
+                        .Append(l.Row.ClassListContains("blitz-card-on") ? " (cursor)" : "");
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// Where the set-up card sits in the panel: Set Mark (msg 37) in the empty right half; "Mark:" (msg 39) in the
+        /// empty bottom-left panel so it stays clear of the top-right "Mark:" choice window and the middle help text.
+        /// </summary>
+        internal static Vector2 SetupOrigin(Vector2 panelSize, bool markMode)
+        {
+            var frame = MessageView.DesignFrame(panelSize);
+            return markMode
+                ? new Vector2(frame.x + frame.width * 0.025f, frame.y + frame.height * 0.56f)
+                : new Vector2(frame.x + frame.width * 0.60f, frame.y + frame.height * 0.28f);
+        }
+
+        private void Place(Vector2 size)
+        {
+            if (!(size.x > 0f) || !(size.y > 0f)) return;
+            _size = size;
+            var frame = MessageView.DesignFrame(size);
+            // beside the game's play menu (top left of its frame) and clear of the radar on the right
+            _tech.style.left = frame.x + frame.width * 0.035f;
+            _tech.style.top = frame.y + frame.height * 0.30f;
+            PlaceSetup();
+        }
+
+        private void PlaceSetup()
+        {
+            if (!(_size.x > 0f) || !(_size.y > 0f)) return;
+            var at = SetupOrigin(_size, _setupMark);
+            _setup.style.left = at.x;
+            _setup.style.top = at.y;
+        }
+
+        /// <summary>Hides both (no match or team menu, a menu over the game, a battle).</summary>
+        internal void Hide()
+        {
+            if (_techShown) { _techShown = false; Ui.Show(_tech, false); _techKey = int.MinValue; }
+            if (_setupShown) { _setupShown = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
+        }
+
+        /// <summary>Per drawn frame: hides while a menu covers the game and syncs the Classic look (F7).</summary>
+        internal void Cover(bool blocked)
+        {
+            if (blocked) Hide();
+            SyncLook();
+        }
+
+        private void SyncLook()
+        {
+            bool classic = Looks.LiveLook.Classic;
+            if (classic == _classic) return;
+            _classic = classic;
+            _tech.EnableInClassList("blitz-card-classic", classic);
+            _setup.EnableInClassList("blitz-card-classic", classic);
+        }
+
+        /// <summary>Once per new game update, after the radar has read <paramref name="state"/>.</summary>
+        internal void Render(BlitzState state, Snapshot s, UiText text, bool blocked)
+        {
+            SyncLook();
+            if (blocked || s.World.Battle || text.Game == null) { Hide(); return; }
+            if (_size == Vector2.zero) Place(_parent.layout.size);
+            bool techs = TechCardWanted(state);
+            if (techs) RenderTechs(state, text);
+            else if (_techShown) { _techShown = false; Ui.Show(_tech, false); _techKey = int.MinValue; }
+            int window = -1, message = -1;
+            if (state.SetUp)
+                for (int w = 0; w < BlitzState.Windows && window < 0; w++)
+                {
+                    int m = state.MessageIn(w);
+                    if (m == SetMarkMessage || m == MarkMessage) { window = w; message = m; }
+                }
+            int cursor = window >= 0 ? CursorOf(s, window) : -1;
+            if (window >= 0 && cursor >= 0 && cursor < Positions) RenderSetup(state, text, message, cursor);
+            else if (_setupShown) { _setupShown = false; Ui.Show(_setup, false); _setupKey = int.MinValue; }
+        }
+
+        /// <summary>The card shows while the game offers our holder its Action Commands or its techniques.</summary>
+        internal static bool TechCardWanted(BlitzState state) =>
+            state.Active && !state.Tutorial && state.ActionMenu && state.HolderIsOurs;
+
+        private static int CursorOf(Snapshot s, int window)
+        {
+            foreach (var m in s.Messages)
+                if (m.Window == window && m.State == 2) return m.Choice;
+            return -1;
+        }
+
+        internal void RenderTechs(BlitzState state, UiText? text)
+        {
+            int key = state.HolderHp * 31 + state.Holder;
+            for (int i = 0; i < state.TechCount; i++) key = key * 17 + state.TechId[i] * 7 + state.TechFlags[i] + state.TechCost[i];
+            key = key * 13 + state.Barred;
+            if (key != _techKey)
+            {
+                _techKey = key;
+                Ui.Text(_techHead, "Techniques  <color=#ffe085>" + Num(state.HolderHp) + " HP</color>");
+                int n = 0;
+                for (int i = 0; i < state.TechCount; i++)
+                {
+                    byte flags = state.TechFlags[i];
+                    if ((flags & (BlitzState.TechShoot | BlitzState.TechPass)) == 0) continue;
+                    var line = LineAt(_tech, _techLines, n++);
+                    string kind = (flags & BlitzState.TechShoot) != 0 ? "Shoot" : "Pass";
+                    string name = Name(text, FfxGame.BlitzTechs, state.TechId[i]);
+                    bool on = (flags & BlitzState.TechAffordable) != 0;
+                    string tag = " <size=80%><color=#9fc3c8>" + kind + "</color></size>";
+                    Set(line, name + tag, Num(state.TechCost[i]) + " HP", !on, false);
+                }
+                if (n == 0)
+                {
+                    var none = LineAt(_tech, _techLines, n++);
+                    Set(none, "<i>None equipped</i>", "", false, false);
+                }
+                for (int i = n; i < _techLines.Count; i++) Ui.Show(_techLines[i].Row, false);
+            }
+            if (!_techShown) { _techShown = true; Ui.Show(_tech, true); }
+        }
+
+        private void RenderSetup(BlitzState state, UiText text, int message, int cursor)
+        {
+            bool markMode = message == MarkMessage;
+            if (markMode != _setupMark) { _setupMark = markMode; PlaceSetup(); }
+            int marker = state.Marker < Positions ? state.Marker : -1;
+            int key = message * 1000 + cursor * 10 + (marker + 1);
+            for (int i = 0; i < state.Setup.Length; i++) key = key * 7 + state.Setup[i];
+            for (int i = 0; i < BlitzState.Slots; i++) key = key * 5 + state.Player[i];
+            if (key != _setupKey)
+            {
+                _setupKey = key;
+                if (message == SetMarkMessage) Stats(state, text, cursor);
+                else Compare(state, text, marker, cursor);
+            }
+            if (!_setupShown) { _setupShown = true; Ui.Show(_setup, true); }
+        }
+
+        /// <summary>Set Mark: the player under the cursor (slot <paramref name="slot"/>, our team) with all his stats.</summary>
+        private void Stats(BlitzState state, UiText text, int slot)
+        {
+            Ui.Text(_setupHead, PositionNames[slot] + "  " + Name(text, FfxGame.BlitzPlayers, state.Player[slot]));
+            int n = 0;
+            for (int k = 0; k < BlitzState.SetupStats; k += 2)
+            {
+                var a = (BlitzState.SetupStat)k;
+                var b = (BlitzState.SetupStat)(k + 1);
+                var line = LineAt(_setup, _setupLines, n++);
+                Set(line, StatPair(a, state.SetupOf(a, slot)), StatPair(b, state.SetupOf(b, slot)), false, false);
+            }
+            for (int i = n; i < _setupLines.Count; i++) Ui.Show(_setupLines[i].Row, false);
+        }
+
+        /// <summary>
+        /// "Mark:": the marker's stats against each opponent's. A tackle is the marker's AT against the holder's EN, and
+        /// the opponent's AT against the marker's EN when he has the ball (the game's own break-through check), so
+        /// each line shows the opponent's EN and AT and the marker's edge in each (green ahead, red behind).
+        /// </summary>
+        private void Compare(BlitzState state, UiText text, int marker, int cursor)
+        {
+            int en = marker >= 0 ? state.SetupOf(BlitzState.SetupStat.EN, marker) : 0;
+            int at = marker >= 0 ? state.SetupOf(BlitzState.SetupStat.AT, marker) : 0;
+            string who = marker >= 0 ? Name(text, FfxGame.BlitzPlayers, state.Player[marker]) : "Marker";
+            Ui.Text(_setupHead, who + "  <color=#9fc3c8>EN</color> " + Num(en) + "  <color=#9fc3c8>AT</color> " + Num(at));
+            int n = 0;
+            for (int r = 0; r < Positions; r++)
+            {
+                int slot = BlitzState.TeamSize + r;
+                int theirEn = state.SetupOf(BlitzState.SetupStat.EN, slot);
+                int theirAt = state.SetupOf(BlitzState.SetupStat.AT, slot);
+                var line = LineAt(_setup, _setupLines, n++);
+                string name = PositionNames[r] + " " + Name(text, FfxGame.BlitzPlayers, state.Player[slot]);
+                string value = marker >= 0
+                    ? "EN " + Num(theirEn) + Edge(at - theirEn) + "  AT " + Num(theirAt) + Edge(en - theirAt)
+                    : "EN " + Num(theirEn) + "  AT " + Num(theirAt);
+                Set(line, name, value, false, r == cursor);
+            }
+            for (int i = n; i < _setupLines.Count; i++) Ui.Show(_setupLines[i].Row, false);
+        }
+
+        /// <summary>The marker's edge: his stat minus the opponent's, green ahead, red behind.</summary>
+        internal static string Edge(int d) =>
+            d > 0 ? " <color=#85e7a6>+" + Num(d) + "</color>"
+            : d < 0 ? " <color=#ff7777>" + Num(d) + "</color>"
+            : " <color=#b6bdc9>±0</color>";
+
+        private static string StatPair(BlitzState.SetupStat stat, int value) =>
+            "<color=#9fc3c8>" + stat + "</color> " + Num(value);
+
+        private static string Num(int v) => v.ToString(CultureInfo.InvariantCulture);
+
+        private static Line LineAt(VisualElement card, List<Line> lines, int i)
+        {
+            while (lines.Count <= i) lines.Add(new Line(card));
+            Ui.Show(lines[i].Row, true);
+            return lines[i];
+        }
+
+        private static void Set(Line line, string name, string value, bool off, bool on)
+        {
+            Ui.Text(line.Name, name);
+            Ui.Text(line.Value, value);
+            line.Row.EnableInClassList("blitz-card-off", off);
+            line.Row.EnableInClassList("blitz-card-on", on);
+        }
+
+        /// <summary>A name from the game's macro dictionary, "#id" when it isn't read yet.</summary>
+        private static string Name(UiText? text, int dict, int entry)
+        {
+            if (entry == 0xff) return "—";
+            var bytes = text?.Game?.BlitzName(dict, entry);
+            if (bytes == null) return "#" + Num(entry);
+            var name = MessageView.Clean(text!.Raw(bytes));
+            return name.Length > 0 ? EscapeRich(name) : "#" + Num(entry);
+        }
+
+        private static string EscapeRich(string s) => s.IndexOf('<') < 0 ? s : s.Replace("<", "<noparse><</noparse>");
+    }
+}
