@@ -225,6 +225,11 @@ namespace FFXU.Runtime
         // battle, and nothing of the battle's cameras is read or written. Command line: --battle-cameras=on|off.
         public bool BattleCameras;
 
+        // Settings › Game › "AP share". False (the default): vanilla FFX AP rules (only characters who took part in
+        // battle receive AP). True: every eligible party member receives battle AP at the end of battle as if they
+        // had participated. Command line: --ap-share=on|off (or --ap-share).
+        public bool ApShare;
+
         // lane B101 (dev-panel-scale): Settings › Developer › "Developer panel size" (0.75, 1.0, 1.25, 1.5; default 1.0).
         // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
@@ -362,6 +367,7 @@ namespace FFXU.Runtime
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
+            run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
