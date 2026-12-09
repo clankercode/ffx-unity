@@ -65,7 +65,10 @@ namespace FFXU.Runtime.UI
         private readonly Label[] _cardRows = new Label[WonGearCard.Rows];
         private readonly List<string> _cardLines = new();
         private readonly Func<int, string> _abilityName;
-        private int _hoverRow = -1, _cardRow = -1, _cardKey = -1;
+        private int _hoverRow = -1, _cardRow = -1;
+        private bool _cardValid;
+        private WonGearCard.Record _cardRecord;
+        private string _cardLanguage, _cardNameKey, _cardOwnerKey;
         private readonly List<bool> _heldEnabled = new();
         private readonly GearSpoil _named = new() { Used = true };
         private readonly string[] _wornName = new string[HeldRows], _wornBy = new string[HeldRows], _wornText = new string[HeldRows];
@@ -355,7 +358,7 @@ namespace FFXU.Runtime.UI
                 else
                 {
                     _closing = false; _hadBackdropThisOpen = false; ReleaseSpoilModels();
-                    _hoverRow = _cursorRow = _cardRow = _cardKey = -1; _gearRecordCount = 0; Ui.Show(_card, false);
+                    _hoverRow = _cursorRow = _cardRow = -1; _cardValid = false; _gearRecordCount = 0; Ui.Show(_card, false);
                 }
             }
             if (!open)
@@ -563,14 +566,18 @@ namespace FFXU.Runtime.UI
             int row = _hoverRow >= 0 && _hoverRow < _gearIds.Count ? _hoverRow
                 : _cursorRow >= 0 && _cursorRow < _gearIds.Count ? _cursorRow : -1;
             int index = row >= 0 ? WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]) : -1;
-            if (index < 0) { Ui.Show(_card, false); _cardRow = -1; _cardKey = -1; return; }
+            if (index < 0) { Ui.Show(_card, false); _cardRow = -1; _cardValid = false; return; }
             var r = WonGearCard.Read(_gearRecords, index);
-            int key = row << 24 ^ r.Id << 8 ^ r.Slots ^ r.Ability0 * 31 ^ r.Ability1 * 37 ^ r.Ability2 * 41 ^ r.Ability3 * 43;
-            if (key != _cardKey || row != _cardRow)
+            string lang = _lastText?.Language;
+            string name = _gearNames[row], owner = _gearOwners[row];
+            bool same = _cardValid && row == _cardRow && WonGearCard.Same(in r, in _cardRecord)
+                && ReferenceEquals(lang, _cardLanguage) && name == _cardNameKey && owner == _cardOwnerKey;
+            if (!same)
             {
-                _cardKey = key; _cardRow = row;
-                Ui.Text(_cardName, _gearNames[row]);
-                Ui.Text(_cardKind, WonGearCard.KindLine(in r, _gearOwners[row]));
+                _cardValid = true; _cardRow = row; _cardRecord = r;
+                _cardLanguage = lang; _cardNameKey = name; _cardOwnerKey = owner;
+                Ui.Text(_cardName, name);
+                Ui.Text(_cardKind, WonGearCard.KindLine(in r, owner));
                 string stats = WonGearCard.StatsLine(in r), formula = WonGearCard.FormulaLine(in r);
                 Ui.Text(_cardStats, stats); Ui.Show(_cardStats, stats.Length > 0);
                 Ui.Text(_cardFormula, formula); Ui.Show(_cardFormula, formula.Length > 0);
@@ -594,6 +601,7 @@ namespace FFXU.Runtime.UI
             var screen = _root.worldBound;
             float x = col.xMin - w - 10f;
             if (x < screen.xMin + 4f) x = col.xMax + 10f;
+            x = Mathf.Clamp(x, screen.xMin + 4f, Mathf.Max(screen.xMin + 4f, screen.xMax - w - 4f));
             float y = Mathf.Clamp(rowBox.yMin, screen.yMin + 4f, Mathf.Max(screen.yMin + 4f, screen.yMax - h - 4f));
             var local = _root.WorldToLocal(new Vector2(x, y));
             if (Math.Abs(_card.style.left.value.value - local.x) > 0.5f) _card.style.left = local.x;
@@ -843,6 +851,10 @@ namespace FFXU.Runtime.UI
             _fadeOut = 1f;
             _closing = false;
             _hadBackdropThisOpen = false;
+            _hoverRow = _cursorRow = _cardRow = -1;
+            _cardValid = false;
+            _ownerNamesVersion = -1;
+            Ui.Show(_card, false);
             _root.style.opacity = 0f;
             for (int i = 0; i < _rows.Length; i++) _rows[i].Restart();
             _gil.Reset();
