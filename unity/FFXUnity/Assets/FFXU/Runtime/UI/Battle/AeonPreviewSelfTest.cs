@@ -302,10 +302,25 @@ namespace FFXU.Runtime.UI.Battle
             if (aeon == null) errors.Add($"cell {cell} holds no aeon");
             else
             {
-                if (!card.Shown || card.Index != aeon.Index) errors.Add($"the card shows {card.Index}, not aeon {aeon.Index}");
-                Compare(s, aeon, card, errors);
-                if (_status.TryGetValue(aeon.Index, out var st)) CompareStatus(aeon, st, card, errors);
-                else if (_status.Count > 0) errors.Add($"aeon {aeon.Index} has no field save record");
+                bool magus = AeonPreviewPane.IsMagusSistersCell(list, cell);
+                if (!card.Shown || card.Index != aeon.Index || card.ShowingMagusSisters != magus)
+                    errors.Add($"the card shows {card.Index} (magus {card.ShowingMagusSisters}), not aeon {aeon.Index} (magus {magus})");
+                if (magus)
+                {
+                    for (int si = AeonPreviewPane.FirstSister; si <= AeonPreviewPane.LastSister; si++)
+                    {
+                        var sister = data.Aeons.Find(si);
+                        if (sister == null) { errors.Add($"Magus Sisters missing sister {si}"); continue; }
+                        CompareRecord(s, sister, errors);
+                        if (_status.TryGetValue(sister.Index, out var sst)) CompareStatus(sister, sst, card, errors);
+                    }
+                }
+                else
+                {
+                    Compare(s, aeon, card, errors);
+                    if (_status.TryGetValue(aeon.Index, out var st)) CompareStatus(aeon, st, card, errors);
+                    else if (_status.Count > 0) errors.Add($"aeon {aeon.Index} has no field save record");
+                }
                 Clear(ui, card, errors);
             }
             string name = aeon == null ? "?" : card.NameText;
@@ -324,6 +339,15 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>The card's numbers against the game's own record of the aeon (its <c>ply_save</c>, as the status window draws it).</summary>
         private static void Compare(Snapshot s, AeonInfo a, AeonPreviewPane card, List<string> errors)
         {
+            CompareRecord(s, a, errors);
+            if (card.HpText != a.Hp + " / " + a.MaxHp) errors.Add($"the card's HP \"{card.HpText}\"");
+            if (card.MpText != a.Mp + " / " + a.MaxMp) errors.Add($"the card's MP \"{card.MpText}\"");
+            for (int i = 0; i < 8; i++)
+                if (!card.StatText(i).EndsWith(" " + a.Stats[i], StringComparison.Ordinal)) errors.Add($"the card's stat {i} \"{card.StatText(i)}\"");
+        }
+
+        private static void CompareRecord(Snapshot s, AeonInfo a, List<string> errors)
+        {
             var members = s.Save.Members;
             if (a.Index >= members.Count) { errors.Add($"no save record for {a.Index}"); return; }
             var m = members[a.Index];
@@ -336,10 +360,6 @@ namespace FFXU.Runtime.UI.Battle
             if (!a.InBattle && a.Gauge != m.LimitCharge) errors.Add($"gauge {a.Gauge} vs the game's {m.LimitCharge}");
             for (int i = 0; i < 8 && i < m.Stats.Length; i++)
                 if (a.Stats[i] != m.Stats[i]) errors.Add($"stat {i} {a.Stats[i]} vs the game's {m.Stats[i]}");
-            if (card.HpText != a.Hp + " / " + a.MaxHp) errors.Add($"the card's HP \"{card.HpText}\"");
-            if (card.MpText != a.Mp + " / " + a.MaxMp) errors.Add($"the card's MP \"{card.MpText}\"");
-            for (int i = 0; i < 8; i++)
-                if (!card.StatText(i).EndsWith(" " + a.Stats[i], StringComparison.Ordinal)) errors.Add($"the card's stat {i} \"{card.StatText(i)}\"");
         }
 
         /// <summary>The card against the aeon's field save record (taken before the battle, while the game's Aeons screen was open).</summary>

@@ -105,8 +105,9 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
-        /// Lane B189: every shown cell of the open list is an aeon's battler index (Summon, Grand Summon), the same
-        /// test the native reader makes before it reads the aeons.
+        /// Lane B189: every shown cell of the open list is an aeon's battler index (8..17) or the Magus Sisters'
+        /// combined entry (0x30ff) — Summon and Grand Summon, the same test the native reader makes before it reads
+        /// the aeons.
         /// </summary>
         internal static bool SummonListOpen(CommandList list)
         {
@@ -116,7 +117,7 @@ namespace FFXU.Runtime.UI.Battle
             {
                 int id = list.Cells[i].Id;
                 if (id == ListCell.Empty) continue;
-                if (id < AeonPreviewPane.FirstAeon || id > AeonPreviewPane.LastAeon) return false;
+                if ((id < AeonPreviewPane.FirstAeon || id > AeonPreviewPane.LastAeon) && id != AeonPreviewPane.MagusSisters) return false;
                 any = true;
             }
             return any;
