@@ -299,8 +299,19 @@ namespace FFXU.Runtime.Animation
                     quaternion invPrev = math.inverse(prevVia.Rotation);
                     Vector3 pPos = math.rotate(invPrev, prevTgt.Position - prevVia.Position);
                     Quaternion pRot = math.normalize(math.mul(invPrev, prevTgt.Rotation));
-                    relPos = Vector3.Lerp(pPos, relPos, alpha);
-                    relRot = Quaternion.Slerp(pRot, relRot, alpha);
+                    bool snap = PoseBlend.ShouldSnap(prevVia.Scale, curVia.Scale, prevVia.Snap != 0, curVia.Snap != 0)
+                        || PoseBlend.ShouldSnap(prevTgt.Scale, curTgt.Scale, prevTgt.Snap != 0, curTgt.Snap != 0);
+                    if (snap)
+                    {
+                        bool first = PoseBlend.PickFirst(alpha);
+                        relPos = first ? pPos : relPos;
+                        relRot = first ? pRot : relRot;
+                    }
+                    else
+                    {
+                        relPos = Vector3.Lerp(pPos, relPos, alpha);
+                        relRot = Quaternion.Slerp(pRot, relRot, alpha);
+                    }
                 }
             }
             return true;
