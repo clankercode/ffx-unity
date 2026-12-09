@@ -154,7 +154,8 @@ namespace FFXU.Runtime
             switch (_bStep)
             {
                 case BattleStep.Field:
-                    if (s.World.Battle || !s.World.PlayerControl || world.MapLevel != s.World.Level
+                    if (s.World.Battle) { _bStep = BattleStep.WaitBattle; _since = now; break; }
+                    if (!s.World.PlayerControl || world.MapLevel != s.World.Level
                         || world.Posed.Models == 0 || world.ModelsPending != 0) { _since = now; break; }
                     if (now - _since < 1.2) break;
                     var parts = _battle.Split(',');
@@ -203,17 +204,21 @@ namespace FFXU.Runtime
                     if (_pyreflyPoints == 0)
                     {
                         var tidus = BattleHudView.ActorOf(s, 0);
-                        var pyre = EffectReplacements.Find("fiend-death") as PyreSmoke;
-                        var cam = Ui.Camera ?? UnityEngine.Camera.main;
+                        var pyre = EffectReplacements.Find(EffectReplacements.DeathKey) as PyreSmoke;
+                        var cam = UnityEngine.Camera.main ?? Ui.Camera;
                         if (tidus != null && pyre != null && cam != null)
                         {
                             _pyreflyPoints = pyre.TriggerFromRig(tidus.Slot, cam, 13u);
                             Debug.Log($"ffx selftest anim-readers: pyreflies triggered on stand-in {tidus.Model}#{tidus.Slot} ({_pyreflyPoints} surface points)");
+                            _since = now;
                         }
-                        _since = now;
+                        else if (now - _since > 4.0)
+                        {
+                            Finish(false, $"pyreflies unavailable (tidus={tidus != null} pyre={pyre != null} cam={cam != null})");
+                        }
                         break;
                     }
-                    if (now - _since < 0.45) break;
+                    if (now - _since < 0.60) break;
                     StartCoroutine(CaptureAndContinue("battle-pyreflies", () =>
                     {
                         RagdollDirector.SimulatedKo = 1u << 0; // drawing-only KO of Tidus (battler 0)
