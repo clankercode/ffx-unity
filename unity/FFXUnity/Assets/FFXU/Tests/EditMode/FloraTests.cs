@@ -450,6 +450,13 @@ namespace FFXU.Tests.EditMode
             {
                 WindStrength = 0f, HasWater = true, LeafTris = 12000, GrassTris = 0, GroundTris = 0, TallLeafMats = 12, TallLeafTris = 12000,
             }), Is.EqualTo(FloraBiome.Field), "indoor room with water and foliage stays Field (never Forest)");
+
+            // Lane B199: indoor rooms (either indoor wind profile OR enclosed sky/ceiling geometry like lchb13/guad06)
+            Assert.IsTrue(FloraBiomeRules.IsIndoorRoom(windStrength: .04f, indoorFactor: 0f), "indoor wind profile (dome03/bjyt10)");
+            Assert.IsTrue(FloraBiomeRules.IsIndoorRoom(windStrength: .42f, indoorFactor: 1f), "enclosed indoor room in outdoor family (lchb13/guad06)");
+            Assert.IsFalse(FloraBiomeRules.IsIndoorRoom(windStrength: .58f, indoorFactor: 0f), "open outdoor field (mihn00)");
+            Assert.IsFalse(FloraBiomeRules.IsIndoorRoom(windStrength: .26f, indoorFactor: .04f), "sheltered outdoor valley (genk00/genk16)");
+            Assert.IsFalse(FloraBiomeRules.IsIndoorRoom(windStrength: .10f, indoorFactor: 0f), "dense forest canopy (klyt00)");
         }
 
         [Test]

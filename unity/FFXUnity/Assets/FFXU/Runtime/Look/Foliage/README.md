@@ -129,6 +129,20 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     pause-locking the game) until the first non-sky part becomes visible (1.5 s safety cap), tracks `MapParts`
     reference reloads, and monotonically rebuilds once if previously hidden flora-relevant parts turn visible later.
     Dev flags `--flora-legacy-biome` and `--flora-legacy-visibility` restore pre-B179 behaviour for A/B checks.
+- Lane B199 (`flora-rooms`):
+  - **Vegetation-only ground grass (`FoliageRules`, `FoliageGrass`, `FloraCover`, `FloraDetail`):** ground-grass
+    classification requires true vegetation hue (`VegGreenShare >= 0.45` in `56-120°`, rejecting `45-56°` dry
+    brown/tan dirt and bronze and `CyanShare >= 0.25` in `120-180°` aqua/cyan marble and crystal), fine organic
+    blade grain (`FineGrain >= 0.018`, rejecting flat painted trim), and no dark-crevice stone/crack network
+    (`IsCrackedOrSmoothNonGrass`: `DarkCreviceShare < 0.082`, and not both `DarkTailRatio < 0.60` and
+    `DeepDarkShare >= 0.045`, rejecting cracked green flagstones, mossy boulders, and ornate carved tiles such as
+    Moonflow North Bank Road `genk16`). Per-texel `GrassMask` / `CoverGreenMask` / `DetailGreenMask` tighten hue
+    to `52-62° .. 118-128°` so bare dirt roads stay bare and grass feathers sparsely at their edges.
+  - **Indoor room gate (`FloraBiomeRules.IsIndoorRoom`):** geometric ceiling coverage and `IndoorFactor` run
+    whenever foliage or path detail is built; rooms with indoor wind (`<= 0.05`) or enclosed ceilings
+    (`IndoorFactor >= 0.85`, e.g. `lchb13/14`, `guad00/06`, `bjyt10`, `dome03/07`) never grow outdoor ground
+    grass, wildflower meadows, or room-wide outdoor moss. `tools/foliage-census.py` applies the matching texture
+    rules offline.
 
 ## Checks
 
