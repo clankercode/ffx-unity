@@ -163,12 +163,15 @@ namespace FFXU.Runtime.Looks.Hair
                 int activeCount = 0;
                 float maxDisp = 0f;
                 var actors = view.Actors();
+                bool ownCamera = GameStateView.OwnCamera;
 
                 for (int i = 0; i < actors.Count; i++)
                 {
                     var f = actors[i];
                     var a = f.Actor;
-                    if (!f.Shown || a.Hidden != 0 || a.Parent >= 0 || a.Alpha <= 0.01f || world.IsSlotPetrified(a.Slot)) continue;
+                    // B194: a character the game hid only for its camera is shown in FFXU's own camera modes
+                    // (f.Shown, B35); its hair keeps moving then. Any other hide (event, script) still skips it.
+                    if (!f.Shown || a.Hidden != 0 && !ownCamera || a.Parent >= 0 || a.Alpha <= 0.01f || world.IsSlotPetrified(a.Slot)) continue;
 
                     var model = world.ActorModel(a.Slot);
                     if (model == null) continue;

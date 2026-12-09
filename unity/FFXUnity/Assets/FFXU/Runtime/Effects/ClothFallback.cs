@@ -43,7 +43,7 @@ namespace FFXU.Runtime.Effects
         internal const float AirDamping = 0.35f;
         internal const float MaxSubstep = 1f / 60f;
         internal const int MaxSubsteps = 8;
-        internal const int Iterations = 3;
+        internal const int Iterations = 6;
         /// <summary>A free slot may be this much farther from its pin than its path length along the cloth.</summary>
         internal const float TetherSlack = 1.03f;
         /// <summary>A drawn game-time step above this snaps (a cut, a load, a long hitch).</summary>
@@ -711,22 +711,11 @@ namespace FFXU.Runtime.Effects
                 }
                 for (int it = 0; it < Iterations; it++)
                 {
-                    for (int e = 0; e < t.EdgeA.Length; e++)
-                    {
-                        int ia = t.EdgeA[e], ib = t.EdgeB[e];
-                        float wa = t.Pinned[ia] ? 0f : 1f, wb = t.Pinned[ib] ? 0f : 1f;
-                        float wsum = wa + wb;
-                        if (wsum <= 0f) continue;
-                        Vector3 d = st.P[ib] - st.P[ia];
-                        float len = d.magnitude;
-                        if (len < 1e-7f) continue;
-                        float k = (len - t.EdgeLen[e] * scale) / (len * wsum);
-                        st.P[ia] += d * (wa * k);
-                        st.P[ib] -= d * (wb * k);
-                    }
+                    Edges(st);
                     Tether(st, a);
                 }
                 Collide(st);
+                Edges(st);
                 Tether(st, a);
                 float invH = 1f / h;
                 for (int i = 0; i < n; i++)
@@ -735,6 +724,25 @@ namespace FFXU.Runtime.Effects
                     if (!t.Pinned[i]) st.V[i] = (st.P[i] - st.X[i]) * invH;
                     st.X[i] = st.P[i];
                 }
+            }
+        }
+
+        private static void Edges(State st)
+        {
+            var t = st.Topo!;
+            float scale = st.Scale;
+            for (int e = 0; e < t.EdgeA.Length; e++)
+            {
+                int ia = t.EdgeA[e], ib = t.EdgeB[e];
+                float wa = t.Pinned[ia] ? 0f : 1f, wb = t.Pinned[ib] ? 0f : 1f;
+                float wsum = wa + wb;
+                if (wsum <= 0f) continue;
+                Vector3 d = st.P[ib] - st.P[ia];
+                float len = d.magnitude;
+                if (len < 1e-7f) continue;
+                float k = (len - t.EdgeLen[e] * scale) / (len * wsum);
+                st.P[ia] += d * (wa * k);
+                st.P[ib] -= d * (wb * k);
             }
         }
 
@@ -788,6 +796,8 @@ namespace FFXU.Runtime.Effects
             float stretch = 0f;
             for (int e = 0; e < t.EdgeA.Length; e++)
             {
+                // an edge between two pins follows the skin, not the cloth
+                if (t.Pinned[t.EdgeA[e]] && t.Pinned[t.EdgeB[e]]) continue;
                 float rest = t.EdgeLen[e] * st.Scale;
                 if (rest <= 1e-6f) continue;
                 stretch = Mathf.Max(stretch, Vector3.Distance(st.X[t.EdgeA[e]], st.X[t.EdgeB[e]]) / rest);
