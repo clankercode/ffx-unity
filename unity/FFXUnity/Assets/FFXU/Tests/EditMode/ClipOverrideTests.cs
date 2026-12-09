@@ -140,7 +140,7 @@ namespace FFXU.Tests.EditMode
             string error = "";
             Assert.DoesNotThrow(() => clip = AnimClip.Parse(json, "deep", out error));
             Assert.IsNull(clip);
-            Assert.That(error, Is.Not.Empty);
+            Assert.That(error, Does.Contain("nested too deep"), "refused before the parser, which overflows the stack here");
         }
 
         // ---- the sampler ----
