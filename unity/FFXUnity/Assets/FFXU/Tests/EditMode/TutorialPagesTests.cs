@@ -430,5 +430,18 @@ namespace FFXU.Tests
             tick();
             Assert.That(Allocations.Least(tick), Is.EqualTo(0));
         }
+
+        [Test]
+        public void FieldMenuPageFitLinesAvoidsBottomOverflowOn720pWithTutorialText()
+        {
+            Assert.That(FieldMenuPage.CopyLines(""), Is.EqualTo(0));
+            Assert.That(FieldMenuPage.CopyLines("Help line"), Is.EqualTo(1));
+            Assert.That(FieldMenuPage.CopyLines("Help line\n" + TutorialPage.Hint), Is.EqualTo(3));
+
+            int fit720 = FieldMenuPage.ComputeFitLines(720f, 3);
+            Assert.That(fit720, Is.InRange(7, 9), "10-13 row lists must scroll inside 720p rather than clipping off the bottom");
+            int fit1080 = FieldMenuPage.ComputeFitLines(1080f, 3);
+            Assert.That(fit1080, Is.GreaterThan(fit720));
+        }
     }
 }
