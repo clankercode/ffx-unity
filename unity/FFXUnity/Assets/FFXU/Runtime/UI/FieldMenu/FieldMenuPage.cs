@@ -76,12 +76,21 @@ namespace FFXU.Runtime.UI.FieldMenu
     /// </summary>
     internal abstract class FieldMenuPage : IFieldMenuPage
     {
-        private readonly VisualElement _panel;
-        private readonly Label _title, _text;
+        private const float RowLinePixels = 41f;
+        private readonly VisualElement _safe, _panel, _rowsRow;
+        private readonly Label _title, _scrollLabel, _text;
         private readonly MenuList _rows;
+        private readonly MenuScrollBar _scrollBar;
         private readonly FieldMenuRows _built = new();
         private readonly FieldMenuText _adapter = new();
+        private readonly List<string> _sliceValues = new();
+        private readonly List<bool> _sliceEnabled = new();
+        private readonly List<int> _sliceIcons = new();
         private bool _open;
+        private int _fitLines = int.MaxValue;
+        private int _scrollOverride = -1;
+        private int _lastActive = -1;
+        private ListWindow _window;
 
         public abstract int Bit { get; }
         public abstract string Title { get; }
@@ -90,16 +99,34 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>For the checks: the rows last built.</summary>
         internal FieldMenuRows Built => _built;
         internal VisualElement Panel => _panel;
+        internal ListWindow WindowForTest => _window;
+        internal void SetFitLinesForTest(int lines) => _fitLines = System.Math.Max(1, lines);
+        internal void ScrollForTest(int deltaLines) => StepScroll(deltaLines);
+        internal void SeekForTest(int line) => SeekLine(line);
         /// <summary>No member strip by default; a member page that wants one returns its panel (see <see cref="StatusPage"/>).</summary>
         public virtual VisualElement? StripHost => null;
 
         /// <param name="ui">The UI that pumps the rows' walks; null in the EditMode checks (rows drawn, never pumped).</param>
         protected FieldMenuPage(VisualElement safe, Ui? ui)
         {
+            _safe = safe;
             _panel = Ui.Panel(safe, "field-detail", 720);
-            Ui.Center(_panel); _title = Ui.Label(_panel, "ui-title");
+            Ui.Center(_panel);
+            var head = new VisualElement { name = "field-detail-head" };
+            head.AddToClassList("ui-page-head");
+            _panel.Add(head);
+            _title = Ui.Label(head, "ui-title");
+            _scrollLabel = Ui.Label(head, "ui-scroll-label");
             _text = Ui.Label(_panel);
-            _rows = ui != null ? ui.Menu(_panel, "field-detail-rows") : new MenuList(_panel, "field-detail-rows", false);
+            _rowsRow = new VisualElement { name = "field-detail-body" };
+            _rowsRow.AddToClassList("ui-list-row");
+            _panel.Add(_rowsRow);
+            _rows = ui != null ? ui.Menu(_rowsRow, "field-detail-rows") : new MenuList(_rowsRow, "field-detail-rows", false);
+            _rows.Root.style.flexGrow = 1;
+            _rows.Root.style.minWidth = 0;
+            _scrollBar = new MenuScrollBar(_rowsRow, "field-detail-scroll", "ui-scroll-track", "ui-scroll-thumb", SeekLine);
+            _panel.RegisterCallback<WheelEvent>(OnWheel);
+            safe.RegisterCallback<GeometryChangedEvent>(_ => FitList());
             Ui.Show(_panel, false);
             // lane B29: a row drives the game only while the game's own section is up, not whenever drawn
             _rows.GameMenuOpen = () => _open;
@@ -108,6 +135,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public void Show(bool show)
         {
             _open = show;
+            if (!show) { _scrollOverride = -1; _lastActive = -1; _window = default; }
             Ui.Show(_panel, show);
         }
 
@@ -120,10 +148,85 @@ namespace FFXU.Runtime.UI.FieldMenu
             _adapter.Text = text;
             _built.Clear(Title);
             Build(s, _adapter, _built);
+            PresentBuilt();
+        }
+
+        internal void PresentBuilt()
+        {
             Ui.Text(_title, _built.Title); Ui.Text(_text, _built.Text);
             var v = _built.Values;
-            _rows.Present(v, _built.Active, Bit * 512 + _built.First, _built.Enabled.Count == v.Count ? _built.Enabled : null,
-                null, null, null, _built.Icons.Count == v.Count ? _built.Icons : null);
+            if (_built.Active != _lastActive)
+            {
+                _lastActive = _built.Active;
+                _scrollOverride = -1;
+            }
+            int visLines = _fitLines == int.MaxValue ? System.Math.Max(1, v.Count) : _fitLines;
+            int prefFirst = _scrollOverride >= 0 ? _scrollOverride : _window.FirstLine;
+            _window = ListWindow.Compute(v.Count, 1, visLines, prefFirst, _built.Active, pinCursor: _scrollOverride < 0);
+            Ui.Text(_scrollLabel, _window.ItemRangeText());
+            _scrollBar.Apply(_window);
+
+            if (!_window.CanScroll)
+            {
+                _rows.Base = _built.First;
+                _rows.AbsoluteCursor = -1;
+                _rows.Present(v, _built.Active, Bit * 512 + _built.First, _built.Enabled.Count == v.Count ? _built.Enabled : null,
+                    null, null, null, _built.Icons.Count == v.Count ? _built.Icons : null);
+                return;
+            }
+
+            _sliceValues.Clear(); _sliceEnabled.Clear(); _sliceIcons.Clear();
+            bool hasEnabled = _built.Enabled.Count == v.Count;
+            bool hasIcons = _built.Icons.Count == v.Count;
+            int start = _window.FirstItem;
+            int end = System.Math.Min(v.Count, start + _window.ItemCount);
+            for (int i = start; i < end; i++)
+            {
+                _sliceValues.Add(v[i]);
+                if (hasEnabled) _sliceEnabled.Add(_built.Enabled[i]);
+                if (hasIcons) _sliceIcons.Add(_built.Icons[i]);
+            }
+            _rows.Base = _built.First + start;
+            _rows.AbsoluteCursor = _built.Active >= 0 ? _built.First + _built.Active : -1;
+            int localCursor = (_built.Active >= start && _built.Active < end) ? (_built.Active - start) : -1;
+            _rows.Present(_sliceValues, localCursor, Bit * 512 + _built.First,
+                hasEnabled ? _sliceEnabled : null, null, null, null, hasIcons ? _sliceIcons : null);
+        }
+
+        private void FitList()
+        {
+            float safeH = _safe.contentRect.height;
+            if (!(safeH > 1f)) return;
+            // reserve room for panel padding, title, optional copy line and safe margin
+            float avail = safeH * 0.86f - 100f;
+            int fit = ListWindow.FitLines(avail, RowLinePixels, 3, 64);
+            if (fit == _fitLines) return;
+            _fitLines = fit;
+            if (_open && _built.Values.Count > 0) PresentBuilt();
+        }
+
+        private void StepScroll(int deltaLines)
+        {
+            if (!_open || !_window.CanScroll) return;
+            int cur = _scrollOverride >= 0 ? _scrollOverride : _window.FirstLine;
+            SeekLine(ListWindow.Step(cur, deltaLines, _window.TotalLines, _window.VisibleLines));
+        }
+
+        private void SeekLine(int line)
+        {
+            if (!_open || !_window.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _window.TotalLines, _window.VisibleLines);
+            if (clamped == _scrollOverride) return;
+            _scrollOverride = clamped;
+            if (_built.Values.Count > 0) PresentBuilt();
+        }
+
+        private void OnWheel(WheelEvent e)
+        {
+            if (!_open || !_window.CanScroll) return;
+            e.StopPropagation();
+            if (System.Math.Abs(e.delta.y) < 0.01f) return;
+            StepScroll(e.delta.y > 0f ? 1 : -1);
         }
 
         /// <summary>Fills <paramref name="rows"/> (cleared, titled <see cref="Title"/>) from the snapshot.</summary>

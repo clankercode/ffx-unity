@@ -47,9 +47,11 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly SlotCard[] _slotCards = new SlotCard[2];
 
         // Gear list pane.
-        private readonly VisualElement _listCard, _listHost;
+        private readonly VisualElement _listCard, _listContentRow, _listHost;
+        private readonly MenuScrollBar _listScrollBar;
         private readonly Label _listHeading, _listCounter, _moreAbove, _moreBelow, _emptyList;
         private readonly GearRowSlot[] _rowSlots = new GearRowSlot[EquipmentModel.MaxVisibleRows];
+        private const float GearRowLinePixels = 37f;
 
         // B80 comparison pane.
         private readonly VisualElement _compareBox;
@@ -214,11 +216,15 @@ namespace FFXU.Runtime.UI.FieldMenu
             _moreAbove = Ui.Label(_listCard, "equip-more", "");
             Ui.Show(_moreAbove, false);
 
+            _listContentRow = new VisualElement { name = "equip-list-content" };
+            _listContentRow.AddToClassList("equip-list-content");
+            _listCard.Add(_listContentRow);
+
             _listHost = new VisualElement { name = "equip-list-host" };
             _listHost.AddToClassList("equip-list-host");
             _listHost.RegisterCallback<WheelEvent>(OnListWheel);
             _listHost.RegisterCallback<PointerLeaveEvent>(_ => ClearHover());
-            _listCard.Add(_listHost);
+            _listContentRow.Add(_listHost);
 
             for (int i = 0; i < EquipmentModel.MaxVisibleRows; i++)
             {
@@ -229,6 +235,10 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             _emptyList = Ui.Label(_listHost, "equip-empty", "");
             Ui.Show(_emptyList, false);
+
+            _listScrollBar = new MenuScrollBar(_listContentRow, "equip-scroll-track", "equip-scroll-track",
+                "equip-scroll-thumb", SeekListLine);
+            _listContentRow.RegisterCallback<GeometryChangedEvent>(_ => FitList());
 
             _moreBelow = Ui.Label(_listCard, "equip-more", "");
             Ui.Show(_moreBelow, false);
@@ -580,14 +590,32 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal void ScrollList(int deltaRows)
         {
             if (!_open || !_state.Open || _state.DialogOpen) return;
-            int total = _state.Entries.Count;
-            int maxBase = Math.Max(0, total - EquipmentModel.MaxVisibleRows);
-            if (maxBase <= 0) return;
-            int cur = _scrollOffset >= 0 ? _scrollOffset : _model.WindowBase;
-            int next = Math.Min(Math.Max(0, cur + deltaRows), maxBase);
+            var win = _model.ListWindow;
+            if (!win.CanScroll) return;
+            int cur = _scrollOffset >= 0 ? _scrollOffset : win.FirstLine;
+            int next = ListWindow.Step(cur, deltaRows, win.TotalLines, win.VisibleLines);
             if (next == _scrollOffset) return;
             _scrollOffset = next;
             RefreshFromCurrentState();
+        }
+
+        private void SeekListLine(int line)
+        {
+            if (!_open || !_state.Open || _state.DialogOpen || !_model.ListWindow.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
+            if (clamped == _scrollOffset) return;
+            _scrollOffset = clamped;
+            RefreshFromCurrentState();
+        }
+
+        private void FitList()
+        {
+            float avail = _listContentRow.contentRect.height;
+            if (!(avail > 1f)) return;
+            int fit = ListWindow.FitLines(avail, GearRowLinePixels, 1, EquipmentModel.MaxVisibleRows);
+            if (fit == _model.FitRows) return;
+            _model.FitRows = fit;
+            _hasChangeKey = false;
         }
 
         private void OnListWheel(WheelEvent e)
@@ -710,6 +738,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 else
                     _rowSlots[i].Hide();
             }
+            _listScrollBar.Apply(_model.ListWindow);
 
             // B80 comparison pane.
             Ui.Show(_compareBox, _model.CompareVisible);

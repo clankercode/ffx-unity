@@ -28,9 +28,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _gaugeFill, _tabBar, _body;
         private readonly Button[] _tabButtons = new Button[2];
 
-        private readonly VisualElement _modesGrid, _techsGrid;
-        private readonly ScrollView _bodyScroll;
-        private readonly Label _emptyNote;
+        private readonly VisualElement _bodyRow, _gridHost, _modesGrid, _techsGrid;
+        private readonly MenuScrollBar _scrollBar;
+        private readonly Label _scrollLabel, _emptyNote;
         private readonly ModeCard[] _modeCards = new ModeCard[OverdriveMenuState.MaxModes];
         private readonly TechCell[] _techCells = new TechCell[OverdriveMenuState.MaxTechs];
 
@@ -47,13 +47,22 @@ namespace FFXU.Runtime.UI.FieldMenu
         private const byte TapConfirm = 1 << 4, TapCancel = 1 << 5;
         private const byte TapNav = TapUp | TapDown | TapLeft | TapRight;
         private const byte TapAll = TapNav | TapConfirm | TapCancel;
+        private const float ModeLinePixels = 47f;
+        private const float ModeLinePixelsCompact = 38f;
+        private const float TechLinePixels = 39f;
+        private const float TechLinePixelsCompact = 31f;
 
         private bool _sectionOpen;
         private bool _visible;
         private int _inspectedModeId = -1;
-        private int _lastScrolledFocus = -1;
+        private int _lastFocusKey = -1;
+        private int _scrollOverride = -1;
+        private int _fitModeLines = 6;
+        private int _fitTechLines = 7;
+        private ListWindow _window;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
+        private bool _lastCompact;
         private GameHost? _lastHost;
         private byte _ownedTapMask;
 
@@ -76,6 +85,15 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool CompactClassActive => _layer.ClassListContains(StatusOverdriveTheme.CompactClass);
         internal Button BackButton => _backBtn;
         internal Button TabButton(int index) => _tabButtons[index];
+        internal ListWindow WindowForTest => _window;
+        internal void ScrollForTest(int deltaLines) => StepScroll(deltaLines);
+        internal void SeekForTest(int line) => SeekLine(line);
+        internal void SetFitLinesForTest(int modeLines, int techLines)
+        {
+            _fitModeLines = Math.Max(1, modeLines);
+            _fitTechLines = Math.Max(1, techLines);
+            _hasChangeKey = false;
+        }
 
         internal bool ClickTabForTest(int tab) => _visible && _driver.ClickTab(tab, _state, Time.realtimeSinceStartupAsDouble);
         internal bool ClickModeForTest(int gameListIndex, byte modeId) => _visible && _driver.ClickMode(gameListIndex, modeId, _state, Time.realtimeSinceStartupAsDouble);
@@ -160,30 +178,40 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _tabBar.Add(btn);
                 _tabButtons[i] = btn;
             }
+            _scrollLabel = Ui.Label(_tabBar, "so-scroll-label", "");
 
-            // Body (scrollable grid of modes or techniques)
+            // Body (windowed 2-column grid of modes or techniques + shared MenuScrollBar)
             _body = new VisualElement { name = "overdrive-body" };
             _body.AddToClassList("so-od-body");
+            _body.RegisterCallback<WheelEvent>(OnBodyWheel);
             _panel.Add(_body);
 
-            _bodyScroll = new ScrollView(ScrollViewMode.Vertical) { name = "overdrive-scroll" };
-            _bodyScroll.AddToClassList("so-od-scroll");
-            _body.Add(_bodyScroll);
+            _bodyRow = new VisualElement { name = "overdrive-body-row" };
+            _bodyRow.AddToClassList("so-list-row");
+            _body.Add(_bodyRow);
+
+            _gridHost = new VisualElement { name = "overdrive-grid-host" };
+            _gridHost.AddToClassList("so-list-host");
+            _bodyRow.Add(_gridHost);
 
             _modesGrid = new VisualElement { name = "overdrive-modes-grid" };
             _modesGrid.AddToClassList("so-modes-grid");
-            _bodyScroll.Add(_modesGrid);
+            _gridHost.Add(_modesGrid);
             for (int i = 0; i < _modeCards.Length; i++)
                 _modeCards[i] = new ModeCard(_modesGrid, i, OnModeClick);
 
             _techsGrid = new VisualElement { name = "overdrive-techs-grid" };
             _techsGrid.AddToClassList("so-modes-grid");
-            _bodyScroll.Add(_techsGrid);
+            _gridHost.Add(_techsGrid);
             for (int i = 0; i < _techCells.Length; i++)
                 _techCells[i] = new TechCell(_techsGrid, i, OnTechClick);
 
-            _emptyNote = Ui.Label(_bodyScroll, "so-muted", "");
+            _emptyNote = Ui.Label(_gridHost, "so-muted", "");
             Ui.Show(_emptyNote, false);
+
+            _scrollBar = new MenuScrollBar(_bodyRow, "overdrive-scroll-track", "so-scroll-track",
+                "so-scroll-thumb", SeekLine);
+            _bodyRow.RegisterCallback<GeometryChangedEvent>(_ => FitList());
 
             // Help box
             var helpBox = new VisualElement { name = "overdrive-help-box" };
@@ -215,7 +243,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _visible = false;
                 _hasChangeKey = false;
                 _inspectedModeId = -1;
-                _lastScrolledFocus = -1;
+                _lastFocusKey = -1;
+                _scrollOverride = -1;
+                _window = default;
                 _driver.Reset();
                 ClearOwnedTaps(_lastHost, TapAll);
                 _state.Clear();
@@ -286,8 +316,19 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             _layer.EnableInClassList(StatusOverdriveTheme.ClassicClass, classic);
             _layer.EnableInClassList(StatusOverdriveTheme.CompactClass, compact);
+            _lastCompact = compact;
 
-            ulong key = OverdrivePageModel.ChangeKey(st, snap, classic, compact, _inspectedModeId);
+            int focusKey = (st.ChrId << 16) | ((int)st.Focus << 12) | ((st.BarCursor & 0xf) << 8)
+                | (st.ListCursor & 0xff);
+            if (focusKey != _lastFocusKey)
+            {
+                _lastFocusKey = focusKey;
+                _scrollOverride = -1;
+            }
+
+            ulong key = OverdrivePageModel.ChangeKey(st, snap, classic, compact, _inspectedModeId)
+                ^ ((ulong)(uint)(_scrollOverride + 2) * 1099511628211UL)
+                ^ ((ulong)(uint)(_fitModeLines * 31 + _fitTechLines) * 14695981039346656037UL);
             if (_hasChangeKey && key == _lastChangeKey) return;
             _lastChangeKey = key;
             _hasChangeKey = true;
@@ -328,22 +369,19 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Ui.Show(_emptyNote, empty);
                 if (empty) Ui.Text(_emptyNote, _model.IsAeon ? "Aeons do not use Overdrive Modes." : "No Overdrive Modes available.");
                 int focusedIdx = -1;
+                for (int i = 0; i < _model.Modes.Count; i++)
+                    if (_model.Modes[i].Focused) { focusedIdx = i; break; }
+                int prefFirst = _scrollOverride >= 0 ? _scrollOverride : _window.FirstLine;
+                _window = ListWindow.Compute(_model.Modes.Count, 2, _fitModeLines, prefFirst, focusedIdx,
+                    pinCursor: _scrollOverride < 0 && focusedIdx >= 0);
+                int start = _window.FirstItem;
+                int count = _window.ItemCount;
                 for (int i = 0; i < _modeCards.Length; i++)
                 {
-                    if (i < _model.Modes.Count)
-                    {
-                        var item = _model.Modes[i];
-                        _modeCards[i].Present(item);
-                        if (item.Focused) focusedIdx = i;
-                    }
+                    if (i < count && start + i < _model.Modes.Count)
+                        _modeCards[i].Present(_model.Modes[start + i], start + i);
                     else
                         _modeCards[i].Hide();
-                }
-                int scrollKey = focusedIdx >= 0 ? (1000 + focusedIdx) : -1;
-                if (scrollKey >= 0 && scrollKey != _lastScrolledFocus && _bodyScroll.panel != null)
-                {
-                    _lastScrolledFocus = scrollKey;
-                    _bodyScroll.ScrollTo(_modeCards[focusedIdx].Root);
                 }
             }
             else
@@ -352,24 +390,23 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Ui.Show(_emptyNote, empty);
                 if (empty) Ui.Text(_emptyNote, _model.IsYunaAeons ? "No Aeons unlocked." : "No Overdrives learned.");
                 int focusedIdx = -1;
+                for (int i = 0; i < _model.Techs.Count; i++)
+                    if (_model.Techs[i].Focused) { focusedIdx = i; break; }
+                int prefFirst = _scrollOverride >= 0 ? _scrollOverride : _window.FirstLine;
+                _window = ListWindow.Compute(_model.Techs.Count, 2, _fitTechLines, prefFirst, focusedIdx,
+                    pinCursor: _scrollOverride < 0 && focusedIdx >= 0);
+                int start = _window.FirstItem;
+                int count = _window.ItemCount;
                 for (int i = 0; i < _techCells.Length; i++)
                 {
-                    if (i < _model.Techs.Count)
-                    {
-                        var item = _model.Techs[i];
-                        _techCells[i].Present(item);
-                        if (item.Focused) focusedIdx = i;
-                    }
+                    if (i < count && start + i < _model.Techs.Count)
+                        _techCells[i].Present(_model.Techs[start + i], start + i);
                     else
                         _techCells[i].Hide();
                 }
-                int scrollKey = focusedIdx >= 0 ? focusedIdx : -1;
-                if (scrollKey >= 0 && scrollKey != _lastScrolledFocus && _bodyScroll.panel != null)
-                {
-                    _lastScrolledFocus = scrollKey;
-                    _bodyScroll.ScrollTo(_techCells[focusedIdx].Root);
-                }
             }
+            _scrollBar.Apply(_window);
+            Ui.Text(_scrollLabel, _window.ItemRangeText());
 
             Ui.Text(_helpLabel, string.IsNullOrEmpty(_model.HelpLine) ? " " : _model.HelpLine);
             Ui.Text(_hintLabel, _model.Hint);
@@ -470,6 +507,44 @@ namespace FFXU.Runtime.UI.FieldMenu
             _driver.ClickTech(techIndex, _state, Time.realtimeSinceStartupAsDouble);
         }
 
+        private void FitList()
+        {
+            float avail = _bodyRow.contentRect.height;
+            if (!(avail > 1f)) return;
+            float modePitch = _lastCompact ? ModeLinePixelsCompact : ModeLinePixels;
+            float techPitch = _lastCompact ? TechLinePixelsCompact : TechLinePixels;
+            int fitMode = ListWindow.FitLines(avail, modePitch, 1, (OverdriveMenuState.MaxModes + 1) / 2);
+            int fitTech = ListWindow.FitLines(avail, techPitch, 1, (OverdriveMenuState.MaxTechs + 1) / 2);
+            if (fitMode == _fitModeLines && fitTech == _fitTechLines) return;
+            _fitModeLines = fitMode;
+            _fitTechLines = fitTech;
+            _hasChangeKey = false;
+        }
+
+        private void StepScroll(int deltaLines)
+        {
+            if (!_visible || !_window.CanScroll) return;
+            int cur = _scrollOverride >= 0 ? _scrollOverride : _window.FirstLine;
+            SeekLine(ListWindow.Step(cur, deltaLines, _window.TotalLines, _window.VisibleLines));
+        }
+
+        private void SeekLine(int line)
+        {
+            if (!_visible || !_window.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _window.TotalLines, _window.VisibleLines);
+            if (clamped == _scrollOverride) return;
+            _scrollOverride = clamped;
+            _hasChangeKey = false;
+        }
+
+        private void OnBodyWheel(WheelEvent e)
+        {
+            if (!_visible) return;
+            e.StopPropagation();
+            if (!_window.CanScroll || Math.Abs(e.delta.y) < 0.01f) return;
+            StepScroll(e.delta.y > 0f ? 1 : -1);
+        }
+
         private void OnBackClick()
         {
             if (!_visible || _state.IsFallback) return;
@@ -512,17 +587,17 @@ namespace FFXU.Runtime.UI.FieldMenu
             internal readonly VisualElement Root;
             private readonly VisualElement _fill;
             private readonly Label _mark, _name, _prog;
+            private int _modelIndex = -1;
 
             internal ModeCard(VisualElement parent, int index, Action<int> onClick)
             {
                 Root = new VisualElement { name = "overdrive-mode-" + index };
                 Root.AddToClassList("so-mode-card");
-                int idx = index;
                 Root.RegisterCallback<ClickEvent>(e =>
                 {
-                    if (e.button != 0 || e.clickCount > 1) return;
+                    if (e.button != 0 || e.clickCount > 1 || _modelIndex < 0) return;
                     e.StopPropagation();
-                    onClick(idx);
+                    onClick(_modelIndex);
                 });
                 parent.Add(Root);
 
@@ -546,8 +621,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Ui.Show(Root, false);
             }
 
-            internal void Present(OverdriveModeItem item)
+            internal void Present(OverdriveModeItem item, int modelIndex)
             {
+                _modelIndex = modelIndex;
                 Ui.Show(Root, true);
                 Ui.Text(_mark, item.Focused ? "▸" : (item.Selected ? "★" : ""));
                 Ui.Text(_name, item.Name);
@@ -564,24 +640,28 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _fill.EnableInClassList("so-bar-mode-progress", !item.Learned);
             }
 
-            internal void Hide() => Ui.Show(Root, false);
+            internal void Hide()
+            {
+                _modelIndex = -1;
+                Ui.Show(Root, false);
+            }
         }
 
         private sealed class TechCell
         {
             internal readonly VisualElement Root;
             private readonly Label _mark, _name;
+            private int _modelIndex = -1;
 
             internal TechCell(VisualElement parent, int index, Action<int> onClick)
             {
                 Root = new VisualElement { name = "overdrive-tech-" + index };
                 Root.AddToClassList("so-tech-cell");
-                int idx = index;
                 Root.RegisterCallback<ClickEvent>(e =>
                 {
-                    if (e.button != 0 || e.clickCount > 1) return;
+                    if (e.button != 0 || e.clickCount > 1 || _modelIndex < 0) return;
                     e.StopPropagation();
-                    onClick(idx);
+                    onClick(_modelIndex);
                 });
                 parent.Add(Root);
                 _mark = Ui.Label(Root, "so-mode-mark", "");
@@ -589,8 +669,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Ui.Show(Root, false);
             }
 
-            internal void Present(OverdriveTechItem item)
+            internal void Present(OverdriveTechItem item, int modelIndex)
             {
+                _modelIndex = modelIndex;
                 Ui.Show(Root, true);
                 Ui.Text(_mark, item.Focused ? "▸" : "");
                 Ui.Text(_name, item.Name);
@@ -598,7 +679,11 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Root.EnableInClassList("so-tech-gap", !item.Learned);
             }
 
-            internal void Hide() => Ui.Show(Root, false);
+            internal void Hide()
+            {
+                _modelIndex = -1;
+                Ui.Show(Root, false);
+            }
         }
     }
 }

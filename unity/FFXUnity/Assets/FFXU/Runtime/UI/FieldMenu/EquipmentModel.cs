@@ -152,6 +152,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public int InspectIndex = -1;
         public bool InspectIsHover;
         public int WindowBase;
+        public int FitRows = MaxVisibleRows;
+        public ListWindow ListWindow;
         public int TotalEntries;
         public int AboveCount;
         public int BelowCount;
@@ -301,27 +303,14 @@ namespace FFXU.Runtime.UI.FieldMenu
             InspectIndex = validHover >= 0 ? validHover : validCursor;
             InspectIsHover = validHover >= 0 && validHover != validCursor;
 
-            int maxBase = Math.Max(0, TotalEntries - MaxVisibleRows);
-            int baseRow;
-            if (scrollOffset >= 0)
-            {
-                baseRow = Math.Min(Math.Max(0, scrollOffset), maxBase);
-            }
-            else if (validCursor >= 0)
-            {
-                int gameFirst = Math.Max(0, (int)state.ListFirst);
-                baseRow = Math.Min(gameFirst, maxBase);
-                if (validCursor < baseRow) baseRow = validCursor;
-                else if (validCursor >= baseRow + MaxVisibleRows) baseRow = validCursor - MaxVisibleRows + 1;
-                baseRow = Math.Min(Math.Max(0, baseRow), maxBase);
-            }
-            else
-            {
-                baseRow = 0;
-            }
+            int visRows = Math.Clamp(FitRows, 1, MaxVisibleRows);
+            int prefFirst = scrollOffset >= 0 ? scrollOffset : (validCursor >= 0 ? Math.Max(0, (int)state.ListFirst) : 0);
+            ListWindow = ListWindow.Compute(TotalEntries, 1, visRows, prefFirst, validCursor,
+                pinCursor: scrollOffset < 0 && validCursor >= 0);
+            int baseRow = ListWindow.FirstLine;
             WindowBase = baseRow;
-            AboveCount = baseRow;
-            int visibleCount = Math.Min(MaxVisibleRows, Math.Max(0, TotalEntries - baseRow));
+            AboveCount = ListWindow.AboveLines;
+            int visibleCount = ListWindow.ItemCount;
             BelowCount = Math.Max(0, TotalEntries - (baseRow + visibleCount));
 
             VisibleRows.Clear();
