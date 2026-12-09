@@ -978,6 +978,80 @@ namespace FFXU.Tests
             finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
+        // lane B207 (small-leftovers): B79's rule for the burst-only path (no placed flies: a battle's deaths). A paused
+        // frame keeps the last mesh, and every change a paused frame can still see rebuilds it once: the camera, its
+        // shape (a resize), the gamma (F7 look switch), a new burst, the jobs/managed switch, and the game going on.
+        [Test]
+        public void BurstOnlyPausedFramesKeepTheMeshButRebuildWhenSomethingChanged()
+        {
+            var go = new GameObject("PyreSmokeTests burst pause");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 0, -80), Quaternion.identity);
+                var run = new EffectContext(1f / 60, 0, null, camera, true, null, Matrix4x4.identity);
+                var paused = new EffectContext(0, 0, null, camera, true, null, Matrix4x4.identity);
+                var pausedLinear = new EffectContext(0, 0, null, camera, false, null, Matrix4x4.identity);
+                for (int k = 0; k < 3; k++) smoke.Play(new Vector3(k * 20 - 20, -10, 0), 9, (uint)(k * 7919 + 3), 0, 1.2f);
+                smoke.Tick(null, run);
+                Assert.That(smoke.Builds, Is.EqualTo(1), "a running frame builds");
+                Assert.That(smoke.Indices, Is.GreaterThan(0));
+
+                var pos0 = new List<Vector3>(); var a0 = new List<Vector4>(); var b0 = new List<Vector4>(); var c0 = new List<Vector2>(); var i0 = new List<ushort>();
+                var pos1 = new List<Vector3>(); var a1 = new List<Vector4>(); var b1 = new List<Vector4>(); var c1 = new List<Vector2>(); var i1 = new List<ushort>();
+                smoke.Tick(null, paused);
+                long built = smoke.Builds;
+                Assert.That(built, Is.EqualTo(1), "the first paused frame keeps the running frame's mesh (it was built after the ages moved)");
+                smoke.SnapshotMeshForTest(pos0, a0, b0, c0, i0);
+                for (int f = 0; f < 10; f++) smoke.Tick(null, paused);
+                Assert.That(smoke.Builds, Is.EqualTo(built), "unchanged paused frames keep the mesh");
+                Assert.That(smoke.PausedBuildsSkipped, Is.EqualTo(11));
+                smoke.SnapshotMeshForTest(pos1, a1, b1, c1, i1);
+                Assert.That(pos1, Is.EqualTo(pos0)); Assert.That(a1, Is.EqualTo(a0)); Assert.That(i1, Is.EqualTo(i0));
+                FFXU.Tests.Allocations.None("a skipped paused frame", () => smoke.Tick(null, paused));
+
+                // the camera turns while paused (the third-person camera): rebuilt once, then kept again
+                camera.transform.rotation = Quaternion.Euler(0, 5, 0);
+                smoke.Tick(null, paused);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "a camera move while paused rebuilds");
+                smoke.Tick(null, paused);
+                Assert.That(smoke.Builds, Is.EqualTo(built), "and is kept after");
+
+                // the window changes shape while paused (a resize): the projection and pixel size are new
+                camera.rect = new Rect(0, 0, 0.5f, 1);
+                smoke.Tick(null, paused);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "a resize while paused rebuilds");
+                smoke.Tick(null, paused);
+                Assert.That(smoke.Builds, Is.EqualTo(built));
+
+                // F7 while paused: the look's gamma flips
+                smoke.Tick(null, pausedLinear);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "a look switch while paused rebuilds");
+                smoke.Tick(null, pausedLinear);
+                Assert.That(smoke.Builds, Is.EqualTo(built));
+
+                // the jobs/managed switch
+                smoke.UseJobs = !smoke.UseJobs;
+                smoke.Tick(null, pausedLinear);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "a build-path switch while paused rebuilds");
+                smoke.UseJobs = !smoke.UseJobs;
+                smoke.Tick(null, pausedLinear);
+                Assert.That(smoke.Builds, Is.EqualTo(++built));
+
+                // a death while paused (a burst played from a held frame)
+                smoke.Play(new Vector3(30, -10, 0), 9, 4242u, 0, 0.5f);
+                smoke.Tick(null, pausedLinear);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "a new burst while paused rebuilds");
+
+                // the game goes on: every running frame builds again
+                smoke.Tick(null, run);
+                smoke.Tick(null, run);
+                Assert.That(smoke.Builds, Is.EqualTo(built + 2), "running frames build");
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
         [Test]
         public void DeferredBuildRunsOncePerFrameIgnoresOtherCamerasAndSkipsUnchangedPause()
         {
