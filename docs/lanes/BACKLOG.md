@@ -810,6 +810,22 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   2. m140 in battle 76-0-0 (ssbt03): same-hand turn faults at an idle loop seam, every 80 updates, another class;
   3. `RetargetJob.Blend` still lerps signed scale: give retargeted models the same opposite-hand snap;
   4. Ultima and Yojimbo never opened a command window in the multi-part portrait check.
+- **The Shoopuf ride drops frames** (genk10, ×1.5). **Lane B201 `shoopuf-fps`** (Opus; brief
+  `docs/lanes/briefs/B201-shoopuf-fps.md`). **Landed 06b091a9** (owner check 192; Opus-high review: land with
+  follow-ups, 1 fix 5454593b: the mirror cleared to the sRGB sky colour, now linear like URP, with a test). The water
+  mirror is now a RenderGraph pass instead of a second camera; StateReader reads floats without copies; HD cloth
+  reuses its per-update texels. genk10 ×1.5 on x-left exclusive: main work 4.93/6.90 → 4.00/5.50 ms (mean/p95),
+  render 1.10 → 0.87, GPU 3.51 → 2.98, 191 → 233 fps. Classic pictures identical; 517/523 (6 skipped);
+  `--selftest-water` PASS in 4 rooms; sweep 3/3 exact. Follow-ups:
+  1. the mirror pass runs before URP's camera setup, so `_ScaledScreenParams`, `_ProjectionParams` and `_Time` are
+     the previous camera's: set them for the mirror or move the pass;
+  2. the `OffscreenStage.cs:8-17` doc comment still describes the old mirror camera;
+  3. `ClothView.cs` overlaps B194 hd-sleeves: whichever lands second merges the swapped-HD cache path;
+  4. the cloth cache key has no reload generation (a same-room reload could reuse an update number);
+  5. about 4 KB of GC per frame on genk10, from before this lane;
+  6. water docs: devsave 71 loads bvyt04, not Kilika Port (use devsave 7 with `--water-warp=ptkl01`);
+  7. no ×2 clip of a swapped-HD rider and no 21:9 or 4:3 shots;
+  8. c106 HD root weight 0.274 is B198's follow-up 1.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

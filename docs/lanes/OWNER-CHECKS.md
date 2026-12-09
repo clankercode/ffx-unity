@@ -1507,6 +1507,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Mushroom Rock Ridge, Sinspawn Gui, and Seymour Flux on Mt. Gagazet: Gui's head and the Mortiorchis each have
        a proper picture in the CTB bar.
 
+192. **Faster Shoopuf ride, same water reflections** (B201 shoopuf-fps, 06b091a9; build 113). Your report genk10.
+     - The Moonflow Shoopuf ride at ×1.5 (3440×1440, upscaler 2): smoother than build 109, about 20% more fps on
+       x-left (191 → 233).
+     - Water reflections in Kilika Port, Besaid and Luca in both looks: they should look as before. Where the
+       mirror shows empty sky it now matches the sky colour instead of a brighter one.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
