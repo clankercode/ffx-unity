@@ -862,6 +862,15 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   3/3. Follow-ups: about 25 KB/frame of garbage during the results screen comes from LateUpdate scripts / SRP, not
   `BattleEndView` (find and cut it); `EquipmentPreview` uses one slot of the 6-slot results atlas (~1.6 MB while the
   page is open; a single-slot stage would cut it 6×).
+- **Classic Tidus faceted, Wakka's hair jelly, livelier party hair** (lchb08 1857, luca06 1929/1930, build 104).
+  **Lane B185 `hair`** (Opus; brief `docs/lanes/briefs/B185-hair.md`). **Landed 1cfbf5bb** (owner check 181;
+  Opus-high review: land with follow-ups, fixes 5f3a43a0 cluster filter bridges gaps of up to 8 updates at ×2/×4
+  and on hitches, d456e391 filter state keyed to the model instance, d41e5251 B188 merge). Ground shadows skip
+  character pixels (stencil bit 128), so no stipple on Classic bodies; Wakka's pompadour filtered per cluster;
+  Remastered party hair sways from blended game time (off in Classic). EditMode 205/202/0/3, sweep 3/3; cost at
+  1080p: ground shadows +0.083 ms GPU, hair in a 3-member battle +0.04 main / +0.07 GPU. Follow-ups: B158's ×4 jaw
+  self-test fails the same way on 108 (angle wrap or room change mid-window, luca06 devsave 30); census tests need
+  `FFX_HD_CENSUS_DIR`; a close-up Yuna turn clip; hair motion not yet seen by the owner.
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 

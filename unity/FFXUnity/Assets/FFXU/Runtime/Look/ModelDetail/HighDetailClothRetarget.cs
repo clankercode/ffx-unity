@@ -48,24 +48,90 @@ namespace FFXU.Runtime.Looks.ModelDetail
         {
             public readonly ClothView.Surface LowSurface;
             public readonly int SlotOffset;
+            public readonly int ClusterIndex;
             /// <summary>Bind-pose positions of each low cloth slot in Unity space local to <see cref="DisplacementGroup.LowBoneElement"/>.</summary>
             public readonly Vector3[] RestInBoneUnity;
             /// <summary>Bind-pose positions in glTF space (used once at mesh-clone time to bind high vertices).</summary>
             public readonly Vector3[] RestGltf;
+            /// <summary>Per-slot tip emphasis weights in [0.1, 1.0] so active moving tips drive the cluster mean.</summary>
+            public readonly float[] SlotWeights;
+            public readonly float MinY;
             public readonly float MaxY;
+            public readonly Vector3 BoundsMin;
+            public readonly Vector3 BoundsMax;
 
             public DisplacementSegment(
                 ClothView.Surface lowSurface,
                 int slotOffset,
+                int clusterIndex,
                 Vector3[] restInBoneUnity,
                 Vector3[] restGltf,
-                float maxY)
+                float[] slotWeights,
+                float minY,
+                float maxY,
+                Vector3 boundsMin,
+                Vector3 boundsMax)
             {
                 LowSurface = lowSurface;
                 SlotOffset = slotOffset;
+                ClusterIndex = clusterIndex;
                 RestInBoneUnity = restInBoneUnity;
                 RestGltf = restGltf;
+                SlotWeights = slotWeights;
+                MinY = minY;
                 MaxY = maxY;
+                BoundsMin = boundsMin;
+                BoundsMax = boundsMax;
+            }
+        }
+
+        /// <summary>
+        /// Lane B185: one spatially-coherent cluster of overlapping unclaimed low cloth segments on the same bone
+        /// (e.g. Wakka's upright pompadour as cluster 0 and back nape as cluster 1, separated by the rigid bandana).
+        /// Every vertex in the cluster reads the same smooth atlas slot weighted by a C1 monotonic root-to-tip
+        /// cantilever mask, eliminating Voronoi card tearing and bottom-front jelly wobble for the whole class.
+        /// </summary>
+        internal sealed class DisplacementCluster
+        {
+            public readonly int SlotIndex;
+            public readonly int[] SegmentIndices;
+            public readonly Vector3 BoundsMin;
+            public readonly Vector3 BoundsMax;
+            /// <summary>True when the cluster grows upward away from its dominant bone (e.g. Wakka pompadour); false for hanging hair/bangs.</summary>
+            public readonly bool IsUpright;
+            /// <summary>glTF Y of the anchored root boundary (bandana/scalp; -Y is up).</summary>
+            public readonly float RootY;
+            /// <summary>glTF Y of the farthest free tips on the target high-detail hair (-Y is up).</summary>
+            public readonly float TipY;
+            /// <summary>Unit growth direction (root -> tip) in <see cref="DisplacementGroup.LowBoneElement"/> Unity space.</summary>
+            public readonly Vector3 GrowthDirInBoneUnity;
+            /// <summary>Soft amplitude cap in game units (tighter for stiff upright hair tufts than hanging strands).</summary>
+            public readonly float MaxDisplacement;
+            /// <summary>Max inward compression toward the root/head along the growth axis (prevents hair collapsing into skull/bandana).</summary>
+            public readonly float MaxCompression;
+
+            public DisplacementCluster(
+                int slotIndex,
+                int[] segmentIndices,
+                Vector3 boundsMin,
+                Vector3 boundsMax,
+                bool isUpright,
+                float rootY,
+                float tipY,
+                Vector3 growthDirInBoneUnity,
+                float maxDisplacement,
+                float maxCompression)
+            {
+                SlotIndex = slotIndex;
+                SegmentIndices = segmentIndices;
+                BoundsMin = boundsMin;
+                BoundsMax = boundsMax;
+                IsUpright = isUpright;
+                RootY = rootY;
+                TipY = tipY;
+                GrowthDirInBoneUnity = growthDirInBoneUnity;
+                MaxDisplacement = maxDisplacement;
+                MaxCompression = maxCompression;
             }
         }
 
@@ -74,14 +140,20 @@ namespace FFXU.Runtime.Looks.ModelDetail
             public readonly int LowBoneElement;
             public readonly int HighBoneElement;
             public readonly DisplacementSegment[] Segments;
+            public readonly DisplacementCluster[] Clusters;
             public readonly int TotalSlots;
 
-            public DisplacementGroup(int lowBone, int highBone, DisplacementSegment[] segments, int totalSlots)
+            public DisplacementGroup(
+                int lowBone,
+                int highBone,
+                DisplacementSegment[] segments,
+                DisplacementCluster[] clusters)
             {
                 LowBoneElement = lowBone;
                 HighBoneElement = highBone;
                 Segments = segments;
-                TotalSlots = totalSlots;
+                Clusters = clusters;
+                TotalSlots = clusters.Length;
             }
         }
 
@@ -324,6 +396,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var verts = mesh.vertices;
             int vCount = verts.Length;
             if (vCount == 0) return false;
+            var boneWeights = mesh.boneWeights;
+            bool hasWeights = boneWeights.Length == vCount;
 
             var uv2 = new List<Vector2>(vCount);
             mesh.GetUVs(2, uv2);
@@ -334,51 +408,140 @@ namespace FFXU.Runtime.Looks.ModelDetail
             }
 
             var visited = new HashSet<int>();
+            var boneAccum = new Dictionary<int, float>(8);
             for (int s = 0; s < subCount; s++)
             {
-                if (!map.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out var group))
+                if (!map.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out var group)
+                    || group.Clusters.Length == 0)
                     continue;
 
                 var tris = mesh.GetTriangles(s);
+                int domUnityBone = -1;
+                if (hasWeights)
+                {
+                    boneAccum.Clear();
+                    for (int ti = 0; ti < tris.Length; ti++)
+                    {
+                        int vi = tris[ti];
+                        if ((uint)vi >= (uint)vCount) continue;
+                        var bw = boneWeights[vi];
+                        if (bw.weight0 > 0f) AccumBone(boneAccum, bw.boneIndex0, bw.weight0);
+                        if (bw.weight1 > 0f) AccumBone(boneAccum, bw.boneIndex1, bw.weight1);
+                        if (bw.weight2 > 0f) AccumBone(boneAccum, bw.boneIndex2, bw.weight2);
+                        if (bw.weight3 > 0f) AccumBone(boneAccum, bw.boneIndex3, bw.weight3);
+                    }
+                    float bestW = 0f;
+                    foreach (var kv in boneAccum)
+                    {
+                        if (kv.Value > bestW) { bestW = kv.Value; domUnityBone = kv.Key; }
+                    }
+                }
+
                 for (int ti = 0; ti < tris.Length; ti++)
                 {
                     int vi = tris[ti];
                     if ((uint)vi >= (uint)vCount || !visited.Add(vi)) continue;
+
+                    // Keep stray non-head vertices (e.g. chest strap or face/brow verts in the same submesh) strictly anchored.
+                    if (hasWeights && domUnityBone >= 0 && BoneWeightFor(boneWeights[vi], domUnityBone) < 0.5f)
+                    {
+                        uv2[vi] = Vector2.zero;
+                        continue;
+                    }
 
                     // Convert Unity mesh vertex back to glTF bind space (undo glTFast MirrorX).
                     Vector3 vp = verts[vi];
                     Vector3 pGltf = new Vector3(-vp.x, vp.y, vp.z);
 
                     int bestSlot = 0;
-                    float bestDistSq = float.MaxValue;
-                    float bestSegMaxY = 0f;
-                    for (int si = 0; si < group.Segments.Length; si++)
+                    float bestMask = 0f;
+                    for (int ci = 0; ci < group.Clusters.Length; ci++)
                     {
-                        var seg = group.Segments[si];
-                        var rpos = seg.RestGltf;
-                        for (int j = 0; j < rpos.Length; j++)
+                        var cluster = group.Clusters[ci];
+                        float m = ComputeDisplacementMask(
+                            pGltf,
+                            cluster.BoundsMin,
+                            cluster.BoundsMax,
+                            cluster.IsUpright,
+                            cluster.RootY,
+                            cluster.TipY);
+                        if (m > bestMask)
                         {
-                            float d2 = (pGltf - rpos[j]).sqrMagnitude;
-                            if (d2 < bestDistSq)
-                            {
-                                bestDistSq = d2;
-                                bestSlot = seg.SlotOffset + j;
-                                bestSegMaxY = seg.MaxY;
-                            }
+                            bestMask = m;
+                            bestSlot = cluster.SlotIndex;
                         }
                     }
-
-                    float dist = Mathf.Sqrt(bestDistSq);
-                    float dMask = 1f - SmoothStep(0.75f, 1.45f, dist);
-                    // Keep vertices below the cloth segment's bottom hairline/headband anchored (Y is down in FFX).
-                    float yMask = SmoothStep(bestSegMaxY + 0.05f, bestSegMaxY - 0.45f, pGltf.y);
-                    float mask = Mathf.Clamp01(dMask * yMask);
-                    uv2[vi] = new Vector2(bestSlot, mask);
+                    uv2[vi] = new Vector2(bestSlot, bestMask);
                 }
             }
 
             mesh.SetUVs(2, uv2);
             return true;
+        }
+
+        /// <summary>
+        /// Lane B185: monotonic, C1-smooth quadratic cantilever weight for one displacement cluster in glTF space
+        /// (<c>-Y</c> is up). Strictly 0 at and past the anchored root boundary (bandana/scalp) so hair roots never
+        /// wobble like jelly, ramping smoothly as <c>t^2</c> to 1 at the free hair tips (even when high-detail tips
+        /// extend further than the low-poly cloth segment), gated laterally so unrelated geometry stays anchored.
+        /// </summary>
+        internal static float ComputeDisplacementMask(
+            Vector3 pGltf,
+            Vector3 clusterMin,
+            Vector3 clusterMax,
+            bool isUpright,
+            float rootY,
+            float tipY)
+        {
+            // Lateral XZ distance outside the cluster's horizontal footprint (never attenuates tall upright/long hanging tips).
+            float dx = pGltf.x < clusterMin.x ? clusterMin.x - pGltf.x : (pGltf.x > clusterMax.x ? pGltf.x - clusterMax.x : 0f);
+            float dz = pGltf.z < clusterMin.z ? clusterMin.z - pGltf.z : (pGltf.z > clusterMax.z ? pGltf.z - clusterMax.z : 0f);
+            float lateralDist = Mathf.Sqrt(dx * dx + dz * dz);
+            float lateralMask = 1f - SmoothStep(0.35f, 1.05f, lateralDist);
+            if (lateralMask <= 0f) return 0f;
+
+            float t;
+            if (isUpright)
+            {
+                // Upright hair (e.g. Wakka pompadour): anchored at rootY (bottom/bandana), grows toward -Y (tipY < rootY).
+                if (pGltf.y >= rootY) return 0f;
+                float span = Mathf.Max(rootY - tipY, 0.50f);
+                t = Mathf.Clamp01((rootY - pGltf.y) / span);
+            }
+            else
+            {
+                // Hanging hair (bangs, nape, side locks): anchored at rootY (top/scalp), hangs toward +Y (tipY > rootY).
+                if (pGltf.y <= rootY) return 0f;
+                float span = Mathf.Max(tipY - rootY, 0.35f);
+                t = Mathf.Clamp01((pGltf.y - rootY) / span);
+                // Guard against far-below unrelated geometry (e.g. chest/collar below the hanging hair).
+                float belowTip = pGltf.y - tipY;
+                if (belowTip > 0f)
+                {
+                    float tailFade = 1f - SmoothStep(0.25f, 0.90f, belowTip);
+                    if (tailFade <= 0f) return 0f;
+                    lateralMask *= tailFade;
+                }
+            }
+
+            // Quadratic cantilever profile: zero value AND zero slope at the root, smooth bend peaking at the free tips.
+            return Mathf.Clamp01(t * t * lateralMask);
+        }
+
+        private static void AccumBone(Dictionary<int, float> map, int bone, float weight)
+        {
+            map.TryGetValue(bone, out float cur);
+            map[bone] = cur + weight;
+        }
+
+        private static float BoneWeightFor(BoneWeight bw, int bone)
+        {
+            float w = 0f;
+            if (bw.boneIndex0 == bone) w += bw.weight0;
+            if (bw.boneIndex1 == bone) w += bw.weight1;
+            if (bw.boneIndex2 == bone) w += bw.weight2;
+            if (bw.boneIndex3 == bone) w += bw.weight3;
+            return w;
         }
 
         private static ClothRetargetMap Build(
@@ -462,39 +625,129 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     int lowBone = kv.Key;
                     int highBone = lowToHighBone[lowBone];
                     var segs = kv.Value;
-                    Matrix4x4 lowBoneInvUnity = ModelRetarget.MirrorX(lowBoneWorlds[lowBone].inverse);
+                    Matrix4x4 lowBoneWorld = lowBoneWorlds[lowBone];
+                    Vector3 lowBonePosGltf = new Vector3(lowBoneWorld.m03, lowBoneWorld.m13, lowBoneWorld.m23);
+                    Matrix4x4 lowBoneInvUnity = ModelRetarget.MirrorX(lowBoneWorld.inverse);
 
-                    var dispSegs = new List<ClothRetargetMap.DisplacementSegment>(segs.Count);
-                    int totalSlots = 0;
+                    // Group overlapping/adjacent unclaimed segments on the same bone into spatial clusters so
+                    // layered hair shells (e.g. Rikku/Lulu/Yuna) move as one coherent unit while distinct regions
+                    // separated by a headband (e.g. Wakka pompadour vs nape) keep separate clusters.
+                    var clusterOfSeg = ClusterOverlappingSegments(segs, 0.35f, out int clusterCount);
+
+                    var rawSegs = new List<(ClothPrim Prim, Vector3[] RestGltf, Vector3[] RestInBone, float MinY, float MaxY, Vector3 BMin, Vector3 BMax)>(segs.Count);
                     for (int si = 0; si < segs.Count; si++)
                     {
                         var lp = segs[si];
                         int count = lp.Surface.Count;
                         var restGltf = BuildPerSlotPositions(lp);
                         var restInBone = new Vector3[count];
-                        float maxY = float.MinValue;
+                        float minY = float.MaxValue, maxY = float.MinValue;
+                        Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                        Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
                         for (int k = 0; k < count; k++)
                         {
                             Vector3 pg = restGltf[k];
+                            if (pg.y < minY) minY = pg.y;
                             if (pg.y > maxY) maxY = pg.y;
+                            if (pg.x < bMin.x) bMin.x = pg.x; if (pg.x > bMax.x) bMax.x = pg.x;
+                            if (pg.y < bMin.y) bMin.y = pg.y; if (pg.y > bMax.y) bMax.y = pg.y;
+                            if (pg.z < bMin.z) bMin.z = pg.z; if (pg.z > bMax.z) bMax.z = pg.z;
                             // glTFast mirrors X when importing bind positions into Unity character space.
                             Vector3 pUnity = new Vector3(-pg.x, pg.y, pg.z);
                             restInBone[k] = lowBoneInvUnity.MultiplyPoint3x4(pUnity);
                         }
-                        dispSegs.Add(new ClothRetargetMap.DisplacementSegment(
-                            lp.Surface, totalSlots, restInBone, restGltf, maxY));
-                        totalSlots += count;
+                        rawSegs.Add((lp, restGltf, restInBone, minY, maxY, bMin, bMax));
                     }
 
-                    var group = new ClothRetargetMap.DisplacementGroup(lowBone, highBone, dispSegs.ToArray(), totalSlots);
+                    // Find matching rigid high submeshes first so each cluster knows the true tip extent of the high hair.
+                    var matchingHigh = new List<RigidPrim>();
                     for (int ri = 0; ri < highRigid.Count; ri++)
                     {
                         var rp = highRigid[ri];
                         if (rp.DominantBone != highBone || rp.DominantWeight < 0.75f) continue;
-                        int near = CountNearVertices(rp.Positions, dispSegs, 1.40f);
-                        if (near >= 40)
-                            map.DisplacementTargets[(rp.MeshIndex, rp.PrimIndex)] = group;
+                        int near = CountNearVerticesRaw(rp.Positions, rawSegs, 1.40f);
+                        if (near >= 40) matchingHigh.Add(rp);
                     }
+                    if (matchingHigh.Count == 0) continue;
+
+                    var clusters = new ClothRetargetMap.DisplacementCluster[clusterCount];
+                    for (int ci = 0; ci < clusterCount; ci++)
+                    {
+                        var segIdxs = new List<int>(4);
+                        Vector3 cMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                        Vector3 cMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                        for (int si = 0; si < rawSegs.Count; si++)
+                        {
+                            if (clusterOfSeg[si] != ci) continue;
+                            segIdxs.Add(si);
+                            cMin = Vector3.Min(cMin, rawSegs[si].BMin);
+                            cMax = Vector3.Max(cMax, rawSegs[si].BMax);
+                        }
+                        float centerY = 0.5f * (cMin.y + cMax.y);
+                        // In glTF bind space -Y is up: a cluster sitting clearly above the bone center is upright (e.g. pompadour).
+                        bool isUpright = centerY < lowBonePosGltf.y - 0.60f && cMax.y <= lowBonePosGltf.y - 0.25f;
+                        float rootY = isUpright ? cMax.y - 0.15f : cMin.y + 0.12f;
+                        float tipY = isUpright ? cMin.y : cMax.y;
+
+                        // Expand tipY to the true tip of matching high-poly hair vertices laterally aligned with this cluster.
+                        for (int hi = 0; hi < matchingHigh.Count; hi++)
+                        {
+                            var hpos = matchingHigh[hi].Positions;
+                            for (int vi = 0; vi < hpos.Length; vi++)
+                            {
+                                Vector3 hp = hpos[vi];
+                                if (hp.x < cMin.x - 0.85f || hp.x > cMax.x + 0.85f || hp.z < cMin.z - 0.85f || hp.z > cMax.z + 0.85f)
+                                    continue;
+                                if (isUpright)
+                                {
+                                    if (hp.y < rootY && hp.y >= cMin.y - 1.8f && hp.y < tipY)
+                                        tipY = hp.y;
+                                }
+                                else
+                                {
+                                    if (hp.y > rootY && hp.y <= cMax.y + 1.0f && hp.y > tipY)
+                                        tipY = hp.y;
+                                }
+                            }
+                        }
+
+                        // Growth direction in Unity bind space (glTF -Y is up; MirrorX leaves Y unchanged).
+                        Vector3 growthBindUnity = isUpright ? new Vector3(0f, -1f, 0f) : new Vector3(0f, 1f, 0f);
+                        Vector3 growthDirInBone = lowBoneInvUnity.MultiplyVector(growthBindUnity);
+                        growthDirInBone = growthDirInBone.sqrMagnitude > 1e-6f ? growthDirInBone.normalized : growthBindUnity;
+
+                        // Stiff upright tufts (e.g. Wakka pompadour) flex subtly; hanging hair/bangs get a softer cap.
+                        float maxDisp = isUpright ? 0.32f : 0.46f;
+                        float maxComp = isUpright ? 0.05f : 0.14f;
+                        clusters[ci] = new ClothRetargetMap.DisplacementCluster(
+                            ci, segIdxs.ToArray(), cMin, cMax, isUpright, rootY, tipY, growthDirInBone, maxDisp, maxComp);
+                    }
+
+                    var dispSegs = new ClothRetargetMap.DisplacementSegment[rawSegs.Count];
+                    int totalLowSlots = 0;
+                    for (int si = 0; si < rawSegs.Count; si++)
+                    {
+                        var r = rawSegs[si];
+                        int ci = clusterOfSeg[si];
+                        var cl = clusters[ci];
+                        int count = r.RestGltf.Length;
+                        var slotW = new float[count];
+                        float segSpan = Mathf.Max(r.MaxY - r.MinY, 0.25f);
+                        for (int k = 0; k < count; k++)
+                        {
+                            float tLow = cl.IsUpright
+                                ? Mathf.Clamp01((r.MaxY - r.RestGltf[k].y) / segSpan)
+                                : Mathf.Clamp01((r.RestGltf[k].y - r.MinY) / segSpan);
+                            slotW[k] = 0.15f + 0.85f * tLow * tLow;
+                        }
+                        dispSegs[si] = new ClothRetargetMap.DisplacementSegment(
+                            r.Prim.Surface, totalLowSlots, ci, r.RestInBone, r.RestGltf, slotW, r.MinY, r.MaxY, r.BMin, r.BMax);
+                        totalLowSlots += count;
+                    }
+
+                    var group = new ClothRetargetMap.DisplacementGroup(lowBone, highBone, dispSegs, clusters);
+                    for (int hi = 0; hi < matchingHigh.Count; hi++)
+                        map.DisplacementTargets[(matchingHigh[hi].MeshIndex, matchingHigh[hi].PrimIndex)] = group;
                 }
             }
 
@@ -622,9 +875,40 @@ namespace FFXU.Runtime.Looks.ModelDetail
             p95 = dists[Math.Min(dists.Length - 1, (int)(dists.Length * 0.95f))];
         }
 
-        private static int CountNearVertices(
+        private static int[] ClusterOverlappingSegments(List<ClothPrim> segs, float pad, out int clusterCount)
+        {
+            int n = segs.Count;
+            var clusterOf = new int[n];
+            for (int i = 0; i < n; i++) clusterOf[i] = -1;
+            int nextCluster = 0;
+            var queue = new Queue<int>();
+            for (int i = 0; i < n; i++)
+            {
+                if (clusterOf[i] >= 0) continue;
+                clusterOf[i] = nextCluster;
+                queue.Enqueue(i);
+                while (queue.Count > 0)
+                {
+                    int cur = queue.Dequeue();
+                    for (int j = 0; j < n; j++)
+                    {
+                        if (clusterOf[j] >= 0) continue;
+                        if (BoundsClose(segs[cur].BoundsMin, segs[cur].BoundsMax, segs[j].BoundsMin, segs[j].BoundsMax, pad))
+                        {
+                            clusterOf[j] = nextCluster;
+                            queue.Enqueue(j);
+                        }
+                    }
+                }
+                nextCluster++;
+            }
+            clusterCount = nextCluster;
+            return clusterOf;
+        }
+
+        private static int CountNearVerticesRaw(
             Vector3[] verts,
-            List<ClothRetargetMap.DisplacementSegment> segs,
+            List<(ClothPrim Prim, Vector3[] RestGltf, Vector3[] RestInBone, float MinY, float MaxY, Vector3 BMin, Vector3 BMax)> segs,
             float maxDist)
         {
             float maxD2 = maxDist * maxDist;

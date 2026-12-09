@@ -134,14 +134,19 @@ namespace FFXU.Runtime.Animation
         }
 
         private readonly ChainState[] _chains;
+        private readonly Transform? _headBone, _chestBone, _leftArmBone, _rightArmBone;
         /// <summary>For diagnostics and tests: largest angular deflection from rest (degrees) in the last tick.</summary>
         public float LastMaxAngleDeg { get; private set; }
         /// <summary>Number of chains managed by this driver.</summary>
         public int ChainCount => _chains.Length;
 
-        private ClothChainDriver(ChainState[] chains)
+        private ClothChainDriver(ChainState[] chains, Transform? headBone, Transform? chestBone, Transform? leftArmBone, Transform? rightArmBone)
         {
             _chains = chains;
+            _headBone = headBone;
+            _chestBone = chestBone;
+            _leftArmBone = leftArmBone;
+            _rightArmBone = rightArmBone;
         }
 
         /// <summary>
@@ -164,7 +169,12 @@ namespace FFXU.Runtime.Animation
                 states.Add(st);
                 rigView?.RegisterChain(spec.Name, st.Transforms);
             }
-            return states.Count > 0 ? new ClothChainDriver(states.ToArray()) : null;
+            if (states.Count == 0) return null;
+            Transform? head = rigView?.Bone(CanonicalRig.Head);
+            Transform? chest = rigView?.Bone(CanonicalRig.Chest);
+            Transform? leftArm = rigView?.Bone(CanonicalRig.LeftUpperArm);
+            Transform? rightArm = rigView?.Bone(CanonicalRig.RightUpperArm);
+            return new ClothChainDriver(states.ToArray(), head, chest, leftArm, rightArm);
         }
 
         /// <summary>
@@ -385,8 +395,53 @@ namespace FFXU.Runtime.Animation
                     if (angle > spec.MaxAngleDeg && angle > 1e-4f)
                         dir = Vector3.Slerp(restWorldDir, dir, spec.MaxAngleDeg / angle).normalized;
 
+                    Vector3 resolvedTip = origin + dir * len;
+                    // lane B185: scale-aware head-sphere and shoulder-capsule collision for hair chains so strands do not clip into faces or collars.
+                    if (_headBone != null && spec.Name.StartsWith("Hair", StringComparison.OrdinalIgnoreCase))
+                    {
+                        float headToChest = _chestBone != null
+                            ? Vector3.Distance(_headBone.position, _chestBone.position)
+                            : len * 3f;
+                        float headR = Mathf.Clamp(headToChest * 0.28f, 0.05f * worldScale, 0.90f * worldScale);
+                        float restHeadDist = Vector3.Distance(restTip, _headBone.position);
+                        if (restHeadDist > headR * 0.95f)
+                        {
+                            float effectiveHeadR = Mathf.Min(headR, restHeadDist * 0.95f);
+                            bool hasShoulders = _chestBone != null && _leftArmBone != null && _rightArmBone != null;
+                            float shoulderR = Mathf.Clamp(headToChest * 0.36f, 0.06f * worldScale, 1.15f * worldScale);
+                            if (hasShoulders)
+                            {
+                                // Ensure the rest tip itself is not pushed outward by a tight shoulder/neck collider.
+                                float dL = DistToSegment(restTip, _chestBone!.position, _leftArmBone!.position);
+                                float dR = DistToSegment(restTip, _chestBone.position, _rightArmBone!.position);
+                                float minRestShoulder = Mathf.Min(dL, dR);
+                                if (minRestShoulder <= shoulderR * 0.95f) hasShoulders = false;
+                            }
+                            var colliders = new Looks.Hair.HairColliders(
+                                _headBone.position,
+                                effectiveHeadR,
+                                hasShoulders,
+                                hasShoulders ? _chestBone!.position : Vector3.zero,
+                                hasShoulders ? _leftArmBone!.position : Vector3.zero,
+                                hasShoulders ? _rightArmBone!.position : Vector3.zero,
+                                shoulderR);
+                            if (Looks.Hair.PartyHairSolver.ResolveAllCollisions(ref resolvedTip, colliders, isUpright: false))
+                            {
+                                Vector3 pushedDir = resolvedTip - origin;
+                                if (pushedDir.sqrMagnitude > 1e-10f)
+                                {
+                                    dir = pushedDir.normalized;
+                                    float pushedAngle = Vector3.Angle(restWorldDir, dir);
+                                    if (pushedAngle > spec.MaxAngleDeg && pushedAngle > 1e-4f)
+                                        dir = Vector3.Slerp(restWorldDir, dir, spec.MaxAngleDeg / pushedAngle).normalized;
+                                    resolvedTip = origin + dir * len;
+                                }
+                            }
+                        }
+                    }
+
                     st.PrevTip[i] = st.CurTip[i];
-                    st.CurTip[i] = origin + dir * len;
+                    st.CurTip[i] = resolvedTip;
 
                     float deflected = Vector3.Angle(restWorldDir, dir);
                     if (deflected > LastMaxAngleDeg) LastMaxAngleDeg = deflected;
@@ -403,6 +458,14 @@ namespace FFXU.Runtime.Animation
                 }
             }
             st.Initialized = true;
+        }
+
+        private static float DistToSegment(Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector3 ab = b - a;
+            float ab2 = ab.sqrMagnitude;
+            float t = ab2 > 1e-8f ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / ab2) : 0f;
+            return Vector3.Distance(p, a + ab * t);
         }
     }
 }

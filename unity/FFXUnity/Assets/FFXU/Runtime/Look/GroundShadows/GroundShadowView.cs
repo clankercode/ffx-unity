@@ -541,7 +541,7 @@ namespace FFXU.Runtime.Looks
                 return any ? combined : (Bounds?)null;
             }
 
-            private void Draw(RasterCommandBuffer cmd)
+            private void Draw(RasterCommandBuffer cmd, int passIndex)
             {
                 if (_count <= 0 || _material == null || _box == null) return;
                 GroundShadowRule.RoomStrengths(new ShadowLight(_travel, _strength), out float dirStrength, out float contactStrength);
@@ -578,7 +578,7 @@ namespace FFXU.Runtime.Looks
                         entry.BlockDirStrength = dirStrength;
                         entry.BlockContactStrength = contactStrength;
                     }
-                    cmd.DrawMesh(_box, entry.Box.ToWorld, _material, 0, 0, block);
+                    cmd.DrawMesh(_box, entry.Box.ToWorld, _material, 0, passIndex, block);
                     BoxesDrawn++;
                 }
             }
@@ -614,30 +614,39 @@ namespace FFXU.Runtime.Looks
                     _driver = driver;
                     renderPassEvent = RenderPassEvent.BeforeRenderingTransparents;
                     requiresIntermediateTexture = true;
+                    // lane B185: request URP's resolved _CameraDepthTexture so we can sample scene depth while keeping
+                    // activeDepthTexture bound read-only for hardware stencil rejection of character pixels (bit 128).
+                    ConfigureInput(ScriptableRenderPassInput.Depth);
                 }
 
                 private sealed class Data
                 {
                     public Driver Driver = null!;
                     public TextureHandle Depth;
+                    public int PassIndex;
                 }
 
                 public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
                 {
                     if (_driver._count <= 0) return;
                     var resources = frameData.Get<UniversalResourceData>();
-                    var depth = resources.activeDepthTexture;
-                    if (!depth.IsValid()) return;
+                    var activeDepth = resources.activeDepthTexture;
+                    var sampleDepth = resources.cameraDepthTexture.IsValid() ? resources.cameraDepthTexture : activeDepth;
+                    if (!sampleDepth.IsValid()) return;
+                    bool useStencil = activeDepth.IsValid() && !activeDepth.Equals(sampleDepth);
                     using var builder = graph.AddRasterRenderPass<Data>("FFXU ground shadows", out var pass);
                     pass.Driver = _driver;
-                    pass.Depth = depth;
+                    pass.Depth = sampleDepth;
+                    pass.PassIndex = useStencil ? 0 : 1;
                     builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
-                    builder.UseTexture(depth);
+                    if (useStencil)
+                        builder.SetRenderAttachmentDepth(activeDepth, AccessFlags.Read);
+                    builder.UseTexture(sampleDepth, AccessFlags.Read);
                     builder.AllowGlobalStateModification(true);
                     builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                     {
                         ctx.cmd.SetGlobalTexture(SceneDepthId, p.Depth);
-                        p.Driver.Draw(ctx.cmd);
+                        p.Driver.Draw(ctx.cmd, p.PassIndex);
                     });
                 }
             }
