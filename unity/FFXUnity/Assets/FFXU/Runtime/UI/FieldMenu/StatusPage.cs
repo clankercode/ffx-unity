@@ -48,7 +48,8 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         // Learned abilities summary & sub-page
         private readonly Label _abilitiesSummary, _subTitle, _subCount, _subEmpty;
-        private readonly VisualElement _subGrid;
+        private readonly VisualElement _subRow, _subGrid;
+        private readonly MenuScrollBar _subScrollBar;
         private readonly SubCell[] _subCells = new SubCell[StatusPageState.MaxSubCommands];
 
         // Footer
@@ -62,9 +63,18 @@ namespace FFXU.Runtime.UI.FieldMenu
         private byte[] _buffer = new byte[2048];
 
         private const byte TapConfirm = 1 << 0, TapCancel = 1 << 1, TapAll = TapConfirm | TapCancel;
+        private const float SubLinePixels = 52f;
+        private const float SubLinePixelsCompact = 44f;
+        private const double SubKeyRepeatSeconds = 0.14;
 
         private bool _sectionOpen;
         private bool _visible;
+        private bool _lastCompact;
+        private int _subFitLines = 6;
+        private int _subScrollLine;
+        private int _lastSubKey = -1;
+        private double _nextSubScrollAt;
+        private ListWindow _subWindow;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
         private GameHost? _lastHost;
@@ -88,6 +98,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool CompactClassActive => _layer.ClassListContains(StatusOverdriveTheme.CompactClass);
         internal Button BackButton => _backBtn;
         internal Button ActionButton => _actionBtn;
+        internal ListWindow SubWindowForTest => _subWindow;
+        internal void ScrollSubForTest(int deltaLines) => StepSubScroll(deltaLines);
+        internal void SeekSubForTest(int line) => SeekSubLine(line);
+        internal void SetSubFitLinesForTest(int lines)
+        {
+            _subFitLines = Math.Max(1, lines);
+            _hasChangeKey = false;
+        }
 
         internal bool ClickActionForTest() => _visible && _driver.RequestConfirm(_state, Time.realtimeSinceStartupAsDouble);
         internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
@@ -231,25 +249,32 @@ namespace FFXU.Runtime.UI.FieldMenu
             colRight.Add(_abilitiesStrip);
             _abilitiesSummary = Ui.Label(_abilitiesStrip, "so-abilities-text", "");
 
-            // ---- Sub-page body (pages 0..4 opened by Confirm) ----
+            // ---- Sub-page body (pages 0..4 opened by Confirm, windowed via shared ListWindow) ----
             _subBody = new VisualElement { name = "status-subpage-body" };
             _subBody.AddToClassList("so-subpage-body");
+            _subBody.RegisterCallback<WheelEvent>(OnSubWheel);
             _panel.Add(_subBody);
             var subHead = new VisualElement();
             subHead.AddToClassList("so-card-head");
             _subBody.Add(subHead);
             _subTitle = Ui.Label(subHead, "so-card-title", "");
             _subCount = Ui.Label(subHead, "so-card-sub", "");
-            var subScroll = new ScrollView(ScrollViewMode.Vertical) { name = "status-subpage-scroll" };
-            subScroll.AddToClassList("so-subpage-scroll");
-            _subBody.Add(subScroll);
+            _subRow = new VisualElement { name = "status-subpage-row" };
+            _subRow.AddToClassList("so-list-row");
+            _subBody.Add(_subRow);
+            var subHost = new VisualElement { name = "status-subpage-host" };
+            subHost.AddToClassList("so-list-host");
+            _subRow.Add(subHost);
             _subGrid = new VisualElement { name = "status-subpage-grid" };
             _subGrid.AddToClassList("so-subpage-grid");
-            subScroll.Add(_subGrid);
+            subHost.Add(_subGrid);
             _subEmpty = Ui.Label(_subGrid, "so-muted", "None learned.");
             Ui.Show(_subEmpty, false);
             for (int i = 0; i < _subCells.Length; i++)
                 _subCells[i] = new SubCell(_subGrid, i);
+            _subScrollBar = new MenuScrollBar(_subRow, "status-subpage-scroll-track", "so-scroll-track",
+                "so-scroll-thumb", SeekSubLine);
+            _subRow.RegisterCallback<GeometryChangedEvent>(_ => FitSubList());
             Ui.Show(_subBody, false);
 
             // ---- Footer ----
@@ -279,6 +304,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _visible = false;
                 _hasChangeKey = false;
                 _model.InSubPage = false;
+                _subScrollLine = 0;
+                _lastSubKey = -1;
+                _subWindow = default;
                 _driver.Clear();
                 ClearOwnedTaps(_lastHost, TapAll);
                 _state.Clear();
@@ -349,8 +377,18 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             _layer.EnableInClassList(StatusOverdriveTheme.ClassicClass, classic);
             _layer.EnableInClassList(StatusOverdriveTheme.CompactClass, compact);
+            _lastCompact = compact;
 
-            ulong key = StatusPageModel.ChangeKey(st, snap, classic, compact);
+            int subKey = (st.ChrId << 8) | (st.InSubPage ? (st.SubPage + 1) : 0);
+            if (subKey != _lastSubKey)
+            {
+                _lastSubKey = subKey;
+                _subScrollLine = 0;
+            }
+
+            ulong key = StatusPageModel.ChangeKey(st, snap, classic, compact)
+                ^ ((ulong)(uint)(_subScrollLine + 2) * 1099511628211UL)
+                ^ ((ulong)(uint)_subFitLines * 14695981039346656037UL);
             if (_hasChangeKey && key == _lastChangeKey) return;
             _lastChangeKey = key;
             _hasChangeKey = true;
@@ -419,15 +457,23 @@ namespace FFXU.Runtime.UI.FieldMenu
             else
             {
                 Ui.Text(_subTitle, _model.SubPageTitle);
-                Ui.Text(_subCount, $"{_model.SubCommands.Count} learned");
+                _subWindow = ListWindow.Compute(_model.SubCommands.Count, 2, _subFitLines, _subScrollLine, -1, pinCursor: false);
+                _subScrollLine = _subWindow.FirstLine;
+                string range = _subWindow.ItemRangeText();
+                Ui.Text(_subCount, range.Length > 0
+                    ? $"{_model.SubCommands.Count} learned  ·  {range}"
+                    : $"{_model.SubCommands.Count} learned");
                 Ui.Show(_subEmpty, _model.SubCommands.Count == 0);
+                int start = _subWindow.FirstItem;
+                int count = _subWindow.ItemCount;
                 for (int i = 0; i < _subCells.Length; i++)
                 {
-                    if (i < _model.SubCommands.Count)
-                        _subCells[i].Present(_model.SubCommands[i]);
+                    if (i < count && start + i < _model.SubCommands.Count)
+                        _subCells[i].Present(_model.SubCommands[start + i]);
                     else
                         _subCells[i].Hide();
                 }
+                _subScrollBar.Apply(_subWindow);
             }
 
             Ui.Text(_hint, _model.Hint);
@@ -447,12 +493,15 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
-            _ = now;
             _lastHost = host;
             bool menuOpen = _visible && _sectionOpen && s.Save.Valid && !s.World.Battle && !s.World.MapLoading
                 && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open && !_state.IsFallback;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+
+            if (menuOpen && !effectiveBlocked && _model.InSubPage && _subWindow.CanScroll)
+                PollSubScrollInput(now);
+
             bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0) && PlayerPressedNavKey();
             if (!menuOpen || effectiveBlocked || playerActed)
                 ClearOwnedTaps(host, TapAll);
@@ -463,6 +512,77 @@ namespace FFXU.Runtime.UI.FieldMenu
                 RecordOwnedTap(host, scan);
                 host.TapUpdates(scan);
             }
+        }
+
+        private void PollSubScrollInput(double now)
+        {
+            int delta = 0;
+            bool fresh = false;
+            var kb = Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.upArrowKey.wasPressedThisFrame || kb.wKey.wasPressedThisFrame) { delta = -1; fresh = true; }
+                else if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame) { delta = 1; fresh = true; }
+                else if (kb.pageUpKey.wasPressedThisFrame) { delta = -Math.Max(1, _subWindow.VisibleLines - 1); fresh = true; }
+                else if (kb.pageDownKey.wasPressedThisFrame) { delta = Math.Max(1, _subWindow.VisibleLines - 1); fresh = true; }
+                else if (kb.upArrowKey.isPressed || kb.wKey.isPressed) delta = -1;
+                else if (kb.downArrowKey.isPressed || kb.sKey.isPressed) delta = 1;
+            }
+            if (delta == 0)
+            {
+                var pad = Gamepad.current;
+                if (pad != null)
+                {
+                    float ly = pad.leftStick.y.ReadValue();
+                    if (pad.dpad.up.wasPressedThisFrame) { delta = -1; fresh = true; }
+                    else if (pad.dpad.down.wasPressedThisFrame) { delta = 1; fresh = true; }
+                    else if (pad.dpad.up.isPressed || ly > 0.55f) delta = -1;
+                    else if (pad.dpad.down.isPressed || ly < -0.55f) delta = 1;
+                }
+            }
+            if (delta == 0) { _nextSubScrollAt = 0; return; }
+            if (!fresh && now < _nextSubScrollAt) return;
+            _nextSubScrollAt = now + (fresh ? 0.24 : SubKeyRepeatSeconds);
+            StepSubScroll(delta);
+        }
+
+        private void FitSubList()
+        {
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _subRow.layout.height;
+            float avail;
+            if (layer > 1f && panel > 1f && !float.IsNaN(content))
+                avail = Math.Max(content, layer * (_lastCompact ? 0.96f : 0.94f) - (panel - content));
+            else
+                avail = _subRow.contentRect.height;
+            if (!(avail > 1f)) return;
+            float pitch = _lastCompact ? SubLinePixelsCompact : SubLinePixels;
+            int fit = ListWindow.FitLines(avail, pitch, 1, (StatusPageState.MaxSubCommands + 1) / 2);
+            if (fit == _subFitLines) return;
+            _subFitLines = fit;
+            _hasChangeKey = false;
+        }
+
+        private void StepSubScroll(int deltaLines)
+        {
+            if (!_visible || !_model.InSubPage || !_subWindow.CanScroll) return;
+            SeekSubLine(ListWindow.Step(_subScrollLine, deltaLines, _subWindow.TotalLines, _subWindow.VisibleLines));
+        }
+
+        private void SeekSubLine(int line)
+        {
+            if (!_visible || !_model.InSubPage || !_subWindow.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _subWindow.TotalLines, _subWindow.VisibleLines);
+            if (clamped == _subScrollLine) return;
+            _subScrollLine = clamped;
+            _hasChangeKey = false;
+        }
+
+        private void OnSubWheel(WheelEvent e)
+        {
+            if (!_visible || !_model.InSubPage) return;
+            e.StopPropagation();
+            if (!_subWindow.CanScroll || Math.Abs(e.delta.y) < 0.01f) return;
+            StepSubScroll(e.delta.y > 0f ? 1 : -1);
         }
 
         private void RecordOwnedTap(GameHost host, int scan)

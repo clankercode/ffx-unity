@@ -406,6 +406,13 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
       looks PASS). Follow-ups: B150 strip costs 2.43 ms mean / 3.45 ms p99 on member pages; a Western devsave with
       `--language=jp` decodes names through the JP charset (shared `UiText.Member`, all menus); the aeon target
       list has no windowing past 5.
+      **Lane B171 `menu-leftovers` landed 686ee5ee** (owner check 162; Opus-high review: land with follow-ups, 2
+      fixes: the picker poses at 30 Hz with smooth draws, a doc fix). Strip: only the active member re-poses and
+      redraws; main 10.78 → 8.91 ms, GPU 3.55 → 2.81 ms, picker 3.69 → 0.06 ms; render thread +0.8 ms. First open
+      26 → 14.5 ms. One shared `ListWindow` + `MenuScrollBar` on 8 lists. JP names: **closed, matches the game**
+      (real saves are renamed on load by `isNeedRenamePlayer`; developer saves are copied raw, garbled in the game
+      too). Follow-ups: re-bench on a quiet box; gate `WarmUpTick` after the field check (`Ui.cs:445`, boot p95
+      22.6 → 26.7 ms); the render-thread +0.8 ms; a windowed 1024×768 run stalled before the menu opened.
     - **Status** and **Overdrive**: the game's full pages (stats, elements and statuses, overdrive modes and their
       counts), with the B150 strip.
       Lane B162 `status-page` (agy Gemini 4 Neon, brief `docs/lanes/briefs/B162-status-page.md`, 2026-12-08 21:5x).
@@ -724,10 +731,25 @@ Read-only copies with saves and pictures: `.scratch/owner-2026-12-08/reports/` (
 and room). Grouped by cause; started lanes first.
 - **High-detail field models move like the game's** (klyt11, klyt03, swin02, lchb03, lchb13: no lip sync for Lulu,
   Yuna, Tidus, Seymour; Lulu's hair sticks out, Wakka's doesn't move; Kimahri's eyes and fingers; Yuna's hand pose;
-  a pattern on Seymour's face). **Lane B158 `hd-faces`** (agy). Gates animation lane 6 (owner).
+  a pattern on Seymour's face). **Lane B158 `hd-faces`** (agy). Gates animation lane 6 (owner). **Landed 6edef14e** (owner check 161; Opus-high review: land with follow-ups). Census of all 8
+  `c00x → c10x` pairs: head and jaw found by a midline faceRoot guard, jaw offsets in head-local space (8/8 jaws),
+  thumbs and fingers guarded by orientation, Kimahri's eye rest repaired, PS2 cloth carried onto c10x by barycentric
+  transfer (braids, sleeves, obi, coats) or single-bone displacement (Wakka's hair). Filtered EditMode 106/106, shader
+  tests 4/4, sweep 3/3, cost On−Off +0.22 ms work, +0.16 ms GPU. For lane 6: keep `HighDetailClothRetarget` +
+  `ClothView.TickSwappedActor`; release the legacy dummy jaws on c103/c104/c106/c108; apply the c104 eye override;
+  run the census test after retarget changes; measure live jaws from developer saves (`--hd-faces-warp`,
+  `--hd-faces-tap`; the lane used owner-save copies). Other follow-ups: the key-shadow receiver offset reaches about
+  0.98 units (chin self-shadow softened); `ActorRawBoneTransform` allocates (self-test only); static retarget caches.
 - **Missing or too-eagerly culled geometry** (ptkl02 building and ship invisible in Remastered, see-through
   background; cdsp02 crane invisible in both looks; lchb01 flag pops at 21:9; ptkl16 NPC pops in at the pier).
-  **Lane B159 `missing-geometry`** (agy).
+  **Lane B159 `missing-geometry`** (agy). **Landed 0a111edb** (owner check 160; Opus-medium review, trial 1: land
+  with follow-ups, no fixes). Three shared causes: the water-reflection scan hid whole map renderers (now only meshes
+  that stay at the waterline), skinned models dropped their rigid parts (cdsp02 crane, stbv01, sins03), and actors
+  the game culls only for its own 16:9 frustum now show on wider windows (0x08 alone means frustum, per
+  `Ch_CullByDistance`). Census about 100 rooms at 16:9 and 21:9: water false hides 9 → 0, mixed-rigid 2 → 0,
+  widescreen drops 32 rooms → 0; sweep 3/3 exact; cost within noise. Follow-ups: hide reflections by submesh (the
+  znkd03/04 bridge mesh may double the planar mirror); the ptkl02 warp (8:16) times out in the census; sins03 `m131`
+  battle refused by an unported `_CIatan`; a live ×4 crane smoothness check.
 - **Battle** (**lane B160 `battle-fixes`**, Opus; brief `docs/lanes/briefs/B160-battle-fixes.md`): pyreflies on
   machina (lchb02) and on the Oblitzerator, which also faded after its death though a cutscene shows it next (cdsp02:
   the game's death kind/flag); Lulu's CTB portrait (lchb02); Dinonix vertices spike for a frame (klyt00); a moomba with

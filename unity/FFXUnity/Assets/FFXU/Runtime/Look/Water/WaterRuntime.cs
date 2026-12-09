@@ -391,8 +391,13 @@ namespace FFXU.Runtime.Looks.Water
         }
 
         /// <summary>
-        /// The game's own upside-down copies of the land under the plane (lane B65's test): found the first time the
-        /// mirror is wanted in the room, so rooms without reflections pay nothing.
+        /// Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> restores the pre-B159 mirrored scan for matched before/after captures.
+        /// </summary>
+        internal static bool LegacyMirroredScan = GameSettings.Flag("missing-geo-legacy");
+
+        /// <summary>
+        /// The game's own upside-down copies of the land under the plane (lane B65's test, tightened by lane B159):
+        /// found the first time the mirror is wanted in the room, so rooms without reflections pay nothing.
         /// </summary>
         private void ScanMirrored(StateView3D world)
         {
@@ -400,28 +405,53 @@ namespace FFXU.Runtime.Looks.Water
             if (_plane is not { } plane) return;
             var parts = world.MapParts;
             HashSet<long>? above = null;
+            bool legacy = LegacyMirroredScan;
             foreach (var p in parts)
             {
                 var r = p.Renderer;
                 if (r == null || p.Mesh == null || !p.Mesh.isReadable) continue;
                 var b = r.bounds;
                 if (b.min.y > plane.Height - 2.5f || !plane.Area.Overlaps(new Rect(b.min.x, b.min.z, b.size.x, b.size.z))) continue;
+                if (!legacy && b.max.y > plane.Height + WaterRules.MaxReflectionAboveWater) continue;
                 bool waterPart = false;
                 foreach (var m in r.sharedMaterials) if (m != null && m.shader != null && m.shader.name == "FFXU/Classic/Water") waterPart = true;
                 if (waterPart) continue;
                 above ??= Flora.FloraUnderwater.VerticesAbove(parts, plane.Height);
                 var verts = p.Mesh.vertices;
                 var norms = p.Mesh.normals;
-                int seabed = 0;
-                float mirrored = 0;
-                for (int s = 0; s < p.Mesh.subMeshCount; s++)
+                if (legacy)
                 {
-                    var tris = p.Mesh.GetTriangles(s);
-                    float share = Flora.FloraUnderwater.MirroredShare(verts, norms, tris, r.localToWorldMatrix, plane.Height, plane.Area, above);
-                    if (share > 0) { mirrored += share; seabed++; }
+                    int seabedSubs = 0;
+                    float mirroredSum = 0;
+                    for (int s = 0; s < p.Mesh.subMeshCount; s++)
+                    {
+                        var tris = p.Mesh.GetTriangles(s);
+                        float share = Flora.FloraUnderwater.MirroredShare(verts, norms, tris, r.localToWorldMatrix, plane.Height, plane.Area, above);
+                        if (share > 0) { mirroredSum += share; seabedSubs++; }
+                    }
+                    if (seabedSubs > 0 && mirroredSum / seabedSubs >= MirroredAt) _mirrored.Add(r);
                 }
-                if (seabed > 0 && mirrored / seabed >= MirroredAt) _mirrored.Add(r);
+                else
+                {
+                    int seabed = 0, mirrored = 0;
+                    for (int s = 0; s < p.Mesh.subMeshCount; s++)
+                    {
+                        var tris = p.Mesh.GetTriangles(s);
+                        var counts = Flora.FloraUnderwater.MirroredCounts(verts, norms, tris, r.localToWorldMatrix, plane.Height, plane.Area, above);
+                        seabed += counts.Seabed;
+                        mirrored += counts.Mirrored;
+                    }
+                    if (WaterRules.IsBakedReflection(b, plane.Height, seabed, mirrored, MirroredAt)) _mirrored.Add(r);
+                }
             }
+        }
+
+        /// <summary>Lane B159: forces a rescan of baked reflection renderers (used when toggling legacy mode in checks).</summary>
+        internal void RescanMirrored()
+        {
+            ShowMirrored();
+            _mirrored.Clear();
+            _mirroredScanned = false;
         }
 
         private void HideMirrored()

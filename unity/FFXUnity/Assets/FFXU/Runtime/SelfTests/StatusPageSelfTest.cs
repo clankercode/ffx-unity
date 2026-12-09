@@ -5,9 +5,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
+using FFXU.Runtime.UI.PartyPicker;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -166,11 +168,25 @@ namespace FFXU.Runtime.SelfTests
                 if (_done) yield break;
             }
 
-            // Open Status sub-page via Confirm (Auto-Abilities), verify InSubPage, then Back to main Status.
+            // Open Status sub-page via Confirm (Auto-Abilities), verify InSubPage, test window scroll, then Back to main Status.
             yield return TapUntil(host, ConfirmScan, "status sub-page open", () => statusPage.State.InSubPage);
             if (_done) yield break;
-            Debug.Log($"ffx selftest status-page: Status sub-page {statusPage.State.SubPage} '{statusPage.Model.SubPageTitle}' cmds={statusPage.Model.SubCommands.Count}");
+            Debug.Log($"ffx selftest status-page: Status sub-page {statusPage.State.SubPage} '{statusPage.Model.SubPageTitle}' "
+                + $"cmds={statusPage.Model.SubCommands.Count} scroll={statusPage.SubWindowForTest.CanScroll}");
             yield return WaitSeconds(0.25);
+            if (statusPage.SubWindowForTest.CanScroll)
+            {
+                int first0 = statusPage.SubWindowForTest.FirstLine;
+                statusPage.ScrollSubForTest(1);
+                yield return WaitSeconds(0.15);
+                if (statusPage.SubWindowForTest.FirstLine <= first0)
+                {
+                    Finish(false, $"Status sub-page did not scroll (first0={first0}, now={statusPage.SubWindowForTest.FirstLine})");
+                    yield break;
+                }
+                statusPage.SeekSubForTest(0);
+                yield return WaitSeconds(0.15);
+            }
             yield return Capture("03-status-subpage.png");
 
             yield return TapUntil(host, CancelScan, "status sub-page back", () => statusPage.Open && !statusPage.State.InSubPage && statusPage.State.InputReady);
@@ -228,6 +244,20 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitSeconds(0.25);
             if (overdrivePage.ClassicClassActive) { Finish(false, "so-classic active in Remastered on Overdrive"); yield break; }
             yield return Capture("05-overdrive-modes-remastered.png");
+            if (overdrivePage.WindowForTest.CanScroll)
+            {
+                int first0 = overdrivePage.WindowForTest.FirstLine;
+                overdrivePage.ScrollForTest(1);
+                yield return WaitSeconds(0.15);
+                if (overdrivePage.WindowForTest.FirstLine <= first0)
+                {
+                    Finish(false, $"Overdrive modes window did not scroll (first0={first0}, now={overdrivePage.WindowForTest.FirstLine})");
+                    yield break;
+                }
+                overdrivePage.SeekForTest(0);
+                yield return WaitSeconds(0.15);
+                Debug.Log($"ffx selftest status-page: Overdrive modes scroll OK ({overdrivePage.WindowForTest.TotalLines} lines, vis={overdrivePage.WindowForTest.VisibleLines})");
+            }
 
             LiveLook.Set(true, "overdrive selftest");
             yield return WaitSeconds(0.25);
@@ -443,23 +473,50 @@ namespace FFXU.Runtime.SelfTests
             int savedVsync = QualitySettings.vSyncCount;
             Application.targetFrameRate = -1;
             QualitySettings.vSyncCount = 0;
-            yield return WaitSeconds(0.35);
+            yield return WaitSeconds(0.6);
 
-            var samples = new List<double>(512);
-            long pageTicks = 0;
+            var work = new List<double>(4096);
+            var render = new List<double>(4096);
+            var gpu = new List<double>(4096);
+            var pageMs = new List<double>(4096);
+            var pickerMs = new List<double>(4096);
+            long pageTicks = 0, pickerTicks = 0;
             StatusPage.RenderCost = t => pageTicks += t;
             StatusPage.PumpCost = t => pageTicks += t;
             OverdrivePage.RenderCost = t => pageTicks += t;
             OverdrivePage.PumpCost = t => pageTicks += t;
+            PartyPickerView.RenderCost = t => pickerTicks += t;
+            PartyPickerView.PumpCost = t => pickerTicks += t;
 
+            var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+            var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
+            var gp = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "GPU Frame Time", 4);
+
+            bool gcKnown = AllocCounter.Available;
+            long gcLast = AllocCounter.TotalBytes(), gcBytes = 0;
+            int frames = 0, gcFrames = 0;
             double end = Time.realtimeSinceStartupAsDouble + seconds;
             double ticksToMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             bool ok = true;
-            while (Time.realtimeSinceStartupAsDouble < end)
+            yield return null;
+            while (Time.realtimeSinceStartupAsDouble < end && !_done)
             {
                 pageTicks = 0;
+                pickerTicks = 0;
                 yield return null;
-                samples.Add(pageTicks * ticksToMs);
+                frames++;
+                if (main.Valid && main.Count > 0) work.Add(Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
+                if (rt.Valid && rt.Count > 0 && rt.LastValue > 0) render.Add(rt.LastValue * 1e-6);
+                if (gp.Valid && gp.Count > 0 && gp.LastValue > 0) gpu.Add(gp.LastValue * 1e-6);
+                if (gcKnown)
+                {
+                    long nowBytes = AllocCounter.TotalBytes();
+                    if (nowBytes >= gcLast) { gcBytes += nowBytes - gcLast; if (nowBytes > gcLast) gcFrames++; gcLast = nowBytes; }
+                    else gcKnown = false;
+                }
+                pageMs.Add(pageTicks * ticksToMs);
+                pickerMs.Add(pickerTicks * ticksToMs);
                 ok &= (st.Open == expectStOpen) && (od.Open == expectOdOpen);
             }
 
@@ -467,21 +524,30 @@ namespace FFXU.Runtime.SelfTests
             StatusPage.PumpCost = null;
             OverdrivePage.RenderCost = null;
             OverdrivePage.PumpCost = null;
+            PartyPickerView.RenderCost = null;
+            PartyPickerView.PumpCost = null;
+            main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose();
             Application.targetFrameRate = savedCap;
             QualitySettings.vSyncCount = savedVsync;
 
-            samples.Sort();
+            double maxPage = 0;
+            for (int i = 0; i < pageMs.Count; i++) if (pageMs[i] > maxPage) maxPage = pageMs[i];
+            Debug.Log($"ffx selftest status-page: cost {label} frames={frames} main-work {Dist(work)} render {Dist(render)} "
+                + $"gpu {Dist(gpu)} status-page {Dist(pageMs)} b150-picker {Dist(pickerMs)} "
+                + (gcKnown ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcFrames} frames allocating)" : AllocCounter.NotMeasurable)
+                + $" stateOk={ok}");
+            if (label == "shut" && maxPage > 0.001)
+                Finish(false, $"shut cost non-zero: max={maxPage:F4}ms");
+        }
+
+        private static string Dist(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            v.Sort();
             double sum = 0;
-            for (int i = 0; i < samples.Count; i++) sum += samples[i];
-            double mean = samples.Count > 0 ? sum / samples.Count : 0;
-            double p95 = samples.Count > 0 ? samples[Math.Min(samples.Count - 1, (int)(samples.Count * 0.95))] : 0;
-            double p99 = samples.Count > 0 ? samples[Math.Min(samples.Count - 1, (int)(samples.Count * 0.99))] : 0;
-            double max = samples.Count > 0 ? samples[samples.Count - 1] : 0;
-            Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx selftest status-page cost {0}: frames={1} mean={2:F4}ms p95={3:F4}ms p99={4:F4}ms max={5:F4}ms stateOk={6}",
-                label, samples.Count, mean, p95, p99, max, ok));
-            if (label == "shut" && max > 0.001)
-                Finish(false, $"shut cost non-zero: max={max:F4}ms");
+            foreach (var x in v) sum += x;
+            double At(double r) => v[Math.Max(0, (int)Math.Ceiling(r * v.Count) - 1)];
+            return string.Format(CultureInfo.InvariantCulture, "mean {0:F4} p95 {1:F4} p99 {2:F4} ms (n={3})", sum / v.Count, At(.95), At(.99), v.Count);
         }
 
         private IEnumerator Capture(string filename)

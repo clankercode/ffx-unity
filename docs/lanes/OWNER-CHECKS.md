@@ -1221,6 +1221,38 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Without the switch, both looks (F7) are as in the last build, including the moment a battle starts.
      Result:
 
+160. **Missing scenery and widescreen pop-in** (lane B159 `missing-geometry`; landed 0a111edb; next build). Your
+     reports from ptkl02, cdsp02, lchb01 and ptkl16.
+     - Port Kilika (ptkl02), Remastered: the hut and the S.S. Winno are drawn, as in Classic; nothing see-through.
+     - The Oblitzerator fight (cdsp02), both looks: the crane's boom and the machine's back engines are there.
+     - Luca (lchb01) and the Kilika pier (ptkl16) at 21:9: the far-left flags and the people at the screen's edges
+       stay drawn, with no popping as the camera moves. At 16:9 nothing changes.
+     - Water rooms (Kilika woods klyt00, Besaid): the water's baked reflections still look as before.
+     Result:
+
+161. **High-detail field models move like the game's** (lane B158 `hd-faces`; landed 6edef14e; next build). Your
+     reports from klyt11, klyt03, swin02, lchb03 and lchb13. Turn on Settings › Graphics › "High-detail field models
+     (experimental)", Remastered.
+     - Lulu (klyt11), Yuna (klyt03), Tidus (swin02) and Seymour (lchb03) move their mouths when they speak.
+     - Lulu's braids hang and swing instead of sticking out; Yuna's sleeves and obi move; Wakka's hair (lchb13) moves.
+     - Kimahri's eyes look ahead, not into his skull; his fingers and Yuna's thumbs bend the right way.
+     - Shadows on faces and clothes: no pattern on Seymour's face. Self-shadow under the chin is a little softer.
+     - With the setting off, and in Classic (F7), everything is as in the last build.
+     Result:
+
+162. **Triangle menu: faster strip, no first-open hitch, long lists scroll** (lane B171 `menu-leftovers`; landed
+     686ee5ee; next build).
+     - Open Triangle › Abilities or Items on a member page: the member strip's 3D figures still move smoothly, and the
+       menu feels as quick as the others (main-thread work 10.8 → 8.9 ms on x-left).
+     - The first Triangle open of a session has no hitch (26 → 14.5 ms).
+     - Lists longer than their window scroll with the cursor, the wheel, the pad and a scroll bar you can drag: aeon
+       targets past five (Items and Abilities), abilities, items, equipment, overdrive modes, learned abilities and
+       Config.
+     - Member names: with a real save, the game renames the party into the chosen language on load, and FFXU does
+       too. Developer saves skip that step in the game as well, so a Western developer save under `--language=jp`
+       shows garbled kana in both (that is what today's battle and blitzball pictures show).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

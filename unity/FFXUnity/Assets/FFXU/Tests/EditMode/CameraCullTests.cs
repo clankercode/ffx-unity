@@ -95,5 +95,48 @@ namespace FFXU.Tests.EditMode
             Assert.That(GameStateView.Shows(Npc(0x08, id: 0x10d3), 0xa8, true), Is.False, "0x10d3 under magic 0xa8");
             Assert.That(GameStateView.Shows(Npc(0x08, id: 0x5075), NoMagic, true), Is.False, "0x5075's own hide table");
         }
+
+        [Test]
+        public void WidescreenGameCameraShowsFrustumCulledActorsButKeepsClipDistanceAndOtherHides()
+        {
+            // Lane B159 (lchb01 flag, ptkl16 pier lady): Hidden == 0x08 (frustum cull) shows on wider viewports when
+            // inside Unity's frustum, while Hidden == 0x20 (ChrSetClipZ) and all other hides stay hidden in Game mode.
+            Assert.That(GameStateView.CulledByGameFrustum(Npc(hidden: 0x08), NoMagic), Is.True, "0x08 alone is frustum cull");
+            Assert.That(GameStateView.CulledByGameFrustum(Npc(hidden: 0x20), NoMagic), Is.False, "0x20 is ChrSetClipZ distance clip");
+            Assert.That(GameStateView.CulledByGameFrustum(Npc(hidden: 0x28), NoMagic), Is.False, "0x20|0x08 still respects ChrSetClipZ");
+            Assert.That(GameStateView.CulledByGameFrustum(Npc(hidden: 0x01), NoMagic), Is.False, "event hide stays hidden");
+
+            Assert.That(GameStateView.Shows(Npc(hidden: 0x08), NoMagic, ownCamera: false, widerInFrustum: true), Is.True,
+                "widescreen Game camera shows 0x08 actors inside Unity's frustum");
+            Assert.That(GameStateView.Shows(Npc(hidden: 0x08), NoMagic, ownCamera: false, widerInFrustum: false), Is.False,
+                "0x08 actors outside Unity's frustum or at 16:9 stay culled");
+            Assert.That(GameStateView.Shows(Npc(hidden: 0x20), NoMagic, ownCamera: false, widerInFrustum: true), Is.False,
+                "ChrSetClipZ (0x20) is never overridden by widescreen Game camera");
+            Assert.That(GameStateView.Shows(Npc(hidden: 0x01), NoMagic, ownCamera: false, widerInFrustum: true), Is.False,
+                "script/event hide (0x01) is never overridden");
+
+            Assert.That(GameStateView.ViewWiderThanGame(Viewport.For(16f / 9f), 16f / 9f), Is.False, "16:9 matches game 16:9");
+            Assert.That(GameStateView.ViewWiderThanGame(Viewport.For(21f / 9f), 16f / 9f), Is.True, "21:9 sees wider than 16:9");
+            Assert.That(GameStateView.ViewWiderThanGame(Viewport.For(16f / 9f), 4f / 3f), Is.True, "16:9 sees wider than 4:3");
+            Assert.That(GameStateView.ViewWiderThanGame(Viewport.For(0.75f), 16f / 9f), Is.True, "portrait Vert- sees taller than 16:9");
+        }
+
+        [Test]
+        public void PaddedFrustumIncludesWidescreenSideActorsAndExcludesBehindCamera()
+        {
+            // Camera at origin looking along +Z with 30 deg vertical FOV
+            var cam = new GameStateView.CameraFrame(
+                new FFXU.Gd.Transform3D(FFXU.Gd.Basis.Identity, UnityEngine.Vector3.zero),
+                30f * UnityEngine.Mathf.Deg2Rad, 65536f, 16f / 9f, false, UnityEngine.Vector2.zero, 0f, 0f);
+            // At z = 140, half-height = 140 * tan(15 deg) = 37.51.
+            // 16:9 half-width = 66.7, 21:9 half-width = 87.5.
+            // An actor at x = -78, z = 140 is outside 16:9 (hence Hidden == 0x08) but inside 21:9!
+            var planes21 = new UnityEngine.Plane[6];
+            GameStateView.GameFrustumPlanes(cam, Viewport.For(21f / 9f), planes21);
+            Assert.That(GameStateView.InPaddedFrustum(planes21, new UnityEngine.Vector3(-78f, 0f, 140f)), Is.True,
+                "actor in the 21:9 side strip is inside the 21:9 frustum");
+            Assert.That(GameStateView.InPaddedFrustum(planes21, new UnityEngine.Vector3(0f, 0f, -150f)), Is.False,
+                "actor behind the camera stays culled");
+        }
     }
 }
