@@ -550,6 +550,29 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void StandInsShareOneMeshAndLeakNoneWhenDropped()
+        {
+            // review (B168): StateView3D drops a stand-in with Destroy(root), which frees no Mesh or Material; a copy per
+            // build leaked one mesh and two materials per character per room
+            var node = new GameObject("node");
+            try
+            {
+                var a = StandInHumanoid.Build(node.transform);
+                int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Length;
+                int materials = Resources.FindObjectsOfTypeAll<Material>().Length;
+                for (int i = 0; i < 5; i++) Object.DestroyImmediate(StandInHumanoid.Build(node.transform).Root);
+                Assert.AreEqual(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Length, "no mesh per build");
+                Assert.AreEqual(materials, Resources.FindObjectsOfTypeAll<Material>().Length, "no material per build");
+                var b = StandInHumanoid.Build(node.transform);
+                var sa = a.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+                var sb = b.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+                Assert.AreSame(sa.sharedMesh, sb.sharedMesh);
+                Assert.AreSame(sa.sharedMaterials[0], sb.sharedMaterials[0]);
+            }
+            finally { Object.DestroyImmediate(node); }
+        }
+
+        [Test]
         public void TheDevSwitchNamesModelsOrAll()
         {
             StandInHumanoid.SetForTest("c001,c004");
