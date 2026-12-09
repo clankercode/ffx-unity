@@ -1292,6 +1292,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        with speech, braids, sleeves and hair follow, fingers bend the right way, Seymour's tilted head is right.
      - At ×4 and at a high frame rate they move smoothly, with no steps.
      - F7 to Classic and back, and a room change: the models come back right.
+     - Kimahri's eyes in a close-up, and a ×4 cutscene with speech (the review's two things worth a look).
      - A decision: the lane and its review say the setting can drop "(experimental)". Still different from the game:
        battle keeps the normal models; only the jaw and blinks move (no brows or lip shapes); four of Yuna's cloth
        pieces hang still; Al Bhed Rikku has no high-detail model; about +0.2 ms against the setting off.
