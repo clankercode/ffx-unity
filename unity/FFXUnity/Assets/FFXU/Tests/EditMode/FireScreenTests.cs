@@ -720,4 +720,19 @@ public sealed class FireScreenTests
         Assert.That(FFXU.Runtime.StateView3D.Elongation(new Vector3(0.3f, 0.5f, 7f)), Is.EqualTo(14f).Within(0.01f));
         Assert.That(FFXU.Runtime.StateView3D.Elongation(new Vector3(1f, 1.2f, 0.8f)), Is.LessThan(WeaponFireTracker.BladeElongation));
     }
+
+    [Test]
+    public void ABladeRunMidSwingIsClippedToTheWeapon()
+    {
+        // lane B178: Auron mid-swing, the trailing sprites put the fire's run 5 units past the blade's tip
+        var blade = new Bounds(new Vector3(0f, 0f, 0f), new Vector3(10f, 1f, 1f)); // x -5..5
+        Assert.That(WeaponFireTracker.ClipRun(new Vector3(4f, 0f, 0f), Vector3.right, 6f, blade, out float t0, out float t1), Is.True);
+        Assert.That(t0, Is.EqualTo(-6f).Within(1e-4f), "the grip end is inside: kept");
+        Assert.That(t1, Is.EqualTo(1f).Within(1e-4f), "the tip end stops at the blade's tip");
+        // a run beside the weapon misses it entirely: no blade flame
+        Assert.That(WeaponFireTracker.ClipRun(new Vector3(0f, 3f, 0f), Vector3.right, 4f, blade, out _, out _), Is.False);
+        // a run along a flat axis inside the box keeps its full length
+        Assert.That(WeaponFireTracker.ClipRun(Vector3.zero, Vector3.right, 2f, blade, out t0, out t1), Is.True);
+        Assert.That(t1 - t0, Is.EqualTo(4f).Within(1e-4f));
+    }
 }

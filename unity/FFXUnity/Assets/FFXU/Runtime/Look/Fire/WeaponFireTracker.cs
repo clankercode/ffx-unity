@@ -47,6 +47,8 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float BladePlumeSpacing = 1.6f;
         /// <summary>Without renderer bounds (tests), fire points farther than this from the weapon's root are not its own.</summary>
         internal const float FallbackReach = 10f;
+        /// <summary>How far past the weapon's shown box a blade's fire run may reach (each side).</summary>
+        internal const float BladeRunSlack = 0.25f;
 
         internal enum Kind : byte { None, Compact, Blade }
 
@@ -151,6 +153,7 @@ namespace FFXU.Runtime.Looks.Fire
                 // 3. the fire's drawn points near the weapon, in the weapon's own space
                 float margin = hasBounds ? Mathf.Clamp(0.5f * MaxComponent(wb.size), 2.0f, 6.0f) : 0f;
                 float weaponDiag = hasBounds ? wb.size.magnitude : 0f;
+                Bounds shownBounds = wb;
                 if (hasBounds) wb.Expand(2f * margin); // margin on each side
                 Matrix4x4 w2l = wep.worldToLocalMatrix;
                 Vector3 wepPos = wep.position;
@@ -219,6 +222,20 @@ namespace FFXU.Runtime.Looks.Fire
                     float thick = Mathf.Sqrt(Mathf.Max(across, 0f)) * scale;
                     radius = Mathf.Clamp(thick * 1.6f, 0.45f, 1.10f);
                     height = Mathf.Clamp(Mathf.Max(maxWorldY - minWorldY, 0f) * 0.45f + 1.2f, 1.40f, 2.80f);
+                    if (hasBounds)
+                    {
+                        // keep the run on the blade: mid-swing the sprites trail behind it, so the fire's centre and
+                        // spread overshoot the tip; clip grip-to-tip to the weapon's own shown box (+BladeRunSlack)
+                        Vector3 wc = wep.localToWorldMatrix.MultiplyPoint3x4(lc);
+                        Vector3 dir = worldAxis / scale;
+                        shownBounds.Expand(2f * BladeRunSlack);
+                        if (ClipRun(wc, dir, halfLen * scale, shownBounds, out float t0, out float t1))
+                        {
+                            localBase = w2l.MultiplyPoint3x4(wc + dir * (0.5f * (t0 + t1)));
+                            halfLen = 0.5f * (t1 - t0) / scale;
+                        }
+                        else halfLen = 0f;
+                    }
                     if (halfLen * scale < 0.75f) kind = Kind.Compact; // a short fire run: one plume reads better
                 }
                 else
@@ -517,5 +534,31 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         private static float MaxComponent(Vector3 v) => Mathf.Max(v.x, Mathf.Max(v.y, v.z));
+
+        /// <summary>
+        /// Lane B178: the part of the run <paramref name="centre"/> ± <paramref name="dir"/>·<paramref name="half"/>
+        /// (dir a unit vector) inside <paramref name="box"/>, as distances along dir from the centre; false when the
+        /// run misses the box. Slab clipping, no allocation.
+        /// </summary>
+        internal static bool ClipRun(Vector3 centre, Vector3 dir, float half, Bounds box, out float t0, out float t1)
+        {
+            t0 = -half; t1 = half;
+            Vector3 min = box.min, max = box.max;
+            for (int a = 0; a < 3; a++)
+            {
+                float o = centre[a], d = dir[a];
+                if (Mathf.Abs(d) < 1e-6f)
+                {
+                    if (o < min[a] || o > max[a]) return false;
+                    continue;
+                }
+                float n = (min[a] - o) / d, f = (max[a] - o) / d;
+                if (n > f) (n, f) = (f, n);
+                if (n > t0) t0 = n;
+                if (f < t1) t1 = f;
+                if (t0 > t1) return false;
+            }
+            return true;
+        }
     }
 }
