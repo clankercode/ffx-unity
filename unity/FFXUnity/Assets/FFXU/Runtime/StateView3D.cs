@@ -1591,20 +1591,27 @@ namespace FFXU.Runtime
             public readonly Vector3 Position, Scale;
             public readonly Quaternion Rotation;
             public readonly bool Solid;
+            public readonly bool Snap;
             public Matrix4x4 Matrix => Matrix4x4.TRS(Position, Rotation, Scale);
-            public Pose(Matrix4x4 m)
+            public Pose(Matrix4x4 m, bool snap = false)
             {
                 Position = m.GetColumn(3);
                 Vector3 x = m.GetColumn(0), y = m.GetColumn(1), z = m.GetColumn(2);
                 var det = Vector3.Dot(Vector3.Cross(x,y),z);
                 Solid = Mathf.Abs(det) > 1e-10f;
+                Snap = snap;
                 var sign = det < 0 ? -1f : 1f;
                 Scale = new Vector3(x.magnitude,y.magnitude,z.magnitude) * sign;
                 Rotation = Solid ? Quaternion.LookRotation(z * sign,y * sign) : Quaternion.identity;
             }
-            public Pose(Vector3 pos, Vector3 scale, Quaternion rot) { Position=pos; Scale=scale; Rotation=rot; Solid=true; }
-            public static Pose Interpolate(Pose a, Pose b, float t) => a.Solid && b.Solid ? new(Vector3.Lerp(a.Position,b.Position,t),
-                Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t)) : b;
+            public Pose(Vector3 pos, Vector3 scale, Quaternion rot, bool snap = false) { Position=pos; Scale=scale; Rotation=rot; Solid=true; Snap=snap; }
+            // lane B191: a bone mirrored, collapsed, or parented under a collapsed bone snaps to the nearer pose instead
+            // of collapsing on the way or exploding by its parent's inverse HiddenScale (NativePose.Interpolate)
+            public static Pose Interpolate(Pose a, Pose b, float t) => !(a.Solid && b.Solid) ? b
+                : a.Snap || b.Snap || OtherHand(a, b) ? (t < 0.5f ? a : b)
+                : new(Vector3.Lerp(a.Position,b.Position,t), Vector3.Lerp(a.Scale,b.Scale,t),Quaternion.Slerp(a.Rotation,b.Rotation,t));
+            internal static bool OtherHand(Pose a, Pose b) =>
+                (a.Scale.x * a.Scale.y * a.Scale.z < 0f) != (b.Scale.x * b.Scale.y * b.Scale.z < 0f);
         }
 
         /// <summary>
@@ -2822,12 +2829,12 @@ namespace FFXU.Runtime
                 if (_batch != null)
                 {
                     var p = _batch.ReadPresent(BatchOffset + i, PresentInBuf1);
-                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation, p.Solid == NativePose.SnapOnly) : default;
                 }
                 if (HasBatchPose)
                 {
                     var p = _savedPresent[i];
-                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation) : default;
+                    return p.Solid != 0 ? new Pose(p.Position, p.Scale, p.Rotation, p.Solid == NativePose.SnapOnly) : default;
                 }
                 return _present[i];
             }
@@ -3011,14 +3018,16 @@ namespace FFXU.Runtime
                 {
                     var (_, parent, element, rest) = _bones[i];
                     var p = parent < 0 ? Matrix4x4.identity : _globals[parent];
+                    bool parentSnap = parent >= 0 && (into[parent].Snap || Mathf.Abs(p.determinant) <= NativePose.BlendMinDet);
                     into[i] = default;
                     if (element >= 0 && element < a.Bones.Count)
                     {
                         if (!probe)
                         {
-                            if (GameGlobal(RowMajor(a.Bones[element].Matrix)) is { } global)
+                            var rm = RowMajor(a.Bones[element].Matrix);
+                            if (GameGlobal(rm, out bool snap) is { } global)
                             {
-                                var local = new Pose(SplitPose(p, global));
+                                var local = new Pose(SplitPose(p, global), snap || parentSnap);
                                 if (local.Solid) { into[i] = local; _globals[i] = p * local.Matrix; continue; }
                             }
                         }
@@ -3028,12 +3037,12 @@ namespace FFXU.Runtime
                             var rm = RowMajor(a.Bones[element].Matrix);
                             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
                             tRow += t1 - t0;
-                            var global = GameGlobal(rm);
+                            var global = GameGlobal(rm, out bool snap);
                             long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
                             tGlobal += t2 - t1;
                             if (global is { } g)
                             {
-                                var local = new Pose(SplitPose(p, g));
+                                var local = new Pose(SplitPose(p, g), snap || parentSnap);
                                 if (local.Solid)
                                 {
                                     into[i] = local;
@@ -3062,10 +3071,17 @@ namespace FFXU.Runtime
             /// unposed (the identity): the bone then keeps its rest pose. A zero matrix is the game hiding the bone's part
             /// (gd-ffx's Solid): a tiny scale at its place, so the part shrinks to a point and its children follow.
             /// </summary>
-            internal static Matrix4x4? GameGlobal(Matrix4x4 global)
+            internal static Matrix4x4? GameGlobal(Matrix4x4 global) => GameGlobal(global, out _);
+
+            internal static Matrix4x4? GameGlobal(Matrix4x4 global, out bool snap)
             {
+                snap = false;
                 if (global == Matrix4x4.identity) return null;
-                return new Pose(global).Solid ? global : Matrix4x4.TRS(global.GetColumn(3), Quaternion.identity, Vector3.one * HiddenScale);
+                Vector3 x = global.GetColumn(0), y = global.GetColumn(1), z = global.GetColumn(2);
+                float det = Vector3.Dot(Vector3.Cross(x, y), z);
+                bool collapsed = NativePose.IsCollapsed(x, y, z, det);
+                snap = collapsed || Mathf.Abs(det) <= NativePose.BlendMinDet;
+                return !collapsed ? global : Matrix4x4.TRS(global.GetColumn(3), Quaternion.identity, Vector3.one * HiddenScale);
             }
             public int Tick(Actor a, Actor? prev, long decoded, float alpha, BodyOverride? over = null)
             {
