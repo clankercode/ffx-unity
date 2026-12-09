@@ -970,13 +970,28 @@ namespace FFXU.Runtime.UI.Battle
                 if (BlockReason(b, hasModel, modelActive, actor != null, actorVisible, true, 1.0) is { } preWhy)
                     return Skip(ref c, preWhy);
                 culled = !GameStateView.Drawn(actor!);
-                list = ListOf(model!, now);
-                var rig = world.RigView((ushort)b.Slot);
-                SyncListMapped(list, rig);
-                // a model is skinned when a camera first draws it: its first frames have nothing to show
-                if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
-                    return Skip(ref c, postWhy);
-                if (!Aim(actor!, b, model!, list, rig, out centre, out direction, out radius, out close)) return Skip(ref c, "no framing");
+                // lane B191: a part of a bigger monster (Sinspawn Gui's head) whose own model is only an anchor on the
+                // body it is bound to: its picture is that body, framed on the part's place
+                if (isMonster && BoundBody(world, s, v, actor!, model!) is { } body)
+                {
+                    list = ListOf(body.Model, now);
+                    SyncListMapped(list, world.RigView((ushort)body.Slot));
+                    if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } bodyWhy)
+                        return Skip(ref c, bodyWhy);
+                    if (!AimPart(actor!, b, model!, body.Model, out centre, out direction, out radius)) return Skip(ref c, "no framing");
+                    close = 0;
+                    holderSlot = -1;
+                }
+                else
+                {
+                    list = ListOf(model!, now);
+                    var rig = world.RigView((ushort)b.Slot);
+                    SyncListMapped(list, rig);
+                    // a model is skinned when a camera first draws it: its first frames have nothing to show
+                    if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
+                        return Skip(ref c, postWhy);
+                    if (!Aim(actor!, b, model!, list, rig, out centre, out direction, out radius, out close)) return Skip(ref c, "no framing");
+                }
             }
             c.Close = close; c.Path = _path; c.Box = _box; c.HeadIn = _headIn;
             if (c.Framed && (centre - c.Centre).sqrMagnitude < 2.25f * c.Radius * c.Radius)
@@ -1740,6 +1755,77 @@ namespace FFXU.Runtime.UI.Battle
             }
 
             direction = person ? PersonFacing(a.Yaw, Facing(b, root)) : Facing(b, root);
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B191: a part's own drawn body is "only an anchor" when its box is under this share of the body it is
+        /// bound to (Sinspawn Gui's head, m160: a 0.5-unit box on a 186-unit body; a real separate part, as its arms,
+        /// m161, is half the body's size).
+        /// </summary>
+        internal const float AnchorShare = 0.05f;
+
+        /// <summary>
+        /// Lane B191: whether a part (<paramref name="partSize"/>, its drawn box's diagonal; 0 or less: nothing drawn)
+        /// stands for a piece of the body it is bound to (<paramref name="bodySize"/>) and so is pictured by that body.
+        /// </summary>
+        internal static bool PicturedByBody(float partSize, float bodySize) =>
+            bodySize > 1e-3f && float.IsFinite(bodySize) && !(partSize >= AnchorShare * bodySize);
+
+        /// <summary>Lane B191: a part's picture on the body it stands for: centred on its anchor, a fifth of the body wide.</summary>
+        internal const float PartShare = 0.22f;
+
+        /// <summary>
+        /// Lane B191: the frame of a part pictured by its body (<see cref="PicturedByBody"/>): on the part's anchor (the
+        /// game's head point when it gives one, else where the part is), its radius a share of the body's, never less
+        /// than the part itself. False when nothing in it can be trusted.
+        /// </summary>
+        internal static bool PartFrame(Vector3 anchor, Bounds body, out Vector3 centre, out float radius)
+        {
+            centre = anchor;
+            radius = PartShare * .5f * body.size.magnitude;
+            if (!(radius > 1e-3f) || !float.IsFinite(anchor.x + anchor.y + anchor.z)) return false;
+            // an anchor far outside the body (a stale point, a part the game moved off): the body's middle instead
+            if (body.SqrDistance(anchor) > radius * radius) centre = body.ClosestPoint(anchor);
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B191: the battler bound to <paramref name="a"/> through <see cref="Actor.Parent"/> whose model pictures
+        /// it (<see cref="PicturedByBody"/>), or null: <paramref name="a"/> is pictured by its own model.
+        /// </summary>
+        private (ushort Slot, ClassicLibrary.Instance Model)? BoundBody(StateView3D world, Snapshot s, BattleView v, Actor a, ClassicLibrary.Instance own)
+        {
+            if (a.Parent < 0 || a.Parent == a.Slot) return null;
+            int at = a.Parent;
+            for (int step = 0; step < 4 && at >= 0; step++)
+            {
+                if (world.ActorModel((ushort)at) is { } m && m.Parts.Count > 0 && m.Root.activeInHierarchy && BodyBounds(m.Parts, out var bodyBox))
+                {
+                    float partSize = BodyBounds(own.Parts, out var partBox) ? partBox.size.magnitude : 0f;
+                    return PicturedByBody(partSize, bodyBox.size.magnitude) ? ((ushort)at, m) : null;
+                }
+                Actor? next = null;
+                foreach (var x in s.Actors) if (x.Slot == at) { next = x; break; }
+                if (next == null || next.Parent == at) return null;
+                at = next.Parent;
+            }
+            return null;
+        }
+
+        /// <summary>Lane B191: the frame of a part pictured by its body: <see cref="PartFrame"/>, seen from its foes' side.</summary>
+        private bool AimPart(Actor a, BattlerInfo b, ClassicLibrary.Instance own, ClassicLibrary.Instance body,
+            out Vector3 centre, out Vector3 direction, out float radius)
+        {
+            var root = GameStateView.FieldPoint(a.Position);
+            direction = Facing(b, root); centre = root; radius = 0;
+            if (!BodyBounds(body.Parts, out var box)) return false;
+            Vector3 anchor = b.HasHead ? GameStateView.FieldPoint(new Vector3(b.HeadX, b.HeadY, b.HeadZ))
+                : BodyBounds(own.Parts, out var partBox) ? partBox.center : root;
+            if (!PartFrame(anchor, box, out centre, out radius)) return false;
+            _path = b.HasHead ? "part of its body (head point)" : "part of its body";
+            _box = box.size;
+            _headIn = new Vector3(float.NaN, 0, 0);
             return true;
         }
 

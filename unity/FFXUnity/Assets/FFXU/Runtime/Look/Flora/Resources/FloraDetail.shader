@@ -30,7 +30,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         else if (mx == c.r) hue = 60 * fmod((c.g - c.b) / d + 6, 6);
         else if (mx == c.g) hue = 60 * ((c.b - c.r) / d + 2);
         else hue = 60 * ((c.r - c.g) / d + 4);
-        return smoothstep(.15, .22, sat) * smoothstep(40, 50, hue) * (1 - smoothstep(165, 175, hue)) * smoothstep(.03, .08, mx);
+        return smoothstep(.16, .22, sat) * smoothstep(46, 56, hue) * (1 - smoothstep(118, 128, hue)) * smoothstep(.04, .09, mx);
     }
 
     DetailVaryings DetailVert(DetailAttributes i, uint svInstanceID : SV_InstanceID)

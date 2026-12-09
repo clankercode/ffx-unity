@@ -7,6 +7,9 @@
 // lane R7: real-time shadows (Remastered only; constant 1 without FFXU_SHADOWS)
 #include "Assets/FFXU/Runtime/Look/Shadows/Shadows.hlsl"
 #include "SeeThrough.hlsl"
+#if FFX_CHARACTER
+#include "PetrifyStone.hlsl"
+#endif
 TEXTURE2D(_Tex); SAMPLER(sampler_Tex);
 TEXTURE2D(_Tex1); SAMPLER(sampler_Tex1);
 TEXTURE2D(_Normal1); SAMPLER(sampler_Normal1);
@@ -33,6 +36,8 @@ float _ClothUV;
 // lane B185 (hair): per-actor remastered party hair secondary-motion chain displacements (Remastered only; 0 in Classic)
 float _FfxuHairActive;
 float4 _FfxuHairDisp0, _FfxuHairDisp1, _FfxuHairDisp2, _FfxuHairDisp3, _FfxuHairHead;
+// lane B193 (petrify-look): game HSVPass (h, s, v, w; active when w >= 0) and Remastered stone surface
+float4 _FfxuHsvScale, _FfxuStoneParams;
 #endif
 CBUFFER_END
 #if FFX_CLOTH
@@ -61,6 +66,9 @@ struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; 
 struct Varyings { float4 clip:SV_POSITION; float4 uv:TEXCOORD0; float3 world:TEXCOORD1; float3 normal:TEXCOORD2; float3 tangent:TEXCOORD3; float4 colour:COLOR;
 #if FFX_CLOTH
     float2 cloth:TEXCOORD4;
+#endif
+#if FFX_CHARACTER
+    float3 stonePos:TEXCOORD5;
 #endif
 };
 float3 Curve(float3 x) { return min(x,.4)*2.1 + clamp(x,.4,.58)*1.08 - .47; }
@@ -120,6 +128,9 @@ Varyings Vert(Attributes i) {
     o.clip=TransformWorldToHClip(o.world);
     o.normal=TransformObjectToWorldNormal(i.n); o.tangent=TransformObjectToWorldDir(i.tangent.xyz);
     o.uv=float4(i.uv,i.uv1); o.colour=i.colour;
+#if FFX_CHARACTER
+    o.stonePos=i.p;
+#endif
 #if FFX_LAYER
     float scaleX=_ffx_layer_scale_x>0 ? _ffx_layer_scale_x : 1;
     float px=-i.p.x, py=i.p.y;
@@ -273,10 +284,28 @@ float4 Frag(Varyings i):SV_Target {
     clip(c.a-_AlphaThreshold);
 #endif
 #if FFX_CHARACTER
-    float3 n=normalize(i.normal), light=_ffx_ambient;
+    // lane B193 (petrify-look): restore the game's own HSVPass colour transform (both Classic and Remastered)
+    c.rgb = FfxuApplyGameHsv(c.rgb, _FfxuHsvScale);
+    float3 n=normalize(i.normal);
+    float3 albedo=(c*_VertexColour*_MaterialColour).rgb;
+    float crackCavity=1.0;
+    float stoneW=saturate(_FfxuStoneParams.x);
+    if (stoneW > 1e-4) {
+        float3 nStone;
+        FfxuStoneSurface(i.stonePos, i.world, n, _FfxuStoneParams, albedo, nStone, crackCavity);
+        n = nStone;
+    }
+    float3 light=_ffx_ambient;
     float key=_ShadowReceive>.5 ? FfxuKeyShadow(i.world, n) : 1;
     for(int k=0;k<3;k++) {float h=dot(_ffx_light_dirs[k].xyz,n)*.5+.5; light+=_ffx_light_colours[k].xyz*h*h*(k==0 ? key : 1);}
-    float3 lit=Fog(min((c*_VertexColour*_MaterialColour).rgb*light,1),depth);
+    light *= crackCavity;
+    float3 lit=min(albedo*light,1);
+    if (stoneW > 1e-4) {
+        float3 viewDir = GetWorldSpaceNormalizeViewDir(i.world);
+        float rim = pow(max(1.0 - saturate(dot(n, viewDir)), 1e-6), 3.2);
+        lit = saturate(lit + float3(0.11, 0.115, 0.11) * (rim * stoneW));
+    }
+    lit=Fog(lit,depth);
     #if FFX_CLOTH
     if (_ffx_cloth_debug>.5) lit=lerp(lit,lerp(float3(0,1,0),float3(1,0,0),saturate((i.cloth.y-.25)/1.75)),i.cloth.x);
     #endif
