@@ -69,6 +69,8 @@ namespace FFXU.Runtime
         private double _tapPeriod;
         private double _walkSeconds;
         private double _clipSeconds;
+        private double _clipDelay;
+        private string _entryKeys = "";
         private bool _allowUnswapped;
         private bool _finished;
 
@@ -86,6 +88,8 @@ namespace FFXU.Runtime
             _tapPeriod = ParseDouble(GameSettings.Arg("hd-faces-tap"), 0.0);
             _walkSeconds = ParseDouble(GameSettings.Arg("hd-faces-walk"), 0.0);
             _clipSeconds = ParseDouble(GameSettings.Arg("hd-faces-clip"), 0.0);
+            _clipDelay = ParseDouble(GameSettings.Arg("hd-faces-clip-delay"), 0.0);
+            _entryKeys = GameSettings.Arg("hd-faces-entry-keys") ?? "";
             _allowUnswapped = GameSettings.Flag("hd-faces-allow-unswapped");
             ParseList(GameSettings.Arg("hd-faces-expect-mouth"), _expectMouth);
             ParseList(GameSettings.Arg("hd-faces-expect-cloth"), _expectCloth);
@@ -136,7 +140,8 @@ namespace FFXU.Runtime
                         || s.World.SceneLoading
                         || s.World.MapLoading
                         || s.World.AssetsLoading
-                        || s.World.CharactersLoading != 0;
+                        || s.World.CharactersLoading != 0
+                        || s.World.Fading;
                     var fx = Effects.EffectsRuntime.Instance;
                     bool faded = fx != null && fx.Fade.OverlayBlackAlpha > 0.05f;
                     if (!loading && !faded && world.Posed.Models > 0)
@@ -145,10 +150,36 @@ namespace FFXU.Runtime
                 yield return null;
             }
 
+            if (_entryKeys.Length > 0)
+            {
+                yield return RunEntryKeys(deadline);
+                if (_finished) yield break;
+                // Wait out any transition fade triggered by entering a cutscene.
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    var h = GameHost.Instance;
+                    var cur = h?.View.Current;
+                    var w = StateView3D.Instance;
+                    if (cur != null && w != null && !cur.World.Fading && !cur.World.MapChange
+                        && !cur.World.SceneLoading && !cur.World.MapLoading && w.ModelsPending == 0)
+                        break;
+                    yield return null;
+                }
+            }
+
             if (_delay > 0)
             {
                 double settleEnd = Time.realtimeSinceStartupAsDouble + _delay;
-                while (Time.realtimeSinceStartupAsDouble < settleEnd) yield return null;
+                double nextDelayTap = _tapPeriod > 0.0 ? Time.realtimeSinceStartupAsDouble + _tapPeriod : double.MaxValue;
+                double delayTapRel = -1.0;
+                while (Time.realtimeSinceStartupAsDouble < settleEnd)
+                {
+                    double tnow = Time.realtimeSinceStartupAsDouble;
+                    if (delayTapRel > 0.0 && tnow >= delayTapRel) { _input.Press(); delayTapRel = -1.0; }
+                    else if (tnow >= nextDelayTap) { _input.Press(Key.Z); delayTapRel = tnow + 0.12; nextDelayTap = tnow + _tapPeriod; }
+                    yield return null;
+                }
+                _input.Press();
             }
 
             string level = GameHost.Instance?.View.Current?.World.Level ?? "";
@@ -158,13 +189,15 @@ namespace FFXU.Runtime
                 yield return CaptureStill("hero");
 
             ClipRecorder? clip = null;
+            double clipStart = -1.0;
             double clipEnd = -1.0;
             if (_dir.Length > 0 && _clipSeconds > 0.0)
             {
                 string clipDir = Path.Combine(_dir, "clip");
                 Directory.CreateDirectory(clipDir);
                 clip = new ClipRecorder(clipDir);
-                clipEnd = Time.realtimeSinceStartupAsDouble + _clipSeconds;
+                clipStart = Time.realtimeSinceStartupAsDouble + Math.Max(0.0, _clipDelay);
+                clipEnd = clipStart + _clipSeconds;
             }
 
             double obsStart = Time.realtimeSinceStartupAsDouble;
@@ -209,7 +242,8 @@ namespace FFXU.Runtime
 
                 yield return new WaitForEndOfFrame();
 
-                if (clip != null && Time.realtimeSinceStartupAsDouble <= clipEnd)
+                double frameNow = Time.realtimeSinceStartupAsDouble;
+                if (clip != null && frameNow >= clipStart && frameNow <= clipEnd)
                     clip.Frame();
 
                 if (pendingShot != null && _dir.Length > 0)
@@ -289,9 +323,9 @@ namespace FFXU.Runtime
                 if (_dir.Length > 0 && shotName == null)
                 {
                     bool interesting = _expectMouth.Count == 0 || _expectMouth.Contains(tr.LowModel);
-                    if (interesting)
+                    if (interesting && !snap.World.Fading)
                     {
-                        if (!tr.CapturedClosed && lowDeg < 0.8f && tr.LowAngles.Count >= 3)
+                        if (!tr.CapturedClosed && lowDeg < 0.8f && (tr.CapturedOpenAngle > 0f || tr.LowAngles.Count >= 45))
                         {
                             tr.CapturedClosed = true;
                             shotName = $"closed_{tr.LowModel}";
@@ -305,6 +339,60 @@ namespace FFXU.Runtime
                 }
             }
         }
+
+        private IEnumerator RunEntryKeys(double deadline)
+        {
+            // Wait briefly for initial PlayerControl to come up before walking, so we only treat a
+            // PlayerControl true -> false transition as a newly triggered cutscene.
+            bool hadControl = false;
+            double waitCtrlEnd = Time.realtimeSinceStartupAsDouble + 2.0;
+            while (Time.realtimeSinceStartupAsDouble < waitCtrlEnd && Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                if (GameHost.Instance?.View.Current is { } c0 && c0.World.PlayerControl) { hadControl = true; break; }
+                yield return null;
+            }
+            var steps = _entryKeys.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int si = 0; si < steps.Length; si++)
+            {
+                var parts = steps[si].Trim().Split(':');
+                if (parts.Length == 0) continue;
+                string cmd = parts[0].Trim().ToLowerInvariant();
+                double dur = parts.Length >= 2 ? ParseDouble(parts[1], 1.0) : 1.0;
+                var keys = ParseStepKeys(cmd);
+                bool stopOnCutscene = cmd != "wait" && cmd != "z";
+                Log($"entry step {si + 1}/{steps.Length}: {cmd} for {dur:F2}s (hadControl={hadControl})");
+                double stepEnd = Time.realtimeSinceStartupAsDouble + dur;
+                while (Time.realtimeSinceStartupAsDouble < stepEnd && Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    var cur = GameHost.Instance?.View.Current;
+                    if (cur != null && cur.World.PlayerControl) hadControl = true;
+                    if (stopOnCutscene && hadControl && cur != null && !cur.World.PlayerControl)
+                    {
+                        Log($"entry step {cmd}: cutscene triggered (event={cur.World.Event}, map={cur.World.Map})");
+                        _input.Press();
+                        yield break;
+                    }
+                    _input.Press(keys);
+                    yield return null;
+                }
+                _input.Press();
+                yield return null;
+            }
+        }
+
+        private static Key[] ParseStepKeys(string cmd) => cmd switch
+        {
+            "up" => new[] { Key.UpArrow },
+            "down" => new[] { Key.DownArrow },
+            "left" => new[] { Key.LeftArrow },
+            "right" => new[] { Key.RightArrow },
+            "upleft" => new[] { Key.UpArrow, Key.LeftArrow },
+            "upright" => new[] { Key.UpArrow, Key.RightArrow },
+            "downleft" => new[] { Key.DownArrow, Key.LeftArrow },
+            "downright" => new[] { Key.DownArrow, Key.RightArrow },
+            "z" => new[] { Key.Z },
+            _ => Array.Empty<Key>(),
+        };
 
         private void Evaluate(int maxGlobalClothSegs)
         {
