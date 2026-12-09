@@ -101,19 +101,86 @@ namespace FFXU.Runtime.Effects.Remaster
                 var p = _pending[i];
                 double due = p.Event.Update + 0.5;
                 if (_clock.Shown < due && due - _clock.Shown < 90) { _pending[kept++] = p; continue; }
-                if (_clock.Shown - due > 90) continue;
+                bool fallback = IsFallbackDeath(p.Event);
+                var release = FallbackRelease.Fire;
+                if (fallback)
+                {
+                    // Review (B181): the native side sends a death without a game effect part a few updates after the
+                    // KO, often while the killing spell still plays. The game's own end of the body comes later: an
+                    // enemy aeon's departure dissolve (magic 161, drawn by the game's VFX pass) or a boss popped out
+                    // of the draw. The pyreflies wait for it, so they start with the game's death, never before.
+                    ushort slot = (ushort)p.Event.Slot;
+                    release = Release(BodyDrawn(s, slot), world.GameDissolves(slot), s.Update, p.Event.Update);
+                    if (release == FallbackRelease.Hold) { _pending[kept++] = p; continue; }
+                    if (release == FallbackRelease.Drop) continue;
+                }
+                else if (_clock.Shown - due > 90) continue;
                 var actor = p.Event.Slot >= 0 ? world.ActorRoot((ushort)p.Event.Slot) : null;
                 p.Handler.OnEvent(p.Event, context.With(actor, Matrix4x4.Translate(p.Event.Position)));
                 // A boss death without a native op_et_eff part (D == 0) gets no actor alpha from the game;
                 // fade its body in Remastered only (Classic stays the game's own look). Only one the pyreflies take
-                // (lane B160: a boss the game keeps for a cutscene is never reported by the native side).
-                if (p.Event.Kind == FxEvent.Death && p.Event.D == 0 && p.Event.Slot >= 0 && PyreSmoke.IsFiendDeath(p.Event))
-                    world.FadeActor((ushort)p.Event.Slot, p.Event.Update + 1, 16);
+                // (lane B160: a boss the game keeps for a cutscene is never reported by the native side). Review
+                // (B181): never over a body the game dissolves itself; its own alpha is the fade.
+                if (fallback && release == FallbackRelease.FireAndFade)
+                    world.FadeActor((ushort)p.Event.Slot, s.Update + 1, 16);
                 _test?.Fired(p.Event);
             }
             _pending.RemoveRange(kept, _pending.Count - kept);
             EffectReplacements.Tick(context, view.Alpha);
             _test?.Tick(host, world, s, dt);
+        }
+
+        /// <summary>
+        /// A death the native side made up because the game started no effect part for it (D == 0: a boss's own end,
+        /// an enemy aeon), one the pyreflies take. Its body's end is the game's, so its moment is held (<see cref="Release"/>).
+        /// </summary>
+        public static bool IsFallbackDeath(in FxEvent e) => e.Kind == FxEvent.Death && e.D == 0 && e.Slot >= 0 && PyreSmoke.IsFiendDeath(e);
+
+        /// <summary>What a held fallback death does this frame.</summary>
+        public enum FallbackRelease
+        {
+            /// <summary>The game still draws the body as before the death (the killing spell plays): wait.</summary>
+            Hold,
+            /// <summary>The game dissolves the body in its VFX pass (an aeon's departure): pyreflies now, the game's alpha fades it.</summary>
+            Fire,
+            /// <summary>The game dropped the body from its draw, or the wait ran out: pyreflies now and our fade of the body.</summary>
+            FireAndFade,
+            /// <summary>A death from before a load or far behind the frames: forgotten.</summary>
+            Drop,
+        }
+
+        /// <summary>The longest a fallback death waits for the game's own end of the body (updates; 5 s at 30 a second).</summary>
+        public const uint FallbackHoldCap = 150;
+
+        /// <summary>
+        /// Review (B181): when a fallback death (<see cref="IsFallbackDeath"/>) made at <paramref name="eventUpdate"/> goes
+        /// off, at update <paramref name="update"/>: when the game starts its own end of the body (it hands it to its VFX
+        /// pass, <paramref name="gameDissolves"/>, or stops drawing it, <paramref name="bodyDrawn"/> false), or after
+        /// <see cref="FallbackHoldCap"/> updates. Updates going back (a load) drop it.
+        /// </summary>
+        public static FallbackRelease Release(bool bodyDrawn, bool gameDissolves, uint update, uint eventUpdate)
+        {
+            if (update < eventUpdate || update - eventUpdate > FallbackHoldCap + 90) return FallbackRelease.Drop;
+            if (gameDissolves) return FallbackRelease.Fire;
+            if (!bodyDrawn || update - eventUpdate >= FallbackHoldCap) return FallbackRelease.FireAndFade;
+            return FallbackRelease.Hold;
+        }
+
+        /// <summary>
+        /// Whether the game still has the body in <paramref name="slot"/> as before the death: drawn the normal way, or
+        /// only out of the battle camera's shot (a cut during the killing spell is not the game's end of it).
+        /// </summary>
+        private static bool BodyDrawn(Snapshot s, ushort slot)
+        {
+            var actors = s.Actors;
+            int magic = s.Effects.Magic;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a.Slot != slot) continue;
+                return GameStateView.Drawn(a) || GameStateView.HiddenByBattleCamera(a, magic) || GameStateView.CulledByGameCamera(a, magic);
+            }
+            return false;
         }
 
         public void Dispose()

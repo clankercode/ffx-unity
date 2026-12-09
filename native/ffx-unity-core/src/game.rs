@@ -204,6 +204,8 @@ pub(crate) struct Game {
     pub(crate) shatter: Vec<u8>,
     /// Lane B22: `ffxu_hidden_parts`' result (asked for every frame).
     pub(crate) parts: Vec<u8>,
+    /// Lane B181: `ffxu_vfx_actor_draws`' result (VFX-drawn / mesh-alpha characters).
+    pub(crate) vfx_actors: Vec<u8>,
     /// Lane B68: `ffxu_atel_workers`' held binary buffer (only filled while Atel view is open).
     pub(crate) atel_workers: Vec<u8>,
     /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
@@ -373,6 +375,7 @@ impl Game {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            vfx_actors: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
             equipment: Vec::new(),
@@ -955,6 +958,7 @@ fn run_game(
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras
+    crate::vfx_actors::register(&mut table); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
     crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
     crate::tex_audit::register(&mut table); // lane B112: only with FFXU_LOG_TEX_SIZES=1
     crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
@@ -971,6 +975,8 @@ fn run_game(
     // Lane R1: before the snapshots' observer, so an update's draw owners are
     // stored before its snapshot can be read (a frontend asks for both)
     crate::fxevents::observe(s);
+    // lane B181: VFX-drawn / mesh-alpha characters, stored before the snapshot it goes with is published
+    crate::vfx_actors::observe(s);
     // before the snapshot is published: the windows it hides are known when Unity reads it (lane B16)
     crate::abi::pickups::observe(s);
     // lane B28: the Overdrive mini-game's window, stored before the snapshot it goes with is published
@@ -1068,6 +1074,7 @@ mod tests {
             dream: Vec::new(),
             shatter: Vec::new(),
             parts: Vec::new(),
+            vfx_actors: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
             equipment: Vec::new(),
