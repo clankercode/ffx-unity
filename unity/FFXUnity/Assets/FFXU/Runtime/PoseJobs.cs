@@ -579,12 +579,42 @@ namespace FFXU.Runtime
                 }
             }
 
+            EnsureCapacity(ref _overridePoses, Math.Max(1, overrideBonesNeeded));
+            int overrideCursor = 0;
+            for (int i = 0; i < actorCount; i++)
+            {
+                var item = _frame[i];
+                var d = item.Driver;
+                var over = item.Override;
+                bool direct = over is { Direct: true };
+                d.DirectOverride = direct;
+                int overrideOffset = -1;
+                float overrideWeight = 0f;
+                if (!direct && over != null && over.Weight > 0f && over.Position.Length == d.BoneCount)
+                {
+                    overrideOffset = overrideCursor;
+                    overrideWeight = over.Weight;
+                    int count = d.BoneCount;
+                    for (int b = 0; b < count; b++)
+                        _overridePoses[overrideCursor + b] = new NativePose(over.Position[b], over.Scale[b], over.Rotation[b]);
+                    overrideCursor += count;
+                }
+                _actorParams[i] = new ActorApplyParams
+                {
+                    BoneStart = d.BatchOffset,
+                    Alpha = item.Alpha,
+                    PresentInBuf1 = d.PresentInBuf1 ? (byte)1 : (byte)0,
+                    Blend = 0,
+                    SkipApply = direct ? (byte)1 : (byte)0,
+                    OverrideOffset = overrideOffset,
+                    OverrideWeight = overrideWeight,
+                };
+            }
+
             if (retargets > 0) RunRetarget(retargets, probe);
             else LastRetargetDecodes = 0;
             LastRetargeted = retargets;
 
-            EnsureCapacity(ref _overridePoses, Math.Max(1, overrideBonesNeeded));
-            int overrideCursor = 0;
             int posed = 0;
             bool anyApply = false;
 
@@ -592,36 +622,18 @@ namespace FFXU.Runtime
             {
                 var item = _frame[i];
                 var d = item.Driver;
-                var over = item.Override;
-                bool direct = over is { Direct: true };
+                var ap = _actorParams[i];
+                bool direct = ap.SkipApply != 0;
                 bool blend = item.Previous != null && item.Previous.Bones.Count == item.Current.Bones.Count;
-                int overrideOffset = -1;
-                float overrideWeight = 0f;
                 if (!direct)
                 {
                     anyApply = true;
                     posed += d.PresentSolidCount;
-                    if (over != null && over.Weight > 0f && over.Position.Length == d.BoneCount)
-                    {
-                        overrideOffset = overrideCursor;
-                        overrideWeight = over.Weight;
-                        int count = d.BoneCount;
-                        for (int b = 0; b < count; b++)
-                            _overridePoses[overrideCursor + b] = new NativePose(over.Position[b], over.Scale[b], over.Rotation[b]);
-                        overrideCursor += count;
-                    }
                 }
-                _actorParams[i] = new ActorApplyParams
-                {
-                    BoneStart = d.BatchOffset,
-                    Alpha = item.Alpha,
-                    PresentInBuf1 = d.PresentInBuf1 ? (byte)1 : (byte)0,
-                    // lane B168: the retarget blended the game's globals at the drawn moment already
-                    Blend = blend && !item.Retarget ? (byte)1 : (byte)0,
-                    SkipApply = direct ? (byte)1 : (byte)0,
-                    OverrideOffset = overrideOffset,
-                    OverrideWeight = overrideWeight,
-                };
+                ap.PresentInBuf1 = d.PresentInBuf1 ? (byte)1 : (byte)0;
+                // lane B168: the retarget blended the game's globals at the drawn moment already
+                ap.Blend = blend && !item.Retarget ? (byte)1 : (byte)0;
+                _actorParams[i] = ap;
             }
 
             if (anyApply)
@@ -724,6 +736,8 @@ namespace FFXU.Runtime
                     AlignRotation = rig.AlignRotation,
                     AlignScale = rig.AlignScale,
                     AlignOffset = rig.AlignOffset,
+                    OverrideOffset = _actorParams[i].OverrideOffset,
+                    OverrideWeight = _actorParams[i].OverrideWeight,
                 };
                 d.PresentInBuf1 = false;
                 d.Decoded = item.Decoded;
@@ -791,6 +805,7 @@ namespace FFXU.Runtime
                 Bones = _retargetBones,
                 Buf0 = _retargetElemBuf0,
                 Buf1 = _retargetElemBuf1,
+                OverridePoses = _overridePoses,
                 GlobalRotation = _retargetRot,
                 GlobalPosition = _retargetPos,
                 GlobalScale = _retargetScale,

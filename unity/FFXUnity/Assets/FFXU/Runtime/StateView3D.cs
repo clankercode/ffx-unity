@@ -344,6 +344,7 @@ namespace FFXU.Runtime
             UpdateActors(view);
             BenchProbe.End("pose/actors_total", actorsProbe);
             AfterActors?.Invoke(this, view);
+            if (_directSocketProps.Count > 0) PlaceOnSockets(_directSocketProps);
             NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -679,6 +680,7 @@ namespace FFXU.Runtime
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             n.Bones = CreateBoneDriver(n.Instance!, n.GameModel, n.Model);
             n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed);
+            n.RetargetView = null;
             n.MappedTried = WantsMappedView();
             n.MappedView = n.MappedTried ? CreateMappedView(n) : null;
             if (n.MappedTried) AttachIdentityRetarget(n);
@@ -809,6 +811,7 @@ namespace FFXU.Runtime
             n.Blink = null;
             n.MappedTried = true;
             n.MappedView = null;
+            n.RetargetView = new Animation.RetargetRigView(n, driver, driver.Retarget);
             Debug.Log($"ffx retarget: {n.GameModel} shown as the stand-in humanoid ({rig.Mapped} mapped of {bones.Length} bones, "
                 + $"{rig.Elements.Length} game elements read, hips {Animation.StandInHumanoid.HipsMode} x{rig.HipsScale:F4})");
             return true;
@@ -1489,14 +1492,16 @@ namespace FFXU.Runtime
             public Looks.ModelDetail.ProceduralBlink? Blink;
             /// <summary>Lane B166: the rig-map view of a replacement (null: classic, the node itself answers).</summary>
             public Animation.RigMappedView? MappedView;
+            /// <summary>Lane B173: the rig view of a retargeted replacement (e.g. stand-in humanoid); active in either look.</summary>
+            public Animation.RetargetRigView? RetargetView;
             /// <summary>Whether <see cref="MappedView"/> was asked for (a node attached in Classic is asked on its first
             /// Remastered frame with the seam on).</summary>
             public bool MappedTried;
             /// <summary>Lane B166: the snapshot record this node was last placed from, and how it was blended.</summary>
             public Actor? Frame, FramePrevious;
             public float FrameAlpha = 1;
-            /// <summary>The seam a reader asks: the mapped view of a replacement, else this node (today's numbers).</summary>
-            public Animation.IRigView View => MappedView != null && !Looks.LiveLook.Classic ? MappedView : this;
+            /// <summary>The seam a reader asks: a retargeted replacement view, else the mapped view, else this node (today's numbers).</summary>
+            public Animation.IRigView View => RetargetView != null ? RetargetView : MappedView != null && !Looks.LiveLook.Classic ? MappedView : this;
             /// <summary>Lane B22: the hidden models last applied to <see cref="Instance"/>'s submeshes.</summary>
             public ulong HiddenApplied;
             public BodyOverride? Override;
@@ -1559,6 +1564,7 @@ namespace FFXU.Runtime
             bool mappedSeam = WantsMappedView();
             bool standIns = Animation.StandInHumanoid.Active;
             _socketProps.Clear();
+            _directSocketProps.Clear();
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
                 ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
                     !view.Cut && view.Previous != null, actorAlpha, reserveCur.World.Paused || reserveCur.Menus.EscMenu)
@@ -1741,7 +1747,7 @@ namespace FFXU.Runtime
             posed += _poseBatch.Execute();
             _posedFrame = Time.frameCount;
             if (_poseBatch.LastRetargeted > 0 && Animation.RetargetReport.On) ReportRetarget();
-            if (_socketProps.Count > 0) PlaceOnSockets();
+            if (_socketProps.Count > 0) PlaceOnSockets(_socketProps, deferDirect: true);
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
@@ -1948,6 +1954,11 @@ namespace FFXU.Runtime
         {
             position = default; rotation = Quaternion.identity;
             if (!_actors.TryGetValue(slot, out var n) || n.Frame is not { } a) return false;
+            if (n.Bones is { RetargetActive: true, Retarget: { Rig: { Identity: false } } st })
+            {
+                bool blend = st.LastBlend && st.LastAlpha < 1f;
+                return st.ElementFrame(element, n.Bones, a, blend ? n.FramePrevious : null, n.Bones.Decoded, st.LastAlpha, out position, out rotation);
+            }
             if (n.MappedView is { } mapped && !Looks.LiveLook.Classic)
             {
                 if (!mapped.ElementFrame(a, n.FramePrevious, n.FrameAlpha, element, out var frame)) return false;
@@ -1962,6 +1973,7 @@ namespace FFXU.Runtime
         internal int SocketPlaced { get; private set; }
         internal float SocketFarthest { get; private set; }
         private readonly List<ActorNode> _socketProps = new(8);
+        private readonly List<ActorNode> _directSocketProps = new(4);
         private readonly HashSet<string> _socketLogged = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
@@ -1989,13 +2001,20 @@ namespace FFXU.Runtime
         /// per-update cached attach relation at the retarget's own <c>LastBlend</c>/<c>LastAlpha</c> so props stay locked
         /// across motion cuts too. Classic never gets here: held weapons stay on the game's <c>Actor.World</c>.
         /// </summary>
-        private void PlaceOnSockets()
+        private void PlaceOnSockets(List<ActorNode> props, bool deferDirect = false)
         {
-            foreach (var prop in _socketProps)
+            foreach (var prop in props)
             {
                 if (prop.Frame is not { } w || !_actors.TryGetValue((ushort)w.Parent, out var holder)
                     || holder.Frame is not { } h || holder.Instance == null
                     || holder.Root == null || !holder.Root.activeInHierarchy) continue;
+                // Lane B173: when the holder has a Direct BodyOverride (ragdoll physics), its transforms are written in
+                // AfterActors; defer socket placement until right after AfterActors so held props follow on the same frame.
+                if (deferDirect && holder.Override is { Direct: true })
+                {
+                    _directSocketProps.Add(prop);
+                    continue;
+                }
                 // review (B168): a retargeted holder (the stand-in) has no mapped view; its frame comes from the retarget
                 var retarget = holder.Bones is { RetargetActive: true, Retarget: { Rig: { Identity: false } } st } ? st : null;
                 var mapped = holder.MappedView;
@@ -2009,7 +2028,7 @@ namespace FFXU.Runtime
                     var prev = blendProp ? holder.FramePrevious : null;
                     float alpha = blendProp ? retarget.LastAlpha : 1f;
                     long decoded = holder.Bones!.Decoded;
-                    if (!retarget.ElementFrame(w.ParentBone, holder.Bones!, h, retarget.LastBlend && retarget.LastAlpha < 1f ? holder.FramePrevious : null, decoded, retarget.LastAlpha, out var sockPos, out var sockRot)) continue;
+                    if (!retarget.ElementFrame(w.ParentBone, holder.Bones!, h, prev, decoded, alpha, out var sockPos, out var sockRot)) continue;
                     if (blendProp)
                     {
                         if (!retarget.GameElementWorldPose(w.ParentBone, holder.Bones!, holder.Root.transform, h, prev, decoded, alpha, out var handAt, out var handTurn)) continue;
@@ -2041,7 +2060,7 @@ namespace FFXU.Runtime
                         (mapped != null ? mapped.Game : retarget!.GameMap) is { } gm && Animation.RigSeam.NameOn(gm, w.ParentBone) is { Length: > 0 } name
                             ? name : "(via nearest)", moved));
             }
-            _socketProps.Clear();
+            props.Clear();
         }
 
         private readonly List<ushort> _groupSlots = new(8);
@@ -2312,10 +2331,12 @@ namespace FFXU.Runtime
             internal int BatchOffset { get; private set; }
             internal void AttachBatch(PoseBatch batch, int offset) { _batch = batch; BatchOffset = offset; HasBatchPose = true; }
             internal void DetachBatch() { _batch = null; BatchOffset = 0; }
-            /// <summary>Lane B169: reads the Burst retarget job's shown bone global pose (instance-root space) without touching Transforms.</summary>
+            /// <summary>Lane B173: true while a Direct BodyOverride owns this driver's bone Transforms (so job globals are stale).</summary>
+            internal bool DirectOverride;
+            /// <summary>Lane B169/B173: reads the Burst retarget job's shown bone global pose (instance-root space) without touching Transforms. Returns false while a Direct override owns the Transforms.</summary>
             internal bool TryReadRetargetGlobal(int bone, out Vector3 skelPosition, out Quaternion skelRotation)
             {
-                if (_batch != null && RetargetActive && bone >= 0 && bone < _bones.Length
+                if (_batch != null && RetargetActive && !DirectOverride && bone >= 0 && bone < _bones.Length
                     && _batch.TryReadRetargetGlobal(BatchOffset + bone, out var p, out var r))
                 {
                     skelPosition = p;
@@ -2325,6 +2346,36 @@ namespace FFXU.Runtime
                 skelPosition = default;
                 skelRotation = Quaternion.identity;
                 return false;
+            }
+            /// <summary>
+            /// Lane B173: composes the pure (pre-override) retargeted global pose of <paramref name="bone"/> in
+            /// instance-root space by walking its parent chain in the batch's present buffer (at most a handful of hops;
+            /// used only during a ragdoll return's weapon target calculation).
+            /// </summary>
+            internal bool TryReadPreOverrideGlobal(int bone, out Vector3 skelPosition, out Quaternion skelRotation)
+            {
+                skelPosition = default;
+                skelRotation = Quaternion.identity;
+                if (bone < 0 || bone >= _bones.Length || _decoded < 0) return false;
+                Span<int> chain = stackalloc int[64];
+                int len = 0;
+                for (int cur = bone; cur >= 0 && len < chain.Length; cur = _bones[cur].Parent)
+                    chain[len++] = cur;
+                Vector3 gp = Vector3.zero;
+                Quaternion gr = Quaternion.identity;
+                Vector3 gs = Vector3.one;
+                for (int k = len - 1; k >= 0; k--)
+                {
+                    int idx = chain[k];
+                    var p = CurrentPose(idx);
+                    if (!p.Solid) p = _rest[idx];
+                    gp += gr * Vector3.Scale(p.Position, gs);
+                    gr = gr * p.Rotation;
+                    gs = Vector3.Scale(gs, p.Scale);
+                }
+                skelPosition = gp;
+                skelRotation = gr;
+                return true;
             }
             /// <summary>Lane B169: reads a mapped element's already-decoded present and past poses from the batch buffers.</summary>
             internal bool TryReadRetargetElement(int slot, out Animation.RetargetElement present, out Animation.RetargetElement past)
@@ -2444,14 +2495,28 @@ namespace FFXU.Runtime
                 }
                 return _present[i];
             }
+            /// <summary>The game element driving bone <paramref name="i"/> (-1 if unmapped): classic element or retarget slot.</summary>
+            private int EffectiveElement(int i)
+            {
+                int e = _bones[i].Element;
+                if (e >= 0) return e;
+                if (RetargetActive && Retarget is { } st && i < st.Rig.Bones.Length)
+                {
+                    int slot = st.Rig.Bones[i].Slot;
+                    if (slot >= 0 && slot < st.Rig.Elements.Length) return st.Rig.Elements[slot];
+                }
+                return -1;
+            }
             /// <summary>The game's spread of the driven bones against the drawn one (<see cref="StateView3D.MeasureSize"/>).</summary>
             public Size? MeasureSize(Actor a, Actor? prev = null, float alpha = 1)
             {
                 var game = new List<Vector3>(); var drawn = new List<Vector3>(); var latest = new List<Vector3>();
                 float travel = 0; int moved = 0;
                 bool blend = prev != null && prev.Bones.Count == a.Bones.Count && alpha < 1;
-                foreach (var (target, _, element, _, _, _) in _bones)
+                for (int i = 0; i < _bones.Length; i++)
                 {
+                    var target = _bones[i].Target;
+                    int element = EffectiveElement(i);
                     if (element < 0 || element >= a.Bones.Count || target == null) continue;
                     var m = a.Bones[element].Matrix;
                     var global = RowMajor(m);
@@ -2501,7 +2566,7 @@ namespace FFXU.Runtime
                     {
                         if (!CurrentPose(i).Solid) continue;
                         // lane B22: a bone the game hides (a zero matrix) is posed too, shrunk to a point: not a reference
-                        int e = _bones[i].Element;
+                        int e = EffectiveElement(i);
                         if (e < 0 || e >= a.Bones.Count || !new Pose(RowMajor(a.Bones[e].Matrix)).Solid) continue;
                         int depth = 0;
                         for (var t = _bones[i].Target; t != null && t != root; t = t.parent) depth++;
