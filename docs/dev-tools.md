@@ -1128,6 +1128,10 @@ one run) brings back B154's feathered dark band in Remastered; Classic never has
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
+  Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
+  the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
+  draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
+  `--blitz-cost=S`, the test line's frame cost is measured too (`cost subtitle-band` or `cost subtitle-clear`).
 
 ## Character rig maps (lane B156)
 

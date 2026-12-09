@@ -893,6 +893,13 @@ namespace FFXU.Runtime.UI
         /// <c>--old-message-place</c>: ignore the TO window rectangle in battle (before lane B47), for comparison runs.
         /// </summary>
         private static readonly bool OldPlace = GameSettings.Flag("old-message-place");
+        /// <summary>
+        /// Lane B184: <c>--old-battle-subtitle</c>: battle subtitles in the plate again (before lane B184), for before and
+        /// after pictures from one build.
+        /// </summary>
+        private static readonly bool OldBattlePlate = GameSettings.Flag("old-battle-subtitle");
+        private static bool BareHere(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
+            !(OldBattlePlate && battle) && IsBare(battle, frame, options);
         private double _lastRender = -1;
 
         internal void Render(Snapshot snap, UiText text, uint hidden = 0)
@@ -940,7 +947,7 @@ namespace FFXU.Runtime.UI
                     && UsesGamePitch(blitz, layout.Body, layout.Options.Length);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
-                    GameVerticalPadding(frame.Kind, pitchView, IsBare(snap.World.Battle, frame, layout.Options.Length)));
+                    GameVerticalPadding(frame.Kind, pitchView, BareHere(snap.World.Battle, frame, layout.Options.Length)));
                 Ui.Text(w.Body, w.Pitched ? w.PitchTag + layout.Body : layout.Body);
                 Ui.Show(w.Body, layout.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
@@ -961,7 +968,7 @@ namespace FFXU.Runtime.UI
                 w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
                     ? frame.Anchor : -1;
                 // Lane B154: no plate where the game draws none (its window kind), in every room
-                w.SetBare(!OldPlace && IsBare(snap.World.Battle, frame, layout.Options.Length));
+                w.SetBare(!OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length));
                 w.SyncBand();
                 // Lane B164: outside blitzball, place borderless field labels (route-map place names on
                 // swin02/slik00) inside the centred 16:9 painting rect so they stay aligned at 21:9.
