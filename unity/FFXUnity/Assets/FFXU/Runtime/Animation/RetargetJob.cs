@@ -143,15 +143,18 @@ namespace FFXU.Runtime.Animation
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalPosition;
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalScale;
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Output;
+        /// <summary>
+        /// Lane B203 (review): per batch bone, 1 when it or an ancestor crossed a collapse or a hand flip this frame, so
+        /// its descendants snap in lockstep while solid children of a permanently hidden bone still blend. Each task
+        /// writes only its own bones' slice, for any skeleton size (a fixed 256-bit register set made every bone past
+        /// 256 under a hidden or tiny parent step at the update rate).
+        /// </summary>
+        [NativeDisableParallelForRestriction] public NativeArray<byte> TransSnap;
 
         public void Execute(int index)
         {
             var task = Tasks[index];
             quaternion kInv = math.inverse(task.AlignRotation);
-            // Lane B203: per-bone bitset (up to 256 bones in registers, zero alloc) for ancestors that transitioned
-            // across a collapse or hand flip this frame, so descendants snap in lockstep without forcing solid children
-            // of a permanently hidden bone to step at 30 Hz.
-            ulong transSnap0 = 0ul, transSnap1 = 0ul, transSnap2 = 0ul, transSnap3 = 0ul;
             for (int i = 0; i < task.BoneCount; i++)
             {
                 int bi = task.BoneStart + i;
@@ -166,9 +169,7 @@ namespace FFXU.Runtime.Animation
                     pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
                     parentSnapOnly = Output[p].Solid == NativePose.SnapOnly
                         || PoseBlend.NeedsSnapDet(ps.x * ps.y * ps.z);
-                    parentTransSnap = b.Parent < 256
-                        ? GetBit(transSnap0, transSnap1, transSnap2, transSnap3, b.Parent)
-                        : parentSnapOnly;
+                    parentTransSnap = TransSnap[p] != 0;
                 }
                 quaternion rot;
                 float3 pos, scale;
@@ -216,7 +217,7 @@ namespace FFXU.Runtime.Animation
                     scale = ps * b.RestScale;
                 }
                 GlobalRotation[bi] = rot; GlobalPosition[bi] = pos; GlobalScale[bi] = scale;
-                if (boneTransSnap && i < 256) SetBit(ref transSnap0, ref transSnap1, ref transSnap2, ref transSnap3, i);
+                TransSnap[bi] = boneTransSnap ? (byte)1 : (byte)0;
 
                 quaternion prInv = math.inverse(pr);
                 Output[bi] = new NativePose
@@ -302,23 +303,6 @@ namespace FFXU.Runtime.Animation
                     GlobalScale[bi] = ps * blended.Scale;
                 }
             }
-        }
-
-        private static bool GetBit(ulong m0, ulong m1, ulong m2, ulong m3, int i)
-        {
-            int word = i >> 6;
-            ulong mask = 1ul << (i & 63);
-            return word switch { 0 => (m0 & mask) != 0, 1 => (m1 & mask) != 0, 2 => (m2 & mask) != 0, _ => (m3 & mask) != 0 };
-        }
-
-        private static void SetBit(ref ulong m0, ref ulong m1, ref ulong m2, ref ulong m3, int i)
-        {
-            int word = i >> 6;
-            ulong mask = 1ul << (i & 63);
-            if (word == 0) m0 |= mask;
-            else if (word == 1) m1 |= mask;
-            else if (word == 2) m2 |= mask;
-            else m3 |= mask;
         }
 
         /// <summary>The element in <paramref name="slot"/> at the drawn moment: the two updates blended at Alpha when both

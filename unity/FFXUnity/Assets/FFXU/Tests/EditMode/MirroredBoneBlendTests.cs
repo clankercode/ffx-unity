@@ -240,6 +240,7 @@ namespace FFXU.Tests.EditMode
             var gPos = new NativeArray<float3>(2, Allocator.TempJob);
             var gScale = new NativeArray<float3>(2, Allocator.TempJob);
             var output = new NativeArray<NativePose>(2, Allocator.TempJob);
+            var transSnap = new NativeArray<byte>(2, Allocator.TempJob);
             try
             {
                 has[0] = 1; has[1] = 1;
@@ -284,7 +285,7 @@ namespace FFXU.Tests.EditMode
                     new RetargetJob
                     {
                         Tasks = tasks, Bones = bones, Buf0 = buf0, Buf1 = buf1, OverridePoses = overrides,
-                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output,
+                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output, TransSnap = transSnap,
                     }.Run(1);
                 }
 
@@ -342,7 +343,7 @@ namespace FFXU.Tests.EditMode
             {
                 decodeTasks.Dispose(); raw.Dispose(); has.Dispose(); buf0.Dispose(); buf1.Dispose();
                 tasks.Dispose(); bones.Dispose(); overrides.Dispose();
-                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose();
+                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose(); transSnap.Dispose();
             }
         }
 
@@ -358,6 +359,7 @@ namespace FFXU.Tests.EditMode
             var gPos = new NativeArray<float3>(2, Allocator.TempJob);
             var gScale = new NativeArray<float3>(2, Allocator.TempJob);
             var output = new NativeArray<NativePose>(2, Allocator.TempJob);
+            var transSnap = new NativeArray<byte>(2, Allocator.TempJob);
             try
             {
                 bones[0] = new RetargetBone
@@ -391,7 +393,7 @@ namespace FFXU.Tests.EditMode
                     new RetargetJob
                     {
                         Tasks = tasks, Bones = bones, Buf0 = buf0, Buf1 = buf1, OverridePoses = overrides,
-                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output,
+                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output, TransSnap = transSnap,
                     }.Run(1);
                 }
 
@@ -421,7 +423,7 @@ namespace FFXU.Tests.EditMode
             finally
             {
                 buf0.Dispose(); buf1.Dispose(); tasks.Dispose(); bones.Dispose(); overrides.Dispose();
-                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose();
+                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose(); transSnap.Dispose();
             }
         }
 
@@ -437,6 +439,7 @@ namespace FFXU.Tests.EditMode
             var gPos = new NativeArray<float3>(2, Allocator.TempJob);
             var gScale = new NativeArray<float3>(2, Allocator.TempJob);
             var output = new NativeArray<NativePose>(2, Allocator.TempJob);
+            var transSnap = new NativeArray<byte>(2, Allocator.TempJob);
             try
             {
                 bones[0] = new RetargetBone
@@ -464,7 +467,7 @@ namespace FFXU.Tests.EditMode
                     new RetargetJob
                     {
                         Tasks = tasks, Bones = bones, Buf0 = buf0, Buf1 = buf1, OverridePoses = overrides,
-                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output,
+                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output, TransSnap = transSnap,
                     }.Run(1);
                 }
 
@@ -499,7 +502,80 @@ namespace FFXU.Tests.EditMode
             finally
             {
                 buf0.Dispose(); buf1.Dispose(); tasks.Dispose(); bones.Dispose(); overrides.Dispose();
-                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose();
+                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose(); transSnap.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// B203 review: the snap marks are per bone for any skeleton size. A replacement (ShrinkHidden off) whose root
+        /// element the game keeps hidden on both updates, a chain of 300 rest bones under it, and at index 301 a solid
+        /// bone that moves: it blends (the 256-bit register set made every bone past 256 under a hidden parent step at
+        /// the update rate). When the root's element turns hidden this frame, the same far bone snaps with it.
+        /// </summary>
+        [Test]
+        public void RetargetJobBlendsSolidBonesPast256UnderAHiddenRootAndStillPropagatesATransition()
+        {
+            const int n = 302;
+            var buf0 = new NativeArray<RetargetElement>(2, Allocator.TempJob);
+            var buf1 = new NativeArray<RetargetElement>(2, Allocator.TempJob);
+            var tasks = new NativeArray<RetargetTask>(1, Allocator.TempJob);
+            var bones = new NativeArray<RetargetBone>(n, Allocator.TempJob);
+            var overrides = new NativeArray<NativePose>(1, Allocator.TempJob);
+            var gRot = new NativeArray<quaternion>(n, Allocator.TempJob);
+            var gPos = new NativeArray<float3>(n, Allocator.TempJob);
+            var gScale = new NativeArray<float3>(n, Allocator.TempJob);
+            var output = new NativeArray<NativePose>(n, Allocator.TempJob);
+            var transSnap = new NativeArray<byte>(n, Allocator.TempJob);
+            try
+            {
+                for (int i = 0; i < n; i++)
+                    bones[i] = new RetargetBone
+                    {
+                        Parent = i - 1, Slot = -1, AimSlot = -1, Offset = quaternion.identity,
+                        RestRotation = quaternion.identity, RestScale = new float3(1f),
+                        PositionScale = 1f, FollowBone = -1, FollowRotOffset = quaternion.identity,
+                    };
+                var root = bones[0]; root.Slot = 0; bones[0] = root;
+                var far = bones[n - 1]; far.Slot = 1; far.PositionFromGame = 1; far.ScaleFromGame = 1; bones[n - 1] = far;
+                var hidden = new RetargetElement
+                {
+                    Rotation = quaternion.identity, Scale = new float3(StateView3D.BoneDriver.HiddenScale), Has = 1, Hidden = 1, Snap = 1,
+                };
+                var solid = new RetargetElement { Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+                buf0[1] = new RetargetElement { Position = new float3(1f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+                buf1[1] = new RetargetElement { Position = new float3(3f, 0f, 0f), Rotation = quaternion.identity, Scale = new float3(1f), Has = 1 };
+
+                float RunAt(float alpha)
+                {
+                    tasks[0] = new RetargetTask
+                    {
+                        BoneStart = 0, BoneCount = n, ElementStart = 0, ElementCount = 2,
+                        Alpha = alpha, PresentInBuf1 = 1, Blend = 1, ShrinkHidden = 0,
+                        AlignRotation = quaternion.identity, AlignScale = 1f, AlignOffset = float3.zero,
+                        OverrideOffset = -1,
+                    };
+                    new RetargetJob
+                    {
+                        Tasks = tasks, Bones = bones, Buf0 = buf0, Buf1 = buf1, OverridePoses = overrides,
+                        GlobalRotation = gRot, GlobalPosition = gPos, GlobalScale = gScale, Output = output, TransSnap = transSnap,
+                    }.Run(1);
+                    return gPos[n - 1].x;
+                }
+
+                // the root hidden on both updates: a permanent hide, not a transition; the far bone blends
+                buf0[0] = hidden; buf1[0] = hidden;
+                Assert.AreEqual(1.5f, RunAt(0.25f), 1e-4f, "bone 301 under a permanently hidden root blends at t=0.25");
+                Assert.AreEqual(2.5f, RunAt(0.75f), 1e-4f, "bone 301 under a permanently hidden root blends at t=0.75");
+
+                // the root turns hidden this frame: a transition; the far bone snaps with it, past bone 256 too
+                buf0[0] = solid; buf1[0] = hidden;
+                Assert.AreEqual(1f, RunAt(0.25f), 1e-4f, "bone 301 snaps with its root's transition at t=0.25");
+                Assert.AreEqual(3f, RunAt(0.75f), 1e-4f, "bone 301 snaps with its root's transition at t=0.75");
+            }
+            finally
+            {
+                buf0.Dispose(); buf1.Dispose(); tasks.Dispose(); bones.Dispose(); overrides.Dispose();
+                gRot.Dispose(); gPos.Dispose(); gScale.Dispose(); output.Dispose(); transSnap.Dispose();
             }
         }
 

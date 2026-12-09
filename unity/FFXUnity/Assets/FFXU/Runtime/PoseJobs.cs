@@ -472,6 +472,8 @@ namespace FFXU.Runtime
         private NativeArray<byte> _retargetHasElement;
         private NativeArray<quaternion> _retargetRot;
         private NativeArray<float3> _retargetPos, _retargetScale;
+        // lane B203 review: per batch bone, whether it or an ancestor snapped across a hand flip or collapse this frame
+        private NativeArray<byte> _retargetTransSnap;
         private bool _rosterHasRetarget;
         private int _totalRetargetElements;
         /// <summary>For the checks: characters the last frame retargeted.</summary>
@@ -954,6 +956,7 @@ namespace FFXU.Runtime
                 GlobalPosition = _retargetPos,
                 GlobalScale = _retargetScale,
                 Output = _buf0,
+                TransSnap = _retargetTransSnap,
             };
             var handle = job.Schedule(count, 1, dep);
             if (clipCount > 0)
@@ -1107,6 +1110,7 @@ namespace FFXU.Runtime
                 EnsureExact(ref _retargetRot, total);
                 EnsureExact(ref _retargetPos, total);
                 EnsureExact(ref _retargetScale, total);
+                EnsureExact(ref _retargetTransSnap, total);
                 int elemCap = Math.Max(1, totalRetargetElems);
                 EnsureExact(ref _retargetElemBuf0, elemCap);
                 EnsureExact(ref _retargetElemBuf1, elemCap);
@@ -1275,6 +1279,7 @@ namespace FFXU.Runtime
             if (_retargetRot.IsCreated) _retargetRot.Dispose();
             if (_retargetPos.IsCreated) _retargetPos.Dispose();
             if (_retargetScale.IsCreated) _retargetScale.Dispose();
+            if (_retargetTransSnap.IsCreated) _retargetTransSnap.Dispose();
             if (_clipTasks.IsCreated) _clipTasks.Dispose();
             if (_clipTrack.IsCreated) _clipTrack.Dispose();
             if (_clipGlobal.IsCreated) _clipGlobal.Dispose();
