@@ -431,6 +431,47 @@ namespace FFXU.Tests
             Assert.That(bal.MaxReflect, Is.LessThan(bright.MaxReflect));
         }
 
+        // ---- lane B159 (missing-geometry): baked reflection classification --------------------------------------------
+
+        [Test]
+        public void BakedReflectionNeverHidesAboveWaterBuildingsOrShips()
+        {
+            // ptkl02 hut (y=[-9.2, 85.3], water=5.3): extends 80 units above water with 1 mirrored seabed tri
+            var hut = new Bounds();
+            hut.SetMinMax(new Vector3(-104, -9.2f, -246), new Vector3(23, 85.3f, -124));
+            Assert.That(WaterRules.IsBakedReflection(hut, 5.3f, 1, 1), Is.False, "above-water building must never be hidden");
+
+            // ptkl02 ship (y=[-34.3, 146.8], water=5.7): 34 seabed tris total across submeshes, only 2 mirrored
+            var ship = new Bounds();
+            ship.SetMinMax(new Vector3(-487, -34.3f, -289), new Vector3(-73, 146.8f, 0));
+            Assert.That(WaterRules.IsBakedReflection(ship, 5.7f, 34, 2), Is.False, "above-water ship must never be hidden");
+
+            // znkd03 combined bridge + reflection (y=[-87, 86.8], water=0): 100% mirrored below water, but above-water half is real scenery
+            var bridge = new Bounds();
+            bridge.SetMinMax(new Vector3(-100, -87f, -100), new Vector3(100, 86.8f, 100));
+            Assert.That(WaterRules.IsBakedReflection(bridge, 0f, 76, 76), Is.False, "combined above/below mesh must never hide its above-water geometry");
+
+            // tiny underwater coincidence (bika00: 3 seabed tris total)
+            var tiny = new Bounds();
+            tiny.SetMinMax(new Vector3(-10, -20f, -10), new Vector3(10, -6f, 10));
+            Assert.That(WaterRules.IsBakedReflection(tiny, -3.2f, 3, 3), Is.False, "below minimum triangle count");
+
+            // triangle-weighted share below threshold (even if one submesh was 100%)
+            var mixedUnderwater = new Bounds();
+            mixedUnderwater.SetMinMax(new Vector3(-100, -50f, -100), new Vector3(100, 0f, 100));
+            Assert.That(WaterRules.IsBakedReflection(mixedUnderwater, 5f, 34, 2), Is.False, "low overall mirrored ratio");
+
+            // klyt00 genuine upside-down reflection (y=[-199.8, 11.2], water=11.5, 196/200 mirrored)
+            var klytReflection = new Bounds();
+            klytReflection.SetMinMax(new Vector3(-200, -199.8f, -200), new Vector3(200, 11.2f, 200));
+            Assert.That(WaterRules.IsBakedReflection(klytReflection, 11.5f, 200, 196), Is.True, "genuine klyt00 baked reflection stays hidden");
+
+            // znkd10 genuine upside-down reflection (y=[-448.4, 0.0], water=0.0, 21/21 mirrored)
+            var znkdReflection = new Bounds();
+            znkdReflection.SetMinMax(new Vector3(-300, -448.4f, -300), new Vector3(300, 0f, 300));
+            Assert.That(WaterRules.IsBakedReflection(znkdReflection, 0f, 21, 21), Is.True, "genuine znkd10 baked reflection stays hidden");
+        }
+
         // ---- lane B164 (water-edges): outer sea surrounds & seamless horizon blend ------------------------------------
 
         [Test]
