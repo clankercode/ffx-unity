@@ -147,6 +147,30 @@ namespace FFXU.Tests.EditMode
             Assert.That(wraps, Is.EqualTo(1));
         }
 
+        [Test]
+        public void AShortLoopStepsForwardAtEveryPhase()
+        {
+            // the game's step between two updates is its speed over the span: a 6-frame loop stepping 4 frames (5 → 3) is a
+            // step forward past half its length, and a 4-frame loop stepping 4 shows no change in the frame number at all
+            var reg = Reg(Swing(frames: 24));
+            var task = new ClipLayerTask();
+            float worst = 0f;
+            foreach (var (length, step) in new[] { (24f, 0f), (24f, 1f), (24f, 4f), (8f, 4f), (6f, 4f), (4f, 4f), (2f, 4f), (3f, 2f) })
+            {
+                for (int f0 = 0; f0 < (int)length; f0++)
+                {
+                    float f1 = (f0 + step) % length;
+                    var st = new ClipLayerState();
+                    foreach (float alpha in new[] { 0f, 0.5f, 1f })
+                    {
+                        st.Plan(reg, Motion(0x1093, f1, length: length), Motion(0x1093, f0, length: length), 1, alpha, false, step, ref task);
+                        worst = Math.Max(worst, Math.Abs(st.LastGameFrame - (f0 + step * alpha)));
+                    }
+                }
+            }
+            Assert.That(worst, Is.LessThan(1e-3f), $"a phase stepped back or stood still (worst {worst:F2} game frames)");
+        }
+
         // ---- the cross-fade ----
 
         private static ClipOverrides.Registration Reg(AnimClip clip, int blend = 0)
