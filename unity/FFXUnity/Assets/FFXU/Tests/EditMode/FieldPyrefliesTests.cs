@@ -458,4 +458,46 @@ public sealed class FieldPyrefliesTests
             prevX = snap[0].FlyPos.x;
         }
     }
+
+    [Test]
+    public void NonPyreflyRoomsAndNonPyreflyDrawsSkipIdLookupsAndPass2MatchesKeyChange()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        var field = new FieldPyreflies(smoke, () => false);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+
+        // Non-pyrefly room (bsil00): no wisps -> idOf is never called and ProgramCount stays 0
+        var emptyRoom = new EffectDrawView.Frame();
+        var emptyIds = new List<string>();
+        IntroFireTests.AddSyntheticPyreflyQuad(emptyRoom, emptyIds, "bsil00-fp1", (0x11uL << 32) | 1u, Genk01Orb, Vector3.zero, 1f, Color.white);
+        IntroFireTests.AddSyntheticPyreflyQuad(emptyRoom, emptyIds, "bsil00-fp2", (0x12uL << 32) | 1u, SharedCore, Vector3.right, 1f, Color.white);
+        int idCalls = 0;
+        field.EnterLevel("/map/bsil/bsil00/", smoke);
+        field.Step(emptyRoom, i => { idCalls++; return emptyIds[i]; }, 10u, 1f, false, smoke, drawRevision: 1);
+        Assert.That(idCalls, Is.EqualTo(0), "non-pyrefly room skips idOf completely");
+        Assert.That(field.ProgramCount, Is.EqualTo(0));
+
+        // Pyrefly room: Pass 2 matches a fly whose Hi32 key changed within the nearest-centre gate, keeping StableId/continuity
+        field.EnterLevel("/map/genk/genk01/", smoke);
+        var f1 = Genk01Capture(Vector3.zero);
+        field.Step(f1.Frame, i => f1.Ids[i], 20u, 0f, false, smoke, drawRevision: 2);
+        Assert.That(field.ActiveFlyCount, Is.EqualTo(2));
+
+        var f2 = new EffectDrawView.Frame();
+        var ids2 = new List<string>();
+        // Same positions + small step, DIFFERENT Hi32 keys so Pass 1 misses and Pass 2 compact list must match both
+        IntroFireTests.AddSyntheticPyreflyQuad(f2, ids2, "genk01-fp7", (0x901uL << 32) | 1u, Genk01Core, new Vector3(-1099.6f, 20.1f, -650f), 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+        IntroFireTests.AddSyntheticPyreflyQuad(f2, ids2, "genk01-fp7", (0x901uL << 32) | 2u, Genk01Wisp, new Vector3(-1099.6f, 20.1f, -650f), 0.5f, new Color(0.2f, 0.8f, 0.6f, 0.4f));
+        IntroFireTests.AddSyntheticPyreflyQuad(f2, ids2, "genk01-fp9", (0x903uL << 32) | 1u, Genk01Wisp, new Vector3(-1089.6f, 22.1f, -645f), 0.9f, new Color(0.3f, 0.9f, 0.7f, 0.6f));
+        IntroFireTests.AddSyntheticPyreflyQuad(f2, ids2, "genk01-fp9", (0x902uL << 32) | 1u, Genk01Orb, new Vector3(-1095f, 18f, -640f), 1.2f, new Color(0.9f, 0.3f, 0.6f, 0.8f));
+        int orbIdCalls = 0;
+        field.Step(f2, i => { if (i == 3) orbIdCalls++; return ids2[i]; }, 21u, 0f, false, smoke, drawRevision: 3);
+        Assert.That(orbIdCalls, Is.EqualTo(0), "non-pyrefly orb texture never invokes idOf");
+        Assert.That(field.ActiveFlyCount, Is.EqualTo(2), "Pass 2 matched both flies without spawning duplicates");
+        var snap = new PyreflyCardTracker.TrackedSnapshot[8];
+        Assert.That(field.CopyTrackedSnapshot(snap), Is.EqualTo(2));
+        for (int i = 0; i < 2; i++)
+            Assert.That((snap[i].CardPos - snap[i].CardPrevPos).magnitude, Is.GreaterThan(0.3f), "Pass 2 preserved PrevPos continuity");
+    }
 }

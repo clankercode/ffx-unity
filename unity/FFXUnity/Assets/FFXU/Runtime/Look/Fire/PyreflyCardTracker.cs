@@ -129,6 +129,7 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly bool _evictWhenFull, _allowUnkeyed;
         private readonly Func<string?, int> _programOf;
         private readonly Func<string?, string?, DrawKind> _kindOf;
+        private readonly Func<string?, bool>? _mayMatchTexture;
         private readonly uint _seedSalt;
         private readonly GroupAccum[] _groups;
         private readonly ObservedCard[] _observed;
@@ -137,6 +138,8 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly TrackedFly[] _tracked;
         private readonly bool[] _obsMatched;
         private readonly bool[] _trkMatched;
+        private readonly int[] _unmatchedTrk;
+        private readonly int[] _unmatchedObs;
         private readonly PyreSmoke.PlacedFlyHandle[] _retiredHandles;
         // lane B197: which draws made which card. A keyed draw's group (-1: none), each group's observed card (-1: none),
         // each observed card's tracked slot (-1: none, the tracker was full); an unkeyed draw's own observed cards.
@@ -161,7 +164,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// that finds every slot taken is left untracked (<see cref="DrawTracked"/> false: the game draws it).
         /// </summary>
         internal PyreflyCardTracker(int capacity, int maxObserved, bool evictWhenFull,
-            Func<string?, int> programOf, Func<string?, string?, DrawKind> kindOf, uint seedSalt, bool allowUnkeyed = true)
+            Func<string?, int> programOf, Func<string?, string?, DrawKind> kindOf, uint seedSalt,
+            bool allowUnkeyed = true, Func<string?, bool>? mayMatchTexture = null)
         {
             _maxTracked = Math.Max(1, capacity);
             _maxObserved = Math.Max(1, maxObserved);
@@ -169,6 +173,7 @@ namespace FFXU.Runtime.Looks.Fire
             _allowUnkeyed = allowUnkeyed;
             _programOf = programOf;
             _kindOf = kindOf;
+            _mayMatchTexture = mayMatchTexture;
             _seedSalt = seedSalt;
             _groups = new GroupAccum[_maxObserved];
             _observed = new ObservedCard[_maxObserved];
@@ -176,6 +181,8 @@ namespace FFXU.Runtime.Looks.Fire
             _tracked = new TrackedFly[_maxTracked];
             _obsMatched = new bool[_maxObserved];
             _trkMatched = new bool[_maxTracked];
+            _unmatchedTrk = new int[_maxTracked];
+            _unmatchedObs = new int[_maxObserved];
             _retiredHandles = new PyreSmoke.PlacedFlyHandle[_maxTracked];
             _groupObs = new int[_maxObserved];
             _obsSlot = new int[_maxObserved];
@@ -213,6 +220,7 @@ namespace FFXU.Runtime.Looks.Fire
             _activeCount = 0;
             _observedCount = 0;
             _retiredCount = 0;
+            _refused = 0;
             _hasLastUpdate = false;
         }
 
@@ -251,6 +259,7 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 var d = frame.Draws[i];
                 if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                if (_mayMatchTexture != null && !_mayMatchTexture(d.Texture)) continue;
                 string? id = idOf(i);
                 int progIdx = _programOf(id);
                 if (progIdx < 0) continue;
@@ -484,40 +493,52 @@ namespace FFXU.Runtime.Looks.Fire
                     }
                 }
 
-                // Pass 2: velocity-predicted globally-closest nearest-centre within same ProgIdx.
-                while (true)
+                // Pass 2: velocity-predicted globally-closest nearest-centre within same ProgIdx,
+                // over compact unmatched lists (0 work when Pass 1 matched every live fly).
+                int uTrk = 0;
+                for (int ti = 0; ti < _maxTracked; ti++)
+                    if (_tracked[ti].Active && !_trkMatched[ti]) _unmatchedTrk[uTrk++] = ti;
+                int uObs = 0;
+                if (uTrk > 0)
+                    for (int oi = 0; oi < obsCount; oi++)
+                        if (!_obsMatched[oi]) _unmatchedObs[uObs++] = oi;
+                while (uTrk > 0 && uObs > 0)
                 {
-                    int bestTi = -1;
-                    int bestOi = -1;
+                    int bestUi = -1;
+                    int bestUj = -1;
                     float bestDistSq = float.MaxValue;
-                    for (int ti = 0; ti < _maxTracked; ti++)
+                    for (int ui = 0; ui < uTrk; ui++)
                     {
+                        int ti = _unmatchedTrk[ui];
                         ref readonly var t = ref _tracked[ti];
-                        if (!t.Active || _trkMatched[ti]) continue;
                         uint gap = ComputeGap(t.LastSeenUpdate, captureUpdate);
                         Vector3 pred = t.HasPrev ? t.CurPos + t.Velocity * gap : t.CurPos;
                         float nnGate = Mathf.Min(MaxNnGate, BaseNnGate * gap);
                         float nnGateSq = nnGate * nnGate;
                         float rawGate = Mathf.Min(MaxHi32WarpGate, 3.0f * gap);
                         float rawGateSq = rawGate * rawGate;
-                        for (int oi = 0; oi < obsCount; oi++)
+                        for (int uj = 0; uj < uObs; uj++)
                         {
-                            if (_obsMatched[oi]) continue;
+                            int oi = _unmatchedObs[uj];
                             ref readonly var o = ref _observed[oi];
                             if (o.ProgIdx != t.ProgIdx) continue;
                             float d2 = (o.HeadPos - pred).sqrMagnitude;
                             if (d2 > nnGateSq || d2 >= bestDistSq) continue;
                             if ((o.HeadPos - t.CurPos).sqrMagnitude > rawGateSq) continue;
                             bestDistSq = d2;
-                            bestTi = ti;
-                            bestOi = oi;
+                            bestUi = ui;
+                            bestUj = uj;
                         }
                     }
-                    if (bestTi < 0) break;
+                    if (bestUi < 0) break;
+                    int bestTi = _unmatchedTrk[bestUi];
+                    int bestOi = _unmatchedObs[bestUj];
                     ApplyMatch(ref _tracked[bestTi], in _observed[bestOi], captureUpdate);
                     _trkMatched[bestTi] = true;
                     _obsMatched[bestOi] = true;
                     _obsSlot[bestOi] = bestTi;
+                    _unmatchedTrk[bestUi] = _unmatchedTrk[--uTrk];
+                    _unmatchedObs[bestUj] = _unmatchedObs[--uObs];
                 }
             }
 
@@ -618,35 +639,46 @@ namespace FFXU.Runtime.Looks.Fire
                 }
             }
 
+            int uTrk = 0;
+            for (int ti = 0; ti < _maxTracked; ti++)
+                if (_tracked[ti].Active && !_trkMatched[ti]) _unmatchedTrk[uTrk++] = ti;
+            int uObs = 0;
+            if (uTrk > 0)
+                for (int oi = 0; oi < obsCount; oi++)
+                    if (!_obsMatched[oi]) _unmatchedObs[uObs++] = oi;
             float nnGateSq = BaseNnGate * BaseNnGate;
-            while (true)
+            while (uTrk > 0 && uObs > 0)
             {
-                int bestTi = -1, bestOi = -1;
+                int bestUi = -1, bestUj = -1;
                 float bestDistSq = float.MaxValue;
-                for (int ti = 0; ti < _maxTracked; ti++)
+                for (int ui = 0; ui < uTrk; ui++)
                 {
+                    int ti = _unmatchedTrk[ui];
                     ref readonly var t = ref _tracked[ti];
-                    if (!t.Active || _trkMatched[ti]) continue;
-                    for (int oi = 0; oi < obsCount; oi++)
+                    for (int uj = 0; uj < uObs; uj++)
                     {
-                        if (_obsMatched[oi]) continue;
+                        int oi = _unmatchedObs[uj];
                         ref readonly var o = ref _observed[oi];
                         if (o.ProgIdx != t.ProgIdx) continue;
                         float d2 = (o.HeadPos - t.CurPos).sqrMagnitude;
                         if (d2 > nnGateSq || d2 >= bestDistSq) continue;
                         bestDistSq = d2;
-                        bestTi = ti;
-                        bestOi = oi;
+                        bestUi = ui;
+                        bestUj = uj;
                     }
                 }
-                if (bestTi < 0) break;
+                if (bestUi < 0) break;
+                int bestTi = _unmatchedTrk[bestUi];
+                int bestOi = _unmatchedObs[bestUj];
                 _trkMatched[bestTi] = true;
                 _obsMatched[bestOi] = true;
                 _obsSlot[bestOi] = bestTi;
+                _unmatchedTrk[bestUi] = _unmatchedTrk[--uTrk];
+                _unmatchedObs[bestUj] = _unmatchedObs[--uObs];
             }
         }
 
-        internal void ClearDraws() => _drawCount = 0;
+        internal void ClearDraws() { _drawCount = 0; _observedCount = 0; _refused = 0; }
 
         internal int CopyTrackedSnapshot(TrackedSnapshot[] dst)
         {
