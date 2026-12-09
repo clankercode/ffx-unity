@@ -758,22 +758,36 @@ namespace FFXU.Runtime.Saves
         /// <summary>The book's slots, newest first (the owner, 2026-12-04: "Newest should be at the top"): by the
         /// file's last write, then by the higher slot number. One file-system stat per slot and no reads, so a list of
         /// 1,000 saves still indexes at once on a worker.</summary>
-        public List<int> IndexSlotsNewestFirst(bool classic)
+        public List<int> IndexSlotsNewestFirst(bool classic) => IndexSlotsNewestFirstTimed(classic).ConvertAll(s => s.Slot);
+
+        /// <summary><see cref="IndexSlotsNewestFirst"/> with each slot's last write (UTC ticks; 0: unknown), so the
+        /// Anywhere tab can mix the numbered saves with the quick saves by time (lane B187).</summary>
+        public List<(int Slot, long Ticks)> IndexSlotsNewestFirstTimed(bool classic)
         {
             lock (_gate)
             {
-                if (StockDirectory(classic) is not { } directory) return new List<int>();
-                var slots = SlotNumbers(directory);
-                var written = new Dictionary<int, long>(slots.Count);
-                foreach (int slot in slots)
+                var result = new List<(int Slot, long Ticks)>();
+                if (StockDirectory(classic) is not { } directory) return result;
+                foreach (int slot in SlotNumbers(directory))
                 {
-                    try { written[slot] = System.IO.File.GetLastWriteTimeUtc(SlotPath(directory, slot)).Ticks; }
-                    catch (IOException) { written[slot] = 0; }
-                    catch (UnauthorizedAccessException) { written[slot] = 0; }
+                    long ticks;
+                    try { ticks = System.IO.File.GetLastWriteTimeUtc(SlotPath(directory, slot)).Ticks; }
+                    catch (IOException) { ticks = 0; }
+                    catch (UnauthorizedAccessException) { ticks = 0; }
+                    catch (ArgumentOutOfRangeException) { ticks = 0; }
+                    result.Add((slot, ticks));
                 }
-                slots.Sort((a, b) => written[b] != written[a] ? written[b].CompareTo(written[a]) : b.CompareTo(a));
-                return slots;
+                result.Sort((a, b) => a.Ticks != b.Ticks ? b.Ticks.CompareTo(a.Ticks) : b.Slot.CompareTo(a.Slot));
+                return result;
             }
+        }
+
+        /// <summary>When a quick save was written (UTC ticks, from its <c>saved</c> field; 0: unknown).</summary>
+        public static long SavedTicks(SaveEntry? entry)
+        {
+            if (entry == null || !DateTime.TryParseExact(entry.saved, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date))
+                return 0;
+            return date.Kind == DateTimeKind.Unspecified ? date.Ticks : date.ToUniversalTime().Ticks;
         }
 
         public List<SaveEntry> ReadSlotPage(bool classic, IReadOnlyList<int> slots, int start, int count)

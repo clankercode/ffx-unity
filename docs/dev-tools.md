@@ -266,6 +266,15 @@ also logs the biggest main-thread profiler markers on the slow frames after a pr
 unpinned with `--live-look-start=classic` (everything resident, switched off) it gives what keeping the Remastered
 parts loaded costs in Classic.
 
+`--selftest-look-switch-mesh=DIR` (lane B188, dev builds) switches looks repeatedly with F7 (`--lsm-switches=N`,
+default 100; `--lsm-jump=MAP,ENT`, default `127,0` for `mihn08`; `--lsm-extra-rooms=MAP1,MAP2`, default `18,70`;
+`--lsm-battle=F,G,N`; `--lsm-high-detail=on|off`) across paused/free-camera, standing and walking at ×1 and ×2,
+High-detail field model swaps (including cross-room pooled `c001` from `mihn07` into `mihn08`), mid-transition room
+changes, and post-battle return. Every switch frame and settled frame is audited for wild vertices via `SkinnedMeshRenderer.BakeMesh`
+bounds/edge lengths and bone/bindpose checks, live `ClothView` `MaterialPropertyBlock` (`_ClothBase`) and `_ffx_cloth`
+atlas range/distance checks, map/foliage mesh bounds checks, and same-look rendered-frame pixel diff checks; any bad
+frame is saved to `DIR/BAD_*.png` and fails the run.
+
 ### The wipe view (designed, not built)
 
 A dev-menu "Look wipe" that splits the screen at a draggable line, Classic left, Remastered right, needs both looks in
@@ -417,6 +426,23 @@ Two checks, each on a fresh data folder (`tools/test-box.sh (not published) run 
 
 Pictures go to `selftest-shots/` in the data folder: `saves-menu-field`, `saves-menu-battle`, `saves-menu-kept`, `saves-menu-battle-kept`, `saves-menu-rename`, `saves-menu-load-prompt`, `saves-menu-quick-toast`, `saves-menu-quit`. The first check takes about three minutes; `--selftest-timeout=S` changes its 420 s limit.
 
+### Both books after any load (lane B187)
+
+Every save list is newest first by when the save was written: in the Anywhere tab quick saves, numbered saves and the
+autosave are mixed by time, not grouped by kind (ties: quick saves first, then the higher Q number or slot;
+`SaveRules.NewestFirst`). A save sphere's screen opens on the book the game is in and switches books with Left/Right
+or the tabs, so a Classic save can be made after an Anywhere load and the reverse (the save goes to the book on screen;
+F12's Save now still writes the game's book).
+
+`--selftest-save-books --devsave=7` (fresh data folder, `--language=en --assume-focus`): quick save, load it (the game
+is now in the Anywhere book), talk to the sphere (Confirm; a walk to it if that brings no choice) and save on the
+Classic tab, then on the Anywhere tab; Esc → Saves
+must list the Anywhere tab newest first with the sphere's Save 1 above the older quick save. Then the reverse: load
+Classic Save 1 and save at the sphere on the Anywhere tab. Finally, enter a battle, load the Anywhere quick save from
+battle (load-anywhere), and save on the Classic tab at the sphere (verifying book isolation and no Classic `.png`).
+Pictures: `save-books-classic-tab-after-anywhere`, `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`,
+`save-books-anywhere-tab-after-classic`, `save-books-classic-tab-after-battle-load`; 400 s limit (`--selftest-timeout=S`).
+
 ## Room animation check
 
 `--selftest-room-anim=DIR` (with `--devsave=N`) walks to a room and writes what every drawn frame showed, at each frame rate cap asked for. Room 146 (bsyt03, the Monks' Chamber and its lamps) from developer save 8, on the test box's GPU:
@@ -503,6 +529,18 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-keep-sea` keeps Besaid's own sea loop instead of the synthetic stand-in, so the ambience bus has something to carry in the field (developer save 7).
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/test-box.sh (not published) fetch STAMP/data/bus-dump`.
+
+### Short room holds keep the sound (lane B190)
+
+The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold hold the game's update boundary while FFXU finishes
+a room. They used to pause the whole mix at once too, and a battle's load engages the room-load hold again and again
+(the owner's build-104 log at ×2: six holds of 10-32 ms while `mihn00_b` loaded), so the battle's intro music faded out
+and in six times. Now each such hold pauses the sound only once it has lasted 0.25 s (`DeferredAudioHold`,
+`Runtime/AudioPause.cs`); the update hold alone keeps any new voice or scene from starting unseen. The Esc menu and
+"Pause while minimized" still pause the sound at once. `--load-hold-audio-delay=S` sets the delay for one run (0: the
+old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
+pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
+(`startPauses`, `startUnderruns` on each battle line), and fails on any.
 
 ## Master and Background volume
 
@@ -1069,7 +1107,12 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
 
-## Mini-games at x1 (lanes B163, B170, B177)
+## Mini-games at x1 (lanes B163, B170, B177; blitzball out since B190)
+
+Blitzball runs at the player's speed (lane B190, the owner, 2026-12-10: "the player probably wants it fast"): while
+the game's blitzball flag (`g_AtelEventBltzFlag`) is set, the booster's maps 62 and 355 are not a hold, and reason 6
+stays defined but off (`minigame::BLITZ_HOLDS`). FFXU's speed is the host clock, not the PC booster, so the booster's
+own table never slowed a match by itself. The rest of this section is the rule for every other mini-game.
 
 While a timed mini-game runs, the game's speed drops to x1 with a toast ("Game speed ×1 for the mini-game") and comes
 back 2 s after it ends, unless the player changed it meanwhile; the setting is never written (`PauseView.TickMinigame`,
@@ -1102,9 +1145,9 @@ cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_b
   scene holds control), talks, and answers each choice window with the next row of `--minigame-rows` (0 first) and
   other waiting windows with Confirm. `REASON` passes once that reason dropped the speed to x1 and the speed came back
   after the game; `--minigame-leave` warps out 5 s after the drop. `none` passes after S seconds (default 30) with no
-  hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball drop:
-  `--devsave=28 --minigame-warp=62,0 --minigame-expect=3` (real match) or `--minigame-warp=356,0 --minigame-expect=6`
-  (tutorial drill; a match ignores the warp out, so it runs to the timeout).
+  hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball (B190: no
+  drop): `--devsave=28 --minigame-warp=62,0 --minigame-expect=none` (real match) or `--minigame-warp=356,0
+  --minigame-expect=none` (tutorial drill).
   `--minigame-confirm-any` confirms every waiting window, not only key-wait ones. The Bevelle conveyor's sign waits
   for the confirm press in a plain window: `--devsave=71 --cloister-skip=off --minigame-warp=306,0
   --minigame-talk='306@-20;-460;-44.3' --minigame-confirm-any --minigame-expect=9`. The warp retries while a room
