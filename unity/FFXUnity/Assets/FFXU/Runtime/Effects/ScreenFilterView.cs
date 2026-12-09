@@ -56,19 +56,75 @@ public sealed class ScreenFilterView
         return a < 0 ? -1f : Mathf.Clamp01(a);
     }
 
-    internal void Tick(Snapshot snapshot)
+    private readonly (Color Colour, bool Subtract, bool Active)[] _prevScratch = new (Color, bool, bool)[5];
+    private readonly (Color Colour, bool Subtract, bool Active)[] _curScratch = new (Color, bool, bool)[5];
+
+    private static void Evaluate(Snapshot snapshot, (Color Colour, bool Subtract, bool Active)[] dst)
+    {
+        Array.Clear(dst, 0, dst.Length);
+        foreach (var f in snapshot.Effects.Filters)
+        {
+            if (!f.Active || f.Slot >= dst.Length) continue;
+            float a = Alpha(f.Mode, f.Frames, f.Level);
+            if (a <= 0f) continue;
+            var c = f.Mode is 2 or 3 ? Color.black : new Color(f.Color[0] / 256f, f.Color[1] / 256f, f.Color[2] / 256f);
+            c.a = a;
+            dst[f.Slot] = (c, f.Mode == 8, true);
+        }
+    }
+
+    internal void Tick(Snapshot snapshot) => Tick(null, snapshot, 1f, true);
+
+    /// <summary>
+    /// Lane B195 (cutscene-smooth): interpolates active screen fades, flashes and colour filters between
+    /// <paramref name="previous"/> and <paramref name="current"/> by <paramref name="alpha"/> so cutscene
+    /// fade-ins/fade-outs/flashes run smoothly at display refresh rate instead of stepping at game rate.
+    /// </summary>
+    internal void Tick(Snapshot previous, Snapshot current, float alpha, bool cut)
     {
         Visible = false;
         Array.Clear(Shown, 0, Shown.Length);
-        foreach (var f in snapshot.Effects.Filters)
+        Evaluate(current, _curScratch);
+        bool blend = !cut && previous != null && !ReferenceEquals(previous, current) && alpha < 0.999f;
+        if (blend) Evaluate(previous, _prevScratch);
+
+        float t = Mathf.Clamp01(alpha);
+        for (int i = 0; i < Shown.Length; i++)
         {
-            if (!f.Active || f.Slot >= Shown.Length) continue;
-            float a = Alpha(f.Mode, f.Frames, f.Level);
-            if (a <= 0) continue;
-            var c = f.Mode is 2 or 3 ? Color.black : new Color(f.Color[0]/256f,f.Color[1]/256f,f.Color[2]/256f);
-            c.a = a;
-            Shown[f.Slot] = (c, f.Mode == 8);
-            Visible = true;
+            var cur = _curScratch[i];
+            if (!blend)
+            {
+                if (!cur.Active) continue;
+                Shown[i] = (cur.Colour, cur.Subtract);
+                Visible = true;
+                continue;
+            }
+            var prev = _prevScratch[i];
+            if (prev.Active && cur.Active)
+            {
+                if (prev.Subtract == cur.Subtract)
+                {
+                    var c = Color.LerpUnclamped(prev.Colour, cur.Colour, t);
+                    if (c.a > 1e-4f) { Shown[i] = (c, cur.Subtract); Visible = true; }
+                }
+                else
+                {
+                    Shown[i] = (cur.Colour, cur.Subtract);
+                    Visible = true;
+                }
+            }
+            else if (cur.Active)
+            {
+                var c = cur.Colour;
+                c.a *= t;
+                if (c.a > 1e-4f) { Shown[i] = (c, cur.Subtract); Visible = true; }
+            }
+            else if (prev.Active)
+            {
+                var c = prev.Colour;
+                c.a *= 1f - t;
+                if (c.a > 1e-4f) { Shown[i] = (c, prev.Subtract); Visible = true; }
+            }
         }
     }
 }
