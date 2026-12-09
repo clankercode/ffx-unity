@@ -330,7 +330,18 @@ namespace FFXU.Runtime.UI
                     string own = br < 0 ? raw : RowText(raw, 0, br);
                     string row = format.Format(own);
                     if (index >= 0) rows[index] = row;
-                    if (br < 0 && index >= 0)
+                    List<string> extras = null;
+                    if (br >= 0)
+                    {
+                        foreach (var extra in raw.Substring(br + 1).Split('\n'))
+                        {
+                            string rawLine = RowText(extra, 0, extra.Length);
+                            if (IsBlank(Clean(rawLine))) continue;
+                            extras ??= new List<string>();
+                            extras.Add(rawLine);
+                        }
+                    }
+                    if (extras == null && index >= 0)
                     {
                         shownText?.Add(row); shownRow?.Add(index);
                         continue;
@@ -344,13 +355,11 @@ namespace FFXU.Runtime.UI
                             else { shownText.Add(format.Format(RowText(text, marks[j].End, marks[j + 1].Start))); shownRow.Add(-1); }
                     }
                     shownText.Add(row); shownRow!.Add(index);
-                    if (br < 0) continue;
-                    foreach (var extra in raw.Substring(br + 1).Split('\n'))
-                    {
-                        string rawLine = RowText(extra, 0, extra.Length);
-                        if (IsBlank(Clean(rawLine))) continue;
-                        shownText.Add(format.Format(rawLine)); shownRow.Add(-1);
-                    }
+                    if (extras != null)
+                        foreach (var rawLine in extras)
+                        {
+                            shownText.Add(format.Format(rawLine)); shownRow.Add(-1);
+                        }
                 }
                 if (shownText != null) lines = new RowLines(shownText, shownRow!);
             }
@@ -1122,8 +1131,9 @@ namespace FFXU.Runtime.UI
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 bool blitz = IsBlitzEvent(snap.World.Event);
                 // Lane B167: a blitzball window of several lines at the game's line pitch, beside the game's own rows
+                int shownRowCount = layout.Lines != null ? layout.Lines.Text.Length : layout.Options.Length;
                 bool pitched = !OldPlace && !snap.World.Battle && frame.Known
-                    && UsesGamePitch(blitz, layout.Body, layout.Options.Length);
+                    && UsesGamePitch(blitz, layout.Body, shownRowCount);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
                     GameVerticalPadding(frame.Kind, pitchView, BareHere(snap.World.Battle, frame, layout.Options.Length)));
