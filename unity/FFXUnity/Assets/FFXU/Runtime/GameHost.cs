@@ -190,7 +190,7 @@ namespace FFXU.Runtime
                     // --movie-speed-cap=N (diagnostics, B18's measurement): the highest speed a full-screen movie plays at
                     if (GameSettings.Arg("movie-speed-cap") is { } cap) Environment.SetEnvironmentVariable("FFXU_MOVIE_SPEED_CAP", cap);
                     // --minigame-profile[=b163|b170|b177] (diagnostics, lanes B170, B177): the mini-game observer logs its time per update;
-                    // =b163 reads only B163's markers, =b170 B163's and B170's (a cost's before)
+                    // =b163 reads only B163's markers, =b170 B163's and B170's, =b177 all except the conveyor (a cost's before)
                     if (GameSettings.Arg("minigame-profile") is { Length: > 0 } mp) Environment.SetEnvironmentVariable("FFXU_MINIGAME_PROFILE", mp);
                     else if (GameSettings.Flag("minigame-profile")) Environment.SetEnvironmentVariable("FFXU_MINIGAME_PROFILE", "1");
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
