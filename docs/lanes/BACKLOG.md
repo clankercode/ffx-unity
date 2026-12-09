@@ -774,6 +774,16 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   the first subtitle after a load; kind-2 battle windows also lose their plate; `--subtitle-background` is missing
   from the combined settings view; no matching battle "before" picture; owner to say if Classic keeps the regular
   weight.
+- **Flora that fits the field, and flora back after a battle** (mihn00 1952/1959/2009). **Lane B179
+  `field-flora`** (agy; brief `docs/lanes/briefs/B179-field-flora.md`). **Landed b43e6822** (owner check 175;
+  Opus-high review: land with follow-ups, no fixes). A room biome (`FloraBiome`, Field vs Forest from wind shelter,
+  canopy and ground area; census of 156 outdoor rooms) gives Field rooms meadow tufts, grass clumps and wildflowers
+  instead of ferns; a visibility gate (`FoliageRuntime.cs:319-441`) defers the build while the room's parts are
+  hidden (Battle Results), polls every 2 frames, rebuilds once per part, 1.5 s real-time cap. EditMode 69/69,
+  x-boss foliage-return PASS (mihn00 0 ferns, 664 tufts, detail 2032), sweep 3/3. Follow-ups: a live rebuild (one
+  pop) not seen live; `--foliage-cutscene-check` ended before capture (cutscene flora by pictures only); klyt00
+  setup 33.7 → 51.3 ms (single samples, re-measure); indoor rooms with Ground materials count as Field
+  (`FloraBiome.cs:67`; bjyt10/dome03/dome07), owner's call in check 175.
 - **Destination arrow, bug reports over the map, legend** (lchb18, mihn00). **Lane B183 `minimap-2`** (agy; brief
   `docs/lanes/briefs/B183-minimap-2.md`). **Landed d1eb6f89** (owner check 172; Opus-high review: land with
   follow-ups, 1 fix 243f142a: name entry yields to the bug report, so one Ctrl+Enter no longer files the report and
