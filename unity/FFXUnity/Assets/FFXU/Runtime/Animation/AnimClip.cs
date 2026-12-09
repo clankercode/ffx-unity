@@ -110,6 +110,7 @@ namespace FFXU.Runtime.Animation
         public static AnimClip? Parse(string json, string name, out string error)
         {
             if (json.Length > MaxBytes) { error = $"over {MaxBytes >> 20} MiB"; return null; }
+            if (NestsTooDeep(json)) { error = "nested too deep for a clip"; return null; }
             ClipJson? j;
             try { j = JsonUtility.FromJson<ClipJson>(json); }
             catch (Exception e) { error = "unreadable JSON: " + e.Message; return null; }
@@ -139,6 +140,23 @@ namespace FFXU.Runtime.Animation
                 for (int f = 0; f < j.frames; f++) hips[f] = new float3(hp[f * 3], hp[f * 3 + 1], hp[f * 3 + 2]);
             }
             return Create(name, j.fps, j.frames, j.loop, bones, rot, hips, out error);
+        }
+
+        /// <summary>A clip nests four deep at most (the object, its tracks, a track, the track's numbers). Anything deeper is
+        /// refused here, before the parser sees it: JsonUtility is native and recursive, and a file of a million opening
+        /// brackets overflows the process's stack. Brackets inside strings count too: that only refuses sooner.</summary>
+        private const int MaxDepth = 8;
+
+        internal static bool NestsTooDeep(string json)
+        {
+            int depth = 0;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (c == '[' || c == '{') { if (++depth > MaxDepth) return true; }
+                else if (c == ']' || c == '}') { if (depth > 0) depth--; }
+            }
+            return false;
         }
 
         public int Track(string bone) => Array.IndexOf(Bones, bone);
