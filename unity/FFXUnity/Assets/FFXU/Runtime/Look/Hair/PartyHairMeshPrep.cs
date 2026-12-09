@@ -1,5 +1,5 @@
-// FFXU (lane B185, hair): load-time per-vertex 4-chain hair weight preparation (UV4/UV5) for party models.
-// Pure deterministic geometry analysis; cached per mesh in ClassicLibrary; zero runtime vertex cost.
+// FFXU (lanes B185 hair, B198 hair-roots): load-time per-vertex 4-chain hair weight preparation (UV4/UV5) for party models.
+// Pure deterministic per-strand scalp-root geodesic analysis; cached per mesh in ClassicLibrary; zero runtime vertex cost.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -45,13 +45,50 @@ namespace FFXU.Runtime.Looks.Hair
         }
     }
 
+    /// <summary>Per-strand root/tip topology extracted from one connected component of a hair submesh (lane B198).</summary>
+    internal sealed class HairStrandComponent
+    {
+        public readonly int Submesh;
+        public readonly int[] RootVertices;
+        public readonly int[] TipVertices;
+        public readonly bool IsUpright;
+        public readonly bool IsFront;
+        public readonly int SharedOpaqueCount;
+        public readonly float MaxGeoDistance;
+
+        public HairStrandComponent(
+            int submesh,
+            int[] rootVertices,
+            int[] tipVertices,
+            bool isUpright,
+            bool isFront,
+            int sharedOpaqueCount,
+            float maxGeoDistance)
+        {
+            Submesh = submesh;
+            RootVertices = rootVertices;
+            TipVertices = tipVertices;
+            IsUpright = isUpright;
+            IsFront = isFront;
+            SharedOpaqueCount = sharedOpaqueCount;
+            MaxGeoDistance = maxGeoDistance;
+        }
+    }
+
     internal static class PartyHairMeshPrep
     {
+        private const float WeldScale = 500f; // 2e-3 weld tolerance keeps double-sided & UV-split hair cards welded
+        private const float OpaqueGridCell = 0.25f;
+        private const float ExactScalpEps = 0.015f;
+        private const float RefStrandGeoLen = 0.75f;
+
         /// <summary>
         /// Clones <paramref name="source"/> (unless <paramref name="mutateInPlace"/> is true) and writes smooth
         /// 4-chain remastered hair weights into <c>UV4 = (wBack, wLeft)</c> and <c>UV5 = (wRight, wFront)</c> for
         /// qualifying alpha-masked head-bone hair submeshes of party character <paramref name="profile"/>.
-        /// Opaque face/skin/eye/bandana/clothing submeshes and non-head vertices stay strictly at 0 weight.
+        /// Every hair strand's scalp-attached root vertices are strictly pinned to 0 weight (zero offset from the
+        /// skinned head bone), ramping smoothly as a quadratic cantilever along geodesic distance toward free tips.
+        /// Opaque face/skin/eye/bandana/clothing submeshes, eyelashes, bone-seam vertices and non-head vertices stay at 0.
         /// </summary>
         internal static Mesh Prepare(
             Mesh source,
@@ -151,38 +188,13 @@ namespace FFXU.Runtime.Looks.Hair
             Matrix4x4 headInvBind = binds[headBone].inverse;
             Vector3 headPosBind = new Vector3(headInvBind.m03, headInvBind.m13, headInvBind.m23);
 
-            // Measure actual hair vertex bounds (strictly vertices weighted >= 0.70 to headBone inside candidateSubs).
-            float hairMinY = float.MaxValue, hairMaxY = float.MinValue;
-            var qualifyingSubList = new List<int>(candidateSubs.Count);
-            var hairVertsBySub = new List<HashSet<int>>(candidateSubs.Count);
+            // Analyze connected hair strand components and compute strictly root-pinned geodesic cantilever weights.
+            var strands = AnalyzeStrands(
+                source, materials, clothSubmeshes, headBone, headPosBind,
+                candidateSubs, profile,
+                out var vertexCantilever, out var vertexIsUpright, out var vertexInQualifyingSub);
 
-            for (int ci = 0; ci < candidateSubs.Count; ci++)
-            {
-                int s = candidateSubs[ci];
-                var tris = source.GetTriangles(s);
-                var vset = new HashSet<int>();
-                for (int ti = 0; ti < tris.Length; ti++)
-                {
-                    int vi = tris[ti];
-                    if ((uint)vi >= (uint)vCount) continue;
-                    if (BoneWeightFor(weights[vi], headBone) < 0.70f) continue;
-                    Vector3 p = verts[vi];
-                    // Exclude stray lower-body/collar verts far below the head (e.g. chest straps or coat hems).
-                    if (p.y > headPosBind.y + 3.2f) continue;
-                    if (vset.Add(vi))
-                    {
-                        if (p.y < hairMinY) hairMinY = p.y;
-                        if (p.y > hairMaxY) hairMaxY = p.y;
-                    }
-                }
-                if (vset.Count >= 16)
-                {
-                    qualifyingSubList.Add(s);
-                    hairVertsBySub.Add(vset);
-                }
-            }
-
-            if (qualifyingSubList.Count == 0 || hairMinY >= hairMaxY) return source;
+            if (strands.Count == 0) return source;
 
             // Preserve any existing UV4/UV5 channels on non-hair submeshes (e.g. PS2 cloth index UVs on channels 4/5).
             var uv4List = new List<Vector2>(vCount);
@@ -191,38 +203,63 @@ namespace FFXU.Runtime.Looks.Hair
             source.GetUVs(5, uv5List);
             var uv4 = uv4List.Count == vCount ? uv4List.ToArray() : new Vector2[vCount];
             var uv5 = uv5List.Count == vCount ? uv5List.ToArray() : new Vector2[vCount];
-            var visited = new HashSet<int>();
+
             var chainTipSum = new Vector3[PartyHairProfile.ChainCount];
             var chainTipWeight = new float[PartyHairProfile.ChainCount];
+            var activeSubSet = new HashSet<int>();
             int weightedVerts = 0;
 
-            for (int ci = 0; ci < hairVertsBySub.Count; ci++)
+            for (int vi = 0; vi < vCount; vi++)
             {
-                foreach (int vi in hairVertsBySub[ci])
+                if (!vertexInQualifyingSub[vi]) continue;
+                float cant = vertexCantilever[vi];
+                if (cant <= 1e-5f)
                 {
-                    if (!visited.Add(vi)) continue;
-                    Vector3 p = verts[vi];
-                    Vector4 w = ComputeVertexWeights(p, headPosBind, hairMinY, hairMaxY, profile);
-                    float sum = w.x + w.y + w.z + w.w;
-                    if (sum <= 1e-4f)
-                    {
-                        uv4[vi] = Vector2.zero;
-                        uv5[vi] = Vector2.zero;
-                        continue;
-                    }
-                    uv4[vi] = new Vector2(w.x, w.y);
-                    uv5[vi] = new Vector2(w.z, w.w);
-                    weightedVerts++;
-
-                    // Accumulate weighted tip centroid per chain for accurate bind-space rest tip geometry.
-                    if (w.x > 0.05f) { chainTipSum[0] += p * w.x; chainTipWeight[0] += w.x; }
-                    if (w.y > 0.05f) { chainTipSum[1] += p * w.y; chainTipWeight[1] += w.y; }
-                    if (w.z > 0.05f) { chainTipSum[2] += p * w.z; chainTipWeight[2] += w.z; }
-                    if (w.w > 0.05f) { chainTipSum[3] += p * w.w; chainTipWeight[3] += w.w; }
+                    uv4[vi] = Vector2.zero;
+                    uv5[vi] = Vector2.zero;
+                    continue;
                 }
+
+                Vector3 p = verts[vi];
+                Vector4 w = ComputeStrandVertexWeights(p, headPosBind, cant, vertexIsUpright[vi], profile);
+                float sum = w.x + w.y + w.z + w.w;
+                if (sum <= 1e-4f)
+                {
+                    uv4[vi] = Vector2.zero;
+                    uv5[vi] = Vector2.zero;
+                    continue;
+                }
+
+                uv4[vi] = new Vector2(w.x, w.y);
+                uv5[vi] = new Vector2(w.z, w.w);
+                weightedVerts++;
+
+                if (w.x > 0.05f) { chainTipSum[0] += p * w.x; chainTipWeight[0] += w.x; }
+                if (w.y > 0.05f) { chainTipSum[1] += p * w.y; chainTipWeight[1] += w.y; }
+                if (w.z > 0.05f) { chainTipSum[2] += p * w.z; chainTipWeight[2] += w.z; }
+                if (w.w > 0.05f) { chainTipSum[3] += p * w.w; chainTipWeight[3] += w.w; }
             }
 
             if (weightedVerts == 0) return source;
+
+            for (int si = 0; si < strands.Count; si++)
+            {
+                int sub = strands[si].Submesh;
+                var tips = strands[si].TipVertices;
+                for (int ti = 0; ti < tips.Length; ti++)
+                {
+                    int vi = tips[ti];
+                    if (uv4[vi].x + uv4[vi].y + uv5[vi].x + uv5[vi].y > 1e-4f)
+                    {
+                        activeSubSet.Add(sub);
+                        break;
+                    }
+                }
+            }
+
+            if (activeSubSet.Count == 0) return source;
+            var qualifyingSubList = new List<int>(activeSubSet);
+            qualifyingSubList.Sort();
 
             // Convert profile head-space offsets (Y-up) into mesh bind space (-Y is up, X mirrored).
             Vector3 headCenterBind = new Vector3(
@@ -263,9 +300,466 @@ namespace FFXU.Runtime.Looks.Hair
         }
 
         /// <summary>
-        /// Pure smooth 4-chain vertex weight function in mesh bind space (<c>-Y</c> up, <c>-Z</c> face front).
-        /// Returns <c>(wBack, wLeft, wRight, wFront)</c> with smooth raised-cosine angular blending and a quadratic
-        /// cantilever profile anchored at 0 on the scalp/crown/bandana so roots never separate or wobble like jelly.
+        /// Lane B198: partitions qualifying hair submeshes into welded connected strand components, identifies each
+        /// strand's scalp-attached root vertices (exact opaque-head contact, bone-seam boundaries, skull-base radial
+        /// fans, and curved multi-bin root edges), and computes per-vertex geodesic quadratic cantilever weights
+        /// strictly equal to 0 at every root vertex.
+        /// </summary>
+        internal static List<HairStrandComponent> AnalyzeStrands(
+            Mesh source,
+            Material[]? materials,
+            bool[]? clothSubmeshes,
+            int headBone,
+            Vector3 headPosBind,
+            IList<int> candidateSubmeshes,
+            PartyHairProfile profile,
+            out float[] vertexCantilever,
+            out bool[] vertexIsUpright,
+            out bool[] vertexInQualifyingSub)
+        {
+            var verts = source.vertices;
+            int vCount = verts.Length;
+            var weights = source.boneWeights;
+            vertexCantilever = new float[vCount];
+            vertexIsUpright = new bool[vCount];
+            vertexInQualifyingSub = new bool[vCount];
+            var result = new List<HairStrandComponent>(32);
+            if (vCount == 0 || weights.Length != vCount || candidateSubmeshes.Count == 0) return result;
+
+            // Build spatial hash of opaque head/scalp vertices (excluding cloth and alpha-masked hair submeshes).
+            var candSet = new HashSet<int>();
+            for (int i = 0; i < candidateSubmeshes.Count; i++) candSet.Add(candidateSubmeshes[i]);
+
+            var opGrid = new Dictionary<long, List<Vector3>>(256);
+            float opaqueMinY = float.MaxValue;
+            int opaqueCount = 0;
+            int subCount = source.subMeshCount;
+            for (int s = 0; s < subCount; s++)
+            {
+                if (candSet.Contains(s)) continue;
+                if (clothSubmeshes != null && s < clothSubmeshes.Length && clothSubmeshes[s]) continue;
+                if (materials != null && s < materials.Length && materials[s] != null)
+                {
+                    var m = materials[s];
+                    if (m.shader != null && string.Equals(m.shader.name, "FFXU/Classic/Cloth", StringComparison.Ordinal))
+                        continue;
+                    if (m.HasProperty("_AlphaThreshold") && m.GetFloat("_AlphaThreshold") > 0.05f)
+                        continue;
+                }
+
+                var tris = source.GetTriangles(s);
+                var seenOp = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !seenOp.Add(vi)) continue;
+                    Vector3 p = verts[vi];
+                    if (p.y <= headPosBind.y + 1.5f
+                        && Mathf.Abs(p.x - headPosBind.x) < 2.4f
+                        && Mathf.Abs(p.z - headPosBind.z) < 2.4f)
+                    {
+                        if (p.y < opaqueMinY) opaqueMinY = p.y;
+                        long ck = CellKey(p, OpaqueGridCell);
+                        if (!opGrid.TryGetValue(ck, out var list))
+                        {
+                            list = new List<Vector3>(8);
+                            opGrid[ck] = list;
+                        }
+                        list.Add(p);
+                        opaqueCount++;
+                    }
+                }
+            }
+            bool hasOpaque = opaqueCount > 0;
+
+            var heapDist = new List<float>(128);
+            var heapNode = new List<int>(128);
+
+            for (int csi = 0; csi < candidateSubmeshes.Count; csi++)
+            {
+                int s = candidateSubmeshes[csi];
+                var tris = source.GetTriangles(s);
+                if (tris.Length < 3) continue;
+
+                var isHead = new bool[vCount];
+                var subVerts = new List<int>(tris.Length / 2);
+                var subSeen = new HashSet<int>();
+                int headVertCount = 0;
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !subSeen.Add(vi)) continue;
+                    subVerts.Add(vi);
+                    if (BoneWeightFor(weights[vi], headBone) >= 0.70f && verts[vi].y <= headPosBind.y + 3.2f)
+                    {
+                        isHead[vi] = true;
+                        vertexInQualifyingSub[vi] = true;
+                        headVertCount++;
+                    }
+                }
+                if (headVertCount < 16) continue;
+
+                // Any head-weighted vertex sharing a triangle with a non-head-weighted vertex is a bone seam -> must stay pinned.
+                var seamVerts = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti += 3)
+                {
+                    int a = tris[ti], b = tris[ti + 1], c = tris[ti + 2];
+                    if ((uint)a >= (uint)vCount || (uint)b >= (uint)vCount || (uint)c >= (uint)vCount) continue;
+                    bool ha = isHead[a], hb = isHead[b], hc = isHead[c];
+                    if ((ha || hb || hc) && !(ha && hb && hc))
+                    {
+                        if (ha) seamVerts.Add(a);
+                        if (hb) seamVerts.Add(b);
+                        if (hc) seamVerts.Add(c);
+                    }
+                }
+
+                // Weld head-weighted vertices by 2e-3 so double-sided & UV-split hair cards stay intact.
+                var posKey = new Dictionary<long, int>(headVertCount);
+                var v2w = new Dictionary<int, int>(headVertCount);
+                var w2v = new List<List<int>>(headVertCount);
+                var wPos = new List<Vector3>(headVertCount);
+                var wSeam = new List<bool>(headVertCount);
+
+                for (int si = 0; si < subVerts.Count; si++)
+                {
+                    int vi = subVerts[si];
+                    if (!isHead[vi]) continue;
+                    Vector3 p = verts[vi];
+                    long wk = WeldKey(p);
+                    if (!posKey.TryGetValue(wk, out int wi))
+                    {
+                        wi = wPos.Count;
+                        posKey[wk] = wi;
+                        wPos.Add(p);
+                        w2v.Add(new List<int>(2));
+                        wSeam.Add(false);
+                    }
+                    v2w[vi] = wi;
+                    w2v[wi].Add(vi);
+                    if (seamVerts.Contains(vi)) wSeam[wi] = true;
+                }
+
+                int wCount = wPos.Count;
+                var adj = new List<int>[wCount];
+                for (int i = 0; i < wCount; i++) adj[i] = new List<int>(6);
+                for (int ti = 0; ti < tris.Length; ti += 3)
+                {
+                    if (!v2w.TryGetValue(tris[ti], out int a)
+                        || !v2w.TryGetValue(tris[ti + 1], out int b)
+                        || !v2w.TryGetValue(tris[ti + 2], out int c))
+                        continue;
+                    AddEdge(adj, a, b);
+                    AddEdge(adj, b, c);
+                    AddEdge(adj, c, a);
+                }
+
+                var seen = new bool[wCount];
+                var q = new Queue<int>(64);
+                var geoDist = new float[wCount];
+                for (int i = 0; i < wCount; i++) geoDist[i] = float.PositiveInfinity;
+
+                for (int start = 0; start < wCount; start++)
+                {
+                    if (seen[start]) continue;
+                    seen[start] = true;
+                    q.Enqueue(start);
+                    var comp = new List<int>(32);
+                    while (q.Count > 0)
+                    {
+                        int u = q.Dequeue();
+                        comp.Add(u);
+                        var nbs = adj[u];
+                        for (int ni = 0; ni < nbs.Count; ni++)
+                        {
+                            int nb = nbs[ni];
+                            if (!seen[nb]) { seen[nb] = true; q.Enqueue(nb); }
+                        }
+                    }
+
+                    int n = comp.Count;
+                    if (n < 4) continue;
+
+                    float minX = float.MaxValue, maxX = float.MinValue;
+                    float minY = float.MaxValue, maxY = float.MinValue;
+                    float minZ = float.MaxValue, maxZ = float.MinValue;
+                    float sumZ = 0f;
+                    for (int ci = 0; ci < n; ci++)
+                    {
+                        Vector3 p = wPos[comp[ci]];
+                        if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+                        if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+                        if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+                        sumZ += p.z;
+                    }
+
+                    float h = maxY - minY;
+                    float dxSpan = maxX - minX;
+                    float dzSpan = maxZ - minZ;
+                    float horizSpan = Mathf.Sqrt(dxSpan * dxSpan + dzSpan * dzSpan);
+                    float ext = Mathf.Sqrt(dxSpan * dxSpan + h * h + dzSpan * dzSpan);
+
+                    // Exclude degenerate shards, front-of-face eyelashes/brows, and lower-body/collar fringes.
+                    if (ext < 0.25f) continue;
+                    if (h < 0.18f && maxZ < headPosBind.z - 0.55f && (!hasOpaque || minY > opaqueMinY + 0.35f)) continue;
+                    if (minY > headPosBind.y + 0.45f) continue;
+
+                    var dOp = new float[n];
+                    float minOp = float.MaxValue, maxOp = 0f;
+                    var sharedIdx = new List<int>(16);
+                    for (int ci = 0; ci < n; ci++)
+                    {
+                        float d = hasOpaque ? DistOpaque(wPos[comp[ci]], opGrid, OpaqueGridCell) : 999f;
+                        dOp[ci] = d;
+                        if (d < minOp) minOp = d;
+                        if (d > maxOp) maxOp = d;
+                        if (d <= ExactScalpEps) sharedIdx.Add(ci);
+                    }
+
+                    // Determine growth orientation (upright/outward spike vs hanging lock).
+                    var yOrder = new int[n];
+                    for (int ci = 0; ci < n; ci++) yOrder[ci] = ci;
+                    Array.Sort(yOrder, (ia, ib) => wPos[comp[ia]].y.CompareTo(wPos[comp[ib]].y));
+                    int k25 = Math.Max(1, n / 4);
+                    float opTop = 0f, opBot = 0f;
+                    for (int k = 0; k < k25; k++)
+                    {
+                        opTop += dOp[yOrder[k]];
+                        opBot += dOp[yOrder[n - 1 - k]];
+                    }
+                    opTop /= k25;
+                    opBot /= k25;
+
+                    bool isUpright = false;
+                    if (profile.UprightCrown)
+                    {
+                        isUpright = minY < headPosBind.y - profile.UprightRootAboveHead;
+                    }
+                    else if (hasOpaque && minY <= opaqueMinY + 0.35f)
+                    {
+                        isUpright = (minY < opaqueMinY - 0.15f && opBot < opTop - 0.04f)
+                            || (opTop > opBot + 0.12f && opTop > 0.20f);
+                    }
+
+                    // Collect strictly-pinned scalp-root vertices for this strand component.
+                    var roots = new HashSet<int>();
+                    for (int ci = 0; ci < n; ci++)
+                        if (wSeam[comp[ci]]) roots.Add(comp[ci]);
+
+                    if (sharedIdx.Count >= 2)
+                    {
+                        // Exact scalp-welded hairline (e.g. Rikku c007 fringe, Yuna c002, Auron c003, Kimahri, Wakka).
+                        for (int k = 0; k < sharedIdx.Count; k++) roots.Add(comp[sharedIdx[k]]);
+                    }
+                    else if (hasOpaque && minOp < 0.10f && maxOp > minOp + 0.28f && opTop > 0.25f && opBot > 0.25f)
+                    {
+                        // 3D radial fan emerging from skull (e.g. Rikku c007 ponytail spikes fanning up and down).
+                        float cut = minOp + 0.06f;
+                        for (int ci = 0; ci < n; ci++)
+                            if (dOp[ci] <= cut) roots.Add(comp[ci]);
+                    }
+                    else
+                    {
+                        // Outer-layer strand card: anchor root boundary (multi-bin for wide curved hairlines like c107/c106/c102).
+                        if (horizSpan > 0.45f && n >= 12)
+                        {
+                            int bins = Mathf.Clamp(Mathf.CeilToInt(horizSpan / 0.16f), 2, 12);
+                            var binMinY = new float[bins];
+                            var binMaxY = new float[bins];
+                            var binCnt = new int[bins];
+                            for (int b = 0; b < bins; b++) { binMinY[b] = float.MaxValue; binMaxY[b] = float.MinValue; }
+
+                            bool useX = dxSpan >= dzSpan;
+                            float axisMin = useX ? minX : minZ;
+                            float axisSpan = Mathf.Max(useX ? dxSpan : dzSpan, 1e-4f);
+                            var binOf = new int[n];
+                            for (int ci = 0; ci < n; ci++)
+                            {
+                                Vector3 p = wPos[comp[ci]];
+                                float coord = useX ? p.x : p.z;
+                                int b = Mathf.Clamp((int)(((coord - axisMin) / axisSpan) * bins), 0, bins - 1);
+                                binOf[ci] = b;
+                                binCnt[b]++;
+                                if (p.y < binMinY[b]) binMinY[b] = p.y;
+                                if (p.y > binMaxY[b]) binMaxY[b] = p.y;
+                            }
+
+                            for (int ci = 0; ci < n; ci++)
+                            {
+                                int b = binOf[ci];
+                                if (binCnt[b] < 2) continue;
+                                float bSpan = binMaxY[b] - binMinY[b];
+                                if (bSpan < 0.20f) continue;
+                                // Reject flared tip bins whose entire range sits in the far tip half of the strand.
+                                if (isUpright ? binMaxY[b] < maxY - 0.45f * h : binMinY[b] > minY + 0.45f * h)
+                                    continue;
+                                float bBand = Mathf.Clamp(bSpan * 0.15f, 0.04f, 0.14f);
+                                float py = wPos[comp[ci]].y;
+                                if (isUpright ? py >= binMaxY[b] - bBand : py <= binMinY[b] + bBand)
+                                    roots.Add(comp[ci]);
+                            }
+                        }
+
+                        // Always also anchor the primary root end of the component.
+                        float band = Mathf.Clamp(h * 0.15f, 0.04f, 0.16f);
+                        for (int ci = 0; ci < n; ci++)
+                        {
+                            float py = wPos[comp[ci]].y;
+                            if (isUpright ? py >= maxY - band : py <= minY + band)
+                                roots.Add(comp[ci]);
+                        }
+                    }
+
+                    // For Wakka upright crown, strictly pin everything at or below the bandana line.
+                    if (profile.UprightCrown && isUpright)
+                    {
+                        float bandanaY = headPosBind.y - profile.UprightRootAboveHead;
+                        for (int ci = 0; ci < n; ci++)
+                            if (wPos[comp[ci]].y >= bandanaY) roots.Add(comp[ci]);
+                    }
+
+                    if (roots.Count == 0) continue;
+
+                    // Multi-source Dijkstra along welded edges from roots (binary min-heap, zero per-step allocations).
+                    heapDist.Clear();
+                    heapNode.Clear();
+                    foreach (int r in roots)
+                    {
+                        geoDist[r] = 0f;
+                        HeapPush(heapDist, heapNode, 0f, r);
+                    }
+
+                    while (heapNode.Count > 0)
+                    {
+                        HeapPop(heapDist, heapNode, out float d, out int u);
+                        if (d > geoDist[u]) continue;
+                        Vector3 pu = wPos[u];
+                        var nbs = adj[u];
+                        for (int ni = 0; ni < nbs.Count; ni++)
+                        {
+                            int nb = nbs[ni];
+                            float nd = d + Vector3.Distance(pu, wPos[nb]);
+                            if (nd < geoDist[nb])
+                            {
+                                geoDist[nb] = nd;
+                                HeapPush(heapDist, heapNode, nd, nb);
+                            }
+                        }
+                    }
+
+                    float maxGeo = 0f;
+                    for (int ci = 0; ci < n; ci++)
+                    {
+                        float gd = geoDist[comp[ci]];
+                        if (float.IsFinite(gd) && gd > maxGeo) maxGeo = gd;
+                    }
+                    if (maxGeo < 0.08f) continue;
+
+                    float lenScale = Mathf.Clamp01(maxGeo / RefStrandGeoLen);
+                    float invSpan = 1f / Mathf.Max(maxGeo, 0.20f);
+                    float tipCut = maxGeo * 0.80f;
+
+                    var rootOrig = new List<int>(roots.Count * 2);
+                    var tipOrig = new List<int>(n);
+
+                    for (int ci = 0; ci < n; ci++)
+                    {
+                        int u = comp[ci];
+                        float gd = geoDist[u];
+                        float cant = 0f;
+                        if (float.IsFinite(gd) && gd > 1e-5f)
+                        {
+                            float t = Mathf.Clamp01(gd * invSpan);
+                            cant = t * t * lenScale;
+                        }
+
+                        var orig = w2v[u];
+                        bool isRoot = roots.Contains(u);
+                        bool isTip = float.IsFinite(gd) && gd >= tipCut;
+                        for (int oi = 0; oi < orig.Count; oi++)
+                        {
+                            int vi = orig[oi];
+                            if (isRoot)
+                            {
+                                // Roots take precedence over any duplicate overlap across submeshes.
+                                vertexCantilever[vi] = 0f;
+                                rootOrig.Add(vi);
+                            }
+                            else if (cant > vertexCantilever[vi])
+                            {
+                                vertexCantilever[vi] = cant;
+                                vertexIsUpright[vi] = isUpright;
+                            }
+                            if (isTip) tipOrig.Add(vi);
+                        }
+                    }
+
+                    result.Add(new HairStrandComponent(
+                        s,
+                        rootOrig.ToArray(),
+                        tipOrig.ToArray(),
+                        isUpright,
+                        (sumZ / n) < headPosBind.z - 0.15f,
+                        sharedIdx.Count,
+                        maxGeo));
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Distributes a per-vertex root-pinned cantilever amplitude <paramref name="cantilever"/> smoothly across
+        /// the 4 directional hair chains <c>(wBack, wLeft, wRight, wFront)</c> using raised-cosine angular lobes.
+        /// Strictly returns <see cref="Vector4.zero"/> when <paramref name="cantilever"/> is 0 (root vertices).
+        /// </summary>
+        internal static Vector4 ComputeStrandVertexWeights(
+            Vector3 pBind,
+            Vector3 headPosBind,
+            float cantilever,
+            bool isUprightComponent,
+            PartyHairProfile profile)
+        {
+            if (cantilever <= 1e-5f) return Vector4.zero;
+
+            // Relative to head center in glTF/character-front convention:
+            // dx > 0 is character's right (since mesh bind X is glTFast-mirrored), dz > 0 is back, dz < 0 is front.
+            float dx = -(pBind.x - headPosBind.x);
+            float dz = pBind.z - headPosBind.z;
+            float horizR = Mathf.Sqrt(dx * dx + dz * dz);
+
+            float nx = horizR > 1e-4f ? dx / horizR : 0f;
+            float nz = horizR > 1e-4f ? dz / horizR : 1f;
+            float aBack = Mathf.Pow(Mathf.Clamp01(0.5f + 0.5f * nz), 1.5f);
+            float aFront = Mathf.Pow(Mathf.Clamp01(0.5f - 0.5f * nz), 1.5f) * profile.FrontWeightScale;
+            float aLeft = Mathf.Pow(Mathf.Clamp01(0.5f - 0.5f * nx), 1.5f);
+            float aRight = Mathf.Pow(Mathf.Clamp01(0.5f + 0.5f * nx), 1.5f);
+
+            if (profile.UprightCrown)
+            {
+                if (isUprightComponent)
+                {
+                    float sumU = aLeft + aRight + aFront + 1e-5f;
+                    return new Vector4(0f, cantilever * (aLeft / sumU), cantilever * (aRight / sumU), cantilever * (aFront / sumU));
+                }
+                if (dz > 0.05f && pBind.y > headPosBind.y - 0.2f)
+                {
+                    float backGate = Mathf.Clamp01((dz - 0.05f) / 0.35f);
+                    return new Vector4(cantilever * backGate, 0f, 0f, 0f);
+                }
+                return Vector4.zero;
+            }
+
+            float total = aBack + aLeft + aRight + aFront;
+            if (total <= 1e-5f) return Vector4.zero;
+            float norm = Mathf.Clamp01(cantilever) / total;
+            return new Vector4(aBack * norm, aLeft * norm, aRight * norm, aFront * norm);
+        }
+
+        /// <summary>
+        /// Pure single-point fallback weight function in mesh bind space (<c>-Y</c> up, <c>-Z</c> face front) kept for
+        /// point-level profile unit tests; full mesh preparation uses <see cref="AnalyzeStrands"/> +
+        /// <see cref="ComputeStrandVertexWeights"/> so every strand's scalp root is strictly pinned at 0.
         /// </summary>
         internal static Vector4 ComputeVertexWeights(
             Vector3 pBind,
@@ -274,21 +768,6 @@ namespace FFXU.Runtime.Looks.Hair
             float hairMaxY,
             PartyHairProfile profile)
         {
-            // Relative to head center in glTF/character-front convention:
-            // dx > 0 is character's right (since mesh bind X is glTFast-mirrored), dz > 0 is back, dz < 0 is front.
-            float dx = -(pBind.x - headPosBind.x);
-            float dz = pBind.z - headPosBind.z;
-            float horizR = Mathf.Sqrt(dx * dx + dz * dz);
-
-            // Smooth raised-cosine angular lobes around Back (+Z), Left (-X), Right (+X), Front (-Z).
-            float nx = horizR > 1e-4f ? dx / horizR : 0f;
-            float nz = horizR > 1e-4f ? dz / horizR : 1f;
-            float aBack = Mathf.Pow(Mathf.Clamp01(0.5f + 0.5f * nz), 1.5f);
-            float aFront = Mathf.Pow(Mathf.Clamp01(0.5f - 0.5f * nz), 1.5f) * profile.FrontWeightScale;
-            float aLeft = Mathf.Pow(Mathf.Clamp01(0.5f - 0.5f * nx), 1.5f);
-            float aRight = Mathf.Pow(Mathf.Clamp01(0.5f + 0.5f * nx), 1.5f);
-
-            // Upright crown mode (Wakka): hair above the bandana line grows upward (-Y); nape below hangs downward (+Y).
             if (profile.UprightCrown)
             {
                 float rootY = headPosBind.y - profile.UprightRootAboveHead;
@@ -296,59 +775,129 @@ namespace FFXU.Runtime.Looks.Hair
                 {
                     float span = Mathf.Max(rootY - hairMinY, 0.5f);
                     float t = Mathf.Clamp01((rootY - pBind.y) / span);
-                    float cant = t * t; // Strictly 0 at bandana, smoothly 1 at pompadour tips.
-                    float sumU = aLeft + aRight + aFront + 1e-5f;
-                    return new Vector4(0f, cant * (aLeft / sumU), cant * (aRight / sumU), cant * (aFront / sumU));
+                    return ComputeStrandVertexWeights(pBind, headPosBind, t * t, isUprightComponent: true, profile);
                 }
-                // Back nape below bandana (only back hemisphere dz > 0.05).
-                if (dz > 0.05f && pBind.y > headPosBind.y - 0.2f)
+                float napeRootY = headPosBind.y - 0.2f;
+                if (pBind.z - headPosBind.z > 0.05f && pBind.y > napeRootY)
                 {
-                    float napeSpan = Mathf.Max(hairMaxY - (headPosBind.y - 0.2f), 0.4f);
-                    float t = Mathf.Clamp01((pBind.y - (headPosBind.y - 0.2f)) / napeSpan);
-                    float backGate = Mathf.Clamp01((dz - 0.05f) / 0.35f);
-                    return new Vector4(t * t * backGate, 0f, 0f, 0f);
+                    float napeSpan = Mathf.Max(hairMaxY - napeRootY, 0.4f);
+                    float t = Mathf.Clamp01((pBind.y - napeRootY) / napeSpan);
+                    return ComputeStrandVertexWeights(pBind, headPosBind, t * t, isUprightComponent: false, profile);
                 }
                 return Vector4.zero;
             }
 
-            // Standard hanging hair (Yuna bob/bangs, Tidus/Auron/Rikku spikes, Lulu bangs, Kimahri mane).
-            // Anchor strictly at the top crown scalp (hairMinY .. hairMinY + CrownPinDepth).
             float pinY = hairMinY + profile.CrownPinDepth;
+            if (pBind.y <= pinY) return Vector4.zero;
             float hangSpan = Mathf.Max(hairMaxY - pinY, 0.5f);
             float tDown = Mathf.Clamp01((pBind.y - pinY) / hangSpan);
-
-            // Also allow outer spiky tips that jut outward from the skull even near upper crown (Tidus/Rikku/Auron)
-            // to flex lightly at their very tips without detaching the inner scalp.
-            float radialOut = Mathf.Clamp01((horizR - profile.HeadColliderRadius * 1.08f) / 0.55f);
-            float cantHang = Mathf.Max(tDown * tDown, 0.35f * radialOut * radialOut * Mathf.Clamp01((pBind.y - hairMinY) / 0.35f));
-
-            // Smoothly blend front bangs (dz < -0.10..-0.40) into the hanging cantilever so temple triangles have C1 continuity.
-            float frontZone = SmoothStep(-0.10f, -0.40f, dz);
-            float bangRootY = hairMinY + profile.CrownPinDepth * 0.7f;
-            float tBang = Mathf.Clamp01((pBind.y - bangRootY) / 1.05f);
-            float lowerFade = 1f - SmoothStep(headPosBind.y + 0.35f, headPosBind.y + 0.95f, pBind.y);
-            float bangCant = tBang * tBang * lowerFade;
-            float frontCant = Mathf.Lerp(cantHang, bangCant, frontZone);
-
-            aBack *= cantHang;
-            aLeft *= cantHang;
-            aRight *= cantHang;
-            float frontMask = aFront * frontCant;
-
-            float total = aBack + aLeft + aRight + frontMask;
-            if (total <= 1e-5f) return Vector4.zero;
-            // Preserve the overall cantilever amplitude (<= 1.0) while distributing smoothly across the 4 lobes.
-            float amp = Mathf.Clamp01(Mathf.Lerp(cantHang, Mathf.Max(cantHang, frontMask), frontZone));
-            float norm = amp / total;
-            return new Vector4(aBack * norm, aLeft * norm, aRight * norm, frontMask * norm);
+            return ComputeStrandVertexWeights(pBind, headPosBind, tDown * tDown, isUprightComponent: false, profile);
         }
 
-        private static float SmoothStep(float edge0, float edge1, float x)
+        private static void HeapPush(List<float> dists, List<int> nodes, float d, int node)
         {
-            float d = edge1 - edge0;
-            if (Mathf.Abs(d) < 1e-6f) return x >= edge1 ? 1f : 0f;
-            float t = Mathf.Clamp01((x - edge0) / d);
-            return t * t * (3f - 2f * t);
+            int i = dists.Count;
+            dists.Add(d);
+            nodes.Add(node);
+            while (i > 0)
+            {
+                int parent = (i - 1) >> 1;
+                if (dists[parent] <= d) break;
+                dists[i] = dists[parent];
+                nodes[i] = nodes[parent];
+                i = parent;
+            }
+            dists[i] = d;
+            nodes[i] = node;
+        }
+
+        private static void HeapPop(List<float> dists, List<int> nodes, out float d, out int node)
+        {
+            d = dists[0];
+            node = nodes[0];
+            int last = dists.Count - 1;
+            float ld = dists[last];
+            int ln = nodes[last];
+            dists.RemoveAt(last);
+            nodes.RemoveAt(last);
+            if (last == 0) return;
+
+            int i = 0;
+            while (true)
+            {
+                int l = (i << 1) + 1;
+                if (l >= last) break;
+                int r = l + 1;
+                int best = (r < last && dists[r] < dists[l]) ? r : l;
+                if (ld <= dists[best]) break;
+                dists[i] = dists[best];
+                nodes[i] = nodes[best];
+                i = best;
+            }
+            dists[i] = ld;
+            nodes[i] = ln;
+        }
+
+        private static void AddEdge(List<int>[] adj, int a, int b)
+        {
+            if (a == b) return;
+            if (!adj[a].Contains(b)) adj[a].Add(b);
+            if (!adj[b].Contains(a)) adj[b].Add(a);
+        }
+
+        private static long WeldKey(Vector3 p)
+        {
+            long ix = Mathf.RoundToInt(p.x * WeldScale);
+            long iy = Mathf.RoundToInt(p.y * WeldScale);
+            long iz = Mathf.RoundToInt(p.z * WeldScale);
+            return ((ix + 524288L) << 40) | ((iy + 524288L) << 20) | (iz + 524288L);
+        }
+
+        private static long CellKey(Vector3 p, float cell)
+        {
+            long ix = Mathf.FloorToInt(p.x / cell);
+            long iy = Mathf.FloorToInt(p.y / cell);
+            long iz = Mathf.FloorToInt(p.z / cell);
+            return ((ix + 524288L) << 40) | ((iy + 524288L) << 20) | (iz + 524288L);
+        }
+
+        private static float DistOpaque(Vector3 p, Dictionary<long, List<Vector3>> grid, float cell)
+        {
+            long bx = Mathf.FloorToInt(p.x / cell);
+            long by = Mathf.FloorToInt(p.y / cell);
+            long bz = Mathf.FloorToInt(p.z / cell);
+            float bestSq = float.MaxValue;
+
+            // Inner 3x3x3 ring finds every point within <= cell (0.25) immediately.
+            for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                long ck = (((bx + dx) + 524288L) << 40) | (((by + dy) + 524288L) << 20) | ((bz + dz) + 524288L);
+                if (!grid.TryGetValue(ck, out var list)) continue;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    float d2 = (p - list[i]).sqrMagnitude;
+                    if (d2 < bestSq) bestSq = d2;
+                }
+            }
+            if (bestSq <= cell * cell) return Mathf.Sqrt(bestSq);
+
+            // Outer ring (radius 2) covers up to 0.50 units when needed.
+            for (int dx = -2; dx <= 2; dx++)
+            for (int dy = -2; dy <= 2; dy++)
+            for (int dz = -2; dz <= 2; dz++)
+            {
+                if (Math.Abs(dx) <= 1 && Math.Abs(dy) <= 1 && Math.Abs(dz) <= 1) continue;
+                long ck = (((bx + dx) + 524288L) << 40) | (((by + dy) + 524288L) << 20) | ((bz + dz) + 524288L);
+                if (!grid.TryGetValue(ck, out var list)) continue;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    float d2 = (p - list[i]).sqrMagnitude;
+                    if (d2 < bestSq) bestSq = d2;
+                }
+            }
+            return bestSq < float.MaxValue ? Mathf.Sqrt(bestSq) : 999f;
         }
 
         private static void Accum(Dictionary<int, float> map, int bone, float weight)
