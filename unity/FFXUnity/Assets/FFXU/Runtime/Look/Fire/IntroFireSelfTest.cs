@@ -710,6 +710,21 @@ namespace FFXU.Runtime.Looks.Fire
                 if (late()) yield break;
             }
 
+            // lane B202 (--intro-jobs-ab): the opening's flies held paused, drawn by PyreSmoke's managed and Burst builds
+            if (GameSettings.Flag("intro-jobs-ab") && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting))
+            {
+                // a second with the flies out, then hold
+                for (double t0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - t0 < 1.0;) yield return null;
+                host.Game!.SetPaused(true);
+                for (int i = 0; i < 4; i++) yield return null;
+                string stem = Path.Combine(Path.GetDirectoryName(_pyreflyBenchFile!)!, "opening-ab");
+                bool abOk = false; string abLine = "";
+                yield return PyreSmoke.JobsAb(stem, (ok, line) => { abOk = ok; abLine = line; });
+                host.Game.SetPaused(false);
+                Debug.Log($"ffxu intro-fire: jobs A/B {abLine}");
+                if (!abOk) { Finish(false, "jobs A/B: " + abLine); yield break; }
+            }
+
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
             float seconds = GameSettings.Int("intro-bench-seconds", 6);

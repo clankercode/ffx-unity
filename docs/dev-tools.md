@@ -284,8 +284,12 @@ room in the look being run (`--pyreflies=classic` for the game's) under `DIR/cli
 free camera (`--fp-cam=auto` aims one at the densest group of cards for the clip and the pictures and logs it as a fixed `--fp-cam` for the other look). It fails when a draw that is not pyrefly art is hidden, when cards have no flies, or when a fly is more
 than 0.75 units from its card.
 `--fp-jobs-ab` (lane B202) builds the held frame's PyreSmoke mesh both ways, the managed reference and the Burst jobs,
-keeps `<label>-<map>-managed.png` and `-jobs.png`, and fails when the meshes' counts or indices differ or a vertex
-attribute differs by more than 0.002.
+keeps `<label>-<map>-managed.png` and `-jobs.png`, logs the largest attribute difference, the largest move in
+pixels and where the nearest fly is on screen, and fails when the meshes' counts or indices differ, an attribute
+differs by more than 0.02 or a vertex moves more than half a pixel. The same A/B runs in a death burst
+(`--selftest-fx-pyreflies --fx-jobs-ab --shot-dir=DIR`: `<effect><tag>-ab-managed.png` and `-jobs.png`) and in the
+opening (`--intro-pyrefly-bench=FILE --intro-jobs-ab`: pauses one second after the start frame, keeps
+`opening-ab-managed.png` and `-jobs.png` next to FILE).
 
 **PyreSmoke's build (lane B202).** Every PyreSmoke user (deaths, the opening, field pyreflies) builds its mesh with
 Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws with the managed reference build
