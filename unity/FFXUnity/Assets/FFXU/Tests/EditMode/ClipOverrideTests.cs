@@ -71,7 +71,7 @@ namespace FFXU.Tests.EditMode
             Assert.That(ClipOverrides.Register("b", "c001", 0x1040, Swing(), true, 0, null, out error), Is.EqualTo(0));
             Assert.That(error, Does.Contain("already replaced by mod a"));
             int again = ClipOverrides.Register("a", "c001", 0x1040, Swing(frames: 16), true, 0, null, out error);
-            Assert.That(again, Is.GreaterThan(id), "the same mod replaces its own");
+            Assert.That(again, Is.EqualTo(id), "the same mod replaces its own under the same id: one handle to clear");
             Assert.That(ClipOverrides.Count, Is.EqualTo(1));
             Assert.That(ClipOverrides.Clear("b", again), Is.False, "another mod's id is not cleared");
             Assert.That(ClipOverrides.ClearOwner("a"), Is.EqualTo(1));

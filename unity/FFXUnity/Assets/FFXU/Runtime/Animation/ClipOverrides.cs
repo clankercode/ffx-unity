@@ -65,8 +65,8 @@ namespace FFXU.Runtime.Animation
 
         /// <summary>
         /// Registers <paramref name="clip"/> for <paramref name="model"/>'s motion <paramref name="number"/>. A later
-        /// registration of the same key replaces an earlier one of the same owner; another owner's is refused. Returns the
-        /// id (&gt; 0) or 0 with <paramref name="error"/>.
+        /// registration of the same key replaces an earlier one of the same owner and keeps its id; another owner's is
+        /// refused. Returns the id (&gt; 0) or 0 with <paramref name="error"/>.
         /// </summary>
         public static int Register(string owner, string model, ushort number, AnimClip clip, bool loop, int blend,
             IReadOnlyCollection<string>? mask, out string error)
@@ -96,10 +96,12 @@ namespace FFXU.Runtime.Animation
             int keys = _keys - (old?.Clip.Rotations.Length ?? 0) + clip.Rotations.Length;
             if (old == null && All.Count >= MaxRegistrations) { error = $"{MaxRegistrations} clip overrides at most"; return 0; }
             if (keys > MaxKeys) { error = $"the clips hold over {MaxKeys} rotation keys together"; return 0; }
+            // the same mod's replacement keeps its id: one registration per key, one handle for the mod to clear
+            int id = old != null ? old.Id : _nextId++;
             if (old != null) Remove(old);
             var r = new Registration
             {
-                Id = _nextId++, Owner = owner, Model = model, Number = number, Motion = motion, Clip = clip, Loop = loop, Blend = blend, Mask = m,
+                Id = id, Owner = owner, Model = model, Number = number, Motion = motion, Clip = clip, Loop = loop, Blend = blend, Mask = m,
             };
             All.Add(r);
             ByKey[motion] = r;
