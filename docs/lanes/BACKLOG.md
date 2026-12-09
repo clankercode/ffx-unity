@@ -817,6 +817,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   reuses its per-update texels. genk10 ×1.5 on x-left exclusive: main work 4.93/6.90 → 4.00/5.50 ms (mean/p95),
   render 1.10 → 0.87, GPU 3.51 → 2.98, 191 → 233 fps. Classic pictures identical; 517/523 (6 skipped);
   `--selftest-water` PASS in 4 rooms; sweep 3/3 exact. Follow-ups:
+  **Follow-ups 1, 2 and 6 → lane B204 `mirror-params`** (agy, started 2026-12-10 09:4x).
   1. the mirror pass runs before URP's camera setup, so `_ScaledScreenParams`, `_ProjectionParams` and `_Time` are
      the previous camera's: set them for the mirror or move the pass;
   2. the `OffscreenStage.cs:8-17` doc comment still describes the old mirror camera;
@@ -850,6 +851,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   updates/s; review's own djyt01 ×2 23.5 → 37.4, update 33.7 → 11.9 ms, frame work/render/GPU flat. Verify mode:
   121,154 live calls compared byte for byte, 0 mismatches; battle A/B on/on/off gives the same events and damage.
   Native 484/0/3, EditMode 298/0/2, sweep 3/3 exact. Follow-ups:
+  **Follow-ups 1-3 → lane B205 `fast-paths-verify`** (Opus, started 2026-12-10 09:4x).
   1. five `calc_element` branches (`given_world`, `given`, `quat`, `restore_66`, `id_206a`) were never reached: run
      `--fast-paths-verify` on a save that reaches them;
   2. `calc_element.rs:873/:920` reports "handled" after a failed call (only at shutdown): decide handled vs fallback;
