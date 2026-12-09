@@ -258,6 +258,12 @@
 .blitz-card-value { color: rgb(255, 224, 133); font-size: 17px; -unity-text-align: middle-right; }
 .blitz-card-off > Label { color: rgb(130, 140, 145); }
 .blitz-card-on { border-left-color: #f3c787; background-color: rgba(33, 70, 77, 0.9); }
+/* Classic: square look matching .blitz-radar-classic */
+.blitz-card-classic {
+    border-radius: 0;
+    background-color: rgba(0, 0, 0, 0.72);
+    border-color: rgba(255, 255, 255, 0.6);
+}
 /* lane B180: lines a game window marks past its rows (shown, never picked) keep the game's colours */
 .message-row-extra { opacity: 1; border-left-color: rgba(0, 0, 0, 0); }
 .message-row-extra:hover, .message-row-extra:active { background-color: rgba(0, 0, 0, 0); }

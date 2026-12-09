@@ -514,8 +514,9 @@ namespace FFXU.Runtime.UI
                     _field.Render(s, game, _text);
                     Shop.Render(s, game, _text);
                     Battle.Render(s, _text);
-                    Blitz.Render(s, game, Pause.Blocking);
-                    if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, s, _text, Pause.Blocking);
+                    bool blitzBlocked = Pause.Blocking || _menuSaves || _menuRename;
+                    Blitz.Render(s, game, blitzBlocked);
+                    if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, s, _text, blitzBlocked);
                     else BlitzCards.Hide();
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
@@ -575,8 +576,9 @@ namespace FFXU.Runtime.UI
                 }
                 // lane B154 review: the radar gives way to the Esc menu and its Saves page on the frame they open, while
                 // the game is held too (Blitz.Render runs only on a new game update)
-                Blitz.Cover(Pause.Blocking || _menuSaves || _menuRename || saveBlocking);
-                if (Pause.Blocking || _menuSaves || _menuRename || saveBlocking) BlitzCards.Hide();
+                bool blitzCoverBlocked = Pause.Blocking || _menuSaves || _menuRename || saveBlocking;
+                Blitz.Cover(blitzCoverBlocked);
+                BlitzCards.Cover(blitzCoverBlocked);
                 Cloister.Tick(host, game, s,
                     Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || _menuRename || RoomMap.MapView.Active || host.Captured,
                     now);
