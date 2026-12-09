@@ -409,6 +409,12 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     - **Status** and **Overdrive**: the game's full pages (stats, elements and statuses, overdrive modes and their
       counts), with the B150 strip.
       Lane B162 `status-page` (agy Gemini 4 Neon, brief `docs/lanes/briefs/B162-status-page.md`, 2026-12-08 21:5x).
+      **Landed aef9e4dc** (independent Opus-high review: land with follow-ups, 1 fix: a double click on Back or
+      Abilities sent two taps, closing the page; Status and Overdrive drivers now hold 1 s, as AbilitiesDriver does).
+      Read-only native readers (FXST, FXOL); numbers match ffx-rust (stats, gear %, elements, resistances, S.Lv, the
+      17 modes); mode changes are the game's own taps, gated off in battle, room change, menus and overlays. Native
+      396/0/3, EditMode 65/65, sweep 3/3, live devsave 95 both looks PASS (mode 0→2 and back). Follow-ups: a Classic
+      pixel check, a live double-click step, per-language thresholds, one shared tap gate for every page driver.
 - **The PC (Esc) menu's open is a visible stutter again** (found by B111 `pause-info`, 2026-12-07, on ffxu-dev
   build 071, x-left): `--selftest-pc-menu-bench --devsave=7` fails its own gates (`PcMenuBench.OpenGateMs` = 1 ms):
   cold open 18.8 ms, warm opens 5.2-8.0 ms. B7's review had both under the gate (2934d08f), so something since

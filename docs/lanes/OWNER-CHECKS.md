@@ -1190,6 +1190,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Without the switch, nothing looks different from the last build, in both looks (F7).
      Result:
 
+157. **Triangle › Status and Overdrive, the full pages** (lane B162 `status-page`; landed aef9e4dc; next build).
+     Open the Triangle menu, then Status, then Overdrive, in both looks (F7) and at 16:9 and 4:3.
+     - Status shows the stats with equipment bonuses, elements, status immunities, current statuses, gear with
+       its abilities, AP and the next sphere level. Switch members with the strip or L1/R1.
+     - Classic is navy like the game's, not teal; nothing is cut off under the member strip.
+     - Overdrive lists all 17 modes with progress bars. Click a learned mode: the game selects it. A double click
+       acts once. Unlearned modes show their progress only.
+     - Back works as the game's does.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
