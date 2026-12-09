@@ -1142,3 +1142,27 @@ spec §4.5, §4.7), so a replacement model can be shown later without the reader
   against spec §2.4 (856 maps, 259 party and NPC people); without the variable the test is ignored.
 - A model without a usable map keeps its classic path and logs once:
   `ffx rig: <model> keeps its classic path: <why>. Rebuild the rig maps with ...`.
+
+## The retarget (lane B168)
+
+The animation layer's retarget (spec 2026-12-07 §4.2, §4.4): any skeleton posed from the game's element globals.
+`Runtime/Animation/RetargetJob.cs` is one Burst job over the retargeted characters inside the pose batch
+(`PoseJobs.cs`): per update it decodes each mapped element (rotation and place), per drawn frame it blends them at the
+drawn moment (rotation nlerp, place lerp; a cut or a motion change without the game's own blend snaps) and poses the
+shown bones parents first. A mapped bone turns as the game's element turns, swung so its mapped child points where
+the game has that child; the Hips stand on the game's joint scaled by the legs; an unmapped bone keeps its rest under
+its parent. It writes the same buffer `ApplyBonesJob` writes, so the change-only transform writes are shared.
+Classic builds and allocates nothing for it.
+
+- **`--rig-seam=identity`** also retargets each character onto its own skeleton (Remastered only), the spec's
+  identity check: the drawn pose must match the classic one within 0.05°.
+- **`--anim-standin=<model>[,<model>...]|all`** (either look; `all` = the party and NPC people, `c*`/`n*`) shows a
+  stand-in humanoid built in code (`StandInHumanoid.cs`: canonical bone names, 1.8 m, two plain materials, no game
+  data) in place of those models, posed by the retarget from their rig maps. A dev switch only, no menu row.
+- **`--anim-standin-hips=height`** scales the stand-in's hips by its height over the game model's instead of by its
+  leg length (the default), to compare the foot slide.
+- **`--anim-report`** logs every second per retargeted character: `ffx retarget report: <model> identity ...` (largest
+  angle and distance between a drawn bone and the game's element, in the character's space) or `... standin ...`
+  (the drawn feet's slide along the ground while the game's feet are planted, per planted second and as a share of
+  the height). Off, nothing is measured.
+- Tests: `tools/unity.sh test EditMode Retarget`.

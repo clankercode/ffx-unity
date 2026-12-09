@@ -1,0 +1,453 @@
+#nullable enable
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.UI.FieldMenu;
+using NUnit.Framework;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B162: EditMode tests for Triangle › Status and Overdrive wire codecs, model building,
+    /// element/status mapping, look/compact classes, and Overdrive/Status input drivers.
+    /// </summary>
+    public sealed class StatusOverdrivePageTests
+    {
+        private sealed class FakeText : IStatusOverdriveText
+        {
+            public string Raw(byte[] bytes) => bytes != null && bytes.Length > 0 ? Encoding.UTF8.GetString(bytes) : "";
+            public string KernelName(int id) => id switch
+            {
+                0x8001 => "Strength +20%",
+                0x8002 => "Firestrike",
+                0x8003 => "Poisonproof",
+                0x8004 => "Auto-Haste",
+                0x3001 => "Spiral Cut",
+                0x3010 => "Cheer",
+                _ => $"k{id:x4}",
+            };
+            public string KernelHelp(int id) => id == 0x3010 ? "Raises party Strength." : "";
+            public string Member(Snapshot? s, int index) => index switch
+            {
+                0 => "Tidus",
+                1 => "Yuna",
+                3 => "Kimahri",
+                8 => "Valefor",
+                9 => "Ifrit",
+                _ => $"#{index}",
+            };
+            public string GearName(uint gearNameRec) => gearNameRec == 100 ? "Brotherhood" : (gearNameRec == 200 ? "Aegis Shield" : $"Gear#{gearNameRec}");
+        }
+
+        private static StatusPageState MakeStatusState()
+        {
+            var s = new StatusPageState
+            {
+                Update = 50,
+                Flags = StatusPageState.FlagOpen | StatusPageState.FlagInputReady
+                    | StatusPageState.FlagHasWeapon | StatusPageState.FlagHasArmor,
+                ChrId = 0,
+                SubPage = -1,
+                CtrlState = 4,
+                MainMask = 0x42,
+                Hp = 520, MaxHp = 572, BaseMaxHp = 520,
+                Mp = 12, MaxMp = 12, BaseMaxMp = 12,
+                TotalAp = 1234, ApTowardNext = 40, NextSlvTotalAp = 120, NextSlvRemaining = 80,
+                SlvAvailable = 4, SlvSpent = 2,
+                LimitMode = 1, LimitCharge = 100, LimitChargeMax = 100,
+                MemberCount = 4,
+                ElemStrike = 0x01, // Firestrike
+                ElemAbsorb = 0x01, // Fire absorb
+                ElemImmune = 0x02, // Ice immune
+                ElemResist = 0x04, // Lightning resist
+                ElemWeak = 0x08,   // Water weak
+                AutoStatusTemp = 1 << 11, // Auto-Haste
+                SosStatusTemp = 1 << 4,   // SOS Protect
+                ActiveStatusPerm = 0x0008, // Poison active
+                StatusResistExtra = 1 << 10, // Curse immune (0x102a)
+                SkillLearned = 3, SkillTotal = 12,
+                SpecialLearned = 2, SpecialTotal = 16,
+                WhiteLearned = 1, WhiteTotal = 20,
+                BlackLearned = 0, BlackTotal = 19,
+                OverdriveLearned = 2, OverdriveTotal = 4,
+                AutoAbilityCount = 4,
+                ModeName = Encoding.UTF8.GetBytes("Comrade"),
+                WeaponCaption = Encoding.UTF8.GetBytes("Weapon"),
+                ArmorCaption = Encoding.UTF8.GetBytes("Armor"),
+                NoneCaption = Encoding.UTF8.GetBytes("None"),
+            };
+            byte[] eff = { 18, 10, 5, 5, 10, 18, 10, 10 };
+            byte[] bas = { 15, 10, 5, 5, 10, 18, 10, 10 };
+            for (int i = 0; i < 8; i++) { s.EffectiveStats[i] = eff[i]; s.BaseStats[i] = bas[i]; }
+            s.StatBoostPct[0] = 20;
+            s.StatBoostPct[8] = 10;
+            s.StatusResist[3] = 255; // Poisonproof
+            s.StatusResist[14] = 50; // Dark Ward (50%)
+            s.Weapon = new ItemsGearEntry
+            {
+                SlotId = 0, Flags = ItemsGearEntry.FlagOccupied | ItemsGearEntry.FlagEquipped,
+                OwnerChr = 0, GearNameRec = 100, EquippedBy = 0, Slots = 4, Power = 16, Crit = 3,
+                Ability0 = 0x8001, Ability1 = 0x8002, Ability2 = 0x00ff, Ability3 = 0x00ff,
+            };
+            s.Armor = new ItemsGearEntry
+            {
+                SlotId = 1, Flags = ItemsGearEntry.FlagOccupied | ItemsGearEntry.FlagArmor | ItemsGearEntry.FlagEquipped,
+                OwnerChr = 0, GearNameRec = 200, EquippedBy = 0, Slots = 3,
+                Ability0 = 0x8003, Ability1 = 0x8004, Ability2 = 0x00ff, Ability3 = 0x00ff,
+            };
+            s.StatusNames[0] = new StatusLocalizedName { Menu1Id = 0x1009, Text = Encoding.UTF8.GetBytes("Poison") };
+            s.StatusNameCount = 1;
+            return s;
+        }
+
+        private static OverdriveMenuState MakeOverdriveState(OverdriveFocus focus = OverdriveFocus.Bar)
+        {
+            var s = new OverdriveMenuState
+            {
+                Update = 100,
+                Flags = OverdriveMenuState.FlagOpen | OverdriveMenuState.FlagInputReady,
+                Focus = focus,
+                ChrId = 0,
+                CtrlState = focus == OverdriveFocus.Bar ? 3u : (focus == OverdriveFocus.ModesList ? 6u : 9u),
+                MainMask = (1u << 21) | 2u,
+                BarCursor = focus == OverdriveFocus.ModesList ? (sbyte)1 : (sbyte)0,
+                SelectedMode = 0,
+                LimitCharge = 60, LimitChargeMax = 100,
+                ObtainedModes = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 4),
+                ListCursor = 0,
+                ListTop = 0,
+                ListVisibleRows = 7,
+                ListTotal = 4,
+                ModeCount = 5,
+                LearnedModeCount = 4,
+                TechCount = 2,
+                MemberCount = 4,
+                CategoryName = Encoding.UTF8.GetBytes("Swordplay"),
+                Help = Encoding.UTF8.GetBytes("Select an Overdrive mode."),
+            };
+            s.BarLabels[0] = Encoding.UTF8.GetBytes("Overdrives");
+            s.BarLabels[1] = Encoding.UTF8.GetBytes("Overdrive Modes");
+            s.Modes[0] = new OverdriveModeRecord
+            {
+                ModeId = 0, Flags = OverdriveModeRecord.FlagLearned | OverdriveModeRecord.FlagSelected,
+                GameListIndex = 0, Remaining = 0, Required = 0xffff,
+                Name = Encoding.UTF8.GetBytes("Warrior"), Help = Encoding.UTF8.GetBytes("Charges on attack."),
+            };
+            s.Modes[1] = new OverdriveModeRecord
+            {
+                ModeId = 1, Flags = OverdriveModeRecord.FlagLearned | OverdriveModeRecord.FlagLearnable,
+                GameListIndex = 1, Remaining = 0, Required = 100,
+                Name = Encoding.UTF8.GetBytes("Comrade"), Help = Encoding.UTF8.GetBytes("Charges when allies take damage."),
+            };
+            s.Modes[2] = new OverdriveModeRecord
+            {
+                ModeId = 2, Flags = OverdriveModeRecord.FlagLearned | OverdriveModeRecord.FlagLearnable,
+                GameListIndex = 2, Remaining = 0, Required = 150,
+                Name = Encoding.UTF8.GetBytes("Stoic"), Help = Encoding.UTF8.GetBytes("Charges on taking damage."),
+            };
+            s.Modes[3] = new OverdriveModeRecord
+            {
+                ModeId = 3, Flags = OverdriveModeRecord.FlagLearnable,
+                GameListIndex = -1, Remaining = 40, Required = 100,
+                Name = Encoding.UTF8.GetBytes("Healer"), Help = Encoding.UTF8.GetBytes("Charges when healing allies."),
+            };
+            s.Modes[4] = new OverdriveModeRecord
+            {
+                ModeId = 4, Flags = OverdriveModeRecord.FlagLearned | OverdriveModeRecord.FlagLearnable,
+                GameListIndex = 3, Remaining = 0, Required = 75,
+                Name = Encoding.UTF8.GetBytes("Tactician"), Help = Encoding.UTF8.GetBytes("Charges on inflicting status."),
+            };
+            s.Techs[0] = new OverdriveTechRecord { Id = 0x3001, Kind = OverdriveTechRecord.KindCommand, Learned = 1 };
+            s.Techs[1] = new OverdriveTechRecord { Id = 0, Kind = OverdriveTechRecord.KindGap, Learned = 0 };
+            return s;
+        }
+
+        [Test]
+        public void StatusWireRoundTripAndCorruptRejection()
+        {
+            var src = MakeStatusState();
+            src.SubPage = 1;
+            src.Flags |= StatusPageState.FlagInSubPage;
+            src.SubCommands[0] = 0x3010;
+            src.SubCommandCount = 1;
+            byte[] wire = src.Encode();
+
+            var dst = new StatusPageState();
+            Assert.That(dst.Parse(wire, wire.Length), Is.True);
+            Assert.That(dst.ChrId, Is.EqualTo(0));
+            Assert.That(dst.MaxHp, Is.EqualTo(572u));
+            Assert.That(dst.BaseMaxHp, Is.EqualTo(520u));
+            Assert.That(dst.StatBoostPct[0], Is.EqualTo(20));
+            Assert.That(dst.StatusResist[3], Is.EqualTo(255));
+            Assert.That(dst.StatusResist[14], Is.EqualTo(50));
+            Assert.That(dst.SubCommandCount, Is.EqualTo(1));
+            Assert.That(dst.SubCommands[0], Is.EqualTo(0x3010));
+            Assert.That(dst.Weapon.Ability0, Is.EqualTo(0x8001));
+            Assert.That(dst.Armor.Ability1, Is.EqualTo(0x8004));
+            Assert.That(Encoding.UTF8.GetString(dst.ModeName), Is.EqualTo("Comrade"));
+
+            // Truncation & corruption checks
+            for (int n = 0; n < wire.Length; n += 17)
+                Assert.That(new StatusPageState().Parse(wire, n), Is.False, $"truncated at {n}");
+            var bad = (byte[])wire.Clone();
+            bad[0] = (byte)'X';
+            Assert.That(new StatusPageState().Parse(bad, bad.Length), Is.False);
+            var badCount = (byte[])wire.Clone();
+            badCount[75] = 200; // sub_command_count > MaxSubCommands
+            Assert.That(new StatusPageState().Parse(badCount, badCount.Length), Is.False);
+        }
+
+        [Test]
+        public void OverdriveWireRoundTripAndCorruptRejection()
+        {
+            var src = MakeOverdriveState(OverdriveFocus.ModesList);
+            byte[] wire = src.Encode();
+
+            var dst = new OverdriveMenuState();
+            Assert.That(dst.Parse(wire, wire.Length), Is.True);
+            Assert.That(dst.Focus, Is.EqualTo(OverdriveFocus.ModesList));
+            Assert.That(dst.ModeCount, Is.EqualTo(5));
+            Assert.That(dst.LearnedModeCount, Is.EqualTo(4));
+            Assert.That(dst.Modes[3].Remaining, Is.EqualTo(40));
+            Assert.That(dst.Modes[3].Required, Is.EqualTo(100));
+            Assert.That(dst.Modes[4].GameListIndex, Is.EqualTo(3));
+            Assert.That(Encoding.UTF8.GetString(dst.Modes[1].Name), Is.EqualTo("Comrade"));
+            Assert.That(dst.TechCount, Is.EqualTo(2));
+            Assert.That(dst.Techs[0].Id, Is.EqualTo(0x3001));
+
+            for (int n = 0; n < wire.Length; n += 13)
+                Assert.That(new OverdriveMenuState().Parse(wire, n), Is.False, $"truncated at {n}");
+            var bad = (byte[])wire.Clone();
+            bad[3] = (byte)'Z';
+            Assert.That(new OverdriveMenuState().Parse(bad, bad.Length), Is.False);
+        }
+
+        [Test]
+        public void StatusModelBuildsStatsBonusesElementsStatusesGearAndAbilities()
+        {
+            var st = MakeStatusState();
+            var model = new StatusPageModel();
+            model.Build(st, null, new FakeText());
+
+            Assert.That(model.Title, Is.EqualTo("Status  /  Tidus"));
+            Assert.That(model.HpBonusText, Is.EqualTo("+52 (+10%)"));
+            Assert.That(model.NextApText, Is.EqualTo("80"));
+            Assert.That(model.LimitFull, Is.True);
+            Assert.That(model.ModeName, Is.EqualTo("Comrade"));
+
+            // Strength has +3 (+20%) bonus; Defence has none
+            Assert.That(model.Stats[0].Effective, Is.EqualTo(18));
+            Assert.That(model.Stats[0].BaseValue, Is.EqualTo(15));
+            Assert.That(model.Stats[0].HasBonus, Is.True);
+            Assert.That(model.Stats[0].BonusText, Is.EqualTo("+3 (+20%)"));
+            Assert.That(model.Stats[1].HasBonus, Is.False);
+
+            // Elements: Fire Strike+Absorb, Ice Immune, Lightning Half, Water Weak, Holy hidden (neutral)
+            Assert.That(model.Elements.Count, Is.EqualTo(4));
+            Assert.That(model.Elements[0].Affinity, Is.EqualTo(ElementAffinity.Absorb));
+            Assert.That(model.Elements[0].Strike, Is.True);
+            Assert.That(model.Elements[0].Label, Is.EqualTo("Strike · Absorb"));
+            Assert.That(model.Elements[1].Affinity, Is.EqualTo(ElementAffinity.Immune));
+            Assert.That(model.Elements[2].Affinity, Is.EqualTo(ElementAffinity.Resist));
+            Assert.That(model.Elements[3].Affinity, Is.EqualTo(ElementAffinity.Weak));
+
+            // Precedence check (ffx-battle/src/damage.rs): Weak > Absorb > Immune > Resist > Neutral
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x01, 0x01, 0x01, 0x01, 0), Is.EqualTo(ElementAffinity.Weak));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x01, 0x01, 0x01, 0), Is.EqualTo(ElementAffinity.Absorb));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x01, 0x01, 0x00, 0), Is.EqualTo(ElementAffinity.Immune));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x01, 0x00, 0x00, 0), Is.EqualTo(ElementAffinity.Resist));
+            Assert.That(StatusPageModel.ResolveElementAffinity(0x00, 0x00, 0x00, 0x00, 0), Is.EqualTo(ElementAffinity.Neutral));
+
+            // Statuses: Poison Active, Haste Auto, Protect SOS
+            Assert.That(model.CurrentStatuses.Count, Is.EqualTo(3));
+            Assert.That(model.CurrentStatuses[0].Name, Is.EqualTo("Poison"));
+            Assert.That(model.CurrentStatuses[0].Tag, Is.EqualTo("Active"));
+            Assert.That(model.CurrentStatuses[1].Tag, Is.EqualTo("Auto"));
+            Assert.That(model.CurrentStatuses[2].Tag, Is.EqualTo("SOS"));
+
+            // Immunities: Poison Immune, Darkness 50%, Curse Immune
+            Assert.That(model.Immunities.Count, Is.EqualTo(3));
+            Assert.That(model.Immunities[0].Name, Is.EqualTo("Poison"));
+            Assert.That(model.Immunities[0].Tag, Is.EqualTo("Immune"));
+            Assert.That(model.Immunities[1].Name, Is.EqualTo("Darkness"));
+            Assert.That(model.Immunities[1].Tag, Is.EqualTo("50%"));
+            Assert.That(model.Immunities[2].Name, Is.EqualTo("Curse"));
+
+            // Gear
+            Assert.That(model.Weapon.Name, Is.EqualTo("Brotherhood"));
+            Assert.That(model.Weapon.AbilityCount, Is.EqualTo(2));
+            Assert.That(model.Weapon.Abilities[0], Is.EqualTo("Strength +20%"));
+            Assert.That(model.Armor.Name, Is.EqualTo("Aegis Shield"));
+            Assert.That(model.Armor.Abilities[1], Is.EqualTo("Auto-Haste"));
+
+            // Learned abilities summary
+            Assert.That(model.AbilitiesSummary, Does.Contain("Skill 3/12"));
+            Assert.That(model.AbilitiesSummary, Does.Contain("Overdrives 2/4"));
+        }
+
+        [Test]
+        public void StatusAndOverdriveHandleAeonAndYunaCleanly()
+        {
+            var aeonSt = MakeStatusState();
+            aeonSt.ChrId = 8;
+            aeonSt.Flags |= StatusPageState.FlagIsAeon;
+            var stModel = new StatusPageModel();
+            stModel.Build(aeonSt, null, new FakeText());
+            Assert.That(stModel.IsAeon, Is.True);
+            Assert.That(stModel.ModeName, Is.EqualTo("—"));
+            Assert.That(stModel.SlvText, Is.EqualTo("—"));
+
+            var yunaOd = MakeOverdriveState(OverdriveFocus.OverdrivesList);
+            yunaOd.ChrId = 1;
+            yunaOd.Flags |= OverdriveMenuState.FlagIsYunaAeons;
+            yunaOd.TechCount = 2;
+            yunaOd.Techs[0] = new OverdriveTechRecord { Id = 8, Kind = OverdriveTechRecord.KindAeon, Learned = 1 };
+            yunaOd.Techs[1] = new OverdriveTechRecord { Id = 9, Kind = OverdriveTechRecord.KindAeon, Learned = 1 };
+            var odModel = new OverdrivePageModel();
+            odModel.Build(yunaOd, null, new FakeText());
+            Assert.That(odModel.Techs[0].Name, Is.EqualTo("Valefor"));
+            Assert.That(odModel.Techs[1].Name, Is.EqualTo("Ifrit"));
+            Assert.That(odModel.Modes[3].ProgressText, Is.EqualTo("60/100"));
+            Assert.That(odModel.Modes[3].ProgressRatio, Is.EqualTo(0.6f).Within(0.01f));
+        }
+
+        [Test]
+        public void StatusAndOverdrivePagesRespectClassicAndCompactClasses()
+        {
+            var root = new VisualElement();
+            var status = new StatusPage(root, null);
+            var st = MakeStatusState();
+            status.RenderStagedForTest(st, null, new FakeText(), classic: true, compact: true);
+            Assert.That(status.Open, Is.True);
+            Assert.That(status.ClassicClassActive, Is.True);
+            Assert.That(status.CompactClassActive, Is.True);
+            Assert.That(status.StripHost, Is.Not.Null);
+
+            status.RenderStagedForTest(st, null, new FakeText(), classic: false, compact: false);
+            Assert.That(status.ClassicClassActive, Is.False);
+            Assert.That(status.CompactClassActive, Is.False);
+
+            // Sub-page detaches member strip
+            st.SubPage = 0;
+            st.Flags |= StatusPageState.FlagInSubPage;
+            status.RenderStagedForTest(st, null, new FakeText(), classic: true, compact: false);
+            Assert.That(status.StripHost, Is.Null);
+
+            var overdrive = new OverdrivePage(root, null);
+            var od = MakeOverdriveState(OverdriveFocus.ModesList);
+            overdrive.RenderStagedForTest(od, null, new FakeText(), classic: true, compact: true);
+            Assert.That(overdrive.Open, Is.True);
+            Assert.That(overdrive.ClassicClassActive, Is.True);
+            Assert.That(overdrive.CompactClassActive, Is.True);
+            Assert.That(overdrive.StripHost, Is.Not.Null);
+        }
+
+        [Test]
+        public void OverdriveDriverPlansExactTwoColTapsFromBarAndList()
+        {
+            // Grid step verification (2-column grid, 5 entries: rows (0,1), (2,3), (4))
+            Assert.That(OverdriveDriver.StepTwoColGrid(0, 3, 5), Is.EqualTo(OverdriveDriver.ScanDown));
+            Assert.That(OverdriveDriver.StepTwoColGrid(2, 3, 5), Is.EqualTo(OverdriveDriver.ScanRight));
+            Assert.That(OverdriveDriver.StepTwoColGrid(3, 4, 5), Is.EqualTo(OverdriveDriver.ScanDown));
+            Assert.That(OverdriveDriver.StepTwoColGrid(4, 1, 5), Is.EqualTo(OverdriveDriver.ScanUp));
+            Assert.That(OverdriveDriver.StepTwoColGrid(1, 0, 5), Is.EqualTo(OverdriveDriver.ScanLeft));
+
+            // Click learned mode at gameListIndex=3 (Tactician, modeId=4) starting from Bar cursor 0 (Overdrives):
+            // Expect: Right (to tab 1) -> Confirm (enter ModesList) -> Down (0->2) -> Right (2->3) -> Confirm!
+            var driver = new OverdriveDriver();
+            var st = MakeOverdriveState(OverdriveFocus.Bar);
+            st.BarCursor = 0;
+            Assert.That(driver.ClickMode(3, 4, st, 10.0), Is.True);
+
+            Assert.That(driver.NextScan(st, true, false, false, 10.0), Is.EqualTo(OverdriveDriver.ScanRight));
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.BarCursor = 1;
+            Assert.That(driver.NextScan(st, true, false, false, 10.2), Is.EqualTo(OverdriveDriver.ScanConfirm));
+
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.Focus = OverdriveFocus.ModesList;
+            st.ListCursor = 0;
+            Assert.That(driver.NextScan(st, true, false, false, 10.4), Is.EqualTo(OverdriveDriver.ScanDown));
+
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.ListCursor = 2;
+            Assert.That(driver.NextScan(st, true, false, false, 10.6), Is.EqualTo(OverdriveDriver.ScanRight));
+
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.ListCursor = 3;
+            Assert.That(driver.NextScan(st, true, false, false, 10.8), Is.EqualTo(OverdriveDriver.ScanConfirm));
+            Assert.That(driver.Busy, Is.False);
+        }
+
+        [Test]
+        public void DriversRefuseUnlearnedFallbackAndYieldOnPlayerInput()
+        {
+            var odDriver = new OverdriveDriver();
+            var od = MakeOverdriveState(OverdriveFocus.ModesList);
+            // Unlearned index (-1) refused
+            Assert.That(odDriver.ClickMode(-1, 3, od, 1.0), Is.False);
+            // Fallback refused (B29)
+            od.IsFallback = true;
+            Assert.That(odDriver.ClickMode(1, 1, od, 1.0), Is.False);
+            Assert.That(odDriver.RequestCancel(od, 1.0), Is.False);
+
+            // Player manual input clears active goal immediately
+            od.IsFallback = false;
+            Assert.That(odDriver.ClickMode(2, 2, od, 1.0), Is.True);
+            Assert.That(odDriver.Busy, Is.True);
+            Assert.That(odDriver.NextScan(od, true, false, playerActed: true, 1.1), Is.EqualTo(0));
+            Assert.That(odDriver.Busy, Is.False);
+
+            // Clicking the already-equipped mode at the cursor finishes cleanly without buzzer/confirm
+            od.ListCursor = 1;
+            od.SelectedMode = 1;
+            Assert.That(odDriver.ClickMode(1, 1, od, 2.0), Is.True);
+            Assert.That(odDriver.NextScan(od, true, false, false, 2.0), Is.EqualTo(0));
+            Assert.That(odDriver.Busy, Is.False);
+
+            // StatusDriver refuses fallback
+            var stDriver = new StatusDriver();
+            var st = MakeStatusState();
+            st.IsFallback = true;
+            Assert.That(stDriver.RequestConfirm(st, 1.0), Is.False);
+            Assert.That(stDriver.RequestCancel(st, 1.0), Is.False);
+            st.IsFallback = false;
+            Assert.That(stDriver.RequestConfirm(st, 1.0), Is.True);
+            Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(StatusDriver.ScanConfirm));
+        }
+
+        [Test]
+        public void DoubleOrFastClicksSendOneTapNotTwo()
+        {
+            // Status: a double click on "Abilities ›" (or Back) is one Confirm (or Cancel), never two: a second
+            // Confirm on page 0 would close it and open page 1, a second Cancel in a sub-page would close Status.
+            var stDriver = new StatusDriver();
+            var st = MakeStatusState();
+            Assert.That(stDriver.RequestConfirm(st, 1.0), Is.True);
+            Assert.That(stDriver.RequestConfirm(st, 1.05), Is.False, "second click while the first is pending");
+            Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(StatusDriver.ScanConfirm));
+            Assert.That(stDriver.RequestConfirm(st, 1.2), Is.False, "second click while the tap settles");
+            for (int i = 0; i < StatusDriver.SettleUpdates + 2; i++)
+            {
+                st.Update++;
+                Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(0));
+            }
+            Assert.That(stDriver.RequestCancel(st, 1.6), Is.False, "fast click inside the hold");
+            Assert.That(stDriver.RequestCancel(st, 1.0 + StatusDriver.CommitHoldSeconds + 0.01), Is.True);
+            Assert.That(stDriver.NextScan(st, true, false, false), Is.EqualTo(StatusDriver.ScanCancel));
+
+            // Overdrive: a slow double click on Back (the second after focus already left the list) is one Cancel,
+            // not a second one that closes the Overdrive page.
+            var odDriver = new OverdriveDriver();
+            var od = MakeOverdriveState(OverdriveFocus.ModesList);
+            Assert.That(odDriver.RequestCancel(od, 5.0), Is.True);
+            Assert.That(odDriver.NextScan(od, true, false, false, 5.0), Is.EqualTo(OverdriveDriver.ScanCancel));
+            od.Update += OverdriveDriver.SettleUpdates;
+            od.Focus = OverdriveFocus.Bar;
+            Assert.That(odDriver.RequestCancel(od, 5.3), Is.False, "second Back inside the hold");
+            Assert.That(odDriver.NextScan(od, true, false, false, 5.3), Is.EqualTo(0));
+            Assert.That(odDriver.RequestCancel(od, 5.0 + OverdriveDriver.CommitHoldSeconds + 0.01), Is.True);
+            Assert.That(odDriver.NextScan(od, true, false, false, 6.1), Is.EqualTo(OverdriveDriver.ScanCancel));
+        }
+    }
+}
