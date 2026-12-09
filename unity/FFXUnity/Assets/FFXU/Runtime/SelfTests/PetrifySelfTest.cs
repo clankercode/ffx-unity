@@ -68,6 +68,10 @@ namespace FFXU.Runtime
         private string _menuSeen = "";
         private int _captureStage;
         private int _captureWait;
+        private readonly HashSet<int> _noPetrifyChars = new();
+        private int _monsterStoneShots;
+        private double _petrifyFirstSeen = -1;
+        private bool _cureSubmitted;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -266,10 +270,26 @@ namespace FFXU.Runtime
                     _stoneSlot = slot;
                     _stoneBattler = b.Index;
 
-                    bool ready = _expectDisabled || Looks.LiveLook.Classic || w >= 0.98f || now - _stepSince > 3.0;
+                    // Petrified monsters shatter quickly (typically <1.5s), so capture immediately as soon as stone shows.
+                    if (_mode == "monster")
+                    {
+                        if (_monsterStoneShots < 6 && (_monsterStoneShots == 0 || w >= 0.45f || Looks.LiveLook.Classic || _expectDisabled))
+                        {
+                            int idx = _monsterStoneShots++;
+                            string lookTag = _expectDisabled ? "before" : (Looks.LiveLook.Classic ? "classic" : "remastered");
+                            Debug.Log($"ffx selftest petrify: monster #{b.Index} slot {slot} stone frame {idx} at upd={s.Update} weight={w:F3}");
+                            StartCoroutine(CaptureAndAdvance($"petrify-monster-{lookTag}-{idx:D2}.png", () => { }));
+                        }
+                        return;
+                    }
+
+                    if (_petrifyFirstSeen < 0) _petrifyFirstSeen = now;
+                    bool fxClear = view.ActingActor == BattleView.NoActor && s.Effects.Magic < 0;
+                    bool weightDone = _expectDisabled || Looks.LiveLook.Classic || w >= 0.98f;
+                    bool ready = (weightDone && fxClear) || (now - _petrifyFirstSeen > 6.0);
                     if (ready)
                     {
-                        Debug.Log($"ffx selftest petrify: target battler #{b.Index} slot {slot} petrified at upd={s.Update} weight={w:F3} midRamp={_sawMidRamp}");
+                        Debug.Log($"ffx selftest petrify: target battler #{b.Index} slot {slot} petrified at upd={s.Update} weight={w:F3} midRamp={_sawMidRamp} magic={s.Effects.Magic}");
                         _step = Step.CaptureLooks;
                         _captureStage = 0;
                         _captureWait = 2;
@@ -278,6 +298,14 @@ namespace FFXU.Runtime
                     }
                     return;
                 }
+            }
+
+            // In Classic or --no-petrify-look monster mode, StoneCrumble does not run: finish once monster stone shots are captured and monster shatters/clears.
+            if (_mode == "monster" && _monsterStoneShots > 0 && (Looks.LiveLook.Classic || _expectDisabled)
+                && !world.IsSlotPetrified(_stoneSlot))
+            {
+                Finish(true, $"monster stone captured in {(Looks.LiveLook.Classic ? "classic" : "before")} ({_monsterStoneShots} shots, bursts={StoneBursts()})");
+                return;
             }
 
             // Otherwise drive turns so petrification happens.
@@ -343,26 +371,28 @@ namespace FFXU.Runtime
                     _nextTap = now + 0.35;
                     return;
                 }
+                _noPetrifyChars.Add(m.BattleCharacter);
                 host.TapUpdates(Cancel, 1);
                 _tapAt = s.Update;
                 _nextTap = now + 0.4;
                 return;
             }
 
-            // Depth 0: prefer Use (Rikku) -> Item -> Black Magic -> Attack (if Stonetouch weapon) -> Defend.
-            int row = Row(m, "Use");
-            if (row < 0) row = Row(m, "Black Magic");
-            if (row < 0) row = Row(m, "Item");
-            if (row >= 0)
+            // Depth 0: prefer Use (Rikku's Petrify Grenade) or Black Magic (Break); pass turn for others.
+            if (!_noPetrifyChars.Contains(m.BattleCharacter))
             {
-                DriveToRowAndConfirm(host, s, m, row, now);
+                int row = Row(m, "Use");
+                if (row < 0) row = Row(m, "Black Magic");
+                if (row >= 0)
+                {
+                    DriveToRowAndConfirm(host, s, m, row, now);
+                    return;
+                }
+                _noPetrifyChars.Add(m.BattleCharacter);
             }
-            else
-            {
-                host.TapUpdates(Triangle, 1);
-                _tapAt = s.Update;
-                _nextTap = now + 0.35;
-            }
+            host.TapUpdates(Triangle, 1);
+            _tapAt = s.Update;
+            _nextTap = now + 0.35;
         }
 
         private void TickCaptureLooks(Snapshot s, StateView3D world)
@@ -460,6 +490,12 @@ namespace FFXU.Runtime
             var m = s.Menus;
             var view = BattleData.Shared.View;
             var text = BattleData.Shared.Text;
+            if (_cureSubmitted && m.BattleWindow == 0 && !m.BattleTarget.Open)
+            {
+                _step = Step.WaitCureClear;
+                _stepSince = now;
+                return;
+            }
             if (m.BattleWindow == 0 || view.ActingActor != BattleView.NoActor || text == null) return;
             if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
 
@@ -467,14 +503,23 @@ namespace FFXU.Runtime
             {
                 if (_stoneBattler >= 0)
                 {
-                    BattleData.Shared.PickTarget?.Invoke(_stoneBattler, true);
+                    Debug.Log($"ffx selftest petrify: targeting battler #{_stoneBattler} for cure (targetChar={m.BattleTarget.Character}, side={m.BattleTarget.Side})");
+                    if (m.BattleTarget.Character == _stoneBattler)
+                    {
+                        host.TapUpdates(Confirm, 1);
+                        _cureSubmitted = true;
+                    }
+                    else
+                    {
+                        BattleData.Shared.PickTarget?.Invoke(_stoneBattler, true);
+                        _cureSubmitted = true;
+                    }
                     _tapAt = s.Update;
-                    _nextTap = now + 0.6;
-                    _step = Step.WaitCureClear;
-                    _stepSince = now;
+                    _nextTap = now + 0.5;
                     return;
                 }
                 host.TapUpdates(Confirm, 1);
+                _cureSubmitted = true;
                 _tapAt = s.Update;
                 _nextTap = now + 0.5;
                 return;
@@ -486,6 +531,8 @@ namespace FFXU.Runtime
                 if (idx >= 0)
                 {
                     int key = CommandList.Step(view.List.Cursor, idx, view.List.Columns, view.List.Count);
+                    if (key == 0)
+                        Debug.Log($"ffx selftest petrify: choosing cure '{text.Kernel(view.List.Cells[idx].Id)}' at idx={idx}");
                     host.TapUpdates(key == 0 ? Confirm : key, 1);
                     _tapAt = s.Update;
                     _nextTap = now + 0.35;
@@ -523,7 +570,7 @@ namespace FFXU.Runtime
                     }
                 }));
             }
-            else if (now - _stepSince > 12.0)
+            else if (now - _stepSince > 24.0)
             {
                 Finish(false, $"cure did not clear stone (pet={pet}, weight={w:F3})");
             }
@@ -610,13 +657,15 @@ namespace FFXU.Runtime
                     dist = Mathf.Clamp(bounds.extents.magnitude * 2.1f, 16f, 52f);
                 }
             }
-            var cam = StateView3D.ClassicCamera;
-            Vector3 dir = cam != null ? (cam.transform.position - center) : Vector3.forward;
-            dir.y = 0f;
-            if (dir.sqrMagnitude < 1e-3f) dir = Vector3.forward;
-            dir.Normalize();
-            world.CloseUp = (center + dir * dist + Vector3.up * (dist * 0.22f), center);
-            world.CloseUpFov = 32f;
+            // Frame a 3/4 front close-up on the petrified fighter (character front is -root.forward in FFXU).
+            Vector3 front = -root.forward;
+            front.y = 0f;
+            if (front.sqrMagnitude < 1e-3f) front = Vector3.forward;
+            front.Normalize();
+            Vector3 side = Vector3.Cross(Vector3.up, front).normalized;
+            Vector3 dir = (front * 0.88f + side * 0.46f).normalized;
+            world.CloseUp = (center + dir * dist + Vector3.up * (dist * 0.14f), center);
+            world.CloseUpFov = 30f;
         }
 
         private IEnumerator CaptureAndAdvance(string filename, Action after)

@@ -196,6 +196,7 @@ fn slot_of(base: u32, count: u32, chr: u32) -> Option<usize> {
 /// `g_ChrArray` slots, prunes stale render instances from `hsv`, and encodes
 /// non-empty slots into `out` (cleared first): [`MAGIC`], `update`, `count`
 /// (`u32` LE), then 20 bytes per slot (`u16 slot`, `u16 flags`, 4 × `f32`).
+#[allow(clippy::too_many_lines)]
 pub fn encode_into(
     read: Read,
     update: u32,
@@ -217,12 +218,13 @@ pub fn encode_into(
     let mut stone_flags = [0u16; MAX_SLOTS as usize];
     let mut active_inst = [0u32; MAX_SLOTS as usize];
 
-    for slot in 0..n {
-        let at = base.wrapping_add((slot as u32) * CHR_SIZE);
+    for (slot_idx, slot_inst) in active_inst.iter_mut().enumerate().take(n) {
+        #[allow(clippy::cast_possible_truncation)] // slot_idx < MAX_SLOTS <= u32::MAX
+        let at = base.wrapping_add((slot_idx as u32) * CHR_SIZE);
         if u8_at(read, at.wrapping_add(ACTIVE)).unwrap_or(0) == 0 {
             continue;
         }
-        active_inst[slot] = u32_at(read, at.wrapping_add(RENDER_INSTANCE)).unwrap_or(0);
+        *slot_inst = u32_at(read, at.wrapping_add(RENDER_INSTANCE)).unwrap_or(0);
     }
 
     // Prune tracked render instances that no active character currently owns.
@@ -232,25 +234,24 @@ pub fn encode_into(
 
     // Battle stone status (`BtlChr +0xdce` / `+0x606` bit 2), only while a battle runs.
     let in_battle = u8_at(read, BTL_STATUS).unwrap_or(0) != 0;
-    if in_battle {
-        if let Some(top) = u32_at(read, BTL_CHR_TOP)
-            && top != 0
-        {
-            for i in 0..BTL_ACTORS {
-                let a = top.wrapping_add(i * BTL_ACTOR_SIZE);
-                if u8_at(read, a.wrapping_add(BTL_IN_BATTLE)).unwrap_or(0) == 0 {
-                    continue;
-                }
-                let stone_byte = u8_at(read, a.wrapping_add(BTL_STONE)).unwrap_or(0) != 0;
-                let stone_bit = (u16_at(read, a.wrapping_add(BTL_STATUS1)).unwrap_or(0) & 4) != 0;
-                if !stone_byte && !stone_bit {
-                    continue;
-                }
-                if let Some(chr) = u32_at(read, a)
-                    && let Some(slot) = slot_of(base, count, chr)
-                {
-                    stone_flags[slot] |= FLAG_STONE_BATTLE;
-                }
+    if in_battle
+        && let Some(top) = u32_at(read, BTL_CHR_TOP)
+        && top != 0
+    {
+        for i in 0..BTL_ACTORS {
+            let a = top.wrapping_add(i * BTL_ACTOR_SIZE);
+            if u8_at(read, a.wrapping_add(BTL_IN_BATTLE)).unwrap_or(0) == 0 {
+                continue;
+            }
+            let stone_byte = u8_at(read, a.wrapping_add(BTL_STONE)).unwrap_or(0) != 0;
+            let stone_bit = (u16_at(read, a.wrapping_add(BTL_STATUS1)).unwrap_or(0) & 4) != 0;
+            if !stone_byte && !stone_bit {
+                continue;
+            }
+            if let Some(chr) = u32_at(read, a)
+                && let Some(slot) = slot_of(base, count, chr)
+            {
+                stone_flags[slot] |= FLAG_STONE_BATTLE;
             }
         }
     }
@@ -272,14 +273,13 @@ pub fn encode_into(
     }
 
     let mut kept = 0u32;
-    for slot in 0..n {
-        let inst = active_inst[slot];
+    for (slot, (&inst, &sflags)) in active_inst[..n].iter().zip(stone_flags[..n].iter()).enumerate() {
         let rec = if inst != 0 {
             hsv.get(&inst).copied()
         } else {
             None
         };
-        let mut flags = stone_flags[slot];
+        let mut flags = sflags;
         let param = if let Some(r) = rec {
             if r.enabled {
                 flags |= FLAG_HSV_ENABLED;
