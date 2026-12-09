@@ -352,7 +352,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// A weapon not shown this frame (hidden, or posed only for its CTB portrait) places nothing and its character
         /// is left out of <see cref="TakenMask"/>, so the game's own sprites stay.
         /// </summary>
-        internal int EmitSources(Func<ushort, Transform?> actorRootOf, FireSource[] dest, WeaponShownFn? shown = null)
+        internal int EmitSources(Func<ushort, Transform?> actorRootOf, FireSource[] dest, WeaponShownFn? shown = null,
+            Func<ushort, bool>? isShown = null)
         {
             Array.Clear(_taken, 0, _taken.Length);
             int count = 0;
@@ -363,7 +364,8 @@ namespace FFXU.Runtime.Looks.Fire
                 if (!s.Active) continue;
                 Transform? wep = actorRootOf(s.WeaponSlotId);
                 if (wep == null || !ReferenceEquals(wep, s.WeaponTransform) || !wep.gameObject.activeInHierarchy) continue;
-                if (shown != null && !shown(s.WeaponSlotId, out _, out _)) continue;
+                if (isShown != null) { if (!isShown(s.WeaponSlotId)) continue; }
+                else if (shown != null && !shown(s.WeaponSlotId, out _, out _)) continue;
                 // the owner's choice per kind: a kind left Classic keeps the game's own sprites (not taken)
                 if (!(s.Kind == Kind.Blade ? FireLook.BladeFireEnabled : FireLook.GearFireEnabled)) continue;
 

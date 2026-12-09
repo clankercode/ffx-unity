@@ -991,4 +991,33 @@ public sealed class FireScreenTests
         Assert.That(sources[0].FlameTaper, Is.EqualTo(0.62f).Within(1e-3f), "blade taper, not compact 0.48");
         Assert.That(sources[0].FlickerAmp, Is.EqualTo(0.18f).Within(1e-3f), "blade flicker, not compact 0.14");
     }
+
+    [Test]
+    public void EmitSourcesUsesFastIsShownPathWithoutCallingBoundsShown()
+    {
+        // review nit 12: EmitSources runs every rendered frame and only needs a bool visibility gate.
+        using var w = new FakeWeapons();
+        w.Character(1, new Vector3(20f, 0f, 30f));
+        var doll = w.Add(15, 1, new Vector3(20f, 5f, 30f), new Vector3(1f, 1.2f, 0.8f), 1.5f);
+        uint lulu = WeaponOwner(1);
+        var cap = new FakeCapture();
+        for (int i = 0; i < 4; i++) cap.Card(lulu, doll.position + new Vector3(0f, 0.4f * i, 0f));
+
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+
+        int fullCalls = 0, fastCalls = 0;
+        bool visible = true;
+        WeaponShownFn countedShown = (ushort slot, out Bounds b, out float e) => { fullCalls++; return w.Shown(slot, out b, out e); };
+        Func<ushort, bool> fastShown = slot => { fastCalls++; return visible; };
+
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Assert.That(tracker.EmitSources(w.RootOf, sources, countedShown, fastShown), Is.EqualTo(1));
+        Assert.That(fastCalls, Is.EqualTo(1));
+        Assert.That(fullCalls, Is.EqualTo(0), "fast bool-only gate avoids recomputing world bounds every frame");
+
+        visible = false;
+        Assert.That(tracker.EmitSources(w.RootOf, sources, countedShown, fastShown), Is.EqualTo(0));
+        Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 1), Is.False, "hidden weapon via fast gate drops flame and restores classic sprites");
+    }
 }

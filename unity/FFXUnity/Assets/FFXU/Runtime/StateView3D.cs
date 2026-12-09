@@ -2300,25 +2300,50 @@ namespace FFXU.Runtime
             return into.Count > before;
         }
 
-        private readonly List<Renderer> _weaponShownParts = new(8);
+        private readonly Dictionary<string, float> _weaponElongation = new(16, StringComparer.Ordinal);
+
+        /// <summary>
+        /// Lane B178 (review): fast per-frame visibility check for a held weapon actor (no bounds or mesh scan).
+        /// </summary>
+        internal bool IsWeaponShown(ushort slot)
+        {
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var parts = n.Instance.Parts;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var r = parts[i].Renderer;
+                if (r != null && r.enabled && r.gameObject.activeInHierarchy) return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// Lane B178: whether actor <paramref name="slot"/> (a held weapon) is drawn in the world this frame: placed,
         /// active, not on <see cref="HiddenLayer"/> (posed only for its CTB portrait) and with a shown part. Gives its
-        /// shown parts' world bounds and how elongated its largest mesh is (longest local extent over the middle one).
+        /// shown parts' world bounds and how elongated its largest mesh is (longest local extent over the middle one,
+        /// cached per model).
         /// </summary>
         internal bool WeaponShown(ushort slot, out Bounds worldBounds, out float elongation)
         {
             worldBounds = default;
             elongation = 1f;
-            _weaponShownParts.Clear();
-            if (!Renderers(slot, _weaponShownParts)) return false;
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var parts = n.Instance.Parts;
+            bool any = false;
+            bool cached = !string.IsNullOrEmpty(n.PoolKey) && _weaponElongation.TryGetValue(n.PoolKey, out elongation);
             float biggest = -1f;
-            for (int i = 0; i < _weaponShownParts.Count; i++)
+            for (int i = 0; i < parts.Count; i++)
             {
-                var r = _weaponShownParts[i];
-                if (i == 0) worldBounds = r.bounds; else worldBounds.Encapsulate(r.bounds);
-                var mesh = r is SkinnedMeshRenderer skin ? skin.sharedMesh : r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+                var p = parts[i];
+                var r = p.Renderer;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                if (!any) { worldBounds = r.bounds; any = true; } else worldBounds.Encapsulate(r.bounds);
+                if (cached) continue;
+                var mesh = p.Mesh != null ? p.Mesh
+                    : r is SkinnedMeshRenderer skin ? skin.sharedMesh
+                    : r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
                 if (mesh == null) continue;
                 Vector3 e = mesh.bounds.size;
                 float vol = e.x * e.y * e.z + e.sqrMagnitude;
@@ -2326,7 +2351,9 @@ namespace FFXU.Runtime
                 biggest = vol;
                 elongation = Elongation(e);
             }
-            _weaponShownParts.Clear();
+            if (!any) return false;
+            if (!cached && biggest >= 0f && !string.IsNullOrEmpty(n.PoolKey))
+                _weaponElongation[n.PoolKey] = elongation;
             return true;
         }
 
