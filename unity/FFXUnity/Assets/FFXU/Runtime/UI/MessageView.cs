@@ -1176,6 +1176,18 @@ namespace FFXU.Runtime.UI
             return $"{w.Fade.Opacity:F2} \"{(body.Length > 40 ? body.Substring(0, 40) : body)}\"";
         }
 
+        /// <summary>
+        /// Lane B180 (checks): the rows FFXU draws for window <paramref name="id"/>: "no", or the shown row count, the
+        /// focused row, cells (a grid) and display-only lines (rows the game lists without a mark).
+        /// </summary>
+        internal string RowsForTest(int id)
+        {
+            if (!_windows.TryGetValue(id, out var w) || !w.Shown || !w.Rows.Shown) return "no";
+            var r = w.Rows;
+            return $"rows {r.ShownRows} cursor {r.Cursor} cells {(r.HasCells ? "yes" : "no")}"
+                + $" lines {(r.GameRows != null ? "yes" : "no")}";
+        }
+
         /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the Remastered band), for
         /// the contrast check on scenes where no line is spoken (developer saves open at a save sphere).</param>
         internal void ShowForTest(string text, int x, int y, bool bare = false)

@@ -1,0 +1,190 @@
+// FFXU (lane B180, blitz-ui-3): the blitz self-test's team-menu tour and match checks (--blitz-menus). The half-time
+// menus (room 347, bltz0200) are walked with the game's own cursor, as a player would: Set Techs opens the first
+// player's technique grid (the cursor moves once, then Cancel), Set Mark shows the second player's card, then his
+// "Mark:" list with its EN/AT comparison. In the match it pictures the technique card and the pass ring once each and
+// measures how far each radar arrow trails the game's facing.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using FFXU.Api;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Blitz;
+using UnityEngine;
+
+namespace FFXU.Runtime.SelfTests
+{
+    internal sealed partial class BlitzSelfTest
+    {
+        // bltz0200's messages (the same numbers in every language)
+        internal const int SetTechsList = 20, TechGrid = 33, TechGridNext = 34, SetMarkList = 37, MarkList = 39;
+        private const int CancelScan = 0x2d;
+
+        private bool _menus;
+        private string? _menuShotText;
+        private bool _techsOpened, _techMoved, _techMovedShot, _techsDone;
+        private int _techCancels;
+        private bool _markHover, _markHoverShot, _markOpened, _markMoved, _markMovedShot, _markDone;
+        private bool _techCardShot, _passRingShot;
+        private readonly HashSet<string> _menuSized = new HashSet<string>();
+        // the arrows against the game's facing: the worst lag in the last second, and over the run
+        private float _lagSecond, _lagRun;
+        private int _lagFrames, _lagSlowFrames;
+
+        /// <summary>The window showing message <paramref name="msg"/> in the blitz record, else null.</summary>
+        private static Message? Showing(Snapshot s, BlitzState state, int msg)
+        {
+            foreach (var m in s.Messages)
+                if (m.State == 2 && state.MessageIn(m.Window) == msg) return m;
+            return null;
+        }
+
+        /// <summary>
+        /// The tour's key in room 347 (0: leave it to <see cref="KeyFor"/>), and the picture it wants first (null none).
+        /// </summary>
+        private int MenuKey(Snapshot s, Ui ui, out string? shot, out string? sized)
+        {
+            shot = null; sized = null;
+            var state = ui.Blitz.State;
+            if (!state.SetUp) return 0;
+            if (!_techsDone)
+            {
+                var grid = Showing(s, state, TechGrid) ?? Showing(s, state, TechGridNext);
+                if (grid != null)
+                {
+                    _techsOpened = true;
+                    if (!_techMoved) { _techMoved = true; sized = "-techs"; return DownScan; }
+                    if (!_techMovedShot) { _techMovedShot = true; shot = $"menu-techs-moved-c{grid.Choice}"; return 0; }
+                    // Cancel leaves the grid (the script's pick toggles a technique; the tour changes none)
+                    if (_techCancels++ < 6) return CancelScan;
+                    Log("tour: the grid did not close on Cancel; the tour leaves Set Techs to the game");
+                    _techsDone = true;
+                    return 0;
+                }
+                if (_techsOpened) { _techsDone = true; Log($"tour: Set Techs grid closed after {_techCancels} Cancel(s)"); }
+                var list = Showing(s, state, SetTechsList);
+                if (list != null && !_techsOpened) return list.Choice > 0 ? UpScan : ConfirmScan;
+            }
+            if (!_markDone)
+            {
+                var marks = Showing(s, state, MarkList);
+                if (marks != null)
+                {
+                    _markOpened = true;
+                    if (!_markMoved) { _markMoved = true; sized = "-mark"; return DownScan; }
+                    if (!_markMovedShot) { _markMovedShot = true; shot = $"menu-mark-moved-c{marks.Choice}"; return 0; }
+                    // "No Mark" (the last row): the tour leaves the marks as the save had them as far as it can
+                    int last = (int)(marks.Flags >> 8) - 1;
+                    if (marks.Choice < last) return DownScan;
+                    _markDone = true;
+                    return ConfirmScan;
+                }
+                var setMark = Showing(s, state, SetMarkList);
+                if (setMark != null && !_markOpened)
+                {
+                    // the second player's card first (the cursor's row, as hover would show it), then his marks
+                    if (setMark.Choice < 1) return DownScan;
+                    if (setMark.Choice > 1) return UpScan;
+                    if (!_markHover) { _markHover = true; return 0; }
+                    if (!_markHoverShot) { _markHoverShot = true; shot = "menu-setmark-hover-c1"; return 0; }
+                    return ConfirmScan;
+                }
+            }
+            return 0;
+        }
+
+        /// <summary>Each new choice window in room 347 once (the game's text, its rows as FFXU draws them, the cards).</summary>
+        private bool MenuShotWanted(Snapshot s, int openFor) =>
+            _menus && s.World.Map == HalftimeRoom && openFor >= ChoiceHoldUpdates / 2 && _choiceText != null
+            && _choiceText != _menuShotText;
+
+        /// <summary>The message the open choice window shows (its number in the blitz record), -1 none.</summary>
+        private static int MenuMessage(Snapshot s, Ui ui)
+        {
+            foreach (var m in s.Messages)
+                if (m.State == 2 && m.Choice >= 0 && (m.Flags >> 8) > 0) return ui.Blitz.State.MessageIn(m.Window);
+            return -1;
+        }
+
+        private string MenuLine(Snapshot s, Ui ui)
+        {
+            var b = new System.Text.StringBuilder();
+            var state = ui.Blitz.State;
+            foreach (var m in s.Messages)
+            {
+                if (m.State != 2) continue;
+                b.Append(" | w").Append(m.Window).Append(" msg ").Append(state.MessageIn(m.Window))
+                    .Append(" flags ").Append(m.Flags).Append(" choice ").Append(m.Choice)
+                    .Append(' ').Append(ui.Messages.RowsForTest(m.Window));
+            }
+            var cards = ui.BlitzCards;
+            if (cards.SetupShown) b.Append(" | card ").Append(cards.SetupText.Replace('\n', '/'));
+            if (cards.TechsShown) b.Append(" | techs ").Append(cards.TechText.Replace('\n', '/'));
+            return b.ToString();
+        }
+
+        /// <summary>In a match: the technique card and the pass ring once each, and the arrows' lag behind the facing.</summary>
+        private IEnumerator MatchChecks(GameHost host, Ui ui)
+        {
+            var radar = ui.Blitz;
+            var state = radar.State;
+            if (!state.Active) yield break;
+            float worst = 0;
+            for (int i = 0; i < BlitzState.Slots; i++)
+            {
+                if (!state.HasYaw(i) || !state.HasSlot(i)) continue;
+                float lag = Mathf.Abs(Mathf.DeltaAngle(radar.Facings.Shown(i) * Mathf.Rad2Deg, state.Yaw[i] * Mathf.Rad2Deg));
+                worst = Mathf.Max(worst, lag);
+            }
+            _lagFrames++;
+            if (worst > 30f) _lagSlowFrames++;
+            _lagSecond = Mathf.Max(_lagSecond, worst);
+            _lagRun = Mathf.Max(_lagRun, worst);
+            if (!_techCardShot && ui.BlitzCards.TechsShown)
+            {
+                _techCardShot = true;
+                Log($"tech card: holder {state.Holder} hp {state.HolderHp} pass {state.PassBase} shoot {state.ShootBase}"
+                    + $" techs {state.TechCount}: {ui.BlitzCards.TechText.Replace('\n', '/')}");
+                yield return Capture("techcard");
+                if (_sizes.Count > 0 && _menuSized.Add("techcard")) yield return Sizes(host, "-techcard");
+            }
+            if (!_passRingShot && radar.PassRingSlot >= 0)
+            {
+                _passRingShot = true;
+                Log($"pass ring: slot {radar.PassRingSlot} (game's target {state.PassTarget}, cursor {state.PassCursor},"
+                    + $" candidates {state.PassCandidates[0]},{state.PassCandidates[1]},{state.PassCandidates[2]},"
+                    + $"{state.PassCandidates[3]}; holder {state.Holder})");
+                yield return Capture("passring");
+                if (_sizes.Count > 0 && _menuSized.Add("passring")) yield return Sizes(host, "-passring");
+            }
+        }
+
+        /// <summary>The once-a-second facing line (the worst arrow lag this second and over the run).</summary>
+        private string FacingLine(BlitzState state)
+        {
+            int known = 0;
+            for (int i = 0; i < BlitzState.Slots; i++) if (state.HasYaw(i) && state.HasSlot(i)) known++;
+            string line = string.Format(CultureInfo.InvariantCulture,
+                "facing: {0} swimmers with a facing, arrow lag max {1:F1}° this second, {2:F1}° run, {3}/{4} frames over 30°",
+                known, _lagSecond, _lagRun, _lagSlowFrames, _lagFrames);
+            _lagSecond = 0;
+            return line;
+        }
+
+        /// <summary>The first match frame: each swimmer's facing as the game holds it and as the arrow shows it.</summary>
+        private static string KickoffLine(BlitzRadar radar)
+        {
+            var state = radar.State;
+            var b = new System.Text.StringBuilder("kickoff facings (game/arrow °):");
+            for (int i = 0; i < BlitzState.Slots; i++)
+            {
+                if (!state.HasSlot(i) || !state.HasYaw(i)) continue;
+                b.Append(' ').Append(i).Append('=')
+                    .Append((state.Yaw[i] * Mathf.Rad2Deg).ToString("F0", CultureInfo.InvariantCulture)).Append('/')
+                    .Append((radar.Facings.Shown(i) * Mathf.Rad2Deg).ToString("F0", CultureInfo.InvariantCulture));
+            }
+            return b.ToString();
+        }
+    }
+}

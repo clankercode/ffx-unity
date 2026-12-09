@@ -24,7 +24,7 @@ namespace FFXU.Runtime.SelfTests
     /// <c>bltz</c> event and the game left it for room 124 (the story's return), or when the time ran out with the
     /// match still running (probe mode, <c>--blitz-probe</c>). Fails when nothing changes for 20 s.
     /// </summary>
-    internal sealed class BlitzSelfTest : MonoBehaviour
+    internal sealed partial class BlitzSelfTest : MonoBehaviour
     {
         private const int ConfirmScan = 0x1c;
         private const ushort MatchRoom = 62;
@@ -71,6 +71,7 @@ namespace FFXU.Runtime.SelfTests
         // the tutorial's topic to play once before its last row ends it (--blitz-drill, 0 none; 3 = passing)
         private int _drill = 3;
         private bool _drillPicked;
+        private bool _kickoffLogged;
         private long _matchKey = -1;
         private bool _sizesOnBare;
         // --blitz-test-line=TEXT (with --blitz-sizes-bare): a bare line drawn by FFXU at the game's subtitle point once the
@@ -152,6 +153,8 @@ namespace FFXU.Runtime.SelfTests
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
             _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
             _sizesOnBare = GameSettings.Flag("blitz-sizes-bare");
+            // lane B180: walk the half-time team menus with the game's cursor and check the match's cards and arrows
+            _menus = GameSettings.Flag("blitz-menus");
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             _talks.AddRange(ParseTalks(GameSettings.Arg("blitz-talk")));
             if (GameSettings.Arg("blitz-sizes") is { Length: > 0 } sizes)
@@ -230,6 +233,7 @@ namespace FFXU.Runtime.SelfTests
                 if (s.World.Map == MatchRoom && !sawMatch)
                 {
                     sawMatch = true;
+                    _kickoffLogged = false;
                     if (_speed != _matchSpeed) host.Game!.SetSpeed(_matchSpeed);
                 }
                 else if (!sawMatch && _speed != 1 && Math.Abs(host.Game!.Speed - _speed) > 0.01) host.Game.SetSpeed(_speed);
@@ -274,6 +278,21 @@ namespace FFXU.Runtime.SelfTests
                 }
                 // a choice window open (state 2) for ChoiceHoldUpdates: its picture, fully drawn, then the answer
                 int openFor = ChoiceOpenFor(s, ref _choiceSince, ref _choiceText, ui);
+                if (_menus && ui != null)
+                {
+                    if (!_kickoffLogged && ui.Blitz.State.Active && ui.Blitz.PlayersForTest() >= 8)
+                    {
+                        _kickoffLogged = true;
+                        Log(KickoffLine(ui.Blitz));
+                    }
+                    yield return MatchChecks(host, ui);
+                    if (MenuShotWanted(s, openFor))
+                    {
+                        _menuShotText = _choiceText;
+                        Log($"menu u{s.Update}{MenuLine(s, ui)}");
+                        yield return Capture($"menu-msg{MenuMessage(s, ui)}");
+                    }
+                }
                 if (openFor >= ChoiceHoldUpdates / 2 && !_choiceShot && sawMatch)
                 {
                     _choiceShot = true;
@@ -320,6 +339,7 @@ namespace FFXU.Runtime.SelfTests
                 if (now >= nextLine)
                 {
                     nextLine = now + 1;
+                    if (_menus && ui?.Blitz is { } fr && fr.State.Active) Log(FacingLine(fr.State));
                     Log($"tick u{s.Update} map {s.World.Map} ev {s.World.Event} story {s.World.Story} ctl {s.World.PlayerControl}"
                         + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}");
                     if (ui?.Blitz is { } radar && radar.State.Active) Log(DescribeMatch(radar));
@@ -332,7 +352,22 @@ namespace FFXU.Runtime.SelfTests
                 // answer the game's windows: a choice or a plain waiting window, one Confirm tap at a time
                 if (unchecked(s.Update - lastTapUpdate) >= 20 && (openFor < 0 || openFor >= ChoiceHoldUpdates))
                 {
-                    int scan = KeyFor(s, ui, _drillPicked ? -1 : _drill, out bool pickedDrill);
+                    // lane B180: the tour's own key in the team menus first (it walks the game's cursor), its pictures
+                    int tour = 0;
+                    if (_menus && ui != null && s.World.Map == HalftimeRoom && _halftimeVisits == 1)
+                    {
+                        tour = MenuKey(s, ui, out string? tourShot, out string? tourSized);
+                        if (tourShot != null || tourSized != null)
+                        {
+                            Log($"tour u{s.Update}{MenuLine(s, ui)}");
+                            if (tourShot != null) yield return Capture(tourShot);
+                            if (tourSized != null && _sizes.Count > 0 && _menuSized.Add(tourSized))
+                                yield return Sizes(host, tourSized);
+                            lastChange = Time.realtimeSinceStartupAsDouble;
+                        }
+                    }
+                    bool pickedDrill = false;
+                    int scan = tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, out pickedDrill);
                     if (pickedDrill) { _drillPicked = true; Log($"tutorial: topic {_drill} picked"); }
                     if (scan != 0)
                     {
