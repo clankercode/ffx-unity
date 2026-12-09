@@ -67,12 +67,17 @@ const SUMMON_POS: u32 = 0x0184_1c54;
 const SUMMON_KINDS: u32 = 0x0186_a5b0;
 const SUMMON_KIND_COUNT: u32 = 0x0186_a5fc;
 const SUB_CMD_WINDOW: u32 = 0x023c_c128;
+const SUMMON_WINDOW: u32 = 0x0186_a5a0;
 const SUMMON_STATUS_WINDOW: u32 = 0x0186_a5a4;
 const SUMMON_GROW_WINDOW: u32 = 0x0186_a5a8;
 const SUMMON_STAT_WINDOW: u32 = 0x0186_a5ac;
+const CTRL_SUB_CMD: u32 = 0x008e_3880;
+const CTRL_SUMMON: u32 = 0x008c_ced0;
 const CTRL_STATUS: u32 = 0x008c_cb60;
 const CTRL_GROW: u32 = 0x008c_d460;
 const CTRL_STAT: u32 = 0x008c_d6d0;
+const CTRL_KAIZOU: u32 = 0x008d_5830;
+const CTRL_KAIZOU_LIST: u32 = 0x008d_5810;
 const GROW_MASK: u32 = 0x0186_a600;
 const AFFORD_MASK: u32 = 0x0186_a604;
 const STAT_TABLE: u32 = 0x00c5_a608;
@@ -115,6 +120,7 @@ pub const FOCUS_AEON_GROWTH: u8 = 3;
 pub const FOCUS_AEON_STATS: u8 = 4;
 pub const FOCUS_CUSTOMIZE_GEAR: u8 = 5;
 pub const FOCUS_CUSTOMIZE_LIST: u8 = 6;
+pub const FOCUS_AEON_LIST: u8 = 7;
 
 /// Labels: 0..3 the aeon command rows, 3..13 the stat names.
 pub const LABEL_COMMANDS: usize = 0;
@@ -171,6 +177,7 @@ pub struct ExtraMenusState {
     pub help_len: u8,
     pub row_count: u8,
     pub label_count: u8,
+    pub row_base: u16,
     pub help: [u8; HELP_BYTES],
     pub labels: [[u8; LABEL_BYTES]; LABELS],
     pub rows: [Row; MAX_ROWS],
@@ -198,6 +205,7 @@ impl Default for ExtraMenusState {
             help_len: 0,
             row_count: 0,
             label_count: 0,
+            row_base: 0,
             help: [0; HELP_BYTES],
             labels: [[0; LABEL_BYTES]; LABELS],
             rows: [Row::default(); MAX_ROWS],
@@ -260,6 +268,17 @@ fn table_record<S: Source>(mem: &Overlay<'_, S>, table: u32, index: u8) -> u32 {
     if seg_count <= 0 || seg_count > 256 {
         return 0;
     }
+    let seg = t.wrapping_add(8);
+    let first_id = mem.read::<u16>(seg);
+    let last_id = mem.read::<u16>(seg.wrapping_add(2));
+    let stride = mem.read::<u16>(seg.wrapping_add(4));
+    if stride != 8 || last_id < first_id {
+        return 0;
+    }
+    let count = u32::from(last_id - first_id) + 1;
+    if u32::from(index) >= count {
+        return 0;
+    }
     let first = excel_data(mem, 0, t).0;
     if first == 0 {
         return 0;
@@ -267,11 +286,41 @@ fn table_record<S: Source>(mem: &Overlay<'_, S>, table: u32, index: u8) -> u32 {
     first.wrapping_add(8 * u32::from(index))
 }
 
-fn item_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, count: u16, table: u32) {
-    let n = usize::from(count).min(MAX_ROWS);
+fn row_window_base(count: usize, first: i16, cursor: i16) -> usize {
+    if count <= MAX_ROWS {
+        return 0;
+    }
+    let max_base = count - MAX_ROWS;
+    let mut base = usize::try_from(first).unwrap_or(0).min(max_base);
+    if let Ok(cur) = usize::try_from(cursor) {
+        if cur < base {
+            base = cur;
+        } else if cur >= base + MAX_ROWS {
+            base = (cur + 1 - MAX_ROWS).min(max_base);
+        }
+    }
+    base
+}
+
+fn item_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, win: Window, table: u32) {
+    let limit = usize::from(win.rows).min(0x200);
+    let mut valid = 0usize;
+    while valid < limit {
+        #[allow(clippy::cast_possible_truncation)] // at most 512
+        let at = MENU_ITEM_LIST + 4 * valid as u32;
+        let id = mem.read::<u16>(at);
+        let kind = mem.read::<u8>(at + 2);
+        // 0 = empty growth slot, 0x11 = missing-item customise sentinel (0xff11_0000)
+        if id == 0 || kind == 0 || kind == 0x11 {
+            break;
+        }
+        valid += 1;
+    }
+    let base = row_window_base(valid, win.first, win.cursor);
+    let n = (valid - base).min(MAX_ROWS);
     for (i, r) in s.rows.iter_mut().take(n).enumerate() {
-        #[allow(clippy::cast_possible_truncation)] // at most 64
-        let at = MENU_ITEM_LIST + 4 * i as u32;
+        #[allow(clippy::cast_possible_truncation)] // at most 512
+        let at = MENU_ITEM_LIST + 4 * (base + i) as u32;
         r.id = mem.read::<u16>(at);
         r.kind = mem.read::<u8>(at + 2);
         r.value = mem.read::<u8>(at + 3);
@@ -282,8 +331,9 @@ fn item_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, count: u1
             r.flags |= ROW_ITEM;
         }
     }
-    #[allow(clippy::cast_possible_truncation)] // at most 64
+    #[allow(clippy::cast_possible_truncation)] // at most 512 / 64
     {
+        s.row_base = base as u16;
         s.row_count = n as u8;
     }
 }
@@ -320,30 +370,45 @@ fn read_aeons<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, kana: u3
     }
     s.grow_mask = mem.read::<u32>(GROW_MASK);
     s.afford_mask = mem.read::<u32>(AFFORD_MASK);
-    s.windows[0] = window(mem, SUB_CMD_WINDOW, None);
+    s.windows[0] = window(mem, SUB_CMD_WINDOW, Some(CTRL_SUB_CMD));
     s.windows[1] = window(mem, SUMMON_STATUS_WINDOW, Some(CTRL_STATUS));
     s.windows[2] = window(mem, SUMMON_GROW_WINDOW, Some(CTRL_GROW));
     s.windows[3] = window(mem, SUMMON_STAT_WINDOW, Some(CTRL_STAT));
+    let summon_win = window(mem, SUMMON_WINDOW, Some(CTRL_SUMMON));
     s.focus = if s.windows[3].present {
         FOCUS_AEON_STATS
     } else if s.windows[2].present {
         FOCUS_AEON_GROWTH
     } else if s.windows[1].present {
         FOCUS_AEON_STATUS
+    } else if summon_win.present && (!s.windows[0].present || s.windows[0].answer != 0) {
+        FOCUS_AEON_LIST
     } else {
         FOCUS_AEON_COMMANDS
     };
     if s.focus == FOCUS_AEON_GROWTH {
-        item_rows(mem, s, s.windows[2].rows, SUMMON_GROW_TABLE);
+        item_rows(mem, s, s.windows[2], SUMMON_GROW_TABLE);
+    } else if s.focus == FOCUS_AEON_LIST {
+        let n = usize::from(s.aeon_count).min(MAX_ROWS);
+        for (i, r) in s.rows.iter_mut().take(n).enumerate() {
+            #[allow(clippy::cast_possible_truncation)] // at most 16
+            {
+                r.id = u16::from(mem.read::<u8>(SUMMONS + i as u32));
+            }
+        }
+        #[allow(clippy::cast_possible_truncation)] // at most 16
+        {
+            s.row_count = n as u8;
+        }
     }
 }
 
 fn read_customize<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, kana: u8) {
-    s.windows[0] = window(mem, KAIZOU_WINDOW, None);
-    s.windows[2] = window(mem, KAIZOU_LIST_WINDOW, None);
+    s.windows[0] = window(mem, KAIZOU_WINDOW, Some(CTRL_KAIZOU));
+    s.windows[2] = window(mem, KAIZOU_LIST_WINDOW, Some(CTRL_KAIZOU_LIST));
     if s.windows[2].present {
         s.focus = FOCUS_CUSTOMIZE_LIST;
-        item_rows(mem, s, s.windows[2].rows, KAIZOU_TABLE);
+        item_rows(mem, s, s.windows[2], KAIZOU_TABLE);
         return;
     }
     s.focus = FOCUS_CUSTOMIZE_GEAR;
@@ -351,10 +416,12 @@ fn read_customize<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, 
     if list == 0 {
         return;
     }
-    let n = usize::from(mem.read::<u16>(KAIZOU_WEAPON_COUNT)).min(MAX_ROWS);
+    let total = usize::from(mem.read::<u16>(KAIZOU_WEAPON_COUNT)).min(0x200);
+    let base = row_window_base(total, s.windows[0].first, s.windows[0].cursor);
+    let n = (total - base).min(MAX_ROWS);
     for (i, r) in s.rows.iter_mut().take(n).enumerate() {
-        #[allow(clippy::cast_possible_truncation)] // at most 64
-        let id = mem.read::<u16>(list.wrapping_add(2 * i as u32));
+        #[allow(clippy::cast_possible_truncation)] // at most 512
+        let id = mem.read::<u16>(list.wrapping_add(2 * (base + i) as u32));
         r.id = id;
         let rec = ms_get_save_weapon(mem, u32::from(id), 0);
         if rec != 0 && mem.read::<u8>(rec.wrapping_add(2)) != 0 {
@@ -365,8 +432,9 @@ fn read_customize<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, 
             r.flags |= ROW_GEAR;
         }
     }
-    #[allow(clippy::cast_possible_truncation)] // at most 64
+    #[allow(clippy::cast_possible_truncation)] // at most 512 / 64
     {
+        s.row_base = base as u16;
         s.row_count = n as u8;
     }
 }
@@ -457,6 +525,7 @@ pub fn encode(s: &ExtraMenusState) -> [u8; BYTES] {
         b[97] = rows as u8;
     }
     b[98] = s.label_count.min(16);
+    b[100..102].copy_from_slice(&s.row_base.to_le_bytes());
     b[HEADER_BYTES..HEADER_BYTES + help_len].copy_from_slice(&s.help[..help_len]);
     let labels = HEADER_BYTES + HELP_BYTES;
     for (i, l) in s.labels.iter().enumerate() {
@@ -717,5 +786,74 @@ mod tests {
         let row = HEADER_BYTES + HELP_BYTES + LABELS * LABEL_BYTES;
         assert_eq!(u16::from_le_bytes([b[row], b[row + 1]]), 0x3010);
         assert_eq!((b[row + 2], b[row + 6], b[row + 7]), (4, 12, ROW_ITEM));
+    }
+
+    #[test]
+    fn sentinel_and_out_of_bounds_rows_are_filtered() {
+        let mem = Fake::default();
+        mem.aeon_menu(0x80);
+        mem.grow_table(); // 0..=0x20 -> 33 records
+        mem.win(SUMMON_GROW_WINDOW, GROW_W, CTRL_GROW, 5, 0);
+        // row 0: valid, out-of-bounds record index (0x21 >= 33) -> no ROW_ITEM
+        mem.u16(MENU_ITEM_LIST, 0x3010);
+        mem.u8(MENU_ITEM_LIST + 2, 4);
+        mem.u8(MENU_ITEM_LIST + 3, 0x21);
+        // row 1: Customize-style missing sentinel (id 0, kind 0x11, value 0xff) -> stops list
+        mem.u16(MENU_ITEM_LIST + 4, 0);
+        mem.u8(MENU_ITEM_LIST + 6, 0x11);
+        mem.u8(MENU_ITEM_LIST + 7, 0xff);
+        // row 2: empty growth slot (all zero) -> never read
+        let s = read(&mem, 5);
+        assert_eq!(s.row_count, 1);
+        assert_eq!(s.rows[0].id, 0x3010);
+        assert_eq!(s.rows[0].flags & ROW_ITEM, 0, "out-of-bounds record index must not read past table");
+    }
+
+    #[test]
+    fn aeon_list_focus_and_foreign_customize_window_guard() {
+        let mem = Fake::default();
+        mem.aeon_menu(0x80);
+        // sub-command answered (+0x45 = 1) and summon list open -> FOCUS_AEON_LIST
+        mem.u8(SUB + 0x45, 1);
+        mem.win(SUMMON_WINDOW, 0x0190_0300, CTRL_SUMMON, 3, 0);
+        let s = read(&mem, 6);
+        assert_eq!(s.focus, FOCUS_AEON_LIST);
+        assert_eq!(s.row_count, 3);
+        assert_eq!((s.rows[0].id, s.rows[1].id, s.rows[2].id), (8, 9, 10));
+        // sub-command waiting (+0x45 = 0) -> FOCUS_AEON_COMMANDS even while summon window stays open
+        mem.u8(SUB + 0x45, 0);
+        assert_eq!(read(&mem, 7).focus, FOCUS_AEON_COMMANDS);
+
+        // Customize: recycled KAIZOU_LIST_WINDOW with foreign ctrl stays on FOCUS_CUSTOMIZE_GEAR
+        let cm = Fake::default();
+        cm.u32(MENU_MAIN_MASK, 1 << SLOT_CUSTOMIZE);
+        cm.u32(MENU_SLOTS + 4 * u32::from(SLOT_CUSTOMIZE), REC);
+        cm.win(KAIZOU_WINDOW, SUB, CTRL_KAIZOU, 2, 0);
+        cm.win(KAIZOU_LIST_WINDOW, GROW_W, 0x0012_3456, 3, 0);
+        assert_eq!(read(&cm, 8).focus, FOCUS_CUSTOMIZE_GEAR);
+        cm.u32(GROW_W + 0xc, CTRL_KAIZOU_LIST);
+        assert_eq!(read(&cm, 9).focus, FOCUS_CUSTOMIZE_LIST);
+    }
+
+    #[test]
+    fn long_lists_window_around_cursor() {
+        let mem = Fake::default();
+        mem.aeon_menu(0x80);
+        mem.grow_table();
+        mem.win(SUMMON_GROW_WINDOW, GROW_W, CTRL_GROW, 80, 75);
+        mem.u16(GROW_W + 0x32, 70);
+        for i in 0..80u32 {
+            let at = MENU_ITEM_LIST + 4 * i;
+            mem.u16(at, 0x3000 + i as u16);
+            mem.u8(at + 2, 4);
+            mem.u8(at + 3, 0xff);
+        }
+        let s = read(&mem, 10);
+        assert_eq!(s.row_count as usize, MAX_ROWS);
+        assert_eq!(s.row_base, 16);
+        assert_eq!(s.rows[0].id, 0x3010);
+        assert_eq!(s.rows[75 - 16].id, 0x3000 + 75);
+        let b = encode(&s);
+        assert_eq!(u16::from_le_bytes([b[100], b[101]]), 16);
     }
 }

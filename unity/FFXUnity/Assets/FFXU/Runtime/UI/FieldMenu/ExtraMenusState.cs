@@ -74,6 +74,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const byte FocusAeonStats = 4;
         public const byte FocusCustomizeGear = 5;
         public const byte FocusCustomizeList = 6;
+        public const byte FocusAeonList = 7;
 
         /// <summary>The slots the record names (the game's menu slot numbers, <c>MainMask</c> bits).</summary>
         public const int SlotAeons = 7;
@@ -107,6 +108,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public byte HelpLength;
         public int RowCount;
         public byte LabelCount;
+        public ushort RowBase;
         public readonly byte[] Help = new byte[HelpBytes];
         /// <summary>Each label's game-text bytes (up to the first 0) and its length.</summary>
         public readonly byte[][] Label = new byte[Labels][];
@@ -127,7 +129,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             Update = 0; Flags = 0; Slot = 0; Focus = 0; Ctrl = 0; MainMask = 0; TutoChoice = -1; TutoCtrl = 0;
             Aeon = 0xff; AeonCount = 0; AeonPos = 0; CommandCount = 0; GrowMask = 0; AffordMask = 0;
-            HelpLength = 0; RowCount = 0; LabelCount = 0;
+            HelpLength = 0; RowCount = 0; LabelCount = 0; RowBase = 0;
             for (int i = 0; i < 3; i++) CommandKinds[i] = 0xff;
             Array.Clear(Window, 0, Windows);
             Array.Clear(Help, 0, HelpBytes);
@@ -175,6 +177,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             HelpLength = Math.Min(b[96], (byte)HelpBytes);
             RowCount = Math.Min((int)b[97], MaxRows);
             LabelCount = Math.Min(b[98], (byte)Labels);
+            RowBase = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(100));
             Buffer.BlockCopy(b, HeaderBytes, Help, 0, HelpLength);
             int labels = HeaderBytes + HelpBytes;
             for (int i = 0; i < Labels; i++)
@@ -239,6 +242,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             int help = Math.Min((int)HelpLength, HelpBytes);
             int rowCount = Math.Min(RowCount, MaxRows);
             b[96] = (byte)help; b[97] = (byte)rowCount; b[98] = Math.Min(LabelCount, (byte)Labels);
+            BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(100), RowBase);
             Buffer.BlockCopy(Help, 0, b, HeaderBytes, help);
             int labels = HeaderBytes + HelpBytes;
             for (int i = 0; i < Labels; i++)
@@ -283,6 +287,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     FocusCustomizeList => 2,
                     _ => -1,
                 };
+                if (Focus == FocusAeonList) return AeonCount > 0 ? AeonPos : -1;
                 return w >= 0 && Window[w].Present ? Window[w].Cursor : -1;
             }
         }
