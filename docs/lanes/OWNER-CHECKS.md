@@ -1513,6 +1513,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Water reflections in Kilika Port, Besaid and Luca in both looks: they should look as before. Where the
        mirror shows empty sky it now matches the sky colour instead of a brighter one.
 
+193. **Remastered pyreflies in field rooms and cutscenes** (B197 field-pyreflies, 4d771002; build 113). Your report
+     genk01 (replace the cutscene pyreflies with our new ones in Remastered).
+     - Remastered at ×1, ×2 and ×4: the Moonflow south bank cutscene (genk01), Macalania (maca04), Zanarkand
+       (zkrn01/03), the Farplane entrance and the Cavern of the Stolen Fayth. Trailing pyreflies are FFXU's smooth
+       flies, one per game pyrefly, and move without steps.
+     - Round glow motes and room glows stay the game's: Bevelle glyphs, Via Purifico, Home, Macalania Woods motes,
+       Guadosalam orbs, the Farplane's ribbons and auroras.
+     - Pyreflies: Classic, Effects: Classic or F7 gives the game's pyreflies back at once, even while paused.
+     - Zanarkand's densest room has about 70 flies: tell me if it feels slower there.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
