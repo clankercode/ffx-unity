@@ -733,11 +733,32 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
 - **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
   (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
 - **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
-  `saves-anywhere-2`** (Opus medium).
-- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
+  `saves-anywhere-2`** (Opus medium). **Landed 59766c88** (owner check 177; agy Neon review: land, 4 fixes with
+  tests). One order rule `SaveRules.NewestFirst` for every list (all kinds mixed, newest write first, stable ties);
+  the sphere's book tabs work after an Anywhere load and the save goes to the book on screen; Left/Right on the tabs
+  were swapped (pre-existing). Review fixes: an overwrite now always keeps its own book (27240d25), "Copy autosave
+  to a new slot" was disabled when a numbered save was newer (28285722), null and zone-less save times (ee8877c9),
+  live battle load-anywhere → sphere Classic save in `--selftest-save-books` (85674909). Save|Load|Quick 245/0/3,
+  x-boss self-test PASS, sweep 3/3. No follow-ups.
+- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy). **Landed
+  95b72133** (owner check 179; Opus-medium review: land with follow-ups, 1 fix e71d96cd: a refused mesh swap warns
+  once per mesh, no `smr.bones` copy per swap, + test). Cause: pooled actors kept stale `ClothView` bindings and
+  `_ClothBase` property blocks, and some look/detail swaps never rebuilt cloth; `ResetBindings` + `NeedsRebuild` on
+  actor/look/detail revisions; guarded `SwapSkinnedMesh` for smooth hands and foliage. 188 live switches, 0 bad
+  frames (4 before); EditMode 301/0/6; sweep 3/3. Follow-ups: (a) F7 press-1 cost against B75's 12-14 ms not
+  measured; (b) `SyncActorDetailMeshes` bumps the revision every frame while a smoothing worker is pending; (c) for
+  B185 hair's merge: both edit one line in `ClassicLibrary.ApplyInstanceMeshes` (keep B185's hair block, then
+  `SwapSkinnedMesh`, set HairInfo only if the swap succeeds); keep both `ClothView` field blocks; clear B185's
+  `_clusterFilters` per slot when `ActorClothRevision` changes.
 - **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
-- **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).
-  **Lane B190 `speed-fixes`** (Opus medium).
+- **Blitzball dropped to ×1; battle intro music stuttered above ×1** (owner 2026-12-10). **Lane B190
+  `speed-fixes`** (Opus medium). **Landed b09cf352** (owner check 178, check 165 updated; agy Neon review: land, 2
+  fixes with tests). Blitzball: FFXU's booster-map rule fired in the blitzball pool; it now skips while the game's
+  blitzball flag is set (`minigame.rs` `BLITZ_HOLDS=false`). Music: the B95 load hold and the foliage reveal hold
+  paused the whole mix on every short hold; `DeferredAudioHold` pauses only after 0.25 s (`--load-hold-audio-delay`).
+  Review fixes: pause count only for real native pauses + non-finite delay guard (77526621), reveal audio released
+  when a follow-up room's hold is refused (03446d3f). Native 443/0/2, EditMode 96/96, blitzball ×2 match + drill
+  PASS, Sin icicles still ×1, music gaps 2 → 0 in 10 battles, sweep 3/3. No follow-ups.
 - **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
 - **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
 - **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's

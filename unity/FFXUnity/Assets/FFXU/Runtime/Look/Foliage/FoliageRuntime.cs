@@ -473,6 +473,9 @@ namespace FFXU.Runtime.Looks.Foliage
         internal const double CoveredBudgetMs = 6.0;
         private readonly PauseHolds.Owner _revealPauseOwner = new PauseHolds.Owner("foliage reveal");
         private readonly PauseHolds.Owner _revealAudioOwner = new PauseHolds.Owner("foliage reveal");
+        /// <summary>Lane B190: the reveal hold pauses the sound only once it has lasted a quarter second.</summary>
+        private DeferredAudioHold? _revealAudio;
+        private DeferredAudioHold RevealAudio => _revealAudio ??= new DeferredAudioHold(on => AudioPause.Hold(_revealAudioOwner, on), DeferredAudioHold.RunDelay());
         private GameHost? _revealHost;
         private string _uncoveredRoom = "";
         /// <summary><c>--no-foliage-hold</c>: show a room without waiting for its foliage (the pop-in check's before run).</summary>
@@ -603,14 +606,16 @@ namespace FFXU.Runtime.Looks.Foliage
                 host.HoldPause(_revealPauseOwner, true, out bool refused);
                 if (refused)
                 {
+                    RevealAudio.End();
                     host.HoldPause(_revealPauseOwner, false);
+                    _revealHost = null;
                     _revealHold.ForceRelease(now);
                     _holdBlack = false;
                     Debug.LogWarning($"ffx foliage: reveal hold for {room} refused: {host.Game?.LastError}");
                 }
                 else
                 {
-                    AudioPause.Hold(_revealAudioOwner, true);
+                    RevealAudio.Begin(now);
                     _revealHost = host;
                     _holdBlack = blackCover;
                     Debug.Log($"ffx foliage: holding {room} under its cover until the foliage is revealed");
@@ -620,7 +625,11 @@ namespace FFXU.Runtime.Looks.Foliage
             {
                 ReleaseRevealHold(decision);
                 if (!_revealHold.Holding) _holdBlack = false;
-                else AudioPause.SyncNative();
+                else
+                {
+                    RevealAudio.Tick(now);
+                    AudioPause.SyncNative();
+                }
             }
             // the shown room's black is kept only for its first look; after that the hold (or nothing) decides
             if (!pending && room == _pendingRoom) { _pendingRoom = ""; _pendingCovered = false; }
@@ -635,7 +644,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private void ReleaseRevealHold(FoliageRevealHold.Decision decision)
         {
             if (decision != FoliageRevealHold.Decision.Release && decision != FoliageRevealHold.Decision.TimedOutRelease) return;
-            AudioPause.Hold(_revealAudioOwner, false);
+            RevealAudio.End();
             (_revealHost ?? GameHost.Instance)?.HoldPause(_revealPauseOwner, false);
             _revealHost = null;
             if (decision == FoliageRevealHold.Decision.TimedOutRelease)
@@ -2542,8 +2551,11 @@ namespace FFXU.Runtime.Looks.Foliage
                     if (s.HasPlants)
                     {
                         var mesh = on ? s.FoliageMesh : s.ClassicMesh;
-                        if (s.Filter != null) s.Filter.sharedMesh = mesh;
-                        else if (s.Skin != null) s.Skin.sharedMesh = mesh;
+                        if (mesh != null)
+                        {
+                            if (s.Filter != null) s.Filter.sharedMesh = mesh;
+                            else if (s.Skin != null) ClassicLibrary.SwapSkinnedMesh(s.Skin, mesh);
+                        }
                     }
                 }
                 if (_swaps.Count > 0) MaterialRevision++;
