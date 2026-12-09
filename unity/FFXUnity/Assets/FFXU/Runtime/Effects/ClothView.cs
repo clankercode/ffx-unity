@@ -169,11 +169,50 @@ namespace FFXU.Runtime.Effects
             if (changed) renderer.sharedMaterials = materials;
         }
 
+        private static MaterialPropertyBlock _resetBlock;
+
         internal static void Unbind(List<Binding> bindings)
         {
             foreach (var item in bindings) UnityEngine.Object.Destroy(item.Material);
             bindings.Clear();
         }
+
+        /// <summary>
+        /// Lane B188: clears active cloth atlas offsets on <paramref name="model"/> when an instance is pooled or
+        /// parked, preserving other per-submesh MaterialPropertyBlock overrides (such as <see cref="HiddenParts"/>'s
+        /// <c>_AlphaThreshold</c>). Prevents a re-rented model from reading stale or another actor's <c>_ffx_cloth</c>
+        /// texels before the next <see cref="Tick"/>.
+        /// </summary>
+        internal static void ResetBindings(ClassicLibrary.Instance model)
+        {
+            if (model == null || model.Cloth.Count == 0) return;
+            var block = _resetBlock ??= new MaterialPropertyBlock();
+            foreach (var item in model.Cloth)
+            {
+                item.Base = int.MinValue;
+                item.Mode = 0;
+                if (item.Renderer == null) continue;
+                item.Renderer.GetPropertyBlock(block, item.Submesh);
+                block.SetVector(BaseId, Vector4.zero);
+                item.Renderer.SetPropertyBlock(block, item.Submesh);
+            }
+        }
+
+        /// <summary>
+        /// Lane B188: true when <see cref="Tick"/> must rebuild the cloth atlas even on a between-update or paused
+        /// frame (any change in pending/posed counts, live actor attachments/pool swaps, look revision, or model detail).
+        /// </summary>
+        internal static bool NeedsRebuild(
+            int prevPending, int curPending,
+            int prevModels, int curModels,
+            int prevActorRev, int curActorRev,
+            int prevLookRev, int curLookRev,
+            int prevDetailRev, int curDetailRev) =>
+            prevPending != curPending
+            || prevModels != curModels
+            || prevActorRev != curActorRev
+            || prevLookRev != curLookRev
+            || prevDetailRev != curDetailRev;
 
         private readonly Frame[] _frames = { new Frame(), new Frame() };
         private readonly MaterialPropertyBlock _block = new();
@@ -181,6 +220,7 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<Looks.ModelDetail.ClothRetargetMap.DisplacementGroup, int> _dispOffsets = new();
         private Texture2D _texture;
         private Vector4[] _texels = new Vector4[Width * 8];
+        private int _lastNext;
         private bool[] _matched = new bool[64];
         private long _decoded = -1;
         private string _level;
@@ -207,14 +247,14 @@ namespace FFXU.Runtime.Effects
             return dst.Index(game.ClothInto(update, ref dst.Bytes)) && dst.Update == update ? dst : null;
         }
 
-        internal void Tick(FfxGame game, GameStateView view, StateView3D world, bool rebuild)
+        internal bool Tick(FfxGame game, GameStateView view, StateView3D world, bool rebuild)
         {
-            if (!Enabled) return;
+            if (!Enabled) return false;
             var now = view.Current;
-            if (now == null || world.MapLevel != now.World.Level) return;
+            if (now == null || world.MapLevel != now.World.Level) return false;
             Shader.SetGlobalFloat(AlphaId, view.Cut ? 1 : view.Alpha);
             bool fresh = view.Decoded != _decoded;
-            if (!fresh && !rebuild && !_retry) return;
+            if (!fresh && !rebuild && !_retry) return true;
             _decoded = view.Decoded;
             if (_level != world.MapLevel)
             {
@@ -247,7 +287,7 @@ namespace FFXU.Runtime.Effects
                 // lane B173: replacement models (StandInHumanoid / content packs) drive their own cloth chains through
                 // ClothChainDriver and never bind classic PS2 cloth vertex surfaces or pollute _unmatched.
                 if (model != null && (world.RigView(a.Slot) is { IsReplacement: true }
-                    || (model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || (!f.Shown && world.IsPortraitReserveSlot(a.Slot))))))
+                    || (model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || !f.Shown))))
                 {
                     DisableActorCloth(model);
                     continue;
@@ -316,6 +356,14 @@ namespace FFXU.Runtime.Effects
                         UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
                 }
             }
+            int prevNext = _lastNext;
+            _lastNext = next;
+            if (next < prevNext)
+            {
+                int clearFrom = 2 * next;
+                int clearCount = Math.Min(2 * prevNext, _texels.Length) - clearFrom;
+                if (clearCount > 0) Array.Clear(_texels, clearFrom, clearCount);
+            }
             if (next != 0)
             {
                 int rows = (2 * next + Width - 1) / Width;
@@ -331,9 +379,15 @@ namespace FFXU.Runtime.Effects
                 Shader.SetGlobalTexture(AtlasId, _texture);
                 Shader.SetGlobalFloat(DebugId, DebugCloth ? 1 : 0);
             }
+            else if (prevNext > 0 && _texture != null)
+            {
+                _texture.SetPixelData(_texels, 0);
+                _texture.Apply(false, false);
+            }
             if (fresh && moving > 0) MovingUpdates++;
             if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
             Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
+            return true;
         }
 
         private void DisableActorCloth(ClassicLibrary.Instance model)
@@ -343,6 +397,7 @@ namespace FFXU.Runtime.Effects
                 if (item.Base == int.MinValue && item.Mode == 0) continue;
                 item.Base = int.MinValue;
                 item.Mode = 0;
+                if (item.Renderer == null) continue;
                 item.Renderer.GetPropertyBlock(_block, item.Submesh);
                 _block.SetVector(BaseId, Vector4.zero);
                 item.Renderer.SetPropertyBlock(_block, item.Submesh);
@@ -709,6 +764,101 @@ namespace FFXU.Runtime.Effects
                 if (wPos == 0) { cmin = Vector3.zero; cmax = Vector3.zero; }
                 sb.Append($"ok(w>0:{wPos},w0:{wZero},nan:{nonFin},prev:{(pi >= 0 ? 1 : 0)},dRoot:{maxDist:F2},jump:{maxJump:F2},t:{tPos:F2},bSize:{b.size.magnitude:F2},cMin:{cmin:F2},cMax:{cmax:F2})");
             }
+        }
+
+        /// <summary>
+        /// Lane B188 diagnostic audit: simulates <c>ClassicSurface.hlsl</c>'s cloth lookup for every active actor's
+        /// live mesh, live <c>MaterialPropertyBlock</c> (<c>_ClothBase</c>), and current <c>_texels</c> atlas.
+        /// Returns null when all active cloth bindings are in-bounds and near their actor; otherwise describes the first mismatch.
+        /// </summary>
+        internal string AuditBindings(StateView3D world, GameStateView view)
+        {
+            if (!Enabled || view.Current == null) return null;
+            float alpha = view.Cut ? 1f : view.Alpha;
+            var uvs = new List<Vector4>(512);
+            var tris = new List<int>(1024);
+            var seen = new HashSet<int>();
+            foreach (var f in view.Actors())
+            {
+                var a = f.Actor;
+                var model = world.ActorModel(a.Slot);
+                var root = world.ActorRoot(a.Slot);
+                if (model == null || root == null || !root.gameObject.activeInHierarchy || root.gameObject.layer != 0) continue;
+                Vector3 rootPos = root.position;
+                bool swapped = world.IsModelSwapped(a.Slot);
+                string label = $"{a.Model}#{a.Slot}";
+                foreach (var item in model.Cloth)
+                {
+                    string issue = AuditBinding(item, label, rootPos, _texture != null ? _texels : null, _lastNext, alpha, swapped, _block, uvs, tris, seen);
+                    if (issue != null) return issue;
+                }
+            }
+            return null;
+        }
+
+        internal static string AuditBinding(
+            Binding item,
+            string actorLabel,
+            Vector3 rootPos,
+            Vector4[] texels,
+            int liveCount,
+            float alpha,
+            bool swapped,
+            MaterialPropertyBlock block,
+            List<Vector4> uvs,
+            List<int> tris,
+            HashSet<int> seen)
+        {
+            if (item.Renderer == null || !item.Renderer.enabled || !item.Renderer.gameObject.activeInHierarchy) return null;
+            item.Renderer.GetPropertyBlock(block, item.Submesh);
+            Vector4 cb = block.GetVector(BaseId);
+            if (cb.y <= 0.5f) return null;
+            if (texels == null || liveCount <= 0)
+                return $"{actorLabel} sub {item.Submesh}: _ClothBase active ({cb}) but atlas empty (liveCount={liveCount})";
+            Mesh mesh = item.Renderer is SkinnedMeshRenderer smr
+                ? smr.sharedMesh
+                : (item.Renderer.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null);
+            if (mesh == null) return $"{actorLabel} sub {item.Submesh}: null mesh on cloth binding";
+            if (item.Submesh < 0 || item.Submesh >= mesh.subMeshCount)
+                return $"{actorLabel} sub {item.Submesh}: submesh out of range ({mesh.subMeshCount})";
+            int uvCh = item.DisplacementGroup != null ? 2 : item.Surface.UV;
+            uvs.Clear();
+            mesh.GetUVs(uvCh, uvs);
+            if (uvs.Count != mesh.vertexCount)
+                return $"{actorLabel} {mesh.name} sub {item.Submesh}: missing cloth UV channel {uvCh} (count={uvs.Count}, verts={mesh.vertexCount})";
+            tris.Clear();
+            mesh.GetTriangles(tris, item.Submesh);
+            seen.Clear();
+            bool disp = cb.z > 0.5f;
+            for (int t = 0; t < tris.Count; t++)
+            {
+                int vi = tris[t];
+                if (!seen.Add(vi)) continue;
+                int idx = (int)(cb.x + Mathf.Round(uvs[vi].x));
+                int n = 2 * idx;
+                if (n < 0 || n + 1 >= texels.Length || idx >= liveCount)
+                    return $"{actorLabel} {mesh.name} sub {item.Submesh} v{vi}: cloth texel idx={idx} out of live range [0,{liveCount}) (cb={cb}, uv.x={uvs[vi].x:F2}, itemBase={item.Base})";
+                Vector4 ta = texels[n];
+                Vector4 tb = texels[n + 1];
+                Vector4 c = Vector4.Lerp(ta, tb, alpha);
+                float w = Mathf.Clamp01(c.w);
+                if (disp) w *= Mathf.Clamp01(uvs[vi].y);
+                if (w <= 0.01f) continue;
+                Vector3 p = new Vector3(c.x, c.y, c.z);
+                if (!Finite(p))
+                    return $"{actorLabel} {mesh.name} sub {item.Submesh} v{vi}: non-finite cloth texel {c}";
+                if (!disp)
+                {
+                    float dist = Vector3.Distance(p, rootPos);
+                    if (dist > 80f)
+                        return $"{actorLabel} {mesh.name} sub {item.Submesh} v{vi}: cloth world pos {p} is {dist:F1}u from actor root {rootPos} (w={w:F2}, cb={cb}, uv.x={uvs[vi].x:F2}, itemBase={item.Base}, swapped={swapped})";
+                }
+                else if (p.magnitude > 15f)
+                {
+                    return $"{actorLabel} {mesh.name} sub {item.Submesh} v{vi}: cloth disp {p} len={p.magnitude:F1}u (w={w:F2}, cb={cb})";
+                }
+            }
+            return null;
         }
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
