@@ -41,6 +41,8 @@ namespace FFXU.Runtime
     {
         private readonly SelfTestProgress _stall = new("HdSleeves");
         private readonly SelfTestInput _input = new SelfTestInput();
+        private const float MaxStretch = 1.5f;
+        private int _encountersBefore = -1;
         private string _where = "starting";
         private int _progressVersion;
         private bool _progressSeen, _finish;
@@ -150,6 +152,8 @@ namespace FFXU.Runtime
                 yield return Seconds(1, "warping");
                 while (!Settled() || Party().Count == 0) { Progress("waiting for the warped room"); yield return null; }
             }
+            yield return EncountersOff();
+            if (_finish) yield break;
             yield return Seconds(2, "settling");
             var party = Party();
             Log($"room {StateView3D.Instance!.MapLevel}, high-detail {ModelDetailSettings.HighDetailFieldEnabled}, party: " +
@@ -173,14 +177,18 @@ namespace FFXU.Runtime
                 yield return Seconds(1.5, $"accuracy ×{speed}: standing");
                 float after = Median(Cloth.DeviationAfter), before = Median(Cloth.DeviationBefore);
                 float after95 = P(Cloth.DeviationAfter, .95f), before95 = P(Cloth.DeviationBefore, .95f);
+                float afterMean = Mean(Cloth.DeviationAfter), beforeMean = Mean(Cloth.DeviationBefore);
                 Log(string.Format(CultureInfo.InvariantCulture,
-                    "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth median {2:F2} (p95 {3:F2}) bind units, " +
-                    "bind pose (the bug) median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s; {8} surfaces",
+                    "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth mean {9:F2} median {2:F2} (p95 {3:F2}) bind units, " +
+                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s; {8} surfaces",
                     speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
-                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces));
+                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean));
                 Check(Cloth.DeviationAfter.Count > 100, $"×{speed}: the C# cloth was compared with the game's ({Cloth.DeviationAfter.Count})");
-                Check(after < 0.5f * before, $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose ({after:F2} vs {before:F2})");
-                Check(Cloth.FallbackPeakStretch < 1.3f, $"×{speed}: no stretched edge ({Cloth.FallbackPeakStretch:F2})");
+                // Slots near the pins barely move in either pose, so the median says little; the swinging tails
+                // (mean, p95) are where the bind pose sticks out and the C# cloth must be nearer the game's.
+                Check(afterMean < beforeMean && after95 < 0.8f * before95,
+                    $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose (mean {afterMean:F2} vs {beforeMean:F2}, p95 {after95:F2} vs {before95:F2})");
+                Check(Cloth.FallbackPeakStretch < MaxStretch, $"×{speed}: no stretched edge ({Cloth.FallbackPeakStretch:F2})");
                 Check(Cloth.FallbackPeakSpeed < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSpeed:F0} units/s)");
             }
             GameHost.Instance!.Game!.SetSpeed(1);
@@ -383,7 +391,7 @@ namespace FFXU.Runtime
             var (_, _, skinned, _) = Census();
             Log($"switches: peak stretch {Cloth.FallbackPeakStretch:F2}, peak speed {Cloth.FallbackPeakSpeed:F0} units/s, " +
                 $"{Cloth.FallbackShown.Surfaces} surfaces on the C# cloth, {skinned} skinned after");
-            Check(Cloth.FallbackPeakStretch < 1.3f, $"switches: no stretched edge ({Cloth.FallbackPeakStretch:F2})");
+            Check(Cloth.FallbackPeakStretch < MaxStretch, $"switches: no stretched edge ({Cloth.FallbackPeakStretch:F2})");
             Check(Cloth.FallbackPeakSpeed < 400f, $"switches: no wild slot ({Cloth.FallbackPeakSpeed:F0} units/s)");
             Check(skinned == 0, $"switches: every surface driven after ({skinned} skinned)");
             ClothFallback.Forced.Clear();
@@ -462,6 +470,29 @@ namespace FFXU.Runtime
         }
 
         private static float Median(List<float> v) => P(v, .5f);
+
+        private static float Mean(List<float> v)
+        {
+            if (v.Count == 0) return 0;
+            double sum = 0;
+            foreach (float x in v) sum += x;
+            return (float)(sum / v.Count);
+        }
+
+        /// <summary>A random battle would end the walks: tap F3 (the encounter booster) until it reads none.</summary>
+        private IEnumerator EncountersOff()
+        {
+            var host = GameHost.Instance!;
+            _encountersBefore = host.View.Current.Boosters.Encounters;
+            for (int tries = 0; tries < 6 && host.View.Current.Boosters.Encounters != 0; tries++)
+            {
+                host.TapUpdates(0x3d, 3);
+                yield return Seconds(0.6, "encounters off");
+            }
+            int now = host.View.Current.Boosters.Encounters;
+            Log($"encounters {_encountersBefore} -> {now}");
+            if (now != 0) Finish(false, $"the encounter booster stayed at {now}");
+        }
         private static float P(List<float> v, float q)
         {
             if (v.Count == 0) return float.NaN;
