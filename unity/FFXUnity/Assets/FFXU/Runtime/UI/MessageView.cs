@@ -677,12 +677,45 @@ namespace FFXU.Runtime.UI
         /// blitzball names and encounter log, the examine prompts and the movie subtitles are such windows; drawn in a
         /// box they covered the game's stat strips. Outside battle, a window of these kinds with no choice rows is drawn
         /// as bare outlined text (rows keep their panel: they are what the player picks from).
+        /// Lane B184: in battle too. The battle subtitles (the tutorial's lines, the bosses' talk; <c>win=0 kind=1</c>)
+        /// are the same plateless windows, and a dark plate behind them was the look the owner asked to drop; they keep
+        /// B47's place (the TO rectangle) and only lose the plate. <paramref name="battle"/> stays for the callers.
         /// </summary>
         internal static bool IsBare(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
-            !battle && frame.Known && (frame.Kind == 1 || frame.Kind == 2) && options == 0;
+            frame.Known && (frame.Kind == 1 || frame.Kind == 2) && options == 0;
 
-        /// <summary>Lane B154: whether bare lines get their soft band (the Remastered look; Classic draws as the game).</summary>
-        internal static Func<bool> BandWanted = () => !FFXU.Runtime.Looks.LiveLook.Classic;
+        /// <summary>
+        /// Lane B184: Settings › Interface › "Subtitle background" (<see cref="UserSettings.SubtitleBackground"/>, off by
+        /// default; <c>--subtitle-background=on|off</c> for one run). The owner (2026-12-09): "The dialog subtitles and
+        /// similar messages look bad with the black behind them. They should just use a clear semibold font".
+        /// </summary>
+        internal static bool SubtitleBackground =>
+            SubtitleBackgroundArg ?? UserSettings.Current.SubtitleBackground;
+
+        /// <summary>Lane B184: the command line's <c>--subtitle-background</c>, read once (null: the setting).</summary>
+        internal static readonly bool? SubtitleBackgroundArg = ParseSwitch(GameSettings.Arg("subtitle-background"));
+
+        /// <summary>Lane B184: on/off/true/false (any case); null for anything else.</summary>
+        internal static bool? ParseSwitch(string value) => value?.Trim().ToLowerInvariant() switch
+        {
+            "on" or "true" or "1" or "yes" => true,
+            "off" or "false" or "0" or "no" => false,
+            _ => null,
+        };
+
+        /// <summary>
+        /// Lane B154: whether bare lines get their soft band. Lane B184: only when the player asks for it (Settings ›
+        /// Interface › "Subtitle background", off by default), and never in Classic (the game's own bare text).
+        /// </summary>
+        internal static bool BandRule(bool classic, bool setting) => setting && !classic;
+
+        internal static Func<bool> BandWanted = () => BandRule(FFXU.Runtime.Looks.LiveLook.Classic, SubtitleBackground);
+
+        /// <summary>
+        /// Lane B184: the Remastered look of a bare line for the name-gap rule (<see cref="BareNameGap"/>), which is the
+        /// look's, not the band's: the gap stays when the band is off.
+        /// </summary>
+        private static bool RemasteredLook() => !FFXU.Runtime.Looks.LiveLook.Classic;
 
         private static Texture2D? _bandTexture;
 
@@ -1107,6 +1140,9 @@ namespace FFXU.Runtime.UI
                 if (bare == Bare) return;
                 Bare = bare;
                 Panel.EnableInClassList("message-bare", bare);
+                // lane B184: bare lines (subtitles, prompts, names) in the semibold subtitle face; other windows inherit
+                // the UI's Lato Regular
+                Body.style.unityFontDefinition = bare && _ui != null ? _ui.SubtitleFont : new StyleFontDefinition(StyleKeyword.Null);
                 if (!bare) _shift = float.NaN;
                 SyncBand();
             }
@@ -1178,13 +1214,18 @@ namespace FFXU.Runtime.UI
             {
                 // Lane B154: a corner-placed window (a name tag, a small menu) or a plateless one is as wide as its
                 // text, as the game's is; the dialogue minimum made a four-letter name box a fifth of the screen wide.
-                bool tight = !UseFrameRect && (IsCornerAnchor(PointAnchor) || Bare);
+                // Lane B184: a bare battle line (placed in the game's TO rectangle) is as wide as its text too, so the
+                // rectangle's anchor (its centre, for the battle subtitles) puts the text where the game's is.
+                bool tight = Bare || !UseFrameRect && IsCornerAnchor(PointAnchor);
                 if (tight == _tight) return;
                 _tight = tight;
                 Panel.style.minWidth = tight ? 0f : _maxWidth < 0 ? DefaultMinWidth : Mathf.Min(DefaultMinWidth, _maxWidth);
             }
+            private readonly Ui _ui;
+
             internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
             {
+                _ui = ui;
                 Root = root;
                 Id = id;
                 _partyRect = partyRect;
@@ -1283,7 +1324,7 @@ namespace FFXU.Runtime.UI
                         : Anchor(view, size, X, Y);
                 // lane B167: a right-anchored bare name tag kept a little off its row's first digit (Remastered)
                 if (!Borderless && !UseFrameRect && IsBlitzAnchor(PointAnchor))
-                    at.x = Mathf.Max(EdgeMargin, at.x - BareNameGap(Bare, PointAnchor, BandWanted()));
+                    at.x = Mathf.Max(EdgeMargin, at.x - BareNameGap(Bare, PointAnchor, RemasteredLook()));
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);
