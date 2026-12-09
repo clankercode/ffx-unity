@@ -17,7 +17,7 @@ namespace FFXU.Runtime.Animation
     /// </summary>
     internal static class RetargetReport
     {
-        public static bool On => _on ??= GameSettings.Arg("anim-report") != null;
+        public static bool On => _on ??= GameSettings.Flag("anim-report") || GameSettings.Arg("anim-report") != null;
         private static bool? _on;
         internal static void SetForTest(bool? on) => _on = on;
 

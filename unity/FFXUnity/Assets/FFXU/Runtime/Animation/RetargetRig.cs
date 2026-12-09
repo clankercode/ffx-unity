@@ -209,6 +209,35 @@ namespace FFXU.Runtime.Animation
             if (byName.TryGetValue(CanonicalRig.Hips, out int hipsBone) && game.TryBone(CanonicalRig.Hips, out var gh))
             {
                 bones[hipsBone].PositionFromGame = 1;
+                // Measured from the ankles, not the model roots: some game people stand on their root, others (most
+                // NPCs) hang from it at the hips. The shown ankles land where the game's are, scaled about them.
+                if (byName.TryGetValue(CanonicalRig.LeftFoot, out int sl) && byName.TryGetValue(CanonicalRig.RightFoot, out int sr)
+                    && game.TryBone(CanonicalRig.LeftFoot, out var gfl) && game.TryBone(CanonicalRig.RightFoot, out var gfr))
+                {
+                    float3 gAnkle = ((float3)RigMap.UnityPosition(gfl.RestPosition) + (float3)RigMap.UnityPosition(gfr.RestPosition)) * 0.5f;
+                    float3 gHips = RigMap.UnityPosition(gh.RestPosition);
+                    float3 sAnkle = math.rotate(rA, (gPos[sl] + gPos[sr]) * 0.5f);
+                    float3 sHips = math.rotate(rA, gPos[hipsBone]);
+                    float ratio = 0f;
+                    if (hips == HipsScaling.LegLength)
+                    {
+                        float gameLeg = gHips.y - gAnkle.y, shownLeg = sHips.y - sAnkle.y;
+                        if (gameLeg > 1e-4f && shownLeg > 1e-6f) ratio = shownLeg / gameLeg;
+                    }
+                    else
+                    {
+                        float shownHeight = 0f;
+                        for (int i = 0; i < n; i++) shownHeight = math.max(shownHeight, math.rotate(rA, gPos[i]).y);
+                        if (game.Height > 1e-4f && shownHeight > 1e-6f) ratio = shownHeight / game.Height;
+                    }
+                    if (ratio > 0f)
+                    {
+                        bones[hipsBone].PositionScale = ratio;
+                        // rotate(K⁻¹, game − offset)·ratio puts the game's ankle on the shown ankle
+                        alignOffset = gAnkle - sAnkle / ratio;
+                        return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, byName);
+                    }
+                }
                 if (hips == HipsScaling.LegLength)
                 {
                     // the game hips above the character's root (its floor), against the shown hips above the shown floor
