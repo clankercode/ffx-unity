@@ -175,26 +175,140 @@ namespace FFXU.Runtime.Rooms3D
             }
         }
 
+        /// <summary>Width (world units) of the full-coverage inner floor skirt around walk-mesh boundary edges (covers character collision inset and bridges NPC island gaps).</summary>
+        public const float FloorInnerMargin = 3.5f;
+        /// <summary>Total width (world units) of the soft-fading floor skirt around walk-mesh boundary edges (fades smoothly to 0 so shadows never shear off at a hard edge).</summary>
+        public const float FloorOuterMargin = 9.0f;
+        /// <summary>Alpha at the inner/outer skirt boundary: core + inner skirt (&gt;= this) also write floor depth.</summary>
+        public const float FloorInnerAlpha = 0.85f;
+
         /// <summary>
         /// The floor of a walk page: one triangle each (own vertices, so each keeps its face's normal), normals turned up
         /// (the page's triangles wind either way once field space is mirrored).
         /// </summary>
-        public static void Floor(WalkPage page, List<Vector3> outVertices, List<Vector3> outNormals, List<int> outTriangles)
+        public static void Floor(WalkPage page, List<Vector3> outVertices, List<Vector3> outNormals, List<int> outTriangles) =>
+            Floor(page, outVertices, outNormals, null, outTriangles);
+
+        /// <summary>
+        /// The floor of a walk page with a two-ring mitered boundary skirt (lane B149): core walkable triangles first
+        /// (alpha 1), then the <see cref="FloorInnerMargin"/> collar (alpha 1 → <see cref="FloorInnerAlpha"/>), then the
+        /// <see cref="FloorOuterMargin"/> soft fade ring (alpha <see cref="FloorInnerAlpha"/> → 0). Emitting core before
+        /// skirts lets the floor shadow pass draw each pixel once via stencil without double-darkening overlaps.
+        /// </summary>
+        public static void Floor(WalkPage page, List<Vector3> outVertices, List<Vector3> outNormals, List<Color>? outColors, List<int> outTriangles)
         {
-            outVertices.Clear(); outNormals.Clear(); outTriangles.Clear();
+            outVertices.Clear(); outNormals.Clear(); outColors?.Clear(); outTriangles.Clear();
             var v = page.Vertices;
             var t = page.Triangles;
+            bool buildSkirt = outColors != null;
+            var validTris = buildSkirt
+                ? new List<(Vector3 A, Vector3 B, Vector3 C, Vector3 N, (int, int, int) Ka, (int, int, int) Kb, (int, int, int) Kc)>(t.Length / 3)
+                : null;
+            var directedEdges = buildSkirt ? new HashSet<((int, int, int), (int, int, int))>() : null;
+            static bool IsFiniteVec(Vector3 p) => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
+            static (int, int, int) Quantize(Vector3 p) =>
+                (Mathf.RoundToInt(p.x * 100f), Mathf.RoundToInt(p.y * 100f), Mathf.RoundToInt(p.z * 100f));
+
             for (int i = 0; i + 2 < t.Length; i += 3)
             {
                 Vector3 a = v[t[i]], b = v[t[i + 1]], c = v[t[i + 2]];
+                if (!IsFiniteVec(a) || !IsFiniteVec(b) || !IsFiniteVec(c)) continue;
                 var n = Vector3.Cross(b - a, c - a);
-                if (n.sqrMagnitude < 1e-12f) continue;
+                float sq = n.sqrMagnitude;
+                if (!(sq >= 1e-12f) || !float.IsFinite(sq)) continue;
                 if (n.y < 0) { n = -n; (b, c) = (c, b); }
                 n.Normalize();
+                if (buildSkirt && n.y >= 1e-4f)
+                {
+                    var ka = Quantize(a); var kb = Quantize(b); var kc = Quantize(c);
+                    validTris!.Add((a, b, c, n, ka, kb, kc));
+                    directedEdges!.Add((ka, kb));
+                    directedEdges.Add((kb, kc));
+                    directedEdges.Add((kc, ka));
+                }
+
                 int k = outVertices.Count;
                 outVertices.Add(a); outVertices.Add(b); outVertices.Add(c);
                 outNormals.Add(n); outNormals.Add(n); outNormals.Add(n);
+                if (outColors != null) { outColors.Add(Color.white); outColors.Add(Color.white); outColors.Add(Color.white); }
                 outTriangles.Add(k); outTriangles.Add(k + 1); outTriangles.Add(k + 2);
+            }
+            if (!buildSkirt || validTris!.Count == 0) return;
+
+            // Collect boundary edges (directed half-edges whose reverse is not shared) and accumulate mitered outward directions.
+            var boundary = new List<(Vector3 A, Vector3 B, Vector3 N, Vector3 Out, (int, int, int) Ka, (int, int, int) Kb)>();
+            var vertexOut = new Dictionary<(int, int, int), Vector3>();
+            void TryEdge(Vector3 ea, Vector3 eb, Vector3 opposite, Vector3 n, (int, int, int) ka, (int, int, int) kb)
+            {
+                if (directedEdges!.Contains((kb, ka))) return;
+                var outDir = Vector3.Cross(eb - ea, n);
+                float outSq = outDir.sqrMagnitude;
+                if (!(outSq >= 1e-12f) || !float.IsFinite(outSq)) return;
+                if (Vector3.Dot(outDir, opposite - ea) > 0f) outDir = -outDir;
+                outDir.Normalize();
+                // Cap skirt slope strictly to |y| <= 0.35 without re-normalizing y back up (steep risers stay flat/dropped).
+                if (Mathf.Abs(outDir.y) > 0.35f)
+                {
+                    float horizSq = outDir.x * outDir.x + outDir.z * outDir.z;
+                    if (!(horizSq >= 1e-8f)) return;
+                    float horizScale = Mathf.Sqrt((1f - 0.35f * 0.35f) / horizSq);
+                    outDir = new Vector3(outDir.x * horizScale, Mathf.Sign(outDir.y) * 0.35f, outDir.z * horizScale);
+                }
+                boundary.Add((ea, eb, n, outDir, ka, kb));
+                vertexOut[ka] = vertexOut.TryGetValue(ka, out var sa) ? sa + outDir : outDir;
+                vertexOut[kb] = vertexOut.TryGetValue(kb, out var sb) ? sb + outDir : outDir;
+            }
+
+            for (int i = 0; i < validTris.Count; i++)
+            {
+                var tr = validTris[i];
+                TryEdge(tr.A, tr.B, tr.C, tr.N, tr.Ka, tr.Kb);
+                TryEdge(tr.B, tr.C, tr.A, tr.N, tr.Kb, tr.Kc);
+                TryEdge(tr.C, tr.A, tr.B, tr.N, tr.Kc, tr.Ka);
+            }
+            if (boundary.Count == 0) return;
+
+            static Vector3 Miter(Dictionary<(int, int, int), Vector3> map, (int, int, int) key, Vector3 edgeOut)
+            {
+                if (!map.TryGetValue(key, out var sum) || sum.sqrMagnitude < 1e-8f) return edgeOut;
+                var dir = sum.normalized;
+                float d = Vector3.Dot(dir, edgeOut);
+                if (d < 0.25f) return edgeOut;
+                float scale = 1f / Mathf.Max(d, 0.67f); // cap miter length at ~1.5x
+                return dir * scale;
+            }
+
+            var innerColor = new Color(1f, 1f, 1f, FloorInnerAlpha);
+            var outerColor = new Color(1f, 1f, 1f, 0f);
+            void EmitQuad(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, Vector3 n, Color c0, Color c1)
+            {
+                int k = outVertices.Count;
+                outVertices.Add(p0); outVertices.Add(p1); outVertices.Add(p2); outVertices.Add(p3);
+                outNormals.Add(n); outNormals.Add(n); outNormals.Add(n); outNormals.Add(n);
+                outColors.Add(c0); outColors.Add(c0); outColors.Add(c1); outColors.Add(c1);
+                outTriangles.Add(k); outTriangles.Add(k + 2); outTriangles.Add(k + 1);
+                outTriangles.Add(k + 1); outTriangles.Add(k + 2); outTriangles.Add(k + 3);
+            }
+
+            // Ring 1 (inner collar, alpha 1 -> FloorInnerAlpha) emitted before Ring 2 (outer fade, FloorInnerAlpha -> 0).
+            var innerPts = new (Vector3 Ia, Vector3 Ib, Vector3 Ma, Vector3 Mb)[boundary.Count];
+            for (int i = 0; i < boundary.Count; i++)
+            {
+                var e = boundary[i];
+                var ma = Miter(vertexOut, e.Ka, e.Out);
+                var mb = Miter(vertexOut, e.Kb, e.Out);
+                var ia = e.A + ma * FloorInnerMargin;
+                var ib = e.B + mb * FloorInnerMargin;
+                innerPts[i] = (ia, ib, ma, mb);
+                EmitQuad(e.A, e.B, ia, ib, e.N, Color.white, innerColor);
+            }
+            for (int i = 0; i < boundary.Count; i++)
+            {
+                var e = boundary[i];
+                var (ia, ib, ma, mb) = innerPts[i];
+                var oa = e.A + ma * FloorOuterMargin;
+                var ob = e.B + mb * FloorOuterMargin;
+                EmitQuad(ia, ib, oa, ob, e.N, innerColor, outerColor);
             }
         }
 

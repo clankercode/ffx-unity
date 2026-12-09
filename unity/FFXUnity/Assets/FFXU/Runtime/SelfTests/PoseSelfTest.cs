@@ -90,6 +90,10 @@ namespace FFXU.Runtime
         private readonly HashSet<string> _sized = new();
         private readonly List<string> _sizeFails = new();
         private double _nextSize;
+        // lane B160: --pose-spikes=S, the census of monsters' bones that jump out and back for a frame
+        private float _spikes;
+        private double _spikesFrom = -1;
+        private readonly SelfTests.SpikeCensus _census = new();
         private readonly SelfTestProgress _stall = new("Pose");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -113,6 +117,7 @@ namespace FFXU.Runtime
             _clipFrames = Math.Max(0, GameSettings.Int("pose-clip", 0));
             if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             _sizeCheck = GameSettings.Flag("pose-size");
+            _spikes = GameSettings.Int("pose-spikes", 0);
             for (int round = Math.Max(1, GameSettings.Int("pose-repeat", 1)); round > 0; round--)
                 foreach (var part in (GameSettings.Arg("pose-then") ?? "").Split(','))
                     if (int.TryParse(part, out int save) && save > 0) _then.Enqueue(save);
@@ -215,6 +220,7 @@ namespace FFXU.Runtime
                 // the command window is open: every fighter stands
                 case 1 when s.World.Battle && Ready(world, s) && m.BattleWindow != 0 && m.BattleDepth == 0 && m.BattleIds.Length >= 2 && now - _entered > 3:
                     Report(host, s, "battle");
+                    if (_spikes > 0) { _phase = 10; _entered = now; _spikesFrom = now; break; }
                     if (!_summon) { Finish(true, $"battle {s.World.Level}: {_reports} report(s)"); break; }
                     Next(now); break;
                 case 1 when s.World.Battle && Ready(world, s) && m.BattleWindow == 0:
@@ -263,6 +269,18 @@ namespace FFXU.Runtime
                     _tapAt = s.Update;
                     break;
                 case 2 when FindAeon(s) != null: Next(now); break;
+                // lane B160: the spike census, fighting (Attack on the first target) so the monsters move and die
+                case 10:
+                    _census.Sample(world, s);
+                    if (s.World.Battle && now >= _nextTap) FightOn(host, s, now);
+                    if (now - _spikesFrom >= _spikes || !s.World.Battle && now - _spikesFrom > 3)
+                    {
+                        foreach (var line in _census.Lines) Debug.Log($"ffx pose: spike {line}");
+                        Debug.Log($"ffx pose: spike census: {_census.Summary()}");
+                        Finish(_census.Models.Count > 0 && _census.GameUpdates > 30,
+                            $"spike census in {s.World.Level}: {_census.Summary()}");
+                    }
+                    break;
                 // the aeon arrives: a report every second, until it has been drawn for a while
                 case 3 when now >= _nextReport:
                     _nextReport = now + 1;

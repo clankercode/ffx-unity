@@ -16,14 +16,9 @@ public sealed class FireScreenTests
 
     private const int W = 16, H = 16, Stride = W * 4;
 
-    private static byte Enc(float linear)
-    {
-        linear = Mathf.Clamp01(linear);
-        float s = linear <= 0.0031308f ? linear * 12.92f : 1.055f * Mathf.Pow(linear, 1f / 2.4f) - 0.055f;
-        return (byte)Mathf.RoundToInt(s * 255f);
-    }
+    private static byte Enc(float unorm) => (byte)Mathf.RoundToInt(Mathf.Clamp01(unorm) * 255f);
 
-    /// <summary>Two RGBA8 sRGB tiles: over black and over the grey background, with <paramref name="paint"/> per pixel.</summary>
+    /// <summary>Two RGBA8 UNorm tiles (matching ClassicPost): over black and over the grey background, with <paramref name="paint"/> per pixel.</summary>
     private static (byte[] Black, byte[] Grey) Tiles(Func<int, int, (Color Add, float Cover)> paint, float bg = FireScreenProbe.GreyClear)
     {
         var black = new byte[Stride * H];
@@ -33,7 +28,7 @@ public sealed class FireScreenTests
             {
                 var (add, cover) = paint(x, y);
                 int o = y * Stride + x * 4;
-                // over black: what the fire adds; over grey: the grey it lets through plus what it adds
+                // over black: what the fire adds; over grey: the grey it lets through plus what it adds (UNorm blend)
                 black[o] = Enc(add.r); black[o + 1] = Enc(add.g); black[o + 2] = Enc(add.b); black[o + 3] = 255;
                 float g = bg * (1f - cover);
                 grey[o] = Enc(g + add.r); grey[o + 1] = Enc(g + add.g); grey[o + 2] = Enc(g + add.b); grey[o + 3] = 255;
@@ -45,7 +40,7 @@ public sealed class FireScreenTests
     public void ProbeAnalysisMeasuresLightCoverageOpacityHueAndSmoke()
     {
         // half the tile lit by an additive orange flame (opacity 0), nothing elsewhere
-        var (black, grey) = Tiles((x, y) => x < W / 2 ? (new Color(0.6f, 0.25f, 0.03f), 0f) : (Color.black, 0f));
+        var (black, grey) = Tiles((x, y) => x < W / 2 ? (new Color(0.6f, 0.32f, 0.03f), 0f) : (Color.black, 0f));
         var s = FireScreenProbe.Analyse(black, grey, Stride, 0, 0, W, H);
         Assert.That(s.LitPixels, Is.EqualTo(W * H / 2));
         Assert.That(s.Coverage, Is.EqualTo(0.5f).Within(0.01f));
@@ -53,7 +48,7 @@ public sealed class FireScreenTests
         Assert.That(s.SmokeShare, Is.EqualTo(0f));
         Assert.That(s.R, Is.EqualTo(1f).Within(0.001f));
         Assert.That(s.G, Is.InRange(0.45f, 0.75f), "orange: green about half of red, as seen");
-        float seen = FireDetector.Luminance(Enc(0.6f) / 255f, Enc(0.25f) / 255f, Enc(0.03f) / 255f);
+        float seen = FireDetector.Luminance(Enc(0.6f) / 255f, Enc(0.32f) / 255f, Enc(0.03f) / 255f);
         Assert.That(s.MeanLum, Is.EqualTo(seen).Within(0.01f));
         Assert.That(s.PeakLum, Is.EqualTo(seen).Within(0.01f));
 
@@ -66,7 +61,7 @@ public sealed class FireScreenTests
         Assert.That(smoke.Opacity, Is.EqualTo(0.8f).Within(0.06f));
 
         // a dim grey light is pale smoke, a bright orange one isn't
-        var (b3, g3) = Tiles((x, y) => (new Color(0.06f, 0.06f, 0.06f), 0f));
+        var (b3, g3) = Tiles((x, y) => (new Color(0.22f, 0.22f, 0.22f), 0f));
         Assert.That(FireScreenProbe.Analyse(b3, g3, Stride, 0, 0, W, H).GreyShare, Is.EqualTo(1f));
         Assert.That(s.GreyShare, Is.EqualTo(0f));
     }
@@ -338,6 +333,237 @@ public sealed class FireScreenTests
         {
             rt.DisposeForTest();
             UnityEngine.Object.DestroyImmediate(go);
+        }
+    }
+
+    [Test]
+    public void WideFireWallKeepsFullFootprintAndEmitsMultiplePlumes()
+    {
+        // klyt10 p15 massive fire pit (140u wide x 98u tall) stays a multi-plume wide fire instead of collapsing
+        // into one capped 18u brazier cone.
+        Assert.That(FireCatalogue.TryMatch("klyt10", 15, out var rulePit), Is.True);
+        Assert.That(rulePit.Type, Is.EqualTo(FireType.FireWall));
+        Assert.That(rulePit.HideOnly, Is.False);
+
+        var entry = new FpEntry
+        {
+            EntryIndex = 18, ProgIndex = 15, StateFlags = FpEntry.FlagActive,
+            Pos = new Vector3(0f, 3f, 220f), Scale = Vector3.one,
+        };
+        var measured = new FireMeasuredSize
+        {
+            Radius = 42f, Height = 85f, OffsetY = -10f, OffsetX = 2f, OffsetZ = -4f,
+            RawHoriz = 140.9f, RawSpanX = 140.9f, RawSpanZ = 28.0f, RawSpanY = 98.9f,
+            HasLook = true,
+            Look = Screen(0.55f, 0.93f),
+        };
+        var src = FireCatalogue.BuildSource(in entry, in rulePit, "klyt10-fp18", in measured, hasMeasured: true);
+        Assert.That(src.PlumeCount, Is.GreaterThanOrEqualTo(3), "wide fire pit spawns multiple staggered plumes");
+        Assert.That(src.SpanX, Is.GreaterThan(100f), "wide fire pit preserves horizontal span");
+        Assert.That(src.Height, Is.GreaterThan(64f), "wide fire wall is not clamped to single-brazier MaxHeight");
+        Assert.That(src.Base.x, Is.EqualTo(2f).Within(0.01f), "wide fire centers on measured horizontal offset");
+
+        // Review (B161): a measured span alone never builds a wall. Wreckage infernos (azit06 p0 257u) and wide braziers
+        // keep the single-plume rule that matched the game's sparse tongues within ~10%; as walls they read 2-8x
+        // brighter and filled 10-30x the game's lit pixels.
+        var wreckRule = new FireRule("azit06", 0, FireType.WreckageFire, expectedCount: 1);
+        var wreckSrc = FireCatalogue.BuildSource(in entry, in wreckRule, "azit06-fp0", in measured, hasMeasured: true);
+        Assert.That(wreckSrc.PlumeCount, Is.EqualTo(1), "wide wreckage fire stays one plume");
+        Assert.That(wreckSrc.SpanX, Is.EqualTo(0f));
+        Assert.That(wreckSrc.Height, Is.LessThanOrEqualTo(FireCatalogue.RecipeOf(FireType.WreckageFire).MaxHeight));
+        var brazierRule = new FireRule("klyt03", 1, FireType.TempleBrazier, expectedCount: 6);
+        var brazierSrc = FireCatalogue.BuildSource(in entry, in brazierRule, "klyt03-fp9", in measured, hasMeasured: true);
+        Assert.That(brazierSrc.PlumeCount, Is.EqualTo(1), "wide brazier stays one plume");
+
+        // FireReplacement emits multi-plume geometry within vertex/index capacity.
+        var camGo = new GameObject("WideFireCam");
+        var cam = camGo.AddComponent<Camera>();
+        camGo.transform.position = new Vector3(0f, 40f, 120f);
+        camGo.transform.LookAt(src.Base + Vector3.up * 30f);
+        var fire = new FireReplacement();
+        try
+        {
+            var singleSrc = src;
+            singleSrc.PlumeCount = 1;
+            fire.BuildForTest(singleSrc, cam, 1f / 60f, gamma: true);
+            int singleVerts = fire.Vertices;
+
+            fire.BuildForTest(src, cam, 1f / 60f, gamma: true);
+            Assert.That(fire.Vertices, Is.GreaterThan(singleVerts), "multi-plume wide fire builds more geometry than a single brazier cone");
+            Assert.That(fire.Indices, Is.GreaterThan(singleVerts));
+        }
+        finally
+        {
+            fire.Dispose();
+            UnityEngine.Object.DestroyImmediate(camGo);
+        }
+    }
+
+    [Test]
+    public void UnpairedHideOnlyNeverHidesClassicFireWhenPrimaryInactive()
+    {
+        var go = new GameObject("HideOnlySafetyTest");
+        var rt = go.AddComponent<FireRuntime>();
+        bool? savedOverride = FireLook.Override;
+        bool savedLegacy = FireDetector.LegacyDetection;
+        try
+        {
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+            FireDetector.LegacyDetection = false;
+            FireLook.Override = true;
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.SetEnabled(FireLook.Setting, true);
+            rt.InitForTest();
+
+            var emptyFrame = new FFXU.Runtime.Effects.EffectDrawView.Frame();
+            var pitPos = new Vector3(0f, 3f, 220f);
+
+            // Only klyt10 p16 (HideOnly) is active; its primary p15 is inactive -> MUST NOT hide klyt10-fp19.
+            var orphanOnly = new System.Collections.Generic.List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 19, ProgIndex = 16, StateFlags = FpEntry.FlagActive, Pos = pitPos, Scale = Vector3.one },
+            };
+            rt.StepDetection("/map/klyt/klyt10/", "/map/klyt/klyt10/", true, emptyFrame, _ => null, 1, assumeMaster: true, fpEntries: orphanOnly);
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.IsRegistered("klyt10-fp19"), Is.False, "unpaired HideOnly entry must never vanish");
+
+            // Now primary p15 (fp18) is active at the same position -> both fp18 and co-located HideOnly partner fp19 are replaced.
+            var paired = new System.Collections.Generic.List<FpEntry>
+            {
+                new FpEntry { EntryIndex = 18, ProgIndex = 15, StateFlags = FpEntry.FlagActive, Pos = pitPos, Scale = Vector3.one },
+                new FpEntry { EntryIndex = 19, ProgIndex = 16, StateFlags = FpEntry.FlagActive, Pos = pitPos, Scale = Vector3.one },
+            };
+            rt.StepDetection("/map/klyt/klyt10/", "/map/klyt/klyt10/", true, emptyFrame, _ => null, 2, assumeMaster: true, fpEntries: paired);
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.IsRegistered("klyt10-fp18"), Is.True, "active primary fire is hidden and replaced");
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.IsRegistered("klyt10-fp19"), Is.True, "co-located HideOnly partner is hidden with its primary");
+        }
+        finally
+        {
+            FireDetector.LegacyDetection = savedLegacy;
+            FireLook.Override = savedOverride;
+            rt.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(go);
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+        }
+    }
+
+    [Test]
+    public void FireRampStaysVividAndWarmEvenAtPeakTemperature()
+    {
+        // Mid-orange flame stays richly saturated; hot core stays vivid gold (low blue so daylight doesn't wash it pale).
+        Vector3 mid = FireReplacement.EvalFireRamp(0.55f);
+        FireScreenCensus.HueOf(mid.x, mid.y, mid.z, out float midHue, out float midSat);
+        Assert.That(midHue, Is.InRange(15f, 42f), "mid flame is vivid orange-amber");
+        Assert.That(midSat, Is.GreaterThan(0.90f), "mid flame has high saturation");
+
+        Vector3 hot = FireReplacement.EvalFireRamp(1.0f);
+        FireScreenCensus.HueOf(hot.x, hot.y, hot.z, out float hotHue, out float hotSat);
+        Assert.That(hotHue, Is.InRange(42f, 58f), "hot core is incandescent gold");
+        Assert.That(hotSat, Is.GreaterThan(0.60f), "hot core does not wash out to pale beige in daylight");
+        Assert.That(FireDetector.Luminance(hot.x, hot.y, hot.z), Is.GreaterThan(0.85f), "hot core stays luminous");
+    }
+
+    [Test]
+    public void WeaponFireTrackerFollowsWeaponTransformAndSkipsClassicDrawsInRemastered()
+    {
+        var charGo = new GameObject("Lulu");
+        var wepGo = new GameObject("FireMoogle");
+        var bangleGo = new GameObject("Bangle");
+        var bladeGo = new GameObject("Flametongue");
+        try
+        {
+            charGo.transform.position = new Vector3(10f, 0f, 20f);
+            wepGo.transform.position = new Vector3(12f, 5f, 22f);
+            bangleGo.transform.position = new Vector3(7f, 5f, 18f);
+            bladeGo.transform.position = new Vector3(-5f, 4f, 15f);
+
+            var actors = new System.Collections.Generic.List<FFXU.Api.Actor>
+            {
+                new FFXU.Api.Actor { Slot = 4, Kind = 1, Parent = -1, Model = "c005" },
+                new FFXU.Api.Actor { Slot = 9, Kind = 4, Parent = 4, Model = "w053" },
+                new FFXU.Api.Actor { Slot = 10, Kind = 4, Parent = 4, Model = "w080" },
+                new FFXU.Api.Actor { Slot = 1, Kind = 1, Parent = -1, Model = "c001" },
+                new FFXU.Api.Actor { Slot = 11, Kind = 4, Parent = 1, Model = "w002" },
+            };
+
+            Transform RootOf(ushort slot) => slot switch
+            {
+                4 => charGo.transform,
+                9 => wepGo.transform,
+                10 => bangleGo.transform,
+                11 => bladeGo.transform,
+                _ => null,
+            };
+
+            var frame = new FFXU.Runtime.Effects.EffectDrawView.Frame(128, 256);
+            void AddQuad(Vector3 center, Vector3 halfExt)
+            {
+                int first = frame.VertexCount;
+                frame.Positions[first + 0] = center + new Vector3(-halfExt.x, -halfExt.y, -halfExt.z);
+                frame.Positions[first + 1] = center + new Vector3(halfExt.x, -halfExt.y, halfExt.z);
+                frame.Positions[first + 2] = center + new Vector3(halfExt.x, halfExt.y, halfExt.z);
+                frame.Positions[first + 3] = center + new Vector3(-halfExt.x, halfExt.y, -halfExt.z);
+                for (int k = 0; k < 4; k++) frame.Colours[first + k] = new Color(0.5f, 0.35f, 0.05f, 0.5f);
+                frame.VertexCount += 4;
+                frame.Draws.Add(new FFXU.Runtime.Effects.EffectDrawView.Draw
+                {
+                    Pass = FFXU.Runtime.Effects.EffectDrawView.PassMain,
+                    Flags = 0xA,
+                    First = first,
+                    Vertices = 4,
+                    IndexFirst = 0,
+                    IndexCount = 6,
+                    BlendAt = -1,
+                });
+            }
+
+            // Draw 0: compact Fire Moogle flame with a 6u tall vertical rising particle tail (must stay 1 plume, never split vertically).
+            AddQuad(wepGo.transform.position + new Vector3(0f, 1.5f, 0f), new Vector3(1.1f, 3.0f, 1.0f));
+            // Draw 1: elongated Flametongue blade flame spanning 6u along bladeGo local X (slot 11, parent chr slot 1).
+            AddQuad(bladeGo.transform.position + new Vector3(0f, 0.5f, 0f), new Vector3(3.2f, 0.6f, 0.5f));
+
+            uint luluOwner = (FFXU.Runtime.Effects.Remaster.EffectReplacements.KindWeaponFire << 24) | (1u << 8) | 4u;
+            uint tidusOwner = (FFXU.Runtime.Effects.Remaster.EffectReplacements.KindWeaponFire << 24) | (3u << 8) | 1u;
+            uint OwnerOf(int drawIdx) => drawIdx == 0 ? luluOwner : drawIdx == 1 ? tidusOwner : 0u;
+
+            var tracker = new WeaponFireTracker();
+            tracker.ObserveCapture(frame, revision: 1, OwnerOf, actors, RootOf);
+            Assert.That(tracker.ActiveWeapons, Is.EqualTo(2));
+
+            var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+            int n = tracker.EmitSources(RootOf, sources);
+            Assert.That(n, Is.GreaterThanOrEqualTo(3), "compact moogle emits 1 plume and elongated blade emits >=2 plumes");
+            Assert.That(sources[0].IsWeaponFire, Is.True);
+            Vector3 initialMoogleBase = sources[0].Base;
+            Assert.That(Vector3.Distance(initialMoogleBase, wepGo.transform.position), Is.LessThan(2.0f),
+                "bound to Fire Moogle (slot 9), not distant Bangle (slot 10)");
+
+            // Move weapon Transform between captures (60 fps interpolation) -> fire follows immediately with zero lag.
+            var delta = new Vector3(3.5f, 1.2f, -2.0f);
+            wepGo.transform.position += delta;
+            int n2 = tracker.EmitSources(RootOf, sources);
+            Assert.That(n2, Is.EqualTo(n));
+            Assert.That(Vector3.Distance(sources[0].Base, initialMoogleBase + delta), Is.LessThan(0.01f),
+                "weapon fire moves frame-for-frame with weapon Transform");
+
+            // Hide weapon -> its fire vanishes immediately while other active weapons remain.
+            wepGo.SetActive(false);
+            int n3 = tracker.EmitSources(RootOf, sources);
+            Assert.That(n3, Is.EqualTo(n - 1), "hidden weapon emits no flame");
+
+            // EffectReplacements skipping and Offered semantics for KindWeaponFire.
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Offered(luluOwner), Is.True, "weapon fire never triggers FxEarlyDraws");
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.SkipWeaponFire = true;
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, luluOwner), Is.True, "Remastered skips Classic weapon fire draws");
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Master = false;
+            Assert.That(FFXU.Runtime.Effects.Remaster.EffectReplacements.Skips(null, luluOwner), Is.False, "Classic keeps Classic weapon fire draws");
+        }
+        finally
+        {
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
+            UnityEngine.Object.DestroyImmediate(charGo);
+            UnityEngine.Object.DestroyImmediate(wepGo);
+            UnityEngine.Object.DestroyImmediate(bangleGo);
+            UnityEngine.Object.DestroyImmediate(bladeGo);
         }
     }
 }

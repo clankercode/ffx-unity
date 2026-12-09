@@ -121,18 +121,25 @@ float4 FfxuEncodeDepthNormal(float3 world, float3 normal)
     // a 2D layer faces the camera: the view's +z row in world space (GetViewForwardDir() is -V[2], into the scene)
     n = normalize(UNITY_MATRIX_V[2].xyz);
 #else
-    float nLenSq = dot(n, n);
-    if (nLenSq > 1e-6)
-        n *= rsqrt(nLenSq);
-    else
-    {
-        float3 gn = cross(ddy(world), ddx(world));
-        float gLenSq = dot(gn, gn);
-        n = gLenSq > 1e-12 ? gn * rsqrt(gLenSq) : float3(0, 1, 0);
-    }
-    // Flip back-facing normals (Cull Off / double-sided floors, leaves, cloth) toward the camera
     float3 viewDir = GetWorldSpaceNormalizeViewDir(world);
-    if (dot(n, viewDir) < 0) n = -n;
+    // the triangle's own plane, turned to the camera (every drawn triangle faces it; the derivatives of one pixel quad
+    // come from one triangle, so this is the plane even on a silhouette)
+    float3 gn = cross(ddy(world), ddx(world));
+    float gLenSq = dot(gn, gn);
+    gn = gLenSq > 1e-12 ? gn * rsqrt(gLenSq) : viewDir;
+    if (dot(gn, viewDir) < 0) gn = -gn;
+    float nLenSq = dot(n, n);
+    n = nLenSq > 1e-6 ? n * rsqrt(nLenSq) : gn;
+    // lane B165 (shadows-outlines): the back of a double-sided sheet (Cull Off floors, leaves, cloth, hair cards) has
+    // its normal on the far side of the triangle: turn it to the side that is seen. Only that: a smooth normal on a
+    // silhouette leans away from the camera on the seen side too, and turning it round (the old rule tested it against
+    // the view) pointed it into the body, so SSAO drew a dark line round every character ("line-art" halos).
+    // A back faces away from the camera too: a fixed hint normal (the GPU grass passes straight up) on a blade that
+    // leans towards the camera is behind the blade's plane but faces the camera, and must stay up (B165 review).
+    if (dot(n, gn) < 0 && dot(n, viewDir) < 0) n = -n;
+    // a silhouette's normal may still lean slightly away from the view: lay it in the view's plane instead
+    float facing = dot(n, viewDir);
+    if (facing < .05) n = normalize(n + viewDir * (.05 - facing));
 #endif
 #if defined(_GBUFFER_NORMALS_OCT)
     float2 octNormalWS = PackNormalOctQuadEncode(n);

@@ -40,8 +40,14 @@ so Classic draws exactly what it drew before.
   term (`_ffx_light_colours[0]`), so a character in shade keeps the ambient and the two fill lights and never goes
   darker than the game's own unlit side.
 - Water, screen-aligned 2D layers, blended map films and effects receive nothing.
-- A painted 2D room rebuilt in 3D (lane R13, `Runtime/Rooms3D`) receives on its walk-mesh floor
-  (`FfxuRoomFloor`, multiplied into the painting); the room then counts as 3D, not 2D-layer-only.
+- A painted 2D room rebuilt in 3D (lane R13, `Runtime/Rooms3D`; lane B149, `room-shadows`) receives on its walk-mesh
+  floor (`FfxuRoomFloor`, multiplied into the painting with stencil deduplication across a soft-faded boundary skirt
+  and `Offset 1, 1` / `_FloorPull = 0` so boots and foreground planes win depth). Because painted 2D rooms often use
+  near-horizontal character fill lights and already carry diffuse indoor shading, rebuilt rooms clamp key-light
+  elevation to `58°–72°` (`ShadowRule.RebuiltMinElevation`/`RebuiltMaxElevation`) and cap shadow strength at `0.42`
+  (`ShadowRule.RebuiltMaxStrength`) in both real-time and B57 ground-shadow modes. Hybrid 3D+2D rooms whose 3D model
+  contains only small props (`slik04`, `swin04`) are detected by `ShadowSettings.Has3DFloorReceiver` (`StateView3D.HasShadowFloor`)
+  so they receive real-time shadows on the rebuilt floor and fall back cleanly to B57 whenever drawn flat.
 
 ### Casters
 
@@ -55,6 +61,16 @@ so Classic draws exactly what it drew before.
   switching Shadows on inside a planted room keeps those props (lane B65: `bsvr00` had dropped from 21 casters to 6).
 - **No:** effects and UI (they are not `ClassicLibrary` renderers); water and 2D layers (no `ShadowCaster`
   pass); blended or additive map materials (glows, shafts, the baked shadow films).
+- **No: flat cards** (lane B165). A prop-sized map part whose thinnest side, along its own axes once placed, is at
+  most 2 units and at most a tenth of its longest (`ShadowSettings.IsFlatCard`): door leaves, posters, banners,
+  flags, signs, rugs and floor decals. The painting already shades them, and a sheet with no depth throws a long hard
+  blade across the floor (owner report, `lchb13`'s door) or a copy of itself onto the floor it lies on. A thin part
+  is a card only if it is also a low-detail sheet: at least 70% of its triangle area faces along the thin axis
+  (`SheetShare`, `CardSheetShare`) and it has at most one triangle per unit² of face (`CardDensity`), so gates of
+  bars, wheels and carved reliefs keep casting (`bvyt10`, `slik03`, `swin03`, `swin09`). An unreadable mesh keeps
+  casting (its bounds alone cannot tell bars from a door). The rule reads only the mesh, so it holds in every room
+  (census over 224 maps: 384 casters off in 82 maps); `--shadows-keep-cards` (dev builds) lets them cast again
+  for a before picture. The log line counts them: `N map props cast, M map parts too big to cast, K flat cards`.
 - **Not the map's own fixed geometry, at first** (trees, walls, roofs). Its shading is already baked into the
   vertex colours, by the artists, for the game's own sun: a second, real shadow from the same walls would double
   the shade and land where the bake disagrees with the key light's direction. Worth trying later per room, with
