@@ -101,6 +101,9 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B80: the gear comparison beside the window while a Weapon or Armor list is open.</summary>
         private readonly GearComparePane _gear;
         internal GearComparePane Gear => _gear;
+        private readonly AeonPreviewPane _aeon;
+        /// <summary>Lane B189: the aeon preview card beside a Summon list.</summary>
+        internal AeonPreviewPane Aeon => _aeon;
         private readonly SensorView _sensor;
         internal BattleStatusLine Status => _status;
         internal SensorView Sensor => _sensor;
@@ -247,6 +250,7 @@ namespace FFXU.Runtime.UI
             _help = Ui.Label(_helpBox, "battle-help");
             _sensor = new SensorView(safe, _helpBox, _help, Looks.LiveLook.Classic);
             _gear = new GearComparePane(safe, root);
+            _aeon = new AeonPreviewPane(safe, root);
             _end = new BattleEndView(root, ui);
             _status = new BattleStatusLine(root);
             Ui.Show(_panel, false);
@@ -326,7 +330,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_panel, open);
             Ui.Show(_helpBox, open);
             _handsOpen = 0;
-            if (!open) { _gear.Hide(); CloseReserve(); return; }
+            if (!open) { _gear.Hide(); _aeon.Hide(); CloseReserve(); return; }
             string who = m.BattleCharacter < 0 ? "" : BattleHudView.Name(s, text, m.BattleCharacter);
             Ui.Show(_who, who.Length > 0);
             Ui.Text(_who, who);
@@ -365,6 +369,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(_target, false);
                 Ui.Show(_targets.Root, false);
                 _gear.Hide();
+                _aeon.Hide();
                 _sensor.ClearTargetHelp();
                 string rHelp = text.BattleHelp(s);
                 _helpBox.style.visibility = rHelp.Length > 0 ? Visibility.Visible : Visibility.Hidden;
@@ -435,6 +440,11 @@ namespace FFXU.Runtime.UI
             var compare = BattleData.Shared.View.Compare;
             if (!targeting && known && compare.Open) _gear.Render(compare, text, _panel, _helpBox, Looks.LiveLook.Classic);
             else _gear.Hide();
+            // lane B189: the aeon under the game's cursor (or the one a mouse hover is walking it to) in a Summon list
+            var aeon = !targeting && known
+                ? AeonPreviewPane.AeonAt(list, BattleData.Shared.Aeons, AeonPreviewPane.CardCell(_commands.Pending, cursor)) : null;
+            if (aeon != null) _aeon.Render(aeon, BattleData.Shared.Aeons, s, text, _panel, _helpBox, Looks.LiveLook.Classic);
+            else _aeon.Hide();
             // the game's help line for the command under its cursor (empty while the game shows none). While aiming,
             // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities, statuses and help text.
             if (targeting)

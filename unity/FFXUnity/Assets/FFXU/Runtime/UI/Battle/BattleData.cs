@@ -18,6 +18,8 @@ namespace FFXU.Runtime.UI.Battle
         internal readonly SensorState Sensor = new();
         internal readonly ResultsModel Results = new();
         internal readonly FiendLetters Letters = new();
+        /// <summary>Lane B189: the open Summon list's aeons for the preview card (empty outside one).</summary>
+        internal readonly AeonPreviewModel Aeons = new();
         /// <summary>Counts up when any shown name changed (a view's cue to set its labels again).</summary>
         internal int NamesVersion { get; private set; }
         /// <summary>The native library answered with a view (false: an older library; the views fall back).</summary>
@@ -31,6 +33,7 @@ namespace FFXU.Runtime.UI.Battle
 
         private byte[] _bytes = new byte[4096];
         private byte[] _sensorBytes = new byte[1024];
+        private byte[] _aeonBytes = new byte[1024];
         private readonly byte[]?[] _raw = new byte[]?[BattleView.MaxBattlers];
         private readonly string?[] _plain = new string?[BattleView.MaxBattlers];
         private readonly string?[] _shown = new string?[BattleView.MaxBattlers];
@@ -46,6 +49,9 @@ namespace FFXU.Runtime.UI.Battle
             // lane B107: the pending spoil models come from their own call, never from the view's bytes
             View.SpoilModelCount = Available && View.InBattle && game != null
                 ? Math.Min(game.BattleSpoilModels(View.SpoilModels), BattleView.MaxSpoilModels) : 0;
+            // lane B189: the aeons only while a list of battlers (a summon list) is open, from their own call
+            int aeonLen = Available && View.InBattle && game != null && SummonListOpen(View.List) ? game.BattleAeons(ref _aeonBytes) : 0;
+            if (aeonLen <= 0 || !Aeons.Parse(_aeonBytes, aeonLen)) Aeons.Clear();
             int sensorLen = game == null ? 0 : game.BattleSensor(ref _sensorBytes);
             if (sensorLen <= 0 || !Sensor.Parse(_sensorBytes, sensorLen)) Sensor.Clear();
             if (!ReferenceEquals(_language, text.Language)) { _language = text.Language; Forget(); }
@@ -103,6 +109,19 @@ namespace FFXU.Runtime.UI.Battle
         /// monster texts, as <c>MsBtlReadMonster</c> copied it in; a party member's from the save), with A, B, C
         /// for fiends that share one. No allocation once made.
         /// </summary>
+        /// <summary>Lane B189: the open list's first shown cell is a party battler's index (Summon, Grand Summon).</summary>
+        internal static bool SummonListOpen(CommandList list)
+        {
+            if (!list.Open) return false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                int id = list.Cells[i].Id;
+                if (id == ListCell.Empty) continue;
+                return id >= AeonPreviewPane.FirstAeon && id <= AeonPreviewPane.LastAeon;
+            }
+            return false;
+        }
+
         internal string Name(Snapshot s, UiText text, int index)
         {
             if ((uint)index < BattleView.MaxBattlers)

@@ -1,0 +1,73 @@
+/* Lane B189: the aeon preview card (Battle/AeonPreviewPane) beside the command window while a Summon list is open.
+   Every line is always laid out, so the card never changes size as the cursor moves between aeons. */
+.aeon-preview {
+    position: absolute; padding: 10px 14px 10px 14px;
+    background-color: rgba(13, 36, 45, 0.92); border-width: 1px; border-color: #426a70;
+    border-top-width: 3px; border-top-color: #84c8ba; border-radius: 4px 4px 12px 4px;
+}
+.ap-head { flex-direction: row; align-items: center; height: 64px; margin-bottom: 6px; }
+.ap-avatar {
+    width: 64px; height: 64px; border-radius: 32px; overflow: hidden;
+    background-color: #1c3a42; border-width: 2px; border-color: #84c8ba;
+    align-items: center; justify-content: center;
+}
+.ap-initial { font-size: 28px; color: #ffe1aa; -unity-font-style: bold; -unity-text-align: middle-center; margin: 0; padding: 0; }
+.ap-model { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.ap-portrait { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.ap-who { flex-grow: 1; flex-shrink: 1; margin-left: 12px; overflow: hidden; }
+.ap-name {
+    margin: 0; padding: 0; height: 28px; font-size: 22px; color: #ffe1aa; -unity-font-style: bold;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ap-state { margin: 0; padding: 0; height: 18px; font-size: 13px; color: #9fbfb8; }
+.ap-ko .ap-state { color: #ff9d8a; -unity-font-style: bold; }
+
+.ap-meter-row { margin: 2px 0 4px 0; }
+.ap-meter-head { flex-direction: row; justify-content: space-between; align-items: flex-end; height: 20px; }
+.ap-tag { margin: 0; padding: 0; font-size: 14px; color: #9fbfb8; -unity-font-style: bold; }
+.ap-value { margin: 0; padding: 0; font-size: 16px; color: #e6f2ee; }
+.ap-meter { height: 5px; margin-top: 2px; border-radius: 2px; background-color: #2a4a52; }
+.ap-fill { height: 5px; border-radius: 2px; background-color: #84c8ba; }
+.ap-mp .ap-fill { background-color: #7fb2e8; }
+.ap-od .ap-fill { background-color: #e8a64a; }
+.ap-od .ap-fill.ap-fill-full { background-color: #ffd86a; }
+.ap-hp.party-hp-low .ap-value { color: #ffb044; }
+.ap-hp.party-hp-low .ap-fill { background-color: #ffb044; }
+.ap-hp.party-hp-critical .ap-value { color: #ff9052; }
+.ap-hp.party-hp-critical .ap-fill { background-color: #ff9052; }
+
+.ap-stats { flex-direction: row; margin-top: 6px; padding-top: 6px; border-top-width: 1px; border-top-color: #345960; }
+.ap-stat-column { width: 50%; }
+.ap-stat-left { padding-right: 10px; border-right-width: 1px; border-right-color: #345960; }
+.ap-stat-right { padding-left: 10px; }
+.ap-stat { flex-direction: row; justify-content: space-between; height: 20px; }
+.ap-stat-name { margin: 0; padding: 0; font-size: 14px; color: #b1dccc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-stat-value { margin: 0; padding: 0; font-size: 15px; color: #e6f2ee; -unity-text-align: middle-right; }
+
+.ap-caption {
+    margin: 8px 0 2px 0; padding: 0; height: 18px; font-size: 13px; color: #9fbfb8; -unity-font-style: bold;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* two lines each, always: the card keeps its height whatever the aeon has learnt */
+.ap-list {
+    margin: 0; padding: 0; height: 40px; font-size: 14px; color: #e6f2ee; white-space: normal;
+    overflow: hidden; text-overflow: ellipsis;
+}
+.ap-list-overdrives { color: #ffd59a; }
+
+/* the classic look: the game's plainer navy window, square corners, white text */
+.ap-classic { background-color: rgba(10, 14, 40, 0.92); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px; }
+.ap-classic .ap-avatar { border-radius: 2px; background-color: #1d2248; border-color: #c9cde8; }
+.ap-classic .ap-name { color: #ffffff; }
+.ap-classic .ap-state { color: #c9cde8; }
+.ap-classic .ap-tag { color: #c9cde8; }
+.ap-classic .ap-value { color: #ffffff; }
+.ap-classic .ap-meter { border-radius: 0; background-color: #1d2248; }
+.ap-classic .ap-fill { border-radius: 0; }
+.ap-classic .ap-stats { border-top-color: #5a5f88; }
+.ap-classic .ap-stat-left { border-right-color: #5a5f88; }
+.ap-classic .ap-stat-name { color: #c9cde8; }
+.ap-classic .ap-stat-value { color: #ffffff; }
+.ap-classic .ap-caption { color: #fff27a; }
+.ap-classic .ap-list { color: #ffffff; }
+.ap-classic .ap-list-overdrives { color: #fff27a; }
