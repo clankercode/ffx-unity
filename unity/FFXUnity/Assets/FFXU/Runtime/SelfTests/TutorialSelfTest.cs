@@ -16,7 +16,7 @@ using UnityEngine;
 namespace FFXU.Runtime
 {
     /// <summary>
-    /// <c>--selftest-tutorial=play|skip|auto --devsave=48 --battle-win [--tutorial-map=0x4b] [--tutorial-entrance=0]
+    /// <c>--selftest-tutorial=play|skip|auto --devsave=47 --battle-win [--tutorial-map=0x4b] [--tutorial-entrance=0]
     /// [--tutorial-worker=11] [--tutorial-shots=DIR] [--tutorial-cost=S]</c>. Jumps to the map (unless the save is
     /// there), talks to the worker until the game's tutorial controller (menu slot 0x16) opens, answering dialogue with
     /// Confirm (the duel's offer picks its first answer, the duel itself is won by <c>--battle-win</c>), then:
@@ -42,9 +42,9 @@ namespace FFXU.Runtime
         private int _map, _entrance, _worker;
         private double _costSeconds;
         private Phase _phase;
-        private double _started, _phaseAt, _nextTap, _nextTalk, _tutorialAt, _probeAt, _stableAt, _skipRetryAt;
+        private double _started, _phaseAt, _nextTap, _nextTalk, _tutorialAt, _probeAt, _stableAt, _skipRetryAt, _readyAt, _idleSince;
         private ulong _probe;
-        private int _talks, _taps, _cancels, _shotsTaken, _steps;
+        private int _talks, _taps, _cancels, _shotsTaken, _steps, _jumpTries;
         private int _blankFrames;
         private double _blankSeconds, _blankLongest, _blankRun;
         private bool _finish, _skipStarted, _fieldCostDone, _pageCostDone, _measuring;
@@ -99,15 +99,31 @@ namespace FFXU.Runtime
             switch (_phase)
             {
                 case Phase.Arrive:
-                    if (!FieldReady(s)) return;
+                    if (!FieldReady(s)) { _stableAt = 0; return; }
                     if (s.World.Map == _map) { Enter(Phase.Approach, now); return; }
-                    if (!game.RequestMapJump(_map, _entrance)) { Finish(false, $"the game refused the jump to map 0x{_map:x}: {game.LastError}"); return; }
+                    // the room's opening fade and effects refuse a jump: wait for 2 s of field control, retry a refusal
+                    if (_stableAt == 0) { _stableAt = now; return; }
+                    if (now - _stableAt < 2 + _jumpTries) return;
+                    _stableAt = 0;
+                    if (!game.RequestMapJump(_map, _entrance))
+                    {
+                        string why = game.LastError;
+                        if (++_jumpTries < 6) { Debug.Log($"ffx selftest tutorial: jump refused ({why}), retrying"); return; }
+                        Finish(false, $"the game refused the jump to map 0x{_map:x}: {why}");
+                        return;
+                    }
                     Debug.Log($"ffx selftest tutorial: jump from map 0x{s.World.Map:x} story {s.World.Story} to 0x{_map:x},{_entrance}");
                     Enter(Phase.Jump, now);
                     return;
                 case Phase.Jump:
-                    if (s.World.Map == _map) Enter(Phase.Approach, now);
-                    else if (now - _phaseAt > 30) Finish(false, $"the jump to map 0x{_map:x} did not arrive");
+                    if (s.World.Map == _map) { Enter(Phase.Approach, now); return; }
+                    foreach (string r in game.RequestResults())
+                    {
+                        Debug.Log("ffx selftest tutorial: request result: " + r);
+                        // the game thread refused (a fade, an effect): ask again once the field settles
+                        if (r.StartsWith("err ", StringComparison.Ordinal) && ++_jumpTries < 6) Enter(Phase.Arrive, now);
+                    }
+                    if (now - _phaseAt > 30) Finish(false, $"the jump to map 0x{_map:x} did not arrive");
                     return;
                 case Phase.Approach:
                     if (tutorial) { StartTutorial(s, ui, now); return; }
@@ -118,7 +134,11 @@ namespace FFXU.Runtime
                         return;
                     }
                     Advance(host, game, s, now);
-                    if (now - _phaseAt > 180) Finish(false, $"no tutorial after {_talks} talks and {_taps} taps (story {s.World.Story})");
+                    // The event's duel, room loads and dialogue are progress: only time with the field idle counts.
+                    if (!FieldReady(s) || AnyWaiting(s)) _idleSince = now;
+                    else if (_idleSince == 0) _idleSince = now;
+                    if (now - _idleSince > 60 || now - _phaseAt > 600)
+                        Finish(false, $"no tutorial after {_talks} talks and {_taps} taps (story {s.World.Story})");
                     return;
                 case Phase.Tutorial:
                     TutorialTick(host, ui, s, now, tutorial);
@@ -161,11 +181,41 @@ namespace FFXU.Runtime
                 _nextTap = now + 0.6;
                 return;
             }
-            if (!FieldReady(s) || now < _nextTalk) return;
+            if (!FieldReady(s)) { _readyAt = 0; return; }
+            if (_readyAt == 0) _readyAt = now;
+            if (now - _readyAt < 3 || now < _nextTalk) return; // the room's first frames: a talk then can start nothing
             _nextTalk = now + 8;
             _talks++;
             if (!game.PickupTestTalk(_worker)) Debug.Log($"ffx selftest tutorial: talk to worker {_worker} refused: {game.LastError}");
             else Debug.Log($"ffx selftest tutorial: talk {_talks} to worker {_worker} (story {s.World.Story})");
+            Debug.Log("ffx selftest tutorial: workers " + WorkersLine(game));
+            if (_talks <= 2)
+            {
+                var sb = new StringBuilder("ffx selftest tutorial: actors");
+                foreach (var a in s.Actors)
+                    sb.Append($" [{a.Slot} 0x{a.Id:x} {a.Model} ({a.Position.x:F0},{a.Position.y:F0},{a.Position.z:F0}) h{a.Hidden}]");
+                Debug.Log(sb.ToString());
+            }
+        }
+
+        private byte[] _workers = new byte[4096];
+
+        /// <summary>Where the talk worker and the event worker it calls stand (ATLW records, for a stuck approach).</summary>
+        private string WorkersLine(FFXU.Interop.FfxGame game)
+        {
+            int n = game.AtelWorkersInto(ref _workers);
+            if (n < 16) return "(none)";
+            int count = BitConverter.ToInt32(_workers, 12);
+            var sb = new StringBuilder();
+            for (int i = 0; i < count && 16 + i * 24 + 24 <= n; i++)
+            {
+                int o = 16 + i * 24;
+                int index = BitConverter.ToUInt16(_workers, o + 4);
+                if (_workers[o] != 0 || (index != _worker && index != 16 && index != 23 && index != 24)) continue;
+                sb.Append($"w{index} lv{_workers[o + 1]} e{BitConverter.ToUInt16(_workers, o + 6)} wait{_workers[o + 2]}"
+                    + $" f{_workers[o + 3]:x} off{BitConverter.ToUInt32(_workers, o + 12):x}; ");
+            }
+            return sb.Length == 0 ? $"(no match in {count})" : sb.ToString();
         }
 
         private void StartTutorial(Snapshot s, Ui ui, double now)
