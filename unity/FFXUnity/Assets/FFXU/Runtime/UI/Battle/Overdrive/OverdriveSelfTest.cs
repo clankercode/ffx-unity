@@ -265,6 +265,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                         for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
                         if (!host.Game.SetBattleParty(bytes)) { Finish(false, "--party not written"); break; }
                     }
+                    // lane B178: gear Firestrike for the weapon-fire pictures (Auron's sword during Bushido)
+                    if (Looks.Fire.TorchBobSelfTest.ParseChrs(GameSettings.Arg("give-firestrike")) is { } fs
+                        && !host.Game.SelfCheckGiveFirestrike(fs)) { Finish(false, "Firestrike refused: " + host.Game.LastError); break; }
                     if (_unlockWakkaReels && !host.Game.SelfCheckUnlockWakkaReels())
                     { Finish(false, "unlock wakka reels refused: " + host.Error); break; }
                     if (!host.Game.RequestBattle(field, group, formation)) { Finish(false, "cannot queue the battle: " + host.Game.LastError); break; }

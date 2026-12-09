@@ -19,6 +19,8 @@ namespace FFXU.Runtime.UI
         internal MessageView Messages { get; private set; }
         /// <summary>Lane B154: the whole-pool radar while a blitzball match runs.</summary>
         internal Blitz.BlitzRadar Blitz { get; private set; }
+        /// <summary>Lane B180: the holder's techniques and the team menus' player cards.</summary>
+        internal Blitz.BlitzCards BlitzCards { get; private set; }
         /// <summary>
         /// The game's text as the views draw it (the bound language, cached), for tests and checks. Named apart from
         /// <see cref="Text(Label, string)"/>.
@@ -247,6 +249,7 @@ namespace FFXU.Runtime.UI
             // lane B154: the blitzball radar sits under the game's windows, in its own safe-area layer
             var blitzLayer = UI.SafeArea.Attach(new VisualElement { name = "blitz-safe", pickingMode = PickingMode.Ignore }, root);
             Blitz = new Blitz.BlitzRadar(blitzLayer);
+            BlitzCards = new Blitz.BlitzCards(blitzLayer);
             Messages = new MessageView(root, this);
             _boosters = new BoosterView(root);
             _pickups = new PickupFeed(root);
@@ -511,7 +514,10 @@ namespace FFXU.Runtime.UI
                     _field.Render(s, game, _text);
                     Shop.Render(s, game, _text);
                     Battle.Render(s, _text);
-                    Blitz.Render(s, game, Pause.Blocking);
+                    bool blitzBlocked = Pause.Blocking || _menuSaves || _menuRename;
+                    Blitz.Render(s, game, blitzBlocked);
+                    if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, s, _text, blitzBlocked);
+                    else BlitzCards.Hide();
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     Messages.Render(s, _text, PickupToasts.Active ? game.PickupHidden(s.Update) : 0);
                     if (MessageCost != null) messageCost = System.Diagnostics.Stopwatch.GetTimestamp() - renderBegan;
@@ -570,7 +576,9 @@ namespace FFXU.Runtime.UI
                 }
                 // lane B154 review: the radar gives way to the Esc menu and its Saves page on the frame they open, while
                 // the game is held too (Blitz.Render runs only on a new game update)
-                Blitz.Cover(Pause.Blocking || _menuSaves || _menuRename || saveBlocking);
+                bool blitzCoverBlocked = Pause.Blocking || _menuSaves || _menuRename || saveBlocking;
+                Blitz.Cover(blitzCoverBlocked);
+                BlitzCards.Cover(blitzCoverBlocked);
                 Cloister.Tick(host, game, s,
                     Pause.Blocking || saveBlocking || NameEntry.Open || _menuSaves || _menuRename || RoomMap.MapView.Active || host.Captured,
                     now);

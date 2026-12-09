@@ -40,22 +40,33 @@ namespace FFXU.Runtime.Effects
             private static readonly int CopyId = Shader.PropertyToID("_ffx_effect_copy");
             private readonly int _kind;
             internal GeometryPass(int kind, RenderPassEvent ev) { _kind = kind; renderPassEvent = ev; requiresIntermediateTexture = true; }
-            private sealed class Data { public EffectDrawView Draw; public int Pass; public TextureHandle Copy; }
+            private sealed class Data { public EffectDrawView Draw; public int Pass; public TextureHandle Copy; public int CopyW, CopyH; }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
             {
                 var draw = EffectsRuntime.Instance.Draw;
                 var resources = data.Get<UniversalResourceData>();
                 var target = resources.activeColorTexture;
                 TextureHandle copy = default;
-                if (draw.NeedsCopy[_kind]) copy = Copy(graph, target, "FFX effect framebuffer copy");
+                int copyW = 0, copyH = 0;
+                if (draw.NeedsCopy[_kind])
+                {
+                    copy = Copy(graph, target, "FFX effect framebuffer copy");
+                    var info = graph.GetRenderTargetInfo(copy);
+                    copyW = info.width;
+                    copyH = info.height;
+                }
                 using var builder = graph.AddRasterRenderPass<Data>("FFX effect geometry", out var pass);
-                pass.Draw = draw; pass.Pass = _kind; pass.Copy = copy;
+                pass.Draw = draw; pass.Pass = _kind; pass.Copy = copy; pass.CopyW = copyW; pass.CopyH = copyH;
                 builder.SetRenderAttachment(target, 0, AccessFlags.ReadWrite);
                 builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
                 if (copy.IsValid()) { builder.UseTexture(copy); builder.AllowGlobalStateModification(true); }
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
-                    if (p.Copy.IsValid()) ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
+                    if (p.Copy.IsValid())
+                    {
+                        ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
+                        FrameBufferSample.Bind(ctx.cmd, p.CopyW, p.CopyH, p.Draw.Capture.Update);
+                    }
                     p.Draw.DrawPass(ctx.cmd, p.Pass);
                 });
             }
@@ -65,6 +76,9 @@ namespace FFXU.Runtime.Effects
         {
             var desc = graph.GetTextureDesc(target);
             desc.name = name; desc.clearBuffer = false;
+            // Always resolve MSAA into a single-sample copy so SAMPLE_TEXTURE2D_X reads cleanly under MSAA 2x/4x.
+            desc.msaaSamples = MSAASamples.None;
+            desc.bindTextureMS = false;
             var copy = graph.CreateTexture(desc);
             graph.AddBlitPass(target, copy, Vector2.one, Vector2.zero, passName: name);
             return copy;
@@ -109,8 +123,13 @@ namespace FFXU.Runtime.Effects
             {
                 // Post-glow colour is linear. Sample it to reproduce classic gamma blending
                 // without reading the attachment we are writing or moving the overlay before glow.
+                // ScreenPass runs after PassAfterPost (no later depth attachment), so resolve MSAA here.
+                var srcDesc = graph.GetTextureDesc(source);
+                if (srcDesc.bindTextureMS) source = Copy(graph, source, label + " resolve");
                 var desc = graph.GetTextureDesc(source);
                 desc.name = label; desc.clearBuffer = false;
+                desc.msaaSamples = MSAASamples.None;
+                desc.bindTextureMS = false;
                 var target = graph.CreateTexture(desc);
                 Record(graph, source, target, label, colour, blend, null);
                 return target;
@@ -134,6 +153,112 @@ namespace FFXU.Runtime.Effects
                 cmd.SetGlobalVector(ColorId, new Vector4(color.r, color.g, color.b, color.a));
                 cmd.DrawProcedural(Matrix4x4.identity, mat, pass, MeshTopology.Triangles, 3, 1);
             }
+        }
+    }
+
+    /// <summary>
+    /// Lane B186: viewport- and camera-aware UV mapping for captured <c>FrameBuffer</c> (DTT) draws
+    /// (<c>ClassicEffect.shader</c>). Unlike the distortion grid (whose captured UVs are y-down), FXDR's
+    /// <c>FrameBuffer</c> UVs from <c>KeDttSpr</c>/<c>KeDttMdl</c> are y-up (<c>v = 0</c> at the bottom of the
+    /// game's 16:9 frame, <c>v = 1</c> at the top). Binding the game camera's 16:9 View-Projection and
+    /// <see cref="Viewport"/> scales lets the shader recover each vertex's exact distortion offset and apply it around
+    /// <c>GetNormalizedScreenSpaceUV</c> at any aspect ratio, render scale, upscaler, MSAA mode, or camera mode.
+    /// </summary>
+    internal static class FrameBufferSample
+    {
+        private static readonly int GameVpId = Shader.PropertyToID("_ffx_game_vp");
+        private static readonly int ParamsId = Shader.PropertyToID("_ffx_fb_params");
+        private static readonly int TexelId = Shader.PropertyToID("_ffx_fb_texel");
+
+        internal const float ModeDirect = 0f;
+        internal const float ModeGameCamera = 1f;
+        internal const float ModeOwnCamera = 2f;
+        internal const float MinValidClipW = 1e-2f;
+        internal const float MaxValidDelta = 1.5f;
+        internal const float OwnCameraMaxOffset = 0.25f;
+        internal const float OwnCameraMaxRawDelta = 0.5f;
+
+        /// <summary>Packs <c>(scaleX, scaleY, mode, 0)</c> for <c>_ffx_fb_params</c>.</summary>
+        internal static Vector4 ParamsFor(Viewport.Frame frame, bool hasGameVp, bool isGameCamera)
+        {
+            float sx = Viewport.LayerScaleX(frame);
+            float sy = Viewport.LayerScaleY(frame);
+            float mode = !hasGameVp ? ModeDirect : isGameCamera ? ModeGameCamera : ModeOwnCamera;
+            return new Vector4(sx, sy, mode, 0f);
+        }
+
+        /// <summary>Packs half-texel bilinear clamp bounds <c>(minU, minV, maxU, maxV)</c> for a copy of size <paramref name="width"/>x<paramref name="height"/>.</summary>
+        internal static Vector4 TexelBounds(int width, int height)
+        {
+            if (width <= 0 || height <= 0) return new Vector4(0f, 0f, 1f, 1f);
+            float hx = 0.5f / width, hy = 0.5f / height;
+            return new Vector4(hx, hy, 1f - hx, 1f - hy);
+        }
+
+        internal static void Bind(RasterCommandBuffer cmd, int copyWidth, int copyHeight, long captureUpdate = -1)
+        {
+            cmd.SetGlobalMatrix(GameVpId, StateView3D.GameViewProjectionFor(captureUpdate));
+            cmd.SetGlobalVector(ParamsId, ParamsFor(Viewport.Current, StateView3D.HasGameViewProjection, StateView3D.IsGameCameraActive));
+            cmd.SetGlobalVector(TexelId, TexelBounds(copyWidth, copyHeight));
+        }
+
+        /// <summary>
+        /// Direct fallback mapping of a y-up 16:9 game <c>FrameBuffer</c> UV into the copy texture's UV space
+        /// (<paramref name="uvStartsAtTop"/> true on Vulkan/D3D11/Metal where copy <c>v = 0</c> is visual top; false on OpenGL).
+        /// </summary>
+        internal static Vector2 MapDirectUv(Vector2 gameUvUp, Viewport.Frame frame, bool uvStartsAtTop)
+        {
+            float u = 0.5f + (gameUvUp.x - 0.5f) * Viewport.LayerScaleX(frame);
+            float vUp = 0.5f + (gameUvUp.y - 0.5f) * Viewport.LayerScaleY(frame);
+            return new Vector2(Mathf.Clamp01(u), Mathf.Clamp01(uvStartsAtTop ? 1f - vUp : vUp));
+        }
+
+        /// <summary>
+        /// Anchored mapping matching <c>ClassicEffect.shader</c>: extracts the distortion delta from <paramref name="gameUvUp"/>
+        /// against <paramref name="gameClip"/> (the vertex projected by the game's 16:9 camera) and applies it around the
+        /// fragment's actual <paramref name="screenUv"/> in copy-texture space.
+        /// </summary>
+        internal static Vector2 MapAnchoredUv(Vector2 screenUv, Vector2 gameUvUp, Vector4 gameClip, Viewport.Frame frame,
+            bool uvStartsAtTop, bool hasGameVp, bool isGameCamera, Vector4 texelBounds)
+        {
+            Vector2 uv;
+            float sx = Viewport.LayerScaleX(frame), sy = Viewport.LayerScaleY(frame);
+            if (hasGameVp)
+            {
+                if (gameClip.w > MinValidClipW)
+                {
+                    Vector2 expectedUp = new Vector2(gameClip.x / gameClip.w * 0.5f + 0.5f, gameClip.y / gameClip.w * 0.5f + 0.5f);
+                    Vector2 deltaUp = gameUvUp - expectedUp;
+                    if (!(Mathf.Abs(deltaUp.x) <= MaxValidDelta && Mathf.Abs(deltaUp.y) <= MaxValidDelta))
+                    {
+                        deltaUp = Vector2.zero;
+                    }
+                    else if (!isGameCamera)
+                    {
+                        if (Mathf.Abs(deltaUp.x) > OwnCameraMaxRawDelta || Mathf.Abs(deltaUp.y) > OwnCameraMaxRawDelta)
+                            deltaUp = Vector2.zero;
+                        else
+                            deltaUp = new Vector2(
+                                Mathf.Clamp(deltaUp.x, -OwnCameraMaxOffset, OwnCameraMaxOffset),
+                                Mathf.Clamp(deltaUp.y, -OwnCameraMaxOffset, OwnCameraMaxOffset));
+                    }
+                    Vector2 deltaScreen = new Vector2(deltaUp.x * sx, (uvStartsAtTop ? -deltaUp.y : deltaUp.y) * sy);
+                    uv = screenUv + deltaScreen;
+                }
+                else
+                {
+                    uv = screenUv;
+                }
+            }
+            else
+            {
+                float u = 0.5f + (gameUvUp.x - 0.5f) * sx;
+                float vUp = 0.5f + (gameUvUp.y - 0.5f) * sy;
+                uv = new Vector2(u, uvStartsAtTop ? 1f - vUp : vUp);
+            }
+            if (texelBounds.z > texelBounds.x && texelBounds.w > texelBounds.y)
+                return new Vector2(Mathf.Clamp(uv.x, texelBounds.x, texelBounds.z), Mathf.Clamp(uv.y, texelBounds.y, texelBounds.w));
+            return new Vector2(Mathf.Clamp01(uv.x), Mathf.Clamp01(uv.y));
         }
     }
 }
