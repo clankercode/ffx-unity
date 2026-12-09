@@ -289,6 +289,11 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException) { return false; }
         }
         /// <summary>
+        /// Lane B178, weapon-fire self-check only: Firestrike on these characters' (save indices) equipped weapons,
+        /// before a battle is asked for. The lines come back in <see cref="RequestResults"/>.
+        /// </summary>
+        public bool SelfCheckGiveFirestrike(byte[] chrs) => ffxu_selfcheck_give_firestrike(_game, chrs, (uint)chrs.Length) != 0;
+        /// <summary>
         /// Development only (lane B92): ends the active battle as a victory through the game's own end-of-battle path
         /// (<c>Native_7034_BtlSetEndForced(2)</c>). Never edits HP. Result appears in <see cref="RequestResults"/>.
         /// </summary>
