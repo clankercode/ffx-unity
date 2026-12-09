@@ -106,5 +106,68 @@ namespace FFXU.Tests
             while (f.Shown < f.Target && t < 1f) { f.Step(1f / 144); t += 1f / 144; }
             Assert.That(t, Is.LessThanOrEqualTo(CountFollow.CatchUp + 0.01f));
         }
+
+        [TestCase(30, 144)]
+        [TestCase(60, 144)]
+        [TestCase(120, 144)]
+        [TestCase(120, 480)]
+        public void ExactFinalCountWithoutOvershootAcrossSpeedsAndFrameRates(int updatesPerSec, int fps)
+        {
+            var f = new CountFollow();
+            double frame = 1.0 / fps, update = 1.0 / updatesPerSec;
+            const float perUpdate = 0.004f;
+            const int updates = 120;
+            f.Aim(0f);
+            double t = 0, nextUpdate = 0;
+            float value = 0f;
+            int sent = 0, frames = 0;
+            while (sent < updates || f.Shown < f.Target)
+            {
+                t += frame;
+                while (sent < updates && nextUpdate <= t) { value += perUpdate; sent++; nextUpdate += update; f.Aim(value); }
+                float was = f.Shown;
+                f.Step((float)frame);
+                Assert.That(f.Shown, Is.GreaterThanOrEqualTo(was), "monotonic rise");
+                Assert.That(f.Shown, Is.LessThanOrEqualTo(f.Target), "never overshoots target");
+                if (++frames > fps * 10) break;
+            }
+            Assert.That(f.Shown, Is.EqualTo(f.Target), $"exact final count at {updatesPerSec} Hz / {fps} fps");
+        }
+
+        [Test]
+        public void HighFrameRateAndHighLevelNeverStallAndAllocateNothing()
+        {
+            // At 50+ S.Lv and 4000 fps, float ULP rounding would stall a float accumulator; double finishes cleanly.
+            var f = new CountFollow();
+            f.Aim(50.0f);
+            f.Aim(50.0006f);
+            int frames = 0;
+            while (f.Shown < f.Target && frames < 1000) { f.Step(1f / 4000f); frames++; }
+            Assert.That(f.Shown, Is.EqualTo(50.0006f), "reaches exact target at 4000 fps and high S.Lv");
+
+            // Backwards target jump that lands above Shown still converges without overshoot.
+            f.Reset();
+            f.Aim(0.10f);
+            f.Aim(0.30f);
+            f.Step(0.02f);
+            float mid = f.Shown;
+            Assert.That(mid, Is.GreaterThan(0.10f).And.LessThan(0.25f));
+            f.Aim(0.25f);
+            for (int i = 0; i < 60 && f.Shown < f.Target; i++)
+            {
+                f.Step(1f / 144f);
+                Assert.That(f.Shown, Is.LessThanOrEqualTo(0.25f));
+            }
+            Assert.That(f.Shown, Is.EqualTo(0.25f));
+
+            // Zero per-frame allocation.
+            f.Reset();
+            f.Aim(0f);
+            Assert.That(Allocations.Least(() =>
+            {
+                f.Aim(0.02f);
+                f.Step(1f / 144f);
+            }), Is.EqualTo(0), "Aim and Step allocate nothing");
+        }
     }
 }
