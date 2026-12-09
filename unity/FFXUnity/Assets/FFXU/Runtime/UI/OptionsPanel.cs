@@ -240,7 +240,7 @@ namespace FFXU.Runtime.UI
                 Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
             }, commandLine: smoothHandsPinned, enabledWhen: () => !Looks.LiveLook.Classic);
             bool highDetailPinned = Looks.ModelDetail.ModelDetailSettings.HighDetailCommandLine;
-            Choice(GraphicsPage, "High-detail field models (experimental)", () => Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs), _ =>
+            Choice(GraphicsPage, "High-detail field models", () => Looks.ModelDetail.ModelDetailSettings.HighDetailFieldLabel(_prefs), _ =>
             {
                 if (Looks.LiveLook.Classic || highDetailPinned) return;
                 _prefs.HighDetailFieldModels = !_prefs.HighDetailFieldModels;
