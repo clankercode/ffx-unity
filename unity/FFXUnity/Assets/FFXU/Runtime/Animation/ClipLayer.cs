@@ -30,6 +30,8 @@ namespace FFXU.Runtime.Animation
         public byte StartFade;
         /// <summary>1: the layer posed this character on the previous frame (its last drawn pose is valid).</summary>
         public byte LastValid;
+        /// <summary>Lane B176's helper followers (c10x): re-posed from their follow bone after the clip turned it.</summary>
+        public byte HasFollowers;
     }
 
     /// <summary>
@@ -117,6 +119,49 @@ namespace FFXU.Runtime.Animation
                 {
                     int p = task.BoneStart + b.Parent;
                     pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
+                }
+                GlobalRotation[bi] = math.normalize(math.mul(pr, o.Rotation));
+                GlobalPosition[bi] = pp + math.rotate(pr, o.Position * ps);
+                GlobalScale[bi] = ps * o.Scale;
+            }
+            if (task.HasFollowers != 0) Followers(task);
+        }
+
+        /// <summary>
+        /// Lane B176's follower pass again, after the clip (spec §4.4): a detached helper follows its follow bone rigidly,
+        /// and that bone may now be turned by the clip, so the helper's local under its own parent is made again from the
+        /// follow bone's new global; every other bone's global is its parent's times its drawn local (parents first), so
+        /// a helper's children ride it and a clip-driven bone keeps the clip.
+        /// </summary>
+        private void Followers(in ClipLayerTask task)
+        {
+            for (int i = 0; i < task.BoneCount; i++)
+            {
+                int bi = task.BoneStart + i;
+                var b = Bones[bi];
+                quaternion pr = quaternion.identity;
+                float3 pp = float3.zero, ps = new float3(1f);
+                if (b.Parent >= 0)
+                {
+                    int p = task.BoneStart + b.Parent;
+                    pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
+                }
+                var o = Output[bi];
+                if (b.FollowBone >= 0 && (Flags[bi] & 1) == 0)
+                {
+                    int fi = task.BoneStart + b.FollowBone;
+                    quaternion fr = GlobalRotation[fi];
+                    float3 fs = GlobalScale[fi];
+                    quaternion rot = math.normalize(math.mul(fr, b.FollowRotOffset));
+                    float3 pos = GlobalPosition[fi] + math.rotate(fr, b.FollowPosOffset * fs);
+                    float3 scale = fs * b.RestScale;
+                    GlobalRotation[bi] = rot; GlobalPosition[bi] = pos; GlobalScale[bi] = scale;
+                    quaternion prInv = math.inverse(pr);
+                    o.Rotation = math.normalize(math.mul(prInv, rot));
+                    o.Position = math.rotate(prInv, pos - pp) / ps;
+                    o.Scale = scale / ps;
+                    Output[bi] = o;
+                    continue;
                 }
                 GlobalRotation[bi] = math.normalize(math.mul(pr, o.Rotation));
                 GlobalPosition[bi] = pp + math.rotate(pr, o.Position * ps);
