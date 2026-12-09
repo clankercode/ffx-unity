@@ -1423,6 +1423,57 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Equip › Weapon/Armor: the compare pane is still beside the list.
      Result:
 
+183. **Blitzball menus: names, HP, Mark card, techniques** (B180 blitz-ui-3, 783cbd4e; build 110). Your report
+     bltz02 0039.
+     - Set-Up and Set Mark: hovering a player (Tidus and Wakka too) shows their real name and real HP and stats.
+     - Assign Positions: placed players line up with the other rows, nothing overlaps.
+     - "Mark:": the comparison card sits in the bottom-left panel, clear of the opponent list; F7 gives it the square
+       Classic frame.
+     - Action Commands with Sphere Shot or Jecht Shot equipped: the Techniques card lists only pass and shoot
+       techniques with their HP cost, greyed when you can't afford them.
+     - In a match, Pass shows a green ring on the teammate the cursor is on; radar arrows turn smoothly.
+     - A Save Sphere still shows "Play blitzball" / "Board airship" greyed on their own line; other choice windows look
+       as before.
+     Result:
+
+184. **Battle fire on weapons** (B178 battle-fire, 2a69d7f8; build 110). Your reports 2026-12-09 mihn00 2002, 2010,
+     2225 and 2233.
+     - A Mi'ihen fight with Tidus, Auron and Lulu (Firestrike weapons), Remastered: flames sit along Tidus's and
+       Auron's blades and follow swings and Auron's Bushido; Lulu's doll carries one flame.
+     - No stray flames on heads, in the grass, on arms or shields, or floating in front of a monster (the Dual Horn)
+       while a character is off screen.
+     - Equip a different weapon mid-battle: no old fire left behind.
+     - F7 to Classic: the game's own fire sprites, nothing doubled or missing.
+     - Fire/Fira/Firaga, Overdrive explosions, monster fire and field torches look as before.
+     - Tell me if the sword flames should be a denser sheet, or the game's own sprites, instead of four flames.
+     Result:
+
+185. **Effects bend only what is behind them** (B186 fx-reflections, 2d75111c; build 110). Your report mihn00_a 2356
+     (Ifrit battle).
+     - Summon Ifrit or cast Fire on Mi'ihen: the heat shimmer bends the scene directly behind the flames, never sky or
+       sea pasted from another part of the screen.
+     - The same in a 21:9 or 4:3 window, at ×2 and ×4, and with Anti-aliasing MSAA 4×.
+     - Field fires and braziers (Kilika, the Al Bhed ship) and water look as before.
+     Result:
+
+186. **KO bodies lie on the visible ground** (B192 ko-ragdoll, 40c05759; build 111). Your report kino02 (Sinspawn
+     Gui, bodies under the dirt).
+     - Mushroom Rock Ridge, Sinspawn Gui, Remastered at ×1 and ×2: let Tidus and Yuna be KO'd. They lie on top of the
+       dirt with no clipping, and get up cleanly after a Phoenix Down.
+     - The same on a raised arena (Luca dock, Ochu's forest floor) and a deck (the S.S. Liki).
+     - On the first KO of a battle there may be a short stutter (about 10-20 ms); it is a known follow-up.
+     - F7 to Classic during a KO: the game's own KO pose, no ragdoll.
+     Result:
+
+187. **Grass only where the ground is grassy** (B199 flora-rooms, 99e6176f; build 112). Your report genk16 (thick
+     grass on the Moonflow North Bank Road).
+     - Remastered, Moonflow North Bank Road (`genk16`): the flagstones and road are bare; plants grow only on the
+       verges.
+     - Mushroom Rock (`kino04`), Guadosalam (`guad00`, `guad06`) and Zanarkand Dome (`dome03`): no grass.
+     - Besaid (`bsil00`-`bsil03`, `bsvr00`), Mi'ihen (`mihn00`-`mihn08`) and the Moonflow south bank (`genk00`): grass
+       as thick as before, including the sunlit yellow-green patches.
+     - F7 to Classic: unchanged, no grass.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

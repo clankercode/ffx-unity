@@ -727,11 +727,52 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-10 (builds 105/109)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
+- **KO bodies sink into the ground** (kino02 0207, Sinspawn Gui). **Lane B192 `ko-ragdoll`** (agy; brief
+  `docs/lanes/briefs/B192-ko-ragdoll.md`). **Landed 40c05759** (owner check 186; Opus-high review: land with
+  follow-ups, 1 diagnostics commit). The floor box sits under the arena (sampled from opaque, upward-facing map
+  triangles near the party's feet, outliers over 40 u ignored), and raised arenas get a terrain MeshCollider seen only
+  by the ragdoll bodies. Lowest bone 0.00/−0.01 above the floor, 0 rescues on b34, Ochu, Luca ×4; Classic unchanged;
+  248/248, sweep 3/3, ragdolls 0.369 ms falling / 0.241 lying, 0 B per frame. Follow-ups:
+  1. the first KO of a battle stalls 16-19 ms on x-left (5-9 on x-boss), almost all reading the map's triangles on
+     that frame: sample the arena at battle load or the first command window, or read with
+     `Mesh.AcquireReadOnlyMeshData` in a job;
+  2. the `below` branch (`RagdollDirector.cs:597-615`) drops the box without resampling or keeping the terrain;
+  3. after a full rebuild mid-battle, lying bodies keep a stale `Floor`;
+  4. a missing material counts as opaque ground (`RagdollFloor.cs:435`);
+  5. the marker Y can step at ledges;
+  6. no live 20-battle leak run of the terrain mesh;
+  7. no lying-underwater picture (Echuilles found no ground and fell back to the party's feet);
+  8. the aeon Arrive step fails on Luca (pre-existing on ffxu-dev).
+- **Grass on the Moonflow North Bank Road** (genk16 0350, "probably shouldn't have grass"). **Lane B199
+  `flora-rooms`** (Opus; brief `docs/lanes/briefs/B199-flora-rooms.md`). **Landed 99e6176f** (owner check 187;
+  Opus-high review: land with follow-ups, 1 fix 023b4321: the grass mask's lower hue edge 46-56°, not the lane's
+  52-62°, which cut sunlit yellow-green grass by 13-28% in Besaid). Ground materials must read as vegetation
+  (green share, cyan stone, cracked or smooth stone rejected) and sky-less, windless rooms get no ground grass; no
+  room lists. Census of 224 rooms: outdoor grassy rooms 29→22, indoor 3→0; genk16, kino04, guad00/06, dome03/07,
+  bjyt10, lchb13/14 bare; liked rooms keep 94-100% of their blades. 70/70, sweep 3/3, cost flat in bsvr00.
+  Follow-ups:
+  1. a census check listing kept ground grass within 10% of a threshold (Mi'ihen FineGrain, bsil03, mihn04);
+  2. mixed grass/dirt verge textures get no blades: grow sparse grass from the per-texel mask instead;
+  3. the indoor gate could test the ceiling's material (leaves vs rock) if a green sky-less canopy room is wanted;
+  4. `FoliageRules.MeasureTexture` allocates ~80 KB per material at room load: pool the buffers;
+  5. `tools/foliage-census.py` has no indoor gate (lchb13 3 mats offline, 0 at runtime);
+  6. mask changes should report the visible blade share, not only CPU blade counts.
+
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/`.
 - **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
-  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
+  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`). **Landed 2d75111c** (owner check 185; Opus-high review:
+  land with follow-ups, no fixes). The Y flip from 0f7cc0e is gone; distortion samples project with the game's 16:9
+  view-projection, anchored at the fragment, so 21:9/4:3/portrait, FFXU cameras and ×2/×4 blending stay right; MSAA
+  resolved before the copy (no extra copy when MSAA is off). EditMode 237/0/4 skipped, self-test PASS 21:9, 4:3 ×4
+  MSAA 4×, portrait ×2; cost flat (azit03, summon). The lane's SSR double-flip and MSAA-depth worries are refuted.
+  Follow-ups: depth readers (fire, underwater, footprints, falling water) should prefer `cameraDepthTexture`; the
+  self-test needs `--language=en` and falls back to battle 3,0,0; `GameViewProjectionFor` uses the current camera for
+  captures more than one update old; OpenGL, FSR1 and FXAA not run by the reviewer.
 - **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
   `saves-anywhere-2`** (Opus medium). **Landed 59766c88** (owner check 177; agy Neon review: land, 4 fixes with
   tests). One order rule `SaveRules.NewestFirst` for every list (all kinds mixed, newest write first, stable ties);
@@ -775,7 +816,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   looks, sweep 3/3. Follow-ups: the enemy-aeon kill is not run live (needs an HP-write test hook or a devsave near
   that kill); `AeonKoSelfTest` needs `--language=en` (match by kernel id); dissolve smoothness at ×2/×4 and a
   20-battle leak run not measured; `PyreSmoke.SmokeWidthScale` hardcodes 12f; magic 279's opaque white quads.
-- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
+- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`. **Landed
+  783cbd4e** (owner check 183; agy Neon review: land with follow-ups, 5 fixes: Set-Up HP read next EXP (v62 → v60)
+  and Tidus/Wakka shown as #0/#1, spurious MessageView row lines on blank tails (482-table census, non-blitz menus
+  pixel-identical), Mark card over the choice window + Classic look + only pass/shoot techs, Mod API 7 `holder_hp`/
+  `techs` with 0 techs + `ball` guard, live equipped-tech capture). Native 455 + clippy clean, EditMode 202/202,
+  `--blitz-menus` x-boss PASS both looks, sweep 3/3. Follow-ups: nudge the Mark card down when the game's `w0` tech
+  line is open (Graav); Set Techs cell text sits high in its row.
+- **Battle fire: Lulu's Fire, Auron's flame sword, Dual Horn** (owner 2026-12-09 2002/2010/2225/2233). **Lane B178
+  `battle-fire`** (Opus). **Landed 2a69d7f8** (owner check 184; agy Neon review: land, 3 fixes: turning weapon fire
+  or the fire look off now restores the game's sprites, weapon swaps/rebuilds leave no stale fire + zero-length
+  blades keep blade style, elongation cached per model + bool-only `IsWeaponShown`). Lead merge kept both sides of
+  `ModdingTests` (B180's `ReadBlitzState` + B178's `blade_fire`/`gear_fire`). EditMode 354/354, native 456/0/3,
+  sweep 3/3, cost within noise. Follow-up: on long blades the 4 plumes read as separate cones; denser sheet or
+  Classic blades if the owner prefers.
 - **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
   own Neon session; left for it.
 
