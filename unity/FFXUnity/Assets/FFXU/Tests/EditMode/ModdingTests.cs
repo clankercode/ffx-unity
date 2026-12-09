@@ -2036,6 +2036,28 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(logs, Does.Contain("other 2"), "a new key takes a new id");
         }
 
+        private static class Pipe
+        {
+            [System.Runtime.InteropServices.DllImport("libc", SetLastError = true)]
+            internal static extern int mkfifo(string path, uint mode);
+        }
+
+        [Test]
+        public void Api6APipeInTheModsFolderIsRefusedNotRead()
+        {
+            if (Path.DirectorySeparatorChar != '/') Assert.Ignore("named pipes: Linux only here");
+            Write("pipe", "local id, err = ffxu.anim.override('c001:0x1040', { asset = 'clips/pipe.clip.json' }) ffxu.log(tostring(id) .. ' ' .. tostring(err))", Toml("pipe", 6));
+            Directory.CreateDirectory(Path.Combine(_dir, "pipe", "clips"));
+            string fifo = Path.Combine(_dir, "pipe", "clips", "pipe.clip.json");
+            Assert.AreEqual(0, Pipe.mkfifo(fifo, 0x1a4), "the pipe was made");
+            // the check first: loading with it broken would hold this thread at the open
+            Assert.That(File.Exists(fifo), Is.True, "File.Exists says yes to a pipe");
+            Assert.That(ModHost.RegularFile(fifo, out _), Is.False, "it is not a regular file");
+            Load();
+            Assert.That(_services.Logs("pipe")[0], Does.Contain("not a regular file"));
+            Assert.That(FFXU.Runtime.Animation.ClipOverrides.Count, Is.EqualTo(0));
+        }
+
         [Test]
         public void Api6RigSocketMotionFieldsAndTheMotionEvent()
         {
