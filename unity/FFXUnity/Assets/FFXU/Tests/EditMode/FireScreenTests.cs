@@ -933,4 +933,62 @@ public sealed class FireScreenTests
         Assert.That(fire.ActiveWeaponFires, Is.EqualTo(0), "stale weapon fire sources are cleared when fire turns off");
         fire.Dispose();
     }
+
+    [Test]
+    public void SwappingWeaponModelOrTransformLeavesNoStaleFire()
+    {
+        // review fix: equipping a different weapon in battle replaces the ActorNode/model on the same WeaponSlotId;
+        // EmitSources must drop stale fire immediately, and a new Firestrike weapon must reset local settling cleanly.
+        using var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword1 = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f, model: "w021");
+        uint auron = WeaponOwner(4);
+        var cap1 = new FakeCapture();
+        for (int i = 0; i < 9; i++) cap1.Card(auron, sword1.TransformPoint(new Vector3(0f, 0.1f, -3f + 0.75f * i)), 0.3f);
+
+        var tracker = new WeaponFireTracker();
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        for (int rev = 1; rev <= 6; rev++)
+            tracker.ObserveCapture(cap1.Frame, rev, cap1.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.GreaterThanOrEqualTo(3));
+
+        // swap weapon on the same slot (5): new Transform + new model (e.g. non-Firestrike weapon equipped)
+        var oldGo = w.Roots[5];
+        var sword2Go = new GameObject("w022");
+        sword2Go.transform.SetPositionAndRotation(new Vector3(40f, 5f, 0f), Quaternion.identity);
+        w.Roots[5] = sword2Go;
+        w.Actors[1] = new FFXU.Api.Actor { Slot = 5, Kind = 4, Parent = 4, Model = "w022" };
+        UnityEngine.Object.DestroyImmediate(oldGo);
+
+        // before the next capture arrives, EmitSources must emit nothing on the swapped weapon
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(0), "swapped Transform gets no stale fire");
+        Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 4), Is.False, "swapped weapon keeps classic sprites until re-observed");
+
+        // if the new sword also has Firestrike on a different local line, settling resets immediately (Samples = 1)
+        var cap2 = new FakeCapture();
+        for (int i = 0; i < 4; i++) cap2.Card(auron, sword2Go.transform.TransformPoint(new Vector3(0f, 0.1f, 2.5f + 0.1f * i)), 0.15f);
+        tracker.ObserveCapture(cap2.Frame, 7, cap2.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(1), "new weapon resets settling instead of blending old blade run");
+        Assert.That(sword2Go.transform.InverseTransformPoint(sources[0].Base).z, Is.InRange(2.1f, 3.2f));
+    }
+
+    [Test]
+    public void AZeroLengthClippedBladeStillUsesBladeStyle()
+    {
+        // review fix: a tangent ClipRun producing halfLen == 0 must stay in the Blade branch (not fall into Compact style).
+        using var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f, model: "w021");
+        uint auron = WeaponOwner(4);
+        var cap = new FakeCapture();
+        // points collapsed to a single position on the blade -> along == 0 -> halfLen == 0
+        Vector3 tip = sword.TransformPoint(new Vector3(0f, 0.1f, 2.8f));
+        cap.Add(auron, (tip, FakeCapture.Fire), (tip, FakeCapture.Fire), (tip, FakeCapture.Fire), (tip, FakeCapture.Fire));
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(1));
+        Assert.That(sources[0].FlameTaper, Is.EqualTo(0.62f).Within(1e-3f), "blade taper, not compact 0.48");
+        Assert.That(sources[0].FlickerAmp, Is.EqualTo(0.18f).Within(1e-3f), "blade flicker, not compact 0.14");
+    }
 }
