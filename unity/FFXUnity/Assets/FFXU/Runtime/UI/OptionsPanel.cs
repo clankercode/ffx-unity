@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Interop;
+using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -390,6 +391,15 @@ namespace FFXU.Runtime.UI
                     if (roomNumberArg.HasValue) return;
                     _prefs.Minimap.RoomNumber = _prefs.Minimap.ShowsRoomNumber(BuildFlavor.IsDev) ? 0 : 1;
                 }, overrideArg: null, commandLine: roomNumberArg.HasValue);
+            // Vanilla Sphere Grid background (default Off: shares Remastered field menu backdrop; On: deep-space cosmos)
+            Choice(InterfacePage, "Vanilla sphere grid bg",
+                () => SphereGridBackgroundRules.Label(_prefs.VanillaSphereGridBackground, SphereGridBackgroundRules.CliOverride),
+                _ =>
+                {
+                    if (SphereGridBackgroundRules.CliPinned) return;
+                    _prefs.VanillaSphereGridBackground = !_prefs.VanillaSphereGridBackground;
+                },
+                overrideArg: "vanilla-sphere-grid-bg", commandLine: SphereGridBackgroundRules.CliPinned);
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {

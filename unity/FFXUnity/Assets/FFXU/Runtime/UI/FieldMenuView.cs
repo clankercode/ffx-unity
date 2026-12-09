@@ -37,6 +37,27 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
         internal PartyPickerView Picker => _picker;
         internal bool PickerOpen => _picker.CardsOpen;
+        internal SphereGridView Grid => _grid;
+        internal bool SphereGridOpen => _grid.Open;
+
+        /// <summary>
+        /// Keeps <see cref="GameInput.HorizontalListNav"/> and <see cref="GameInput.SuppressGameMouse"/> synchronized
+        /// with the game's latest update right before <see cref="GameInput.Poll"/> runs (zero 1-frame lag on open/close).
+        /// </summary>
+        internal void SyncHorizontalNav(Snapshot s, FfxGame game, bool blocked)
+        {
+            if (blocked || s == null || game == null || !s.Save.Valid || s.World.Battle || s.World.MapLoading
+                || s.World.MapChange || s.World.SceneLoading || SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+                || s.Menus.EscMenu || _formation.Open)
+            {
+                GameInput.HorizontalListNav = false;
+                GameInput.SuppressGameMouse = false;
+                return;
+            }
+            GameInput.HorizontalListNav = _picker.IsHorizontalNavActive(s, game);
+            GameInput.SuppressGameMouse = s.SphereGrid.Open && (s.Menus.MainMask & (1u << SphereGridBit)) != 0;
+            _grid.ReadPrePollShortcuts(s, blocked);
+        }
         internal bool AnyPageOpen
         {
             get
@@ -74,6 +95,7 @@ namespace FFXU.Runtime.UI
 
         internal void SyncLook()
         {
+            _grid.SyncLook();
             _formation.SyncLook();
             _picker.SyncLook();
             foreach (var p in _pages) p.SyncLook();
@@ -81,6 +103,7 @@ namespace FFXU.Runtime.UI
 
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
+            _grid.Pump(host, s, blocked, now);
             _formation.Pump(host, s, blocked, now);
             _picker.Pump(host, s, blocked, now);
             // lane B29: a page never drives the game while the picker's cards own the input (B150 merge note)
@@ -88,8 +111,12 @@ namespace FFXU.Runtime.UI
             foreach (var p in _pages) p.Pump(host, s, cards, now);
         }
 
-        /// <summary>Destroys the picker's models and render targets (the UI going away).</summary>
-        internal void Dispose() => _picker.Dispose();
+        /// <summary>Destroys the picker's and sphere grid's native/GPU resources (the UI going away).</summary>
+        internal void Dispose()
+        {
+            _grid.Dispose();
+            _picker.Dispose();
+        }
 
         /// <summary>
         /// The open section's bit (0: the main menu or none): the first of the pages' bits and the sphere grid's
