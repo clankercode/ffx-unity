@@ -37,14 +37,16 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _sortRow;
         private readonly Button[] _sortButtons = new Button[ItemsState.MaxSortEntries];
 
-        private readonly VisualElement _listPane, _listContentRow, _gridHost, _gearHost, _scrollTrack, _scrollThumb;
+        private readonly VisualElement _listPane, _listContentRow, _gridHost, _gearHost;
+        private readonly MenuScrollBar _listScrollBar;
         private readonly Label _listHeading, _scrollLabel, _emptyLabel;
         private readonly GridSlot[] _gridSlots = new GridSlot[ItemsModel.MaxVisibleTwoColCells];
         private readonly GearSlot[] _gearSlots = new GearSlot[ItemsModel.MaxVisibleGearRows];
 
-        private readonly VisualElement _targetPane, _targetList;
+        private readonly VisualElement _targetPane, _targetContent, _targetList;
+        private readonly MenuScrollBar _targetScrollBar;
         private readonly ItemIconElement _targetIcon;
-        private readonly Label _targetHeader, _targetItemName, _targetItemCount, _targetSubPrompt;
+        private readonly Label _targetHeader, _targetScrollLabel, _targetItemName, _targetItemCount, _targetSubPrompt;
         private readonly TargetSlot[] _targetSlots = new TargetSlot[ItemsState.MaxTargets];
 
         private readonly Label _helpLabel, _hintLabel;
@@ -56,12 +58,22 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly UiTextAdapter _textAdapter = new();
         private byte[] _buffer = new byte[4096];
 
+        private const float TwoColLinePixels = 39f;
+        private const float GearLinePixels = 41f;
+        private const float TargetLinePixels = 54f;
+
         private bool _sectionOpen;
         private bool _visible;
         private bool _wasOpenLogged;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
         private double _lastWheelAt;
+        private int _listScrollOverride = -1;
+        private int _targetScrollOverride = -1;
+        private int _lastListCursor = -1;
+        private ItemsListView _lastListView;
+        private int _lastTargetCursor = -1;
+        private bool _lastTargetOpen;
         private GameHost? _lastHost;
         private byte _ownedTapMask;
 
@@ -213,13 +225,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             Ui.Show(_gearHost, false);
 
-            // Proportional scrollbar track
-            _scrollTrack = new VisualElement { name = "items-scroll-track", pickingMode = PickingMode.Ignore };
-            _scrollTrack.AddToClassList("items-scroll-track");
-            _scrollThumb = new VisualElement { name = "items-scroll-thumb", pickingMode = PickingMode.Ignore };
-            _scrollThumb.AddToClassList("items-scroll-thumb");
-            _scrollTrack.Add(_scrollThumb);
-            _listContentRow.Add(_scrollTrack);
+            // Proportional scrollbar track (shared MenuScrollBar with mouse click/drag)
+            _listScrollBar = new MenuScrollBar(_listContentRow, "items-scroll-track", "items-scroll-track",
+                "items-scroll-thumb", SeekListLine);
 
             // ---- Target select pane (party members / aeons) ----
             _targetPane = new VisualElement { name = "items-target-pane" };
@@ -230,7 +238,11 @@ namespace FFXU.Runtime.UI.FieldMenu
             var targetTop = new VisualElement { name = "items-target-top" };
             targetTop.AddToClassList("items-target-top");
             _targetPane.Add(targetTop);
-            _targetHeader = Ui.Label(targetTop, "items-target-header", "Use on Party");
+            var targetHeadRow = new VisualElement { name = "items-target-head-row" };
+            targetHeadRow.AddToClassList("items-target-head-row");
+            targetTop.Add(targetHeadRow);
+            _targetHeader = Ui.Label(targetHeadRow, "items-target-header", "Use on Party");
+            _targetScrollLabel = Ui.Label(targetHeadRow, "items-scroll-label", "");
 
             var targetItemRow = new VisualElement { name = "items-target-item" };
             targetItemRow.AddToClassList("items-target-item");
@@ -241,15 +253,20 @@ namespace FFXU.Runtime.UI.FieldMenu
             _targetItemCount = Ui.Label(targetItemRow, "items-target-item-count", "");
             _targetSubPrompt = Ui.Label(targetTop, "items-target-sub", "");
 
+            _targetContent = new VisualElement { name = "items-target-content" };
+            _targetContent.AddToClassList("items-target-content");
+            _targetPane.Add(_targetContent);
             _targetList = new VisualElement { name = "items-target-list" };
             _targetList.AddToClassList("items-target-list");
-            _targetPane.Add(_targetList);
+            _targetContent.Add(_targetList);
             for (int i = 0; i < _targetSlots.Length; i++)
             {
                 var slot = new TargetSlot(_targetList, i);
                 RegisterTargetPointer(slot);
                 _targetSlots[i] = slot;
             }
+            _targetScrollBar = new MenuScrollBar(_targetContent, "items-target-scroll-track", "items-scroll-track",
+                "items-scroll-thumb", SeekTargetLine);
             Ui.Show(_targetPane, false);
 
             // ---- Footer: Help box + hint + Back button ----
@@ -276,9 +293,66 @@ namespace FFXU.Runtime.UI.FieldMenu
             _backButton.AddToClassList("items-back-btn");
             footerBottom.Add(_backButton);
 
+            _listContentRow.RegisterCallback<GeometryChangedEvent>(_ => FitLists());
+            _targetContent.RegisterCallback<GeometryChangedEvent>(_ => FitTargets());
+
             SyncLook();
             Ui.Show(_layer, false);
         }
+
+        private void FitLists()
+        {
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _listContentRow.layout.height;
+            float avail;
+            if (layer > 1f && panel > 1f && !float.IsNaN(content))
+                avail = Math.Max(content, layer * 0.92f - (panel - content));
+            else
+                avail = _listContentRow.contentRect.height;
+            if (!(avail > 1f)) return;
+            int fitTwo = ListWindow.FitLines(avail, TwoColLinePixels, 1, ItemsModel.MaxVisibleTwoColRows);
+            int fitGear = ListWindow.FitLines(avail, GearLinePixels, 1, ItemsModel.MaxVisibleGearRows);
+            if (fitTwo != _model.FitTwoColLines || fitGear != _model.FitGearLines)
+            {
+                _model.FitTwoColLines = fitTwo;
+                _model.FitGearLines = fitGear;
+                _hasChangeKey = false;
+            }
+        }
+
+        private void FitTargets()
+        {
+            float layer = _layer.contentRect.height, panel = _panel.layout.height, content = _targetContent.layout.height;
+            float avail;
+            if (layer > 1f && panel > 1f && !float.IsNaN(content))
+                avail = Math.Max(content, layer * 0.92f - (panel - content));
+            else
+                avail = _targetContent.contentRect.height;
+            if (!(avail > 1f)) return;
+            int fit = ListWindow.FitLines(avail, TargetLinePixels, 1, ItemsState.MaxTargets);
+            if (fit == _model.TargetFitLines) return;
+            _model.TargetFitLines = fit;
+            _hasChangeKey = false;
+        }
+
+        private void SeekListLine(int line)
+        {
+            if (!_visible || !_model.ListWindow.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
+            if (clamped == _listScrollOverride) return;
+            _listScrollOverride = clamped;
+            _hasChangeKey = false;
+        }
+
+        private void SeekTargetLine(int line)
+        {
+            if (!_visible || !_model.TargetOpen || !_model.TargetWindow.CanScroll) return;
+            int clamped = ListWindow.Step(line, 0, _model.TargetWindow.TotalLines, _model.TargetWindow.VisibleLines);
+            if (clamped == _targetScrollOverride) return;
+            _targetScrollOverride = clamped;
+            _hasChangeKey = false;
+        }
+
+        internal void SeekTargetForTest(int line) => SeekTargetLine(line);
 
         public void Show(bool show)
         {
@@ -323,16 +397,29 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             _driver.Observe(_state);
 
+            if (_state.ListCursor != _lastListCursor || _state.ListView != _lastListView)
+            {
+                _lastListCursor = _state.ListCursor;
+                _lastListView = _state.ListView;
+                _listScrollOverride = -1;
+            }
+            if (_state.TargetCursor != _lastTargetCursor || _state.TargetOpen != _lastTargetOpen)
+            {
+                _lastTargetCursor = _state.TargetCursor;
+                _lastTargetOpen = _state.TargetOpen;
+                _targetScrollOverride = -1;
+            }
+
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("items-classic", classic);
-            ulong key = ItemsModel.ChangeKey(_state, s, classic);
+            ulong key = ItemsModel.ChangeKey(_state, s, classic, _listScrollOverride, _targetScrollOverride);
             if (_visible && _hasChangeKey && key == _lastChangeKey)
                 return;
 
             _hasChangeKey = true;
             _lastChangeKey = key;
             _textAdapter.Bind(text, s);
-            _model.Build(_state, s, _textAdapter);
+            _model.Build(_state, s, _textAdapter, _listScrollOverride, _targetScrollOverride);
             if (!_model.Visible)
             {
                 Hide();
@@ -484,14 +571,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 }
             }
 
-            Ui.Show(_scrollTrack, _model.ShowScrollBar);
-            if (_model.ShowScrollBar)
-            {
-                float thumbPct = _model.ScrollThumbFraction * 100f;
-                float topPct = _model.ScrollFraction * (100f - thumbPct);
-                _scrollThumb.style.height = Length.Percent(thumbPct);
-                _scrollThumb.style.top = Length.Percent(topPct);
-            }
+            _listScrollBar.Apply(_model.ShowScrollBar ? _model.ListWindow : default);
 
             // Target select pane
             Ui.Show(_targetPane, _model.TargetOpen);
@@ -499,6 +579,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_model.TargetOpen)
             {
                 Ui.Text(_targetHeader, _model.TargetHeader);
+                Ui.Text(_targetScrollLabel, _model.TargetScrollText);
                 _targetIcon.SetIcon(_model.TargetItemIcon);
                 Ui.Text(_targetItemName, _model.TargetItemName);
                 Ui.Text(_targetItemCount, _model.TargetItemCount);
@@ -511,6 +592,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     else
                         HideTargetSlot(slot);
                 }
+                _targetScrollBar.Apply(_model.TargetWindow);
             }
 
             // Footer
@@ -595,6 +677,11 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _visible = false;
             _hasChangeKey = false;
+            _listScrollOverride = -1;
+            _targetScrollOverride = -1;
+            _lastListCursor = -1;
+            _lastTargetCursor = -1;
+            _lastTargetOpen = false;
             _driver.Reset();
             ClearOwnedTaps(null, TapAll);
             Ui.Show(_layer, false);
@@ -647,18 +734,30 @@ namespace FFXU.Runtime.UI.FieldMenu
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _lastWheelAt < 0.06) { e.StopPropagation(); return; }
             _lastWheelAt = now;
+            _listScrollOverride = -1;
             if (e.delta.y > 0.01f) { _driver.TapOnFocus(ItemsDriver.ScanDown, _state, now); e.StopPropagation(); }
             else if (e.delta.y < -0.01f) { _driver.TapOnFocus(ItemsDriver.ScanUp, _state, now); e.StopPropagation(); }
         }
 
         private void OnTargetWheel(WheelEvent e)
         {
-            if (!_visible || !_model.TargetFocused || !_model.TargetSingle) return;
+            if (!_visible || !_model.TargetFocused) return;
+            e.StopPropagation();
+            if (!_model.TargetSingle)
+            {
+                if (_model.TargetWindow.CanScroll && Math.Abs(e.delta.y) > 0.01f)
+                {
+                    int cur = _targetScrollOverride >= 0 ? _targetScrollOverride : _model.TargetWindow.FirstLine;
+                    SeekTargetLine(ListWindow.Step(cur, e.delta.y > 0f ? 1 : -1, _model.TargetWindow.TotalLines, _model.TargetWindow.VisibleLines));
+                }
+                return;
+            }
             double now = Time.realtimeSinceStartupAsDouble;
-            if (now - _lastWheelAt < 0.06) { e.StopPropagation(); return; }
+            if (now - _lastWheelAt < 0.06) return;
             _lastWheelAt = now;
-            if (e.delta.y > 0.01f) { _driver.TapOnFocus(ItemsDriver.ScanDown, _state, now); e.StopPropagation(); }
-            else if (e.delta.y < -0.01f) { _driver.TapOnFocus(ItemsDriver.ScanUp, _state, now); e.StopPropagation(); }
+            _targetScrollOverride = -1;
+            if (e.delta.y > 0.01f) _driver.TapOnFocus(ItemsDriver.ScanDown, _state, now);
+            else if (e.delta.y < -0.01f) _driver.TapOnFocus(ItemsDriver.ScanUp, _state, now);
         }
 
         private void RegisterGridPointer(GridSlot slot)

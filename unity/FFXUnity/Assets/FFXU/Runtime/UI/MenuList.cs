@@ -66,6 +66,11 @@ namespace FFXU.Runtime.UI
         /// game's own entries. Set before <see cref="Present"/>.
         /// </summary>
         internal int Base { get; set; }
+        /// <summary>
+        /// Optional absolute game cursor when a list is visually scrolled so the cursor is outside the shown window
+        /// (-1 uses <see cref="Base"/> + visual cursor). Set before <see cref="Present"/>.
+        /// </summary>
+        internal int AbsoluteCursor { get; set; } = -1;
 
         private float _rowHeight = float.NaN;
         /// <summary>
@@ -179,7 +184,7 @@ namespace FFXU.Runtime.UI
             IReadOnlyList<string> counts, IReadOnlyList<bool> greyed, IReadOnlyList<int> icons = null)
         {
             if (_scope != scope) _hovered = -1;
-            if (_scope != scope || cursor < 0) _intent.Clear();
+            if (_scope != scope || (cursor < 0 && AbsoluteCursor < 0)) _intent.Clear();
             _scope = scope;
             _cursor = cursor;
             _local = local;
@@ -253,7 +258,8 @@ namespace FFXU.Runtime.UI
             if ((uint)row >= _rows.Count || !_rows[row].Active) return;
             if (confirm && _rows[row].Greyed) confirm = false;
             if (_local != null) { _local(row, confirm); return; }
-            if (_cursor < 0 || !confirm && _intent.ConfirmPending || !Drives) return;
+            int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
+            if (current < 0 || !confirm && _intent.ConfirmPending || !Drives) return;
             _attempts = 0; _stalls = 0; _distance = -1;
             _lastRequest = UnityEngine.Time.realtimeSinceStartupAsDouble;
             _intent.Set(Base + row, confirm);
@@ -309,7 +315,7 @@ namespace FFXU.Runtime.UI
             // step from the authoritative cursor. Do not enqueue duplicate moves on a slow frame.
             if (_waiting && unchecked(state.Update - _sentAt) < 5) return;
             _waiting = false;
-            int current = _cursor < 0 ? -1 : Base + _cursor;
+            int current = AbsoluteCursor >= 0 ? AbsoluteCursor : (_cursor < 0 ? -1 : Base + _cursor);
             if (_columns > 0 && _intent.Target >= 0 && current >= 0)
             {
                 // Each tap is planned again from the game's cursor. One that took the cursor further from the row
