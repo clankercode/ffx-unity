@@ -218,6 +218,12 @@ namespace FFXU.Runtime.UI.Battle
             return false;
         }
 
+        /// <summary>
+        /// Lane B191: whether the check counts a battler's picture: one it has is always saved; one it lacks is missing
+        /// only while the turn bar lists it (a slot left from an earlier row does not count).
+        /// </summary>
+        internal static bool NeedsPicture(bool ready, bool listed) => ready || listed;
+
         private IEnumerator Save(Snapshot s, BattleHudView hud, BattleData data)
         {
             // a picture is read at the end of a frame, once the avatars of that frame are drawn
@@ -236,11 +242,12 @@ namespace FFXU.Runtime.UI.Battle
                 var b = v.Battlers[i];
                 if (b.Dead || (!b.Shown && !b.InOrder && portraits.CellOf(b.Index) < 0)) continue;
                 string name = text != null ? data.Name(s, text, b.Index) : b.Index.ToString();
-                // lane B191: a part that never takes a turn (Sinspawn Gui's arms) has no row in the turn bar: no picture
-                // is asked of it
-                if (portraits.CellOf(b.Index) < 0 && !Listed(hud.Bar.Model, b.Index)) { line.Append($"; {name} ({b.Index}): not in the turn bar"); continue; }
                 int cell = portraits.CellOf(b.Index);
-                if (cell < 0 || !portraits.Ready(cell)) { missing++; line.Append($"; {name} ({b.Index}): no picture"); continue; }
+                // lane B191: a part that never takes a turn (Sinspawn Gui's arms) has no row in the turn bar: no picture
+                // is asked of it. Its slot may still be there, unready, from a row it had earlier (the slots are kept
+                // until another battler needs one), so the bar's rows now decide, not the slot.
+                if (!NeedsPicture(portraits.Ready(cell), Listed(hud.Bar.Model, b.Index))) { line.Append($"; {name} ({b.Index}): not in the turn bar"); continue; }
+                if (cell < 0 || !portraits.Ready(cell)) { missing++; line.Append($"; {name} ({b.Index}): no picture (slot {cell}, in the turn bar)"); continue; }
                 var slug = new System.Text.StringBuilder();
                 foreach (char c in name) if (char.IsLetterOrDigit(c)) slug.Append(char.ToLowerInvariant(c));
                 var fill = SaveCell(portraits, cell, Path.Combine(_dir, $"{_label}-{b.Index:00}-{slug}.png"));

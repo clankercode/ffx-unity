@@ -44,5 +44,14 @@ namespace FFXU.Tests.EditMode
             Assert.LessOrEqual(body.SqrDistance(centre), 1e-3f, "the body's nearest point");
             Assert.IsFalse(BattlePortraits.PartFrame(new Vector3(float.NaN, 0, 0), body, out _, out _), "an unreadable anchor");
         }
+
+        [Test]
+        public void OnlyABattlerTheBarListsMustHaveAPicture()
+        {
+            // the Gui's arms and Tanker: a slot from an earlier row, unready, and no row now: not a missing picture
+            Assert.IsFalse(PortraitSelfTest.NeedsPicture(ready: false, listed: false));
+            Assert.IsTrue(PortraitSelfTest.NeedsPicture(ready: false, listed: true), "listed without a picture: missing");
+            Assert.IsTrue(PortraitSelfTest.NeedsPicture(ready: true, listed: false), "a picture there is always saved");
+        }
     }
 }
