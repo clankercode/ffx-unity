@@ -1076,7 +1076,8 @@ B177: a loop that waits, reads the player live with `PadIsHeld`/`PadHeld`/the st
 w7-w22), 8 a patrol (a character worker whose touch entry e5 starts a battle, while it runs an entry that calls
 `MoveStart`: the six Macalania Temple escape guards `mcyt0000` w11-w16). Census (329 events, 361 monster scripts):
 `minigame::tests::only_the_ring_throw_the_icicles_and_the_temple_guards_are_challenges_or_patrols` and
-`minigame::tests::no_monster_script_matches_a_field_marker`. Bevelle's moving floor (`bvyt1100`) is a hold-to-step push like the cloister pedestals (no fail, battle or clock): not a mini-game.
+`minigame::tests::no_monster_script_matches_a_field_marker`. Bevelle's moving floor (`bvyt1100`) is a hold-to-step
+push like the cloister pedestals (no fail, battle or clock): not a mini-game.
 
 - `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
   [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]
@@ -1088,6 +1089,7 @@ w7-w22), 8 a patrol (a character worker whose touch entry e5 starts a battle, wh
   hold. `--minigame-battle` turns the game's auto-battle on; `--minigame-walk` walks back and forth. Blitzball drop:
   `--devsave=28 --minigame-warp=62,0 --minigame-expect=3` (real match) or `--minigame-warp=356,0 --minigame-expect=6`
   (tutorial drill; a match ignores the warp out, so it runs to the timeout).
+  Inside Sin's icicles: `--devsave=108 --minigame-warp=324,0 --minigame-expect=7 --minigame-leave=322,0`.
   No developer save starts a clock game in one talk; reason 5 is covered by the native tests.
 - `--minigame-profile[=b163|b170]`: the observer logs its time per update every 600 updates (`ffxu minigame profile
   (bNNN)`: mean, p50, p99, max in ns); `=b163` reads only B163's markers and `=b170` B163's and B170's, the "before" of a
