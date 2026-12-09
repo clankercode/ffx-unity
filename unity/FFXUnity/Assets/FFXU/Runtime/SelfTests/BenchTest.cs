@@ -364,6 +364,7 @@ namespace FFXU.Runtime
                     : world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
                         && fieldReady && (_scene is "luca" or "field" || state.World.PlayerControl);
                 if (ready && _scene == "summon") ready = Summon(host, state, now);
+                if (ready && WaitPetrify) ready = WaitForPetrify(host, state, world, now);
                 if (!ready || state.World.Level != _level)
                 {
                     _ready = ready ? now : -1;
@@ -373,7 +374,7 @@ namespace FFXU.Runtime
                     else BenchProbe.On = false;
                     return;
                 }
-                if (now - _ready < (_scene == "summon" ? 0.5 : SettleSeconds)) return;
+                if (now - _ready < (_scene == "summon" ? 0.5 : WaitPetrify ? 1.5 : SettleSeconds)) return;
                 // The UI applies a saved frame limit once the game starts (after this runner's Start): uncap again.
                 QualitySettings.vSyncCount = 0;
                 Application.targetFrameRate = -1;
@@ -471,7 +472,20 @@ namespace FFXU.Runtime
         /// attacks and their effects rather than a turn menu waiting (as the host-cost check's fight).
         /// </summary>
         private static readonly bool AutoBattle = GameSettings.Flag("bench-auto-battle");
+        private static readonly bool WaitPetrify = GameSettings.Flag("bench-wait-petrify");
         private double _lastFightInput;
+
+        private bool WaitForPetrify(GameHost host, Snapshot s, StateView3D world, double now)
+        {
+            if (world.StoneLook.HasRawStone)
+                return true;
+            if (s.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor && now >= _nextTap)
+            {
+                host.TapUpdates(0x2f, 1); // Triangle: defend so Basilisk casts Stone Gaze promptly
+                _nextTap = now + 0.35;
+            }
+            return false;
+        }
         private void Fight(GameHost host, Snapshot s, double now)
         {
             if (now - _lastFightInput < .55) return;

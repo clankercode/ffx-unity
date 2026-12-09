@@ -22,6 +22,7 @@ namespace FFXU.Runtime.Effects
         internal long AllocatedBytes { get; private set; }
         private EffectsTest _test;
         private Remaster.RemasterRuntime _remaster; // lane R1: recreated effects
+        internal Remaster.RemasterRuntime RemasterFx => _remaster;
         private long _decoded = -1;
         private int _capture = -1, _pending = -1, _models = -1;
         private int _clothActorRev = -1, _clothLookRev = -1, _clothDetailRev = -1;
