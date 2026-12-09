@@ -462,14 +462,14 @@ namespace FFXU.Runtime.UI
             StepSpeed(game, step);
         }
 
-        private CutsceneSkip.TriggerResult TriggerCutsceneSkip(GameHost host, FfxGame game)
+        private CutsceneSkip.TriggerResult TriggerCutsceneSkip(GameHost host, FfxGame game, bool tutorialOnly = false)
         {
             _host = host; _game = game;
             if (game == null) return CutsceneSkip.TriggerResult.Ignored;
             bool movieActive = Media.MovieView.Instance?.IsActive == true;
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
-            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap);
+            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap, tutorialOnly: tutorialOnly);
             if (result == CutsceneSkip.TriggerResult.Started)
             {
                 _speedNoticeUntil = 0;
@@ -481,6 +481,18 @@ namespace FFXU.Runtime.UI
                 Shown(_skipNotice, false);
             }
             return result;
+        }
+
+        /// <summary>
+        /// Lane B196: "Skip tutorial" (its button, End, L3, or the auto-skip setting). Starts the cutscene skip's tutorial
+        /// path while the game's tutorial controller (slot 0x16) runs; never cancels a running skip (the chord does).
+        /// </summary>
+        internal CutsceneSkip.TriggerResult SkipTutorial(GameHost host, FfxGame game)
+        {
+            if (_skip.Active || host == null || game == null) return CutsceneSkip.TriggerResult.Ignored;
+            var s = host.View.Current;
+            if (s == null || !(CutsceneSkip.TutorialActive(s) || CutsceneSkip.TutorialGridOpen(s))) return CutsceneSkip.TriggerResult.Ignored;
+            return TriggerCutsceneSkip(host, game, tutorialOnly: true);
         }
 
         internal bool CancelSkip(FfxGame game, CutsceneSkip.StopReason reason)

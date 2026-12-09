@@ -459,6 +459,7 @@ impl Game {
         crate::party_picker::reset();
         crate::items::reset();
         crate::abilities::reset();
+        crate::extra_menus::reset();
         crate::status_overdrive::reset();
         true
     }
@@ -1038,6 +1039,8 @@ fn run_game(
     crate::items::observe(s);
     // lane B152: the Abilities page, likewise
     crate::abilities::observe(s);
+    // lane B196: the aeon / customise / unnamed menu slots (the tutorials' screens)
+    crate::extra_menus::observe(s);
     // lane B162: Triangle › Status & Overdrive page state, stored before the snapshot is published
     crate::status_overdrive::observe(s);
     crate::snapshots::observe(s);

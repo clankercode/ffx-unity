@@ -21,13 +21,13 @@ namespace FFXU.Runtime.UI
         internal const string LabelText = "Skip FMV";
         private const float PointerMoveEpsilonSqr = 0.25f;
 
-        private static readonly Color NormalBg = new Color(0.051f, 0.141f, 0.176f, 0.86f);
-        private static readonly Color NormalBorder = new Color(0.298f, 0.467f, 0.478f, 0.95f);
-        private static readonly Color NormalText = new Color(0.945f, 0.914f, 0.804f, 1f);
-        private static readonly Color HoverBg = new Color(0.153f, 0.325f, 0.357f, 0.94f);
-        private static readonly Color HoverBorder = new Color(0.953f, 0.780f, 0.529f, 1f);
-        private static readonly Color HoverText = new Color(1f, 0.882f, 0.667f, 1f);
-        private static readonly Color PressedBg = new Color(0.204f, 0.416f, 0.447f, 0.96f);
+        internal static readonly Color NormalBg = new Color(0.051f, 0.141f, 0.176f, 0.86f);
+        internal static readonly Color NormalBorder = new Color(0.298f, 0.467f, 0.478f, 0.95f);
+        internal static readonly Color NormalText = new Color(0.945f, 0.914f, 0.804f, 1f);
+        internal static readonly Color HoverBg = new Color(0.153f, 0.325f, 0.357f, 0.94f);
+        internal static readonly Color HoverBorder = new Color(0.953f, 0.780f, 0.529f, 1f);
+        internal static readonly Color HoverText = new Color(1f, 0.882f, 0.667f, 1f);
+        internal static readonly Color PressedBg = new Color(0.204f, 0.416f, 0.447f, 0.96f);
 
         private static readonly string? CommandLineArg = GameSettings.Arg("skip-fmv");
 
