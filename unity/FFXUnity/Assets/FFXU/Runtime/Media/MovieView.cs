@@ -50,6 +50,7 @@ namespace FFXU.Runtime.Media
         private FfxGame? _game;
         private MovieEvent? _active;
         private VideoPlayer _video = null!;
+        private TextureVideo _textureVideo = null!;
         private AudioSource _sound = null!;
         private PanelSettings _settings = null!;
         private VisualElement _back = null!, _fade = null!;
@@ -128,6 +129,7 @@ namespace FFXU.Runtime.Media
         private void Awake()
         {
             Instance = this;
+            _textureVideo = TextureVideo.Create(transform);
             _video = gameObject.AddComponent<VideoPlayer>();
             _video.playOnAwake = false;
             _video.waitForFirstFrame = true;
@@ -260,12 +262,17 @@ namespace FFXU.Runtime.Media
             if (game != _game)
             {
                 Close();
+                _textureVideo.Close("game changed");
                 _game = game;
             }
-            if (game == null || !game.IsRunning) { if (_active != null) Close(); return; }
+            if (game == null || !game.IsRunning) { if (_active != null) Close(); _textureVideo.Close("game stopped"); return; }
             foreach (var e in game.MovieEvents())
             {
-                if (e.opened && !e.name.Contains("_480", StringComparison.OrdinalIgnoreCase))
+                // lane B163: the soundless *_480 texture videos play on room geometry, not over the screen: the effect
+                // pass draws them (TextureVideo), and a close for their player goes there too
+                if (e.opened && TextureVideo.IsTextureVideo(e.name)) { _textureVideo.Open(game, e); continue; }
+                if (!e.opened) _textureVideo.Closed(e.player);
+                if (e.opened)
                 {
                     Close();
                     _active = e;

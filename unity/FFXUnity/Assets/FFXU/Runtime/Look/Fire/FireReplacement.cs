@@ -16,17 +16,19 @@ namespace FFXU.Runtime.Looks.Fire
     internal sealed class FireReplacement : EffectReplacement
     {
         internal const string CampfireKey = "znkd06-fp0";
-        // the campfire and every detected fire (lane B65: a detected fire's card is hidden, so it must always be drawn)
-        private const int MaxFires = 1 + FireDetector.MaxDetected;
+        // the campfire, every detected fire, and battle weapon fires
+        private const int MaxFires = 1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources;
         private const int FlameLayers = 5;
+        private const int WallPlumeLayers = 4;
         private const int SmokyFlameLayers = 3;
         private const int SmokeLayers = 2;
         private const int EmbersPerFire = 18;
         private const int QuadsPerFire = 1 + FlameLayers + EmbersPerFire; // 1 coal glow + 5 flame tongues + up to 18 embers
-        private const int MaxVertices = MaxFires * QuadsPerFire * 4;
-        private const int MaxIndices = MaxFires * QuadsPerFire * 6;
-        private const int MaxSmokeVertices = MaxFires * SmokeLayers * 4;
-        private const int MaxSmokeIndices = MaxFires * SmokeLayers * 6;
+        // Lane B161: extra vertex headroom for wide multi-plume FireWalls (still fits UInt16 indices comfortably).
+        private const int MaxVertices = 8192;
+        private const int MaxIndices = MaxVertices / 4 * 6;
+        private const int MaxSmokeVertices = 2048;
+        private const int MaxSmokeIndices = MaxSmokeVertices / 4 * 6;
         private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds
             | MeshUpdateFlags.DontNotifyMeshUsers | MeshUpdateFlags.DontResetBoneBounds;
 
@@ -76,6 +78,11 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly Matrix4x4[] _lightMatrices = new Matrix4x4[MaxFires];
         private readonly MaterialPropertyBlock[] _lightBlocks = new MaterialPropertyBlock[MaxFires];
         private readonly List<FireSource> _extraFires = new List<FireSource>(FireDetector.MaxDetected);
+        // Lane B161: battle weapon/gear fires refreshed every rendered frame from interpolated weapon Transforms.
+        private readonly FireSource[] _weaponFires = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        private int _weaponFireCount;
+        internal Action? RefreshWeaponFires;
+        internal int ActiveWeaponFires => _weaponFireCount;
 
         /// <summary>Lane B97: consecutive captures without an effect's draws before its anchored flame is dropped.</summary>
         internal const int MissCapturesToDrop = 3;
@@ -202,6 +209,7 @@ namespace FFXU.Runtime.Looks.Fire
         internal void SuspendExtraFires()
         {
             _extraFires.Clear();
+            _weaponFireCount = 0;
             for (int i = 0; i < _tracked.Length; i++)
                 if (_tracked[i].Active) _tracked[i].MissedCaptures = MissCapturesToDrop - 1;
             _sourceCount = 0;
@@ -209,7 +217,7 @@ namespace FFXU.Runtime.Looks.Fire
             _smokeVertexCount = _smokeIndexCount = 0;
         }
 
-        /// <summary>Wipes every settled room anchor (campfire and extra fires) on room change or teardown.</summary>
+        /// <summary>Wipes every settled room anchor (campfire, extra fires, and weapon fires) on room change or teardown.</summary>
         internal void ResetAnchors()
         {
             _campfireActive = false;
@@ -218,10 +226,19 @@ namespace FFXU.Runtime.Looks.Fire
             _hasCampfireLook = false;
             _campfireLook = default;
             _campfireLookSlot.Reset();
+            _weaponFireCount = 0;
             ClearExtraFires();
             _sourceCount = 0;
             _vertexCount = _indexCount = 0;
             _smokeVertexCount = _smokeIndexCount = 0;
+        }
+
+        /// <summary>Lane B161: replaces the active battle weapon fire sources for the current rendered frame.</summary>
+        internal void UpdateWeaponFires(FireSource[] sources, int count)
+        {
+            int n = Math.Min(Math.Max(count, 0), _weaponFires.Length);
+            for (int i = 0; i < n; i++) _weaponFires[i] = sources[i];
+            _weaponFireCount = n;
         }
 
         /// <summary>Whether <paramref name="id"/> currently has a tracked anchor slot in this room.</summary>
@@ -430,11 +447,15 @@ namespace FFXU.Runtime.Looks.Fire
             }
 
             if (_trackedCount > 0) SyncTrackedToExtraFires(c.Dt);
+            if (FireLook.WeaponFireOn) RefreshWeaponFires?.Invoke();
+            else _weaponFireCount = 0;
 
             _sourceCount = 0;
             if (_campfireActive) _sources[_sourceCount++] = _campfire;
             for (int i = 0; i < _extraFires.Count && _sourceCount < MaxFires; i++)
                 _sources[_sourceCount++] = _extraFires[i];
+            for (int i = 0; i < _weaponFireCount && _sourceCount < MaxFires; i++)
+                _sources[_sourceCount++] = _weaponFires[i];
 
             _vertexCount = _indexCount = 0;
             _smokeVertexCount = _smokeIndexCount = 0;
@@ -586,13 +607,16 @@ namespace FFXU.Runtime.Looks.Fire
             Vector3 flatForward = Vector3.Cross(flatRight, Vector3.up).normalized;
 
             float t = (float)(_clock % 10000.0);
+            float brightnessScale = FireLook.BrightnessScale;
+            float warmthScale = FireLook.WarmthScale;
 
             for (int f = 0; f < _sourceCount; f++)
             {
                 ref var s = ref _sources[f];
                 float seedF = (s.Seed & 0xFFFFu) / 65535f;
                 float alpha = s.HasLookStyle ? Mathf.Clamp01(s.Alpha) : 1.0f;
-                float tempScale = s.HasLookStyle ? Mathf.Clamp(s.TempScale, 0.35f, 1.0f) : 1.0f;
+                float effIntensity = s.Intensity * brightnessScale;
+                float tempScale = Mathf.Clamp((s.HasLookStyle ? Mathf.Clamp(s.TempScale, 0.35f, 1.0f) : 1.0f) * warmthScale, 0.35f, 1.0f);
                 float smokeShare = s.HasLookStyle ? Mathf.Clamp(s.SmokeShare, 0f, 0.65f) : 0f;
                 float flickerAmp = s.HasLookStyle ? Mathf.Clamp(s.FlickerAmp, 0.04f, 0.28f) : 0.10f;
                 float flameTaper = s.HasLookStyle ? Mathf.Clamp(s.FlameTaper, 0.2f, 0.95f) : 0.58f;
@@ -604,88 +628,99 @@ namespace FFXU.Runtime.Looks.Fire
                     ? new Vector4(s.TintR, s.TintG, s.TintB, Mathf.Clamp01(s.TintAmount))
                     : default;
 
-                // 0. Optional soft alpha-blended smoke wisps for smoky/faint-wisp Classic fires (Pass 2, drawn before flames).
-                if (smokeShare >= 0.05f)
+                int plumes = s.PlumeCount > 1 ? Mathf.Clamp(s.PlumeCount, 2, FireCatalogue.MaxWallPlumes) : 1;
+                if (plumes > 1)
                 {
-                    float smokeAlpha = Mathf.Clamp(smokeShare * 0.65f, 0.06f, 0.42f);
-                    float warmTint = Mathf.Clamp01(s.Intensity * alpha * 0.85f);
-                    for (int sm = 0; sm < SmokeLayers; sm++)
+                    BuildWideFire(in s, seedF, effIntensity, alpha, tempScale, smokeShare, emberCount, emberScale, cStyle,
+                        right, up, flatRight, flatForward, t, plumes);
+                }
+                else
+                {
+                    // 0. Optional soft alpha-blended smoke wisps for smoky/faint-wisp Classic fires (Pass 2, drawn before flames).
+                    if (smokeShare >= 0.05f)
                     {
-                        float sAng = seedF * 6.2832f + sm * 3.1416f + 0.7f;
-                        float sRad = s.Radius * 0.22f;
-                        Vector3 sOff = flatRight * (Mathf.Cos(sAng) * sRad)
-                                     + flatForward * (Mathf.Sin(sAng) * sRad)
-                                     + Vector3.up * (s.Height * (0.12f + 0.14f * sm));
-                        float sWidth = s.Radius * (1.28f + 0.24f * sm);
-                        float sHeight = s.Height * (1.22f + 0.22f * sm);
-                        float sSpeed = 0.75f + 0.30f * Hash01(s.Seed, (uint)sm, 21);
-                        AddSmokeBaseQuad(s.Base + sOff, flatRight, Vector3.up, sWidth, sHeight,
-                            new Vector4(0, 0, seedF + sm * 0.413f, 3f),
-                            new Vector4(smokeAlpha, sSpeed, warmTint, 1f),
+                        float smokeAlpha = Mathf.Clamp(smokeShare * 0.65f, 0.06f, 0.42f);
+                        float warmTint = Mathf.Clamp01(effIntensity * alpha * 0.85f);
+                        for (int sm = 0; sm < SmokeLayers; sm++)
+                        {
+                            float sAng = seedF * 6.2832f + sm * 3.1416f + 0.7f;
+                            float sRad = s.Radius * 0.22f;
+                            Vector3 sOff = flatRight * (Mathf.Cos(sAng) * sRad)
+                                         + flatForward * (Mathf.Sin(sAng) * sRad)
+                                         + Vector3.up * (s.Height * (0.12f + 0.14f * sm));
+                            float sWidth = s.Radius * (1.28f + 0.24f * sm);
+                            float sHeight = s.Height * (1.22f + 0.22f * sm);
+                            float sSpeed = 0.75f + 0.30f * Hash01(s.Seed, (uint)sm, 21);
+                            AddSmokeBaseQuad(s.Base + sOff, flatRight, Vector3.up, sWidth, sHeight,
+                                new Vector4(0, 0, seedF + sm * 0.413f, 3f),
+                                new Vector4(smokeAlpha, sSpeed, warmTint, 1f),
+                                cStyle);
+                        }
+                    }
+
+                    // 1. Warm coal-bed glow nestled at the base of the fire.
+                    Vector3 coalCenter = s.Base + Vector3.up * (s.Height * 0.10f);
+                    AddCenteredQuad(coalCenter, right, up, s.Radius * 1.25f, s.Radius * 0.88f,
+                        new Vector4(0, 0, seedF, 2f),
+                        new Vector4(0.28f * effIntensity * alpha, 1f, 0f, tempScale),
+                        cStyle);
+
+                    // 2. Overlapping volumetric flame sheets staggered around the pit (3 when smoky, 5 when clean).
+                    int layers = smokeShare >= 0.10f ? SmokyFlameLayers : FlameLayers;
+                    float layerGainBase = effIntensity * alpha * 1.45f;
+                    float outerWeight = layers > 1 ? 0.66f / (layers - 1) : 0f;
+                    for (int l = 0; l < layers; l++)
+                    {
+                        float layerNorm = layers > 1 ? l / (float)(layers - 1) : 0f;
+                        float ang = seedF * 6.2832f + l * (6.2832f / layers);
+                        float radial = l == 0 ? 0f : s.Radius * (0.16f + 0.18f * (l & 1));
+                        Vector3 offset = flatRight * (Mathf.Cos(ang) * radial)
+                                       + flatForward * (Mathf.Sin(ang) * radial)
+                                       + Vector3.up * (-s.Height * 0.04f + l * s.Height * 0.02f);
+
+                        float width = s.Radius * (l == 0 ? 1.10f : (0.76f + 0.32f * Hash01(s.Seed, (uint)l, 1)));
+                        float height = s.Height * (l == 0 ? 1.12f : (0.80f + 0.40f * Hash01(s.Seed, (uint)l, 2)));
+                        float speed = 0.85f + 0.40f * Hash01(s.Seed, (uint)l, 3);
+                        float layerSeed = seedF + l * 0.317f;
+                        float layerIntensity = layerGainBase * (l == 0 ? 0.34f : outerWeight);
+
+                        AddBaseQuad(s.Base + offset, flatRight, Vector3.up, width, height,
+                            new Vector4(0, 0, layerSeed, 0f),
+                            new Vector4(layerIntensity, speed, layerNorm, tempScale),
                             cStyle);
                     }
-                }
 
-                // 1. Warm coal-bed glow nestled at the base of the fire.
-                Vector3 coalCenter = s.Base + Vector3.up * (s.Height * 0.10f);
-                AddCenteredQuad(coalCenter, right, up, s.Radius * 1.25f, s.Radius * 0.88f,
-                    new Vector4(0, 0, seedF, 2f),
-                    new Vector4(0.28f * s.Intensity * alpha, 1f, 0f, tempScale),
-                    cStyle);
+                    // 3. Rising sparks/embers scaled by measured strength and archetype ember style.
+                    float minEmberSize = s.IsWeaponFire ? 0.05f : 0.14f;
+                    float maxEmberSize = s.IsWeaponFire ? 0.22f : 0.52f;
+                    for (int e = 0; e < emberCount; e++)
+                    {
+                        float r0 = Hash01(s.Seed, (uint)e, 10);
+                        float r1 = Hash01(s.Seed, (uint)e, 11);
+                        float r2 = Hash01(s.Seed, (uint)e, 12);
+                        float r3 = Hash01(s.Seed, (uint)e, 13);
+                        float life = (s.IsWeaponFire ? 0.85f : 1.6f) + (s.IsWeaponFire ? 0.95f : 2.2f) * r0;
+                        float phase = ((t / life) + r1) % 1.0f;
+                        if (phase < 0f) phase += 1f;
 
-                // 2. Overlapping volumetric flame sheets staggered around the pit (3 when smoky, 5 when clean).
-                int layers = smokeShare >= 0.10f ? SmokyFlameLayers : FlameLayers;
-                float layerGainBase = s.Intensity * alpha * 1.45f;
-                float outerWeight = layers > 1 ? 0.66f / (layers - 1) : 0f;
-                for (int l = 0; l < layers; l++)
-                {
-                    float layerNorm = layers > 1 ? l / (float)(layers - 1) : 0f;
-                    float ang = seedF * 6.2832f + l * (6.2832f / layers);
-                    float radial = l == 0 ? 0f : s.Radius * (0.16f + 0.18f * (l & 1));
-                    Vector3 offset = flatRight * (Mathf.Cos(ang) * radial)
-                                   + flatForward * (Mathf.Sin(ang) * radial)
-                                   + Vector3.up * (-s.Height * 0.04f + l * s.Height * 0.02f);
+                        float swirl = r2 * 6.2832f + phase * (2.6f + 2.4f * r3) * ((e & 1) == 0 ? 1f : -1f);
+                        float spread = s.Radius * (0.25f + 0.75f * r3) * (0.55f + 0.95f * phase);
+                        float rise = s.Height * (0.15f + (1.55f + 0.85f * r0) * phase);
+                        Vector3 pos = s.Base
+                                    + flatRight * (Mathf.Cos(swirl) * spread)
+                                    + flatForward * (Mathf.Sin(swirl) * spread)
+                                    + Vector3.up * rise;
 
-                    float width = s.Radius * (l == 0 ? 1.10f : (0.76f + 0.32f * Hash01(s.Seed, (uint)l, 1)));
-                    float height = s.Height * (l == 0 ? 1.12f : (0.80f + 0.40f * Hash01(s.Seed, (uint)l, 2)));
-                    float speed = 0.85f + 0.40f * Hash01(s.Seed, (uint)l, 3);
-                    float layerSeed = seedF + l * 0.317f;
-                    float layerIntensity = layerGainBase * (l == 0 ? 0.34f : outerWeight);
+                        float fadeIn = Mathf.Clamp01(phase * 6f);
+                        float fadeOut = Mathf.Clamp01((1f - phase) * 2.5f);
+                        float size = Mathf.Clamp(s.Radius * (0.045f + 0.045f * r2) * emberScale, minEmberSize, maxEmberSize) * (0.65f + 0.35f * fadeOut);
+                        float temp = 1f - phase * 0.85f;
 
-                    AddBaseQuad(s.Base + offset, flatRight, Vector3.up, width, height,
-                        new Vector4(0, 0, layerSeed, 0f),
-                        new Vector4(layerIntensity, speed, layerNorm, tempScale),
-                        cStyle);
-                }
-
-                // 3. Rising sparks/embers scaled by measured strength and archetype ember style.
-                for (int e = 0; e < emberCount; e++)
-                {
-                    float r0 = Hash01(s.Seed, (uint)e, 10);
-                    float r1 = Hash01(s.Seed, (uint)e, 11);
-                    float r2 = Hash01(s.Seed, (uint)e, 12);
-                    float r3 = Hash01(s.Seed, (uint)e, 13);
-                    float life = 1.6f + 2.2f * r0;
-                    float phase = ((t / life) + r1) % 1.0f;
-                    if (phase < 0f) phase += 1f;
-
-                    float swirl = r2 * 6.2832f + phase * (2.6f + 2.4f * r3) * ((e & 1) == 0 ? 1f : -1f);
-                    float spread = s.Radius * (0.25f + 0.75f * r3) * (0.55f + 0.95f * phase);
-                    float rise = s.Height * (0.15f + (1.55f + 0.85f * r0) * phase);
-                    Vector3 pos = s.Base
-                                + flatRight * (Mathf.Cos(swirl) * spread)
-                                + flatForward * (Mathf.Sin(swirl) * spread)
-                                + Vector3.up * rise;
-
-                    float fadeIn = Mathf.Clamp01(phase * 6f);
-                    float fadeOut = Mathf.Clamp01((1f - phase) * 2.5f);
-                    float size = Mathf.Clamp(s.Radius * (0.045f + 0.045f * r2) * emberScale, 0.14f, 0.52f) * (0.65f + 0.35f * fadeOut);
-                    float temp = 1f - phase * 0.85f;
-
-                    AddCenteredQuad(pos, right, up, size, size,
-                        new Vector4(0, 0, r1 + r2, 1f),
-                        new Vector4(0.90f * s.Intensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
-                        cStyle);
+                        AddCenteredQuad(pos, right, up, size, size,
+                            new Vector4(0, 0, r1 + r2, 1f),
+                            new Vector4(0.90f * effIntensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
+                            cStyle);
+                    }
                 }
 
                 // 4. Warm local firelight volume matrix + property block.
@@ -713,6 +748,129 @@ namespace FFXU.Runtime.Looks.Fire
             }
             _material!.SetFloat(TimeId, t);
             _material.SetFloat(GammaId, gamma ? 1f : 0f);
+        }
+
+        /// <summary>
+        /// Lane B161: builds a wide multi-plume Remastered fire wall / fire pit spanning <c>s.SpanX</c> × <c>s.SpanZ</c>
+        /// around <c>s.Base</c> so large scripted fires (Kilika Cloister pit &amp; doorways, giant wreckage infernos)
+        /// keep their full physical width, height, and fiery presence instead of collapsing into a single brazier cone.
+        /// </summary>
+        private void BuildWideFire(in FireSource s, float seedF, float effIntensity, float alpha, float tempScale, float smokeShare,
+            int emberCount, float emberScale, Vector4 cStyle,
+            Vector3 right, Vector3 up, Vector3 flatRight, Vector3 flatForward, float t, int plumes)
+        {
+            float halfX = Mathf.Max(s.SpanX * 0.42f, s.Radius * 0.5f);
+            float halfZ = Mathf.Max(s.SpanZ * 0.42f, s.Radius * 0.3f);
+            int cols, rows;
+            if (s.SpanX >= s.SpanZ * 1.4f)
+            {
+                rows = plumes >= 6 && s.SpanZ >= s.Radius * 1.8f ? 2 : 1;
+                cols = Mathf.Max(1, (plumes + rows - 1) / rows);
+            }
+            else if (s.SpanZ >= s.SpanX * 1.4f)
+            {
+                cols = plumes >= 6 && s.SpanX >= s.Radius * 1.8f ? 2 : 1;
+                rows = Mathf.Max(1, (plumes + cols - 1) / cols);
+            }
+            else
+            {
+                cols = Mathf.Max(2, Mathf.CeilToInt(Mathf.Sqrt(plumes)));
+                rows = Mathf.Max(1, (plumes + cols - 1) / cols);
+            }
+
+            int layers = smokeShare >= 0.10f ? 2 : WallPlumeLayers;
+            float layerGainBase = effIntensity * alpha * 2.05f;
+            float outerWeight = layers > 1 ? 0.68f / (layers - 1) : 0f;
+            float wallTemp = Mathf.Clamp(Mathf.Max(tempScale, 0.84f), 0.35f, 1.0f);
+            Vector4 wallStyle = new Vector4(cStyle.x, Mathf.Clamp(cStyle.y + 0.08f, 0.2f, 0.95f), Mathf.Clamp(cStyle.z * 1.15f, 0.25f, 1.35f), cStyle.w);
+            int emitted = 0;
+            for (int r = 0; r < rows && emitted < plumes; r++)
+            {
+                float fz = rows > 1 ? (r / (float)(rows - 1)) * 2f - 1f : 0f;
+                for (int c = 0; c < cols && emitted < plumes; c++, emitted++)
+                {
+                    float fx = cols > 1 ? (c / (float)(cols - 1)) * 2f - 1f : 0f;
+                    uint pSeed = s.Seed ^ ((uint)(emitted + 1) * 2654435761u);
+                    float jx = (Hash01(pSeed, 1, 1) - 0.5f) * (cols > 1 ? 0.34f / cols : 0.25f) * 2f;
+                    float jz = (Hash01(pSeed, 2, 1) - 0.5f) * (rows > 1 ? 0.34f / rows : 0.25f) * 2f;
+                    Vector3 pBase = s.Base + new Vector3((fx + jx) * halfX, 0f, (fz + jz) * halfZ);
+                    float pSeedF = (pSeed & 0xFFFFu) / 65535f;
+                    float hVar = 0.72f + 0.48f * Hash01(pSeed, 3, 2);
+                    float wVar = 0.82f + 0.32f * Hash01(pSeed, 4, 2);
+                    float pRad = s.Radius * wVar;
+                    float pHeight = s.Height * hVar;
+
+                    if (smokeShare >= 0.05f && (emitted & 1) == 0)
+                    {
+                        float smokeAlpha = Mathf.Clamp(smokeShare * 0.60f, 0.06f, 0.38f);
+                        float warmTint = Mathf.Clamp01(effIntensity * alpha * 0.85f);
+                        AddSmokeBaseQuad(pBase + Vector3.up * (pHeight * 0.14f), flatRight, Vector3.up,
+                            pRad * 1.35f, pHeight * 1.20f,
+                            new Vector4(0, 0, pSeedF + 0.413f, 3f),
+                            new Vector4(smokeAlpha, 0.80f + 0.25f * Hash01(pSeed, 5, 21), warmTint, 1f),
+                            wallStyle);
+                    }
+
+                    Vector3 coalCenter = pBase + Vector3.up * (pHeight * 0.08f);
+                    AddCenteredQuad(coalCenter, right, up, pRad * 1.25f, pRad * 0.80f,
+                        new Vector4(0, 0, pSeedF, 2f),
+                        new Vector4(0.36f * effIntensity * alpha, 1f, 0f, wallTemp),
+                        wallStyle);
+
+                    for (int l = 0; l < layers; l++)
+                    {
+                        float layerNorm = layers > 1 ? l / (float)(layers - 1) : 0f;
+                        float ang = pSeedF * 6.2832f + l * (6.2832f / layers);
+                        float radial = l == 0 ? 0f : pRad * (0.20f + 0.18f * (l & 1));
+                        Vector3 offset = flatRight * (Mathf.Cos(ang) * radial)
+                                       + flatForward * (Mathf.Sin(ang) * radial)
+                                       + Vector3.up * (-pHeight * 0.05f + l * pHeight * 0.02f);
+
+                        float width = pRad * (l == 0 ? 1.12f : (0.78f + 0.30f * Hash01(pSeed, (uint)l, 1)));
+                        float height = pHeight * (l == 0 ? 1.14f : (0.82f + 0.38f * Hash01(pSeed, (uint)l, 2)));
+                        float speed = 0.85f + 0.48f * Hash01(pSeed, (uint)l, 3);
+                        float layerSeed = pSeedF + l * 0.317f;
+                        float layerIntensity = layerGainBase * (l == 0 ? 0.38f : outerWeight);
+
+                        AddBaseQuad(pBase + offset, flatRight, Vector3.up, width, height,
+                            new Vector4(0, 0, layerSeed, 0f),
+                            new Vector4(layerIntensity, speed, layerNorm, wallTemp),
+                            wallStyle);
+                    }
+                }
+            }
+
+            // Rising embers distributed across the entire wall/pit width.
+            int wallEmbers = Mathf.Clamp(emberCount + plumes, 0, 28);
+            for (int e = 0; e < wallEmbers; e++)
+            {
+                float r0 = Hash01(s.Seed, (uint)e, 10);
+                float r1 = Hash01(s.Seed, (uint)e, 11);
+                float r2 = Hash01(s.Seed, (uint)e, 12);
+                float r3 = Hash01(s.Seed, (uint)e, 13);
+                float life = 1.8f + 2.4f * r0;
+                float phase = ((t / life) + r1) % 1.0f;
+                if (phase < 0f) phase += 1f;
+
+                float ex = (r2 * 2f - 1f) * halfX;
+                float ez = (r3 * 2f - 1f) * halfZ;
+                float swirl = r2 * 6.2832f + phase * (2.2f + 2.0f * r3) * ((e & 1) == 0 ? 1f : -1f);
+                float sway = s.Radius * 0.35f * phase;
+                float rise = s.Height * (0.10f + (1.35f + 0.70f * r0) * phase);
+                Vector3 pos = s.Base + new Vector3(ex, rise, ez)
+                            + flatRight * (Mathf.Cos(swirl) * sway)
+                            + flatForward * (Mathf.Sin(swirl) * sway);
+
+                float fadeIn = Mathf.Clamp01(phase * 6f);
+                float fadeOut = Mathf.Clamp01((1f - phase) * 2.5f);
+                float size = Mathf.Clamp(s.Radius * (0.035f + 0.035f * r2) * emberScale, 0.20f, 0.75f) * (0.65f + 0.35f * fadeOut);
+                float temp = 1f - phase * 0.85f;
+
+                AddCenteredQuad(pos, right, up, size, size,
+                    new Vector4(0, 0, r1 + r2, 1f),
+                    new Vector4(0.95f * effIntensity * alpha * fadeIn * fadeOut, 1f, temp, tempScale),
+                    cStyle);
+            }
         }
 
         private void AddBaseQuad(Vector3 baseCenter, Vector3 right, Vector3 up, float halfWidth, float height, Vector4 a, Vector4 b, Vector4 c)
@@ -801,8 +959,8 @@ namespace FFXU.Runtime.Looks.Fire
             float peakLum = 0f;
             int totalSamples = 0;
 
-            float baseW = Mathf.Lerp(0.84f, 0.64f, Mathf.Clamp01(taper));
-            float tipW = Mathf.Lerp(0.32f, 0.12f, Mathf.Clamp01(taper));
+            float baseW = Mathf.Lerp(0.96f, 0.78f, Mathf.Clamp01(taper));
+            float tipW = Mathf.Lerp(0.40f, 0.18f, Mathf.Clamp01(taper));
             float taperPow = Mathf.Lerp(0.58f, 0.88f, Mathf.Clamp01(taper));
 
             for (int ti = 0; ti < timeSteps; ti++)
@@ -813,13 +971,13 @@ namespace FFXU.Runtime.Looks.Fire
                 for (int iy = 0; iy < 5; iy++)
                 {
                     float v = 0.16f + iy * 0.17f; // 0.16 .. 0.84
-                    float edgeTop = Smoothstep(1.0f, 0.62f, v);
-                    float edgeBot = Smoothstep(0.0f, 0.16f, v);
+                    float edgeTop = Smoothstep(1.0f, 0.60f, v);
+                    float edgeBot = Smoothstep(0.0f, 0.14f, v);
                     float baseWidth = Mathf.Lerp(baseW, tipW, Mathf.Pow(Mathf.Clamp01(v), taperPow));
                     for (int ix = 0; ix < 5; ix++)
                     {
                         float u = -0.56f + ix * 0.28f; // -0.56 .. +0.56
-                        float edgeX = Smoothstep(1.0f, 0.42f, Mathf.Abs(u));
+                        float edgeX = Smoothstep(1.0f, 0.32f, Mathf.Abs(u));
                         float window = edgeX * edgeTop * edgeBot;
                         if (window <= 0.001f) continue;
 
@@ -843,9 +1001,9 @@ namespace FFXU.Runtime.Looks.Fire
                             float flicker = (1.0f - flickerAmp) + flickerAmp * Mathf.Sin(lt * 5.3f + layerSeed * 19.0f) * Mathf.Sin(lt * 8.7f + layerSeed * 7.0f);
                             Vector3 ramp = EvalFireRamp(temp);
                             float gain = (density * 0.95f + core * 0.85f + wisp) * window * layerInt * flicker;
-                            sumR += 1.0f - Mathf.Exp(-ramp.x * gain * 1.15f);
-                            sumG += 1.0f - Mathf.Exp(-ramp.y * gain * 1.15f);
-                            sumB += 1.0f - Mathf.Exp(-ramp.z * gain * 1.15f);
+                            sumR += 1.0f - Mathf.Exp(-ramp.x * gain * 1.25f);
+                            sumG += 1.0f - Mathf.Exp(-ramp.y * gain * 1.25f);
+                            sumB += 1.0f - Mathf.Exp(-ramp.z * gain * 1.25f);
                         }
                         float cr = Mathf.Clamp01(sumR);
                         float cg = Mathf.Clamp01(sumG);
@@ -908,16 +1066,16 @@ namespace FFXU.Runtime.Looks.Fire
             return t * t * (3f - 2f * t);
         }
 
-        private static Vector3 EvalFireRamp(float temp)
+        internal static Vector3 EvalFireRamp(float temp)
         {
             float t = Mathf.Clamp01(temp);
-            Vector3 c0 = new Vector3(0.55f, 0.05f, 0.004f);
-            Vector3 c1 = new Vector3(0.98f, 0.26f, 0.02f);
-            Vector3 c2 = new Vector3(1.00f, 0.58f, 0.11f);
-            Vector3 c3 = new Vector3(1.00f, 0.90f, 0.62f);
-            Vector3 col = Vector3.Lerp(c0, c1, Smoothstep(0f, 0.38f, t));
-            col = Vector3.Lerp(col, c2, Smoothstep(0.32f, 0.72f, t));
-            col = Vector3.Lerp(col, c3, Smoothstep(0.70f, 1.0f, t));
+            Vector3 c0 = new Vector3(0.65f, 0.04f, 0.002f);
+            Vector3 c1 = new Vector3(1.00f, 0.22f, 0.005f);
+            Vector3 c2 = new Vector3(1.00f, 0.56f, 0.03f);
+            Vector3 c3 = new Vector3(1.00f, 0.90f, 0.26f);
+            Vector3 col = Vector3.Lerp(c0, c1, Smoothstep(0f, 0.36f, t));
+            col = Vector3.Lerp(col, c2, Smoothstep(0.30f, 0.72f, t));
+            col = Vector3.Lerp(col, c3, Smoothstep(0.68f, 1.0f, t));
             return col;
         }
 
