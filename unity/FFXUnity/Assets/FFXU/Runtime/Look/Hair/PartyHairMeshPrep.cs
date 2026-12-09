@@ -242,13 +242,16 @@ namespace FFXU.Runtime.Looks.Hair
 
             if (weightedVerts == 0) return source;
 
-            for (int si = 0; si < strands.Count; si++)
+            // A strand can span several hair submeshes (review fix): every candidate submesh holding a weighted
+            // vertex gets the runtime's displacement block, not only the submesh of a strand's first vertex.
+            for (int ci = 0; ci < candidateSubs.Count; ci++)
             {
-                int sub = strands[si].Submesh;
-                var tips = strands[si].TipVertices;
-                for (int ti = 0; ti < tips.Length; ti++)
+                int sub = candidateSubs[ci];
+                var ctris = source.GetTriangles(sub);
+                for (int ti = 0; ti < ctris.Length; ti++)
                 {
-                    int vi = tips[ti];
+                    int vi = ctris[ti];
+                    if ((uint)vi >= (uint)vCount || !vertexInQualifyingSub[vi]) continue;
                     if (uv4[vi].x + uv4[vi].y + uv5[vi].x + uv5[vi].y > 1e-4f)
                     {
                         activeSubSet.Add(sub);
@@ -376,33 +379,53 @@ namespace FFXU.Runtime.Looks.Hair
             var heapDist = new List<float>(128);
             var heapNode = new List<int>(128);
 
+            // Review fix (B198): one welded strand graph over ALL qualifying hair submeshes. A strand whose cards
+            // cross a material seam (Tidus c001 subs 0/2, Wakka c105 subs 1/8: 1,124 and 840 coincident seam
+            // vertex pairs) was analysed as two strands, the second one rooted (weight 0) at the material seam
+            // while the first one's tip (weight up to 1) sat on the same spot, so the hair tore apart there.
+            // Every hair submesh gets the same chain displacement at run time, so the strand is one piece.
+            var isHead = new bool[vCount];
+            var subOfVertex = new Dictionary<int, int>(1024);
+            var subVerts = new List<int>(1024);
+            var trisList = new List<int>(4096);
+            int headVertCount = 0;
             for (int csi = 0; csi < candidateSubmeshes.Count; csi++)
             {
-                int s = candidateSubmeshes[csi];
-                var tris = source.GetTriangles(s);
-                if (tris.Length < 3) continue;
+                int cs = candidateSubmeshes[csi];
+                var ctris = source.GetTriangles(cs);
+                if (ctris.Length < 3) continue;
 
-                var isHead = new bool[vCount];
-                var subVerts = new List<int>(tris.Length / 2);
-                var subSeen = new HashSet<int>();
-                int headVertCount = 0;
-                for (int ti = 0; ti < tris.Length; ti++)
+                var csVerts = new List<int>(ctris.Length / 2);
+                var csSeen = new HashSet<int>();
+                int csHead = 0;
+                for (int ti = 0; ti < ctris.Length; ti++)
                 {
-                    int vi = tris[ti];
-                    if ((uint)vi >= (uint)vCount || !subSeen.Add(vi)) continue;
+                    int vi = ctris[ti];
+                    if ((uint)vi >= (uint)vCount || !csSeen.Add(vi)) continue;
+                    csVerts.Add(vi);
+                    if (BoneWeightFor(weights[vi], headBone) >= 0.70f && verts[vi].y <= headPosBind.y + 3.2f)
+                        csHead++;
+                }
+                if (csHead < 16) continue;
+                trisList.AddRange(ctris);
+                for (int si = 0; si < csVerts.Count; si++)
+                {
+                    int vi = csVerts[si];
+                    if (subOfVertex.ContainsKey(vi)) continue;
+                    subOfVertex[vi] = cs;
                     subVerts.Add(vi);
                     if (BoneWeightFor(weights[vi], headBone) >= 0.70f && verts[vi].y <= headPosBind.y + 3.2f)
                     {
                         isHead[vi] = true;
+                        vertexInQualifyingSub[vi] = true;
                         headVertCount++;
                     }
                 }
-                if (headVertCount < 16) continue;
-                for (int si = 0; si < subVerts.Count; si++)
-                {
-                    int vi = subVerts[si];
-                    if (isHead[vi]) vertexInQualifyingSub[vi] = true;
-                }
+            }
+
+            if (headVertCount >= 16)
+            {
+                var tris = trisList.ToArray();
 
                 // Any head-weighted vertex sharing a triangle with a non-head-weighted vertex is a bone seam -> must stay pinned.
                 var seamVerts = new HashSet<int>();
@@ -674,7 +697,7 @@ namespace FFXU.Runtime.Looks.Hair
                     }
 
                     result.Add(new HairStrandComponent(
-                        s,
+                        subOfVertex[w2v[comp[0]][0]],
                         rootOrig.ToArray(),
                         tipOrig.ToArray(),
                         isUpright,
@@ -938,11 +961,18 @@ namespace FFXU.Runtime.Looks.Hair
             const float weldTolSq = WeldTol * WeldTol;
             const float rampGeo = 0.50f;
 
-            foreach (int s in targetSubmeshes)
+            // Review fix (B198): one welded graph over all target submeshes, so a strand crossing a material seam
+            // gets one geodesic field and its coincident seam vertices the same pin factor (no tear at the seam).
+            var unionTris = new List<int>(4096);
+            foreach (int ts in targetSubmeshes)
             {
-                if ((uint)s >= (uint)source.subMeshCount) continue;
-                var tris = source.GetTriangles(s);
-                if (tris.Length < 3) continue;
+                if ((uint)ts >= (uint)source.subMeshCount) continue;
+                var ttris = source.GetTriangles(ts);
+                if (ttris.Length >= 3) unionTris.AddRange(ttris);
+            }
+            if (unionTris.Count >= 3)
+            {
+                var tris = unionTris.ToArray();
 
                 var isHead = new bool[vCount];
                 var subVerts = new List<int>(tris.Length / 2);
@@ -987,7 +1017,7 @@ namespace FFXU.Runtime.Looks.Hair
                 }
 
                 int wCount = wPos.Count;
-                if (wCount == 0) continue;
+                if (wCount == 0) return factors;
 
                 var adj = new List<int>[wCount];
                 for (int i = 0; i < wCount; i++) adj[i] = new List<int>(6);
@@ -1017,7 +1047,7 @@ namespace FFXU.Runtime.Looks.Hair
                     }
                 }
 
-                if (heapNode.Count == 0) continue;
+                if (heapNode.Count == 0) return factors;
 
                 while (heapNode.Count > 0)
                 {
