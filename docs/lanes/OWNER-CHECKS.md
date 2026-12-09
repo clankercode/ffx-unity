@@ -1316,6 +1316,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - With it on, every party member, reserves too, gets AP as if they had taken part; with it off, as in the game.
      Result:
 
+171. **Subtitles without the black band** (B184 subtitle-look, 64ffe2c6; build 106). Your report 2026-12-09 luca01.
+     - Subtitles, examine prompts, blitzball and battle tutorial/boss lines are clear semibold text with a thin dark
+       outline and shadow. Try luca01 ("Datto…"), a dark room (Bevelle), Japanese text, the first Besaid tutorial.
+     - Is it readable on bright and dark scenes? Settings › Interface › "Subtitle background" brings the band back
+       (Remastered only).
+     - Classic now uses the semibold face too: keep it, or should Classic keep the regular weight?
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
