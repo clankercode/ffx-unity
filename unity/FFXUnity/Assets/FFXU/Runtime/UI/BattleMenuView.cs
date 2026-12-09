@@ -444,7 +444,7 @@ namespace FFXU.Runtime.UI
             var aeon = !targeting && known
                 ? AeonPreviewPane.AeonAt(list, BattleData.Shared.Aeons, AeonPreviewPane.CardCell(_commands.Pending, cursor)) : null;
             if (aeon != null) _aeon.Render(aeon, BattleData.Shared.Aeons, s, text, _panel, _helpBox, Looks.LiveLook.Classic);
-            else _aeon.Hide();
+            else _aeon.Hide(release: targeting || !BattleData.SummonListOpen(list)); // a blank cell keeps the model loaded
             // the game's help line for the command under its cursor (empty while the game shows none). While aiming,
             // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities, statuses and help text.
             if (targeting)
@@ -1377,6 +1377,7 @@ namespace FFXU.Runtime.UI
         internal void Place()
         {
             _end.Tick(Time.unscaledDeltaTime);
+            _aeon.Tick();
             if (PanelOpen) PlaceHelp();
             if (ReserveOpen)
             {

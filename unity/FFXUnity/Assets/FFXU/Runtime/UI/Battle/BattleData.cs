@@ -105,23 +105,28 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
-        /// Battler <paramref name="index"/>'s name as shown: the battle actor's own name (a fiend's from the kernel's
-        /// monster texts, as <c>MsBtlReadMonster</c> copied it in; a party member's from the save), with A, B, C
-        /// for fiends that share one. No allocation once made.
+        /// Lane B189: every shown cell of the open list is an aeon's battler index (Summon, Grand Summon), the same
+        /// test the native reader makes before it reads the aeons.
         /// </summary>
-        /// <summary>Lane B189: the open list's first shown cell is a party battler's index (Summon, Grand Summon).</summary>
         internal static bool SummonListOpen(CommandList list)
         {
             if (!list.Open) return false;
+            bool any = false;
             for (int i = 0; i < list.Count; i++)
             {
                 int id = list.Cells[i].Id;
                 if (id == ListCell.Empty) continue;
-                return id >= AeonPreviewPane.FirstAeon && id <= AeonPreviewPane.LastAeon;
+                if (id < AeonPreviewPane.FirstAeon || id > AeonPreviewPane.LastAeon) return false;
+                any = true;
             }
-            return false;
+            return any;
         }
 
+        /// <summary>
+        /// Battler <paramref name="index"/>'s name as shown: the battle actor's own name (a fiend's from the kernel's
+        /// monster texts, as <c>MsBtlReadMonster</c> copied it in; a party member's from the save), with A, B, C
+        /// for fiends that share one. No allocation once made.
+        /// </summary>
         internal string Name(Snapshot s, UiText text, int index)
         {
             if ((uint)index < BattleView.MaxBattlers)

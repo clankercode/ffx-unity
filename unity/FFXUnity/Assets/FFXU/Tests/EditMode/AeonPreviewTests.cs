@@ -145,6 +145,8 @@ namespace FFXU.Tests
             Assert.That(BattleData.SummonListOpen(List(ListCell.Empty, 12)), Is.True, "Grand Summon after a blank cell");
             Assert.That(BattleData.SummonListOpen(List(0x3001, 0x3002)), Is.False, "a magic list");
             Assert.That(BattleData.SummonListOpen(List(1, 2)), Is.False, "party members (Change)");
+            Assert.That(BattleData.SummonListOpen(List(8, 0x3001)), Is.False, "a mixed list: the native reader reads none");
+            Assert.That(BattleData.SummonListOpen(List(ListCell.Empty)), Is.False, "only blank cells");
             Assert.That(BattleData.SummonListOpen(List()), Is.False);
             var shut = List(8); shut.Open = false;
             Assert.That(BattleData.SummonListOpen(shut), Is.False);
