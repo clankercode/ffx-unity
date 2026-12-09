@@ -85,6 +85,34 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
+        /// Advances ClothView's drawn game clock for one rendered frame: a cut snaps once on the first frame of that
+        /// update and holds at <paramref name="nowTime"/> while <paramref name="viewCut"/> stays set on later frames of
+        /// the same update, instead of interpolating backwards toward <paramref name="prevTime"/>.
+        /// </summary>
+        internal static float StepClock(
+            bool viewCut, long decoded, bool paused, bool roomChanged,
+            bool hasPrevSameLevel, double prevTime, double nowTime, float alpha,
+            ref bool clockSet, ref double clockLast, ref long clockDecoded,
+            out bool cut)
+        {
+            cut = viewCut && decoded != clockDecoded || roomChanged;
+            clockDecoded = decoded;
+            double gameTime = !viewCut && !roomChanged && hasPrevSameLevel
+                ? prevTime + (nowTime - prevTime) * Mathf.Clamp01(alpha)
+                : nowTime;
+            float dt = 0f;
+            if (!clockSet || cut) { }
+            else if (!paused)
+            {
+                dt = ClockStep(gameTime - clockLast, out bool stall);
+                cut |= stall;
+            }
+            clockLast = gameTime;
+            clockSet = true;
+            return dt;
+        }
+
+        /// <summary>
         /// The warp rule: a frame of <paramref name="gameDt"/> seconds of game time (uncapped) snaps when a pin moved more
         /// than max(<see cref="PinJumpMinBind"/>, <see cref="MaxPinSpeedBind"/> × gameDt) bind units; paused (0), more
         /// than <see cref="TeleportBind"/>.
