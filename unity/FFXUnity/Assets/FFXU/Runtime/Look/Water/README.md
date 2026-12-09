@@ -87,10 +87,13 @@ The rules are in `WaterRules` (EditMode tests: `WaterRulesTests`). The shader do
 
 ### The reflection method, and why
 
-- **Planar mirror (chosen).** A second camera, mirrored about the room's main water plane, draws the room before the
-  world camera. `WaterRules.FindPlane` picks the height whose level water covers the most ground.
+- **Planar mirror (chosen).** An in-RenderGraph pass (`WaterRuntime.MirrorPass`, lane B201) on `ClassicCamera` draws
+  the room mirrored about the room's main water plane (`WaterRules.FindPlane`) at `RenderPassEvent.BeforeRendering`,
+  before URP's main camera passes.
   - It draws at half of the view's size (a quarter with `--water-quality=low`).
-  - It uses an oblique near plane on the water and inverted culling.
+  - It uses an oblique near plane on the water, per-command-buffer inverted culling, and sets the full URP per-camera
+    shader globals for the mirror target through `OffscreenCameraGlobals` (lane B204); URP's
+    `SetupRenderGraphCameraProperties` immediately restores the main camera's globals afterwards.
   - It draws no SSAO, no shadows and no post effects.
   - The 2D layers and the water itself are left out (`_FfxuWaterMirror`).
 
@@ -155,7 +158,8 @@ Further flags:
   to place one). Several cameras, separated by `;`: the first gives every option's still, each further one only the
   game's water and the planar mirror (`<option>-cam2.png`), to look for a view.
 - `--water-warp=MAP` jumps to that room first, as the room graph does, by map number (`104`) or by room code, looked up
-  in the room graph's catalogue (`lchb05`, Luca's Number 5 Dock; `klyt00`, the Kilika woods river).
+  in the room graph's catalogue (`lchb05`, Luca's Number 5 Dock; `klyt00`, the Kilika woods river; `ptkl01`, Kilika
+  Port — use `--devsave=7 --water-warp=ptkl01`, as `--devsave=71` loads `bvyt04` / Bevelle rather than Kilika Port).
 - With `--look=classic` and `--water-shots=DIR` the check only takes `DIR/look-classic.png`: the game's whole Classic
   look at that place and camera, for the survey's pairs.
 

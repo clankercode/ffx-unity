@@ -1513,8 +1513,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             var eye = centre + viewDir * distance;
             var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
             view.SetRow(2, -view.GetRow(2)); // camera looks along -z
-            var projection = Matrix4x4.Perspective(Fov, CellAspect, distance * 0.25f, distance * 3.0f);
-            cmd.SetViewProjectionMatrices(view, projection);
+            float near = distance * 0.25f;
+            float far = distance * 3.0f;
+            var projection = Matrix4x4.Perspective(Fov, CellAspect, near, far);
+            var globals = OffscreenCameraGlobals.Perspective(view, projection, eye, near, far,
+                _canvas!.width, _canvas.height, _canvas.antiAliasing);
+            OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
 
             DrawList(cmd, m.Draws);
             if (m.Weapon != null && m.Weapon.Instance != null && m.Weapon.Draws.Count > 0)

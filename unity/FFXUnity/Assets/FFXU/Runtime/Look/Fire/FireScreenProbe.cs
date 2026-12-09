@@ -79,6 +79,9 @@ namespace FFXU.Runtime.Looks.Fire
             public float ScreenArea;
             public Matrix4x4 View;
             public Matrix4x4 Projection;
+            public Vector3 Eye;
+            public float Near;
+            public float Far;
             public int FirstPart;
             public int PartCount;
         }
@@ -264,6 +267,9 @@ namespace FFXU.Runtime.Looks.Fire
                 ScreenArea = screenArea,
                 View = camera.worldToCameraMatrix,
                 Projection = crop * camera.projectionMatrix,
+                Eye = camera.transform.position,
+                Near = camera.nearClipPlane,
+                Far = camera.farClipPlane,
                 FirstPart = p0,
                 PartCount = _partCount - p0,
             };
@@ -444,7 +450,9 @@ namespace FFXU.Runtime.Looks.Fire
                 ref var job = ref _jobs[j];
                 _cmd.SetViewport(new Rect(j * Tile, 0, Tile, Tile));
                 // (a texture target may come out upside down on some APIs: the tile's statistics don't care)
-                _cmd.SetViewProjectionMatrices(job.View, job.Projection);
+                var globals = OffscreenCameraGlobals.Perspective(job.View, job.Projection, job.Eye, job.Near, job.Far,
+                    target.width, target.height, msaaSamples: 1);
+                OffscreenCameraGlobals.Apply(_cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
                 for (int p = job.FirstPart; p < job.FirstPart + job.PartCount; p++)
                     _cmd.DrawMesh(_mesh, Matrix4x4.identity, _parts[p].Material, p, 0);
             }
