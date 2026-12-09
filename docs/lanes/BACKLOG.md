@@ -725,6 +725,20 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-09 (B169 review run, B170 run)
+
+- **Back faces on stand-in heads and see-through fiends** (Water Flan). **Lane B174 `backfaces`** (Opus; brief
+  `docs/lanes/briefs/B174-backfaces.md`). **Landed a65c684c** (owner check 163; agy Neon review: land with
+  follow-ups, no fixes). Two causes: the stand-in ellipsoids were wound inside out (fixed, tube ends capped, winding
+  test), and character materials ignored the game's pass cull (always Back). Characters now take the mapped pass
+  cull: 73 of 3144 materials in 35 of 829 models are the game's `DOUBLE_SIDED` cull NONE (flans' innards, Seymour,
+  Kimahri's hair, Anima, Yojimbo, Sin); every character material writes depth, so no two-pass draw is needed. Review
+  audited all 3144 materials against the game's passes (0 wrong), flan battle + close-ups both looks PASS, 141/141;
+  sweep 3/3, flan battle +0.03 ms GPU. Follow-ups: winding tests for the other culled procedural boxes
+  (`Footprints.Box`, `GroundShadowView.CreateBoxMesh`, `FireReplacement.MakeUnitCube`, `FarScenerySkirt`; all correct
+  by hand), a misplaced `<summary>` at `ClassicMaterials.cs:65-81`.
+- **Blitzball radar turned and bigger.** **Lane B175 `blitz-radar-2`** (agy), in review (Opus medium).
+
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 
 Read-only copies with saves and pictures: `.scratch/owner-2026-12-08/reports/` (folder per report, named by time

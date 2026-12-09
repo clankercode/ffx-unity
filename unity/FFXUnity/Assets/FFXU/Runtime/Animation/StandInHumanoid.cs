@@ -113,6 +113,9 @@ namespace FFXU.Runtime.Animation
         private static Mesh? _mesh;
         private static Material[]? _materials;
 
+        /// <summary>A fresh copy of the stand-in's mesh in its own space (lane B174's winding test; the caller destroys it).</summary>
+        internal static Mesh MeshForCheck() => BuildMesh(Bones());
+
         /// <summary>The stand-in's skinned mesh in its own (glTF-like) space: capsule limbs, a head and a ponytail.</summary>
         private static Mesh BuildMesh(List<BoneDef> defs)
         {
@@ -245,6 +248,31 @@ namespace FFXU.Runtime.Animation
                         int i0 = start + r * (sides + 1) + s, i1 = i0 + 1, i2 = i0 + sides + 1, i3 = i2 + 1;
                         I.Add(i0); I.Add(i1); I.Add(i2); I.Add(i1); I.Add(i3); I.Add(i2);
                     }
+                // lane B174: both ends closed (a fan facing out along the axis), so no limb end shows a hole into its
+                // inside and every tube is a closed solid
+                Cap(a, -axis, u, w, ra, ba, ba, 0, sides, reverse: true);
+                Cap(b, axis, u, w, rb, ba, bb, EndWeight(ba, bb), sides, reverse: false);
+            }
+
+            /// <summary>The far ring's weight on bone bb (the tube's blend reaches half at its end).</summary>
+            private static float EndWeight(int ba, int bb) => ba == bb ? 0 : 0.5f;
+
+            /// <summary>A flat disc closing a tube end at c, facing <paramref name="normal"/>.</summary>
+            private void Cap(Vector3 c, Vector3 normal, Vector3 u, Vector3 w, float radius, int b0, int b1, float w1, int sides, bool reverse)
+            {
+                int centre = V.Count;
+                Vertex(c, normal, b0, b1, w1);
+                for (int s = 0; s <= sides; s++)
+                {
+                    float ang = s / (float)sides * Mathf.PI * 2f;
+                    Vertex(c + (u * Mathf.Cos(ang) + w * Mathf.Sin(ang)) * radius, normal, b0, b1, w1);
+                }
+                for (int s = 0; s < sides; s++)
+                {
+                    int r0 = centre + 1 + s, r1 = r0 + 1;
+                    if (reverse) { I.Add(centre); I.Add(r1); I.Add(r0); }
+                    else { I.Add(centre); I.Add(r0); I.Add(r1); }
+                }
             }
 
             /// <summary>An ellipsoid around c on one bone.</summary>
@@ -261,11 +289,13 @@ namespace FFXU.Runtime.Animation
                         Vertex(c + Vector3.Scale(n, r), n, bone, bone, 0);
                     }
                 }
+                // lane B174 (owner bug 2026-12-09, hollow heads): wound outward like the tubes. It was (i0, i2, i1), front
+                // faces inward, so the default Cull Back drew only the far inside wall.
                 for (int i = 0; i < rings; i++)
                     for (int s = 0; s < sides; s++)
                     {
                         int i0 = start + i * (sides + 1) + s, i1 = i0 + 1, i2 = i0 + sides + 1, i3 = i2 + 1;
-                        I.Add(i0); I.Add(i2); I.Add(i1); I.Add(i1); I.Add(i2); I.Add(i3);
+                        I.Add(i0); I.Add(i1); I.Add(i2); I.Add(i1); I.Add(i3); I.Add(i2);
                     }
             }
 

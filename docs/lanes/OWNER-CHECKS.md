@@ -1253,6 +1253,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        shows garbled kana in both (that is what today's battle and blitzball pictures show).
      Result:
 
+163. **No inside-out models** (lane B174 `backfaces`; landed a65c684c; next build). Your report from the B169 review
+     run.
+     - The Water Flan (Besaid, a flan battle), both looks: the swirly innards show their near side through the
+       see-through body, not a hollow far wall. Other flans the same.
+     - With `--anim-standin=all` (devsave 12, `--battle=34,0,0`): the stand-ins' heads are solid and lit, not hollow.
+     - Seymour, Kimahri's hair and the aeons look as before or better: no holes where a thin part turns away.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
