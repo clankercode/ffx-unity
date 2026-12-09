@@ -151,8 +151,11 @@ double ffxu_speed_running(ffxu_game *g);
  * Low byte: 0 none, 1 a field worker polls the raw pad in a loop (the Jecht Shot, the Thunder Plains'
  * lightning), 2 an Overdrive window is open, 3 a map where the game's speed booster stays off (blitzball,
  * the chase of Sin, Home's escape), 4 battle magic where the booster stays off, 5 a field worker runs a game
- * clock (lane B170: chocobo races, butterflies, cactuars), 6 a blitzball match's event (any match map). For 1
- * and 5, bits 8..15 hold the controller and bits 16..31 the worker. 0 without a game. */
+ * clock (lane B170: chocobo races, butterflies, cactuars), 6 a blitzball match's event (any match map), 7 a
+ * field worker in a challenge loop that reads the player and starts a battle on a fail (lane B177: Gagazet's
+ * ring throw, the icicles inside Sin), 8 a guard that fights on touch walking its route (the Macalania Temple
+ * escape), 9 a conveyor ride whose director arms held-pad junctions (the Bevelle Cloister's moving floor).
+ * For 1, 5, 7, 8 and 9, bits 8..15 hold the controller and bits 16..31 the worker. 0 without a game. */
 uint32_t ffxu_minigame_state(ffxu_game *g);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
