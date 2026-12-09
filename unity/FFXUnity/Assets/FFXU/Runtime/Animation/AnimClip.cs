@@ -11,7 +11,7 @@ namespace FFXU.Runtime.Animation
     /// <summary>
     /// A clip authored on the canonical person rig (spec §4.3): per bone (a <see cref="CanonicalRig.PersonBones"/> name),
     /// per frame, a rotation, plus an optional <c>Hips</c> position. A rotation is the bone's turn away from its rest in
-    /// the canonical frame (y up, the character facing +z, its right +x: a glTF's space), applied in that frame: the bone's
+    /// the canonical frame (Unity's left-handed space: y up, the character facing +z, its right +x), applied in that frame: the bone's
     /// drawn global is <c>Q · rest global</c>. So one clip drives every model mapped to the rig whatever its bones' own
     /// axes, and a bone without a track rides its parent. The Hips position is kept for tools; FFXU drops it (the game
     /// owns position and root motion, owner question 3).
