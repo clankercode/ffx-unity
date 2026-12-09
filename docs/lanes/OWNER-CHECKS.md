@@ -1556,6 +1556,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - The results-screen spoils models, the battle portraits, the party picker and the loading-screen showcase look
        as in 116 at both scales.
 
+199. **Sleeves, skirts and coats move with the body in FFXU's cameras** (B194 hd-sleeves, 2543274f). Your report
+     kino07 ("Yuna's sleeves are out").
+     - Mushroom Rock Road (kino07) or Bevelle (bvyt09), Remastered, high-detail field models on, Third and Free
+       camera: Yuna's sleeves and skirt, Kimahri's mane and loincloth, Lulu's skirt and Auron's coat hang and swing
+       with the body, never sticking out stiffly or through the body, at ×1, ×2 and ×4 and after pausing.
+     - Switch between Game and Third camera so characters leave and re-enter the game's view: no pop.
+     - F7 to Classic in the Game camera: cloth as in 116.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
