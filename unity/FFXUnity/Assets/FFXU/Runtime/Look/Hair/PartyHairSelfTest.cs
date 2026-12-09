@@ -604,6 +604,14 @@ namespace FFXU.Runtime.Looks.Hair
                 {
                     yield return new WaitForEndOfFrame();
                     Progress($"clip capture {fi}/{totalFrames}");
+                    // Review fix (B198): follow the head (fixed view direction), so a walking field character
+                    // stays in frame; the bound camera takes effect from the next rendered frame.
+                    if (headBone != null)
+                    {
+                        Vector3 nowAt = (headBone.localToWorldMatrix * info.HeadBindPose)
+                            .MultiplyPoint3x4(info.HeadCenterBind) + Vector3.up * 0.25f;
+                        world.CloseUp = (nowAt + (from - at), nowAt);
+                    }
                     var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                     activeRts.Add(rt);
                     ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
