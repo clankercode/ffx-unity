@@ -112,7 +112,10 @@ namespace FFXU.Tests.EditMode
         {
             Assert.That(FoliageGrass.GreenMask(new Color(.30f, .55f, .20f)), Is.EqualTo(1).Within(1e-3f), "grass green");
             Assert.That(FoliageGrass.GreenMask(new Color(.55f, .60f, .25f)), Is.GreaterThan(.9f), "yellow-green");
-            Assert.That(FoliageGrass.GreenMask(new Color(.50f, .44f, .22f)), Is.EqualTo(0), "dry brown/tan dirt (hue ~47°)");
+            Assert.That(FoliageGrass.GreenMask(new Color(.50f, .44f, .22f)), Is.LessThan(.05f), "dry brown/tan dirt (hue ~47°)");
+            Assert.That(FoliageGrass.GreenMask(new Color(.52f, .43f, .25f)), Is.EqualTo(0), "tan dirt (hue ~40°)");
+            // B199 review: Besaid's sunlit grass has many texels at hue 52-58°; a 52-62° ramp thinned bsil00/01 by 15%.
+            Assert.That(FoliageGrass.GreenMask(new Color(.55f, .52f, .25f)), Is.GreaterThan(.8f), "sunlit yellow-green grass (hue ~54°)");
             Assert.That(FoliageGrass.GreenMask(new Color(.25f, .62f, .48f)), Is.EqualTo(0), "aqua/cyan marble (hue ~157°)");
             Assert.That(FoliageGrass.GreenMask(new Color(.80f, .68f, .50f)), Is.EqualTo(0), "sand");
             Assert.That(FoliageGrass.GreenMask(new Color(.45f, .30f, .20f)), Is.EqualTo(0), "earth");

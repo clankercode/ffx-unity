@@ -137,7 +137,9 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     (`IsCrackedOrSmoothNonGrass`: `DarkCreviceShare < 0.082`, and not both `DarkTailRatio < 0.60` and
     `DeepDarkShare >= 0.045`, rejecting cracked green flagstones, mossy boulders, and ornate carved tiles such as
     Moonflow North Bank Road `genk16`). Per-texel `GrassMask` / `CoverGreenMask` / `DetailGreenMask` tighten hue
-    to `52-62° .. 118-128°` so bare dirt roads stay bare and grass feathers sparsely at their edges.
+    to `46-56° .. 118-128°` so bare dirt roads stay bare and grass feathers sparsely at their edges. (The lane's
+    `52-62°` ramp cut sunlit yellow-green blades: Besaid's alive share fell 13%, `bsil03` 28%; review moved it to
+    `46-56°`, which keeps 94-100% in the grass rooms and still thins Kilika's dirt verges to 0.53 of before.)
   - **Indoor room gate (`FloraBiomeRules.IsIndoorRoom`):** geometric ceiling coverage and `IndoorFactor` run
     whenever foliage or path detail is built; rooms with indoor wind (`<= 0.05`) or enclosed ceilings
     (`IndoorFactor >= 0.85`, e.g. `lchb13/14`, `guad00/06`, `bjyt10`, `dome03/07`) never grow outdoor ground
