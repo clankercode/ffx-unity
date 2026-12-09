@@ -1911,3 +1911,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   A full party: a load-time extra whose place is taken stays in reserve and is no longer pending. Friends' exit
   lantern labels settle the same way, on their own key (player, lantern position, stack place), apart from the name
   plate (mod main a76563a, `KeepOut.Settler.Lantern`).
+- **Batch 26: BattleRules bit 6 NoGameOver** (ffx-multiplayer, 2026-12-09, mod main 0e810a4, relay protocol 21de2d3;
+  wire change, flag only, no version bump). The host sets `0x40` in the Start when its own `g_AtelBattleEndStatus`
+  (0x01326b48) has bit 9 (`0x200`) when it builds the Start; every game makes its own bit 9 match the Start for the
+  shared battle before battle state 0x18 reads it, so a wipe ends normally everywhere (no Game Over split). A Start
+  with rules bits above `0x7F` is dropped as bad. Host-only checks: Curse refuses an Overdrive; kernel ids are
+  bounds-checked. New `docs/start-vectors.json` (sha256 51b70cd8…). Full spec:
+  `/data/ff33-wt/notes/mp-followups/notice-b26-merge.md`. For FFXU's battle-sync lane, when it starts.
