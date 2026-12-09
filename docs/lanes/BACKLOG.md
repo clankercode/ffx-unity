@@ -1281,6 +1281,14 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   socket cost (read the job output, cache the attach relation), retarget.pack p99, NPC foot slide up to 9.5% of
   height/s (IK lane baseline), an identity test with an independent slerp reference and the single-frame 0.48°/0.52°
   NPC peaks, unmapped helpers (tail, hair).
+  **B169 `anim-drawn-moment` landed 9eccc13e** (lane 5; agy lane; Opus-high review: land with follow-ups, 1 fix +
+  1 test: the battle flag alone no longer cuts, which had snapped Classic cameras, cloth and effects mid-field).
+  Burst element decode, retarget at the drawn moment with spherical aim and slerp past 26° at ×4, cuts and hokan as
+  the game does, sockets from job globals. x-boss ×1/×4 at 60-144 fps: 0 repeats, backs or jumps; sweep 3/3 exact;
+  filtered EditMode 265/0/1; stand-in work 1.98/3.13/3.51 ms vs Classic 2.40/3.72/4.27 (mean/p95/p99). Follow-ups:
+  lane 7 hand IK for big NPCs' held props (n050/f099 14-15 units off), lane 8 sockets read pre-override globals and
+  a non-uniform root scale (`RetargetRig.cs:510`), host cadence in battle at ×4 (late updates, `update_ms` p95
+  32-50 ms), the `StateView3D.cs:2008` prop-previous guard nit, the devsave-7 room-warp "leader did not walk" flake.
 
 ## Remaster look
 
