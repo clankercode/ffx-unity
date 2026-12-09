@@ -882,6 +882,7 @@ namespace FFXU.Runtime
                 task.BoneCount = d.BoneCount;
                 task.LastValid = cl.Epoch == _clipEpoch ? (byte)1 : (byte)0;
                 task.HasFollowers = st.Rig.HasFollowers ? (byte)1 : (byte)0;
+                task.ClipAlign = st.Rig.ClipAlign;
                 if (cl.Reg is { } r)
                 {
                     task.ClipStart = r.Start;

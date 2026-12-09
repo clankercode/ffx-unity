@@ -32,6 +32,9 @@ namespace FFXU.Runtime.Animation
         public byte LastValid;
         /// <summary>Lane B176's helper followers (c10x): re-posed from their follow bone after the clip turned it.</summary>
         public byte HasFollowers;
+        /// <summary>The rig's skel → the canonical clip frame (<see cref="RetargetRig.ClipAlign"/>): a clip's turn is made
+        /// in the canonical frame, whatever frame the model's bones hang in (identity: they hang in it).</summary>
+        public quaternion ClipAlign;
     }
 
     /// <summary>
@@ -42,6 +45,9 @@ namespace FFXU.Runtime.Animation
     /// the clip drove) or from the game pose (the rest) toward that target by the fade weight. Rotations only: positions
     /// stay the retarget's (the game owns root and Hips translation, owner question 3). Writes the locals back into the
     /// batch's present buffer for <c>ApplyBonesJob</c>.
+    /// The clip's <c>Q</c> is a turn in the canonical frame; a model whose bones hang in another frame gets the same
+    /// turn in its own (<c>F⁻¹ · Q · F · rest global</c>, <c>F</c> the task's <see cref="ClipLayerTask.ClipAlign"/>): the
+    /// clip reads the same on every model.
     /// </summary>
     [BurstCompile(FloatMode = FloatMode.Default, FloatPrecision = FloatPrecision.Standard)]
     internal struct ClipLayerJob : IJobParallelFor
@@ -67,7 +73,13 @@ namespace FFXU.Runtime.Animation
             bool hasClip = task.HasClip != 0, fade = task.Fade != 0, start = task.StartFade != 0, lastValid = task.LastValid != 0;
             int i0 = 0, i1 = 0;
             float t = 0f;
-            if (hasClip) ClipSampling.Index(task.Frame, task.ClipFrames, task.Loop != 0, out i0, out i1, out t);
+            quaternion toClip = quaternion.identity, fromClip = quaternion.identity;
+            if (hasClip)
+            {
+                ClipSampling.Index(task.Frame, task.ClipFrames, task.Loop != 0, out i0, out i1, out t);
+                toClip = task.ClipAlign;
+                fromClip = math.inverse(toClip);
+            }
             for (int i = 0; i < task.BoneCount; i++)
             {
                 int bi = task.BoneStart + i;
@@ -81,7 +93,7 @@ namespace FFXU.Runtime.Animation
                 {
                     int s = task.ClipStart + shape * task.ClipFrames;
                     quaternion q = ClipSampling.Mix(Clips[s + i0], Clips[s + i1], t);
-                    clipG = math.normalize(math.mul(q, b.RestGlobal));
+                    clipG = math.normalize(math.mul(fromClip, math.mul(q, math.mul(toClip, b.RestGlobal))));
                 }
                 else clipG = math.normalize(math.mul(pClip, b.RestRotation));
                 ClipGlobal[bi] = clipG;
