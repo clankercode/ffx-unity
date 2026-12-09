@@ -1385,6 +1385,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Other timed mini-games still drop to ×1 with the toast and give your speed back afterwards.
      Result:
 
+179. **No wild vertices on a look switch** (B188 look-switch-mesh, 95b72133; build 108). Your report 2026-12-09
+     mihn08 2348.
+     - Walk across Mi'ihen Highroad (mihn07 → mihn08) with high-detail field models on, at ×1 and ×2, walking and
+       paused, and press F7 again and again: no stretched vertices, no dark cloth ribbons.
+     - Press F7 while crossing a room exit and right after a battle (Besaid, Kilika, Mi'ihen): cloth, hands and
+       flora stay whole, with no one-frame spikes.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

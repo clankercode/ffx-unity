@@ -740,7 +740,16 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`.
   to a new slot" was disabled when a numbered save was newer (28285722), null and zone-less save times (ee8877c9),
   live battle load-anywhere → sphere Classic save in `--selftest-save-books` (85674909). Save|Load|Quick 245/0/3,
   x-boss self-test PASS, sweep 3/3. No follow-ups.
-- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
+- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy). **Landed
+  95b72133** (owner check 179; Opus-medium review: land with follow-ups, 1 fix e71d96cd: a refused mesh swap warns
+  once per mesh, no `smr.bones` copy per swap, + test). Cause: pooled actors kept stale `ClothView` bindings and
+  `_ClothBase` property blocks, and some look/detail swaps never rebuilt cloth; `ResetBindings` + `NeedsRebuild` on
+  actor/look/detail revisions; guarded `SwapSkinnedMesh` for smooth hands and foliage. 188 live switches, 0 bad
+  frames (4 before); EditMode 301/0/6; sweep 3/3. Follow-ups: (a) F7 press-1 cost against B75's 12-14 ms not
+  measured; (b) `SyncActorDetailMeshes` bumps the revision every frame while a smoothing worker is pending; (c) for
+  B185 hair's merge: both edit one line in `ClassicLibrary.ApplyInstanceMeshes` (keep B185's hair block, then
+  `SwapSkinnedMesh`, set HairInfo only if the swap succeeds); keep both `ClothView` field blocks; clear B185's
+  `_clusterFilters` per slot when `ActorClothRevision` changes.
 - **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
 - **Blitzball dropped to ×1; battle intro music stuttered above ×1** (owner 2026-12-10). **Lane B190
   `speed-fixes`** (Opus medium). **Landed b09cf352** (owner check 178, check 165 updated; agy Neon review: land, 2
