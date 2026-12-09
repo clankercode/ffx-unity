@@ -1371,6 +1371,7 @@ namespace FFXU.Runtime.UI
         {
             UnityEngine.InputSystem.InputSystem.onEvent -= OnInputEvent;
             CloseReserve();
+            _aeon.Dispose();
             _outline.Dispose();
             _end.Dispose();
         }

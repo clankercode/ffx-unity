@@ -189,9 +189,21 @@ namespace FFXU.Runtime.UI.Battle
                 _modelId = -1;
                 _model.image = null;
             }
-            if (!_shown && _root.resolvedStyle.display == DisplayStyle.None) return;
+            if (!_shown && _root.style.display.value == DisplayStyle.None) return;
             _shown = false;
             Ui.Show(_root, false);
+        }
+
+        /// <summary>Frees the offscreen 3D preview's pipeline hook and GPU resources on UI teardown.</summary>
+        internal void Dispose()
+        {
+            _wantModel = false;
+            _released = true;
+            _shown = false;
+            _modelId = -1;
+            _model.image = null;
+            _preview?.Dispose();
+            _preview = null;
         }
 
         /// <summary>Shows <paramref name="aeon"/> beside the command window <paramref name="panel"/> (both in the battle's safe area).</summary>
@@ -362,6 +374,8 @@ namespace FFXU.Runtime.UI.Battle
         internal void Tick()
         {
             if (!_wantModel || _released || _preview == null) return;
+            // once the model is ready, do not keep rendering offscreen while the card is hidden (nothing fits)
+            if (!_shown && _preview.Ready) return;
             long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             _preview.Tick(Time.unscaledDeltaTime, StateView3D.Instance?.Library, true);
             ShowAvatar(false);
@@ -394,8 +408,14 @@ namespace FFXU.Runtime.UI.Battle
             var fit = GearPlacement.Fit(new Vector2(safeWidth, safeHeight), new Vector2(Width, height), BattleLayout.Margin, Gap,
                 window, BoxIfShown(help), BoxIfShown(_party), BoxIfShown(_ctb));
             // nowhere fits (a small or 4:3 window): hidden, never left at its last place over the turn order
-            if (fit == null) { Placement = "none"; _root.style.visibility = Visibility.Hidden; return false; }
-            _root.style.visibility = StyleKeyword.Null;
+            if (fit == null)
+            {
+                Placement = "none";
+                if (_root.style.visibility.keyword != StyleKeyword.Undefined || _root.style.visibility.value != Visibility.Hidden)
+                    _root.style.visibility = Visibility.Hidden;
+                return false;
+            }
+            if (_root.style.visibility.keyword != StyleKeyword.Null) _root.style.visibility = StyleKeyword.Null;
             var (pos, scale, where) = fit.Value;
             if (_root.style.left.value.value != pos.x) _root.style.left = pos.x;
             if (_root.style.top.value.value != pos.y) _root.style.top = pos.y;

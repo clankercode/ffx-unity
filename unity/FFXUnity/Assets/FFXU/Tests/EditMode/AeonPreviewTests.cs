@@ -224,5 +224,18 @@ namespace FFXU.Tests
             var b = new UnityEngine.Rect(f!.Value.Pos, card * f.Value.Scale);
             Assert.That(b.Overlaps(w) || b.Overlaps(p) || b.Overlaps(c), Is.False);
         }
+
+        [Test]
+        public void EnemyModelPreviewFallbackTriggersOnlyWhenRenderPipelineIsIdle()
+        {
+            // First request: never falls back synchronously
+            Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.ShouldUseFallback(-1, -1, -1, 10), Is.False);
+            // Requested last frame, URP did not run: fallback runs
+            Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.ShouldUseFallback(-1, 10, -1, 11), Is.True);
+            // Already drawn this frame: never runs again
+            Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.ShouldUseFallback(-1, 10, 11, 11), Is.False);
+            // URP ran on frame 11 (even though fallback had drawn frame 11): frame 12 uses URP, not fallback
+            Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.ShouldUseFallback(11, 10, 11, 12), Is.False);
+        }
     }
 }
