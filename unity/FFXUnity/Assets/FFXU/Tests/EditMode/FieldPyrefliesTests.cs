@@ -282,4 +282,77 @@ public sealed class FieldPyrefliesTests
         EffectReplacements.KillAll();
         Assert.That(field.LiveCardCount, Is.EqualTo(0));
     }
+
+    [Test]
+    public void SameUpdateRereadRemapsHiddenDrawIndicesWithoutAdvancingMotion()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        var field = new FieldPyreflies(smoke, () => false);
+        EffectReplacements.RegisterDrawFilter(field, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+
+        var snap = new PyreflyCardTracker.TrackedSnapshot[8];
+        var ctx = new EffectContext(1f / 60f, 0.0, null, null, true, null, Matrix4x4.identity);
+        field.EnterLevel("/map/genk/genk01/", smoke);
+
+        // Update 100 then 101: establishes PrevPos -> CurPos interpolation step
+        var f100 = Genk01Capture(Vector3.zero);
+        var f101a = Genk01Capture(new Vector3(1.0f, 0f, 0f));
+        field.Step(f100.Frame, i => f100.Ids[i], 100u, 0f, false, smoke, drawRevision: 1);
+        field.Place(smoke, 1f, in ctx);
+        field.Step(f101a.Frame, i => f101a.Ids[i], 101u, 0f, false, smoke, drawRevision: 2);
+        field.Place(smoke, 0.5f, in ctx);
+        Assert.That(field.SkipsDrawQuiet(0), Is.True, "initial read: draw 0 is fp7 core");
+        Assert.That(field.SkipsDrawQuiet(1), Is.True, "initial read: draw 1 is fp7 wisp");
+        Assert.That(field.SkipsDrawQuiet(2), Is.False, "initial read: draw 2 is fp9 pink orb");
+        Assert.That(field.SkipsDrawQuiet(3), Is.True, "initial read: draw 3 is fp9 wisp");
+
+        // Re-read of the SAME update 101 (drawRevision 3) with draw order shifted: orb first, then fp7, then fp9 wisp
+        var f101b = new EffectDrawView.Frame();
+        var ids101b = new List<string>();
+        Vector3 off = new Vector3(1.0f, 0f, 0f);
+        IntroFireTests.AddSyntheticPyreflyQuad(f101b, ids101b, "genk01-fp9", (0x202uL << 32) | 1u, Genk01Orb, new Vector3(-1095f, 18f, -640f) + off, 1.2f, new Color(0.9f, 0.3f, 0.6f, 0.8f));
+        IntroFireTests.AddSyntheticPyreflyQuad(f101b, ids101b, "genk01-fp7", (0x101uL << 32) | 1u, Genk01Core, new Vector3(-1100f, 20f, -650f) + off, 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+        IntroFireTests.AddSyntheticPyreflyQuad(f101b, ids101b, "genk01-fp7", (0x101uL << 32) | 2u, Genk01Wisp, new Vector3(-1100f, 20f, -650f) + off, 0.5f, new Color(0.2f, 0.8f, 0.6f, 0.4f));
+        IntroFireTests.AddSyntheticPyreflyQuad(f101b, ids101b, "genk01-fp9", (0x203uL << 32) | 1u, Genk01Wisp, new Vector3(-1090f, 22f, -645f) + off, 0.9f, new Color(0.3f, 0.9f, 0.7f, 0.6f));
+
+        field.Step(f101b, i => ids101b[i], 101u, 0f, false, smoke, drawRevision: 3);
+        Assert.That(field.SkipsDrawQuiet(0), Is.False, "reread: draw 0 is now the pink orb and must NOT be hidden");
+        Assert.That(field.SkipsDrawQuiet(1), Is.True, "reread: draw 1 is now fp7 core");
+        Assert.That(field.SkipsDrawQuiet(2), Is.True, "reread: draw 2 is now fp7 wisp");
+        Assert.That(field.SkipsDrawQuiet(3), Is.True, "reread: draw 3 is fp9 wisp");
+
+        // Motion history (PrevPos -> CurPos) was NOT overwritten by the same-update reread
+        int n = field.CopyTrackedSnapshot(snap);
+        Assert.That(n, Is.EqualTo(2));
+        for (int i = 0; i < n; i++)
+            Assert.That((snap[i].CardPos - snap[i].CardPrevPos).magnitude, Is.EqualTo(1.0f).Within(0.01f), "reread must keep PrevPos");
+    }
+
+    [Test]
+    public void UnkeyedFieldDrawsAreNotTrackedAndTruncatedUnkeyedDrawsAreNeverHidden()
+    {
+        var smoke = new PyreSmoke(null);
+        EffectReplacements.Register(EffectReplacements.DeathKey, smoke, RemasterRuntime.PyrefliesSetting);
+        var field = new FieldPyreflies(smoke, () => false);
+        EffectReplacements.RegisterDrawFilter(field, RemasterRuntime.PyrefliesSetting);
+        if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+
+        // Unkeyed (Key == 0) draw in FieldPyreflies: never tracked or hidden (would otherwise make one fly per quad)
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+        for (int q = 0; q < 6; q++)
+            IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "genk01-fp7", 0uL, Genk01Wisp, new Vector3(q * 2f, 10f, 0f), 0.6f, new Color(0.3f, 0.9f, 0.7f, 0.6f), appendToLastDraw: q > 0);
+        EffectReplacements.CaptureDraws(frame, i => ids[i], "/map/genk/genk01/");
+        Assert.That(field.LiveCardCount, Is.EqualTo(0), "unkeyed field draw spawns no flies");
+        Assert.That(EffectReplacements.SkipsDraw(0), Is.False, "unkeyed field draw stays drawn by the game");
+
+        // Tracker with allowUnkeyed=true hitting _maxObserved part-way through a multi-quad draw must NOT hide that draw
+        var tracker = new PyreflyCardTracker(capacity: 4, maxObserved: 4, evictWhenFull: false,
+            id => id == "genk01-fp7" ? 0 : -1, (_, _) => PyreflyCardTracker.DrawKind.Trail, 0x197u, allowUnkeyed: true);
+        tracker.Ingest(frame, i => ids[i], 10u, cut: false);
+        Assert.That(tracker.ObservedCount, Is.EqualTo(4), "capped at maxObserved");
+        Assert.That(tracker.DrawTracked(0), Is.False, "truncated unkeyed draw must NOT be hidden whole");
+    }
 }

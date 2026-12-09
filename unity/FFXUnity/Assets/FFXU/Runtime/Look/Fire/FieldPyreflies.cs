@@ -40,6 +40,8 @@ namespace FFXU.Runtime.Looks.Fire
         private string? _level, _map;
         private uint _lastCaptureUpdate, _lastCutUpdate;
         private bool _hasCaptureUpdate, _hasCutUpdate, _valid, _any;
+        private EffectDrawView.Frame? _lastFrame;
+        private int _lastDrawCount = -1, _lastDrawRevision = -1;
         private float _captureAlpha;
         private int _started, _skipped, _skippedShown;
 
@@ -47,7 +49,7 @@ namespace FFXU.Runtime.Looks.Fire
         {
             _explicitSmoke = smoke;
             _cutProvider = cutProvider;
-            _tracker = new PyreflyCardTracker(Capacity, MaxCards, evictWhenFull: false, ProgramOf, KindOf, 0x197u);
+            _tracker = new PyreflyCardTracker(Capacity, MaxCards, evictWhenFull: false, ProgramOf, KindOf, 0x197u, allowUnkeyed: false);
         }
 
         private PyreSmoke? Smoke => _explicitSmoke ?? EffectReplacements.Find(EffectReplacements.DeathKey) as PyreSmoke;
@@ -108,7 +110,7 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0) continue;
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
                 // the texture first: most of a room's draws are not pyrefly art and need no id
                 if (FieldPyreflyArt.Classify(_map, d.Texture) != FieldPyreflyArt.Kind.Wisp) continue;
                 int idx = ProgramOf(idOf(i));
@@ -146,8 +148,10 @@ namespace FFXU.Runtime.Looks.Fire
             _valid = false;
             if (_map == null || smoke == null || !PyreSmoke.Available) return;
             var view = GameHost.Instance?.View;
+            var draw = EffectsRuntime.Instance?.Draw;
+            int rev = draw != null ? draw.Revision : -1;
             long probe = BenchProbe.Begin();
-            Step(frame, idOf, frame.Update, view != null ? view.Alpha : 1f, IsCutNow(), smoke);
+            Step(frame, idOf, frame.Update, view != null ? view.Alpha : 1f, IsCutNow(), smoke, rev);
             BenchProbe.End("fp.capture", probe);
             _valid = true;
         }
@@ -165,17 +169,34 @@ namespace FFXU.Runtime.Looks.Fire
             _map = FieldPyreflyArt.MapCodeOf(level);
         }
 
-        /// <summary>Reads a capture's cards (once per update: the same capture again changes nothing).</summary>
+        /// <summary>Reads a capture's cards (once per update; a re-read of the same update re-maps draw indices without advancing motion).</summary>
         internal void Step(EffectDrawView.Frame frame, Func<int, string?> idOf, uint captureUpdate, float viewAlpha, bool cut,
-            PyreSmoke smoke)
+            PyreSmoke smoke, int drawRevision = -1)
         {
             bool isNewCut = cut && (!_hasCutUpdate || captureUpdate != _lastCutUpdate);
             bool discontinuity = _hasCaptureUpdate && (captureUpdate < _lastCaptureUpdate || captureUpdate - _lastCaptureUpdate > 30u);
             bool hardCut = isNewCut || discontinuity;
-            bool newCapture = !_hasCaptureUpdate || captureUpdate != _lastCaptureUpdate || hardCut;
-            if (!newCapture) return;
+            bool emptyRetry = _hasCaptureUpdate && captureUpdate == _lastCaptureUpdate
+                && _lastDrawCount == 0 && frame.Draws.Count > 0 && _tracker.ActiveCount == 0;
+            bool newCapture = !_hasCaptureUpdate || captureUpdate != _lastCaptureUpdate || hardCut || emptyRetry;
+            if (!newCapture)
+            {
+                bool same = ReferenceEquals(frame, _lastFrame) && frame.Draws.Count == _lastDrawCount
+                    && drawRevision >= 0 && drawRevision == _lastDrawRevision;
+                if (same) { _valid = true; return; }
+                _lastFrame = frame;
+                _lastDrawCount = frame.Draws.Count;
+                _lastDrawRevision = drawRevision;
+                NoteWispPrograms(frame, idOf);
+                _tracker.RemapDraws(frame, idOf);
+                _valid = true;
+                return;
+            }
             _hasCaptureUpdate = true;
             _lastCaptureUpdate = captureUpdate;
+            _lastFrame = frame;
+            _lastDrawCount = frame.Draws.Count;
+            _lastDrawRevision = drawRevision;
             if (hardCut)
             {
                 if (cut) { _hasCutUpdate = true; _lastCutUpdate = captureUpdate; }
@@ -187,6 +208,7 @@ namespace FFXU.Runtime.Looks.Fire
             _tracker.Ingest(frame, idOf, captureUpdate, hardCut);
             if (!hardCut)
                 for (int i = 0; i < _tracker.RetiredCount; i++) smoke.ReleasePlaced(_tracker.RetiredHandle(i));
+            _valid = true;
         }
 
         // ---- the Remastered flies, a frame at a time --------------------------------------------------------------
@@ -262,6 +284,9 @@ namespace FFXU.Runtime.Looks.Fire
             _tracker.Clear();
             _hasCaptureUpdate = false;
             _hasCutUpdate = false;
+            _lastFrame = null;
+            _lastDrawCount = -1;
+            _lastDrawRevision = -1;
             _captureAlpha = 0f;
             _valid = false;
             if (_any) smoke?.ClearPlaced(FieldGroup);
