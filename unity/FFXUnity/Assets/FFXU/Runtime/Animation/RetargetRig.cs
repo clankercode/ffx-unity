@@ -55,8 +55,10 @@ namespace FFXU.Runtime.Animation
         /// <summary>The element's own scale (sign carried for a reflection); the identity rig keeps it, others drop it.</summary>
         public float3 Scale;
         public byte Has;
-        /// <summary>A zero matrix: the game hides the part (Position is still its place).</summary>
+        /// <summary>A zero or sheared-flat matrix: the game hides the part (Position is still its place).</summary>
         public byte Hidden;
+        /// <summary>Lane B203: 1 when collapsed/hidden or |det| &lt;= PoseBlend.BlendMinDet; snaps with its children.</summary>
+        public byte Snap;
     }
 
     /// <summary>How a replacement's Hips are placed (spec §8: by leg length; height is kept for the comparison).</summary>
@@ -549,6 +551,7 @@ namespace FFXU.Runtime.Animation
             public long Decoded;
             public Actor? CurOf;
             public RetargetElement CurElem, PrevElem;
+            public RetargetElement CurVia, PrevVia;
             public Vector3 CurRelPos, PrevRelPos;
             public Quaternion CurRelRot, PrevRelRot;
             public bool HasCur, HasPrev;
@@ -662,6 +665,7 @@ namespace FFXU.Runtime.Animation
                 if (reuse)
                 {
                     cache.PrevElem = cache.CurElem;
+                    cache.PrevVia = cache.CurVia;
                     cache.PrevRelPos = cache.CurRelPos;
                     cache.PrevRelRot = cache.CurRelRot;
                     cache.HasPrev = true;
@@ -678,6 +682,7 @@ namespace FFXU.Runtime.Animation
                 if (cache.HasCur)
                 {
                     cache.CurElem = curElem;
+                    cache.CurVia = curVia;
                     RelativePose(curVia, curElem, out cache.CurRelPos, out cache.CurRelRot);
                 }
                 if (previous != null && !reuse)
@@ -690,6 +695,7 @@ namespace FFXU.Runtime.Animation
                     if (cache.HasPrev)
                     {
                         cache.PrevElem = prevElem;
+                        cache.PrevVia = prevVia;
                         RelativePose(prevVia, prevElem, out cache.PrevRelPos, out cache.PrevRelRot);
                     }
                 }
@@ -707,6 +713,7 @@ namespace FFXU.Runtime.Animation
                 if (cache.HasPrev)
                 {
                     cache.PrevElem = prevElem;
+                    cache.PrevVia = prevVia;
                     RelativePose(prevVia, prevElem, out cache.PrevRelPos, out cache.PrevRelRot);
                 }
                 _via[element] = cache;
@@ -716,8 +723,19 @@ namespace FFXU.Runtime.Animation
             Quaternion relRot;
             if (previous != null && cache.HasPrev && alpha < 1f)
             {
-                relPos = Vector3.Lerp(cache.PrevRelPos, cache.CurRelPos, alpha);
-                relRot = Quaternion.Slerp(cache.PrevRelRot, cache.CurRelRot, alpha);
+                bool snap = PoseBlend.ShouldSnap(cache.PrevElem.Scale, cache.CurElem.Scale, cache.PrevElem.Snap != 0, cache.CurElem.Snap != 0)
+                    || PoseBlend.ShouldSnap(cache.PrevVia.Scale, cache.CurVia.Scale, cache.PrevVia.Snap != 0, cache.CurVia.Snap != 0);
+                if (snap)
+                {
+                    bool first = PoseBlend.PickFirst(alpha);
+                    relPos = first ? cache.PrevRelPos : cache.CurRelPos;
+                    relRot = first ? cache.PrevRelRot : cache.CurRelRot;
+                }
+                else
+                {
+                    relPos = Vector3.Lerp(cache.PrevRelPos, cache.CurRelPos, alpha);
+                    relRot = Quaternion.Slerp(cache.PrevRelRot, cache.CurRelRot, alpha);
+                }
             }
             else
             {

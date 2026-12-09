@@ -80,8 +80,16 @@ namespace FFXU.Runtime.Animation
             if (!math.all(math.isfinite(c3))) return default;
             quaternion halfTurnZ = new quaternion(0f, 0f, 1f, 0f);
             float det = math.dot(math.cross(c0, c1), c2);
-            if (!math.isfinite(det) || math.abs(det) <= 1e-10f)
-                return new RetargetElement { Rotation = halfTurnZ, Position = math.rotate(halfTurnZ, c3), Scale = new float3(1f), Has = 1, Hidden = 1 };
+            if (PoseBlend.IsCollapsed(c0, c1, c2, det))
+                return new RetargetElement
+                {
+                    Rotation = halfTurnZ,
+                    Position = math.rotate(halfTurnZ, c3),
+                    Scale = new float3(StateView3D.BoneDriver.HiddenScale),
+                    Has = 1,
+                    Hidden = 1,
+                    Snap = 1,
+                };
             float sign = det < 0f ? -1f : 1f;
             quaternion r = quaternion.LookRotationSafe(c2 * sign, c1 * sign);
             return new RetargetElement
@@ -90,6 +98,8 @@ namespace FFXU.Runtime.Animation
                 Position = math.rotate(halfTurnZ, c3),
                 Scale = new float3(math.length(c0), math.length(c1), math.length(c2)) * sign,
                 Has = 1,
+                Hidden = 0,
+                Snap = PoseBlend.NeedsSnapDet(det) ? (byte)1 : (byte)0,
             };
         }
     }
@@ -133,6 +143,13 @@ namespace FFXU.Runtime.Animation
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalPosition;
         [NativeDisableParallelForRestriction] public NativeArray<float3> GlobalScale;
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Output;
+        /// <summary>
+        /// Lane B203 (review): per batch bone, 1 when it or an ancestor crossed a collapse or a hand flip this frame, so
+        /// its descendants snap in lockstep while solid children of a permanently hidden bone still blend. Each task
+        /// writes only its own bones' slice, for any skeleton size (a fixed 256-bit register set made every bone past
+        /// 256 under a hidden or tiny parent step at the update rate).
+        /// </summary>
+        [NativeDisableParallelForRestriction] public NativeArray<byte> TransSnap;
 
         public void Execute(int index)
         {
@@ -144,14 +161,30 @@ namespace FFXU.Runtime.Animation
                 var b = Bones[bi];
                 quaternion pr = quaternion.identity;
                 float3 pp = float3.zero, ps = new float3(1f);
+                bool parentSnapOnly = false;
+                bool parentTransSnap = false;
                 if (b.Parent >= 0)
                 {
                     int p = task.BoneStart + b.Parent;
                     pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
+                    parentSnapOnly = Output[p].Solid == NativePose.SnapOnly
+                        || PoseBlend.NeedsSnapDet(ps.x * ps.y * ps.z);
+                    parentTransSnap = TransSnap[p] != 0;
                 }
                 quaternion rot;
                 float3 pos, scale;
-                if (b.Slot >= 0 && Element(task, b.Slot, out var e, out bool hidden) && (!hidden || task.ShrinkHidden != 0))
+                bool boneSnapOnly = parentSnapOnly;
+                bool boneTransSnap = parentTransSnap;
+                RetargetElement e = default;
+                bool hidden = false, elemSnapped = false, elemSnapOnly = false, elemTransSnap = false;
+                bool hasElem = b.Slot >= 0
+                    && Element(task, b.Slot, parentTransSnap, out e, out hidden, out elemSnapped, out elemSnapOnly, out elemTransSnap);
+                if (hasElem)
+                {
+                    boneSnapOnly |= elemSnapOnly;
+                    boneTransSnap |= elemTransSnap;
+                }
+                if (hasElem && (!hidden || task.ShrinkHidden != 0))
                 {
                     if (hidden)
                     {
@@ -163,7 +196,7 @@ namespace FFXU.Runtime.Animation
                     else
                     {
                         rot = math.mul(math.mul(kInv, e.Rotation), b.Offset);
-                        if (b.AimSlot >= 0 && AimDirection(task, b.Slot, b.AimSlot, e.Position, out float3 wantC))
+                        if (b.AimSlot >= 0 && AimDirection(task, b.Slot, b.AimSlot, e.Position, elemSnapped || parentTransSnap, out float3 wantC))
                         {
                             float3 want = math.rotate(kInv, wantC);
                             float3 have = math.rotate(rot, b.AimLocal);
@@ -184,6 +217,7 @@ namespace FFXU.Runtime.Animation
                     scale = ps * b.RestScale;
                 }
                 GlobalRotation[bi] = rot; GlobalPosition[bi] = pos; GlobalScale[bi] = scale;
+                TransSnap[bi] = boneTransSnap ? (byte)1 : (byte)0;
 
                 quaternion prInv = math.inverse(pr);
                 Output[bi] = new NativePose
@@ -191,7 +225,7 @@ namespace FFXU.Runtime.Animation
                     Rotation = math.normalize(math.mul(prInv, rot)),
                     Position = math.rotate(prInv, pos - pp) / ps,
                     Scale = scale / ps,
-                    Solid = 1,
+                    Solid = boneSnapOnly ? NativePose.SnapOnly : (byte)1,
                 };
             }
 
@@ -214,10 +248,12 @@ namespace FFXU.Runtime.Animation
 
                         quaternion pr = quaternion.identity;
                         float3 pp = float3.zero, ps = new float3(1f);
+                        bool snap = Output[fi].Solid == NativePose.SnapOnly;
                         if (b.Parent >= 0)
                         {
                             int p = task.BoneStart + b.Parent;
                             pr = GlobalRotation[p]; pp = GlobalPosition[p]; ps = GlobalScale[p];
+                            snap |= Output[p].Solid == NativePose.SnapOnly || PoseBlend.NeedsSnapDet(ps.x * ps.y * ps.z);
                         }
                         quaternion prInv = math.inverse(pr);
                         Output[bi] = new NativePose
@@ -225,7 +261,7 @@ namespace FFXU.Runtime.Animation
                             Rotation = math.normalize(math.mul(prInv, rot)),
                             Position = math.rotate(prInv, pos - pp) / ps,
                             Scale = scale / ps,
-                            Solid = 1,
+                            Solid = snap ? NativePose.SnapOnly : (byte)1,
                         };
                     }
                     else if (b.Slot < 0 && b.Parent >= 0)
@@ -236,6 +272,12 @@ namespace FFXU.Runtime.Animation
                         GlobalRotation[bi] = math.normalize(math.mul(pr, b.RestRotation));
                         GlobalPosition[bi] = pp + math.rotate(pr, b.RestPosition * ps);
                         GlobalScale[bi] = ps * b.RestScale;
+                        if (Output[p].Solid == NativePose.SnapOnly)
+                        {
+                            var childOut = Output[bi];
+                            childOut.Solid = NativePose.SnapOnly;
+                            Output[bi] = childOut;
+                        }
                     }
                 }
             }
@@ -264,33 +306,52 @@ namespace FFXU.Runtime.Animation
         }
 
         /// <summary>The element in <paramref name="slot"/> at the drawn moment: the two updates blended at Alpha when both
-        /// have it, else the newest.</summary>
-        private bool Element(in RetargetTask task, int slot, out RetargetElement e, out bool hidden)
+        /// have it and share a solid hand, else snapped to the nearer update (lane B203).</summary>
+        private bool Element(in RetargetTask task, int slot, bool forceSnap, out RetargetElement e, out bool hidden,
+            out bool snapped, out bool snapOnly, out bool transSnap)
         {
             int idx = task.ElementStart + slot;
-            e = task.PresentInBuf1 != 0 ? Buf1[idx] : Buf0[idx];
-            hidden = e.Hidden != 0;
-            if (e.Has == 0) return false;
-            if (task.Blend != 0 && !hidden)
+            var present = task.PresentInBuf1 != 0 ? Buf1[idx] : Buf0[idx];
+            if (present.Has == 0)
+            {
+                e = default; hidden = false; snapped = false; snapOnly = forceSnap; transSnap = forceSnap;
+                return false;
+            }
+            if (task.Blend != 0)
             {
                 var past = task.PresentInBuf1 != 0 ? Buf0[idx] : Buf1[idx];
-                if (past.Has != 0 && past.Hidden == 0) e = Blend(past, e, task.Alpha);
+                if (past.Has != 0)
+                {
+                    e = Blend(past, present, task.Alpha, forceSnap, out snapped);
+                    hidden = e.Hidden != 0;
+                    bool bothHidden = past.Hidden != 0 && present.Hidden != 0;
+                    snapOnly = forceSnap || snapped || past.Hidden != 0 || past.Snap != 0 || present.Hidden != 0 || present.Snap != 0;
+                    // True whenever the element snapped unless it was permanently hidden on both updates.
+                    transSnap = forceSnap || (snapped && !bothHidden);
+                    return true;
+                }
             }
+            e = present;
+            hidden = present.Hidden != 0;
+            snapped = false;
+            snapOnly = forceSnap || present.Snap != 0 || hidden;
+            transSnap = forceSnap;
             return true;
         }
 
         /// <summary>
-        /// Lane B169: unit-or-scaled aim direction in character space from <paramref name="slot"/> to
+        /// Lane B169 / B203: unit-or-scaled aim direction in character space from <paramref name="slot"/> to
         /// <paramref name="aimSlot"/> at the drawn moment. For normal steps (&lt; ~26°), uses the direct position
         /// difference <c>aim(Alpha) - e(Alpha)</c>. When a limb swings far in one update (e.g. ×4 folding 9 ticks),
         /// spherically interpolates the unit direction from <c>past</c> to <c>present</c> so the chord cannot collapse
-        /// near zero and whip the limb mid-update.
+        /// near zero and whip the limb mid-update. Never slerps across a snapped hand flip or collapse.
         /// </summary>
-        private bool AimDirection(in RetargetTask task, int slot, int aimSlot, float3 blendedPos, out float3 dirC)
+        private bool AimDirection(in RetargetTask task, int slot, int aimSlot, float3 blendedPos, bool forceSnap, out float3 dirC)
         {
             dirC = float3.zero;
-            if (!Element(task, aimSlot, out var aim, out bool aimHidden) || aimHidden) return false;
-            if (task.Blend != 0)
+            if (!Element(task, aimSlot, forceSnap, out var aim, out bool aimHidden, out bool aimSnapped, out _, out _) || aimHidden)
+                return false;
+            if (task.Blend != 0 && !forceSnap && !aimSnapped)
             {
                 int eIdx = task.ElementStart + slot;
                 int aIdx = task.ElementStart + aimSlot;
@@ -299,7 +360,9 @@ namespace FFXU.Runtime.Animation
                 var curA = task.PresentInBuf1 != 0 ? Buf1[aIdx] : Buf0[aIdx];
                 var pastA = task.PresentInBuf1 != 0 ? Buf0[aIdx] : Buf1[aIdx];
                 if (curE.Has != 0 && curE.Hidden == 0 && pastE.Has != 0 && pastE.Hidden == 0
-                    && curA.Has != 0 && curA.Hidden == 0 && pastA.Has != 0 && pastA.Hidden == 0)
+                    && curA.Has != 0 && curA.Hidden == 0 && pastA.Has != 0 && pastA.Hidden == 0
+                    && !PoseBlend.ShouldSnap(pastE.Scale, curE.Scale, pastE.Snap != 0, curE.Snap != 0)
+                    && !PoseBlend.ShouldSnap(pastA.Scale, curA.Scale, pastA.Snap != 0, curA.Snap != 0))
                 {
                     float3 d0 = pastA.Position - pastE.Position;
                     float3 d1 = curA.Position - curE.Position;
@@ -321,28 +384,47 @@ namespace FFXU.Runtime.Animation
                     }
                 }
             }
+            if (task.Blend != 0 && aimSnapped && !forceSnap)
+            {
+                int eIdx = task.ElementStart + slot;
+                var curE = task.PresentInBuf1 != 0 ? Buf1[eIdx] : Buf0[eIdx];
+                var pastE = task.PresentInBuf1 != 0 ? Buf0[eIdx] : Buf1[eIdx];
+                if (curE.Has != 0 && pastE.Has != 0)
+                {
+                    dirC = aim.Position - (PoseBlend.PickFirst(task.Alpha) ? pastE.Position : curE.Position);
+                    return true;
+                }
+            }
             dirC = aim.Position - blendedPos;
             return true;
         }
 
-        /// <summary>Spec §4.4 + lane B169: rotation nlerp at normal angles (|dot| &gt;= 0.95, &lt; ~36°), slerp at large
-        /// single-update turns (×4 folded ticks / fast gestures, matching <c>NativePose.SlerpLikeUnity</c>) for constant
-        /// angular speed; position and scale lerp.</summary>
-        public static RetargetElement Blend(RetargetElement a, RetargetElement b, float t)
+        /// <summary>
+        /// Spec §4.4 + lanes B169 / B203: delegates to <see cref="PoseBlend.BlendTRS"/>. Same-hand non-snap elements
+        /// mix rotation (nlerp at |dot| &gt;= 0.95, slerp on larger turns) and lerp position and scale; opposite-hand
+        /// or collapsed/snap-only elements snap as a whole to the nearer update (<c>t &lt; 0.5f ? a : b</c>).
+        /// </summary>
+        public static RetargetElement Blend(RetargetElement a, RetargetElement b, float t) =>
+            Blend(a, b, t, forceSnap: false, out _);
+
+        public static RetargetElement Blend(RetargetElement a, RetargetElement b, float t, bool forceSnap, out bool snapped)
         {
-            t = math.saturate(t);
-            float4 qa = a.Rotation.value, qb = b.Rotation.value;
-            float dot = math.dot(qa, qb);
-            if (dot < 0f) { dot = -dot; qb = -qb; }
-            quaternion rot = dot >= 0.95f
-                ? math.normalize(new quaternion(math.lerp(qa, qb, t)))
-                : math.slerp(new quaternion(qa), new quaternion(qb), t);
+            if (a.Has == 0 || b.Has == 0) { snapped = false; return b; }
+            bool snapA = forceSnap || a.Snap != 0 || a.Hidden != 0;
+            bool snapB = forceSnap || b.Snap != 0 || b.Hidden != 0;
+            PoseBlend.BlendTRS(
+                a.Position, a.Rotation, a.Scale, snapA,
+                b.Position, b.Rotation, b.Scale, snapB,
+                t, out var pos, out var rot, out var scale, out snapped);
+            if (snapped) return PoseBlend.PickFirst(t) ? a : b;
             return new RetargetElement
             {
                 Rotation = rot,
-                Position = math.lerp(a.Position, b.Position, t),
-                Scale = math.lerp(a.Scale, b.Scale, t),
+                Position = pos,
+                Scale = scale,
                 Has = 1,
+                Hidden = 0,
+                Snap = 0,
             };
         }
 
