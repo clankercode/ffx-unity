@@ -40,6 +40,12 @@ namespace FFXU.Runtime.SelfTests
             public float[] GameUnit = System.Array.Empty<float>(), DrawnUnit = System.Array.Empty<float>();
             public int GameSeen, DrawnSeen;
             public float Size;
+            // B203 review: per drawn bone, within the current game update, whether its game element moved between the two
+            // updates blended and whether the drawn bone held still on a frame while the drawn moment advanced (a step)
+            public bool[] WinMoving = System.Array.Empty<bool>(), WinHeld = System.Array.Empty<bool>();
+            public bool[] WinDrawnMoved = System.Array.Empty<bool>(), WinGame = System.Array.Empty<bool>();
+            public uint StepUpdate = uint.MaxValue;
+            public float StepAlpha = -1f;
         }
 
         private readonly Dictionary<ushort, Track> _tracks = new();
@@ -50,6 +56,7 @@ namespace FFXU.Runtime.SelfTests
         private Vector3[] _now = System.Array.Empty<Vector3>(), _axes = System.Array.Empty<Vector3>(), _probe = System.Array.Empty<Vector3>();
         private float[] _det = System.Array.Empty<float>();
         private uint _lastUpdate = uint.MaxValue;
+        private string _lastLevel = "";
         private float _alpha = -1f;
         internal int GameUpdates, DrawnFrames, GameFaults, DrawnFaults, GameSwitches;
         /// <summary>
@@ -58,6 +65,14 @@ namespace FFXU.Runtime.SelfTests
         /// Counted in full, unlike the at most 60 lines printed.
         /// </summary>
         internal int DrawnHidden, DrawnOwn;
+        /// <summary>
+        /// B203 review: bone-updates in which a drawn bone moved, and those in which it also held still on another frame
+        /// of the same update (a 30 Hz step instead of a blend): <see cref="StepGame"/> where the game switched the hand
+        /// of, or collapsed, the bone's element or an ancestor's between the two updates (the snap rule's own cases),
+        /// <see cref="StepOwn"/> otherwise (an over-snap: the owner wants every animation smooth).
+        /// </summary>
+        internal int MovingBoneUpdates, StepGame, StepOwn, MaxDrawnBones;
+        private int _stepLines;
         private int _handLines;
         /// <summary>Lane B191: the models with a drawn fault (the census's count of affected models).</summary>
         internal readonly SortedSet<string> DrawnModels = new(System.StringComparer.Ordinal);
@@ -75,6 +90,14 @@ namespace FFXU.Runtime.SelfTests
             float out_ = (b - mid).magnitude, step = (c - a).magnitude;
             return out_ > limit && out_ > 2f * step;
         }
+
+        /// <summary>
+        /// B203 review: a drawn bone held still between two frames although the drawn moment advanced by at least a tenth
+        /// of an update (<paramref name="dt"/>, in updates) and its game element moved (more than 1e-3 of the model's size
+        /// between the two updates blended): a blended bone moves by about <c>dt</c> of that, a snapped one not at all.
+        /// </summary>
+        internal static bool HeldStep(float dt, float gameMoved, float gameSize, float drawnMoved, float drawnSize) =>
+            dt >= 0.1f && dt <= 2f && gameMoved > 1e-3f * gameSize && drawnMoved < 1e-5f * drawnSize;
 
         /// <summary>Lane B191: either of the game's two poses of an element is collapsed (determinant under 1e-6).</summary>
         internal static bool GameHidden(float detA, float detB) => Mathf.Abs(detA) < 1e-6f || Mathf.Abs(detB) < 1e-6f;
@@ -124,22 +147,29 @@ namespace FFXU.Runtime.SelfTests
         internal void NewScene() { _tracks.Clear(); _lastUpdate = uint.MaxValue; }
 
         /// <summary>One frame: the game's bones when the update is new, FFXU's drawn bones always.</summary>
-        internal void Sample(StateView3D world, Snapshot s, float alpha = -1f)
+        internal void Sample(StateView3D world, Snapshot s, float alpha = -1f, bool allActors = false)
         {
             _alpha = alpha;
-            if (!s.World.Battle) return;
+            if (!allActors && !s.World.Battle) return;
+            if (allActors && s.World.Level != _lastLevel)
+            {
+                _lastLevel = s.World.Level;
+                NewScene();
+            }
             bool newUpdate = s.Update != _lastUpdate;
             _lastUpdate = s.Update;
             if (newUpdate) GameUpdates++;
             DrawnFrames++;
             foreach (var a in s.Actors)
             {
-                if (a.Kind != 1 || !GameStateView.Drawn(a) || a.Bones.Count == 0) continue;
+                if ((!allActors && a.Kind != 1) || !GameStateView.Drawn(a) || a.Bones.Count == 0) continue;
                 if (!_tracks.TryGetValue(a.Slot, out var t) || t.Model != a.Model)
                     _tracks[a.Slot] = t = new Track { Model = a.Model };
                 Models.Add(a.Model);
                 if (newUpdate) SampleGame(t, a, s.Update);
-                if (world.Skeleton(a.Slot, _bones, _parents, _elements, _rests)) SampleDrawn(t, a, s.Update);
+                if ((world.RigView(a.Slot)?.Skeleton(_bones, _parents, _elements, _rests) ?? false)
+                    || world.Skeleton(a.Slot, _bones, _parents, _elements, _rests))
+                    SampleDrawn(t, a, s.Update);
             }
         }
 
@@ -168,7 +198,7 @@ namespace FFXU.Runtime.SelfTests
             for (int i = 0; i < n; i++)
             {
                 float len = axes[i].magnitude;
-                if (t.GameUnit[i] <= 0f && len > 1e-6f) t.GameUnit[i] = 0.5f * t.Size / len;
+                if (t.GameUnit[i] <= 0f && len > 1e-6f && Mathf.Abs(det[i]) >= 1e-6f) t.GameUnit[i] = 0.5f * t.Size / len;
                 probe[i] = now[i] + axes[i] * t.GameUnit[i];
             }
             if (t.GameSeen >= 2)
@@ -209,6 +239,7 @@ namespace FFXU.Runtime.SelfTests
         {
             int n = _bones.Count;
             if (n == 0) return;
+            if (n > MaxDrawnBones) MaxDrawnBones = n;
             if (t.DrawnA.Length != n)
             {
                 t.DrawnA = new Vector3[n]; t.DrawnB = new Vector3[n]; t.DrawnProbeA = new Vector3[n]; t.DrawnProbeB = new Vector3[n];
@@ -232,7 +263,7 @@ namespace FFXU.Runtime.SelfTests
             for (int i = 0; i < n; i++)
             {
                 float len = probe[i].magnitude;
-                if (t.DrawnUnit[i] <= 0f && len > 1e-6f) t.DrawnUnit[i] = 0.5f * size / len;
+                if (t.DrawnUnit[i] <= 0f && len > 1e-6f && Mathf.Abs(det[i]) >= 1e-6f) t.DrawnUnit[i] = 0.5f * size / len;
                 probe[i] = now[i] + probe[i] * t.DrawnUnit[i];
             }
             if (t.DrawnSeen >= 2)
@@ -260,10 +291,81 @@ namespace FFXU.Runtime.SelfTests
                                 ? $"; game det {t.DetA[_elements[i]]:G3} -> {t.DetB[_elements[i]]:G3}" : "")
                             + $"; alpha {_alpha:F2}, frame {t.DrawnSeen}");
                 }
+            if (t.DrawnSeen >= 1) SampleSteps(t, a, update, n, size);
             System.Array.Copy(t.DrawnB, t.DrawnA, n); System.Array.Copy(now, t.DrawnB, n);
             System.Array.Copy(t.DrawnProbeB, t.DrawnProbeA, n); System.Array.Copy(probe, t.DrawnProbeB, n);
             System.Array.Copy(t.DrawnDetB, t.DrawnDetA, n); System.Array.Copy(det, t.DrawnDetB, n);
             t.DrawnSeen++;
+        }
+
+        /// <summary>
+        /// B203 review: within one game update, a drawn bone whose game element moved between the two updates blended but
+        /// which held still from one frame to the next while the drawn moment advanced steps at the update rate. Counted
+        /// once per bone and update; a step is the game's own (<see cref="StepGame"/>) when the element or an ancestor's
+        /// switched hand or collapsed between the two updates, else FFXU's (<see cref="StepOwn"/>).
+        /// </summary>
+        private void SampleSteps(Track t, Actor a, uint update, int n, float size)
+        {
+            if (t.WinMoving.Length != n)
+            {
+                t.WinMoving = new bool[n]; t.WinHeld = new bool[n]; t.WinDrawnMoved = new bool[n]; t.WinGame = new bool[n];
+                t.StepUpdate = uint.MaxValue;
+            }
+            if (update != t.StepUpdate)
+            {
+                CloseStepWindow(t, n);
+                t.StepUpdate = update;
+                t.StepAlpha = _alpha;
+                return;
+            }
+            float dt = _alpha - t.StepAlpha;
+            t.StepAlpha = _alpha;
+            if (t.GameSeen < 2 || dt < 0.1f) return;
+            var now = _now; var probe = _probe;
+            for (int i = 0; i < n; i++)
+            {
+                int e = _elements[i];
+                if (e < 0 || e >= t.GameA.Length) continue;
+                float gameMoved = (t.GameB[e] - t.GameA[e]).magnitude;
+                if (t.GameUnit[e] > 0f) gameMoved = Mathf.Max(gameMoved, (t.GameProbeB[e] - t.GameProbeA[e]).magnitude);
+                float drawnMoved = Mathf.Max((now[i] - t.DrawnB[i]).magnitude, (probe[i] - t.DrawnProbeB[i]).magnitude);
+                if (gameMoved <= 1e-3f * t.Size) continue;
+                t.WinMoving[i] = true;
+                if (drawnMoved >= 1e-5f * size) { t.WinDrawnMoved[i] = true; continue; }
+                if (!HeldStep(dt, gameMoved, t.Size, drawnMoved, size) || t.WinHeld[i]) continue;
+                t.WinHeld[i] = true;
+                t.WinGame[i] = GameCausedStep(t, i);
+                if (!t.WinGame[i] && _stepLines < 12 && Lines.Count < 60)
+                {
+                    _stepLines++;
+                    Lines.Add($"step {t.Model}#{a.Slot} update {update} bone {i} ({_bones[i].name}, element {e}): held at dt {dt:F2}"
+                        + $" while the game moved {gameMoved / Mathf.Max(t.Size, 1e-6f):P1} of its size; game det {t.DetA[e]:G3} -> {t.DetB[e]:G3}");
+                }
+            }
+        }
+
+        private void CloseStepWindow(Track t, int n)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if (t.WinMoving[i]) MovingBoneUpdates++;
+                // a step: held still on one frame and moved on another of the same update (a bone the shown rig never
+                // moves is not a step)
+                if (t.WinHeld[i] && t.WinDrawnMoved[i]) { if (t.WinGame[i]) StepGame++; else StepOwn++; }
+                t.WinMoving[i] = false; t.WinHeld[i] = false; t.WinDrawnMoved[i] = false; t.WinGame[i] = false;
+            }
+        }
+
+        /// <summary>Whether the game switched the hand of, or collapsed, bone <paramref name="i"/>'s element or an ancestor's.</summary>
+        private bool GameCausedStep(Track t, int i)
+        {
+            for (int b = i, guard = 0; b >= 0 && guard < 512; b = _parents[b], guard++)
+            {
+                int e = _elements[b];
+                if (e < 0 || e >= t.DetA.Length) continue;
+                if (GameHidden(t.DetA[e], t.DetB[e]) || SwitchesHand(t.DetA[e], t.DetB[e])) return true;
+            }
+            return false;
         }
 
         /// <summary>The working arrays hold at least <paramref name="n"/> bones (grown only, so a sample allocates nothing).</summary>
@@ -283,6 +385,7 @@ namespace FFXU.Runtime.SelfTests
             sb.Append($"{GameFaults} game fault(s), {DrawnFaults} drawn fault(s) ({DrawnHidden} on a game-hidden element, {DrawnOwn} other) in {DrawnModels.Count} model(s)");
             if (DrawnModels.Count > 0) sb.Append($" [{string.Join(",", DrawnModels)}]");
             sb.Append($", {GameSwitches} game hand switch(es)");
+            sb.Append($", steps {StepGame + StepOwn} in {MovingBoneUpdates} moving bone-update(s) ({StepGame} game hand/collapse, {StepOwn} other), largest skeleton {MaxDrawnBones} bones");
             if (_counts.Count > 0)
             {
                 sb.Append(" [");
