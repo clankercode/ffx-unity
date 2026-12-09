@@ -77,6 +77,7 @@ Shader "Hidden/FFXU/Look/FloraCover"
 
     float4 CoverFrag(CoverVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
         clip(t.a - .42);
         float depth = -TransformWorldToView(i.world).z;
@@ -89,12 +90,14 @@ Shader "Hidden/FFXU/Look/FloraCover"
 
     float4 CoverDepthFrag(CoverVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
         clip(t.a - .42);
         return 0;
     }
     float4 CoverDepthNormalsFrag(CoverVaryings i) : SV_Target
     {
+        RoomSceneryClip(i.clip);
         float4 t = SAMPLE_TEXTURE2D(_FloraAtlas, sampler_FloraAtlas, i.uv);
         clip(t.a - .42);
         return FfxuEncodeDepthNormal(i.world, float3(0, 0, 0));

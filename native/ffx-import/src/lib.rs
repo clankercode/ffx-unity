@@ -469,6 +469,29 @@ impl Importer {
         self.kernel_string(language, id, 2)
     }
 
+    /// Initial Overdrive mode learning thresholds for character `chr` (0..18)
+    /// from the kernel's `ply_save.bin` (`+0x60..+0x88`, 20 little-endian
+    /// `u16`s, lane B162); `0xffff` means not learnable by counter.
+    #[must_use]
+    pub fn ply_save_limit_thresholds(&self, language: &str, chr: u8) -> Option<[u16; 20]> {
+        if chr >= 18 {
+            return None;
+        }
+        let t = self
+            .kernel_table(language, "ply_save")
+            .or_else(|| self.kernel_table("us", "ply_save"))?;
+        let rec = t.record(u16::from(chr))?;
+        if rec.len() < 0x88 {
+            return None;
+        }
+        let mut out = [0xffffu16; 20];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let off = 0x60 + i * 2;
+            *slot = u16::from_le_bytes([rec[off], rec[off + 1]]);
+        }
+        Some(out)
+    }
+
     fn kernel_string(&self, language: &str, id: u16, string_index: usize) -> Option<Vec<u8>> {
         let table = match id >> 12 {
             2 => "item",
