@@ -400,6 +400,114 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void PartyHairStrandSplitAcrossTwoHairMaterialsKeepsItsMaterialSeamClosed()
+        {
+            // B198 review: a strand whose cards cross a material seam (Tidus c001 subs 0/2, Wakka c105 subs 1/8)
+            // was analysed per submesh, so the far part was re-rooted (weight 0) at the seam while the near part's
+            // tip (weight up to 1) sat on the same spot: the hair tore open there. Both copies of every seam vertex
+            // must carry the same weight, the far part's tips must still move, and both submeshes get driven.
+            var headPos = new Vector3(0f, -14.32f, 0.18f);
+            var verts = new List<Vector3>();
+            var bws = new List<BoneWeight>();
+            var opaqueTris = new List<int>();
+            var bwHead = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+
+            var hairlinePts = new[]
+            {
+                new Vector3(-0.68f, -15.26f, -0.23f),
+                new Vector3(-0.56f, -15.46f, -0.31f),
+                new Vector3(-0.32f, -15.57f, -0.39f),
+                new Vector3( 0.00f, -15.63f, -0.41f),
+                new Vector3( 0.32f, -15.57f, -0.39f),
+                new Vector3( 0.56f, -15.46f, -0.31f),
+                new Vector3( 0.68f, -15.26f, -0.23f),
+            };
+            // Twice as many hairline points (interpolated) so each hair half passes Prepare's 24-vertex floor;
+            // the scalp carries the same points, so every hair root touches a scalp vertex.
+            var fine = new Vector3[hairlinePts.Length * 2 - 1];
+            for (int i = 0; i < fine.Length; i++)
+                fine[i] = (i & 1) == 0 ? hairlinePts[i / 2] : Vector3.Lerp(hairlinePts[i / 2], hairlinePts[i / 2 + 1], 0.5f);
+            int opStart = verts.Count;
+            for (int i = 0; i < fine.Length; i++) { verts.Add(fine[i]); bws.Add(bwHead); }
+            verts.Add(new Vector3(0f, -15.85f, 0.20f)); bws.Add(bwHead);
+            for (int i = 0; i < fine.Length - 1; i++)
+            {
+                opaqueTris.Add(opStart + i); opaqueTris.Add(opStart + i + 1); opaqueTris.Add(opStart + fine.Length);
+            }
+
+            const int rows = 6, seamRow = 2;
+            int cols = fine.Length;
+            Vector3 At(int row, int col)
+            {
+                float frac = row / (float)(rows - 1);
+                Vector3 r = fine[col];
+                return new Vector3(r.x * (1f + 0.15f * frac), r.y + 1.30f * frac, r.z - 0.35f * frac);
+            }
+
+            // Submesh 1: rows 0..seamRow (scalp half); submesh 2: rows seamRow..rows-1 (tip half), seam row duplicated.
+            int nearStart = verts.Count;
+            for (int row = 0; row <= seamRow; row++)
+                for (int col = 0; col < cols; col++) { verts.Add(At(row, col)); bws.Add(bwHead); }
+            var nearTris = new List<int>();
+            AddGridTriangles(nearTris, nearStart, seamRow + 1, cols);
+
+            int farStart = verts.Count;
+            for (int row = seamRow; row < rows; row++)
+                for (int col = 0; col < cols; col++) { verts.Add(At(row, col)); bws.Add(bwHead); }
+            var farTris = new List<int>();
+            AddGridTriangles(farTris, farStart, rows - seamRow, cols);
+
+            var mesh = BuildSyntheticMesh(verts, bws,
+                new[] { opaqueTris.ToArray(), nearTris.ToArray(), farTris.ToArray() }, new[] { headPos });
+            var mats = BuildSyntheticMaterials(new[] { false, true, true });
+            try
+            {
+                var prepared = PartyHairMeshPrep.Prepare(mesh, mats, null, PartyHairProfile.Rikku, mutateInPlace: false, out var info);
+                try
+                {
+                    Assert.IsNotNull(info, "split-material fringe must produce PartyHairMeshInfo");
+                    var uv4 = new List<Vector2>();
+                    var uv5 = new List<Vector2>();
+                    prepared.GetUVs(4, uv4);
+                    prepared.GetUVs(5, uv5);
+                    float W(int v) => uv4[v].x + uv4[v].y + uv5[v].x + uv5[v].y;
+
+                    float maxSeamGap = 0f, seamW = 0f;
+                    for (int col = 0; col < cols; col++)
+                    {
+                        int near = nearStart + seamRow * cols + col;
+                        int far = farStart + col;
+                        Assert.That((verts[near] - verts[far]).sqrMagnitude, Is.LessThan(1e-10f));
+                        maxSeamGap = Mathf.Max(maxSeamGap, Mathf.Abs(W(near) - W(far)));
+                        seamW = Mathf.Max(seamW, W(near));
+                    }
+                    float farTipW = 0f;
+                    for (int col = 0; col < cols; col++) farTipW = Mathf.Max(farTipW, W(farStart + (rows - 1 - seamRow) * cols + col));
+                    float rootW = 0f;
+                    for (int col = 0; col < cols; col++) rootW = Mathf.Max(rootW, W(nearStart + col));
+
+                    TestContext.WriteLine($"seam gap {maxSeamGap:F4} seamW {seamW:F3} farTipW {farTipW:F3} rootW {rootW:F4} " +
+                        $"subs [{string.Join(",", info!.HairSubmeshes)}]");
+                    Assert.That(rootW, Is.EqualTo(0f), "scalp roots stay pinned");
+                    Assert.That(maxSeamGap, Is.LessThan(1e-4f), "both copies of a material-seam vertex must carry the same weight");
+                    Assert.That(seamW, Is.GreaterThan(0f), "the seam is mid-strand, not a root");
+                    Assert.That(farTipW, Is.GreaterThan(seamW), "weight keeps growing past the seam to the tips");
+                    CollectionAssert.Contains(info.HairSubmeshes, 1, "scalp half driven");
+                    CollectionAssert.Contains(info.HairSubmeshes, 2, "tip half driven");
+                }
+                finally
+                {
+                    if (!ReferenceEquals(prepared, mesh)) UnityEngine.Object.DestroyImmediate(prepared);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mesh);
+                for (int i = 0; i < mats.Length; i++) UnityEngine.Object.DestroyImmediate(mats[i]);
+            }
+        }
+
+        [Test]
         public void PartyHairMeshPrepPinsOuterCurvedCardsAndExcludesEyelashesSeamsCollars()
         {
             // Lane B198: outer-layer curved hanging fringe (not touching opaque head), upward crown spike,
