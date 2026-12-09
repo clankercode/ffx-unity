@@ -37,6 +37,11 @@ Two Remastered-only character fidelity options under **Settings › Graphics**:
      PS2 cloth simulation via barycentric surface transfer, and transfers unclaimed single-bone cloth motion onto
      overlapping rigid `c10x` hair submeshes (Wakka `c005 -> c105` hair) via bone-local world displacement.
      `HighDetailClothDrape.cs` remains as a rest-pose fallback for unmatched strips.
+     Lane B194: the eight `c10x` cloth parts with no `c00x` counterpart (`c102` m0p6/10/11/12/18/19, `c104` m0p5/10)
+     and every cloth part of a character the game hid for its own camera (Third/First/Free, B159's wider view: the
+     game then runs no cloth for it) are driven by the C# cloth (`Effects/ClothFallback.cs`); when the game's cloth
+     comes back the surface blends into it over 6 game updates. Census: `ClothFallbackTests.EveryPartyClothPartIsDriven`
+     (147 parts over c001-c008/c101-c108, all driven), live check `--selftest-hd-sleeves`.
   3. **Blinking (`ProceduralBlink.cs`):** lightweight procedural eyelid-bone blink on `c101`–`c106` and `c108`
      (`c107` Rikku already uses `txAn`; Auron `c103` and Lulu `c106` drive their single visible eye).
   4. **`HiddenParts` (`ModelDetailSettings.RemapHiddenPartsMask`):** maps `c001 -> c101` head/body bits and avoids

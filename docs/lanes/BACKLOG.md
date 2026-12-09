@@ -516,6 +516,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     isn't 0, and `Ch_UpdateClothHideFlag` copies the 0x08 bit into the cloth record, so an NPC the game's camera
     culls shows its hair and cloth skinned, not swaying, until the game's camera sees it. A fix needs a native or
     upstream change: run the cloth job for culled characters (docs/upstream/ write-up first; the owner decides).
+    **B194 hd-sleeves:** no native change needed: such a character's cloth now runs on the C# cloth
+    (`Effects/ClothFallback.cs`: pins from COLOR_0, edge + tether constraints, body capsules, the drawn game clock)
+    and blends back into the game's when its camera sees it again.
   - **A script's short clip distance** (`ChrSetClipZ`, native 0x503a, sets +0x174) hides a character on purpose via
     0x20; own modes now show it. Rare; watch for a script-hidden NPC appearing in Third person.
   - Characters past the game's clip distance always draw in own modes (no pop-in, by design).
