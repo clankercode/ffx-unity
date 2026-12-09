@@ -96,6 +96,13 @@ namespace FFXU.Runtime.Looks.Hair
             if (GameSettings.Arg("battle") is { Length: > 0 } battle)
             {
                 var bp = battle.Split(',');
+                // --party=HEX (eight bytes, the battle party first), as the bench and pose checks take it.
+                if (GameSettings.Arg("party") is { Length: 16 } party && GameHost.Instance?.Game is { } pg)
+                {
+                    var bytes = new byte[8];
+                    for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                    if (!pg.SetBattleParty(bytes)) Debug.Log("ffx party-hair: --party not written");
+                }
                 if (bp.Length != 3 || !int.TryParse(bp[0], out int bf) || !int.TryParse(bp[1], out int bg)
                     || !int.TryParse(bp[2], out int bn) || GameHost.Instance?.Game?.RequestBattle(bf, bg, bn) != true)
                 {
