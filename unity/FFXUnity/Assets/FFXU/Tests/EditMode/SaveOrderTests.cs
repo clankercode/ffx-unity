@@ -143,9 +143,15 @@ namespace FFXU.Tests.EditMode
             library.WriteNumbered(false, null, TestSaves.Good(4));
             Assert.That(File.ReadAllBytes(Path.Combine(Classic, "ffx_001")), Is.EqualTo(TestSaves.Good(3)));
             Assert.That(File.ReadAllBytes(Path.Combine(Anywhere, "ffx_001")), Is.EqualTo(TestSaves.Good(4)));
-            // overwriting keeps the overwritten save's book
+            // overwriting keeps the overwritten save's book, even if another tab was passed
             var classicSave = library.ReadSlotPage(true, new[] { 1 }, 0, 1)[0];
-            Assert.That(SaveRules.NumberedSaveClassic(true, classicSave.Classic), Is.True);
+            var anywhereSave = library.ReadSlotPage(false, new[] { 1 }, 0, 1)[0];
+            Assert.That(SaveRules.NumberedSaveClassic(true, chosen: false, overwriteClassic: classicSave.Classic), Is.True);
+            Assert.That(SaveRules.NumberedSaveClassic(false, chosen: true, overwriteClassic: anywhereSave.Classic), Is.False);
+            library.WriteNumbered(true, classicSave, TestSaves.Good(5));
+            Assert.That(File.ReadAllBytes(Path.Combine(Classic, "ffx_001")), Is.EqualTo(TestSaves.Good(5)));
+            Assert.That(File.ReadAllBytes(Path.Combine(Anywhere, "ffx_001")), Is.EqualTo(TestSaves.Good(4)), "overwriting Classic never touches Anywhere");
+            Assert.Throws<IOException>(() => library.WriteNumbered(false, classicSave, TestSaves.Good(6)), "refuses to overwrite across books");
         }
     }
 }

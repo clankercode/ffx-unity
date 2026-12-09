@@ -139,7 +139,7 @@ namespace FFXU.Runtime.Saves
         internal void SaveNumbered(FfxGame game, SaveEntry? overwrite, Task<byte[]?>? thumbnail = null, bool? classic = null)
         {
             if (Busy) return;
-            bool toClassic = SaveRules.NumberedSaveClassic(game.AnywhereActive, classic ?? overwrite?.Classic);
+            bool toClassic = SaveRules.NumberedSaveClassic(game.AnywhereActive, classic, overwrite?.Classic);
             Save(game, toClassic ? null : thumbnail); // Classic saves keep the game's own art
             if (_packed == null) return;
             _numbered = true;

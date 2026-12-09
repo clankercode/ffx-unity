@@ -210,9 +210,11 @@ namespace FFXU.Runtime.Saves
         /// The book a numbered save (a save sphere, F12's Save now) writes to (lane B187). The save screen lets the player
         /// pick either book whatever the last load was (the owner, 2026-12-10: "once i load a save from 'Anywhere', I
         /// can't choose to save it as a classic save anymore, even from a save sphere"); it opens on the book the game
-        /// is in. <paramref name="chosen"/>: the book picked on the screen (true Classic), or null for none (F12).
+        /// is in. An overwrite always keeps the overwritten save's own book (<paramref name="overwriteClassic"/>);
+        /// otherwise <paramref name="chosen"/> is the tab picked on screen (true Classic), or null for none (F12).
         /// </summary>
-        internal static bool NumberedSaveClassic(bool anywhereActive, bool? chosen) => chosen ?? !anywhereActive;
+        internal static bool NumberedSaveClassic(bool anywhereActive, bool? chosen, bool? overwriteClassic = null) =>
+            overwriteClassic ?? chosen ?? !anywhereActive;
     }
 
     /// <summary>
