@@ -31,6 +31,8 @@ namespace FFXU.Runtime.Effects.Remaster
         public int Seen { get; private set; }
         public int Taken { get; private set; }
         public double Now => _clock.Now;
+        /// <summary>Lane B193: total petrify shatter events observed in any look (for self-tests).</summary>
+        internal int ObservedShatters { get; private set; }
         /// <summary>Lane B193: Remastered stone shatter debris (runs alongside the game's shatter VFX).</summary>
         public StoneCrumble StoneCrumble => _stoneCrumble;
 
@@ -79,9 +81,11 @@ namespace FFXU.Runtime.Effects.Remaster
                 Seen++;
                 _test?.Saw(e, s);
                 // Lane B193: petrify shatter keeps the game's own shatter VFX (not taken) and adds Remastered stone crumble.
-                if (StoneCrumble.IsShatterEvent(e) && _master && !Looks.LiveLook.Classic && !ActorStoneLook.Disabled)
+                if (StoneCrumble.IsShatterEvent(e))
                 {
-                    if (_pendingShatters.Count < 16) _pendingShatters.Add(e);
+                    ObservedShatters++;
+                    if (_master && !Looks.LiveLook.Classic && !ActorStoneLook.Disabled && _pendingShatters.Count < 16)
+                        _pendingShatters.Add(e);
                 }
                 if (EffectReplacements.Take(e, s.World.Level) is not EffectReplacement handler) { _test?.Left(e, s); continue; }
                 Taken++;
