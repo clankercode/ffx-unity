@@ -727,6 +727,22 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/`.
+- **Effects reflect the wrong part of the screen** (mihn00_a 2356, Ifrit battle). **Lane B186 `fx-reflections`**
+  (agy; brief `docs/lanes/briefs/B186-fx-reflections.md`).
+- **Anywhere saves not newest first; no game save after an Anywhere load** (mihn08 0019). **Lane B187
+  `saves-anywhere-2`** (Opus medium).
+- **Wild vertices when switching looks** (mihn08 2348, Classic). **Lane B188 `look-switch-mesh`** (agy).
+- **Aeon status preview when summoning** (mihn02 0058). **Lane B189 `aeon-preview`** (Opus high).
+- **Blitzball should keep the player's speed; battle-intro music stutters above ×1** (lchb08 0046, mihn00_a 2339).
+  **Lane B190 `speed-fixes`** (Opus medium).
+- **Enemy aeon's pyreflies too early, body vanishes** (mihn00_a 2330): given to the B181 review (aeon KO dissolve).
+- **Blitz set-up menu names not aligned when selected** (bltz02 0039): given to B180 `blitz-ui-3`.
+- **Party picker portraits pixelly; use high-poly models** (mihn03 0025): the party picker belongs to the owner's
+  own Neon session; left for it.
+
 ## Owner bug reports 2026-12-09 (B169 review run, B170 run)
 
 - **Back faces on stand-in heads and see-through fiends** (Water Flan). **Lane B174 `backfaces`** (Opus; brief
@@ -758,6 +774,16 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   the first subtitle after a load; kind-2 battle windows also lose their plate; `--subtitle-background` is missing
   from the combined settings view; no matching battle "before" picture; owner to say if Classic keeps the regular
   weight.
+- **Flora that fits the field, and flora back after a battle** (mihn00 1952/1959/2009). **Lane B179
+  `field-flora`** (agy; brief `docs/lanes/briefs/B179-field-flora.md`). **Landed b43e6822** (owner check 175;
+  Opus-high review: land with follow-ups, no fixes). A room biome (`FloraBiome`, Field vs Forest from wind shelter,
+  canopy and ground area; census of 156 outdoor rooms) gives Field rooms meadow tufts, grass clumps and wildflowers
+  instead of ferns; a visibility gate (`FoliageRuntime.cs:319-441`) defers the build while the room's parts are
+  hidden (Battle Results), polls every 2 frames, rebuilds once per part, 1.5 s real-time cap. EditMode 69/69,
+  x-boss foliage-return PASS (mihn00 0 ferns, 664 tufts, detail 2032), sweep 3/3. Follow-ups: a live rebuild (one
+  pop) not seen live; `--foliage-cutscene-check` ended before capture (cutscene flora by pictures only); klyt00
+  setup 33.7 → 51.3 ms (single samples, re-measure); indoor rooms with Ground materials count as Field
+  (`FloraBiome.cs:67`; bjyt10/dome03/dome07), owner's call in check 175.
 - **Destination arrow, bug reports over the map, legend** (lchb18, mihn00). **Lane B183 `minimap-2`** (agy; brief
   `docs/lanes/briefs/B183-minimap-2.md`). **Landed d1eb6f89** (owner check 172; Opus-high review: land with
   follow-ups, 1 fix 243f142a: name entry yields to the bug report, so one Ctrl+Enter no longer files the report and
@@ -793,6 +819,18 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   40/40, sweep 3/3; live x-boss conveyor drops to ×1 on the sign and holds, cloister room 182 stays ×2; scan
   13-43 µs. Not seen live: the conveyor's return to ×2 (the self-test can't steer), the ring throw and an active
   patrol (bytecode census and unit tests only).
+
+- **Menus part 2: abilities size, slider wheel, settings page memory, results counts, won-gear card, equipment
+  preview** (owner reports 2026-12-09). **Lane B182 `menus-2`** (Opus; brief `docs/lanes/briefs/B182-menus-2.md`).
+  **Landed 1dd82c2f** (owner check 176; agy Neon review: land, 5 fixes with tests). New read-only native export
+  `ffxu_battle_end_gear` (`spoil_gear.rs`, 20-byte records). Review fixes: per-update `Vec` and partial-record copy
+  in `spoil_gear` (28a547fd), hover card stale after a Gear Exchange swap or a language change (1b733922),
+  `CountFollow` starving at ×4 and stalling in float at high fps (97f92630), equipment preview drawn behind Esc and
+  other menus and not disposed (f2fa1909), `ObjectDisposedException` at player shutdown (3ad4f95a). Native 440/0/3,
+  clippy clean, filtered EditMode 272/272, x-boss drops-3d + equipment-page self-tests PASS (0 exceptions), sweep
+  3/3. Follow-ups: about 25 KB/frame of garbage during the results screen comes from LateUpdate scripts / SRP, not
+  `BattleEndView` (find and cut it); `EquipmentPreview` uses one slot of the 6-slot results atlas (~1.6 MB while the
+  page is open; a single-slot stage would cut it 6×).
 
 ## Owner bug reports 2026-12-08 (builds 090/091, 48 reports)
 

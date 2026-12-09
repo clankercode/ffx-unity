@@ -4,17 +4,50 @@ using System.Globalization;
 
 namespace FFXU.Runtime.UI.Battle.Overdrive
 {
+    /// <summary>One of Wakka's three slot drums from an "FXOD" v3 record (28 bytes, pre-allocated for zero-alloc parsing).</summary>
+    internal sealed class SlotsReelData
+    {
+        internal int Pos;
+        internal int Vel;
+        internal int StopPos;
+        internal byte ReelState;
+        internal byte StripLen;
+        internal sbyte Shimmer;
+        internal byte CenterSymbol = SlotsLogic.SymbolEmpty;
+        internal readonly byte[] Strip = new byte[OverdriveWindow.SlotsStripMax];
+
+        internal SlotsReelData()
+        {
+            Clear();
+        }
+
+        internal void Clear()
+        {
+            Pos = 0;
+            Vel = 0;
+            StopPos = 0;
+            ReelState = 0;
+            StripLen = 0;
+            Shimmer = 0;
+            CenterSymbol = SlotsLogic.SymbolEmpty;
+            for (int i = 0; i < Strip.Length; i++) Strip[i] = SlotsLogic.SymbolEmpty;
+        }
+    }
+
     /// <summary>
     /// The Overdrive mini-game's window of one update, as the native library reads it from the game's own records
-    /// ("FXOD", <c>native/include/ffx_unity_battle.h</c>, <c>docs/formats/overdrive.md</c>). The game reads the
+    /// ("FXOD" v3, <c>native/include/ffx_unity_battle.h</c>, <c>docs/formats/overdrive.md</c>). The game reads the
     /// player's presses and applies the result itself; FFXU only draws from this.
     /// </summary>
     internal sealed class OverdriveWindow
     {
-        internal const int Bytes = 128, Sequence = 16;
-        internal const byte None = 0, Swordplay = 1, Bushido = 2, Fury = 3;
+        internal const ushort Version = 3;
+        internal const int Bytes = 208, Sequence = 16, SlotsReels = 3, SlotsStripMax = 12;
+        internal const byte None = 0, Swordplay = 1, Bushido = 2, Fury = 3, Slots = 4;
         /// <summary>Swordplay's states (<c>TOBtlCtrlTidusLimitWindow</c>): the bar runs in 4, 5..6 a hit, 7..8 time up.</summary>
         internal const short Running = 4, Hit = 5, HitScene = 6, TimeUp = 7, Closing = 8, Last = 10;
+        /// <summary>Wakka's Slots states: opening, sliding in, spinning, result hold, sliding out, finishing.</summary>
+        internal const short SlotsOpening = 1, SlotsSlideIn = 2, SlotsSpinning = 3, SlotsResultHold = 4, SlotsSlideOut = 5, SlotsDone = 6;
 
         internal uint Update;
         internal byte Kind;
@@ -32,16 +65,44 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         internal int Presses, Level, DirCount;
         internal bool Stick;
         internal readonly byte[] Dirs = new byte[Sequence];
+        /// <summary>Slots: Wakka's three reels, spin phase, active reel, match/result state, and strip contents.</summary>
+        internal byte SlotsReelKind;
+        internal byte SlotsBwakkPhase;
+        internal byte SlotsActiveReel;
+        internal byte SlotsMatched;
+        internal byte SlotsSpinVisible;
+        internal byte SlotsSpinIndex;
+        internal byte SlotsSpinCount;
+        internal byte SlotsStepState;
+        internal ushort SlotsMagicId;
+        internal short SlotsWindowX;
+        internal int SlotsMaxVel;
+        internal byte SlotsResultKind;
+        internal byte SlotsResultHits;
+        internal ushort SlotsResultCommand;
+        internal readonly SlotsReelData[] Reels = new SlotsReelData[]
+        {
+            new SlotsReelData(),
+            new SlotsReelData(),
+            new SlotsReelData(),
+        };
 
         internal bool Open => Kind != None;
 
-        /// <summary>Reads an "FXOD" record; false (and closed) for anything else.</summary>
+        /// <summary>Reads an "FXOD" v3 record; false (and closed) for anything else.</summary>
         internal bool Parse(byte[] b, int length)
         {
             Kind = None;
-            if (length < Bytes || b.Length < Bytes || b[0] != (byte)'F' || b[1] != (byte)'X' || b[2] != (byte)'O' || b[3] != (byte)'D')
+            if (b == null || length < Bytes || b.Length < Bytes || b[0] != (byte)'F' || b[1] != (byte)'X' || b[2] != (byte)'O' || b[3] != (byte)'D')
+            {
+                ClearSlots();
                 return false;
-            if (BitConverter.ToUInt16(b, 4) != 2 || BitConverter.ToUInt16(b, 6) < Bytes) return false;
+            }
+            if (BitConverter.ToUInt16(b, 4) != Version || BitConverter.ToUInt16(b, 6) < Bytes)
+            {
+                ClearSlots();
+                return false;
+            }
             Update = BitConverter.ToUInt32(b, 8);
             Kind = b[12];
             Timer = b[13];
@@ -65,10 +126,68 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             GaugeWidth = BitConverter.ToInt16(b, 82);
             Presses = b[84]; Level = b[85]; DirCount = Math.Min((int)b[86], Sequence); Stick = b[87] != 0;
             Array.Copy(b, 88, Dirs, 0, Sequence);
+            if (Kind == Slots)
+            {
+                SlotsReelKind = b[104];
+                SlotsBwakkPhase = b[105];
+                SlotsActiveReel = b[106];
+                SlotsMatched = b[107];
+                SlotsSpinVisible = b[108];
+                SlotsSpinIndex = b[109];
+                SlotsSpinCount = b[110];
+                SlotsStepState = b[111];
+                SlotsMagicId = BitConverter.ToUInt16(b, 112);
+                SlotsWindowX = BitConverter.ToInt16(b, 114);
+                SlotsMaxVel = BitConverter.ToInt32(b, 116);
+                SlotsResultKind = b[120];
+                SlotsResultHits = b[121];
+                SlotsResultCommand = BitConverter.ToUInt16(b, 122);
+                for (int k = 0; k < SlotsReels; k++)
+                {
+                    int o = 124 + 28 * k;
+                    var r = Reels[k];
+                    r.Pos = BitConverter.ToInt32(b, o);
+                    r.Vel = BitConverter.ToInt32(b, o + 4);
+                    r.StopPos = BitConverter.ToInt32(b, o + 8);
+                    r.ReelState = b[o + 12];
+                    byte stripLen = b[o + 13];
+                    r.StripLen = stripLen <= SlotsStripMax ? stripLen : (byte)SlotsStripMax;
+                    r.Shimmer = (sbyte)b[o + 14];
+                    r.CenterSymbol = b[o + 15];
+                    Buffer.BlockCopy(b, o + 16, r.Strip, 0, SlotsStripMax);
+                }
+            }
+            else
+            {
+                ClearSlots();
+            }
             return true;
         }
 
-        internal void Close() => Kind = None;
+        internal void Close()
+        {
+            Kind = None;
+            ClearSlots();
+        }
+
+        private void ClearSlots()
+        {
+            SlotsReelKind = 0;
+            SlotsBwakkPhase = 0;
+            SlotsActiveReel = 0;
+            SlotsMatched = 0;
+            SlotsSpinVisible = 0;
+            SlotsSpinIndex = 0;
+            SlotsSpinCount = 0;
+            SlotsStepState = 0;
+            SlotsMagicId = 0;
+            SlotsWindowX = 0;
+            SlotsMaxVel = 0;
+            SlotsResultKind = 0;
+            SlotsResultHits = 0;
+            SlotsResultCommand = 0;
+            for (int k = 0; k < Reels.Length; k++) Reels[k].Clear();
+        }
 
         /// <summary>The game's shown time in hundredths (its flicker included; 0 for anything not a time), so a view
         /// formats it only when it changes.</summary>
