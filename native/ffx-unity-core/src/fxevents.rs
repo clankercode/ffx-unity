@@ -96,6 +96,24 @@ const BTL_DEATH_LOOK: u32 = 0x701;
 const BTL_DEATH_KIND: u32 = 0x702;
 const BTL_KO_STATE: u32 = 0xdcc;
 const BTL_ESCAPED: u32 = 0xdcd;
+/// `END_FORCED` (`ffx_battle::menu`): the battle's end as a monster's script forces it
+/// (`Native_7034_BtlSetEndForced`), 0 while it runs on. A boss whose death entry forces the
+/// end (the Oblitzerator, Chocobo Eater, Sin, Tanker, the Magus sisters) stays on the field
+/// for the cutscene that follows: it is neither faded nor given pyreflies.
+const BTL_END_FORCED: u32 = 0x0112_c9f1;
+/// `MsBattleProcess_Status`'s step (`ffx_battle::state::STATUS`): 1 while the battle runs, 2 once
+/// its end is known, 0x17 waiting on sound, 0x18 and on closing. The game's own end
+/// (`end_wait`, 0x17) also writes [`BTL_END_FORCED`] (the end status, 2 or 4 on a victory), after
+/// it moves this to 0x18. A script's `BtlSetEndForced` writes it before (status 1 or 2).
+const BTL_PROCESS_STATUS: u32 = 0x0112_a8e0;
+/// The first [`BTL_PROCESS_STATUS`] step of the game's own end write.
+const BTL_END_CLOSING: u8 = 0x18;
+/// How many updates after a boss's KO the fallback waits for its death entry to force the
+/// battle's end before it reports the death (the entry runs with the KO, in the same few updates).
+const BOSS_DEATH_WAIT: u32 = 6;
+/// `BtlChr + 0xe90`: active Firestrike (`part 0x3c`, `id_group 0x0d`) effect id started by
+/// `MsSetWeaponEffectAttribute` (`0x0079ed40`) and cleared by `MsResetWeaponEffectAttribute`.
+const BTL_WEAPON_FIRE_EFF: u32 = 0xe90;
 /// `g_OpusBattle`: `+0x20` its units (0x100 bytes each), `u16 +0x34` how many.
 const OPUS_BATTLE: u32 = 0x012a_40c0;
 const UNIT_SIZE: u32 = 0x100;
@@ -117,6 +135,8 @@ pub const EVENT_DEATH: u32 = 2;
 /// Owner kinds, in an owner word's top byte (`fxowner` has 1 and 2).
 pub const KIND_WALK: u32 = 3;
 pub const KIND_DEATH: u32 = 4;
+/// Lane B161: continuous Firestrike (`part 0x3c`) fire on an equipped battle weapon (`BtlChr + 0xe90`).
+pub const KIND_WEAPON_FIRE: u32 = 5;
 /// Hooks installed ([`hooks`]).
 pub const HOOK_KICK: u32 = 1;
 pub const HOOK_WALK: u32 = 2;
@@ -360,11 +380,22 @@ pub struct Death {
     pub event: u32,
 }
 
+/// An active Firestrike (`part 0x3c`) weapon effect read from `BtlChr[actor] + 0xe90`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponFire {
+    pub effect: u32,
+    /// The wielding character's `g_ChrArray` slot (`0..254`), or `0xff` when unknown.
+    pub slot: u32,
+    /// Distinct non-zero 16-bit tag combining the effect's counter and battle actor index.
+    pub serial: u32,
+}
+
 /// What the hooks have seen and not yet forgotten.
 #[derive(Debug, Default)]
 pub struct Seen {
     pub walks: VecDeque<WalkUnit>,
     pub deaths: VecDeque<Death>,
+    pub weapon_fires: Vec<WeaponFire>,
 }
 
 impl Seen {
@@ -449,6 +480,10 @@ struct State {
     owners: VecDeque<Arc<Owners>>,
     /// Monster slots `0x14..0x1c` whose KO state (`+0xdcc`) already reached 2 in this battle.
     boss_died: [bool; MONSTER_SLOTS],
+    /// A fallback death waiting [`BOSS_DEATH_WAIT`] updates for a forced end, per monster slot.
+    boss_pending: [Option<Event>; MONSTER_SLOTS],
+    /// A script forced this battle's end (see [`end_forced_by_script`]).
+    end_scripted: bool,
 }
 
 /// Events kept while Unity does not ask (the oldest go first).
@@ -678,10 +713,45 @@ fn units(m: &impl Read) -> Option<(u32, u32)> {
     (battle != 0 && units != 0 && count != 0).then_some((units, count))
 }
 
+/// Reads every active battle actor's Firestrike (`part 0x3c`, `id_group 0x0d`) weapon effect
+/// directly from `BtlChr[0..BTL_ACTORS] + 0xe90` (strictly read-only).
+pub fn read_weapon_fires(m: &impl Read, in_battle: bool) -> Vec<WeaponFire> {
+    if !in_battle {
+        return Vec::new();
+    }
+    let top = m.u32(BTL_CHR_TOP);
+    if top == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for i in 0..BTL_ACTORS {
+        let at = top.wrapping_add(i * BTL_ACTOR_SIZE);
+        let eff = m.u32(at + BTL_WEAPON_FIRE_EFF);
+        if eff == 0 || ((eff >> 8) & 0xff) != 0x0d || (eff & 0xff) != i {
+            continue;
+        }
+        let chr = m.u32(at);
+        let slot = if chr != 0 { slot_of(m, chr) } else { -1 };
+        let slot_u8 = if (0..255).contains(&slot) {
+            slot.cast_unsigned()
+        } else {
+            0xff
+        };
+        let serial = (((eff >> 16) & 0x3ff) << 6) | ((i & 0x1f) << 1) | 1;
+        out.push(WeaponFire {
+            effect: eff,
+            slot: slot_u8,
+            serial,
+        });
+    }
+    out
+}
+
 /// The owner of unit `index`: a walk effect's unit or one it made (the
-/// parent index, `u16 +0x1c`), or a unit of a death effect's record.
+/// parent index, `u16 +0x1c`), or a unit of a death or weapon-fire effect's record.
 fn owner_of_unit(m: &impl Read, seen: &Seen, units: u32, count: u32, index: u32) -> u32 {
     let mut at = index;
+    let mut record = 0u32;
     for _ in 0..8 {
         let unit = units + at * UNIT_SIZE;
         if let Some(w) = seen
@@ -692,22 +762,29 @@ fn owner_of_unit(m: &impl Read, seen: &Seen, units: u32, count: u32, index: u32)
         {
             return owner(KIND_WALK, w.event, w.slot.cast_unsigned());
         }
+        if record == 0 {
+            let r = u32::from(m.u16(unit + 0x14));
+            if r != 0 && r < ET_EFFS {
+                record = r;
+            }
+        }
         let parent = u32::from(m.u16(unit + 0x1c));
         if parent == at || parent >= count {
             break;
         }
         at = parent;
     }
-    let record = u32::from(m.u16(units + index * UNIT_SIZE + 0x14));
     if record == 0 || record >= ET_EFFS {
         return 0;
     }
     let effect = m.u32(ET_EFF + record * 0x20);
-    seen.deaths
+    if let Some(d) = seen.deaths.iter().rev().find(|d| d.effect == effect) {
+        return owner(KIND_DEATH, d.event, d.actor);
+    }
+    seen.weapon_fires
         .iter()
-        .rev()
-        .find(|d| d.effect == effect)
-        .map_or(0, |d| owner(KIND_DEATH, d.event, d.actor))
+        .find(|w| w.effect == effect)
+        .map_or(0, |w| owner(KIND_WEAPON_FIRE, w.serial, w.slot))
 }
 
 /// The owner of the op-system draw whose key's high word is `hi` (its low
@@ -825,18 +902,57 @@ pub fn encode_owners(o: &Owners) -> Vec<u8> {
     out
 }
 
+/// [`BTL_END_FORCED`] when a monster's script forced the battle's end, else 0.
+///
+/// Review (B160): the byte alone can't tell: the game's own end (`end_wait`) writes the end
+/// status there too (2 or 4 on a victory) as it moves [`BTL_PROCESS_STATUS`] to 0x18, so a boss
+/// killed last (Sinspawn Geneaux) was taken for a kept one. A value first seen while the battle
+/// is still before its closing steps is the script's; once taken it holds until the byte clears.
+fn end_forced_by_script(m: &impl Read, s: &mut State) -> u8 {
+    let raw = m.u8(BTL_END_FORCED);
+    if raw == 0 {
+        s.end_scripted = false;
+    } else if !s.end_scripted && m.u8(BTL_PROCESS_STATUS) < BTL_END_CLOSING {
+        s.end_scripted = true;
+    }
+    if s.end_scripted { raw } else { 0 }
+}
+
 /// Detects a monster that finished `MsSetDeath` (`+0xdcc == 2`) without calling `op_et_eff`
 /// (e.g. Sinspawn Geneaux, whose death pattern is 1), reading the game's `BtlChr` table strictly
 /// read-only so each battle slot maps directly to its own `g_ChrArray` character slot.
+///
+/// The death is held [`BOSS_DEATH_WAIT`] updates and dropped when the game forces the battle's
+/// end meanwhile ([`BTL_END_FORCED`]): that monster's death entry keeps its body for a cutscene.
 fn observe_boss_deaths(m: &impl Read, in_battle: bool, snap_update: u32, s: &mut State) {
     if !in_battle {
         s.boss_died = [false; MONSTER_SLOTS];
+        s.boss_pending = Default::default();
+        s.end_scripted = false;
         return;
     }
     let top = m.u32(BTL_CHR_TOP);
     if top == 0 {
         s.boss_died = [false; MONSTER_SLOTS];
+        s.boss_pending = Default::default();
+        s.end_scripted = false;
         return;
+    }
+    let forced = end_forced_by_script(m, s);
+    for offset in 0..MONSTER_SLOTS {
+        let Some(e) = s.boss_pending[offset] else { continue };
+        if forced != 0 {
+            if trace() || death_trace() {
+                eprintln!("fx-trace boss-ko actor={:#x} kept: the battle's end is forced ({forced})", e.a);
+            }
+            s.boss_pending[offset] = None;
+        } else if snap_update.wrapping_sub(e.update) > BOSS_DEATH_WAIT {
+            s.boss_pending[offset] = None;
+            // review (B160): stamped with the update it is let go on, as a fresh event is: the
+            // fade (`FadeActor`, `Update + 1`) would otherwise start 7 updates in the past and
+            // the body would pop to about 40% gone on its first frame
+            push(s, Event { update: snap_update.saturating_sub(1), ..e });
+        }
     }
     let update = snap_update.saturating_sub(1);
     for offset in 0..MONSTER_SLOTS {
@@ -846,6 +962,7 @@ fn observe_boss_deaths(m: &impl Read, in_battle: bool, snap_update: u32, s: &mut
         let ko = m.u8(at + BTL_KO_STATE);
         if present == 0 || ko == 0 {
             s.boss_died[offset] = false;
+            s.boss_pending[offset] = None;
             continue;
         }
         if ko != 2 || s.boss_died[offset] {
@@ -864,13 +981,13 @@ fn observe_boss_deaths(m: &impl Read, in_battle: bool, snap_update: u32, s: &mut
                 .any(|d| d.actor == i && snap_update.wrapping_sub(d.update) <= 8);
         if trace() || death_trace() {
             eprintln!(
-                "fx-trace boss-ko update={update} actor={i:#x} present={present} ko={ko} pattern={pattern} eff={eff_started} look={look} kind={kind} escaped={escaped} native={native_seen}"
+                "fx-trace boss-ko update={update} actor={i:#x} present={present} ko={ko} pattern={pattern} eff={eff_started} look={look} kind={kind} escaped={escaped} native={native_seen} forced={forced}"
             );
         }
         // Only genuine HP-0 deaths that disappear from the field without a native effect:
         // never escapes (`+0xdcd`), bribes/ejects/warps (`+0x701` / `+0x702 != 1`), or
         // stay-on-field story bosses (`+0x3f5 == 0`).
-        if native_seen || escaped != 0 || kind != 1 || look != 0 || pattern == 0 {
+        if native_seen || escaped != 0 || kind != 1 || look != 0 || pattern == 0 || forced != 0 {
             continue;
         }
         let chr = m.u32(at);
@@ -894,7 +1011,7 @@ fn observe_boss_deaths(m: &impl Read, in_battle: bool, snap_update: u32, s: &mut
             ],
             serial: 0,
         };
-        push(s, event);
+        s.boss_pending[offset] = Some(event);
     }
 }
 
@@ -915,11 +1032,14 @@ pub fn observe(shared: &Arc<Shared>) {
         let mut guard = state();
         let s = &mut *guard;
         s.seen.forget(snap.update);
+        s.seen.weapon_fires = read_weapon_fires(&m, snap.world.battle);
         observe_boss_deaths(&m, snap.world.battle, snap.update, s);
         let Some(frame) = frame else {
             return;
         };
-        let any = !s.seen.walks.is_empty() || !s.seen.deaths.is_empty();
+        let any = !s.seen.walks.is_empty()
+            || !s.seen.deaths.is_empty()
+            || !s.seen.weapon_fires.is_empty();
         let parts = if any {
             PartObjects::read(&m)
         } else {
@@ -1330,21 +1450,145 @@ mod tests {
         m.put(arm + BTL_DEATH_EFFECT_STARTED, &[1]);
         m.put(boss + BTL_KO_STATE, &[2]);
         observe_boss_deaths(&m, true, 102, &mut s);
+        // held while its death entry may still force the battle's end
+        assert!(s.events.is_empty());
+        for u in 103..=101 + BOSS_DEATH_WAIT {
+            observe_boss_deaths(&m, true, u, &mut s);
+            assert!(s.events.is_empty(), "update {u}");
+        }
+        observe_boss_deaths(&m, true, 102 + BOSS_DEATH_WAIT, &mut s);
         assert_eq!(s.events.len(), 1);
         let e = s.events.pop_front().unwrap();
-        assert_eq!((e.kind, e.update, e.slot, e.id, e.a, e.b, e.c, e.d), (EVENT_DEATH, 101, 15, 0x1066, 0x14, 1, 0, 0));
+        // stamped with the update it is let go on (the last finished one), not the KO's
+        assert_eq!(
+            (e.kind, e.update, e.slot, e.id, e.a, e.b, e.c, e.d),
+            (EVENT_DEATH, 101 + BOSS_DEATH_WAIT, 15, 0x1066, 0x14, 1, 0, 0)
+        );
         assert_eq!(e.position, [1.0, 2.0, 3.0]);
 
         // Subsequent updates do not fire again.
-        observe_boss_deaths(&m, true, 103, &mut s);
+        observe_boss_deaths(&m, true, 120, &mut s);
         assert!(s.events.is_empty());
 
         // Reinforcement / revive reuses slot 0x14 (ko returns to 0, then dies again).
         m.put(boss + BTL_KO_STATE, &[0]);
-        observe_boss_deaths(&m, true, 110, &mut s);
+        observe_boss_deaths(&m, true, 130, &mut s);
         m.put(boss + BTL_KO_STATE, &[2]);
-        observe_boss_deaths(&m, true, 111, &mut s);
+        observe_boss_deaths(&m, true, 131, &mut s);
+        observe_boss_deaths(&m, true, 140, &mut s);
         assert_eq!(s.events.len(), 1);
+    }
+
+    /// Review (B160): a held boss death is due on the update it is let go on, so the
+    /// Remastered fade (`Update + 1`, 16 updates) starts from a whole body, at any game speed.
+    #[test]
+    fn a_held_boss_death_is_due_when_it_is_let_go() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [0.0; 3]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 6280, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        // at ×4 a snapshot can skip updates: the KO is seen at 6281, the next look at 6290
+        observe_boss_deaths(&m, true, 6281, &mut s);
+        observe_boss_deaths(&m, true, 6290, &mut s);
+        let e = s.events.pop_front().expect("let go after the hold");
+        assert_eq!(e.update, 6289, "due on the last finished update, not the KO's 6280");
+        assert!(s.events.is_empty());
+    }
+
+    /// Lane B160: a boss whose death entry forces the battle's end (`BtlSetEndForced`: the
+    /// Oblitzerator, whose body the next cutscene uses) is kept: no fallback death, so no fade
+    /// and no pyreflies, whether the end is forced before its KO is seen or in the updates after.
+    #[test]
+    fn a_boss_that_forces_the_battles_end_is_kept() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [0.0; 3]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 100, &mut s);
+        // KO, then the death entry forces the end two updates later
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 101, &mut s);
+        observe_boss_deaths(&m, true, 102, &mut s);
+        m.put(BTL_END_FORCED, &[2]);
+        for u in 103..130 {
+            observe_boss_deaths(&m, true, u, &mut s);
+        }
+        assert!(s.events.is_empty());
+        assert!(s.boss_pending.iter().all(Option::is_none));
+
+        // forced already when the KO is seen: nothing either
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 200, &mut s);
+        for u in 201..230 {
+            observe_boss_deaths(&m, true, u, &mut s);
+        }
+        assert!(s.events.is_empty());
+
+        // leaving the battle drops a held death
+        m.put(BTL_END_FORCED, &[0]);
+        let mut s = State::default();
+        m.put(boss + BTL_KO_STATE, &[0]);
+        observe_boss_deaths(&m, true, 300, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 301, &mut s);
+        observe_boss_deaths(&m, false, 302, &mut s);
+        observe_boss_deaths(&m, true, 330, &mut s);
+        assert!(s.events.is_empty());
+    }
+
+    /// Review (B160): the game's own victory writes its end status into `END_FORCED` too
+    /// (`end_wait`, status 0x17 → 0x18). A boss killed last whose fallback death is still held
+    /// (Sinspawn Geneaux, live at ×4: "kept: the battle's end is forced (2)") is let go, not
+    /// kept; a script's forced end (status 1 or 2) still keeps it.
+    #[test]
+    fn the_games_own_battle_end_does_not_keep_a_boss() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [0.0; 3]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        m.put(BTL_PROCESS_STATUS, &[1]);
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 100, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 101, &mut s);
+        // the last foe is down: the end is known (2), then end_wait writes the victory (2)
+        m.put(BTL_PROCESS_STATUS, &[2]);
+        observe_boss_deaths(&m, true, 102, &mut s);
+        m.put(BTL_PROCESS_STATUS, &[BTL_END_CLOSING]);
+        m.put(BTL_END_FORCED, &[2]);
+        for u in 103..=101 + BOSS_DEATH_WAIT {
+            observe_boss_deaths(&m, true, u, &mut s);
+        }
+        observe_boss_deaths(&m, true, 102 + BOSS_DEATH_WAIT, &mut s);
+        assert_eq!(s.events.len(), 1, "the boss's death is let go");
+        assert!(!s.end_scripted);
+
+        // the same byte written while the battle still runs (status 2) is the script's
+        let mut m = Fake::default();
+        let boss = setup_btl_monster(&mut m, chr_base, top, 0x14, 15, 0x1066, [0.0; 3]);
+        m.put(boss + BTL_DEATH_PATTERN, &[1]);
+        m.put(boss + BTL_DEATH_KIND, &[1]);
+        m.put(BTL_PROCESS_STATUS, &[1]);
+        let mut s = State::default();
+        observe_boss_deaths(&m, true, 200, &mut s);
+        m.put(boss + BTL_KO_STATE, &[2]);
+        observe_boss_deaths(&m, true, 201, &mut s);
+        m.put(BTL_END_FORCED, &[2]);
+        m.put(BTL_PROCESS_STATUS, &[2]);
+        observe_boss_deaths(&m, true, 202, &mut s);
+        // and stays the script's when end_wait later rewrites it at 0x18
+        m.put(BTL_PROCESS_STATUS, &[BTL_END_CLOSING]);
+        for u in 203..230 {
+            observe_boss_deaths(&m, true, u, &mut s);
+        }
+        assert!(s.events.is_empty(), "a scripted end keeps the boss");
     }
 
     #[test]
@@ -1393,5 +1637,57 @@ mod tests {
         // Leaving battle resets boss_died so the next battle starts fresh.
         observe_boss_deaths(&m, false, 201, &mut s);
         assert_eq!(s.boss_died, [false; MONSTER_SLOTS]);
+    }
+
+    #[test]
+    fn weapon_fire_tags_root_child_and_particle_draws_with_character_slot() {
+        let mut m = Fake::default();
+        let (chr_base, top) = (0x0200_0000, 0x0300_0000);
+        // Lulu (battle actor 5) sits in g_ChrArray slot 4 with Firestrike effect 0x0001_0d05 at +0xe90.
+        let lulu = setup_btl_monster(&mut m, chr_base, top, 5, 4, 0x0005, [0.0; 3]);
+        let fire_id = eff_id(1, 0x0d, 5);
+        m.put(lulu + BTL_WEAPON_FIRE_EFF, &fire_id.to_le_bytes());
+
+        // Set up g_OpusBattle with root unit 3 (record 7 -> fire_id) and child unit 4 (parent 3, record 0).
+        let (battle, units_base) = (0x0400_0000u32, 0x0410_0000u32);
+        m.put(OPUS_BATTLE, &battle.to_le_bytes());
+        m.put(battle + 0x20, &units_base.to_le_bytes());
+        m.put(battle + 0x34, &16u16.to_le_bytes());
+        m.put(ET_EFF + 7 * 0x20, &fire_id.to_le_bytes());
+
+        let u3 = units_base + 3 * UNIT_SIZE;
+        m.put(u3, &1u32.to_le_bytes());
+        m.put(u3 + 0x14, &7u16.to_le_bytes());
+        m.put(u3 + 0x1c, &3u16.to_le_bytes());
+
+        let u4 = units_base + 4 * UNIT_SIZE;
+        let part_addr = OP_PARTS + 2 * OP_PART_SIZE;
+        let obj_addr = 0x0500_1200u32;
+        m.put(u4, &1u32.to_le_bytes());
+        m.put(u4 + 0x14, &0u16.to_le_bytes());
+        m.put(u4 + 0x1c, &3u16.to_le_bytes());
+        m.put(u4 + UNIT_PART, &part_addr.to_le_bytes());
+        m.put(part_addr + 0x30, &obj_addr.to_le_bytes());
+
+        let seen = Seen {
+            weapon_fires: read_weapon_fires(&m, true),
+            ..Default::default()
+        };
+        assert_eq!(seen.weapon_fires.len(), 1);
+        assert_eq!(seen.weapon_fires[0].slot, 4);
+
+        let w_root = owner_of(&m, &seen, u3);
+        let w_child = owner_of(&m, &seen, u4);
+        let parts = PartObjects::read(&m);
+        let w_part = parts.owner_of(&m, &seen, obj_addr);
+        assert_eq!(w_root >> 24, KIND_WEAPON_FIRE);
+        assert_eq!(w_root & 0xff, 4);
+        assert_eq!(w_child, w_root);
+        assert_eq!(w_part, w_root);
+
+        // Outside battle or after MsResetWeaponEffectAttribute clears +0xe90, no weapon fires are reported.
+        assert!(read_weapon_fires(&m, false).is_empty());
+        m.put(lulu + BTL_WEAPON_FIRE_EFF, &0u32.to_le_bytes());
+        assert!(read_weapon_fires(&m, true).is_empty());
     }
 }

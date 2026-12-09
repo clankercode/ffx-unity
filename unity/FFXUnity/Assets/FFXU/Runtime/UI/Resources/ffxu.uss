@@ -26,6 +26,7 @@
 .ui-item-icon { width: 17px; height: 20px; margin-right: 7px; flex-shrink: 0; }
 .ui-dimmer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(6,21,28,0.68); }
 .ui-pop { position: absolute; color: #f8e2ac; font-size: 30px; -unity-font-style: bold; -unity-text-outline-width: 1.5px; -unity-text-outline-color: #14272a; }
+/* Lane B154: blitzball player name tags (a3, kind 1/2) draw as free text over the pool, no box or border. */
 .ui-gauge { height: 4px; margin-top: 2px; margin-bottom: 7px; background-color: #345960; }
 .ui-gauge-fill { height: 4px; background-color: #84c8ba; }
 
@@ -152,3 +153,62 @@
 .unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; background-color: #4c777a; border-width: 0; border-radius: 3px; }
 .unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: #84c8ba; }
 .unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
+
+/* lane B154 (blitz-ui): the whole-pool radar, right middle (the game's own windows take the corners) */
+.blitz-radar {
+    position: absolute;
+    right: 1.5%;
+    top: 38%;
+    width: 18%;
+    min-width: 150px;
+    max-width: 260px;
+    padding: 6px 8px 8px 8px;
+    background-color: rgba(8, 20, 40, 0.62);
+    border-color: rgba(150, 210, 255, 0.55);
+    border-width: 1px;
+    border-radius: 10px;
+}
+.blitz-radar-head {
+    flex-direction: row;
+    justify-content: space-between;
+    margin-bottom: 4px;
+}
+.blitz-radar-score {
+    color: rgb(240, 246, 255);
+    font-size: 20px;
+    -unity-font-style: bold;
+}
+.blitz-radar-clock {
+    color: rgb(190, 225, 255);
+    font-size: 18px;
+}
+.blitz-radar-plot {
+    width: 100%;
+    min-height: 120px;
+}
+/* Classic: the game's square look, no rounding or blue glass */
+.blitz-radar-classic {
+    border-radius: 0;
+    background-color: rgba(0, 0, 0, 0.55);
+    border-color: rgba(255, 255, 255, 0.6);
+}
+/* lane B154: a window the game draws without a plate (its kinds 1 and 2: names, logs, prompts, subtitles):
+   bare text, outlined and shadowed so it reads over any scene */
+.ui-panel.message-bare {
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0;
+    border-top-width: 0;
+    padding: 2px 6px 2px 6px;
+}
+/* lane B154: the soft band behind a bare line (Remastered): a feathered dark shade, no edges, no plate */
+.message-band {
+    position: absolute; /* reach and 9-slice set in code (MessageView.BandOutsetX/Y, BandFeather) */
+    -unity-background-image-tint-color: rgba(255, 255, 255, 1);
+    -unity-background-scale-mode: stretch-to-fill;
+}
+.message-bare Label {
+    color: #f4f5ec;
+    -unity-text-outline-width: 1.5px;
+    -unity-text-outline-color: rgba(8, 24, 34, 0.95);
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+}

@@ -92,6 +92,10 @@ namespace FFXU.Runtime.UI
         private readonly Action<int> _clearTap;
         private readonly Func<bool> _skipMovie;
         private double _speedNoticeUntil;
+        // lane B163: game speed ×1 while one of the game's timed mini-games runs
+        private readonly MinigameSpeed _minigame = new MinigameSpeed();
+        internal MinigameSpeed Minigame => _minigame;
+        internal const string MinigameNotice = "Game speed ×1 for the mini-game";
         private const double SpeedNoticeSeconds = 1.5;
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private GameHost _host;
@@ -473,6 +477,26 @@ namespace FFXU.Runtime.UI
             Shown(_speedNotice, true);
             _speedNoticeUntil = Time.realtimeSinceStartupAsDouble + SpeedNoticeSeconds;
         }
+        /// <summary>Lane B163: the game's speed drops to ×1 while a timed mini-game runs and comes back afterwards
+        /// (<see cref="MinigameSpeed"/>). A cutscene skip owns the speed while it runs; the saved setting is never written.</summary>
+        private void TickMinigame(FfxGame game, double now)
+        {
+            if (game == null || !game.IsRunning) { _minigame.Reset(); return; }
+            if (_skip.Active) return;
+            uint state = game.MinigameState();
+            int reason = (int)(state & 0xff);
+            var action = _minigame.Tick(reason, game.Speed, now, out double target);
+            if (action == MinigameSpeed.Action.None) return;
+            game.SetSpeed(target);
+            Debug.Log(action == MinigameSpeed.Action.Drop
+                ? $"ffx minigame: x1 for {MinigameSpeed.ReasonName(reason)} (state 0x{state:x8}), player speed x{_minigame.Saved:0.##} kept"
+                : $"ffx minigame: over, speed back to x{target:0.##}");
+            if (action == MinigameSpeed.Action.Drop) Ui.Text(_speedNotice, MinigameNotice);
+            else Ui.Text(_speedNotice, UserSettings.SpeedNotices[UserSettings.SpeedIndex(target)]);
+            Shown(_speedNotice, true);
+            _speedNoticeUntil = now + SpeedNoticeSeconds * (action == MinigameSpeed.Action.Drop ? 2 : 1);
+        }
+
         /// <summary>The open menu's response to one frame's presses (no device or game access: testable).</summary>
         internal void HandleOpenInput(in MenuKeys i)
         {
@@ -599,6 +623,7 @@ namespace FFXU.Runtime.UI
             }
             else if (!s.Menus.EscMenu) _warnedIggy = false;
             _options.Tick(_open, now);
+            TickMinigame(game, now);
             if (_speedNoticeUntil > 0 && (now >= _speedNoticeUntil || _open)) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
             if (!_open)

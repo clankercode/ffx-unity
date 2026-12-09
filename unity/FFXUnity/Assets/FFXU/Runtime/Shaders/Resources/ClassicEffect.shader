@@ -1,7 +1,7 @@
 // Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/EffectDrawView.cs.
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
 // (see THIRD-PARTY-NOTICES.md). Changes for Unity: HLSL and captured hardware blend states; the blend between
-// updates above 1x (lane B27).
+// updates above 1x (lane B27); texture videos (lane B163).
 Shader "FFXU/Classic/Effect"
 {
     Properties {
@@ -19,6 +19,7 @@ Shader "FFXU/Classic/Effect"
         [Enum(UnityEngine.Rendering.BlendMode)] _DstAlpha("Alpha destination", Float) = 10
         [Enum(UnityEngine.Rendering.BlendOp)] _AlphaOp("Alpha operation", Float) = 0
         _ColorMask("Write mask", Float) = 15
+        _TexSrgb("Texture is sRGB (a movie picture)", Float) = 0
     }
     SubShader {
         Tags { "RenderPipeline"="UniversalPipeline" }
@@ -40,7 +41,7 @@ Shader "FFXU/Classic/Effect"
             TEXTURE2D(_Tex);
             TEXTURE2D_X(_ffx_effect_copy);
             CBUFFER_START(UnityPerMaterial)
-            float _Form,_AddressU,_AddressV;
+            float _Form,_AddressU,_AddressV,_TexSrgb;
             CBUFFER_END
             // Lane B27: above 1x the effects move between the game's updates on the GPU. Each vertex carries where its
             // blend starts (TEXCOORD1, TEXCOORD2: the capture before's position and colour, or its own when it has no
@@ -79,9 +80,14 @@ Shader "FFXU/Classic/Effect"
                     float2 uv=float2(i.uv.x,1-i.uv.y);
                     if (_AddressU<1.5 && _AddressV<1.5) t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearRepeat,uv);
                     else t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearClamp,float2(Address(uv.x,_AddressU),Address(uv.y,_AddressV)));
+                    // lane B163: a movie picture (the texture videos) is an sRGB texture, read back as linear values;
+                    // the file textures are raw bytes, which this pass blends as they are
+                    if (_TexSrgb>.5) t.rgb=LinearToSRGB(t.rgb);
                 #endif
                 float4 c=t*i.c*2;
-                if (_Form==1) c.rgb=c.a*min(c.rgb,1);
+                // lane B163: a texture video (vfxtexturevideo.fx): the movie's colour, tinted by the vertex colour, opaque
+                if (_Form==4) c=float4(t.rgb*saturate(i.c.rgb),1);
+                else if (_Form==1) c.rgb=c.a*min(c.rgb,1);
                 else if (_Form==2) c=float4(2*i.c.a*i.c.rgb,i.c.a);
                 else if (_Form==3) c=float4(2*i.c.a*i.c.rgb,2*i.c.a);
                 c=saturate(c);

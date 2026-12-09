@@ -2906,8 +2906,22 @@ public sealed class IntroFireTests
         Assert.That(FireCatalogue.TryMatch("sins06", 8, out _), Is.False);
         Assert.That(FireCatalogue.TryMatch("bika04", 13, out _), Is.False);
         Assert.That(FireCatalogue.TryMatch("klyt09", 2, out _), Is.False);
-        Assert.That(FireCatalogue.TryMatch("klyt10", 13, out _), Is.False);
-        Assert.That(FireCatalogue.TryMatch("klyt10", 14, out _), Is.False);
+        // klyt10 p12/p13/p14 (doorway) and p15/p16 (massive fire pit) are catalogued as FireWall; p28 remains excluded.
+        Assert.That(FireCatalogue.TryMatch("klyt10", 12, out var klyt10P12), Is.True);
+        Assert.That(klyt10P12.Type, Is.EqualTo(FireType.FireWall));
+        Assert.That(klyt10P12.HideOnly, Is.False);
+        Assert.That(FireCatalogue.TryMatch("klyt10", 13, out var klyt10P13), Is.True);
+        Assert.That(klyt10P13.Type, Is.EqualTo(FireType.FireWall));
+        Assert.That(klyt10P13.HideOnly, Is.True);
+        Assert.That(FireCatalogue.TryMatch("klyt10", 14, out var klyt10P14), Is.True);
+        Assert.That(klyt10P14.Type, Is.EqualTo(FireType.FireWall));
+        Assert.That(klyt10P14.HideOnly, Is.True);
+        Assert.That(FireCatalogue.TryMatch("klyt10", 15, out var klyt10P15), Is.True);
+        Assert.That(klyt10P15.Type, Is.EqualTo(FireType.FireWall));
+        Assert.That(klyt10P15.HideOnly, Is.False);
+        Assert.That(FireCatalogue.TryMatch("klyt10", 16, out var klyt10P16), Is.True);
+        Assert.That(klyt10P16.Type, Is.EqualTo(FireType.FireWall));
+        Assert.That(klyt10P16.HideOnly, Is.True);
         Assert.That(FireCatalogue.TryMatch("klyt10", 28, out _), Is.False);
     }
 

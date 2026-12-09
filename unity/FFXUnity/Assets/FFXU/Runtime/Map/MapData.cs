@@ -18,6 +18,37 @@ namespace FFXU.Runtime.RoomMap
         public int Kind(int triangle) => Triangles[triangle * 7 + 6] & 0x7f;
         /// <summary>Whether the player can never stand on it (kinds 1 and 14, ffx-rust's Sg_IdMatchChr).</summary>
         public bool Blocked(int triangle) { int k = Kind(triangle); return k == 1 || k == 14; }
+
+        /// <summary>The first walk-mesh switch kind: kinds 0x30..0x3f stand for what the game's kind map holds.</summary>
+        public const int FirstSwitchKind = 0x30;
+        /// <summary>How many switch kinds there are (0x30..0x3f).</summary>
+        public const int SwitchKinds = 16;
+
+        /// <summary>Whether <paramref name="kind"/> is a switch kind (0x30..0x3f).</summary>
+        public static bool IsSwitchKind(int kind) => kind >= FirstSwitchKind && kind < FirstSwitchKind + SwitchKinds;
+
+        /// <summary>
+        /// Lane B167: whether a triangle of <paramref name="kind"/> keeps the player out, as <c>Sg_IdMatchChr</c>
+        /// (<c>0x0083e4e0</c>) decides: 1 and 14 do; 2 (everyone but the player), 13 (chocobos) and the rest do not;
+        /// a switch kind (0x30..0x3f) stands for its entry in <paramref name="kindMap"/> (the game's
+        /// <c>g_ChrIdMapTable</c> for 0x30..0x3f, a whole word, followed again). Scripts set those entries to open and
+        /// close parts of a room. Without a map a switch kind is open (the map change clears every entry to 0).
+        /// </summary>
+        public static bool KindBlocksPlayer(uint kind, uint[]? kindMap)
+        {
+            // The game follows a chain without a limit; a chain longer than the 16 switch kinds is a loop.
+            for (int step = 0; step <= SwitchKinds; step++)
+            {
+                if (kind == 1 || kind == 14) return true;
+                if (kind < FirstSwitchKind || kind >= FirstSwitchKind + SwitchKinds) return false;
+                if (kindMap == null || kindMap.Length < SwitchKinds) return false;
+                kind = kindMap[kind - FirstSwitchKind];
+            }
+            return false;
+        }
+
+        /// <summary>Lane B167: <see cref="Blocked(int)"/> with switch kinds resolved through <paramref name="kindMap"/>.</summary>
+        public bool Blocked(int triangle, uint[]? kindMap) => KindBlocksPlayer((uint)Kind(triangle), kindMap);
     }
 
     /// <summary>Where the party arrives in the room (Unity space).</summary>

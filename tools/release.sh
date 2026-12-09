@@ -140,6 +140,14 @@ checks=(
     # Retried once on failure, and report-only if both tries fail only the timing gate while x-boss is busy/held.
     "menu-open|x-boss|--selftest-pc-menu-bench --devsave=7 --language=en --assume-focus --pc-menu-gate-ms=6"
 )
+# FFXU_RELEASE_BOX=x-boss (or x-left) runs every check on that one box, e.g. when the other box's run slots are all
+# taken by lane runs (the owner, 2026-12-08: building and checking on x-boss is fine). xleft.sh queues them there.
+if [[ -n ${FFXU_RELEASE_BOX:-} ]]; then
+    for i in "${!checks[@]}"; do
+        IFS='|' read -r c_name _ c_args <<< "${checks[$i]}"
+        checks[$i]="$c_name|$FFXU_RELEASE_BOX|$c_args"
+    done
+fi
 
 # what can be reused: native_plan is run, install or skip; editmode_plan is run or skip
 native_plan=run editmode_plan=run why_native="" why_editmode=""

@@ -1,0 +1,318 @@
+/* FFXU (lane B150, party-picker): the member select / "use on whom" cards and the pages' member strip.
+   Remastered teal glass by default; .picker-classic is the PS2 navy look. */
+
+.picker-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    justify-content: center;
+    align-items: center;
+}
+
+.picker-panel {
+    position: relative;
+    width: 94%;
+    max-width: 1720px;
+    max-height: 92%;
+    padding: 12px 18px 10px 18px;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.picker-header {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom-width: 1px;
+    border-bottom-color: #345960;
+}
+
+.picker-title {
+    margin: 0;
+    padding: 0;
+    font-size: 22px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    white-space: nowrap;
+}
+
+.picker-prompt {
+    margin: 0 0 0 14px;
+    padding: 2px 10px;
+    font-size: 16px;
+    color: #c9e6dc;
+    white-space: nowrap;
+}
+
+.picker-cards {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    flex-shrink: 1;
+    min-height: 0;
+}
+
+/* ---- one member ---- */
+.picker-card {
+    flex-direction: column;
+    flex-shrink: 0;
+    margin-bottom: 10px;
+    padding: 6px 8px 8px 8px;
+    border-width: 1px;
+    border-bottom-width: 3px;
+    border-color: rgba(52, 89, 96, 0.55);
+    border-bottom-color: rgba(0, 0, 0, 0);
+    border-radius: 4px;
+    background-color: rgba(11, 30, 38, 0.72);
+}
+
+.picker-card-active {
+    background-color: rgba(20, 62, 71, 0.72);
+    border-color: rgba(94, 158, 154, 0.55);
+}
+
+.picker-card:hover {
+    background-color: #27535b;
+    border-color: #77b9ad;
+}
+
+.picker-card-cursor,
+.picker-card-cursor:hover {
+    border-color: #ff9e47;
+    border-bottom-color: #ff9e47;
+    background-color: #214a52;
+}
+
+.picker-card-greyed,
+.picker-card-greyed:hover {
+    opacity: 0.45;
+    background-color: rgba(22, 30, 34, 0.65);
+    border-color: rgba(80, 96, 100, 0.45);
+}
+
+.picker-card-cursor.picker-card-greyed,
+.picker-card-cursor.picker-card-greyed:hover {
+    border-color: #ff9e47;
+    border-bottom-color: #ff9e47;
+}
+
+.picker-model {
+    width: 100%;
+    height: 220px;
+    margin-bottom: 6px;
+    border-radius: 3px;
+    background-color: rgb(10, 30, 40);
+}
+
+.picker-name {
+    margin: 0;
+    padding: 0;
+    font-size: 18px;
+    color: #f2f7f3;
+    -unity-font-style: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.picker-level {
+    margin: 0 0 4px 0;
+    padding: 0;
+    font-size: 13px;
+    color: #9fd0c4;
+    white-space: nowrap;
+}
+
+.picker-hp,
+.picker-mp {
+    margin: 2px 0 0 0;
+    padding: 0;
+    font-size: 14px;
+    color: #dcebe5;
+    white-space: nowrap;
+}
+
+.picker-bar {
+    height: 4px;
+    margin-top: 2px;
+    border-radius: 2px;
+    background-color: rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+}
+
+.picker-hp-bar {
+    height: 100%;
+    background-color: #7ee3a6;
+}
+
+.picker-mp-bar {
+    height: 100%;
+    background-color: #7eb8ff;
+}
+
+.picker-footer {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    padding-top: 8px;
+    border-top-width: 1px;
+    border-top-color: #345960;
+}
+
+.picker-hint {
+    margin: 0;
+    padding: 0;
+    font-size: 14px;
+    color: #9fc8bf;
+}
+
+.picker-back {
+    margin: 0;
+    padding: 4px 16px;
+    font-size: 15px;
+    color: #e8f3ef;
+    background-color: rgba(20, 52, 60, 0.92);
+    border-width: 1px;
+    border-color: #5e9e9a;
+    border-radius: 3px;
+}
+
+.picker-back:hover {
+    background-color: #2d6670;
+}
+
+/* ---- member strip (a page's top) ---- */
+.picker-strip {
+    flex-direction: row;
+    align-items: flex-end;
+    flex-shrink: 0;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom-width: 1px;
+    border-bottom-color: #345960;
+}
+
+.picker-strip-item {
+    flex-direction: column;
+    align-items: center;
+    margin-right: 6px;
+    padding: 3px;
+    border-width: 1px;
+    border-color: rgba(52, 89, 96, 0.55);
+    border-radius: 3px;
+    background-color: rgba(11, 30, 38, 0.72);
+}
+
+.picker-strip-item:hover {
+    background-color: #27535b;
+    border-color: #77b9ad;
+}
+
+.picker-strip-model {
+    width: 44px;
+    height: 64px;
+    background-color: rgb(10, 30, 40);
+}
+
+.picker-strip-name {
+    margin: 0;
+    padding: 0;
+    font-size: 11px;
+    color: #cfe5de;
+    white-space: nowrap;
+}
+
+.picker-strip-current,
+.picker-strip-current:hover {
+    border-color: #ff9e47;
+    background-color: #214a52;
+}
+
+.picker-strip-current .picker-strip-model {
+    width: 84px;
+    height: 122px;
+}
+
+.picker-strip-current .picker-strip-name {
+    font-size: 14px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+}
+
+/* ---- Classic (PS2 navy) ---- */
+.picker-classic .ui-panel {
+    background-color: rgba(10, 14, 40, 0.94);
+    border-color: #8a8fb8;
+    border-top-color: #c9cde8;
+    border-radius: 0;
+}
+
+.picker-classic .picker-header,
+.picker-classic .picker-footer {
+    border-color: #5a5f88;
+}
+
+.picker-classic .picker-title {
+    color: #fff27a;
+}
+
+.picker-classic .picker-prompt,
+.picker-classic .picker-hint,
+.picker-classic .picker-level {
+    color: #c9cde8;
+}
+
+.picker-classic .picker-card,
+.picker-classic .picker-strip-item {
+    border-radius: 0;
+    background-color: rgba(10, 14, 42, 0.82);
+    border-color: #3a3f6b;
+}
+
+.picker-classic .picker-card-active {
+    background-color: rgba(24, 42, 102, 0.82);
+    border-color: #6b7ab8;
+}
+
+.picker-classic .picker-card:hover,
+.picker-classic .picker-strip-item:hover {
+    background-color: rgba(42, 52, 120, 0.9);
+    border-color: #a9b0db;
+}
+
+.picker-classic .picker-card-cursor,
+.picker-classic .picker-card-cursor:hover,
+.picker-classic .picker-strip-current,
+.picker-classic .picker-strip-current:hover {
+    border-color: #ff9e47;
+    background-color: rgba(36, 50, 130, 0.92);
+}
+
+.picker-classic .picker-card-greyed,
+.picker-classic .picker-card-greyed:hover {
+    opacity: 0.45;
+    background-color: rgba(18, 20, 36, 0.8);
+}
+
+.picker-classic .picker-model,
+.picker-classic .picker-strip-model {
+    border-radius: 0;
+    background-color: rgb(10, 14, 42);
+}
+
+.picker-classic .picker-strip,
+.picker-strip.picker-classic {
+    border-bottom-color: #5a5f88;
+}
+
+.picker-classic .picker-back {
+    border-radius: 0;
+    background-color: rgba(18, 24, 70, 0.95);
+    border-color: #8a8fb8;
+}

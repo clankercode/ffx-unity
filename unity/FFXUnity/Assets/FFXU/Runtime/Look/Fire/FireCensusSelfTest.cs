@@ -42,7 +42,9 @@ namespace FFXU.Runtime.Looks.Fire
         private bool _done;
         /// <summary>Lane B136: compare each fire's Classic and Remastered pixels on screen (off with --fire-census-no-screen).</summary>
         private bool _screen = true;
-        private readonly FireSource[] _srcBuf = new FireSource[1 + FireDetector.MaxDetected];
+        private (Vector3 From, Vector3 At)? _fireCam;
+        private float _fireCamFov = 45f;
+        private readonly FireSource[] _srcBuf = new FireSource[1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources];
 
         internal static void Install(FireRuntime runtime)
         {
@@ -103,6 +105,31 @@ namespace FFXU.Runtime.Looks.Fire
             }
             test._dumpDraws = GameSettings.Flag("fire-census-dump-draws");
             test._screen = !GameSettings.Flag("fire-census-no-screen");
+            if (ParseFireCam(GameSettings.Arg("fire-cam"), out var cam, out float fov))
+            {
+                test._fireCam = cam;
+                test._fireCamFov = fov;
+            }
+        }
+
+        private static bool ParseFireCam(string? arg, out (Vector3 From, Vector3 At) cam, out float fov)
+        {
+            cam = default;
+            fov = 45f;
+            if (string.IsNullOrEmpty(arg)) return false;
+            var p = arg!.Split(',');
+            if (p.Length < 6) return false;
+            if (!float.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float fx)
+                || !float.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float fy)
+                || !float.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float fz)
+                || !float.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx)
+                || !float.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float ty)
+                || !float.TryParse(p[5], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
+                return false;
+            if (p.Length >= 7 && float.TryParse(p[6], NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && f >= 10f && f <= 120f)
+                fov = f;
+            cam = (new Vector3(fx, fy, fz), new Vector3(tx, ty, tz));
+            return true;
         }
 
         private static bool ParseInt(string s, out int v)
@@ -254,7 +281,12 @@ namespace FFXU.Runtime.Looks.Fire
                     ulong vfxBypassed = 0;
                     bool hadCtrl = snap.World.PlayerControl;
 
-                    // Phase 1: Stand still in Game camera.
+                    // Phase 1: Stand still in Game camera (or dev --fire-cam override for targeted shots).
+                    if (_fireCam is { } fc && world != null)
+                    {
+                        world.CloseUpFov = _fireCamFov;
+                        world.CloseUp = fc;
+                    }
                     double tGameEnd = tStart + _dwellSeconds;
                     while (!Late() && Time.realtimeSinceStartupAsDouble < tGameEnd)
                     {
@@ -594,6 +626,7 @@ namespace FFXU.Runtime.Looks.Fire
             }
             finally
             {
+                if (StateView3D.Instance is { } w) { w.CloseUp = null; w.CloseUpFov = 30f; }
                 FireLook.Override = null;
                 FireReplacement.CensusHide = FireReplacement.CensusHideMode.None;
                 FireDetector.LegacyDetection = false;
@@ -624,8 +657,28 @@ namespace FFXU.Runtime.Looks.Fire
             var camera = StateView3D.ClassicCamera;
             if (camera == null) { if (paused) host.Game.SetPaused(false); yield break; }
 
-            // the boxes come from the game's own draws of each fire in the frozen capture
-            var boxes = MeasureClassicDrawBounds(draw, expectedIds);
+            // the boxes come from the game's own draws of each fire (including co-located HideOnly layers) in the frozen capture
+            var partnerToPrimary = new Dictionary<string, string>(StringComparer.Ordinal);
+            var targetWithPartners = new HashSet<string>(expectedIds, StringComparer.Ordinal);
+            const float PartnerRadiusSq = 6.0f * 6.0f;
+            for (int i = 0; i < fpEntries.Count; i++)
+            {
+                var fe = fpEntries[i];
+                if (!fe.IsActive) continue;
+                string fid = $"{levelKey}-fp{fe.EntryIndex}";
+                if (!expectedIds.Contains(fid)) continue;
+                for (int q = 0; q < fpEntries.Count; q++)
+                {
+                    if (q == i) continue;
+                    var other = fpEntries[q];
+                    if (!other.IsActive || (other.Pos - fe.Pos).sqrMagnitude > PartnerRadiusSq) continue;
+                    if (!FireCatalogue.TryMatch(levelKey, other.ProgIndex, out var oRule) || !oRule.HideOnly) continue;
+                    string oid = $"{levelKey}-fp{other.EntryIndex}";
+                    partnerToPrimary[oid] = fid;
+                    targetWithPartners.Add(oid);
+                }
+            }
+            var boxes = MeasureClassicDrawBounds(draw, targetWithPartners, partnerToPrimary);
             int width = Screen.width, height = Screen.height;
 
             // the Remastered fires; the room with their light but no flames (Remastered is compared with this, so
@@ -753,7 +806,8 @@ namespace FFXU.Runtime.Looks.Fire
             return true;
         }
 
-        private static Dictionary<string, (Vector3 Min, Vector3 Max)> MeasureClassicDrawBounds(EffectDrawView draw, IEnumerable<string> targetIds)
+        private static Dictionary<string, (Vector3 Min, Vector3 Max)> MeasureClassicDrawBounds(EffectDrawView draw,
+            IEnumerable<string> targetIds, Dictionary<string, string>? aliasToPrimary = null)
         {
             var wanted = new HashSet<string>(targetIds, StringComparer.Ordinal);
             var bounds = new Dictionary<string, (Vector3 Min, Vector3 Max)>(StringComparer.Ordinal);
@@ -765,13 +819,14 @@ namespace FFXU.Runtime.Looks.Fire
                 if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0) continue;
                 string? id = draw.IdOf(i);
                 if (id == null || !wanted.Contains(id)) continue;
+                string key = aliasToPrimary != null && aliasToPrimary.TryGetValue(id, out var primary) ? primary : id;
                 int end = Math.Min(d.First + d.Vertices, vertLimit);
                 for (int v = d.First; v < end; v++)
                 {
                     var p = frame.Positions[v];
                     if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(frame.Colours[v])) continue;
                     if (Mathf.Abs(p.x) > 1e4f || Mathf.Abs(p.y) > 1e4f || Mathf.Abs(p.z) > 1e4f) continue;
-                    bounds[id] = bounds.TryGetValue(id, out var b) ? (Vector3.Min(b.Min, p), Vector3.Max(b.Max, p)) : (p, p);
+                    bounds[key] = bounds.TryGetValue(key, out var b) ? (Vector3.Min(b.Min, p), Vector3.Max(b.Max, p)) : (p, p);
                 }
             }
             return bounds;

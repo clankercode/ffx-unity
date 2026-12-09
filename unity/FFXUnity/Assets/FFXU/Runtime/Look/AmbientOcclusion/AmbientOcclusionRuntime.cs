@@ -18,10 +18,14 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
         private static readonly int ApplySlot = LiveLookProfile.Register("FFXU.LiveLook.AmbientOcclusion");
         private static bool? _override;
         private static bool _configured = AmbientOcclusionSettings.DefaultEnabled;
+        private static bool _roomSuppressed;
         private static UniversalRenderPipelineAsset? _lastUrp;
 
-        /// <summary>Whether SSAO is active right now (always false in Classic).</summary>
+        /// <summary>Whether SSAO is active right now (always false in Classic or in undressed rebuilt 2D rooms).</summary>
         public static bool Active { get; private set; }
+
+        /// <summary>Lane B149: true while an undressed rebuilt 2D room suppresses SSAO to avoid depth-card grime/halos.</summary>
+        public static bool RoomSuppressed => _roomSuppressed;
 
         /// <summary>Fired when <see cref="Active"/> changes.</summary>
         public static event Action<bool>? Changed;
@@ -65,11 +69,25 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             ApplyActive(urp ?? _lastUrp);
         }
 
+        /// <summary>
+        /// Lane B149: suppresses URP's DepthNormals SSAO while an undressed painted 2D room is drawn rebuilt in 3D.
+        /// Painted 2D layers already carry hand-painted AO and are flat cards at discrete painter depths (10 z), so
+        /// screen-space AO invents dark grime on archways, pillars, crates and boots; turning the feature off lets URP
+        /// fall back to CopyDepth so water still reads real floor depth while saving the DepthNormals + SSAO GPU pass.
+        /// </summary>
+        internal static void SetRoomSuppressed(bool suppressed, UniversalRenderPipelineAsset? urp = null)
+        {
+            if (_roomSuppressed == suppressed) return;
+            _roomSuppressed = suppressed;
+            ApplyActive(urp ?? _lastUrp);
+        }
+
         /// <summary>Tests: resets static state without touching persisted settings.</summary>
         internal static void ResetForTest()
         {
             _override = null;
             _configured = AmbientOcclusionSettings.DefaultEnabled;
+            _roomSuppressed = false;
             _lastUrp = null;
             Active = false;
             Changed = null;
@@ -77,7 +95,7 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
 
         private static bool ApplyActive(UniversalRenderPipelineAsset? urp)
         {
-            bool want = AmbientOcclusionSettings.Effective(_override ?? _configured, LiveLook.Classic);
+            bool want = !_roomSuppressed && AmbientOcclusionSettings.Effective(_override ?? _configured, LiveLook.Classic);
             var feature = FindFeature(urp);
             if (feature != null && feature.isActive != want)
                 feature.SetActive(want);
