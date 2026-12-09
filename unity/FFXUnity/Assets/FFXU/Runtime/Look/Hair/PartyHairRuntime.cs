@@ -168,7 +168,7 @@ namespace FFXU.Runtime.Looks.Hair
                 {
                     var f = actors[i];
                     var a = f.Actor;
-                    if (!f.Shown || a.Hidden != 0 || a.Parent >= 0 || a.Alpha <= 0.01f) continue;
+                    if (!f.Shown || a.Hidden != 0 || a.Parent >= 0 || a.Alpha <= 0.01f || world.IsSlotPetrified(a.Slot)) continue;
 
                     var model = world.ActorModel(a.Slot);
                     if (model == null) continue;
