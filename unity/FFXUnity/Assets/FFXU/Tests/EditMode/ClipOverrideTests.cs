@@ -101,6 +101,48 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(ReferenceEquals(native.GetType(), ClipOverrides.Native.GetType()));
         }
 
+        [Test]
+        public void MalformedClipFilesAreRefusedWithAReason()
+        {
+            string One(string rotations) => "{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":1,\"tracks\":[{\"bone\":\"Hips\",\"rotations\":" + rotations + "}]}";
+            Assert.IsNotNull(AnimClip.Parse(One("[0,0,0,1]"), "ok", out var ok), ok);
+            var bad = new (string Json, string Why)[]
+            {
+                (One("[NaN,0,0,1]"), "NaN"), (One("[Infinity,0,0,1]"), "infinity"),
+                (One("[1e39,0,0,1]"), "a number too large for a float"), (One("[0,0,0,0]"), "a zero quaternion"),
+                (One("[0,0,0,2.5]"), "not a unit turn"), (One("[[0,0,0,1]]"), "a nested array"),
+                (One("[0,0,0]"), "a short track"), (One("[0,0,0,1,0,0,0,1]"), "a long track"),
+                (One("[\"0\",0,0,1]"), "a number in quotes"), (One("[0,0,0,1e]"), "a broken number"), (One("[0,0,0,1,]"), "a trailing comma"),
+                ("{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":99999999999,\"tracks\":[]}", "a frame count too large for an int"),
+                ("{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":1,\"tracks\":[null]}", "an empty track"),
+                ("{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":1,\"tracks\":[{\"bone\":\"Hips\",\"rotations\":null}]}", "no rotations"),
+                ("{\"format\":1,\"rig\":\"person\",\"fps\":1e39,\"frames\":1,\"tracks\":[{\"bone\":\"Hips\",\"rotations\":[0,0,0,1]}]}", "fps too large"),
+                ("{\"format\":1,\"rig\":\"person\",\"fps\":30,\"frames\":1,\"tracks\":[{\"bone\":\"Hips\",\"rotations\":[0,0,0,1]}],\"hips_position\":[1e39,0,0]}", "a place too large"),
+                ("[]", "an array"), ("\"x\"", "a string"), ("5", "a number"), ("", "nothing"), ("{", "cut short"),
+                ("{}{}", "two objects"), (One("[0,0,0,1]") + "x", "trailing text"),
+            };
+            foreach (var (json, why) in bad)
+            {
+                AnimClip? clip = null;
+                string error = "";
+                Assert.DoesNotThrow(() => clip = AnimClip.Parse(json, "bad", out error), why);
+                Assert.IsNull(clip, why + ": refused");
+                Assert.That(error, Is.Not.Empty, why + ": with a reason");
+            }
+        }
+
+        [Test]
+        public void ADeeplyNestedClipFileIsRefusedNotFatal()
+        {
+            // a clip nests four deep at most; this is a million (JsonUtility is native, and recursive)
+            string json = "{\"format\":1,\"x\":" + new string('[', 1_000_000) + new string(']', 1_000_000) + "}";
+            AnimClip? clip = null;
+            string error = "";
+            Assert.DoesNotThrow(() => clip = AnimClip.Parse(json, "deep", out error));
+            Assert.IsNull(clip);
+            Assert.That(error, Is.Not.Empty);
+        }
+
         // ---- the sampler ----
 
         [Test]
