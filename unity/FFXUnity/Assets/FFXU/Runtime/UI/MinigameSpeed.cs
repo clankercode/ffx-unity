@@ -73,7 +73,7 @@ namespace FFXU.Runtime.UI
             3 => "a booster map",
             4 => "booster magic",
             5 => "a game clock",
-            6 => "a blitzball match",
+            6 => "a blitzball match", // off since lane B190: blitzball runs at the player's speed
             7 => "a challenge loop",
             8 => "a patrol",
             9 => "the conveyor",
