@@ -2268,6 +2268,8 @@ namespace FFXU.Runtime
         }
         internal sealed class BoneDriver
         {
+            /// <summary>Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> restores skipping rigid parts on mixed skinned+rigid models.</summary>
+            internal static bool LegacySkipMixedRigid = GameSettings.Flag("missing-geo-legacy");
             private readonly (Transform Target, int Parent, int Element, Matrix4x4 RestMatrix, Matrix4x4 RetargetOffset, bool HasOffset)[] _bones;
             private readonly Dictionary<Transform, int> _boneElements = new();
             private readonly (Transform Target, int Model, Matrix4x4 ParentInv)[] _rigid;
@@ -2395,27 +2397,33 @@ namespace FFXU.Runtime
                         HasRetargetOffset = _bones[i].HasOffset ? (byte)1 : (byte)0,
                     };
                 }
-                _rigid = _bones.Length == 0 ? BuildRigid(root, instance.Parts) : Array.Empty<(Transform, int, Matrix4x4)>();
+                // Lane B159: mixed skinned+rigid models (32 models including m133 Crane, m110 Oblitzerator, m111, m131,
+                // m132, s006/s024/s026..s028) carry both a SkinnedMeshRenderer and rigid MeshRenderers driven by
+                // Models[id].Base. Always build rigid entries for non-skinned parts.
+                _rigid = (_bones.Length == 0 || !LegacySkipMixedRigid)
+                    ? BuildRigid(root, instance.Parts)
+                    : Array.Empty<(Transform, int, Matrix4x4)>();
             }
             internal bool TryMappedElement(Transform bone, out int element) => _boneElements.TryGetValue(bone, out element);
             /// <summary>
-            /// Lane B46: the transforms of a rigid (unskinned) actor that <see cref="BoneDriver"/> drives directly.
-            /// glTFast puts primitive 0 of a mesh on the glTF node itself and extra primitives (<c>Number &gt; 0</c>,
-            /// such as Brotherhood's cloth tassels on <c>w001</c>) as child GameObjects under that node with an
-            /// identity local transform. Driving those children too applies the model's bone matrix twice (<c>M * M</c>),
-            /// pulling unsimulated (weight-0) cloth anchors and culling bounds away from the weapon. Any extra
-            /// primitive parented under a driven primary primitive inherits its transform and is skipped here.
+            /// Lane B46 &amp; B159: the transforms of rigid (unskinned) parts that <see cref="BoneDriver"/> drives directly
+            /// (both on skinless models and on mixed skinned+rigid models). Skinned renderers are driven by <see cref="_bones"/>
+            /// and skipped here. glTFast puts primitive 0 of a mesh on the glTF node itself and extra primitives
+            /// (<c>Number &gt; 0</c>, such as Brotherhood's cloth tassels on <c>w001</c>) as child GameObjects under that node
+            /// with an identity local transform. Driving those children too applies the model's bone matrix twice (<c>M * M</c>),
+            /// pulling unsimulated (weight-0) cloth anchors and culling bounds away from the weapon. Any extra primitive
+            /// parented under a driven primary primitive inherits its transform and is skipped here.
             /// </summary>
             internal static (Transform Target, int Model, Matrix4x4 ParentInv)[] BuildRigid(
                 Transform root, IReadOnlyList<ClassicLibrary.Part> parts)
             {
                 var driven = new HashSet<Transform>();
                 foreach (var p in parts)
-                    if (p.Number == 0 && p.Renderer != null) driven.Add(p.Renderer.transform);
+                    if (p.Number == 0 && p.Renderer != null && p.Renderer is not SkinnedMeshRenderer) driven.Add(p.Renderer.transform);
                 var rigid = new List<(Transform, int, Matrix4x4)>();
                 foreach (var p in parts)
                 {
-                    if (p.Renderer == null) continue;
+                    if (p.Renderer == null || p.Renderer is SkinnedMeshRenderer) continue;
                     var t = p.Renderer.transform;
                     if (p.Number > 0)
                     {
@@ -2494,9 +2502,8 @@ namespace FFXU.Runtime
             public Transform? PosedPart(Actor a, Transform root)
             {
                 Transform? best = null; int least = int.MaxValue;
-                if (_bones.Length != 0)
+                if (_bones.Length != 0 && _decoded >= 0)
                 {
-                    if (_decoded < 0) return null;
                     for (int i = 0; i < _bones.Length; i++)
                     {
                         if (!CurrentPose(i).Solid) continue;
@@ -2507,7 +2514,7 @@ namespace FFXU.Runtime
                         for (var t = _bones[i].Target; t != null && t != root; t = t.parent) depth++;
                         if (depth < least) { least = depth; best = _bones[i].Target; }
                     }
-                    return best;
+                    if (best != null) return best;
                 }
                 foreach (var (t, id, inv) in _rigid)
                 {
@@ -2790,6 +2797,111 @@ namespace FFXU.Runtime
         }
 
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
+
+        /// <summary>Lane B159: per-room geometry audit counts comparing game drawn state vs FFXU drawn state.</summary>
+        internal readonly struct SceneGeometryAudit
+        {
+            public readonly int GameObjMeshes, FfxuObjMeshes, UnmatchedObjMeshes, ForceOffObjMeshes, WaterMirroredHidden;
+            public readonly int GameActorsDrawn, WiderFrustumActors, FfxuActorsDrawn;
+            public readonly int ActorRigidParts, ActorRigidPosed;
+            public readonly string MissingNames;
+
+            public SceneGeometryAudit(
+                int gameObjMeshes, int ffxuObjMeshes, int unmatchedObjMeshes, int forceOffObjMeshes, int waterMirroredHidden,
+                int gameActorsDrawn, int widerFrustumActors, int ffxuActorsDrawn,
+                int actorRigidParts, int actorRigidPosed, string missingNames)
+            {
+                GameObjMeshes = gameObjMeshes; FfxuObjMeshes = ffxuObjMeshes;
+                UnmatchedObjMeshes = unmatchedObjMeshes; ForceOffObjMeshes = forceOffObjMeshes;
+                WaterMirroredHidden = waterMirroredHidden;
+                GameActorsDrawn = gameActorsDrawn; WiderFrustumActors = widerFrustumActors;
+                FfxuActorsDrawn = ffxuActorsDrawn;
+                ActorRigidParts = actorRigidParts; ActorRigidPosed = actorRigidPosed;
+                MissingNames = missingNames;
+            }
+        }
+
+        /// <summary>Lane B159: counts the game's drawn map meshes and actors against FFXU's active renderers.</summary>
+        internal SceneGeometryAudit AuditSceneGeometry(Snapshot s, GameStateView view)
+        {
+            int gameObj = 0, ffxuObj = 0, unmatchedObj = 0, forceOffObj = 0;
+            var notes = new List<string>();
+            if (_map != null)
+            {
+                foreach (var obj in s.Objects)
+                {
+                    for (int k = 0; k < obj.Meshes.Count; k++)
+                    {
+                        if (!obj.Meshes[k].Drawn) continue;
+                        gameObj++;
+                        if (!_objectNodes.TryGetValue((obj.Id, k), out var entry))
+                        {
+                            unmatchedObj++;
+                            if (notes.Count < 12) notes.Add($"unmatched:obj{obj.Id}#{k}");
+                            continue;
+                        }
+                        bool anyVisible = false, anyForceOff = false;
+                        string firstName = "";
+                        for (int i = 0; i < entry.Parts.Length; i++)
+                        {
+                            var r = entry.Parts[i].Renderer;
+                            if (r == null) continue;
+                            if (firstName.Length == 0) firstName = r.gameObject.name;
+                            if (r.enabled && !r.forceRenderingOff && r.gameObject.activeInHierarchy) anyVisible = true;
+                            else if (r.forceRenderingOff) anyForceOff = true;
+                        }
+                        if (anyVisible) ffxuObj++;
+                        else
+                        {
+                            if (anyForceOff) forceOffObj++;
+                            if (notes.Count < 12) notes.Add($"{(anyForceOff ? "forceOff" : "disabled")}:obj{obj.Id}#{k}({firstName})");
+                        }
+                    }
+                }
+            }
+            int waterMirrored = Looks.Water.WaterRuntime.Instance?.MirroredHidden ?? 0;
+
+            int gameActors = 0, widerFrustum = 0, ffxuActors = 0, rigidParts = 0, rigidPosed = 0;
+            int magic = s.Effects.Magic;
+            var vpFrame = Viewport.Current;
+            bool checkWider = s.Camera.Valid && GameStateView.ViewWiderThanGame(vpFrame, s.Camera.Aspect);
+            Plane[]? planes = null;
+            if (checkWider && view.Camera() is { } camFrame)
+            {
+                planes = new Plane[6];
+                GameStateView.GameFrustumPlanes(camFrame, vpFrame, planes);
+            }
+            foreach (var f in view.Actors())
+            {
+                var a = f.Actor;
+                bool gDrawn = GameStateView.Drawn(a);
+                if (gDrawn) gameActors++;
+                bool wFrustum = planes != null && GameStateView.CulledByGameFrustum(a, magic)
+                    && GameStateView.InPaddedFrustum(planes, f.Root.Origin);
+                if (wFrustum) widerFrustum++;
+
+                bool active = _actors.TryGetValue(a.Slot, out var n) && n.Instance != null
+                    && n.Root.activeInHierarchy && n.Root.layer == 0;
+                if (active)
+                {
+                    ffxuActors++;
+                    if (n!.Bones != null && n.Instance != null)
+                    {
+                        var expectedRigid = BoneDriver.BuildRigid(n.Instance.Root.transform, n.Instance.Parts);
+                        rigidParts += expectedRigid.Length;
+                        rigidPosed += n.Bones.RigidCount;
+                        if (n.Bones.RigidCount < expectedRigid.Length && notes.Count < 12)
+                            notes.Add($"unposedRigid:{a.Model}#{a.Slot}({n.Bones.RigidCount}/{expectedRigid.Length})");
+                    }
+                }
+                else if (gDrawn || wFrustum)
+                {
+                    if (notes.Count < 12) notes.Add($"actorMissing:{a.Model}#{a.Slot}(h=0x{a.Hidden:x})");
+                }
+            }
+            return new SceneGeometryAudit(gameObj, ffxuObj, unmatchedObj, forceOffObj, waterMirrored,
+                gameActors, widerFrustum, ffxuActors, rigidParts, rigidPosed, string.Join(",", notes));
+        }
 
         /// <summary>
         /// Lane B145, for the checks: each staged reserve member's slot, model, the motion it plays (-1: rest pose) and
