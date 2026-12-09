@@ -23,7 +23,8 @@ namespace FFXU.Runtime.UI.Battle
         internal const float SkipStep = 0.35f;
         /// <summary>The old ease's time constant and its longest lag (for <c>--results-legacy</c> measurements).</summary>
         private const float LegacyEase = 0.04f, LegacyMaxLag = 0.15f;
-        private const int Samples = 8;
+        /// <summary>Ring buffer capacity: 32 samples covers the full 0.25 s window even at ×4 (120 updates/s).</summary>
+        private const int Samples = 32;
 
         /// <summary>
         /// <c>--results-legacy</c>: the ease before lane B182, kept so one build measures both (the fill check's
@@ -31,25 +32,26 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         internal static bool Legacy;
 
-        private readonly float[] _at = new float[Samples], _value = new float[Samples];
+        private readonly double[] _at = new double[Samples], _value = new double[Samples];
         private int _head, _count;
-        private float _clock, _rate, _since, _catch;
+        private double _clock, _shown = -1.0, _rate, _catch;
+        private float _since;
 
-        internal float Shown { get; private set; } = -1f;
+        internal float Shown => _shown < 0.0 ? -1f : (float)_shown;
         internal float Target { get; private set; }
-        internal bool Fresh => Shown < 0f;
+        internal bool Fresh => _shown < 0.0;
 
         internal void Reset()
         {
-            Shown = -1f; Target = 0f; _rate = 0f; _since = 0f; _head = 0; _count = 0;
+            _shown = -1.0; Target = 0f; _clock = 0.0; _rate = 0.0; _catch = 0.0; _since = 0f; _head = 0; _count = 0;
         }
 
         /// <summary>The game's newest value (once per update; more than once in a frame is fine).</summary>
         internal void Aim(float target)
         {
-            if (Shown < 0f || Math.Abs(target - Target) > SkipStep || !Legacy && target < Shown)
+            if (_shown < 0.0 || Math.Abs(target - Target) > SkipStep || !Legacy && target < _shown)
             {
-                Shown = target; Target = target; _rate = 0f; _catch = 0f; _since = 0f; _count = 0;
+                _shown = target; Target = target; _rate = 0.0; _catch = 0.0; _since = 0f; _count = 0;
                 Sample(target);
                 return;
             }
@@ -59,31 +61,31 @@ namespace FFXU.Runtime.UI.Battle
             Sample(target);
             _rate = Rate();
             // the speed that closes this gap in the catch-up time, held until the next value (an even step, no ease)
-            _catch = Math.Abs(Target - Shown) / CatchUp;
+            _catch = Math.Abs(Target - _shown) / CatchUp;
         }
 
         /// <summary>One frame: <paramref name="dt"/> seconds since the last.</summary>
         internal void Step(float dt)
         {
-            if (dt < 0f) dt = 0f;
+            if (float.IsNaN(dt) || float.IsInfinity(dt) || dt < 0f) dt = 0f;
             _clock += dt;
-            if (Shown < 0f || Shown == Target) return;
-            float gap = Target - Shown;
+            if (_shown < 0.0 || _shown == Target) return;
+            double gap = Target - _shown;
             if (Legacy)
             {
                 _since += dt;
-                float k = 1f - (float)Math.Exp(-dt / LegacyEase);
-                Shown = _since >= LegacyMaxLag || Math.Abs(gap) < 0.0005f ? Target : Shown + gap * k;
+                double k = 1.0 - Math.Exp(-dt / LegacyEase);
+                _shown = _since >= LegacyMaxLag || Math.Abs(gap) < 0.0005 ? Target : _shown + gap * k;
                 return;
             }
-            if (Math.Abs(gap) < 0.0005f) { Shown = Target; return; }
+            if (Math.Abs(gap) < 0.0005) { _shown = Target; return; }
             // the count's speed, or faster when behind by more than it covers in the catch-up time
-            float speed = Math.Max(Math.Abs(_rate), _catch);
-            float step = speed * dt;
-            Shown = step >= Math.Abs(gap) ? Target : Shown + Math.Sign(gap) * step;
+            double speed = Math.Max(Math.Abs(_rate), _catch);
+            double step = speed * dt;
+            _shown = step >= Math.Abs(gap) ? Target : _shown + Math.Sign(gap) * step;
         }
 
-        private void Sample(float value)
+        private void Sample(double value)
         {
             _at[_head] = _clock; _value[_head] = value;
             _head = (_head + 1) % Samples;
@@ -91,7 +93,7 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>Units per second over the samples of the last <see cref="Window"/> (0 when they span too little).</summary>
-        private float Rate()
+        private double Rate()
         {
             int newest = (_head + Samples - 1) % Samples, oldest = newest;
             for (int i = 1; i < _count; i++)
@@ -100,8 +102,8 @@ namespace FFXU.Runtime.UI.Battle
                 if (_clock - _at[j] > Window) break;
                 oldest = j;
             }
-            float span = _at[newest] - _at[oldest];
-            return span < MinSpan ? 0f : (_value[newest] - _value[oldest]) / span;
+            double span = _at[newest] - _at[oldest];
+            return span < MinSpan ? 0.0 : (_value[newest] - _value[oldest]) / span;
         }
     }
 }
