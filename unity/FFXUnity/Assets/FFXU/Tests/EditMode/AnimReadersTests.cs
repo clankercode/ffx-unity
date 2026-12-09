@@ -268,6 +268,46 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ClassicRagdollPlanMeasuresStoredMeshNotSwappedRendererMesh()
+        {
+            // review B173: smooth hands / cloth draping swap a classic renderer's sharedMesh; the ragdoll plan must still
+            // come from the stored mesh (ClassicLibrary.Part.Mesh), as before the seam, not from whichever mesh is shown.
+            var (node, inst, _, classic, mesh) = BuildClassicFixture();
+            var swapped = Object.Instantiate(mesh);
+            try
+            {
+                var verts = new List<Vector3>();
+                swapped.GetVertices(verts);
+                for (int i = 0; i < verts.Count; i++) verts[i] *= 1.5f;
+                swapped.SetVertices(verts);
+                swapped.RecalculateBounds();
+                var smr = (SkinnedMeshRenderer)inst.Parts[0].Renderer;
+
+                var bones = new List<Transform>(); var parents = new List<int>(); var elements = new List<int>(); var rests = new List<Matrix4x4>();
+                Assert.IsTrue(classic.Skeleton(bones, parents, elements, rests));
+                var bindA = new Matrix4x4[bones.Count]; var skinA = new SkinMoment[bones.Count];
+                Assert.IsTrue(RagdollPlan.Measure(inst, bones, parents, rests, bindA, skinA, out float sizeA));
+
+                smr.sharedMesh = swapped;
+                var bindB = new Matrix4x4[bones.Count]; var skinB = new SkinMoment[bones.Count];
+                Assert.IsTrue(RagdollPlan.Measure(classic, bones, parents, rests, bindB, skinB, out float sizeB));
+                Assert.That(sizeB, Is.EqualTo(sizeA), "classic measure ignores the renderer's swapped mesh");
+                for (int i = 0; i < bones.Count; i++) Assert.That(bindB[i], Is.EqualTo(bindA[i]));
+
+                RagdollModels.ResetForTest();
+                var model = RagdollModels.Of(classic, "c001", bones, parents, elements, rests, inst);
+                var planA = RagdollPlan.Build(parents.ToArray(), bindA, skinA, sizeA);
+                Assert.IsNotNull(model?.Plan);
+                Assert.That(model!.Plan!.Size, Is.EqualTo(planA.Size));
+            }
+            finally
+            {
+                RagdollModels.ResetForTest();
+                Object.DestroyImmediate(swapped); Object.DestroyImmediate(mesh); Object.DestroyImmediate(node);
+            }
+        }
+
+        [Test]
         public void BodySamplerThroughClassicRigViewMatchesDirectInstanceBitEqual()
         {
             var (node, inst, _, classic, mesh) = BuildClassicFixture();
