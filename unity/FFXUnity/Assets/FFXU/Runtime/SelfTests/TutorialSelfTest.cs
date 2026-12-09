@@ -41,6 +41,8 @@ namespace FFXU.Runtime
         private string? _shots;
         private int _map, _entrance, _worker;
         private double _costSeconds, _skipAfterSeconds;
+        private float _uiScale;
+        private bool _uiScaleApplied;
         private Phase _phase;
         private double _started, _phaseAt, _nextTap, _nextTalk, _tutorialAt, _probeAt, _stableAt, _skipRetryAt, _readyAt, _idleSince, _nextStatus;
         private ulong _probe;
@@ -68,6 +70,8 @@ namespace FFXU.Runtime
             _worker = Number(GameSettings.Arg("tutorial-worker"), 11);
             _costSeconds = Math.Min(20, Math.Max(0, GameSettings.Int("tutorial-cost", 0)));
             _skipAfterSeconds = Math.Min(60, Math.Max(0, GameSettings.Int("tutorial-skip-after", 0)));
+            int uiScalePct = GameSettings.Int("tutorial-ui-scale", 0);
+            if (uiScalePct >= 80 && uiScalePct <= 130) _uiScale = uiScalePct / 100f;
             string? shots = GameSettings.Arg("tutorial-shots");
             _shots = shots == null ? null : Path.IsPathRooted(shots) ? Path.GetFullPath(shots) : Path.Combine(Paths.Data, shots);
             _started = Time.realtimeSinceStartupAsDouble;
@@ -86,6 +90,12 @@ namespace FFXU.Runtime
         private void LateUpdate()
         {
             if (_finish || _measuring || GameHost.Instance is not { } host || Ui.Instance is not { } ui) return;
+            if (_uiScale > 0 && !_uiScaleApplied)
+            {
+                _uiScaleApplied = true;
+                UserSettings.Current.UiScale = _uiScale;
+                ui.SetScale(_uiScale);
+            }
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > GameSettings.Int("selftest-timeout", 300)) { Finish(false, $"timeout in {_phase}"); return; }
@@ -414,10 +424,8 @@ namespace FFXU.Runtime
             foreach (var m in s.Save.Members)
             {
                 if (!m.Joined) continue;
-                sb.Append($" m{m.Index}:hp{m.MaxHp}/mp{m.MaxMp}/ap{m.Ap}/{m.TotalAp}/w{m.Weapon:x2}a{m.Armour:x2}g{m.WeaponGear.NameId:x4}/od{m.OverdriveMode:x2}:{m.OverdriveModes:x}/st");
+                sb.Append($" m{m.Index}:hp{m.MaxHp}/mp{m.MaxMp}/ap{m.Ap}/{m.TotalAp}/w{m.Weapon:x2}a{m.Armour:x2}g{m.WeaponGear.Id:x4}:{m.WeaponGear.NameId:x4}/od{m.OverdriveMode:x2}:{m.OverdriveModes:x}/st");
                 foreach (byte b in m.Stats) sb.Append(b.ToString("x2"));
-                sb.Append("/ab");
-                foreach (ushort a in m.WeaponGear.Abilities) sb.Append(a.ToString("x4"));
                 sb.Append("/cmd");
                 foreach (byte b in m.Commands) sb.Append(b.ToString("x2"));
             }
