@@ -292,16 +292,7 @@ namespace FFXU.Runtime.SelfTests
         private IEnumerator OpenView(AeonsPage page, int tab, byte focus, string name)
         {
             page.ClickTabForTest(tab);
-            // a trace of the walk (the game's place, its tab cursor, the driver's taps), for a stalled click
-            string last = "";
-            yield return WaitUntil(() =>
-            {
-                var s = page.Situation;
-                string now = $"{s.Where}/tab {s.TabCursor}/{s.TabCount} ready={s.Ready} busy={page.Driver.Busy}";
-                if (page.Driver.LastScan != 0) now += $" tap 0x{page.Driver.LastScan:x2}";
-                if (now != last) { Debug.Log(Tag + $"{name} tab click: {now}"); last = now; }
-                return page.State.Focus == focus && !page.Driver.Busy;
-            }, $"{name} tab click");
+            yield return WaitDriven(page, () => page.State.Focus == focus && !page.Driver.Busy, $"{name} tab click");
             if (_done) yield break;
             yield return WaitSeconds(0.3);
             Debug.Log(Tag + $"{name} open rows={page.Model.Rows.Count} cursor={page.Model.ListCursor} | {page.Summary}");
@@ -425,10 +416,31 @@ namespace FFXU.Runtime.SelfTests
                 page.ClearHover(hover);
             }
 
-            // click the first piece: its abilities
-            int pick = m.Gear[0].GameIndex;
+            // a piece the game won't customise: greyed, and its click brings the game's own notice, answered No
+            int refused = -1, pick = -1;
+            foreach (var r in m.Gear)
+            {
+                if (!r.Enabled && refused < 0) refused = r.GameIndex;
+                if (r.Enabled && pick < 0) pick = r.GameIndex;
+            }
+            if (refused >= 0)
+            {
+                page.ClickRowForTest(refused);
+                yield return WaitDriven(page, () => page.State.DialogPresent && page.DialogShown && !page.Driver.Busy, $"refused gear click {refused}");
+                if (_done) yield break;
+                Debug.Log(Tag + $"refused piece {refused}: the game's notice (choices={page.State.DialogChoices})");
+                yield return Looks(page, "customize-refused");
+                if (_done) yield break;
+                page.AnswerForTest(false);
+                yield return WaitDriven(page, () => !page.State.DialogPresent && page.State.Focus == ExtraMenusState.FocusCustomizeGear && !page.Driver.Busy, "refused notice answered");
+                if (_done) yield break;
+            }
+            else _notes.Add("customize: every piece here can be customised");
+            if (pick < 0) { Finish(false, "customize: no piece the game would customise"); yield break; }
+
+            // click a piece the game customises: its abilities
             page.ClickRowForTest(pick);
-            yield return WaitUntil(() => page.State.Focus == ExtraMenusState.FocusCustomizeList && !page.Driver.Busy, $"gear click {pick}");
+            yield return WaitDriven(page, () => page.State.Focus == ExtraMenusState.FocusCustomizeList && !page.Driver.Busy, $"gear click {pick}");
             if (_done) yield break;
             yield return WaitSeconds(0.3);
             m = page.Model;
@@ -713,6 +725,24 @@ namespace FFXU.Runtime.SelfTests
                 if (tex != null) Destroy(tex);
                 if (rgb != null) Destroy(rgb);
             }
+        }
+
+        /// <summary>
+        /// <see cref="WaitUntil"/> for a click the driver walks: logs each change of the game's place, cursors and the
+        /// driver's taps, so a stalled click shows where the game stopped and what was sent.
+        /// </summary>
+        private IEnumerator WaitDriven(ExtraStyledPage page, Func<bool> done, string step)
+        {
+            string last = "";
+            return WaitUntil(() =>
+            {
+                var s = page.Situation;
+                string now = $"{s.Where} tab {s.TabCursor}/{s.TabCount} list {s.ListCursor}/{s.ListCount} ready={s.Ready} "
+                    + $"busy={page.Driver.Busy} ctrl=0x{s.Ctrl:x}";
+                if (page.Driver.LastScan != 0) now += $" tap 0x{page.Driver.LastScan:x2}";
+                if (now != last) { Debug.Log(Tag + $"{step}: {now}"); last = now; }
+                return done();
+            }, step);
         }
 
         private IEnumerator WaitUntil(Func<bool> predicate, string step)
