@@ -387,6 +387,7 @@ namespace FFXU.Runtime
             Cloth.FallbackCutMs.Clear(); Cloth.FallbackReentryMs.Clear();
             Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
             CensusStart = Time.frameCount;
+            WrongCulls = 0;
             for (int i = 0; i < 12 && !_finish; i++)
             {
                 modes.OrbitYaw = gameYaw + i * 30;
@@ -430,6 +431,7 @@ namespace FFXU.Runtime
                     $"{tag}: no edge over {MaxOrbitStretch}× while orbiting ({Cloth.FallbackPeakStretch:F2})");
                 Check(culledDriven == culledSeen, $"{tag}: every camera-culled character's cloth is driven ({culledDriven} of {culledSeen})");
                 Check(bindPose == 0, $"{tag}: no shown character's cloth in its bind pose ({bindPose})");
+                Check(WrongCulls == 0, $"{tag}: no character culled while clearly in the camera's view ({WrongCulls} character-frames)");
             }
             modes.Ask(CameraMode.Game);
             yield return Seconds(1, "back to the game's camera");
@@ -442,6 +444,29 @@ namespace FFXU.Runtime
         private static readonly HashSet<string> MissedLogged = new();
         private static readonly WaitForEndOfFrame EndOfFrame = new();
         private static int CensusStart;
+        /// <summary>Review B218: census frames in which a character was culled with its root clearly inside the view.</summary>
+        private static int WrongCulls;
+        private static readonly Plane[] CensusPlanes = new Plane[6];
+        private static int _censusPlanesFrame = -1;
+
+        /// <summary>
+        /// Review B218: true when <paramref name="root"/> (raised as the cull's box is) lies more than 3 units inside every
+        /// plane of the drawing camera, computed here and not by the cull. Always false with no camera.
+        /// </summary>
+        internal static bool CensusClearlyInView(Vector3 root)
+        {
+            var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
+            if (cam == null) return false;
+            if (_censusPlanesFrame != Time.frameCount) { GeometryUtility.CalculateFrustumPlanes(cam, CensusPlanes); _censusPlanesFrame = Time.frameCount; }
+            return ClearlyInside(CensusPlanes, root);
+        }
+
+        internal static bool ClearlyInside(Plane[] planes, Vector3 root, float margin = 3f)
+        {
+            var p = root + Vector3.up * 12f;
+            for (int i = 0; i < planes.Length; i++) if (planes[i].GetDistanceToPoint(p) <= margin) return false;
+            return true;
+        }
 
         private static (int Seen, int Driven, int Skinned, string Who) Census()
         {
@@ -483,7 +508,14 @@ namespace FFXU.Runtime
                 if (!any || f.Actor.Drawn) continue;
                 // off the drawing camera (B35's padded box): the C# cloth is skipped and nobody sees it. Lane B218: the cull's
                 // own decision for this frame (same root, same frustum), not a second test that can disagree with it
-                if (Cloth.SkipsOffScreen(f.Actor.Slot, Time.frameCount)) continue;
+                if (Cloth.SkipsOffScreen(f.Actor.Slot, Time.frameCount))
+                {
+                    // review B218: the census reads the cull's own decision, so it needs a check that is not that decision: a
+                    // character culled while its root is clearly inside the camera's view (further in than camera movement
+                    // between the cloth step and here can account for) is a wrong cull, however consistent
+                    if (CensusClearlyInView(f.Root.Origin)) { WrongCulls++; if (MissedLogged.Add($"wrong cull {f.Actor.Model}#{f.Actor.Slot}")) Debug.Log($"ffx selftest hd-sleeves: culled while in view {f.Actor.Model}#{f.Actor.Slot} frame {Time.frameCount} root {f.Root.Origin}"); }
+                    continue;
+                }
                 seen++;
                 if (all) { driven++; who = $"{f.Actor.Model}#{f.Actor.Slot}"; }
                 // review B208: name each character counted but not driven (once per character and reason; B218 kept it)

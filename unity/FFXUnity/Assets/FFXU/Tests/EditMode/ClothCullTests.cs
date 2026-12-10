@@ -85,6 +85,25 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheIndependentInViewCheckSeesAWrongCullAndSparesTheEdge()
+        {
+            var planes = Planes();
+            // well inside the view: a cull of this root would be wrong, whatever the cull itself decided
+            Assert.That(HdSleevesSelfTest.ClearlyInside(planes, new Vector3(0f, 0f, 140f)), Is.True);
+            // behind the camera and far to the side: not in view
+            Assert.That(HdSleevesSelfTest.ClearlyInside(planes, new Vector3(0f, 0f, -400f)), Is.False);
+            Assert.That(HdSleevesSelfTest.ClearlyInside(planes, new Vector3(900f, 0f, 140f)), Is.False);
+            // the cull's own agreement test: every root the cull calls off screen is not clearly inside
+            using var cloth = new ClothView();
+            var view = new GameStateView { FrameOverride = 7 };
+            view.SetStateForTest(null, Snap(3, At(Walker, "w012", 0f, 140f), At(Still, "c003", 0f, -400f)), 1f, decoded: 1);
+            cloth.DecideOffScreenForTest(view, planes, 7, Walker, Still);
+            Assert.That(cloth.SkipsOffScreen(Still, 7), Is.True);
+            Assert.That(HdSleevesSelfTest.ClearlyInside(planes, RootOf(view, Still)), Is.False);
+            Assert.That(cloth.SkipsOffScreen(Walker, 7), Is.False);
+        }
+
+        [Test]
         public void AForcedCharacterAndAStrangerAreNeverCulled()
         {
             var planes = Planes();
