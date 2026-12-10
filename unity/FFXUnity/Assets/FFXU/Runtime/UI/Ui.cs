@@ -1118,7 +1118,6 @@ namespace FFXU.Runtime.UI
                 Pause.CancelSkip(game, CutsceneSkip.StopReason.GameStopped);
                 _lookRevision = Looks.LiveLook.Revision;
                 Stopped.ShowStopped(host.StoppedReason, host.StoppedReport, Looks.LiveLook.Classic);
-                host.Capture(Stopped, true);
             }
             else if (_lookRevision != Looks.LiveLook.Revision)
             {
