@@ -1,0 +1,459 @@
+// FFXU (lane B220, farplane-stop): recovery screen shown when the native game thread stops for any reason.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI
+{
+    /// <summary>
+    /// Pure rules for the stopped-game recovery screen, its relaunch command line, and stopped-state refusals.
+    /// No Unity UI objects required: directly testable in EditMode.
+    /// </summary>
+    internal static class GameStoppedRules
+    {
+        internal enum RecoveryAction
+        {
+            LoadSave = 0,
+            ReturnToTitle = 1,
+            CopyReport = 2,
+            Quit = 3,
+        }
+
+        internal static readonly string[] ActionLabels =
+        {
+            "Load a save",
+            "Return to title",
+            "Copy report",
+            "Quit",
+        };
+
+        internal const string StoppedLabel = "The game stopped";
+        internal const string SaveRefusalMessage = "Saving is unavailable: the game stopped.";
+
+        /// <summary>Strips redundant host prefixes and keeps a concise single-line headline.</summary>
+        internal static string CleanReason(string? reason)
+        {
+            if (string.IsNullOrWhiteSpace(reason)) return "unknown reason";
+            string text = reason.Trim();
+            const string prefix = "native game stopped:";
+            if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                text = text.Substring(prefix.Length).Trim();
+            int nl = text.IndexOfAny(new[] { '\r', '\n' });
+            if (nl >= 0) text = text.Substring(0, nl).Trim();
+            return text.Length > 0 ? text : "unknown reason";
+        }
+
+        internal static string FormatHeadline(string? reason) =>
+            $"The game stopped: {CleanReason(reason)}";
+
+        /// <summary>Builds a plain-text report suitable for clipboard copy or bug filing.</summary>
+        internal static string BuildReport(string? reason, string? details, Snapshot? snapshot, string? buildLine)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(FormatHeadline(reason));
+            if (!string.IsNullOrWhiteSpace(buildLine))
+                sb.AppendLine($"Build: {buildLine.Trim()}");
+            if (snapshot != null)
+            {
+                var w = snapshot.World;
+                sb.AppendLine($"Place: map {w.Map} ({w.Level}), previous {w.PreviousMap}, entrance {w.Entrance}, story {w.Story}, update {snapshot.Update}");
+                sb.AppendLine($"Mode: {(w.Battle ? "battle" : "field")}, {(w.PlayerControl ? "player control" : "script control")}, event {w.Event}");
+            }
+            if (!string.IsNullOrWhiteSpace(details))
+            {
+                sb.AppendLine();
+                sb.AppendLine("Details:");
+                sb.AppendLine(details.Trim());
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        // One-shot / test flags stripped when relaunching into a save or the title screen.
+        private static readonly string[] StripPrefixes =
+        {
+            "--devsave",
+            "--loadpack",
+            "--stop-game-at",
+            "--selftest",
+            "--warp",
+            "--pose-",
+            "--shot",
+            "--bench",
+            "--ux-shots",
+            "--world-frame-times",
+            "--skip-opening",
+        };
+
+        /// <summary>
+        /// Computes relaunch arguments for the standalone player from <paramref name="currentArgs"/> (which may include
+        /// argv[0] at index 0). Preserves persistent flags (<c>--game-dir</c>, <c>--documents</c>, <c>--data-dir</c>,
+        /// <c>--look</c>, <c>--language</c>, etc.), strips one-shot flags, and appends either <c>--loadpack</c> (when
+        /// <paramref name="savePath"/> is provided) or <c>--skip-opening</c> (Return to title).
+        /// </summary>
+        internal static string[] BuildRelaunchArgs(string[]? currentArgs, string? savePath, bool classicBook)
+        {
+            var kept = new List<string>();
+            if (currentArgs != null)
+            {
+                // Skip argv[0] (executable path) if it does not look like a flag.
+                int start = currentArgs.Length > 0 && !currentArgs[0].StartsWith("-", StringComparison.Ordinal) ? 1 : 0;
+                for (int i = start; i < currentArgs.Length; i++)
+                {
+                    string arg = currentArgs[i];
+                    if (string.IsNullOrEmpty(arg)) continue;
+                    if (ShouldStrip(arg)) continue;
+                    kept.Add(arg);
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(savePath))
+            {
+                kept.Add("--loadpack=" + savePath);
+                kept.Add("--loadpack-book=" + (classicBook ? "classic" : "anywhere"));
+            }
+            else
+            {
+                kept.Add("--skip-opening");
+            }
+            return kept.ToArray();
+        }
+
+        private static bool ShouldStrip(string arg)
+        {
+            for (int i = 0; i < StripPrefixes.Length; i++)
+                if (arg.StartsWith(StripPrefixes[i], StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Relaunches the standalone player executable with <paramref name="args"/>. In the Unity Editor, returns a
+        /// clear refusal explaining that the native core runs once per process.
+        /// </summary>
+        internal static (bool Ok, string Message) TryRelaunch(string[] args, Func<string, string[], (bool Ok, string Message)>? launcherOverride = null)
+        {
+            if (launcherOverride != null)
+                return launcherOverride(ResolveExecutablePath(), args);
+#if UNITY_EDITOR
+            return (false, "Cannot restart the native game inside the Unity Editor (the core runs once per process). Stop Play Mode and restart the Editor.");
+#else
+            string exe = ResolveExecutablePath();
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+                return (false, "Could not locate the FFX Unity executable to restart.");
+            try
+            {
+                var info = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = false,
+                };
+                for (int i = 0; i < args.Length; i++)
+                    info.ArgumentList.Add(args[i]);
+                Process.Start(info);
+                Application.Quit(0);
+                return (true, "Restarting FFX Unity…");
+            }
+            catch (Exception e)
+            {
+                return (false, $"Could not restart FFX Unity: {e.Message}");
+            }
+#endif
+        }
+
+        private static string ResolveExecutablePath()
+        {
+            try
+            {
+                var main = Process.GetCurrentProcess().MainModule?.FileName;
+                if (!string.IsNullOrEmpty(main)) return main;
+            }
+            catch (Exception) { }
+            var argv = Environment.GetCommandLineArgs();
+            return argv.Length > 0 ? argv[0] : "";
+        }
+    }
+
+    /// <summary>
+    /// Full-screen recovery screen shown whenever the native game thread ends unexpectedly:
+    /// "The game stopped: &lt;reason&gt;", with Load a save, Return to title, Copy report, and Quit.
+    /// Works with keyboard, mouse, and gamepad in both Modern and Classic looks.
+    /// </summary>
+    internal sealed class GameStoppedView : VisualElement
+    {
+        private const string KeyboardHelp = "[↑↓] Select    [Enter] Confirm    [Esc] Menu    [F10] Settings    [Insert] Bug report";
+        private const string XboxHelp = "[D-pad] Select    [A] Confirm    [View] Menu";
+        private const string PlayStationHelp = "[D-pad] Select    [×] Confirm    [Share] Menu";
+
+        private readonly VisualElement _panel, _detailBox, _actionsBox;
+        private readonly Label _headline, _detail, _status, _help;
+        private readonly Button[] _buttons;
+        private int _cursor;
+        private bool _open, _classic, _pad, _playStation;
+
+        internal event Action? LoadSaveRequested;
+        internal event Action? ReturnToTitleRequested;
+        internal event Action? CopyReportRequested;
+        internal event Action? QuitRequested;
+
+        internal bool Open => _open;
+        internal bool IsClassic => _classic;
+        internal int Cursor => _cursor;
+        internal string HeadlineText => _headline.text;
+        internal string DetailText => _detail.text;
+        internal string StatusText => _status.text;
+        internal string HelpText => _help.text;
+        internal int ButtonCount => _buttons.Length;
+        internal string ButtonText(int index) => index >= 0 && index < _buttons.Length ? _buttons[index].text : "";
+
+        internal GameStoppedView()
+        {
+            name = "game-stopped-layer";
+            AddToClassList("ui-dimmer");
+            style.position = Position.Absolute;
+            style.left = 0; style.right = 0; style.top = 0; style.bottom = 0;
+            style.display = DisplayStyle.None;
+            pickingMode = PickingMode.Position;
+
+            // Stop UI Toolkit default navigation so keyboard/pad input is never double-handled.
+            RegisterCallback<NavigationMoveEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+            RegisterCallback<NavigationSubmitEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+            RegisterCallback<NavigationCancelEvent>(e => e.StopPropagation(), TrickleDown.TrickleDown);
+
+            var area = SafeArea.Create(this, SafeAreaRole.Menu);
+            area.style.justifyContent = Justify.Center;
+            area.style.alignItems = Align.Center;
+
+            _panel = new VisualElement { name = "game-stopped-panel", pickingMode = PickingMode.Position };
+            _panel.AddToClassList("ui-panel");
+            _panel.style.width = 680;
+            _panel.style.maxWidth = Length.Percent(92);
+            _panel.style.maxHeight = Length.Percent(88);
+            _panel.style.paddingLeft = 28; _panel.style.paddingRight = 28;
+            _panel.style.paddingTop = 24; _panel.style.paddingBottom = 20;
+            _panel.style.borderTopWidth = 3;
+            _panel.style.borderBottomWidth = 1;
+            _panel.style.borderLeftWidth = 1;
+            _panel.style.borderRightWidth = 1;
+            _panel.style.borderTopLeftRadius = 4; _panel.style.borderTopRightRadius = 4;
+            _panel.style.borderBottomLeftRadius = 4; _panel.style.borderBottomRightRadius = 4;
+            area.Add(_panel);
+
+            _headline = new Label { name = "game-stopped-headline", enableRichText = false, pickingMode = PickingMode.Ignore };
+            _headline.style.fontSize = 26;
+            _headline.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _headline.style.whiteSpace = WhiteSpace.Normal;
+            _headline.style.marginBottom = 12;
+            _panel.Add(_headline);
+
+            _detailBox = new VisualElement { name = "game-stopped-detail-box", pickingMode = PickingMode.Ignore };
+            _detailBox.style.paddingLeft = 12; _detailBox.style.paddingRight = 12;
+            _detailBox.style.paddingTop = 8; _detailBox.style.paddingBottom = 8;
+            _detailBox.style.marginBottom = 16;
+            _detailBox.style.borderTopWidth = 1; _detailBox.style.borderBottomWidth = 1;
+            _detailBox.style.borderLeftWidth = 1; _detailBox.style.borderRightWidth = 1;
+            _detailBox.style.borderTopLeftRadius = 3; _detailBox.style.borderTopRightRadius = 3;
+            _detailBox.style.borderBottomLeftRadius = 3; _detailBox.style.borderBottomRightRadius = 3;
+            _detailBox.style.maxHeight = 150;
+            _detailBox.style.overflow = Overflow.Hidden;
+            _panel.Add(_detailBox);
+
+            _detail = new Label { name = "game-stopped-detail", enableRichText = false, pickingMode = PickingMode.Ignore };
+            _detail.style.fontSize = 14;
+            _detail.style.whiteSpace = WhiteSpace.Normal;
+            _detailBox.Add(_detail);
+
+            _actionsBox = new VisualElement { name = "game-stopped-actions", pickingMode = PickingMode.Ignore };
+            _actionsBox.style.flexDirection = FlexDirection.Column;
+            _actionsBox.style.marginBottom = 12;
+            _panel.Add(_actionsBox);
+
+            _buttons = new Button[GameStoppedRules.ActionLabels.Length];
+            for (int i = 0; i < _buttons.Length; i++)
+            {
+                int index = i;
+                var button = new Button(() => Activate(index))
+                {
+                    name = "game-stopped-action-" + i,
+                    text = GameStoppedRules.ActionLabels[i],
+                    focusable = false,
+                };
+                button.AddToClassList("ui-row");
+                button.style.height = 44;
+                button.style.marginBottom = 6;
+                button.style.paddingLeft = 16;
+                button.style.paddingRight = 16;
+                button.style.fontSize = 18;
+                button.style.unityTextAlign = TextAnchor.MiddleLeft;
+                button.style.borderTopWidth = 1; button.style.borderBottomWidth = 1;
+                button.style.borderLeftWidth = 1; button.style.borderRightWidth = 1;
+                button.style.borderTopLeftRadius = 3; button.style.borderTopRightRadius = 3;
+                button.style.borderBottomLeftRadius = 3; button.style.borderBottomRightRadius = 3;
+                button.RegisterCallback<PointerEnterEvent>(_ => SetCursor(index));
+                _buttons[i] = button;
+                _actionsBox.Add(button);
+            }
+
+            _status = new Label { name = "game-stopped-status", enableRichText = false, pickingMode = PickingMode.Ignore };
+            _status.style.fontSize = 15;
+            _status.style.minHeight = 22;
+            _status.style.whiteSpace = WhiteSpace.Normal;
+            _status.style.marginBottom = 10;
+            _panel.Add(_status);
+
+            _help = new Label(KeyboardHelp) { name = "game-stopped-help", enableRichText = false, pickingMode = PickingMode.Ignore };
+            _help.style.fontSize = 14;
+            _help.style.paddingTop = 8;
+            _help.style.borderTopWidth = 1;
+            _panel.Add(_help);
+
+            SyncLook(false);
+        }
+
+        internal void ShowStopped(string? reason, string? details, bool classic)
+        {
+            _open = true;
+            _cursor = 0;
+            _headline.text = GameStoppedRules.FormatHeadline(reason);
+            string detailText = string.IsNullOrWhiteSpace(details) ? "" : details.Trim();
+            _detail.text = detailText;
+            _detailBox.style.display = detailText.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            _status.text = "";
+            SyncLook(classic);
+            UpdateSelectionVisuals();
+            UpdateHelp();
+            style.display = DisplayStyle.Flex;
+        }
+
+        internal void Hide()
+        {
+            _open = false;
+            style.display = DisplayStyle.None;
+        }
+
+        internal void SetStatus(string? message)
+        {
+            _status.text = message ?? "";
+        }
+
+        internal void SyncLook(bool classic)
+        {
+            _classic = classic;
+            EnableInClassList("game-stopped-classic", classic);
+            EnableInClassList("game-stopped-modern", !classic);
+            if (classic)
+            {
+                // Classic FFX blue window with warm gold frame.
+                style.backgroundColor = new Color(0.015f, 0.03f, 0.09f, 0.90f);
+                _panel.style.backgroundColor = new Color(0.05f, 0.11f, 0.30f, 0.96f);
+                SetBorder(_panel, new Color(0.78f, 0.70f, 0.43f, 1f), new Color(0.95f, 0.85f, 0.52f, 1f));
+                _headline.style.color = new Color(1f, 0.96f, 0.82f, 1f);
+                _detailBox.style.backgroundColor = new Color(0.03f, 0.06f, 0.18f, 0.92f);
+                SetBorder(_detailBox, new Color(0.45f, 0.52f, 0.75f, 0.8f));
+                _detail.style.color = new Color(0.86f, 0.91f, 1f, 1f);
+                _status.style.color = new Color(1f, 0.88f, 0.52f, 1f);
+                _help.style.color = new Color(0.75f, 0.84f, 0.98f, 1f);
+                _help.style.borderTopColor = new Color(0.45f, 0.52f, 0.75f, 0.7f);
+            }
+            else
+            {
+                // Modern FFXU teal-glass shell matching pc-menu.uss.
+                style.backgroundColor = new Color(0.024f, 0.082f, 0.11f, 0.88f);
+                _panel.style.backgroundColor = new Color(0.063f, 0.173f, 0.220f, 0.97f);
+                SetBorder(_panel, new Color(0.298f, 0.467f, 0.478f, 1f), new Color(0.529f, 0.808f, 0.753f, 1f));
+                _headline.style.color = new Color(0.945f, 0.914f, 0.804f, 1f);
+                _detailBox.style.backgroundColor = new Color(0.035f, 0.118f, 0.157f, 0.92f);
+                SetBorder(_detailBox, new Color(0.298f, 0.467f, 0.478f, 0.85f));
+                _detail.style.color = new Color(0.812f, 0.890f, 0.867f, 1f);
+                _status.style.color = new Color(0.953f, 0.780f, 0.529f, 1f);
+                _help.style.color = new Color(0.675f, 0.878f, 0.831f, 1f);
+                _help.style.borderTopColor = new Color(0.298f, 0.467f, 0.478f, 0.85f);
+            }
+            UpdateSelectionVisuals();
+        }
+
+        internal void SetDevice(bool pad, bool playStation)
+        {
+            if (_pad == pad && _playStation == playStation) return;
+            _pad = pad;
+            _playStation = playStation;
+            UpdateHelp();
+        }
+
+        internal void HandleInput(in PauseView.MenuKeys keys, bool playStation = false)
+        {
+            if (!_open) return;
+            if (keys.View || keys.Pad != 0) SetDevice(true, playStation);
+            else if (keys.AnyKey) SetDevice(false, false);
+
+            if (keys.Up) SetCursor((_cursor + _buttons.Length - 1) % _buttons.Length);
+            else if (keys.Down || keys.Toggle) SetCursor((_cursor + 1) % _buttons.Length);
+
+            if (keys.Confirm) Activate(_cursor);
+        }
+
+        internal void SetCursor(int index)
+        {
+            if (index < 0 || index >= _buttons.Length) return;
+            _cursor = index;
+            UpdateSelectionVisuals();
+        }
+
+        internal void Activate(int index)
+        {
+            if (!_open || index < 0 || index >= _buttons.Length) return;
+            SetCursor(index);
+            switch ((GameStoppedRules.RecoveryAction)index)
+            {
+                case GameStoppedRules.RecoveryAction.LoadSave: LoadSaveRequested?.Invoke(); break;
+                case GameStoppedRules.RecoveryAction.ReturnToTitle: ReturnToTitleRequested?.Invoke(); break;
+                case GameStoppedRules.RecoveryAction.CopyReport: CopyReportRequested?.Invoke(); break;
+                case GameStoppedRules.RecoveryAction.Quit: QuitRequested?.Invoke(); break;
+            }
+        }
+
+        private void UpdateHelp()
+        {
+            _help.text = _pad ? (_playStation ? PlayStationHelp : XboxHelp) : KeyboardHelp;
+        }
+
+        private void UpdateSelectionVisuals()
+        {
+            for (int i = 0; i < _buttons.Length; i++)
+            {
+                bool selected = i == _cursor;
+                var b = _buttons[i];
+                b.EnableInClassList("ui-row-selected", selected);
+                if (_classic)
+                {
+                    b.style.backgroundColor = selected
+                        ? new Color(0.14f, 0.28f, 0.62f, 0.98f)
+                        : new Color(0.07f, 0.14f, 0.36f, 0.90f);
+                    SetBorder(b, selected ? new Color(1f, 0.88f, 0.48f, 1f) : new Color(0.42f, 0.50f, 0.75f, 0.75f));
+                    b.style.color = selected ? new Color(1f, 0.98f, 0.85f, 1f) : new Color(0.90f, 0.94f, 1f, 1f);
+                }
+                else
+                {
+                    b.style.backgroundColor = selected
+                        ? new Color(0.153f, 0.325f, 0.357f, 0.98f)
+                        : new Color(0.110f, 0.255f, 0.294f, 0.92f);
+                    SetBorder(b, selected ? new Color(0.953f, 0.780f, 0.529f, 1f) : new Color(0.298f, 0.467f, 0.478f, 0.9f));
+                    b.style.color = selected ? new Color(0.98f, 0.96f, 0.88f, 1f) : new Color(0.957f, 0.961f, 0.925f, 1f);
+                }
+                b.text = (selected ? "▸  " : "    ") + GameStoppedRules.ActionLabels[i];
+            }
+        }
+
+        private static void SetBorder(VisualElement e, Color color, Color? top = null)
+        {
+            e.style.borderTopColor = top ?? color;
+            e.style.borderBottomColor = color;
+            e.style.borderLeftColor = color;
+            e.style.borderRightColor = color;
+        }
+    }
+}

@@ -401,11 +401,18 @@ namespace FFXU.Runtime.UI
                 }
                 if (escape && !FfxuKeys.IsKeyBlocked(k, Key.Escape) && _skip.Active) { CancelSkip(game, CutsceneSkip.StopReason.UserCancel); return; }
                 if (escape && !FfxuKeys.IsKeyBlocked(k, Key.Escape) && Ui.Instance?.Field?.Grid?.HandleEscape() == true) return;
-                if (k != null && !SelfEnding) SpeedHotkeys(host, game, k);
+                if (k != null && !SelfEnding && !host.GameStopped) SpeedHotkeys(host, game, k);
                 if (escape && FfxuKeys.IsKeyBlocked(k, Key.Escape)) escape = false;
-                if (!(escape || view || settings) || !_warm) return;
+                if (!(escape || view || settings)) return;
+                if (!_warm)
+                {
+                    if (!host.GameStopped) return;
+                    _warm = true;
+                }
                 if (settings && PcMenuRouting.Claimed) return; // the claiming screen still reads its keys
-                var route = settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, screenBlocked);
+                var route = host.GameStopped
+                    ? (settings ? EscapeRoute.OpenSettings : EscapeRoute.OpenMenu)
+                    : (settings ? EscapeRoute.OpenSettings : PcMenuRouting.Route(host.View.Current, screenBlocked));
                 if (escape && route == EscapeRoute.GameBack) { host.TapUpdates(PcMenuRouting.CancelScan, 2); return; }
                 if (route is not (EscapeRoute.OpenMenu or EscapeRoute.OpenSettings)) return;
                 if (!settings && !escape && !PcMenuRouting.PadOpens(route)) return;
@@ -654,13 +661,13 @@ namespace FFXU.Runtime.UI
             bool showSkip = _skip.Active && !_open;
             Shown(_skipNotice, showSkip);
             if (showSkip && _speedNoticeUntil > 0) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
-            if (s.Menus.EscMenu && !_warnedIggy)
+            if (s != null && s.Menus.EscMenu && !_warnedIggy)
             {
                 _warnedIggy = true;
                 Debug.LogWarning("ffx: the game's PC menu opened unexpectedly; closing it");
                 PcMenuCore.CloseUnexpected(game);
             }
-            else if (!s.Menus.EscMenu) _warnedIggy = false;
+            else if (s == null || !s.Menus.EscMenu) _warnedIggy = false;
             _options.Tick(_open, now);
             TickMinigame(game, now);
             if (_speedNoticeUntil > 0 && (now >= _speedNoticeUntil || _open)) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
@@ -670,15 +677,17 @@ namespace FFXU.Runtime.UI
                 if (_audioHeld) ReleaseAudio(); // a close that never reached Resume's release
                 if (_presentHome && Time.frameCount > _closedAt) { _presentHome = false; PresentClosedHome(); }
                 _info.SyncClosedLayout(ReadClosedInfo); // lane B129: keep rail & still frame laid out on window/UI-scale changes while shut
-                Shown(_dim, s.World.Paused || s.Menus.EscMenu);
-                Shown(_pause, s.World.Paused && !s.Menus.EscMenu);
+                bool worldPaused = s != null && s.World.Paused;
+                bool escMenu = s != null && s.Menus.EscMenu;
+                Shown(_dim, worldPaused || escMenu);
+                Shown(_pause, worldPaused && !escMenu);
                 return;
             }
             long tickBegan = Measurements != null && Time.frameCount == _openedAt ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (_pending != 0)
             {
                 // The native job runs at the next permitted update: wait for its answer, however long it takes.
-                long result = PcMenuCore.Result(game, _pending);
+                long result = game != null && game.IsRunning ? PcMenuCore.Result(game, _pending) : -1;
                 if (result != 0)
                 {
                     _pending = 0;
@@ -689,7 +698,7 @@ namespace FFXU.Runtime.UI
             if (_info.Waiting) _info.Refresh(ReadInfo?.Invoke() ?? PlaceText.Sample); // lane B111: the place's name, once read
             if (_page != Page.Options && _page != Page.Saves && _page != Page.Rename)
                 _info.Tick(Time.frameCount > _openedAt); // lane B111: the room's map, once the frame it goes into has its size
-            TickOpen(s, game.IsPaused && PcMenuCore.ParametersEnabled(game));
+            TickOpen(s, game != null && game.IsRunning && game.IsPaused && PcMenuCore.ParametersEnabled(game));
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
         }
 
@@ -702,8 +711,11 @@ namespace FFXU.Runtime.UI
             _background.Tick(true, live);
             int parameters = (int)HomeRow.Parameters;
             if (_homeEnabled[parameters] != parametersAvailable) { _homeEnabled[parameters] = parametersAvailable; _dirty = true; }
+            int features = (int)HomeRow.Features;
+            bool running = _game == null || _game.IsRunning;
+            if (_homeEnabled[features] != running) { _homeEnabled[features] = running; _dirty = true; }
             int rename = (int)HomeRow.Rename;
-            bool renameAvailable = s != null && s.Save.Valid && s.World.Story != 0 && s.World.Map != PcMenuRouting.TitleMap;
+            bool renameAvailable = running && s != null && s.Save.Valid && s.World.Story != 0 && s.World.Map != PcMenuRouting.TitleMap;
             if (_homeEnabled[rename] != renameAvailable) { _homeEnabled[rename] = renameAvailable; _dirty = true; }
             if (_page == Page.Quit)
             {
@@ -802,7 +814,7 @@ namespace FFXU.Runtime.UI
                             if (SavesPage == null || !SavesPage(true)) break;
                             _page = Page.Saves; Shown(_box, false); break;
                         case HomeRow.Settings: ShowOptions(); break;
-                        case HomeRow.Features: _page = Page.Features; _cursor = 0; break;
+                        case HomeRow.Features: if (_homeEnabled[row]) { _page = Page.Features; _cursor = 0; } break;
                         case HomeRow.Parameters: if (_homeEnabled[row]) { _page = Page.Parameters; _cursor = 0; } break;
                         case HomeRow.Rename:
                             if (!_homeEnabled[row] || RenamePage == null || !RenamePage(true)) break;
