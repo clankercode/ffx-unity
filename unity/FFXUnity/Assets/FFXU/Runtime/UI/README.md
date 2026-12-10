@@ -290,7 +290,10 @@ isolated `--data-dir` under `.scratch/`. Player checks:
   Confirm tap (`GameInput.DroppedTapScan`, reset when the check ends), so the check must fail that way: its live
   proof is `--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-plant-stall` (worker 7's first
   line waits for Confirm; the check fails in 5 s with `CutsceneSkip stalled for 5 s in step choice skip phase 2`).
-  `--skip-trace[=S]` logs the scene's state every S seconds (0.25).
+  `--skip-trace[=S]` logs the scene's state every S seconds (0.25). `=choice` needs a talk that shows a plain
+  waiting line before its choice; on `--devsave=7` (Besaid Beach) no worker 0-79 does (lane B213: workers 3-7 give
+  lines that end with control, 18 opens a choice at once, the rest do not talk), so there it only serves the
+  planted-stall proof.
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above; its open gate leaves out the rail's map still, which it logs as `still_ms`)
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N]`: the bug report's box and files (`docs/dev-tools.md`)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
