@@ -1066,9 +1066,13 @@ fn verify_zlib(e: &mut Exec, args: &Args, next: Next, dst: u32, dst_len_addr: u3
     let ok = match &fast {
         Ok(bytes) => {
             let n = read_u32(e.arena(), dst_len_addr) as usize;
-            let mut game = vec![0u8; n];
-            e.arena().read_bytes(dst, &mut game);
-            game_code == Z_OK && n == bytes.len() && game == *bytes
+            if game_code == Z_OK && n == bytes.len() {
+                let mut game = vec![0u8; n];
+                e.arena().read_bytes(dst, &mut game);
+                game == *bytes
+            } else {
+                false
+            }
         }
         Err(code) => game_code == *code,
     };
@@ -1888,6 +1892,78 @@ mod tests {
         assert_eq!(inflate_fast(&mut small, &packed, &mut decomp), Err(Z_BUF_ERROR));
         assert_eq!(inflate_fast(&mut fast, &packed[..packed.len() / 2], &mut decomp), Err(Z_DATA_ERROR));
         assert_eq!(inflate_fast(&mut fast, &[0xff, 0, 0x11, 0x22], &mut decomp), Err(Z_DATA_ERROR));
+    }
+
+    #[test]
+    fn zlib_rs_inflate_edge_cases_match_flate2_and_stay_in_bounds() {
+        use std::io::Write as _;
+        let mut decomp = Decompress::new(true);
+
+        let compress = |data: &[u8]| {
+            let mut enc =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+            enc.write_all(data).expect("compress");
+            enc.finish().expect("compress")
+        };
+
+        let plain = b"The quick brown fox jumps over the lazy dog. ".repeat(128);
+        let packed = compress(&plain);
+        let empty_packed = compress(&[]);
+
+        // Helper comparing inflate_fast vs zlib_inflate_into and verifying sentinel bytes
+        // immediately past `cap` are never written.
+        let mut check = |cap: usize, input: &[u8]| -> Result<Vec<u8>, i32> {
+            const SENTINEL: u8 = 0xa5;
+            let mut fast_buf = vec![SENTINEL; cap + 32];
+            let mut slow_buf = vec![SENTINEL; cap + 32];
+            let r_fast = inflate_fast(&mut fast_buf[..cap], input, &mut decomp);
+            let r_slow = zlib_inflate_into(&mut decomp, &mut slow_buf[..cap], input);
+            assert!(
+                fast_buf[cap..].iter().all(|&b| b == SENTINEL),
+                "inflate_fast wrote past destination cap={cap}"
+            );
+            assert_eq!(r_fast, r_slow, "code mismatch for cap={cap} input_len={}", input.len());
+            if let Ok(n) = r_fast {
+                assert!(n <= cap);
+                assert_eq!(&fast_buf[..n], &slow_buf[..n]);
+                Ok(fast_buf[..n].to_vec())
+            } else {
+                Err(r_fast.unwrap_err())
+            }
+        };
+
+        // Exact-fit output buffer and 1-byte-short output buffer.
+        assert_eq!(check(plain.len(), &packed).expect("exact fit"), plain);
+        assert_eq!(check(plain.len() - 1, &packed), Err(Z_BUF_ERROR));
+        assert_eq!(check(0, &packed), Err(Z_BUF_ERROR));
+
+        // Valid 0-byte zlib stream into both 0-byte and non-empty buffers.
+        assert_eq!(check(0, &empty_packed).expect("empty into 0"), b"");
+        assert_eq!(check(16, &empty_packed).expect("empty into 16"), b"");
+
+        // Empty input and truncated header / body / Adler-32 trailer.
+        assert_eq!(check(64, &[]), Err(Z_DATA_ERROR));
+        for cut in [1, 2, 3, packed.len() / 2, packed.len() - 3, packed.len() - 1] {
+            assert_eq!(check(plain.len() + 16, &packed[..cut]), Err(Z_DATA_ERROR));
+        }
+
+        // Corrupt Adler-32 checksum.
+        let mut bad_adler = packed.clone();
+        *bad_adler.last_mut().unwrap() ^= 0x01;
+        assert_eq!(check(plain.len() + 16, &bad_adler), Err(Z_DATA_ERROR));
+
+        // Trailing bytes after a complete zlib stream match flate2.
+        let mut trailing = packed.clone();
+        trailing.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+        assert_eq!(check(plain.len() + 16, &trailing).expect("trailing"), plain);
+
+        // Preset-dictionary (FDICT) zlib header (0x78 0xbb passes FCHECK, requests dict).
+        let fdict = [0x78, 0xbb, 0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+        assert_eq!(check(64, &fdict), Err(Z_DATA_ERROR));
+
+        // Invalid CINFO (> 7) and invalid FCHECK.
+        assert_eq!(check(64, &[0x88, 0x00, 0x03, 0x00]), Err(Z_DATA_ERROR));
+        assert_eq!(check(64, &[0x78, 0x9d, 0x03, 0x00]), Err(Z_DATA_ERROR));
     }
 
     #[test]
