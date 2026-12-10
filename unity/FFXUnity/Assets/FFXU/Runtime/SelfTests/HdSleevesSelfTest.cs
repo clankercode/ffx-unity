@@ -20,7 +20,8 @@ namespace FFXU.Runtime
 {
     /// <summary>
     /// <c>--selftest-hd-sleeves --devsave=N --assume-focus --high-detail-field-models=on [--sleeves-dir=DIR]
-    /// [--sleeves-models=c002,c006] [--sleeves-cost=S] [--sleeves-warp=MAP,ENTRANCE] [--sleeves-census]</c>:
+    /// [--sleeves-models=c002,c006] [--sleeves-cost=S] [--sleeves-cost-only=S [--sleeves-cost-camera=free]]
+    /// [--sleeves-warp=MAP,ENTRANCE] [--sleeves-census]</c>:
     /// <list type="number">
     /// <item>Accuracy: every party member's cloth is given to the C# cloth (<see cref="ClothFallback.Forced"/>) while the
     /// game still simulates it, and each free slot is compared with the game's cloth (×1, ×2, ×4): the C# cloth must be
@@ -522,11 +523,14 @@ namespace FFXU.Runtime
             var timings = new FrameTiming[1];
             var party = Party();
             // The real case: the Third camera, where the game culls characters for its own camera and only those run on
-            // the C# cloth (nothing forced); "off" is the bug (their cloth in its bind pose).
+            // the C# cloth (nothing forced); "off" is the bug (their cloth in its bind pose). Lane B218:
+            // --sleeves-cost-camera=free measures the Free camera instead (the game held, the cull on settled roots).
             var modes = CameraModes.Instance;
-            modes?.Ask(CameraMode.Third);
+            var want = string.Equals(GameSettings.Arg("sleeves-cost-camera"), "free", StringComparison.OrdinalIgnoreCase)
+                ? CameraMode.Free : CameraMode.Third;
+            modes?.Ask(want);
             double by = Time.realtimeSinceStartupAsDouble + 10;
-            while (modes != null && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < by) { Progress("cost: waiting for Third"); yield return null; }
+            while (modes != null && modes.Drawn != want && Time.realtimeSinceStartupAsDouble < by) { Progress($"cost: waiting for {want}"); yield return null; }
             string camera = modes?.Drawn.ToString() ?? "none";
             try
             {
