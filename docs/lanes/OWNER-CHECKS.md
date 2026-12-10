@@ -1604,6 +1604,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - No hitch at start-up and none on the first autosave.
      Result:
 
+206. **Pyrefly smoke on the GPU** (B210 pyre-gpu, 4c465406). Remastered, Smoke on.
+     - Kill a big fiend (e.g. the Ochu) and watch the pyreflies: the smoke should look exactly as before, the
+       death should feel no slower, and the first death of a run should not hitch.
+     - Walk a field room with many pyreflies (Zanarkand): same look, smooth frame rate.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
