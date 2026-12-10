@@ -1509,7 +1509,9 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 - `--focus-drop` (a self-check that presses its keys through `SelfTestInput`): every press from all keys up first
   takes the focus away, so each key is the first after a focus flap. That is the reproduction of this failure, on
   demand where the real flap is not: `--selftest-movie --movie-natural --media-menu-pause --devsave=22 --audio
-  --focus-drop`, run before and after a fix to it.
+  --focus-drop` failed 2 of 2 runs on a player without the fix ("the Esc menu did not open (route OpenMenu)") and
+  passed 3 of 3 with it; `--movie-speed-pause` and `--movie-owner-steps` failed the same way without it and pass
+  with it.
 
 ## Autosave chocobo indicator check (lane B217)
 
