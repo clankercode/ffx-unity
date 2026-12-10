@@ -78,17 +78,22 @@ overrides it for a run (`PyreflyLook`).
 actor 0x14 on): a flash, then twelve lights leave points of the fiend's body (`BodySampler`) one after another and
 spiral up and away, each trailing smoke that stays where it was left. The smoke is a slice through swirling smoke
 lit by a laser: braided strands of light that meet at the light and unwind as the smoke ages, faint caustic lines
-and twinkling motes, all in thin-film colours; everything is computed in the shader, no texture. Every place is a
-function of game time alone (trail points are made at exact multiples of `PyreFlight.Step`), so the picture is the
-same at any frame rate and still while the game is paused. All of it is one mesh rebuilt on the CPU each frame
-(ribbons facing the camera, a quad per light and per flash; nothing allocated) and drawn by `PyreSmoke`'s own pass
-just after the Main effects. Sizes come from the camera's projection matrix, not its field of view (the game sets the
-projection by hand), and a far fiend's lights fly at least a share of the view's height. Two things the ribbons
-need: the half-width is capped by the turn as seen on the screen (wider, the inner edge folds into a fan), and
-"across" reaches the shader times the half-width, divided there (a ribbon piece is a trapezoid; "across"
-interpolated alone kinks at the triangles' diagonal, a saw-tooth at every trail point). The developer's sandbox,
-`--no-game --fx-sandbox --fx-sandbox-smoke` (`FxSandbox`), replays a death with no game, with
-`--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and `--fx-sandbox-follow=K`.
+and twinkling motes, all in thin-film colours. Every place is a function of game time alone (trail points are made at
+exact multiples of `PyreFlight.Step`), so the picture is the same at any frame rate and still while the game is paused.
+All of it is one mesh rebuilt on the CPU each frame via Burst jobs (`PyreSmoke.Jobs.cs`, lane B202; `--pyre-smoke-managed`
+keeps the managed reference) and drawn in `PyreSmoke`'s own pass just after the Main effects as three submeshes /
+specialised shader passes (`PyreSmokeRibbon`, `PyreSmokeLight`, `PyreSmokeFlash`, lane B210) so light and flash quads
+stay free of the ribbon shader's register footprint. Procedural 3D value noise (`128×16×128` `R8G8_UNorm`) and a 1D
+palette LUT (`4096×1` linear `RGBA32`) are baked once on CPU from the exact hash/palette maths, faint outer ribbon tails
+halve their strand count, and ribbon/light vertices are trimmed conservatively to their visible support (`RibbonTrimScale`
+and a 29 px light-quad cap), cutting a 64-fly death's GPU cost by >4× without changing the look or adding per-frame allocations.
+Sizes come from the camera's projection matrix, not its field of view (the game sets the projection by hand), and a far
+fiend's lights fly at least a share of the view's height. Two things the ribbons need: the half-width is capped by the
+turn as seen on the screen (wider, the inner edge folds into a fan), and "across" reaches the shader times the
+half-width, divided there (a ribbon piece is a trapezoid; "across" interpolated alone kinks at the triangles' diagonal,
+a saw-tooth at every trail point). The developer's sandbox, `--no-game --fx-sandbox --fx-sandbox-smoke` (`FxSandbox`),
+replays a death with no game, with `--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and
+`--fx-sandbox-follow=K`.
 
 **Placed pyreflies & other scenes (lane B79).** Beside the age-driven death bursts, `PyreSmoke` exposes a lazily
 allocated, zero-GC placed-fly pool (`MaxPlaced = 256` since B197, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,

@@ -2,6 +2,7 @@
 using System;
 using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
@@ -117,8 +118,15 @@ namespace FFXU.Runtime.Effects.Remaster
             public Vector2 C;
         }
 
-        private static readonly int GammaId = Shader.PropertyToID("_PyreGamma"), TimeId = Shader.PropertyToID("_PyreTime");
+        private static readonly int GammaId = Shader.PropertyToID("_PyreGamma"), TimeId = Shader.PropertyToID("_PyreTime"),
+            NoiseTexId = Shader.PropertyToID("_PyreNoiseTex"), NoiseInvSizeId = Shader.PropertyToID("_PyreNoiseInvSize"),
+            PalTexId = Shader.PropertyToID("_PyrePalTex"), PalScaleOffId = Shader.PropertyToID("_PyrePalScaleOff");
+        private const int NoiseW = 128, NoiseH = 16, NoiseD = 128, NoiseWrapX = 108, NoiseWrapY = 10;
+        private const int PalWidth = 4096;
+        private const float PalMin = -2f, PalSpan = 68f;
         private static Shader s_shader;
+        private static Texture3D s_noiseTex;
+        private static Texture2D s_palTex;
         private readonly Burst[] _bursts = new Burst[Bursts];
         private readonly Vector3[] _points = new Vector3[Points];
         private readonly BodySampler _sampler = new();
@@ -128,6 +136,9 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly float[] _half = new float[TrailScratch];
         private readonly Vertex[] _vertices = new Vertex[MaxVertices];
         private readonly ushort[] _indices = new ushort[MaxIndices];
+        private readonly ushort[] _lightIndices = new ushort[(MaxBurstFlies + MaxPlaced) * 6];
+        private readonly ushort[] _flashIndices = new ushort[Bursts * 6];
+        private readonly SubMeshDescriptor[] _subMeshes = new SubMeshDescriptor[3];
         private PlacedSlot[] _placed;
         private PlacedSample[] _placedSamples;
         private int _placedActiveCount;
@@ -139,7 +150,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private float _builtNear, _builtFar, _builtAspect;
         private int _builtPixelWidth, _builtPixelHeight, _builtScaledWidth, _builtScaledHeight;
         private Matrix4x4 _builtProj;
-        private int _vertexCount, _indexCount;
+        private int _vertexCount, _indexCount, _smokeIndexCount, _lightIndexCount, _flashIndexCount;
         private Mesh _mesh;
         private Material _material;
         private readonly Pass _pass;
@@ -157,6 +168,9 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>For the checks: the vertices and indices of the mesh built last, and how many times Build ran.</summary>
         internal int Vertices => _vertexCount;
         internal int Indices => _indexCount;
+        internal int SmokeIndices => _smokeIndexCount;
+        internal int LightIndices => _lightIndexCount;
+        internal int FlashIndices => _flashIndexCount;
         internal long Builds { get; private set; }
         /// <summary>Burst-only ticks that kept the last mesh because the game was paused and nothing changed (lane B207).</summary>
         internal long PausedBuildsSkipped { get; private set; }
@@ -694,7 +708,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 _placedActiveCount--;
             }
             if (HasAnyActive()) { _placedDirty = true; _meshDirty = true; }
-            else { _vertexCount = _indexCount = 0; _meshDirty = false; _placedDirty = false; _builtValid = false; }
+            else { _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0; _meshDirty = false; _placedDirty = false; _builtValid = false; }
         }
 
         /// <summary>Records camera gamma state and ensures the render pass hook is installed on the first frame placed flies appear.</summary>
@@ -717,7 +731,7 @@ namespace FFXU.Runtime.Effects.Remaster
             _hasGamma = true;
             _meshDirty = false;
             _placedDirty = false;
-            _vertexCount = _indexCount = 0;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             if (!HasAnyActive()) { _builtValid = false; return; }
             Hook();
             Build(camera, gamma);
@@ -835,7 +849,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 _placedDirty = false;
                 var camera = c.Camera;
-                if (!any || camera == null) { _vertexCount = _indexCount = 0; _meshDirty = false; _builtValid = false; return; }
+                if (!any || camera == null) { _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0; _meshDirty = false; _builtValid = false; return; }
                 Hook();
                 // lane B207 (B79's rule for the burst-only path too): a paused frame keeps the last mesh when nothing it
                 // was built from changed. Burst ages stop with the clock; a new or ended burst (Play, Kill, MakeRoom)
@@ -846,7 +860,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     PausedBuildsSkipped++;
                     return;
                 }
-                _vertexCount = _indexCount = 0;
+                _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
                 _meshDirty = false;
                 Build(camera, c.Gamma);
                 return;
@@ -854,7 +868,7 @@ namespace FFXU.Runtime.Effects.Remaster
             AdvanceReleasingPlaced(c.Dt);
             if (!any && _placedActiveCount == 0)
             {
-                _vertexCount = _indexCount = 0;
+                _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
                 _meshDirty = false;
                 _placedDirty = false;
                 _builtValid = false;
@@ -865,11 +879,98 @@ namespace FFXU.Runtime.Effects.Remaster
                 _meshDirty = true;
         }
 
+        private static uint NoiseHash(int x, int y, int z)
+        {
+            uint h = ((uint)x * 1597334677u) ^ ((uint)y * 3812015801u) ^ ((uint)z * 2798796415u);
+            h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+            h ^= h >> 12;
+            h *= 0x297a2d39u;
+            h ^= h >> 15;
+            return h;
+        }
+
+        private static Color32 EvalPalette(float t)
+        {
+            float s = 0.5f + 0.5f * Mathf.Sin(6.2832f * t);
+            float u = 0.5f + 0.5f * Mathf.Sin(6.2832f * (t * 0.63f + 0.2f));
+            var a = new Vector3(0.0f, 0.85f, 1.0f);
+            var b = new Vector3(0.3f, 0.35f, 1.0f);
+            var c = new Vector3(0.95f, 0.3f, 1.0f);
+            var d = new Vector3(0.15f, 1.0f, 0.7f);
+            Vector3 cool = Vector3.Lerp(Vector3.Lerp(a, b, s), Vector3.Lerp(c, d, s), u);
+            float gs = 0.5f + 0.5f * Mathf.Sin(6.2832f * (t * 0.41f + 0.55f));
+            float gt = Mathf.Clamp01((gs - 0.82f) / (0.97f - 0.82f));
+            float g = gt * gt * (3f - 2f * gt);
+            var w0 = new Vector3(1.0f, 0.2f, 0.55f);
+            var w1 = new Vector3(1.0f, 0.62f, 0.12f);
+            Vector3 warm = Vector3.Lerp(w0, w1, 0.5f + 0.5f * Mathf.Sin(6.2832f * t * 1.3f));
+            Vector3 col = Vector3.Lerp(cool, warm, g);
+            return new Color32(
+                (byte)Mathf.Clamp(Mathf.RoundToInt(col.x * 255f), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(col.y * 255f), 0, 255),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(col.z * 255f), 0, 255),
+                255);
+        }
+
+        // Lane B210: procedural 3D noise (R8G8_UNorm, 512 KB) and 2-row 1D LUT (row 0 palette, row 1 sqrt-encoded
+        // strand profile) baked once from the shader's exact hash/palette math, replacing ~32 integer hashes and
+        // ~30 trig/exp ops per ribbon fragment with cached hardware lookups.
+        private static void EnsureLookupTextures()
+        {
+            if (s_noiseTex == null)
+            {
+                var tex = new Texture3D(NoiseW, NoiseH, NoiseD, GraphicsFormat.R8G8_UNorm, TextureCreationFlags.None)
+                {
+                    name = "FFXU pyreflies (noise 3D)",
+                    hideFlags = HideFlags.HideAndDontSave,
+                    wrapMode = TextureWrapMode.Repeat,
+                    filterMode = FilterMode.Bilinear,
+                    anisoLevel = 0
+                };
+                int count = NoiseW * NoiseH * NoiseD;
+                var data = new byte[count * 2];
+                int o = 0;
+                for (int z = 0; z < NoiseD; z++)
+                for (int y = 0; y < NoiseH; y++)
+                {
+                    int iy = y >= NoiseWrapY ? y - NoiseH : y;
+                    for (int x = 0; x < NoiseW; x++)
+                    {
+                        int ix = x >= NoiseWrapX ? x - NoiseW : x;
+                        uint h = NoiseHash(ix, iy, z);
+                        data[o++] = (byte)((h & 65535u) >> 8);
+                        data[o++] = (byte)(h >> 24);
+                    }
+                }
+                tex.SetPixelData(data, 0);
+                tex.Apply(false, true);
+                s_noiseTex = tex;
+            }
+            if (s_palTex == null)
+            {
+                var pal = new Texture2D(PalWidth, 1, TextureFormat.RGBA32, false, linear: true)
+                {
+                    name = "FFXU pyreflies (palette LUT)",
+                    hideFlags = HideFlags.HideAndDontSave,
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    anisoLevel = 0
+                };
+                var pixels = new Color32[PalWidth];
+                for (int i = 0; i < PalWidth; i++)
+                    pixels[i] = EvalPalette(PalMin + (i / (float)(PalWidth - 1)) * PalSpan);
+                pal.SetPixelData(pixels, 0);
+                pal.Apply(false, true);
+                s_palTex = pal;
+            }
+        }
+
         private void Hook()
         {
             if (_hooked) return;
             _hooked = true;
             RenderPipelineManager.beginCameraRendering += _enqueue;
+            EnsureLookupTextures();
             _mesh = new Mesh { name = "FFXU pyreflies (smoke)", hideFlags = HideFlags.HideAndDontSave };
             _mesh.MarkDynamic();
             _mesh.SetVertexBufferParams(MaxVertices,
@@ -878,9 +979,15 @@ namespace FFXU.Runtime.Effects.Remaster
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord1, VertexAttributeFormat.Float32, 4),
                 new VertexAttributeDescriptor(VertexAttribute.TexCoord2, VertexAttributeFormat.Float32, 2));
             _mesh.SetIndexBufferParams(MaxIndices, IndexFormat.UInt16);
-            _mesh.subMeshCount = 1;
+            _mesh.subMeshCount = 3;
             _mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
             _material = new Material(s_shader) { name = "FFXU pyreflies (smoke)", hideFlags = HideFlags.HideAndDontSave };
+            _material.SetTexture(NoiseTexId, s_noiseTex);
+            _material.SetVector(NoiseInvSizeId, new Vector4(1f / NoiseW, 1f / NoiseH, 1f / NoiseD, 0f));
+            _material.SetTexture(PalTexId, s_palTex);
+            float palScale = (PalWidth - 1) / (PalSpan * PalWidth);
+            float palOff = (-PalMin * (PalWidth - 1) / PalSpan + 0.5f) / PalWidth;
+            _material.SetVector(PalScaleOffId, new Vector4(palScale, palOff, 0f, 0f));
         }
 
         private const MeshUpdateFlags Quiet = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds
@@ -912,7 +1019,11 @@ namespace FFXU.Runtime.Effects.Remaster
                     _mesh.SetIndexBufferData(_indices, 0, 0, _indexCount, Quiet);
                 }
                 // the vertex range by hand: DontRecalculateBounds leaves it 0, and GL draws by it (DistortionView, MapMarkers)
-                _mesh.SetSubMesh(0, new SubMeshDescriptor(0, _indexCount) { firstVertex = 0, vertexCount = _vertexCount }, Quiet);
+                // SetSubMeshes updates all three submeshes atomically so changing counts never overlap a prior frame's range.
+                _subMeshes[0] = new SubMeshDescriptor(0, _smokeIndexCount) { firstVertex = 0, vertexCount = _vertexCount };
+                _subMeshes[1] = new SubMeshDescriptor(_smokeIndexCount, _lightIndexCount) { firstVertex = 0, vertexCount = _vertexCount };
+                _subMeshes[2] = new SubMeshDescriptor(_smokeIndexCount + _lightIndexCount, _flashIndexCount) { firstVertex = 0, vertexCount = _vertexCount };
+                _mesh.SetSubMeshes(_subMeshes, Quiet);
                 _material.SetFloat(GammaId, gamma ? 1 : 0);
                 _material.SetFloat(TimeId, (float)(_clock % 1000.0));
             }
@@ -921,6 +1032,7 @@ namespace FFXU.Runtime.Effects.Remaster
         // the managed build into _vertices/_indices (the jobs' reference; --pyre-smoke-managed draws with it)
         private void BuildManaged(Camera camera)
         {
+            _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             var eye = camera.transform;
             Vector3 eyeAt = eye.position, forward = eye.forward, right = eye.right, up = eye.up;
             // world units a pixel of a 540-line picture is wide, at distance 1
@@ -984,6 +1096,8 @@ namespace FFXU.Runtime.Effects.Remaster
                 }
                 PlacedCulledNow = culled;
             }
+            if (_lightIndexCount > 0) Array.Copy(_lightIndices, 0, _indices, _smokeIndexCount, _lightIndexCount);
+            if (_flashIndexCount > 0) Array.Copy(_flashIndices, 0, _indices, _smokeIndexCount + _lightIndexCount, _flashIndexCount);
             MostLights = Math.Max(MostLights, lights);
             PlacedCulled = _placed != null && _placedActiveCount > 0 ? PlacedCulledNow : 0;
         }
@@ -991,14 +1105,27 @@ namespace FFXU.Runtime.Effects.Remaster
         private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b)
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
+            // Tight geometric bound for large Light quads: above ~29 px of 540 all glow/corona/ring terms are < 0.5/255.
+            // Scaling both vertex offset and corner xy preserves exact rn and px = xy * extent in FragLight.
+            float geomScale = a.w > 0.5f && a.w < 1.5f && b.w > 29f ? 29f / b.w : 1f;
+            float gh = half * geomScale;
             int v = _vertexCount;
             for (int k = 0; k < 4; k++)
             {
                 float x = k == 0 || k == 3 ? -1 : 1, y = k < 2 ? -1 : 1;
-                _vertices[v + k] = new Vertex { Position = at + half * (x * right + y * up), A = new Vector4(x, y, a.z, a.w), B = b };
+                _vertices[v + k] = new Vertex { Position = at + gh * (x * right + y * up), A = new Vector4(x * geomScale, y * geomScale, a.z, a.w), B = b };
             }
-            _indices[_indexCount++] = (ushort)v; _indices[_indexCount++] = (ushort)(v + 1); _indices[_indexCount++] = (ushort)(v + 2);
-            _indices[_indexCount++] = (ushort)v; _indices[_indexCount++] = (ushort)(v + 2); _indices[_indexCount++] = (ushort)(v + 3);
+            if (a.w > 1.5f)
+            {
+                _flashIndices[_flashIndexCount++] = (ushort)v; _flashIndices[_flashIndexCount++] = (ushort)(v + 1); _flashIndices[_flashIndexCount++] = (ushort)(v + 2);
+                _flashIndices[_flashIndexCount++] = (ushort)v; _flashIndices[_flashIndexCount++] = (ushort)(v + 2); _flashIndices[_flashIndexCount++] = (ushort)(v + 3);
+            }
+            else
+            {
+                _lightIndices[_lightIndexCount++] = (ushort)v; _lightIndices[_lightIndexCount++] = (ushort)(v + 1); _lightIndices[_lightIndexCount++] = (ushort)(v + 2);
+                _lightIndices[_lightIndexCount++] = (ushort)v; _lightIndices[_lightIndexCount++] = (ushort)(v + 2); _lightIndices[_lightIndexCount++] = (ushort)(v + 3);
+            }
+            _indexCount += 6;
             _vertexCount += 4;
         }
 
@@ -1275,20 +1402,27 @@ namespace FFXU.Runtime.Effects.Remaster
                 _side[i] = mSqr > 1e-8f ? mean * (1f / Mathf.Sqrt(mSqr)) : here;
                 before = here;
             }
+            float kCur = PyreSmokeMath.RibbonTrimScale(Mathf.Clamp01((age - _ages[0]) * invHistory), _lights[0]);
             for (int i = 0; i < n; i++)
             {
+                float kNext = i + 1 < n
+                    ? PyreSmokeMath.RibbonTrimScale(Mathf.Clamp01((age - _ages[i + 1]) * invHistory), _lights[i + 1])
+                    : 0f;
+                float kSafe = PyreSmokeMath.MaxF(kCur, kNext);
+                kCur = kNext;
+
                 var p = _trail[i];
                 var view = p - eyeAt;
                 float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
                 // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
                 float half = Mathf.Max(_half[i], (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist);
+                float trimHalf = half * kSafe;
                 var side = _side[i];
                 float light = _lights[i];
-                // across given times the half-width (the shader divides by the interpolated half-width): each piece
-                // of ribbon is a trapezoid, and across interpolated alone kinks at its triangles' diagonal, a saw-tooth
-                // at every trail point
-                var a = new Vector4(-half, share, _ages[i], 0);
+                // across given times the full half-width (trimmed to trimHalf where fade*edges >= 0.004; the shader
+                // divides by b.w = full half, preserving exact across everywhere inside the visible support)
+                var a = new Vector4(-trimHalf, share, _ages[i], 0);
                 var bb = new Vector4(hue, seed, light, half);
                 // the age the trail spans per world unit here, as the camera sees it (from the neighbouring points,
                 // across the view: a trail running toward the camera packs much more age into a pixel, and its
@@ -1301,15 +1435,16 @@ namespace FFXU.Runtime.Effects.Remaster
                     : delta.magnitude;
                 float ageSpan = Mathf.Abs(_ages[i0] - _ages[i1]);
                 var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), 0f);
-                _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
-                a.x = half;
-                _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
+                _vertices[_vertexCount++] = new Vertex { Position = p - side * trimHalf, A = a, B = bb, C = cc };
+                a.x = trimHalf;
+                _vertices[_vertexCount++] = new Vertex { Position = p + side * trimHalf, A = a, B = bb, C = cc };
             }
             for (int i = 0; i < n - 1; i++)
             {
                 int v = first + 2 * i;
-                _indices[_indexCount++] = (ushort)v; _indices[_indexCount++] = (ushort)(v + 1); _indices[_indexCount++] = (ushort)(v + 3);
-                _indices[_indexCount++] = (ushort)v; _indices[_indexCount++] = (ushort)(v + 3); _indices[_indexCount++] = (ushort)(v + 2);
+                _indices[_smokeIndexCount++] = (ushort)v; _indices[_smokeIndexCount++] = (ushort)(v + 1); _indices[_smokeIndexCount++] = (ushort)(v + 3);
+                _indices[_smokeIndexCount++] = (ushort)v; _indices[_smokeIndexCount++] = (ushort)(v + 3); _indices[_smokeIndexCount++] = (ushort)(v + 2);
+                _indexCount += 6;
             }
         }
 
@@ -1321,7 +1456,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 for (int i = 0; i < MaxPlaced; i++) { _placed[i].Active = false; _placed[i].Releasing = false; }
                 _placedActiveCount = 0;
             }
-            _vertexCount = _indexCount = 0;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             _meshDirty = false;
             _placedDirty = false;
             _builtValid = false;
@@ -1335,7 +1470,7 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 _meshDirty = false;
                 _placedDirty = false;
-                _vertexCount = _indexCount = 0;
+                _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
                 if (HasAnyActive())
                 {
                     Hook();
@@ -1357,7 +1492,9 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             if (_indexCount == 0) return;
             PassFrames++;
-            cmd.DrawMesh(_mesh, Matrix4x4.identity, _material, 0, 0);
+            if (_smokeIndexCount > 0) cmd.DrawMesh(_mesh, Matrix4x4.identity, _material, 0, 0);
+            if (_lightIndexCount > 0) cmd.DrawMesh(_mesh, Matrix4x4.identity, _material, 1, 1);
+            if (_flashIndexCount > 0) cmd.DrawMesh(_mesh, Matrix4x4.identity, _material, 2, 2);
         }
 
         /// <summary>

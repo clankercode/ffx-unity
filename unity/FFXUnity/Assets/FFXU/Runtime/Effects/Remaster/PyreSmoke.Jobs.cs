@@ -87,7 +87,7 @@ namespace FFXU.Runtime.Effects.Remaster
             _jHalf = new NativeArray<float>(MaxItems * TrailScratch, Allocator.Persistent, U);
             _jCounts = new NativeArray<int4>(MaxItems, Allocator.Persistent, U);
             _jOffsets = new NativeArray<int4>(MaxItems, Allocator.Persistent, U);
-            _jTotals = new NativeArray<int>(4, Allocator.Persistent);
+            _jTotals = new NativeArray<int>(6, Allocator.Persistent);
         }
 
         private void DisposeJobBuffers()
@@ -170,6 +170,9 @@ namespace FFXU.Runtime.Effects.Remaster
                 .Schedule(count, 16, layout).Complete();
             _vertexCount = _jTotals[0];
             _indexCount = _jTotals[1];
+            _smokeIndexCount = _jTotals[4];
+            _lightIndexCount = _jTotals[5];
+            _flashIndexCount = _indexCount - _smokeIndexCount - _lightIndexCount;
             MostLights = Math.Max(MostLights, _jTotals[2]);
             PlacedCulled = placed ? _jTotals[3] : 0;
         }
@@ -177,11 +180,12 @@ namespace FFXU.Runtime.Effects.Remaster
         // --pyre-smoke-verify: the managed build of the same frame into the managed buffers, compared with the jobs'
         private void VerifyJobs(Camera camera)
         {
-            int jv = _vertexCount, ji = _indexCount, lights = MostLights, culled = PlacedCulled;
-            _vertexCount = _indexCount = 0;
+            int jv = _vertexCount, ji = _indexCount, js = _smokeIndexCount, jl = _lightIndexCount, jf = _flashIndexCount;
+            int lights = MostLights, culled = PlacedCulled;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             BuildManaged(camera);
             VerifyBuilds++;
-            if (_vertexCount != jv || _indexCount != ji || PlacedCulled != culled) VerifyCountMismatches++;
+            if (_vertexCount != jv || _indexCount != ji || _smokeIndexCount != js || _lightIndexCount != jl || _flashIndexCount != jf || PlacedCulled != culled) VerifyCountMismatches++;
             else
             {
                 float most = 0;
@@ -194,7 +198,8 @@ namespace FFXU.Runtime.Effects.Remaster
                 for (int i = 0; i < ji; i++) if (_indices[i] != _jIndices[i]) { VerifyCountMismatches++; break; }
                 if (most > VerifyMaxDiff) VerifyMaxDiff = most;
             }
-            _vertexCount = jv; _indexCount = ji; MostLights = Math.Max(lights, MostLights); PlacedCulled = culled;
+            _vertexCount = jv; _indexCount = ji; _smokeIndexCount = js; _lightIndexCount = jl; _flashIndexCount = jf;
+            MostLights = Math.Max(lights, MostLights); PlacedCulled = culled;
             if (VerifyBuilds % 600 == 1)
                 Debug.Log($"ffxu pyre-smoke verify: {VerifyBuilds} build(s), {VerifyCountMismatches} count/index mismatch(es), "
                     + $"{VerifyFarVertices} vertex(es) off by more than 1e-3, largest difference {VerifyMaxDiff:G4} ({jv} vertices now)");
@@ -221,13 +226,13 @@ namespace FFXU.Runtime.Effects.Remaster
             vertices = 0; countsMatch = false; maxDiff = 0; maxPixels = 0; nearest = new Vector2(-1, -1);
             if (_builtCam == null || !HasAnyActive() || !Ready) return false;
             Hook();
-            _vertexCount = _indexCount = 0;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             BuildJobs(_builtCam);
-            int jv = _vertexCount, ji = _indexCount, culled = PlacedCulled;
-            _vertexCount = _indexCount = 0;
+            int jv = _vertexCount, ji = _indexCount, js = _smokeIndexCount, jl = _lightIndexCount, jf = _flashIndexCount, culled = PlacedCulled;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             BuildManaged(_builtCam);
             vertices = jv;
-            countsMatch = jv == _vertexCount && ji == _indexCount && culled == PlacedCulled;
+            countsMatch = jv == _vertexCount && ji == _indexCount && js == _smokeIndexCount && jl == _lightIndexCount && jf == _flashIndexCount && culled == PlacedCulled;
             if (countsMatch)
             {
                 var cam = _builtCam;
@@ -349,7 +354,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 {
                     float k = it.Age / PyreFlight.Flash;
                     Quad(vb + ItemQuadAt, it.Centre, it.Radius * (1.4f + 0.6f * k), new float4(0, 0, it.Age, 2), new float4(it.Hue, it.Seed, 1, 0));
-                    c.y = 1;
+                    c.y = 2;
                 }
                 else if (it.Kind == KindFly)
                 {
@@ -410,10 +415,12 @@ namespace FFXU.Runtime.Effects.Remaster
 
             private void Quad(int v, float3 at, float half, float4 a, float4 b)
             {
+                float geomScale = a.w > 0.5f && a.w < 1.5f && b.w > 29f ? 29f / b.w : 1f;
+                float gh = half * geomScale;
                 for (int k = 0; k < 4; k++)
                 {
                     float x = k == 0 || k == 3 ? -1 : 1, y = k < 2 ? -1 : 1;
-                    Scratch[v + k] = new Vertex { Position = at + half * (x * Right + y * Up), A = new Vector4(x, y, a.z, a.w), B = b };
+                    Scratch[v + k] = new Vertex { Position = at + gh * (x * Right + y * Up), A = new Vector4(x * geomScale, y * geomScale, a.z, a.w), B = b };
                 }
             }
 
@@ -638,15 +645,23 @@ namespace FFXU.Runtime.Effects.Remaster
                     Side[sb + i] = mSqr > 1e-8f ? mean * (1f / math.sqrt(mSqr)) : here;
                     before = here;
                 }
+                float kCur = RibbonTrimScale(Clamp01((age - Ages[sb]) * invHistory), Lights[sb]);
                 for (int i = 0; i < n; i++)
                 {
+                    float kNext = i + 1 < n
+                        ? RibbonTrimScale(Clamp01((age - Ages[sb + i + 1]) * invHistory), Lights[sb + i + 1])
+                        : 0f;
+                    float kSafe = MaxF(kCur, kNext);
+                    kCur = kNext;
+
                     float3 p = Trail[sb + i];
                     float3 view = p - EyeAt;
                     float share = Clamp01((age - Ages[sb + i]) * invHistory);
                     float dist = MaxF(0.5f, math.dot(view, Forward));
                     float half = MaxF(Half[sb + i], (minPxHead + minPxTail * math.sqrt(share)) * dist * PxPerDist);
+                    float trimHalf = half * kSafe;
                     float3 side = Side[sb + i];
-                    var a = new Vector4(-half, share, Ages[sb + i], 0);
+                    var a = new Vector4(-trimHalf, share, Ages[sb + i], 0);
                     var bb = new Vector4(hue, seed, Lights[sb + i], half);
                     int i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
                     float3 delta = Trail[sb + i0] - Trail[sb + i1];
@@ -656,9 +671,9 @@ namespace FFXU.Runtime.Effects.Remaster
                         : math.length(delta);
                     float ageSpan = math.abs(Ages[sb + i0] - Ages[sb + i1]);
                     var cc = new Vector2(ageSpan / MaxF(span, 1e-4f * (1f + ageSpan)), 0f);
-                    Scratch[vb + 2 * i] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
-                    a.x = half;
-                    Scratch[vb + 2 * i + 1] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
+                    Scratch[vb + 2 * i] = new Vertex { Position = p - side * trimHalf, A = a, B = bb, C = cc };
+                    a.x = trimHalf;
+                    Scratch[vb + 2 * i + 1] = new Vertex { Position = p + side * trimHalf, A = a, B = bb, C = cc };
                 }
             }
         }
@@ -674,23 +689,36 @@ namespace FFXU.Runtime.Effects.Remaster
 
             public void Execute()
             {
-                int v = 0, x = 0, lights = 0, culled = 0;
+                int v = 0, x = 0, sx = 0, lx = 0, fx = 0, lights = 0, culled = 0;
                 for (int i = 0; i < Count; i++)
                 {
                     int4 c = Counts[i], o = new int4(-1, -1, -1, -1);
                     int n = c.x;
                     if (n >= 2 && !(v + 2 * n > MaxVertices || x + 6 * (n - 1) > MaxIndices))
                     {
-                        o.x = v; o.y = x; v += 2 * n; x += 6 * (n - 1);
+                        o.x = v; o.y = sx; v += 2 * n; sx += 6 * (n - 1); x += 6 * (n - 1);
                     }
                     if (c.y != 0 && !(v + 4 > MaxVertices || x + 6 > MaxIndices))
                     {
-                        o.z = v; o.w = x; v += 4; x += 6;
+                        o.z = v;
+                        if (c.y == 2) { o.w = fx; fx += 6; }
+                        else { o.w = lx; lx += 6; }
+                        v += 4; x += 6;
                     }
                     lights += c.z; culled += c.w;
                     Offsets[i] = o;
                 }
-                Totals[0] = v; Totals[1] = x; Totals[2] = lights; Totals[3] = culled;
+                int flashBase = sx + lx;
+                for (int i = 0; i < Count; i++)
+                {
+                    int4 o = Offsets[i];
+                    if (o.z >= 0)
+                    {
+                        o.w += Counts[i].y == 2 ? flashBase : sx;
+                        Offsets[i] = o;
+                    }
+                }
+                Totals[0] = v; Totals[1] = x; Totals[2] = lights; Totals[3] = culled; Totals[4] = sx; Totals[5] = lx;
             }
         }
 
@@ -752,6 +780,18 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             float mag = math.length(v);
             return mag > 1E-05f ? v / mag : float3.zero;
+        }
+        // Lane B210: fast zero-pow conservative trim scale on |across| matching the visible ribbon support.
+        // Uses oneMinus^0.95 <= oneMinus + 0.019 (exact upper bound on [0, 1]), capped at 0.68 on bright segments
+        // and tapering smoothly with sqrt((fade - 0.022) / 0.478) across faint tails so the widest, dimmest tail
+        // quads (~60% of raw overdraw) shrink before rasterization (~44% ribbon area saved, ~0.18/255 mean RGB diff).
+        internal static float RibbonTrimScale(float share, float light)
+        {
+            float oneMinus = Clamp01(1f - share);
+            float fade = (oneMinus > 0f ? oneMinus + 0.019f : 0f) * Clamp01(share * 40f + 0.25f) * light;
+            if (!(fade > 0.022f)) return 0f;
+            if (fade >= 0.50f) return 0.68f;
+            return 0.68f * math.sqrt((fade - 0.022f) * (1f / (0.50f - 0.022f)));
         }
     }
 }

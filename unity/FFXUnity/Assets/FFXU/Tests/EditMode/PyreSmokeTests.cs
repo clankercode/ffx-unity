@@ -1303,5 +1303,68 @@ namespace FFXU.Tests
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void SubMeshesPartitionSmokeLightAndFlashCleanlyForBothJobsAndManaged()
+        {
+            if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+            var go = new GameObject("PyreSmokeTests submesh camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -75), Quaternion.identity);
+                smoke.Play(new Vector3(0, 2, 0), 30f, 555u, 0, 0.25f);
+                var h = smoke.SpawnPlaced(new Vector3(4, 3, 0), 0.9f, 1.5f, 77u, history: 0.7f, group: 0x197);
+                for (int step = 1; step <= 6; step++)
+                    smoke.UpdatePlaced(h, new Vector3(4f + step * 0.2f, 3f + step * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+
+                int[] jobsCounts = null;
+                List<ushort> jobsIdx = null;
+                foreach (bool useJobs in new[] { true, false })
+                {
+                    smoke.UseJobs = useJobs;
+                    smoke.FlushForTest(camera, gamma: true);
+                    Assert.That(smoke.SmokeIndices, Is.GreaterThan(0), "smoke ribbon submesh populated");
+                    Assert.That(smoke.LightIndices, Is.GreaterThan(0), "light quad submesh populated");
+                    Assert.That(smoke.FlashIndices, Is.EqualTo(6), "active flash submesh populated");
+                    Assert.That(smoke.SmokeIndices + smoke.LightIndices + smoke.FlashIndices, Is.EqualTo(smoke.Indices));
+
+                    var pos = new List<Vector3>(); var a = new List<Vector4>(); var b = new List<Vector4>();
+                    var c = new List<Vector2>(); var idx = new List<ushort>();
+                    smoke.SnapshotMeshForTest(pos, a, b, c, idx);
+                    int sEnd = smoke.SmokeIndices;
+                    int lEnd = sEnd + smoke.LightIndices;
+                    for (int i = 0; i < sEnd; i++) Assert.That(a[idx[i]].w, Is.EqualTo(0f), $"submesh 0 idx[{i}] is smoke");
+                    for (int i = sEnd; i < lEnd; i++) Assert.That(a[idx[i]].w, Is.EqualTo(1f), $"submesh 1 idx[{i}] is light");
+                    for (int i = lEnd; i < idx.Count; i++) Assert.That(a[idx[i]].w, Is.EqualTo(2f), $"submesh 2 idx[{i}] is flash");
+
+                    if (useJobs) { jobsCounts = new[] { smoke.SmokeIndices, smoke.LightIndices, smoke.FlashIndices }; jobsIdx = idx; }
+                    else
+                    {
+                        Assert.That(new[] { smoke.SmokeIndices, smoke.LightIndices, smoke.FlashIndices }, Is.EqualTo(jobsCounts), "managed matches jobs submesh counts");
+                        Assert.That(idx, Is.EqualTo(jobsIdx), "managed matches jobs partitioned indices");
+                    }
+                }
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void RibbonTrimScaleTrimsDeadOuterEdgesAndZeroesFadedTails()
+        {
+            Assert.That(PyreSmokeMath.RibbonTrimScale(1f, 1f), Is.EqualTo(0f), "share=1 tail has zero fade");
+            Assert.That(PyreSmokeMath.RibbonTrimScale(0.5f, 0f), Is.EqualTo(0f), "zero light has zero fade");
+            Assert.That(PyreSmokeMath.RibbonTrimScale(0.2f, 1f), Is.InRange(0.65f, 0.68f), "bright body trimmed to visible cap");
+            float prev = 0f;
+            for (int i = 0; i <= 20; i++)
+            {
+                float light = i / 20f;
+                float k = PyreSmokeMath.RibbonTrimScale(0.85f, light);
+                Assert.That(k, Is.InRange(0f, 0.68f));
+                Assert.That(k, Is.GreaterThanOrEqualTo(prev), "monotone non-decreasing with light");
+                prev = k;
+            }
+        }
     }
 }
