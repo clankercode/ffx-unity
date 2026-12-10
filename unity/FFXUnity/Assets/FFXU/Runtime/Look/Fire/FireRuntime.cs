@@ -709,6 +709,39 @@ namespace FFXU.Runtime.Looks.Fire
             }
         }
 
+        internal enum CataloguedKind : byte { Skip, MirroredHalf, Primary }
+
+        private readonly List<CataloguedKind> _entryKinds = new List<CataloguedKind>();
+
+        /// <summary>
+        /// Lane B228: the catalogue's per-entry decision, shared by <see cref="StepCataloguedFires"/> and its tests. An entry
+        /// is <see cref="CataloguedKind.Skip"/> (no rule, a hero campfire, inactive, hide-only), a
+        /// <see cref="CataloguedKind.MirroredHalf"/> (stacks with an earlier entry, so its card is hidden and it spawns
+        /// nothing) or a <see cref="CataloguedKind.Primary"/> (one Remastered fire).
+        /// </summary>
+        internal static void ClassifyCatalogued(string levelKey, IReadOnlyList<FpEntry> entries, List<CataloguedKind> kinds)
+        {
+            kinds.Clear();
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var e = entries[i];
+                var kind = CataloguedKind.Skip;
+                if (FireCatalogue.TryMatch(levelKey, e.ProgIndex, out var rule)
+                    && rule.Type != FireType.HeroCampfire && e.IsActive && !rule.HideOnly)
+                {
+                    // General mirrored-half / stacked-cluster rule (e.g. guad03 fireplace fp3/fp4): active entries of the
+                    // exact same program within 3.0u are one fire; candles (OneFirePerEntry) never stack.
+                    kind = CataloguedKind.Primary;
+                    for (int p = 0; p < i; p++)
+                    {
+                        var prev = entries[p];
+                        if (FireCatalogue.StacksWith(in prev, in e, in rule)) { kind = CataloguedKind.MirroredHalf; break; }
+                    }
+                }
+                kinds.Add(kind);
+            }
+        }
+
         /// <summary>
         /// Lane B110/B122: 1-for-1 source-based fire replacement from live <c>g_FpData</c> entries matched against
         /// <see cref="FireCatalogue"/>. Anchors every active fire to the game's own transform, measures each fire's
@@ -744,33 +777,15 @@ namespace FFXU.Runtime.Looks.Fire
             if (FireCatalogue.HasRoom(levelKey))
             {
                 const float PartnerRadiusSq = 6.0f * 6.0f;
+                ClassifyCatalogued(levelKey, fpEntries, _entryKinds);
                 for (int i = 0; i < fpEntries.Count; i++)
                 {
                     var e = fpEntries[i];
-                    if (!FireCatalogue.TryMatch(levelKey, e.ProgIndex, out var rule)) continue;
-                    if (rule.Type == FireType.HeroCampfire) continue; // handled by FireReplacement's CampfireKey
-                    if (!e.IsActive) continue;
-
-                    // Lane B161: never hide a HideOnly helper unconditionally; hide it only when paired with a
-                    // drawn primary fire below, so no Classic fire layer can ever vanish without a replacement.
-                    if (rule.HideOnly) continue;
-
+                    var kind = _entryKinds[i];
+                    if (kind == CataloguedKind.Skip) continue;
+                    FireCatalogue.TryMatch(levelKey, e.ProgIndex, out var rule);
                     string id = CachedFpId(levelKey, e.EntryIndex);
-
-                    // General mirrored-half / stacked-cluster rule (e.g. guad03 fireplace fp3/fp4, guad06 sconces):
-                    // active entries of the exact same program sitting within 3.0u of each other belong to one single
-                    // fire; hide all their cards and spawn one Remastered fire instead of doubling.
-                    bool mirroredHalf = false;
-                    for (int p = 0; p < i; p++)
-                    {
-                        var prev = fpEntries[p];
-                        if (FireCatalogue.StacksWith(in prev, in e, in rule))
-                        {
-                            mirroredHalf = true;
-                            break;
-                        }
-                    }
-                    if (mirroredHalf)
+                    if (kind == CataloguedKind.MirroredHalf)
                     {
                         if (_hideSet.Add(id)) _hideIds.Add(id);
                         continue;
