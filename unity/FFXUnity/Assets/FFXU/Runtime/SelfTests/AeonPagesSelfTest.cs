@@ -202,10 +202,22 @@ namespace FFXU.Runtime.SelfTests
                 uint ctrl = page.State.Ctrl;
                 page.SetHover(hover);
                 yield return WaitUpdates(host, 8);
-                bool lit = false;
-                foreach (var r in page.Model.Roster) if (r.GameIndex == hover) lit = r.Hovered;
+                // the highlight comes with the page's next rebuild: wait for it (a slow frame is not a failure)
+                double hoverBy = Time.realtimeSinceStartupAsDouble + StallSeconds;
+                bool lit = RosterLit(page, hover);
+                while (!lit && Time.realtimeSinceStartupAsDouble < hoverBy)
+                {
+                    if (page.HoverForTest != hover) page.SetHover(hover);
+                    yield return null;
+                    lit = RosterLit(page, hover);
+                }
                 if (page.State.AeonPos != before || page.Driver.Busy) { Finish(false, $"hover moved the game (pos {before} -> {page.State.AeonPos})"); yield break; }
-                if (!lit) { Finish(false, $"hover did not highlight roster row {hover}"); yield break; }
+                if (!lit)
+                {
+                    Finish(false, $"hover did not highlight roster row {hover} (page hover {page.HoverForTest}, "
+                        + $"dialog {page.State.DialogPresent}, roster {page.Model.Roster.Count})");
+                    yield break;
+                }
                 page.ClearHover(hover);
                 Debug.Log(Tag + $"hover row {hover}: highlighted, game pos stays {before} (ctrl 0x{ctrl:x})");
             }
@@ -781,6 +793,12 @@ namespace FFXU.Runtime.SelfTests
                 yield return WaitUpdates(host, 12);
                 if (_stall.Check(Time.realtimeSinceStartupAsDouble, step, serial, step)) { Finish(false, _stall.Message); yield break; }
             }
+        }
+
+        private static bool RosterLit(AeonsPage page, int gameIndex)
+        {
+            foreach (var r in page.Model.Roster) if (r.GameIndex == gameIndex) return r.Hovered;
+            return false;
         }
 
         private static IEnumerator WaitUpdates(GameHost host, uint delta)

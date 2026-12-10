@@ -324,6 +324,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal void BackForTest() => OnBack();
         internal void AnswerForTest(bool yes) => OnAnswer(yes);
 
+        /// <summary>For the self-test: the row the pointer is over (-1 none).</summary>
+        internal int HoverForTest => Hover;
+
         /// <summary>Hover highlights only (and shows the hovered row's cost); never a tap.</summary>
         internal void SetHover(int gameIndex)
         {

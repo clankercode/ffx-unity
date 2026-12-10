@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 6; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 8; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -502,8 +502,10 @@ Fields (numbers are the game's own ids: kernel command and ability ids, item ids
   `"customize_abilities"` or `"other"`), `cursor` (the game's cursor row in the focused list, when there is one),
   `update`, and `rows` (the open list, the game's order);
 - an ability row: `{ index, id, kind, usable, item, need, owned }` (`index` is the game's row; `item`, `need` and
-  `owned` when the row costs an item); a gear row: `{ index, id, abilities, slots, worn_by }`;
-- on Aeons: `aeon` `{ id, model, stats, commands, overdrives }` and `roster` (the aeons' party slots in the list's
+  `owned` when the row costs an item); a gear row: `{ index, id, abilities, slots, worn_by, customizable }`
+  (`customizable` false for a piece the game answers with a notice: flags 2/4/8 or no empty slot);
+- on Aeons: `aeon` `{ id, model, can_learn, stats, commands, overdrives }` (`can_learn` false for Yojimbo and the
+  Magus Sisters, whose Abilities the game refuses) and `roster` (the aeons' party slots in the list's
   order); `stats` has `hp`, `mp`, `strength`, `defense`, `magic`, `magic_defense`, `agility`, `luck`, `evasion` and
   `accuracy`, each `{ value, limit, grows, item, need, rise, owned, enough }` (`grows` is the game's own mark that the
   aeon can raise it; the price fields when the game priced it);
