@@ -119,7 +119,7 @@ namespace FFXU.Tests
                 Assert.That(material.GetFloat("_AlphaThreshold"), Is.EqualTo(0));
                 Assert.That(material.GetFloat("_ZWrite"), Is.EqualTo(1));
                 // MASK_DEPTH layers never cut
-                material.SetFloat("_ZWrite", 0);
+                ClassicMaterials.LayerVariant(material, additive: false, maskDepth: true);
                 ClassicMaterials.LayerPass(material, true, 2502);
                 Assert.That(material.GetFloat("_AlphaThreshold"), Is.EqualTo(0));
                 Assert.That(material.renderQueue, Is.EqualTo(2502));
