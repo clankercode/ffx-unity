@@ -764,8 +764,7 @@ namespace FFXU.Runtime.Looks.Fire
                     for (int p = 0; p < i; p++)
                     {
                         var prev = fpEntries[p];
-                        if (prev.ProgIndex == e.ProgIndex && prev.IsActive
-                            && (prev.Pos - e.Pos).sqrMagnitude < 3.0f * 3.0f)
+                        if (FireCatalogue.StacksWith(in prev, in e, in rule))
                         {
                             mirroredHalf = true;
                             break;
@@ -790,7 +789,7 @@ namespace FFXU.Runtime.Looks.Fire
                         var other = fpEntries[q];
                         if (!other.IsActive) continue;
                         float d2 = (other.Pos - e.Pos).sqrMagnitude;
-                        if (q > i && other.ProgIndex == e.ProgIndex && d2 < 3.0f * 3.0f)
+                        if (q > i && FireCatalogue.StacksWith(in e, in other, in rule))
                         {
                             mirroredId ??= CachedFpId(levelKey, other.EntryIndex);
                             continue;
