@@ -1,0 +1,53 @@
+230508 (0 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: MovieClose stalled for 120 s in step movie-close boot: waiting for the save's room)
+230729 (17 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: no movie opened)
+231611 (14 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: no movie opened)
+232529 (468 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: no movie opened)
+233556 (129 movie s, 39 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the view closed and the game ran on (update 7639 to 7649; the picture -1.00 s after the open))
+234305 (128 movie s, 39 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the view closed and the game ran on (update 7591 to 7601; the picture 0.04 s after the open))
+    focus taken for 13 s (3 s into the movie) ; focus back at +16.0 s
+235451 (104 movie s, 15 per-second lines) ffx selftest: FAIL (selftest-movie-close: PRO_us.webm: the stock import is held, and the view stood 15.0 s after the open over it (the stock file still importing after 15.01 s, the decoder not asked to prepare, decoder frame -1; the game's movie play
+235651 (95 movie s, 5 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the stock file was held 30 s, no picture came, and the view closed 5.0 s after the open with the movie ended (skip applied True) (update 5610 to 5620; the picture -1.00 s after the open))
+    PRO_us.webm: no picture 3 s into the movie (the stock file still importing after 1.46 s, the decoder not asked to prepare, decoder frame -1; the decod
+    PRO_us.webm: its stock file has not come 4 s into the movie; asking for it again on a thread of its own (the stock file still importing after 1.96 s, 
+    PRO_us.webm: no picture 10 s into the movie (the stock file still importing after 4.96 s, the decoder not asked to prepare, decoder frame -1); ending 
+001430 (104 movie s, 15 per-second lines) ffx selftest: FAIL (selftest-movie-close: PRO_us.webm: the stock import is held, and the view stood 15.0 s after the open over it (the stock file still importing after 15.01 s, the decoder not asked to prepare, decoder frame -1; the game's movie play
+001626 (102 movie s, 11 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the stock file was held 30 s, no picture came, and the view closed 10.0 s after the open with the movie ended (skip applied True) (update 6060 to 6070))
+    PRO_us.webm: no picture 3 s into the movie (the stock file still importing after 3.01 s, the decoder not asked to prepare, decoder frame -1; the decod
+    PRO_us.webm: its stock file has not come 4 s into the movie; asking for it again on a thread of its own (the stock file still importing after 4.01 s, 
+    PRO_us.webm: no picture 8 s into the movie (the stock file still importing after 8.01 s, the decoder not asked to prepare, decoder frame -1; the decod
+    PRO_us.webm: no picture 10 s into the movie (the stock file still importing after 10.00 s, the decoder not asked to prepare, decoder frame -1); ending
+001821 (92 movie s, 4 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the stock file was held 30 s, no picture came, and the view closed 3.2 s after the open with the movie ended (skip applied True) (update 5453 to 5463))
+002732 (107 movie s, 15 per-second lines) ffx selftest: FAIL (selftest-movie-close: PRO_us.webm: the stock import is held, and the view stood 15.0 s after the open over it (the stock file still importing after 15.01 s, the decoder not asked to prepare, decoder frame -1; the game's movie play
+002930 (102 movie s, 11 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the stock file was held 30 s, no picture came, and the view closed 10.0 s after the open with the movie ended (skip applied True) (update 6062 to 6072))
+    PRO_us.webm: no picture 3 s into the movie (the stock file still importing after 3.01 s, the decoder not asked to prepare, decoder frame -1; the decod
+    PRO_us.webm: its stock file has not come 4 s into the movie; asking for it again on a thread of its own (the stock file still importing after 4.01 s, 
+    PRO_us.webm: no picture 8 s into the movie (the stock file still importing after 8.01 s, the decoder not asked to prepare, decoder frame -1; the decod
+    PRO_us.webm: no picture 10 s into the movie (the stock file still importing after 10.00 s, the decoder not asked to prepare, decoder frame -1); ending
+003125 (92 movie s, 4 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the stock file was held 30 s, no picture came, and the view closed 3.2 s after the open with the movie ended (skip applied True) (update 5456 to 5466))
+003309 (128 movie s, 39 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the view closed and the game ran on (update 7619 to 7629; the picture 0.04 s after the open))
+    focus taken for 13 s (3 s into the movie) ; focus back at +16.0 s
+003529 (128 movie s, 39 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the view closed and the game ran on (update 7625 to 7635; the picture 0.04 s after the open))
+    focus taken for 8 s (3 s into the movie) ; focus back at +11.0 s
+003750 (118 movie s, 78 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the view closed and the game ran on (update 7079 to 7089; the picture 0.04 s after the open))
+    focus taken for 13 s (3 s into the movie) ; focus back at +16.0 s
+004200 (118 movie s, 78 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the view closed and the game ran on (update 7068 to 7078; the picture 0.04 s after the open))
+    focus taken for 8 s (3 s into the movie) ; focus back at +11.0 s
+004609 (1 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: no movie opened)
+004621 (1 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: no movie opened)
+004634 (1 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: no movie opened)
+004647 (1 movie s, 0 per-second lines) ffx selftest: FAIL (selftest-movie-close: no movie opened)
+005032 (18 movie s, 17 per-second lines) ffx selftest: PASS (selftest-movie-close: LCI_us.webm: the view closed and the game ran on (update 1032 to 1042; the picture 0.06 s after the open))
+    focus taken for 13 s (before the movie) ; focus back at +16.0 s
+005102 (18 movie s, 17 per-second lines) ffx selftest: PASS (selftest-movie-close: LCI_us.webm: the view closed and the game ran on (update 1030 to 1040; the picture 0.06 s after the open))
+    focus taken for 8 s (3 s into the movie) ; focus back at +11.0 s
+005131 (18 movie s, 33 per-second lines) ffx selftest: PASS (selftest-movie-close: LCI_us.webm: the view closed and the game ran on (update 1030 to 1040; the picture 0.06 s after the open))
+    focus taken for 13 s (before the movie) ; focus back at +16.0 s
+005218 (18 movie s, 33 per-second lines) ffx selftest: PASS (selftest-movie-close: LCI_us.webm: the view closed and the game ran on (update 1030 to 1040; the picture 0.06 s after the open))
+    focus taken for 8 s (3 s into the movie) ; focus back at +11.0 s
+005305 (107 movie s, 15 per-second lines) ffx selftest: FAIL (selftest-movie-close: PRO_us.webm: the stock import is held, and the view stood 15.0 s after the open over it (the stock file still importing after 15.00 s, the decoder not asked to prepare, decoder frame -1; the game's movie play
+005504 (102 movie s, 11 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the stock file was held 30 s, no picture came, and the view closed 10.0 s after the open with the movie ended (skip applied True) (update 6040 to 6050))
+    PRO_us.webm: no picture 3 s into the movie (the stock file still importing after 3.01 s, the decoder not asked to prepare, decoder frame -1; the decod
+    PRO_us.webm: its stock file has not come 4 s into the movie; asking for it again on a thread of its own (the stock file still importing after 4.01 s, 
+    PRO_us.webm: no picture 8 s into the movie (the stock file still importing after 8.02 s, the decoder not asked to prepare, decoder frame -1; the decod
+    PRO_us.webm: no picture 10 s into the movie (the stock file still importing after 10.02 s, the decoder not asked to prepare, decoder frame -1); ending
+005657 (96 movie s, 4 per-second lines) ffx selftest: PASS (selftest-movie-close: PRO_us.webm: the stock file was held 30 s, no picture came, and the view closed 3.2 s after the open with the movie ended (skip applied True) (update 5659 to 5669))
