@@ -231,11 +231,26 @@ namespace FFXU.Runtime
             if (effect != null && effect.IndexOf(".fx#", StringComparison.OrdinalIgnoreCase) >= 0
                 && !KnownSwitches.TryGetValue(effect, out on) && game != null)
                 KnownSwitches[effect] = on = game.ClassicEffectSwitches(effect, LayerSwitches) ?? Array.Empty<string>();
-            bool add = on != null && Array.IndexOf(on, "ADDITIVE_BLENDING") >= 0;
-            bool writes = on == null || Array.IndexOf(on, "MASK_DEPTH") < 0;
+            LayerVariant(m, on != null && Array.IndexOf(on, "ADDITIVE_BLENDING") >= 0, on != null && Array.IndexOf(on, "MASK_DEPTH") >= 0);
+        }
+
+        /// <summary>
+        /// The material tag <c>LayerVariant(Material, bool, bool)</c> notes a layer's depth write in ("1" or "0"):
+        /// the materials are the import's and outlive the model, so <c>LayerPass(Material, bool, int, bool)</c>
+        /// finds it there when the layer's own pass comes back after an overlay's (lane B214).
+        /// </summary>
+        internal const string LayerDepthWriteTag = "FFXU.LayerDepthWrite";
+
+        /// <summary>
+        /// <c>LayerVariant(Material, string, FfxGame)</c> with the variant's switches known: added
+        /// (<paramref name="additive"/>), depth not written (<paramref name="maskDepth"/>, <c>MASK_DEPTH</c>).
+        /// </summary>
+        internal static void LayerVariant(Material m, bool additive, bool maskDepth)
+        {
             m.SetFloat("_SrcBlend", (int)BlendMode.SrcAlpha);
-            m.SetFloat("_DstBlend", (int)(add ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
-            m.SetFloat("_ZWrite", writes ? 1 : 0);
+            m.SetFloat("_DstBlend", (int)(additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha));
+            m.SetFloat("_ZWrite", maskDepth ? 0f : 1f);
+            m.SetOverrideTag(LayerDepthWriteTag, maskDepth ? "0" : "1");
         }
 
         /// <summary>
@@ -244,6 +259,7 @@ namespace FFXU.Runtime
         /// 0.5; in <c>preTransparent</c> nothing is cut. In UI prerender overlay mode (<paramref name="uiOverlay"/>,
         /// lane B164: <c>PhyreScene_DrawUIPrerenderScene</c>, e.g. swin02/slik00 travel maps), layers draw on top of
         /// the 3D world with <c>preTransparent</c> (no ATC cut, <c>ZTest Always</c>, <c>ZWrite Off</c>, safe NDC z).
+        /// The layer's own pass puts the variant's depth write back first (lane B214): an overlay's had turned it off.
         /// </summary>
         public static void LayerPass(Material m, bool atc, int queue) => LayerPass(m, atc, queue, uiOverlay: false);
 
@@ -258,6 +274,9 @@ namespace FFXU.Runtime
             }
             else
             {
+                // a material without a variant's note keeps the depth write it has
+                string writes = m.GetTag(LayerDepthWriteTag, false, "");
+                if (writes.Length > 0) m.SetFloat("_ZWrite", writes == "0" ? 0f : 1f);
                 m.SetFloat("_AlphaThreshold", atc && m.GetFloat("_ZWrite") > .5f ? .5f : 0f);
                 m.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
                 m.SetFloat("_LayerOverlay", 0f);
