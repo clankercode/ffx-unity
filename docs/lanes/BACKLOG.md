@@ -783,6 +783,11 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).
+  **Landed dc8b3aeb** (B224, owner check 212; Sonnet-medium review: land, no fixes). Cause: guad06 catalogued as
+  Torch, and the stacked-half merge (same program within 3 u) chained each candelabra's three wicks (2.4 u apart)
+  into one fire: 6 torch fires for 18 cards. Now Candle (18), `FireRule.OneFirePerEntry` + `FireCatalogue.StacksWith`
+  shared by the runtime and the census; census over 38 rooms: only guad06 changes; owner save 217: 18 drawn, 0
+  doubled (lead checked the pictures). 76/76, sweep 3/3. Follow-up: a test that drives FireRuntime's merge loop.
 - **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). Not started.
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
@@ -1704,6 +1709,13 @@ and room). Grouped by cause; started lanes first.
      the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
      0.6 s (once per room; cause not isolated). **→ lane B215 `skip-nits`** (glm-5.4).
+     **Landed 6f22d7bf** (B215, owner check 213; glm54 high review: land with follow-ups, 2 fixes ae933627 one-
+     component attributes / 23246338 colour without alpha, 7 tests). A speed picked by hand during a skip stays; the
+     skip holds while unfocused; the flora mesh read runs on the set-up worker (read step 8.9/3.2/4.7/15.0/2.5 → about
+     1.6 ms); GcPauseWatch (off by default). 168/168, sweep 3/3. Follow-ups: snapshots undisposed on quit with a
+     worker running; cancelled set-up holds snapshots until the worker ends; a throwing worker costs the room its
+     foliage (fall back to the main thread); GetVertexAttributes per mesh for one dev log line; cloister skip and
+     mini-game hold could use NoteHandSpeed; signed-byte normals one float step off.
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067

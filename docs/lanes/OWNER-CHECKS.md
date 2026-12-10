@@ -1652,6 +1652,18 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - If a scene is slow again, send a bug report while it is slow and say which camera was on screen.
      Result:
 
+212. **Candles in the mansion's Great Hall** (B224 guad-candles, dc8b3aeb).
+     - Load your Great Hall save (Remastered): each candle on the candelabra has its own small flame (18 in all),
+       not one big flame over three candles. F7 (Classic) shows the same.
+     - The other candle rooms (Besaid temple and huts) and the fireplaces look as before.
+     Result:
+
+213. **Cutscene skip and speed** (B215 skip-nits, 6f22d7bf).
+     - Skip a scene and pick ×8 by hand while it skips: ×8 stays when the skip ends.
+     - Skip a scene and click another window: "Skipping… waits while the window is unfocused" shows, and the skip
+       goes on when you come back.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
