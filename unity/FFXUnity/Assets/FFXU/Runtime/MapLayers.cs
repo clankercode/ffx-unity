@@ -52,6 +52,8 @@ namespace FFXU.Runtime
         private bool _statesHeld, _statesVersioned;
         private uint _statesVersion;
         private GameStateView.CameraFrame _window;
+        private int _noCameraFrames; // task #67: ticks of the shown room so far without a game camera
+        private bool _overlaySaid;
         private RoomSideFill? _sideFill;
         private int _map = -1;
         private bool _lastUiOverlay;
@@ -274,7 +276,7 @@ namespace FFXU.Runtime
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
             // the materials are the import's and outlive the model: they get their own textures back
             _animations?.Dispose(); _animations = null;
-            _shown = level; _layers.Clear(); _meshes.Clear(); _map = -1;
+            _shown = level; _layers.Clear(); _meshes.Clear(); _map = -1; _noCameraFrames = 0; _overlaySaid = false;
             _model = level == _ready ? _readyModel : null;
             if (_model == null) { ClearSideFill(); return; }
             _model.Root.SetActive(true);
@@ -433,6 +435,20 @@ namespace FFXU.Runtime
                 // lane R13: the rebuilt plane of this layer follows it (shown, picture); the flat one is then out of sight
                 if (!uiOverlay) _rebuilt?.Follow(r, on);
                 if (on) _visible.Add(r);
+            }
+            // task #67: said once a room, when it happened: the layers followed the snapshot before the game had a camera
+            if (camera == null) _noCameraFrames++;
+            else if (_noCameraFrames > 0)
+            {
+                Debug.Log($"ffx: 2D layers: {_noCameraFrames} frames without a game camera at {_shown} ({_visible.Count} drawn)");
+                _noCameraFrames = 0;
+            }
+            // lane B214: once an overlay room, what its layers do (the states, the game's DrawUIPrerenderScene)
+            if (uiOverlay && !_overlaySaid)
+            {
+                _overlaySaid = true;
+                Debug.Log($"ffx: 2D layers: UI prerender overlay at {_shown}: {(layersDrawn ? "drawn" : "undrawn")}, " +
+                    $"states {(hasStates ? "read" : "none")}, {_visible.Count} of {_layers.Count} layers on");
             }
             if (_rebuilt != null && !uiOverlay)
             {
