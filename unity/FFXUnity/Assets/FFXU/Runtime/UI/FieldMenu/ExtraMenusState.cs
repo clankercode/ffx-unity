@@ -91,10 +91,6 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return used >= Slots;
             }
         }
-        public void SetAbility(int i, ushort v)
-        {
-            switch (i) { case 0: A0 = v; break; case 1: A1 = v; break; case 2: A2 = v; break; case 3: A3 = v; break; }
-        }
         /// <summary>Abilities set (each slot not <see cref="NoAbility"/>).</summary>
         public int Filled
         {
