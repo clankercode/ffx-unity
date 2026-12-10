@@ -72,6 +72,7 @@ use flate2::{Decompress, FlushDecompress, Status};
 const ZLIB_UNCOMPRESS: u32 = 0x0040_5e20;
 const PHYRE_MALLOC: u32 = 0x0042_fb80;
 const MENU_SETUP_ALL: u32 = 0x0067_e6c0;
+const MENU_UPDATE: u32 = 0x0067_faa0;
 const CD_READ_SYNC: u32 = 0x0076_c490;
 const MOVIE_CD_LOOP: u32 = 0x0076_e660;
 const RENDER_LOADING_SCREEN: u32 = 0x0064_2c00;
@@ -269,8 +270,15 @@ static C_TEX2D: Counter = Counter::new();
 static C_ASYNC_CLUSTER: Counter = Counter::new();
 static C_ASYNC_TASK: Counter = Counter::new();
 static C_SKIPPED_TEX_BYTES: AtomicU64 = AtomicU64::new(0);
+/// `UpdateMenu` calls answered by Fix 4b's latch.
+static C_MENU_LATCHED: AtomicU64 = AtomicU64::new(0);
 static VERIFY_CALLS: AtomicU64 = AtomicU64::new(0);
 static VERIFY_MISMATCHES: AtomicU64 = AtomicU64::new(0);
+/// Fix 1 under verify: polls checked, and how many of the game's steps ran the sound loop or the
+/// loading callback on the polling thread.
+static POLL_SKIPPED: AtomicU64 = AtomicU64::new(0);
+static POLL_SOUND_DIFFERS: AtomicU64 = AtomicU64::new(0);
+static POLL_CALLBACK_DIFFERS: AtomicU64 = AtomicU64::new(0);
 
 /// Registers the load-stall optimizations (and optional trace hooks) on `table`.
 pub fn register(table: &mut Table) {
@@ -297,6 +305,7 @@ pub fn register(table: &mut Table) {
             (CREATE_DEVICE_TEX3D, fast_create_tex_default_usage),
             (CREATE_DEVICE_TEXCUBE, fast_create_tex_nodata),
             (MENU_SETUP_ALL, fast_menu_setup_all),
+            (MENU_UPDATE, fast_menu_update),
             (ZLIB_UNCOMPRESS, fast_zlib_uncompress),
             (PARAM_BUF_VISIT_CHILDREN, fast_param_buf_visit_children),
             (APPLY_PTR_FIXUPS, scoped_fixup_cache),
@@ -308,6 +317,16 @@ pub fn register(table: &mut Table) {
         }
         // Lane B209: the cloth bind's InsideTriangle off the executor's call path.
         crate::cloth_bind::register(table, true);
+        if verify {
+            for (addr, f) in [
+                (FMOD_SOUND_LOOP, probe_sound_loop as fn(&mut Exec, &Args, Next) -> Ret),
+                (PS2_LOADING_CALLBACK, probe_loading_callback),
+            ] {
+                if !table.chain(addr, Link::Rust(f)) {
+                    eprintln!("ffxu load-stalls: no port for the poll probe at {addr:#x}");
+                }
+            }
+        }
     }
 
     if trace {
@@ -362,6 +381,34 @@ pub fn verify_record(ok: bool, what: impl FnOnce() -> String) {
     }
 }
 
+/// The verify summary line (`verify=N/M`, then the per-fix counts), or `None` when verify is off.
+pub fn verify_summary() -> Option<String> {
+    if !VERIFY_ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (fast, direct, routed) = crate::cloth_bind::counts();
+    Some(format!(
+        "ffxu load-stalls verify={}/{} (checked/mismatches; clothFast={fast} direct={direct} \
+         routed={routed}; poll skipped={} sound-in-step={} callback-in-step={})",
+        VERIFY_CALLS.load(Ordering::Relaxed),
+        VERIFY_MISMATCHES.load(Ordering::Relaxed),
+        POLL_SKIPPED.load(Ordering::Relaxed),
+        POLL_SOUND_DIFFERS.load(Ordering::Relaxed),
+        POLL_CALLBACK_DIFFERS.load(Ordering::Relaxed),
+    ))
+}
+
+/// Prints the verify summary once at quit whenever verify is on (lane B209; before only under
+/// `FFXU_LOAD_STALLS_TRACE=1`).
+pub fn report_at_quit() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if let Some(line) = verify_summary()
+        && !DONE.swap(true, Ordering::Relaxed)
+    {
+        eprintln!("{line}");
+    }
+}
+
 fn read_u32(arena: &Arena, addr: u32) -> u32 {
     let mut b = [0u8; 4];
     arena.read_bytes(addr, &mut b);
@@ -372,9 +419,75 @@ fn read_u32(arena: &Arena, addr: u32) -> u32 {
 // Fix 1: graphicRenderLoadingScreen_00642c00 (0x0064_2c00)
 // ============================================================================
 
+/// `FfxFmod_soundLoop(this)` (`0x007070d0`): the sound system's per-frame update (33 ms gate).
+const FMOD_SOUND_LOOP: u32 = 0x0070_70d0;
+/// `graphicProcessPs2DataLoadingCallback()` (`0x006427f0`): runs the pending character-load
+/// callbacks.
+const PS2_LOADING_CALLBACK: u32 = 0x0064_27f0;
+
+thread_local! {
+    /// Set while this thread runs the game's loading-screen step under Fix 1's verify.
+    static IN_POLL_STEP: Cell<bool> = const { Cell::new(false) };
+    /// Sound-loop and loading-callback calls this thread made inside that step.
+    static POLL_STEP_CALLS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+}
+
+/// Verify-only probe on `FfxFmod_soundLoop`: counts calls made inside the game's loading-screen step.
+fn probe_sound_loop(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if IN_POLL_STEP.with(Cell::get) {
+        POLL_STEP_CALLS.with(|c| {
+            let (s, l) = c.get();
+            c.set((s + 1, l));
+        });
+    }
+    next.call(e, args)
+}
+
+/// Verify-only probe on the loading callback: counts calls made inside the game's loading-screen step.
+fn probe_loading_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if IN_POLL_STEP.with(Cell::get) {
+        POLL_STEP_CALLS.with(|c| {
+            let (s, l) = c.get();
+            c.set((s, l + 1));
+        });
+    }
+    next.call(e, args)
+}
+
+/// Fix 1 under verify (lane B209). Each poll the fast path would answer runs the game's own step
+/// instead, and the step's own calls to the sound loop and the loading callback are counted on this
+/// thread. Other threads are not counted: the audio thread and the loader keep running during the
+/// step's 60-100 ms sleep. The read loop around the poll (`MovieCdReadTaskLoop`) runs `iSoundLoop`
+/// and the loading callback itself on every pass. So the fast path keeps both, only more often.
+/// - A step that runs the loading callback is a mismatch: the fast path would delay a load's
+///   callback by a pass.
+/// - A step that runs the sound loop is counted (`sound-in-step`): the sound loop has its own 33 ms
+///   gate, and the read loop's `iSoundLoop` calls it at least as often.
+fn verify_loading_screen_poll(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    POLL_SKIPPED.fetch_add(1, Ordering::Relaxed);
+    POLL_STEP_CALLS.with(|c| c.set((0, 0)));
+    IN_POLL_STEP.with(|f| f.set(true));
+    let ret = next.call(e, args);
+    IN_POLL_STEP.with(|f| f.set(false));
+    let (sound, callbacks) = POLL_STEP_CALLS.with(Cell::get);
+    if sound != 0 {
+        POLL_SOUND_DIFFERS.fetch_add(1, Ordering::Relaxed);
+    }
+    if callbacks != 0 {
+        POLL_CALLBACK_DIFFERS.fetch_add(1, Ordering::Relaxed);
+    }
+    verify_record(callbacks == 0, || {
+        format!("loading-screen poll: the game's step ran the loading callback {callbacks}x")
+    });
+    ret
+}
+
 fn fast_render_loading_screen(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !FAST_ENABLED.load(Ordering::Relaxed) {
         return next.call(e, args);
+    }
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        return verify_loading_screen_poll(e, args, next);
     }
     // Preserve deferred mesh-instance cleanup when the loading screen flag is set,
     // without rendering to gfx::Null or sleeping 60–100 ms per semaphore poll.
@@ -743,6 +856,13 @@ fn fast_create_tex_default_usage(e: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
+/// Cube maps (`PTextureCubeMapD3D11_create`, `0x00590800`): `data = 0` only. The B206 review asked
+/// for the 2D/3D `0x100` toggle here too; it has no counterpart. The 2D/3D creates read the flag word
+/// `+0x14` bit `0x100` to choose their D3D usage, so the toggle keeps them on `Usage = DEFAULT` when
+/// no data comes. The cube-map create always writes `Usage = DEFAULT` (`desc + 0x18 = 0`, `CPUAccess`
+/// 0) and reads `+0x14` only for its sRGB bind and mip rule, and `ffx_host::gfx` keeps a CPU shadow
+/// copy only for `Usage >= 2`. A cube map made without data therefore keeps no copy already (lane
+/// B209).
 fn fast_create_tex_nodata(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let in_tex = TEX_SKIP.with(|c| c.get().in_textures);
     if !in_tex {
@@ -770,6 +890,53 @@ fn fast_menu_setup_all(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if this != 0 && e.arena().is_mapped(this.wrapping_add(0x2ec30), 4) {
         e.mem().write(this.wrapping_add(0x2ec30), 0u32);
     }
+    Ret::u64(0)
+}
+
+/// Whether `MenuManager_UpdateMenu(this)` would only call the fast `SetUpAll` above with nothing to
+/// change: no swap pending (`+0x5b9c`), the scene's skip bytes (`+0xfa9c`, `+0xfa9d`) clear, so the
+/// original jumps to `SetUpAll`, and the geometry count `+0x2ec30` already 0, so the fast `SetUpAll`
+/// would write 0 over 0 and return 0.
+fn menu_update_is_idle(e: &Exec, this: u32) -> bool {
+    if this == 0
+        || !e.arena().is_mapped(this.wrapping_add(0x5b9c), 1)
+        || !e.arena().is_mapped(this.wrapping_add(0x2ec30), 4)
+    {
+        return false;
+    }
+    let scene_at = e.mem().rebase(PHYRE_SCENE_GLOBAL);
+    if !e.arena().is_mapped(scene_at, 4) {
+        return false;
+    }
+    let scene: u32 = e.mem().read(scene_at);
+    if scene == 0 || !e.arena().is_mapped(scene.wrapping_add(0xfa9c), 2) {
+        return false;
+    }
+    e.mem().read::<u8>(this.wrapping_add(0x5b9c)) == 0
+        && e.mem().read::<u8>(scene.wrapping_add(0xfa9c)) == 0
+        && e.mem().read::<u8>(scene.wrapping_add(0xfa9d)) == 0
+        && e.mem().read::<u32>(this.wrapping_add(0x2ec30)) == 0
+}
+
+/// Fix 4b (lane B209): `MenuManager_UpdateMenu` (`0x0067faa0`) runs every update and, with Fix 4's
+/// menus never set up, jumps to the hooked `SetUpAll` each time. Once a load's first call has reset
+/// the geometry count, every later call would change nothing and return 0; this answers 0 itself
+/// (a latch on the game's own state, so a load that rebuilds menus runs `SetUpAll` again). Under
+/// verify the call goes through and its result is checked.
+fn fast_menu_update(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) || !menu_update_is_idle(e, args.ecx) {
+        return next.call(e, args);
+    }
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        let this = args.ecx;
+        let ret = next.call(e, args);
+        let count: u32 = e.mem().read(this.wrapping_add(0x2ec30));
+        let ok = ret.eax == 0 && ret.edx.unwrap_or(0) == 0 && count == 0;
+        verify_record(ok, || format!("UpdateMenu latch: eax {:#x}, count {count}", ret.eax));
+        return ret;
+    }
+    C_MENU_LATCHED.fetch_add(1, Ordering::Relaxed);
+    // the original jumps to `SetUpAll`, whose fast path returns `edx:eax` 0
     Ret::u64(0)
 }
 
@@ -1261,6 +1428,10 @@ fn dump_trace(why: &str, took_ms: f64) {
     }
     for &(_, name, _, c) in ALLOC_PROBES {
         s.push_str(&fmt(name, c));
+    }
+    let latched = C_MENU_LATCHED.swap(0, Ordering::Relaxed);
+    if latched > 0 {
+        s.push_str(&format!(" menuLatched={latched}"));
     }
     let (cloth_fast, cloth_direct, cloth_routed) = crate::cloth_bind::counts();
     if cloth_fast > 0 {
