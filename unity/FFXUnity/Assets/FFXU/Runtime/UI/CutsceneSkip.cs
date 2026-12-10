@@ -363,13 +363,19 @@ namespace FFXU.Runtime.UI
 
         private static ulong Mix(ulong h, ulong v) => (h ^ v) * 1099511628211UL;
 
-        /// <summary>The tutorial state whose change counts as progress (never the update counter).</summary>
+        /// <summary>
+        /// The tutorial state whose change counts as progress (never the update counter). The running event's frame
+        /// (<see cref="World.EventFrame"/>) counts only while no window is open: it goes up every update an event
+        /// runs, so with a tutorial line that never advanced it still changed this key and the stall stop never
+        /// fired (lane B215; lane B213 fixed the same in the self-test's key). With no window a demonstration may
+        /// play on in silence, and the frame is the only sign that it does.
+        /// </summary>
         private static ulong ProgressKey(Snapshot s)
         {
             ulong h = 14695981039346656037UL;
             h = Mix(h, s.World.Map);
             h = Mix(h, s.World.Story);
-            h = Mix(h, s.World.EventFrame);
+            if (!HasOpenWindow(s)) h = Mix(h, s.World.EventFrame);
             h = Mix(h, s.World.PlayerControl ? 1UL : 0UL);
             h = Mix(h, s.World.MapChange ? 2UL : 0UL);
             h = Mix(h, s.World.SceneLoading ? 4UL : 0UL);
@@ -390,6 +396,14 @@ namespace FFXU.Runtime.UI
                 h = Mix(h, (ulong)m.Text.Length);
             }
             return h;
+        }
+
+        /// <summary>True while a message window is open or opening (its state nonzero).</summary>
+        private static bool HasOpenWindow(Snapshot s)
+        {
+            var list = s.Messages;
+            for (int i = 0; i < list.Count; i++) if (list[i].State != 0) return true;
+            return false;
         }
 
         /// <summary>
