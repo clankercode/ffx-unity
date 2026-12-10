@@ -192,6 +192,36 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void NextShowStartsTransparentAfterAHideAtFullOpacity()
+        {
+            // review: Off (or an end while the Esc menu held the tick) hides the indicator at full opacity; the next
+            // autosave's first frame must be transparent, not one full-opacity frame before the fade-in.
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            using var indicator = new AutosaveChocobo(root);
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            indicator.Tick(10.0, 13.0);
+            indicator.Tick(10.5, 13.0);
+            Assert.That(indicator.Root.style.opacity.value, Is.EqualTo(1f).Within(1e-4f));
+
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Off;
+            indicator.Tick(10.6, 13.0);
+            Assert.That(indicator.Root.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+            indicator.Tick(20.0, 23.0);
+            Assert.That(indicator.Root.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(indicator.Root.style.opacity.value, Is.EqualTo(0f).Within(1e-4f), "first frame of a new show");
+
+            // The same after the window ends between ticks (Esc menu open, minimized) while fully shown.
+            indicator.Tick(21.0, 23.0);
+            Assert.That(indicator.Root.style.opacity.value, Is.EqualTo(1f).Within(1e-4f));
+            indicator.Tick(30.0, 23.0);
+            indicator.Tick(40.0, 43.0);
+            Assert.That(indicator.Root.style.opacity.value, Is.EqualTo(0f).Within(1e-4f), "first frame after an unticked end");
+        }
+
+        [Test]
         public void ZeroGcPerFrameWhileHiddenAndWhileShown()
         {
             var root = new VisualElement();
