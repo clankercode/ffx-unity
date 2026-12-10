@@ -1303,5 +1303,149 @@ namespace FFXU.Tests
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void SubMeshesPartitionSmokeLightAndFlashCleanlyForBothJobsAndManaged()
+        {
+            if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+            var go = new GameObject("PyreSmokeTests submesh camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -75), Quaternion.identity);
+                smoke.Play(new Vector3(0, 2, 0), 30f, 555u, 0, 0.25f);
+                var h = smoke.SpawnPlaced(new Vector3(4, 3, 0), 0.9f, 1.5f, 77u, history: 0.7f, group: 0x197);
+                for (int step = 1; step <= 6; step++)
+                    smoke.UpdatePlaced(h, new Vector3(4f + step * 0.2f, 3f + step * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+
+                int[] jobsCounts = null;
+                List<ushort> jobsIdx = null;
+                foreach (bool useJobs in new[] { true, false })
+                {
+                    smoke.UseJobs = useJobs;
+                    smoke.FlushForTest(camera, gamma: true);
+                    Assert.That(smoke.SmokeIndices, Is.GreaterThan(0), "smoke ribbon submesh populated");
+                    Assert.That(smoke.LightIndices, Is.GreaterThan(0), "light quad submesh populated");
+                    Assert.That(smoke.FlashIndices, Is.EqualTo(6), "active flash submesh populated");
+                    Assert.That(smoke.SmokeIndices + smoke.LightIndices + smoke.FlashIndices, Is.EqualTo(smoke.Indices));
+
+                    var pos = new List<Vector3>(); var a = new List<Vector4>(); var b = new List<Vector4>();
+                    var c = new List<Vector2>(); var idx = new List<ushort>();
+                    smoke.SnapshotMeshForTest(pos, a, b, c, idx);
+                    int sEnd = smoke.SmokeIndices;
+                    int lEnd = sEnd + smoke.LightIndices;
+                    for (int i = 0; i < sEnd; i++) Assert.That(a[idx[i]].w, Is.EqualTo(0f), $"submesh 0 idx[{i}] is smoke");
+                    for (int i = sEnd; i < lEnd; i++) Assert.That(a[idx[i]].w, Is.EqualTo(1f), $"submesh 1 idx[{i}] is light");
+                    for (int i = lEnd; i < idx.Count; i++) Assert.That(a[idx[i]].w, Is.EqualTo(2f), $"submesh 2 idx[{i}] is flash");
+
+                    if (useJobs) { jobsCounts = new[] { smoke.SmokeIndices, smoke.LightIndices, smoke.FlashIndices }; jobsIdx = idx; }
+                    else
+                    {
+                        Assert.That(new[] { smoke.SmokeIndices, smoke.LightIndices, smoke.FlashIndices }, Is.EqualTo(jobsCounts), "managed matches jobs submesh counts");
+                        Assert.That(idx, Is.EqualTo(jobsIdx), "managed matches jobs partitioned indices");
+                    }
+                }
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        // Review of B210: the ribbon trim moved the smoke's strands (narrower quads change how made/share interpolate
+        // inside each trapezoid: 704 pixels past 16/255 in a 64-fly death) and saved nothing measurable once the shader's
+        // gates were back (test-box 0.803 vs 0.756 ms), so ribbons are full width again: every ribbon vertex sits at its
+        // half-width (across = +-1), on both build paths.
+        [Test]
+        public void RibbonsAreBuiltFullWidthOnBothPaths()
+        {
+            if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+            var go = new GameObject("PyreSmokeTests ribbon width camera");
+            var smoke = new PyreSmoke(null);
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -75), Quaternion.identity);
+                smoke.Play(new Vector3(0, 2, 0), 30f, 555u, 0, 0.25f);
+                var h = smoke.SpawnPlaced(new Vector3(4, 3, 0), 0.9f, 1.5f, 77u, history: 0.7f, group: 0x197);
+                for (int step = 1; step <= 6; step++)
+                    smoke.UpdatePlaced(h, new Vector3(4f + step * 0.2f, 3f + step * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                for (int frame = 0; frame < 90; frame++)
+                    smoke.Tick(null, new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity));
+
+                foreach (bool useJobs in new[] { true, false })
+                {
+                    smoke.UseJobs = useJobs;
+                    smoke.FlushForTest(camera, gamma: true);
+                    var pos = new List<Vector3>(); var a = new List<Vector4>(); var b = new List<Vector4>();
+                    var c = new List<Vector2>(); var idx = new List<ushort>();
+                    smoke.SnapshotMeshForTest(pos, a, b, c, idx);
+                    int ribbon = 0;
+                    var seen = new HashSet<ushort>();
+                    for (int i = 0; i < smoke.SmokeIndices; i++)
+                    {
+                        if (!seen.Add(idx[i])) continue;
+                        var va = a[idx[i]]; var vb = b[idx[i]];
+                        Assert.That(va.w, Is.EqualTo(0f), "submesh 0 is smoke");
+                        Assert.That(Mathf.Abs(va.x), Is.EqualTo(vb.w).Within(1e-6f * Mathf.Max(1f, vb.w)),
+                            $"{(useJobs ? "jobs" : "managed")}: ribbon vertex {idx[i]} at across {va.x / vb.w}, not the edge");
+                        ribbon++;
+                    }
+                    Assert.That(ribbon, Is.GreaterThan(20), $"{(useJobs ? "jobs" : "managed")}: ribbons were built");
+                }
+            }
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
+        }
+
+        // Review of B210: a light quad keeps its full width (the level streak) and loses height only where FragLight
+        // draws nothing visible.
+        [Test]
+        public void LightQuadTrimKeepsTheStreakAndCutsOnlyDarkHeight()
+        {
+            Assert.That(PyreSmokeMath.LightQuadYScale(1f, 20f), Is.EqualTo(1f), "a small light keeps its whole quad");
+            Assert.That(PyreSmokeMath.LightQuadYScale(0f, 80f), Is.EqualTo(1f), "smoke is not a light");
+            Assert.That(PyreSmokeMath.LightQuadYScale(2f, 80f), Is.EqualTo(1f), "the flash is not a light");
+            float ys = PyreSmokeMath.LightQuadYScale(1f, 80f);
+            Assert.That(ys * 80f, Is.EqualTo(PyreSmokeMath.LightQuadReach).Within(1e-4f));
+            // the brightest term past the cut (no streak: px.y is the cut, so it is at most exp(-2.94 * 36^2) there)
+            float r = PyreSmokeMath.LightQuadReach / 1.1f;   // the breath can shrink r by 1/1.1
+            float worst = Mathf.Exp(-r * r / 2.25f) * 3.2f + Mathf.Exp(-r * r / 20.25f) * 1.6f + Mathf.Exp(-r / 6f) * 0.18f
+                + Mathf.Exp(-r * r / 144f) * 0.32f;
+            Assert.That(worst * 1.1f * 255f, Is.LessThan(0.5f), "every radial term is under 0.5/255 past the cut");
+        }
+
+        // Review of B210: the baked noise holds the integer hash's exact 16-bit values (the shader blends them in float,
+        // as ffxu-dev's ValNoise did), so the noise is the same function wherever the indices don't wrap.
+        [Test]
+        public void BakedNoiseIsTheShadersIntegerHash()
+        {
+            // the hash FfxuPyreSmoke.shader used in ffxu-dev (Hash, Val, Val2), written out here on its own
+            static uint Hash(uint x, uint y, uint z)
+            {
+                uint h = x * 1597334677u ^ y * 3812015801u ^ z * 2798796415u;
+                h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+                h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+                return h;
+            }
+            for (int x = -20; x < 108; x += 7)
+            for (int y = -6; y < 10; y++)
+            for (int z = 0; z < 128; z += 13)
+                Assert.That(PyreSmoke.NoiseHash(x, y, z), Is.EqualTo(Hash((uint)x, (uint)y, (uint)z)), $"({x},{y},{z})");
+        }
+
+        // Review of B210: the palette the LUT is baked from is ffxu-dev's Pal(t), the same maths.
+        [Test]
+        public void BakedPaletteIsTheShadersPal()
+        {
+            static float S(float x) => Mathf.Clamp01(x) * Mathf.Clamp01(x) * (3f - 2f * Mathf.Clamp01(x));
+            for (float t = -2f; t <= 66f; t += 0.37f)
+            {
+                float s = 0.5f + 0.5f * Mathf.Sin(6.2832f * t), u = 0.5f + 0.5f * Mathf.Sin(6.2832f * (t * 0.63f + 0.2f));
+                Vector3 a = new(0f, 0.85f, 1f), b = new(0.3f, 0.35f, 1f), c = new(0.95f, 0.3f, 1f), d = new(0.15f, 1f, 0.7f);
+                Vector3 cool = Vector3.Lerp(Vector3.Lerp(a, b, s), Vector3.Lerp(c, d, s), u);
+                float g = S((0.5f + 0.5f * Mathf.Sin(6.2832f * (t * 0.41f + 0.55f)) - 0.82f) / 0.15f);
+                Vector3 warm = Vector3.Lerp(new Vector3(1f, 0.2f, 0.55f), new Vector3(1f, 0.62f, 0.12f), 0.5f + 0.5f * Mathf.Sin(6.2832f * t * 1.3f));
+                Vector3 want = Vector3.Lerp(cool, warm, g), got = PyreSmoke.EvalPalette(t);
+                Assert.That((want - got).magnitude, Is.LessThan(1e-5f), $"t {t}");
+            }
+        }
     }
 }
