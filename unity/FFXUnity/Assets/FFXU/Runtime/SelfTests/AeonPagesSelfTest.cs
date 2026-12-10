@@ -429,6 +429,13 @@ namespace FFXU.Runtime.SelfTests
                 page.ClearHover(hover);
             }
 
+            // the piece's slots fill the column the gear list isn't in
+            Rect board = page.Board.worldBound;
+            Debug.Log(Tag + $"piece '{m.PieceName}' ({m.PieceKind}) {m.PieceSlots} slots, '{m.PieceStatus}': "
+                + $"card {board.width:F0}x{board.height:F0} px");
+            if (page.Board.parent == page.GearList.Root.parent)
+            { Finish(false, "customize: the piece's slots share the gear list's column"); yield break; }
+
             // a piece the game won't customise: greyed, and its click brings the game's own notice, answered No
             int refused = -1, pick = -1;
             var flagsLine = new System.Text.StringBuilder();

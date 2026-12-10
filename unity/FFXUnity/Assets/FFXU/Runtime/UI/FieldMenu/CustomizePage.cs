@@ -9,11 +9,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 {
     /// <summary>
     /// Triangle › Customize (<c>MainMask</c> bit 9, <c>TkMenuCtrlKaizou</c>): the gear list with each piece's name, its
-    /// abilities as dots (● an ability, ○ an empty slot) and who wears it; the chosen piece as a slot card (its four
-    /// cells, "—" an empty slot); then the abilities it can take, each with the item and count it costs, how many the
-    /// party has and whether that is enough; and lane B80's comparison (the piece now against the piece with the
-    /// highlighted ability). Clicks go through the game's own taps; the Customize tutorial (Guadosalam) runs this
-    /// section under slot 0x16 and the page draws it the same way.
+    /// abilities as dots (● an ability, ○ an empty slot) and who wears it; the selected piece as a card of its slots
+    /// (a line a slot, "· empty slot" for a free one, then how many are free or why the game won't customize it), which
+    /// fills the right column beside the gear list and the left column while the piece's abilities are open on the
+    /// right, each with the item and count it costs, how many the party has and whether that is enough; and lane B80's
+    /// comparison (the piece now against the piece with the highlighted ability). Clicks go through the game's own taps;
+    /// the Customize tutorial (Guadosalam) runs this section under slot 0x16 and the page draws it the same way.
     /// </summary>
     internal sealed class CustomizePage : ExtraStyledPage
     {
@@ -21,7 +22,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         public override string Title => "Customize";
 
         private readonly CustomizeModel _model = new();
-        private readonly Label _pieceKind, _pieceName, _pieceWearer;
+        private readonly Label _pieceKind, _pieceCelestial, _pieceName, _pieceWearer, _pieceStatus;
+        private readonly VisualElement _piece;
+        private readonly VisualElement[] _slotRows = new VisualElement[4];
         private readonly Label[] _cells = new Label[4];
         private readonly VisualElement _costCard;
         private readonly Label _costTitle, _costLine, _costHave;
@@ -37,21 +40,40 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool CompareShown => _compare.style.display != DisplayStyle.None;
         /// <summary>The compare's row of the two names (for the checks).</summary>
         internal VisualElement CompareNames => _compareNames;
+        /// <summary>The piece's slots, for the checks: the card, and how many slot lines it shows.</summary>
+        internal VisualElement Board => _piece;
+        internal int SlotRowsShown
+        {
+            get { int n = 0; foreach (var row in _slotRows) if (row.style.display != DisplayStyle.None) n++; return n; }
+        }
 
         internal CustomizePage(VisualElement safe, Ui? ui) : base(safe, "customize")
         {
             Panel.AddToClassList("xm-customize");
-            // left: the gear list (always), the chosen piece and the cost
+            // left: the gear list while it has the input
             _gear = new ExtraRowList(LeftColumn, "customize-gear", OnRow, SetHover, ClearHover, Invalidate);
-            var piece = Box(LeftColumn, "equip-card");
-            piece.AddToClassList("equip-slot-card");
-            piece.AddToClassList("xm-piece");
-            var head = Box(piece, "equip-slot-head");
+
+            // the piece's slots: one card the height of its column. It starts in the right column, beside the gear list
+            // (the hovered row's piece, else the game's cursor's); Apply moves it to the left column while the piece's
+            // abilities are open on the right
+            _piece = Box(RightColumn, "equip-card");
+            _piece.AddToClassList("equip-slot-card");
+            _piece.AddToClassList("xm-board");
+            var head = Box(_piece, "equip-slot-head");
             _pieceKind = Ui.Label(head, "equip-slot-kind", "");
+            _pieceCelestial = Ui.Label(head, "equip-slot-celestial", "CELESTIAL");
+            Ui.Show(_pieceCelestial, false);
             _pieceWearer = Ui.Label(head, "equip-slot-count", "");
-            _pieceName = Ui.Label(piece, "equip-slot-name", "");
-            var cells = Box(piece, "equip-slot-abilities");
-            for (int i = 0; i < 4; i++) _cells[i] = Ui.Label(cells, "equip-slot-ab", "");
+            _pieceName = Ui.Label(_piece, "equip-slot-name", "");
+            var slots = Box(_piece, "xm-slots");
+            for (int i = 0; i < 4; i++)
+            {
+                _slotRows[i] = Box(slots, "xm-slot");
+                Ui.Label(_slotRows[i], "xm-slot-mark", (i + 1).ToString());
+                _cells[i] = Ui.Label(_slotRows[i], "xm-slot-text", "");
+            }
+            Box(_piece, "xm-board-space");
+            _pieceStatus = Ui.Label(_piece, "xm-board-status", "");
 
             // right: the abilities the piece can take, the cost and the comparison
             _abilities = new ExtraRowList(RightColumn, "customize-abilities", OnRow, SetHover, ClearHover, Invalidate);
@@ -107,16 +129,28 @@ namespace FFXU.Runtime.UI.FieldMenu
             // the gear list: the game's rows while it has the input; the piece alone while its abilities are open
             Ui.Show(_gear.Root, !list);
             if (!list) _gear.Apply("Gear", m.Gear, "No gear to customize");
-            Ui.Text(_pieceKind, st.GearValid ? (st.GearKind == 0 ? "WEAPON" : "ARMOUR") : "");
+            // the piece's slots fill the column the list isn't in
+            VisualElement column = list ? LeftColumn : RightColumn;
+            if (_piece.parent != column)
+            {
+                if (list) LeftColumn.Add(_piece);
+                else RightColumn.Insert(0, _piece);
+            }
+            Ui.Text(_pieceKind, m.PieceKind);
+            Ui.Show(_pieceKind, m.PieceKind.Length > 0);
+            Ui.Show(_pieceCelestial, m.PieceCelestial);
             Ui.Text(_pieceName, m.PieceName.Length > 0 ? m.PieceName : "—");
             Ui.Text(_pieceWearer, m.PieceWearer);
             for (int i = 0; i < 4; i++)
             {
                 string c = m.PieceCells[i] ?? "";
-                Ui.Show(_cells[i], c.Length > 0);
+                Ui.Show(_slotRows[i], c.Length > 0);
+                if (c.Length == 0) continue;
                 Ui.Text(_cells[i], c == "—" ? "· empty slot" : c);
                 _cells[i].EnableInClassList("equip-slot-ab-empty", c == "—");
             }
+            Ui.Text(_pieceStatus, m.PieceStatus);
+            Ui.Show(_pieceStatus, m.PieceStatus.Length > 0);
             Ui.Show(_abilities.Root, list);
             if (list) _abilities.Apply("Abilities", m.Abilities, "Nothing to add");
             bool cost = list && m.CostTitle.Length > 0;

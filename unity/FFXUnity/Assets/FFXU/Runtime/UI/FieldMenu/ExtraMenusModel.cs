@@ -313,10 +313,15 @@ namespace FFXU.Runtime.UI.FieldMenu
         public readonly List<ExtraRow> Abilities = new();
         public int GearCursor = -1, ListCursor = -1;
         public int GearFirst, GearCount, ListFirst, ListCount;
-        /// <summary>The piece the lists are for: its name and four ability cells ("—" an empty slot, "" no slot).</summary>
-        public string PieceName = "";
+        /// <summary>
+        /// The piece the slot card shows: the game's piece while its abilities are open; on the gear list the hovered
+        /// row's piece (<see cref="PiecePreview"/>), else the game's cursor's. <see cref="PieceKind"/> is "WEAPON",
+        /// "ARMOUR" or "PREVIEW"; a cell is an ability, "—" an empty slot or "" no slot.
+        /// </summary>
+        public string PieceName = "", PieceKind = "", PieceWearer = "", PieceStatus = "";
         public readonly string[] PieceCells = new string[4];
-        public string PieceWearer = "";
+        public int PieceFilled, PieceSlots;
+        public bool PieceCelestial, PieceRefused, PiecePreview;
         /// <summary>The inspected ability: name, its cost line, what the party has.</summary>
         public string CostTitle = "", CostLine = "", CostHave = "";
         public bool CostShort;
@@ -341,7 +346,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             GearCursor = gw.Present ? gw.Cursor : -1;
             GearFirst = gw.First; GearCount = gw.Rows;
             if (st.Focus == ExtraMenusState.FocusCustomizeGear) BuildGear(st, s, t, hover);
-            if (st.GearValid) BuildPiece(st, s, t);
+            BuildPiece(st, t, st.Focus == ExtraMenusState.FocusCustomizeGear ? hover : -1);
             if (st.Focus == ExtraMenusState.FocusCustomizeList) BuildAbilities(st, t, hover);
             Hint = st.Focus == ExtraMenusState.FocusCustomizeList
                 ? "Click an ability or ▲ ▼ then Confirm · wheel scrolls · Back to the gear"
@@ -352,7 +357,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             Visible = false; Focus = 0; Gear.Clear(); Abilities.Clear();
             GearCursor = ListCursor = -1; GearFirst = GearCount = ListFirst = ListCount = 0;
-            PieceName = PieceWearer = ""; for (int i = 0; i < 4; i++) PieceCells[i] = "";
+            PieceName = PieceKind = PieceWearer = PieceStatus = ""; for (int i = 0; i < 4; i++) PieceCells[i] = "";
+            PieceFilled = PieceSlots = 0; PieceCelestial = PieceRefused = PiecePreview = false;
             CostTitle = CostLine = CostHave = ""; CostShort = false;
             Compare.Clear(); CompareShown = false; Help = Hint = "";
             CompareWornName = CompareSelectedName = "";
@@ -388,17 +394,42 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
         }
 
-        private void BuildPiece(ExtraMenusState st, Snapshot s, IExtraMenusText t)
+        private void BuildPiece(ExtraMenusState st, IExtraMenusText t, int hover)
         {
-            PieceName = t.GearName(st.GearRecord);
-            var e = st.GearExt;
-            int filled = e.Filled, slots = Math.Max((int)e.Slots, filled);
+            if (!st.GearValid && hover < 0) return;
+            ExtraMenusRowExt e = st.GearExt;
+            string name = st.GearValid ? t.GearName(st.GearRecord) : "";
+            PieceKind = st.GearValid ? (st.GearKind == 0 ? "WEAPON" : "ARMOUR") : "";
+            if (hover >= 0 && hover != GearCursor)
+            {
+                // the gear list: the hovered row's piece is previewed (hover never moves the game's cursor)
+                for (int i = 0; i < st.RowCount; i++)
+                {
+                    if (st.RowBase + i != hover || !st.Rows[i].IsGear) continue;
+                    e = st.RowExt[i];
+                    name = t.GearName(st.Rows[i].GearRecord);
+                    PieceKind = "PREVIEW";
+                    PiecePreview = true;
+                    break;
+                }
+            }
+            PieceName = name;
+            PieceWearer = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "";
+            PieceFilled = e.Filled;
+            PieceSlots = Math.Max((int)e.Slots, PieceFilled);
             for (int i = 0; i < 4; i++)
             {
                 ushort a = e.Ability(i);
-                PieceCells[i] = !GearPiece.Empty(a) ? t.Kernel(a) : i < slots ? "—" : "";
+                PieceCells[i] = !GearPiece.Empty(a) ? t.Kernel(a) : i < PieceSlots ? "—" : "";
             }
-            PieceWearer = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "";
+            // MenuEquip_IsSelectable's refusals, in its order: a celestial weapon, a piece with no empty slot, the rest
+            PieceCelestial = (e.GearFlags & 0x0c) != 0;
+            PieceRefused = e.CustomizeRefused;
+            PieceStatus = !PieceRefused ? $"{PieceSlots - PieceFilled} of {PieceSlots} slots empty"
+                : PieceCelestial ? "A celestial weapon. The game won't customize it."
+                : PieceSlots == 0 ? "No slot to fill. The game won't customize this piece."
+                : PieceFilled >= PieceSlots ? "Every slot is taken. The game won't customize this piece."
+                : "The game won't customize this piece.";
         }
 
         private void BuildAbilities(ExtraMenusState st, IExtraMenusText t, int hover)
