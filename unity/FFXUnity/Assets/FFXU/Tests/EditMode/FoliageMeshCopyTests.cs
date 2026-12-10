@@ -132,6 +132,66 @@ namespace FFXU.Tests.EditMode
             return mesh;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RoomShape
+        {
+            public Vector3 Position;
+            public Vector3 Normal;
+        }
+
+        /// <summary>
+        /// A room mesh as the importer's glTFast 6.21 makes one with three primitives: one vertex buffer in three
+        /// streams (the shape, the colours, the texture coordinates), every submesh's vertices behind the last one's,
+        /// and a submesh's index buffer counted from its own first vertex (SubMeshDescriptor.baseVertex leads the GPU
+        /// and Mesh.GetTriangles to the right block).
+        /// </summary>
+        private static Mesh ImportedRoomMesh()
+        {
+            int[] sizes = { 9, 257, 5 };
+            int total = 0;
+            foreach (int size in sizes) total += size;
+            var shape = new RoomShape[total];
+            var colours = new Color[total];
+            var coords = new Vector2[total];
+            uint seed = 4242u;
+            for (int i = 0; i < total; i++)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                float a = (seed & 0xFFFF) / 65535f, b = ((seed >> 16) & 0xFFFF) / 65535f;
+                shape[i] = new RoomShape { Position = new Vector3(i * 3f, a * 120f, b * 40f), Normal = new Vector3(a - .5f, 1f, b - .5f) };
+                colours[i] = new Color(a, b, 1f - a, 0.5f + b * 0.5f);
+                coords[i] = new Vector2(a * 8f, b * 8f);
+            }
+            var mesh = new Mesh { name = "FoliageMeshCopy imported room" };
+            mesh.SetVertexBufferParams(total, new[]
+            {
+                new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3, 0),
+                new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3, 0),
+                new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.Float32, 4, 1),
+                new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2, 2),
+            });
+            mesh.SetVertexBufferData(shape, 0, 0, total, 0, MeshUpdateFlags.DontValidateIndices);
+            mesh.SetVertexBufferData(colours, 0, 0, total, 1, MeshUpdateFlags.DontValidateIndices);
+            mesh.SetVertexBufferData(coords, 0, 0, total, 2, MeshUpdateFlags.DontValidateIndices);
+            mesh.SetIndexBufferParams(9 + 255 + 3, IndexFormat.UInt16);
+            mesh.subMeshCount = sizes.Length;
+            var indices = new ushort[255];
+            int indexStart = 0, baseVertex = 0;
+            for (int s = 0; s < sizes.Length; s++)
+            {
+                int count = sizes[s] / 3 * 3;
+                for (int k = 0; k < count; k++) indices[k] = (ushort)((k * 7 + s) % sizes[s]);
+                mesh.SetIndexBufferData(indices, 0, indexStart, count);
+                mesh.SetSubMesh(s, new SubMeshDescriptor(indexStart, count, MeshTopology.Triangles)
+                {
+                    baseVertex = baseVertex, firstVertex = baseVertex, vertexCount = sizes[s],
+                }, MeshUpdateFlags.DontValidateIndices);
+                indexStart += count;
+                baseVertex += sizes[s];
+            }
+            return mesh;
+        }
+
         /// <summary>Runs <paramref name="check"/> on the mesh <paramref name="build"/> makes, then destroys it (a Mesh is not IDisposable).</summary>
         private static void WithMesh(Func<Mesh> build, Action<Mesh> check)
         {
@@ -268,8 +328,13 @@ namespace FFXU.Tests.EditMode
                 var reference = Reference(mesh);
                 copy.Colours[3] = new Color(copy.Colours[3].r, copy.Colours[3].g + 1f / 255f, copy.Colours[3].b, copy.Colours[3].a);
                 Assert.That(copy.CountDifferences(reference), Is.EqualTo(1));
+                Assert.That(copy.DifferenceNote(reference), Is.EqualTo("colours 1 from value 3"));
                 copy.SubmeshTris[1] = new[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
                 Assert.That(copy.CountDifferences(reference), Is.EqualTo(13));
+                Assert.That(copy.DifferenceNote(reference),
+                    Is.EqualTo("colours 1 from value 3, triangles of submesh 1 12 from value 0"));
+                copy.Vertices = new Vector3[1];
+                Assert.That(copy.CountDifferences(reference), Is.EqualTo(14), "lengths that differ are one value");
             });
         }
 
@@ -282,6 +347,29 @@ namespace FFXU.Tests.EditMode
                 Assert.That(copy.Take(mesh), Is.True);
                 Assert.That(copy.Describe(), Does.StartWith("Position Float32x3 @s0, Normal Float32x3 @s0, Color UNorm16x4 @s1, TexCoord0 UNorm16x2 @s1; 257 vertices, 16-bit indices"));
                 copy.Release();
+            });
+        }
+
+        [Test]
+        public void ARoomMeshWhoseSubmeshesOwnTheirVerticesIsCopiedAsGetTrianglesGivesIt()
+        {
+            WithMesh(ImportedRoomMesh, mesh =>
+            {
+                var copy = WorkerCopy(mesh);
+                var reference = Reference(mesh);
+                Assert.That(reference.Vertices.Length, Is.EqualTo(271));
+                Assert.That(reference.SubmeshTris.Length, Is.EqualTo(3));
+                Assert.That(reference.SubmeshTris[0], Is.EqualTo(new[] { 0, 7, 5, 3, 1, 8, 6, 4, 2 }));
+                // The engine's rule: the index buffer counts from the submesh's own first vertex, Mesh.GetTriangles
+                // from the whole buffer (it adds SubMeshDescriptor.baseVertex unless told not to).
+                Assert.That(mesh.GetTriangles(2, false), Is.EqualTo(new[] { 2, 4, 1 }), "the index buffer as stored");
+                Assert.That(reference.SubmeshTris[2], Is.EqualTo(new[] { 268, 270, 267 }), "Mesh.GetTriangles");
+                Assert.That(reference.SubmeshTris[1][0], Is.EqualTo(9 + 1), "the second submesh starts 9 vertices in");
+                Assert.That(copy.SubmeshTris[2], Is.EqualTo(reference.SubmeshTris[2]), "the worker's copy");
+                Assert.That(copy.SubmeshTris[1], Is.EqualTo(reference.SubmeshTris[1]), "the worker's copy");
+                Assert.That(copy.CountDifferences(reference), Is.Zero, "the live check of klyt00 (lane B215) counted 67206 index values in 20 of 50 meshes");
+                Assert.That(copy.Describe(), Does.StartWith(
+                    "Position Float32x3 @s0, Normal Float32x3 @s0, Color Float32x4 @s1, TexCoord0 Float32x2 @s2; 271 vertices, 16-bit indices"));
             });
         }
     }
