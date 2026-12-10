@@ -277,6 +277,27 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ALayerBackOnGetsItsStatesLookedForThoughNothingWasReadThatTick()
+        {
+            // lane B214 review: a block was set only for a layer that draws, and only when the states were read that
+            // tick. A layer hidden while its alpha, offset or scale moved (the game's show table, a closed UI prerender
+            // gate) came back on with the block of before and kept it until its state moved again.
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: false, statesChanged: true, blockApplied: true), Is.True, "read this tick");
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: true, statesChanged: true, blockApplied: false), Is.True, "its first frame");
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: true, statesChanged: false, blockApplied: true), Is.True,
+                "back on with nothing read: its state may have moved while it was off");
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: false, statesChanged: false, blockApplied: true), Is.False,
+                "on and nothing read: the block it has is the game's");
+            Assert.That(MapLayers.BlockLookedFor(on: false, turnsOn: false, statesChanged: true, blockApplied: true), Is.False, "off: nothing draws");
+            // looked for, the block of before is replaced; a state that did not move leaves it alone
+            var before = new LayerRuntimeState(0, 2, 1f, 1f, 0f, 0f, 1f);
+            var moved = new LayerRuntimeState(0, 2, 6f, 6f, -900f, -780f, 0f);
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: true, moved, before), Is.True, "the stale block goes");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: true, before, before), Is.False, "the same state: no write");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: false, appliedHas: true, default, before), Is.True, "its state is gone: the identity");
+        }
+
+        [Test]
         public void TheLayerWindowOfAFrameWithoutACameraIsTheSnapshots()
         {
             // lane B214 (task #67): a room's first frames have no game camera; the layer block carries the window

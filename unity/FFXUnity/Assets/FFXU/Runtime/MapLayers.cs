@@ -336,6 +336,16 @@ namespace FFXU.Runtime
             !blockApplied || has != appliedHas || has && !SameState(state, applied);
         internal static bool SameState(in LayerRuntimeState a, in LayerRuntimeState b) =>
             a.Sx == b.Sx && a.Sy == b.Sy && a.Tx == b.Tx && a.Ty == b.Ty && a.Alpha == b.Alpha;
+        /// <summary>
+        /// Lane B214 (review): whether a layer's state is looked for in a tick. Only a layer that draws; when the states
+        /// were read this call (<paramref name="statesChanged"/>), when it never got a block
+        /// (<paramref name="blockApplied"/> false), and when it just turned on (<paramref name="turnsOn"/>): a block is set
+        /// only for a layer that draws, so one that was off while its alpha, offset or scale moved (hidden by the
+        /// game's show table, or by a closed UI prerender gate) would come back on with the block of before and keep it
+        /// until its state moved again.
+        /// </summary>
+        internal static bool BlockLookedFor(bool on, bool turnsOn, bool statesChanged, bool blockApplied) =>
+            on && (statesChanged || !blockApplied || turnsOn);
         private static bool _warnedNoStates;
         /// <summary>
         /// Lane B214: the 2D layers' runtime states of <paramref name="s"/>, read again only when the plug-in's change
@@ -425,10 +435,12 @@ namespace FFXU.Runtime
                 if (live != null)
                     foreach (var e in live.Entries) if (e.Scene == scene && e.Id == id) shown = e.Shown;
                 bool on = shown && scene == (live?.Scene ?? 0) && layersDrawn;
+                bool turnsOn = on && l.Enabled != 1;
                 if (l.Enabled != (on ? 1 : 0)) { r.enabled = on; l.Enabled = on ? 1 : 0; }
                 // lane B214: a block only for a state the renderer was not given (the material's own is the identity at
-                // alpha 1), and only looked for when the states were read this call
-                if (on && (statesChanged || !l.BlockApplied))
+                // alpha 1); the state is looked for when the states were read this call, and when the layer turns on
+                // (review: it may have been off while its state moved)
+                if (BlockLookedFor(on, turnsOn, statesChanged, l.BlockApplied))
                 {
                     long blockStart = blockProbe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     bool found = _layerStates.TryGet(scene, id, out var st), has = hasStates && found;
