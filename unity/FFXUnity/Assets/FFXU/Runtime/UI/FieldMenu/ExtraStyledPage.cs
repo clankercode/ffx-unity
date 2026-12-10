@@ -320,6 +320,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             Driver.Answer(yes, Situation, Now);
         }
 
+        /// <summary>For the self-test: Back and a yes/no answer as the buttons' clicks.</summary>
+        internal void BackForTest() => OnBack();
+        internal void AnswerForTest(bool yes) => OnAnswer(yes);
+
         /// <summary>Hover highlights only (and shows the hovered row's cost); never a tap.</summary>
         internal void SetHover(int gameIndex)
         {
