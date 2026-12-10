@@ -1350,37 +1350,49 @@ namespace FFXU.Tests
             finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
-        // Review of B210: the trim must never cut a pixel FragSmoke can light. The shader returns 0 only where
-        // fade * edges < 0.004 (fade = (1 - share)^0.95 * saturate(share * 40 + 0.25) * light,
-        // edges = smoothstep(1, 0.25, |across|)^2), so every |across| with fade * edges >= 0.004 must be inside the trim.
-        // The lane's 0.012 cut-off and 0.74 cap failed this (at share 0.2, light 1: lit to |across| 0.86, trimmed at 0.74).
+        // Review of B210: the ribbon trim moved the smoke's strands (narrower quads change how made/share interpolate
+        // inside each trapezoid: 704 pixels past 16/255 in a 64-fly death) and saved nothing measurable once the shader's
+        // gates were back (x-left 0.803 vs 0.756 ms), so ribbons are full width again: every ribbon vertex sits at its
+        // half-width (across = +-1), on both build paths.
         [Test]
-        public void RibbonTrimScaleNeverCutsAPixelTheShaderLights()
+        public void RibbonsAreBuiltFullWidthOnBothPaths()
         {
-            int worstShare = -1;
-            float worstGap = 0f;
-            for (int si = 0; si <= 400; si++)
-            for (int li = 1; li <= 20; li++)
+            if (!PyreSmoke.Available) Assert.Ignore("PyreSmoke's shader does not run here");
+            var go = new GameObject("PyreSmokeTests ribbon width camera");
+            var smoke = new PyreSmoke(null);
+            try
             {
-                float share = si / 400f, light = li / 20f;
-                float fade = Mathf.Pow(Mathf.Clamp01(1f - share), 0.95f) * Mathf.Clamp01(share * 40f + 0.25f) * light;
-                float k = PyreSmokeMath.RibbonTrimScale(share, light);
-                Assert.That(k, Is.InRange(0f, 1f));
-                // the outermost |across| the shader lights at this share and light
-                float lit = 0f;
-                for (int ai = 0; ai <= 2000; ai++)
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 5, -75), Quaternion.identity);
+                smoke.Play(new Vector3(0, 2, 0), 30f, 555u, 0, 0.25f);
+                var h = smoke.SpawnPlaced(new Vector3(4, 3, 0), 0.9f, 1.5f, 77u, history: 0.7f, group: 0x197);
+                for (int step = 1; step <= 6; step++)
+                    smoke.UpdatePlaced(h, new Vector3(4f + step * 0.2f, 3f + step * 0.1f, 0f), 0.9f, 1.5f, 1f / 60f);
+                for (int frame = 0; frame < 90; frame++)
+                    smoke.Tick(null, new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity));
+
+                foreach (bool useJobs in new[] { true, false })
                 {
-                    float across = ai / 2000f;
-                    float t = Mathf.Clamp01((1f - across) / 0.75f);
-                    float edges = t * t * (3f - 2f * t);
-                    if (fade * edges * edges >= PyreSmokeMath.RibbonCutoff) lit = across;
+                    smoke.UseJobs = useJobs;
+                    smoke.FlushForTest(camera, gamma: true);
+                    var pos = new List<Vector3>(); var a = new List<Vector4>(); var b = new List<Vector4>();
+                    var c = new List<Vector2>(); var idx = new List<ushort>();
+                    smoke.SnapshotMeshForTest(pos, a, b, c, idx);
+                    int ribbon = 0;
+                    var seen = new HashSet<ushort>();
+                    for (int i = 0; i < smoke.SmokeIndices; i++)
+                    {
+                        if (!seen.Add(idx[i])) continue;
+                        var va = a[idx[i]]; var vb = b[idx[i]];
+                        Assert.That(va.w, Is.EqualTo(0f), "submesh 0 is smoke");
+                        Assert.That(Mathf.Abs(va.x), Is.EqualTo(vb.w).Within(1e-6f * Mathf.Max(1f, vb.w)),
+                            $"{(useJobs ? "jobs" : "managed")}: ribbon vertex {idx[i]} at across {va.x / vb.w}, not the edge");
+                        ribbon++;
+                    }
+                    Assert.That(ribbon, Is.GreaterThan(20), $"{(useJobs ? "jobs" : "managed")}: ribbons were built");
                 }
-                if (lit - k > worstGap) { worstGap = lit - k; worstShare = si; }
             }
-            Assert.That(worstGap, Is.LessThanOrEqualTo(1e-3f), $"the trim cuts lit ribbon (share {worstShare / 400f})");
-            Assert.That(PyreSmokeMath.RibbonTrimScale(1f, 1f), Is.EqualTo(0f), "the tail end (share 1) draws nothing");
-            Assert.That(PyreSmokeMath.RibbonTrimScale(0.5f, 0f), Is.EqualTo(0f), "an unlit ribbon draws nothing");
-            Assert.That(PyreSmokeMath.RibbonTrimScale(0.95f, 0.1f), Is.LessThan(0.7f), "a faint tail is still trimmed");
+            finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
         // Review of B210: a light quad keeps its full width (the level streak) and loses height only where FragLight

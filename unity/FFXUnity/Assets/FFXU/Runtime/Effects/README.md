@@ -83,10 +83,11 @@ exact multiples of `PyreFlight.Step`), so the picture is the same at any frame r
 All of it is one mesh rebuilt on the CPU each frame via Burst jobs (`PyreSmoke.Jobs.cs`, lane B202; `--pyre-smoke-managed`
 keeps the managed reference) and drawn in `PyreSmoke`'s own pass just after the Main effects as three submeshes /
 specialised shader passes (`PyreSmokeRibbon`, `PyreSmokeLight`, `PyreSmokeFlash`, lane B210) so light and flash quads
-stay free of the ribbon shader's register footprint. Procedural 3D value noise (`128×16×128` `R8G8_UNorm`) and a 1D
-palette LUT (`4096×1` linear `RGBA32`) are baked once on CPU from the exact hash/palette maths, faint outer ribbon tails
-halve their strand count, and ribbon/light vertices are trimmed conservatively to their visible support (`RibbonTrimScale`
-and a 29 px light-quad cap), cutting a 64-fly death's GPU cost by >4× without changing the look or adding per-frame allocations.
+stay free of the ribbon shader's register footprint. The integer-hash value noise is baked once into a `128×16×128`
+`R16G16_UNorm` point texture (the exact 16-bit corners; the shader loads 8 and blends them in float as before) and the
+palette into an `8192×1` half-float LUT, and large light quads lose only their dark height (`LightQuadYScale`, 36 px of
+540). Ribbons keep their full width: a trim moved the strands and saved nothing measurable (B210 review). Together they
+cut a 64-fly death's GPU cost on x-left from 1.14 to ~0.8 ms without changing the look or adding per-frame allocations.
 Sizes come from the camera's projection matrix, not its field of view (the game sets the projection by hand), and a far
 fiend's lights fly at least a share of the view's height. Two things the ribbons need: the half-width is capped by the
 turn as seen on the screen (wider, the inner edge folds into a fan), and "across" reaches the shader times the
