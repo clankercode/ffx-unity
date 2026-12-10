@@ -63,10 +63,10 @@
 //!    hooked `SetUpAll` every frame; when nothing is set up and no scene byte asks for it, it
 //!    now returns at once (`edx:eax` 0, the same as the `SetUpAll` early return).
 //! 10. **Fix 1 under verify**: Fix 1 skips `stepTimer`, `afterGraphicSync` and the message pump
-//!    inside the cdread wait, so it cannot be compared byte for byte. Verify runs the game's
-//!    step and counts, on this thread, the `FfxFmod_soundLoop` and `LOADING_CALLBACK` calls
-//!    the step makes itself (the loop around it already makes both); a callback inside the
-//!    step is a mismatch.
+//!     inside the cdread wait, so it cannot be compared byte for byte. Verify runs the game's
+//!     step and counts, on this thread, the `FfxFmod_soundLoop` and `LOADING_CALLBACK` calls
+//!     the step makes itself (the loop around it already makes both); a callback inside the
+//!     step is a mismatch.
 //! 11. **Cube maps (Fix 3)**: no `0x100` toggle is needed; see `fast_create_tex_nodata`.
 //!
 //! Set `FFXU_FAST_LOAD=0` (the player's `--no-fast-load`) to disable all fixes (reverts to
