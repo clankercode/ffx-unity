@@ -1658,6 +1658,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - The other candle rooms (Besaid temple and huts) and the fireplaces look as before.
      Result:
 
+213. **Cutscene skip and speed** (B215 skip-nits, 6f22d7bf).
+     - Skip a scene and pick ×8 by hand while it skips: ×8 stays when the skip ends.
+     - Skip a scene and click another window: "Skipping… waits while the window is unfocused" shows, and the skip
+       goes on when you come back.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

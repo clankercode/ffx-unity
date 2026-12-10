@@ -1709,6 +1709,13 @@ and room). Grouped by cause; started lanes first.
      the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
      0.6 s (once per room; cause not isolated). **→ lane B215 `skip-nits`** (glm-5.4).
+     **Landed 6f22d7bf** (B215, owner check 213; glm54 high review: land with follow-ups, 2 fixes ae933627 one-
+     component attributes / 23246338 colour without alpha, 7 tests). A speed picked by hand during a skip stays; the
+     skip holds while unfocused; the flora mesh read runs on the set-up worker (read step 8.9/3.2/4.7/15.0/2.5 → about
+     1.6 ms); GcPauseWatch (off by default). 168/168, sweep 3/3. Follow-ups: snapshots undisposed on quit with a
+     worker running; cancelled set-up holds snapshots until the worker ends; a throwing worker costs the room its
+     foliage (fall back to the main thread); GetVertexAttributes per mesh for one dev log line; cloister skip and
+     mini-game hold could use NoteHandSpeed; signed-byte normals one float step off.
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
