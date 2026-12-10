@@ -118,6 +118,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (b.text != m.TabLabels[i]) b.text = m.TabLabels[i];
                 b.EnableInClassList("equip-member-pill-active", i == m.TabCursor);
                 b.EnableInClassList("xm-tab-focused", i == m.TabCursor && m.TabFocused);
+                b.EnableInClassList("xm-tab-refused", m.TabRefused[i]);
             }
             Ui.Text(_name, m.AeonName.Length > 0 ? m.AeonName : "…");
             Ui.Text(_gauge, m.OverdriveGauge.Length > 0 ? "Overdrive " + m.OverdriveGauge : "");
@@ -250,6 +251,8 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>For the self-test: clicks as the pointer would (a tab, a roster row, a list row).</summary>
         internal void ClickTabForTest(int row) => OnTab(row);
+        /// <summary>For the self-test: shows aeon <paramref name="pos"/> from any view (the game's Cancel, then L1/R1).</summary>
+        internal void ClickAeonForTest(int pos) { if (Open && State.Open) Driver.ClickAeon(pos, Situation, Now); }
         internal void ClickRowForTest(int gameIndex) => OnRow(gameIndex);
     }
 }

@@ -37,6 +37,7 @@
 .xm-customize .equip-lower .xm-cost { flex-grow: 0; margin-right: 8px; }
 
 Button.xm-tab-focused { border-color: #ffe1aa; }
+Button.xm-tab-refused { color: #7d8f8c; }
 
 /* Classic: the PS2 navy */
 .equip-classic .xm-model { background-color: rgb(10, 14, 42); border-color: #3a3f6b; border-radius: 0; }
@@ -48,3 +49,4 @@ Button.xm-tab-focused { border-color: #ffe1aa; }
 .equip-classic .xm-cost-line { color: #ffffff; }
 .equip-classic .xm-cost-have { color: #c9cde8; }
 .equip-classic Button.xm-tab-focused { border-color: #fff27a; }
+.equip-classic Button.xm-tab-refused { color: #6a6f99; }

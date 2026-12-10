@@ -31,6 +31,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public bool Ready;
         public int TabCursor, TabCount;
         public int AeonPos, AeonCount;
+        /// <summary>The aeon shown (its id; 0xff none).</summary>
+        public byte Aeon;
         /// <summary>The open list's cursor and row count (game indices).</summary>
         public int ListCursor, ListCount;
         public bool DialogChoices;
@@ -41,7 +43,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>Reads the record (Aeons or Customize; Other when neither is open).</summary>
         public static ExtraSituation From(ExtraMenusState st)
         {
-            var s = new ExtraSituation { Update = st.Update, Ctrl = st.Ctrl | (uint)st.KaizouState << 24 };
+            var s = new ExtraSituation { Update = st.Update, Ctrl = st.Ctrl | (uint)st.KaizouState << 24, Aeon = st.Aeon };
             if (!st.Open) return s;
             if (st.DialogPresent)
             {
@@ -148,11 +150,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public void Reset() { Clear(); _sentAny = false; _lastWasCommit = false; _flip = false; }
 
-        /// <summary>Opens the view in tab row <paramref name="row"/> for the aeon shown.</summary>
+        /// <summary>Opens the view in tab row <paramref name="row"/> for the aeon shown (never one the game refuses).</summary>
         public bool ClickTab(int row, in ExtraSituation s, double now)
         {
             if (s.Where is ExtraWhere.Other or ExtraWhere.Dialog or ExtraWhere.Gear or ExtraWhere.Abilities) return false;
             if ((uint)row >= (uint)Math.Max(1, s.TabCount)) return false;
+            if (row < TabKinds.Length && ExtraMenusState.CommandRefused(TabKinds[row], s.Aeon)) return false;
             Start(Goal.Tab, row, s, now);
             return true;
         }

@@ -52,6 +52,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>The tab bar: its labels (the game's own), the game's cursor on it and whether it has the input.</summary>
         public readonly string[] TabLabels = new string[Tabs];
         public readonly byte[] TabKinds = new byte[Tabs];
+        /// <summary>A tab the game refuses for the aeon shown (drawn greyed; a click does nothing).</summary>
+        public readonly bool[] TabRefused = new bool[Tabs];
         public int TabCount;
         public int TabCursor = -1;
         public bool TabFocused;
@@ -137,12 +139,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 byte kind = k < TabCount ? st.CommandKinds[k] : (byte)0xff;
                 TabKinds[k] = kind;
+                TabRefused[k] = ExtraMenusState.CommandRefused(kind, st.Aeon);
                 TabLabels[k] = kind < Tabs ? LabelOf(st, t, ExtraMenusState.LabelCommands + kind, TabFallback[kind]) : "";
             }
             if (TabCount == 0)
             {
                 // one row: the game shows Status alone, with no tab bar
-                TabCount = 1; TabKinds[0] = ExtraMenusState.CommandStatus;
+                TabCount = 1; TabKinds[0] = ExtraMenusState.CommandStatus; TabRefused[0] = false;
                 TabLabels[0] = LabelOf(st, t, ExtraMenusState.LabelCommands, TabFallback[0]);
             }
             TabCursor = st.Window[0].Present ? st.Window[0].Cursor : 0;
