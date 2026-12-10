@@ -57,9 +57,18 @@ namespace FFXU.Runtime.Media
             return $"thread pool {workers} of {max} workers free";
         }
 
-        /// <summary>The stock file's import in two parts, in seconds: the wait for a thread-pool worker and the read
-        /// (-1 while either is not over).</summary>
+        /// <summary>The stock file's import in two parts, in seconds: the wait for a thread-pool worker (0: the ask runs on a
+        /// thread of its own) and the read (-1 while it is not over).</summary>
         internal (double Waited, double Read) StockParts => (_stockWait, _stockRead);
+        /// <summary>A stock file's import as its thread brings it back: the cache path, and the seconds the read itself took.
+        /// The worker writes nothing of the view (lane B223's review: a task dropped at a movie's end used to write its
+        /// times into the next movie's).</summary>
+        internal readonly struct StockImport
+        {
+            public readonly string Path;
+            public readonly double Read;
+            public StockImport(string path, double read) { Path = path; Read = read; }
+        }
         /// <summary>A game movie is open (playing, skipped or ending, until the game closes its player): lane B148's load
         /// skips it and waits for it to close first.</summary>
         internal bool Playing => _active != null;
@@ -102,7 +111,8 @@ namespace FFXU.Runtime.Media
         private MovieSideFill? _sideFill;
         internal MovieSideFill SideFill => _sideFill ??= new MovieSideFill();
         private int _panelW, _panelH;
-        private Task<string>? _stock;
+        private Task<StockImport>? _stock;
+        private Task<StockImport>? _retry;
         private AudioReplacements.Movie? _replacement;
         private bool _visible, _failed, _requested, _muted;
         /// <summary>The movie speed cap has been logged (once a run).</summary>
@@ -133,7 +143,6 @@ namespace FFXU.Runtime.Media
         /// file cannot be decoded is: the game goes on, nobody looks at a black screen.</summary>
         internal const double NoPictureLimit = 10;
         private const double SayAfter = 3, SayEvery = 5;
-        private Task<string>? _retry;
         private string? _stockPath;
         private bool _everPicture;
         private readonly NoPictureWatch _watch = new();
@@ -426,15 +435,17 @@ namespace FFXU.Runtime.Media
                     else ImportStock();
                 }
             }
-            Task<string>? stock = _stock is { IsCompleted: true } ? _stock : _retry is { IsCompleted: true } ? _retry : null;
+            Task<StockImport>? stock = _stock is { IsCompleted: true } ? _stock : _retry is { IsCompleted: true } ? _retry : null;
             if (stock != null)
             {
-                string? path = stock.IsCompletedSuccessfully ? stock.Result : null;
+                string? path = stock.IsCompletedSuccessfully ? stock.Result.Path : null;
                 string why = stock.Exception?.GetBaseException().Message ?? "the cache has no file";
                 _stock = _retry = null; // the other ask, if any, reads the same file: its answer is not needed
                 _stockTook = Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt);
-            if (_stockTook >= LatePictureSeconds)
-                Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: its stock file came after {_stockTook:F1} s ({(_stockWait >= 0 ? $"{_stockWait:F1} s waiting for a worker" : "?")}, {(_stockRead >= 0 ? $"{_stockRead:F1} s reading" : "?")}; {ThreadPoolWorkers()})"));
+                _stockWait = 0; // on a thread of its own nothing waits for a worker
+                _stockRead = stock.IsCompletedSuccessfully ? stock.Result.Read : -1;
+                if (_stockTook >= LatePictureSeconds)
+                    Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: its stock file came after {_stockTook:F1} s ({(_stockWait >= 0 ? $"{_stockWait:F1} s waiting for a worker" : "?")}, {(_stockRead >= 0 ? $"{_stockRead:F1} s reading" : "?")}; {ThreadPoolWorkers()})"));
                 if (_replacement == null)
                 {
                     if (path != null && File.Exists(path)) { _stockPath = path; Prepare(null, path, false); }
@@ -999,21 +1010,20 @@ namespace FFXU.Runtime.Media
 
         /// <summary>Asks for the open movie's stock file on a thread of its own (lane B223: not the thread pool, where
         /// other work can hold the ask back for as long as it likes, and the picture cannot come until the file is
-        /// there). <c>--movie-import-delay=S</c> holds the work S seconds first: a self-check's stand-in for a slow one.</summary>
-        private Task<string> Import()
+        /// there). <c>--movie-import-delay=S</c> holds the work S seconds first: the self-check's stand-in for a slow one.
+        /// The thread reads its own clock (<see cref="System.Diagnostics.Stopwatch"/>) and brings the read's seconds back
+        /// in its task: it touches nothing of the view, so it may end after the movie did.</summary>
+        private Task<StockImport> Import()
         {
             var game = _game;
             string name = _active!.name;
             double delay = GameSettings.Float("movie-import-delay", 0);
             return Task.Factory.StartNew(() =>
             {
-                // lane B223: how long the read itself took (on a thread of its own nothing waits for a worker)
-                double began = Time.realtimeSinceStartupAsDouble;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
                 if (delay > 0) Thread.Sleep(TimeSpan.FromSeconds(delay));
                 string path = game.ImportMovieNow(name);
-                _stockWait = 0;
-                _stockRead = Math.Max(0, Time.realtimeSinceStartupAsDouble - began - delay);
-                return path;
+                return new StockImport(path, Math.Max(0, clock.Elapsed.TotalSeconds - delay));
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
