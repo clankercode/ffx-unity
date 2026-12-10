@@ -268,16 +268,57 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SheetIsMadeOnFirstShowNotAtStartUpAndFreedOnDispose()
+        {
+            // review: the constructor (Ui start-up) only starts the worker; the texture comes with the first chocobo.
+            var root = new VisualElement();
+            SafeArea.Create(root);
+            var indicator = new AutosaveChocobo(root);
+            try
+            {
+                Assert.That(indicator.SheetForTest, Is.Null, "no texture at start-up");
+                AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Text;
+                indicator.Tick(1.0, 4.0);
+                Assert.That(indicator.SheetForTest, Is.Null, "Text mode never builds the sheet");
+                indicator.Tick(5.0, 4.0);
+                AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
+                indicator.Tick(10.0, 13.0);
+                var sheet = indicator.SheetForTest;
+                Assert.That(sheet, Is.Not.Null, "first chocobo frame makes the texture");
+                // Crisp when drawn at 50x40..100x80 from 160x128 cells: mipmapped and trilinear, every level
+                // keeping each frame on whole texels.
+                Assert.That(sheet!.mipmapCount, Is.EqualTo(AutosaveChocoboSprite.MipCount));
+                Assert.That(sheet.filterMode, Is.EqualTo(FilterMode.Trilinear));
+                int shrink = 1 << (AutosaveChocoboSprite.MipCount - 1);
+                Assert.That(AutosaveChocoboSprite.FrameWidth % shrink, Is.EqualTo(0));
+                Assert.That(AutosaveChocoboSprite.FrameHeight % shrink, Is.EqualTo(0));
+                indicator.Tick(10.5, 13.0);
+                Assert.That(indicator.SheetForTest, Is.SameAs(sheet), "one texture for every show");
+                indicator.Tick(20.0, 13.0);
+                indicator.Tick(30.0, 33.0);
+                Assert.That(indicator.SheetForTest, Is.SameAs(sheet));
+
+                indicator.Dispose();
+                Assert.That(indicator.SheetForTest, Is.Null);
+                Assert.That(sheet == null, Is.True, "Dispose destroys the texture");
+                indicator.Tick(40.0, 43.0); // ticks after Dispose do nothing
+                Assert.That(indicator.SheetForTest, Is.Null);
+            }
+            finally { indicator.Dispose(); }
+        }
+
+        [Test]
         public void SpriteSheetHasOriginalAnimatedChibiFramesWithDarkOutlineAndWarmYellowFill()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var sheet = AutosaveChocoboSprite.BuildSheet();
+            var pixelsBuilt = AutosaveChocoboSprite.BuildPixels();
             sw.Stop();
+            var sheet = AutosaveChocoboSprite.CreateTexture(pixelsBuilt);
             try
             {
                 Assert.That(sheet.width, Is.EqualTo(AutosaveChocoboSprite.SheetWidth));
                 Assert.That(sheet.height, Is.EqualTo(AutosaveChocoboSprite.SheetHeight));
-                var pixels = sheet.GetPixels32();
+                var pixels = pixelsBuilt;
 
                 int[] opaqueCounts = new int[AutosaveChocoboSprite.FrameCount];
                 int[] diffFromPrev = new int[AutosaveChocoboSprite.FrameCount];
@@ -313,7 +354,7 @@ namespace FFXU.Tests.EditMode
                     if (f > 0) Assert.That(diff, Is.GreaterThan(150), $"frame {f} should animate relative to frame {f - 1}");
                 }
 
-                TestContext.Out.WriteLine($"AutosaveChocoboSprite.BuildSheet: {sheet.width}x{sheet.height} in {sw.ElapsedMilliseconds} ms");
+                TestContext.Out.WriteLine($"AutosaveChocoboSprite.BuildPixels: {sheet.width}x{sheet.height} in {sw.ElapsedMilliseconds} ms (worker thread)");
 
                 string previewPath = Environment.GetEnvironmentVariable("FFXU_CHOCOBO_PREVIEW");
                 if (!string.IsNullOrEmpty(previewPath))
@@ -332,7 +373,7 @@ namespace FFXU.Tests.EditMode
             // Composite all 10 frames twice: top row on dark charcoal, bottom row on bright sunlit sky/sand.
             int w = sheet.width;
             int h = sheet.height * 2;
-            var src = sheet.GetPixels32();
+            var src = AutosaveChocoboSprite.BuildPixels();
             var dst = new Color32[w * h];
             var bgLight = new Color32(238, 244, 248, 255);
             var bgDark = new Color32(22, 26, 34, 255);

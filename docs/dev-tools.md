@@ -1493,9 +1493,9 @@ filters) across cutscene plans:
 
 ## Autosave chocobo indicator check (lane B217)
 
-- **Settings › Interface › Autosave indicator**: `Chocobo` (default, original procedural 10-frame chibi running chocobo sprite sheet), `Text` (`"Autosaving…"`), or `Off`. Command-line override: `--autosave-indicator=chocobo|text|off` (and `--autosave-label=on|off` for the optional `"Saving"` label beside the chocobo).
+- **Settings › Interface › Autosave indicator**: `Chocobo` (default, original procedural 10-frame chibi running chocobo sprite sheet), `Text` (`"Autosaving…"`), or `Off`. Command-line override for one run: `--autosave-indicator=chocobo|text|off` (pins the row; an unknown value is ignored). The sheet's pixels are drawn on a worker thread from start-up (~80 ms off the main thread) and the texture (mipmapped, trilinear) is made the first time the chocobo shows.
 - **`--selftest-autosave-chocobo[=verify|clip|cost]`** (`Runtime/SelfTests/AutosaveChocoboSelfTest.cs`):
-  - `verify` (default): checks size (48–64 px at 1080p, scaled with UI scale), animation progress, Chocobo / Chocobo+label / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
+  - `verify` (default): checks size (48–64 px at 1080p, scaled with UI scale), animation progress, Chocobo / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
   - `clip`: records a 60 fps clip (`FrameClip`, `frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`) of a full 3.0 s autosave lifecycle (fade-in, running cycle, fade-out).
   - `cost`: measures uncapped A-B-A `hidden_before` / `shown_chocobo` / `hidden_after` main-thread work (minus present/FPS waits), render-thread time, and GPU frame time (mean + p95) for `--autosave-cost-s=S` seconds per phase.
 - Tests: `tools/unity.sh test EditMode "Autosave|OpeningView|UiSelfTest|GameSettings"`.

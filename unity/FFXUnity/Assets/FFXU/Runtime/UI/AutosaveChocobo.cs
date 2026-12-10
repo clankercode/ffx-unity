@@ -1,6 +1,7 @@
 // FFXU (lane B217, autosave-chocobo): original procedural chibi running chocobo autosave indicator.
 #nullable enable
 using System;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -141,8 +142,18 @@ namespace FFXU.Runtime.UI
         private static readonly Color ColDustEdge = new Color(0.240f, 0.165f, 0.102f, 0.52f); // #3D2A1A
         private static readonly Color ColShadow = new Color(0.090f, 0.055f, 0.028f, 0.32f);   // #170E07
 
-        /// <summary>Builds the 10-frame horizontal sprite sheet texture once.</summary>
-        internal static Texture2D BuildSheet()
+        /// <summary>
+        /// Mip levels: 160x128, 80x64 and 40x32 per frame. The sprite is drawn at 50x40 (720p, 4:3) to 100x80
+        /// (3440x1440) physical pixels, a 1.6-3.2x shrink that plain bilinear sampling aliases; each frame stays
+        /// whole-texel aligned in every level kept, so no level mixes two frames.
+        /// </summary>
+        internal const int MipCount = 3;
+
+        /// <summary>
+        /// Draws the 10-frame horizontal sheet's pixels (~80 ms). Pure math, no Unity objects: it runs on a worker
+        /// thread (review: it took 81-83 ms of the main thread at start-up when it ran in the constructor).
+        /// </summary>
+        internal static Color32[] BuildPixels()
         {
             var pixels = new Color32[SheetWidth * SheetHeight];
             // Working RGBA float buffer for one frame (avoids 8-bit quantization across layers).
@@ -154,16 +165,21 @@ namespace FFXU.Runtime.UI
                 RenderFrame(frameBuf, (float)f / FrameCount);
                 BlitFrame(frameBuf, pixels, f);
             }
+            return pixels;
+        }
 
-            var tex = new Texture2D(SheetWidth, SheetHeight, TextureFormat.RGBA32, false, false)
+        /// <summary>Main thread: uploads <see cref="BuildPixels"/>'s result as the mipmapped, trilinear sheet.</summary>
+        internal static Texture2D CreateTexture(Color32[] pixels)
+        {
+            var tex = new Texture2D(SheetWidth, SheetHeight, TextureFormat.RGBA32, MipCount, false)
             {
                 name = "FFXU_AutosaveChocoboSheet",
-                filterMode = FilterMode.Bilinear,
+                filterMode = FilterMode.Trilinear,
                 wrapMode = TextureWrapMode.Clamp,
                 hideFlags = HideFlags.HideAndDontSave,
             };
             tex.SetPixels32(pixels);
-            tex.Apply(false, false);
+            tex.Apply(true, true); // mips from level 0; the CPU copy is freed
             return tex;
         }
 
@@ -231,10 +247,6 @@ namespace FFXU.Runtime.UI
 
             // 4. Tail feathers (3 plump feathers at the rear, wagging).
             DrawTail(buf, 62f, 52f + bodyBobY, tailWag);
-
-            // 5. Front leg (drawn before lower thigh fluff/body overlap so the hip tucks cleanly into the body).
-            // Wait: draw front leg AFTER back leg & tail, then body, then front thigh + front leg lower?
-            // Actually drawing back leg -> tail -> body+head -> front leg with hip fluff on top reads clearest!
 
             // 5. Unified chibi Body + Chest + Big Head silhouette (smooth-min SDF with warm gradient & outline).
             Vector2 bodyCenter = new Vector2(84f, 49f + bodyBobY);
@@ -742,26 +754,22 @@ namespace FFXU.Runtime.UI
         internal static readonly string[] ModeNames = { "Chocobo", "Text", "Off" };
 
         private static readonly AutosaveIndicatorMode? CliMode = ParseMode(GameSettings.Arg("autosave-indicator"));
-        private static readonly bool? CliLabel = ParseLabelArg(GameSettings.Arg("autosave-label"));
 
         /// <summary>EditMode / self-test override for the indicator mode; reset in RealDataIsolation.</summary>
         internal static AutosaveIndicatorMode? ModeOverrideForTest;
-        /// <summary>EditMode / self-test override for the optional "Saving" text beside the chocobo.</summary>
-        internal static bool? LabelOverrideForTest;
-
-        // Default choice for the small "Saving" label beside the chocobo (evaluated visually with both variants).
-        internal const bool DefaultShowSavingLabel = false;
 
         private readonly VisualElement _host;
         private readonly VisualElement _chocoboRow;
-        private readonly Label _savingLabel;
         private readonly ChocoboQuad _quad;
         private readonly VisualElement _textPanel;
+        // review: the sheet's pixels are drawn on a worker thread from construction (Ui start-up) and the texture is
+        // made on the first frame the chocobo shows, so start-up no longer pays ~80 ms of main-thread drawing
+        private Task<Color32[]>? _pixels;
+        private double _pixelsMs, _constructMs;
         private Texture2D? _sheet;
         private AutosaveIndicatorClock _clock;
         private AutosaveIndicatorMode _appliedMode = (AutosaveIndicatorMode)(-1);
         private bool _appliedVisible;
-        private bool _appliedLabel;
         private float _appliedAlpha = -1f;
         private int _appliedFrame = -1;
         private bool _disposed;
@@ -771,28 +779,16 @@ namespace FFXU.Runtime.UI
         internal bool FullyVisible => _clock.Visible && _clock.Alpha >= 0.99f;
         internal float Alpha => _clock.Alpha;
         internal int Frame => _clock.Frame;
-        internal AutosaveIndicatorMode ActiveMode => EffectiveMode(UserSettings.Current);
-        internal Rect WorldBound => _host.worldBound;
+        internal Rect WorldBound => _quad.worldBound;
         internal Texture2D? SheetForTest => _sheet;
 
-        internal static void ResetForTest()
-        {
-            ModeOverrideForTest = null;
-            LabelOverrideForTest = null;
-        }
+        internal static void ResetForTest() => ModeOverrideForTest = null;
 
         internal static AutosaveIndicatorMode? ParseMode(string? text) => text?.Trim().ToLowerInvariant() switch
         {
             "chocobo" or "bird" or "default" or "0" => AutosaveIndicatorMode.Chocobo,
             "text" or "label" or "classic" or "1" => AutosaveIndicatorMode.Text,
             "off" or "none" or "hide" or "hidden" or "2" => AutosaveIndicatorMode.Off,
-            _ => null,
-        };
-
-        internal static bool? ParseLabelArg(string? text) => text?.Trim().ToLowerInvariant() switch
-        {
-            "on" or "true" or "1" or "show" or "yes" => true,
-            "off" or "false" or "0" or "hide" or "no" => false,
             _ => null,
         };
 
@@ -811,41 +807,28 @@ namespace FFXU.Runtime.UI
         internal static string ModeName(AutosaveIndicatorMode mode) =>
             ModeNames[(int)ClampMode((int)mode)];
 
-        internal static bool EffectiveShowLabel() => LabelOverrideForTest ?? CliLabel ?? DefaultShowSavingLabel;
-
         internal AutosaveChocobo(VisualElement root)
         {
-            _sheet = AutosaveChocoboSprite.BuildSheet();
-
-            _host = new VisualElement
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            _pixels = Task.Run(() =>
             {
-                name = "autosave",
-                pickingMode = PickingMode.Ignore,
-                usageHints = UsageHints.DynamicColor,
-            };
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                var built = AutosaveChocoboSprite.BuildPixels();
+                _pixelsMs = Ms(t0);
+                return built;
+            });
+
+            // Placement and size live in ffxu-autosave.uss (bottom-right of the safe area, 50x40 panel units).
+            _host = new VisualElement { name = "autosave", pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicColor };
             _host.AddToClassList("autosave-host");
             var sheet = Resources.Load<StyleSheet>("ffxu-autosave");
             if (sheet != null) _host.styleSheets.Add(sheet);
-            // Inline fallbacks so EditMode tests without USS still get the intended position and size.
-            _host.style.position = Position.Absolute;
-            _host.style.right = 32;
-            _host.style.bottom = 28;
             Ui.Safe(root).Add(_host);
 
             _chocoboRow = new VisualElement { name = "autosave-chocobo", pickingMode = PickingMode.Ignore };
-            _chocoboRow.AddToClassList("autosave-chocobo");
-            _chocoboRow.style.flexDirection = FlexDirection.Row;
-            _chocoboRow.style.alignItems = Align.FlexEnd;
             _host.Add(_chocoboRow);
-
-            _savingLabel = new Label("Saving") { name = "autosave-saving", enableRichText = false, pickingMode = PickingMode.Ignore };
-            _savingLabel.AddToClassList("autosave-saving-label");
-            _chocoboRow.Add(_savingLabel);
-
-            _quad = new ChocoboQuad(_sheet) { name = "autosave-chocobo-sprite" };
+            _quad = new ChocoboQuad { name = "autosave-chocobo-sprite" };
             _quad.AddToClassList("autosave-chocobo-sprite");
-            _quad.style.width = 50;
-            _quad.style.height = 40;
             _chocoboRow.Add(_quad);
 
             _textPanel = new VisualElement { name = "autosave-text", pickingMode = PickingMode.Ignore };
@@ -857,10 +840,11 @@ namespace FFXU.Runtime.UI
             Ui.Show(_host, false);
             Ui.Show(_chocoboRow, false);
             Ui.Show(_textPanel, false);
-            Ui.Show(_savingLabel, false);
-            _appliedVisible = false;
-            _appliedLabel = false;
+            _constructMs = Ms(started);
         }
+
+        private static double Ms(long since) =>
+            (System.Diagnostics.Stopwatch.GetTimestamp() - since) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 
         internal void Tick(double now, double autosaveUntil)
         {
@@ -900,12 +884,7 @@ namespace FFXU.Runtime.UI
 
             if (mode == AutosaveIndicatorMode.Chocobo)
             {
-                bool showLabel = EffectiveShowLabel();
-                if (showLabel != _appliedLabel)
-                {
-                    _appliedLabel = showLabel;
-                    Ui.Show(_savingLabel, showLabel);
-                }
+                if (_sheet == null) EnsureSheet();
                 if (frame != _appliedFrame)
                 {
                     _appliedFrame = frame;
@@ -926,11 +905,32 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// The first chocobo frame: uploads the worker's pixels (about 1 ms). Waits for the worker only when an
+        /// autosave comes within its first ~80 ms, which the game never does that early.
+        /// </summary>
+        internal void EnsureSheet()
+        {
+            if (_sheet != null || _disposed) return;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool waited = _pixels is { IsCompleted: false };
+            var pixels = _pixels?.Result ?? AutosaveChocoboSprite.BuildPixels();
+            _pixels = null;
+            _sheet = AutosaveChocoboSprite.CreateTexture(pixels);
+            _quad.SetTexture(_sheet);
+            // once per run: what start-up no longer pays (pixels, on a worker) and what the first show does
+            Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "ffx: autosave chocobo: sheet pixels {0:F1} ms on a worker, indicator built in {1:F2} ms at start-up, " +
+                "texture made in {2:F2} ms on its first show{3}", _pixelsMs, _constructMs, Ms(t0),
+                waited ? " (waited for the worker)" : ""));
+        }
+
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
-            _quad.ClearTexture();
+            _pixels = null; // a still-running worker finishes into nothing
+            _quad.SetTexture(null);
             if (_sheet != null)
             {
                 if (Application.isPlaying) UnityEngine.Object.Destroy(_sheet);
@@ -949,9 +949,8 @@ namespace FFXU.Runtime.UI
             private Texture2D? _texture;
             private int _frame = -1;
 
-            internal ChocoboQuad(Texture2D? texture)
+            internal ChocoboQuad()
             {
-                _texture = texture;
                 pickingMode = PickingMode.Ignore;
                 generateVisualContent += Generate;
             }
@@ -963,7 +962,11 @@ namespace FFXU.Runtime.UI
                 MarkDirtyRepaint();
             }
 
-            internal void ClearTexture() => _texture = null;
+            internal void SetTexture(Texture2D? texture)
+            {
+                _texture = texture;
+                MarkDirtyRepaint();
+            }
 
             private void Generate(MeshGenerationContext context)
             {

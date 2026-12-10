@@ -1,5 +1,5 @@
 // FFXU (lane B217, autosave-chocobo): automated player self-test (--selftest-autosave-chocobo).
-// Covers live verification, stills (chocobo / chocobo+label / text / off / settings), 60 fps clips, real room-change
+// Covers live verification, stills (chocobo / text / off / settings), 60 fps clips, real room-change
 // autosave trigger, and main/render/GPU cost measurement (hidden vs shown).
 #nullable enable
 using System;
@@ -142,9 +142,8 @@ namespace FFXU.Runtime.SelfTests
             var s = host.View.Current!;
             string look = LiveLook.Classic ? "Classic" : "Remastered";
 
-            // 1. Chocobo mode without "Saving" label.
+            // 1. Chocobo mode.
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
-            AutosaveChocobo.LabelOverrideForTest = false;
             ui.Flash.AutosaveUntil = Time.realtimeSinceStartupAsDouble + 12.0;
 
             double waitEnd = Time.realtimeSinceStartupAsDouble + 3.0;
@@ -176,22 +175,14 @@ namespace FFXU.Runtime.SelfTests
 
             if (_shotDir.Length > 0) yield return CapturePng($"{_tag}-chocobo.png");
 
-            // 2. Chocobo mode WITH small "Saving" text beside it (comparison picture).
-            AutosaveChocobo.LabelOverrideForTest = true;
-            ui.Flash.AutosaveUntil = Time.realtimeSinceStartupAsDouble + 10.0;
-            yield return null;
-            yield return null;
-            if (_shotDir.Length > 0) yield return CapturePng($"{_tag}-chocobo-label.png");
-
-            // 3. Text mode ("Autosaving…").
-            AutosaveChocobo.LabelOverrideForTest = null;
+            // 2. Text mode ("Autosaving…").
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Text;
             ui.Flash.AutosaveUntil = Time.realtimeSinceStartupAsDouble + 10.0;
             yield return null;
             yield return null;
             if (_shotDir.Length > 0) yield return CapturePng($"{_tag}-text.png");
 
-            // 4. Off mode: must hide even while AutosaveUntil is in the future.
+            // 3. Off mode: must hide even while AutosaveUntil is in the future.
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Off;
             ui.Flash.AutosaveUntil = Time.realtimeSinceStartupAsDouble + 10.0;
             yield return null;
@@ -200,7 +191,7 @@ namespace FFXU.Runtime.SelfTests
             { Finish(false, "Off mode did not hide autosave indicator"); yield break; }
             if (_shotDir.Length > 0) yield return CapturePng($"{_tag}-off.png");
 
-            // 5. Optional: Esc menu layering + Settings › Interface row check.
+            // 4. Optional: Esc menu layering + Settings › Interface row check.
             if (_checkMenu)
             {
                 AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
@@ -235,11 +226,10 @@ namespace FFXU.Runtime.SelfTests
                 yield return null;
             }
 
-            // 6. Optional: real game-triggered autosave on a room change.
+            // 5. Optional: real game-triggered autosave on a room change.
             if (_checkReal)
             {
                 AutosaveChocobo.ModeOverrideForTest = null;
-                AutosaveChocobo.LabelOverrideForTest = null;
                 ui.Flash.AutosaveUntil = 0;
                 yield return null;
                 int beforeSeq = ui.Flash.AutosaveSeq;
@@ -278,7 +268,6 @@ namespace FFXU.Runtime.SelfTests
             string look = LiveLook.Classic ? "Classic" : "Remastered";
 
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
-            AutosaveChocobo.LabelOverrideForTest = null;
             ui.Flash.AutosaveUntil = 0;
             yield return null;
             yield return null;
@@ -331,7 +320,6 @@ namespace FFXU.Runtime.SelfTests
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
             AutosaveChocobo.ModeOverrideForTest = AutosaveIndicatorMode.Chocobo;
-            AutosaveChocobo.LabelOverrideForTest = null;
 
             using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
             using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
