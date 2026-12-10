@@ -243,6 +243,8 @@ namespace FFXU.Runtime
             AttachAction(actions, speed, "Apply", () =>
             {
                 if (GameHost.Instance?.Game is { } game) speed.value = (float)game.SetSpeed(speed.value);
+                // lane B215: a running cutscene skip leaves a speed typed here
+                FFXU.Runtime.UI.Ui.Instance?.Pause?.NoteHandPickedSpeed();
             });
             var hold = new Button { text = _held ? "Resume updates" : "Pause updates" };
             hold.clicked += () =>

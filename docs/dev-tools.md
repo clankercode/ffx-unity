@@ -282,7 +282,8 @@ room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/Fir
 stands in the Game camera, pans in Third person and writes `DIR/census.tsv` (expected fires by type, drawn, doubled,
 missing, distance from the game's own draws, set-ups per fire, VFX-cull bypasses, the room's water and underwater
 plants); `--fire-census-legacy` runs the old look-based detection for a before picture, `--fire-census-shot=MAP,...`
-keeps pictures, `--fire-census-dwell|pan|return=S` sets the phases. In Third, First and Free person the game's own
+keeps pictures, `--fire-census-dwell|pan|return=S` sets the phases. Candle rules (`FireRule.OneFirePerEntry`) keep one fire per field-program entry: the stacked-entry merge (same program within 3 u,
+`FireCatalogue.StacksWith`) is for mirrored halves of one big fire only (lane B224: guad06's three-wick candelabra). In Third, First and Free person the game's own
 effect culling against its camera is bypassed (`native/ffx-unity-core/src/vfx_cull.rs`); `--no-vfx-cull-bypass` keeps
 it for A/B runs, and `--torch-bob-vfx-cull-check` / `--torch-bob-vfx-cost=S` measure it.
 
