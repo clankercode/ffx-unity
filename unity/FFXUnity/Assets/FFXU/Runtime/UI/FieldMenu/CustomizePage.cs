@@ -1,0 +1,171 @@
+// FFXU (lane B211, aeon-pages): Triangle › Customize as a styled page (lane B196 drew it as a plain list).
+#nullable enable
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.UI.Battle;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI.FieldMenu
+{
+    /// <summary>
+    /// Triangle › Customize (<c>MainMask</c> bit 9, <c>TkMenuCtrlKaizou</c>): the gear list with each piece's name, its
+    /// abilities as dots (● an ability, ○ an empty slot) and who wears it; the chosen piece as a slot card (its four
+    /// cells, "—" an empty slot); then the abilities it can take, each with the item and count it costs, how many the
+    /// party has and whether that is enough; and lane B80's comparison (the piece now against the piece with the
+    /// highlighted ability). Clicks go through the game's own taps; the Customize tutorial (Guadosalam) runs this
+    /// section under slot 0x16 and the page draws it the same way.
+    /// </summary>
+    internal sealed class CustomizePage : ExtraStyledPage
+    {
+        public override int Bit => ExtraMenusState.SlotCustomize;
+        public override string Title => "Customize";
+
+        private readonly CustomizeModel _model = new();
+        private readonly Label _pieceKind, _pieceName, _pieceWearer;
+        private readonly Label[] _cells = new Label[4];
+        private readonly VisualElement _costCard;
+        private readonly Label _costTitle, _costLine, _costHave;
+        private readonly ExtraRowList _gear, _abilities;
+        private readonly VisualElement _compare;
+        private readonly Label _compareWornName, _compareSelName;
+        private readonly Label[] _compareWorn = new Label[GearCompareModel.Rows], _compareSel = new Label[GearCompareModel.Rows];
+        private readonly StringBuilder _sb = new();
+
+        internal CustomizeModel Model => _model;
+        internal ExtraRowList GearList => _gear;
+        internal ExtraRowList AbilityList => _abilities;
+        internal bool CompareShown => _compare.style.display != DisplayStyle.None;
+
+        internal CustomizePage(VisualElement safe, Ui? ui) : base(safe, "customize")
+        {
+            Panel.AddToClassList("xm-customize");
+            // left: the gear list (always), the chosen piece and the cost
+            _gear = new ExtraRowList(LeftColumn, "customize-gear", OnRow, SetHover, ClearHover, Invalidate);
+            var piece = Box(LeftColumn, "equip-card");
+            piece.AddToClassList("equip-slot-card");
+            piece.AddToClassList("xm-piece");
+            var head = Box(piece, "equip-slot-head");
+            _pieceKind = Ui.Label(head, "equip-slot-kind", "");
+            _pieceWearer = Ui.Label(head, "equip-slot-count", "");
+            _pieceName = Ui.Label(piece, "equip-slot-name", "");
+            var cells = Box(piece, "equip-slot-abilities");
+            for (int i = 0; i < 4; i++) _cells[i] = Ui.Label(cells, "equip-slot-ab", "");
+
+            // right: the abilities the piece can take, the cost and the comparison
+            _abilities = new ExtraRowList(RightColumn, "customize-abilities", OnRow, SetHover, ClearHover, Invalidate);
+            var lower = Box(RightColumn, "equip-lower");
+            _costCard = Box(lower, "equip-card");
+            _costCard.AddToClassList("xm-cost");
+            _costTitle = Ui.Label(_costCard, "equip-slot-name", "");
+            _costLine = Ui.Label(_costCard, "xm-cost-line", "");
+            _costHave = Ui.Label(_costCard, "xm-cost-have", "");
+            _compare = Box(lower, "equip-card");
+            _compare.AddToClassList("equip-compare");
+            var cmpHead = Box(_compare, "equip-compare-head");
+            Ui.Label(cmpHead, "equip-compare-title", "COMPARE");
+            var cols = Box(_compare, "equip-compare-cols");
+            _compareWornName = Column(cols, "equip-cmp-col-worn", "Now", _compareWorn);
+            _compareSelName = Column(cols, "equip-cmp-col-sel", "After", _compareSel);
+            Ui.Show(_compare, false);
+            Ui.Show(_costCard, false);
+        }
+
+        private static Label Column(VisualElement parent, string side, string head, Label[] rows)
+        {
+            var col = Box(parent, "equip-cmp-col");
+            col.AddToClassList(side);
+            Ui.Label(col, "equip-cmp-head", head);
+            var name = Ui.Label(col, "equip-cmp-name", "");
+            for (int i = 0; i < rows.Length; i++) rows[i] = Ui.Label(col, "equip-cmp-row", "");
+            return name;
+        }
+
+        protected override int ScrollKey => _gear.Scroll * 1024 + _abilities.Scroll;
+
+        protected override void Apply(Snapshot s, IExtraMenusText text, string help)
+        {
+            var st = State;
+            _model.Build(st, s, text, Hover, help, st.Tutorial);
+            var m = _model;
+            bool list = m.Focus == ExtraMenusState.FocusCustomizeList;
+            Ui.Text(TitleLabel, m.PieceName.Length > 0 && list ? $"{Title} / {m.PieceName}" : Title);
+            // the gear list: the game's rows while it has the input; the piece alone while its abilities are open
+            Ui.Show(_gear.Root, !list);
+            if (!list) _gear.Apply("Gear", m.Gear, "No gear to customize");
+            Ui.Text(_pieceKind, st.GearValid ? (st.GearKind == 0 ? "WEAPON" : "ARMOUR") : "");
+            Ui.Text(_pieceName, m.PieceName.Length > 0 ? m.PieceName : "—");
+            Ui.Text(_pieceWearer, m.PieceWearer);
+            for (int i = 0; i < 4; i++)
+            {
+                string c = m.PieceCells[i] ?? "";
+                Ui.Show(_cells[i], c.Length > 0);
+                Ui.Text(_cells[i], c == "—" ? "· empty slot" : c);
+                _cells[i].EnableInClassList("equip-slot-ab-empty", c == "—");
+            }
+            Ui.Show(_abilities.Root, list);
+            if (list) _abilities.Apply("Abilities", m.Abilities, "Nothing to add");
+            bool cost = list && m.CostTitle.Length > 0;
+            Ui.Show(_costCard, cost);
+            if (cost)
+            {
+                Ui.Text(_costTitle, m.CostTitle);
+                Ui.Text(_costLine, m.CostLine);
+                Ui.Text(_costHave, m.CostHave);
+                _costHave.EnableInClassList("equip-stat-down", m.CostShort);
+                _costHave.EnableInClassList("equip-stat-up", !m.CostShort && m.CostLine.Length > 0);
+            }
+            bool compare = list && m.CompareShown;
+            Ui.Show(_compare, compare);
+            if (compare)
+            {
+                Ui.Text(_compareWornName, m.CompareWornName);
+                Ui.Text(_compareSelName, m.CompareSelectedName);
+                for (int i = 0; i < GearCompareModel.Rows; i++)
+                {
+                    Cell(_compareWorn[i], m.CompareWorn[i], m.CompareModel.Worn[i].Mark);
+                    Cell(_compareSel[i], m.CompareSelected[i], m.CompareModel.Selected[i].Mark);
+                }
+            }
+            SetFooter(m.Help, m.Hint);
+        }
+
+        private static void Cell(Label label, string text, GearCompareModel.Mark mark)
+        {
+            Ui.Text(label, text.Length > 0 ? text : " ");
+            label.EnableInClassList("equip-cmp-added", mark == GearCompareModel.Mark.Added);
+            label.EnableInClassList("equip-cmp-dropped", mark == GearCompareModel.Mark.Dropped);
+            label.EnableInClassList("equip-cmp-empty", mark == GearCompareModel.Mark.EmptySlot);
+        }
+
+        protected override string Describe()
+        {
+            var m = _model;
+            _sb.Clear();
+            _sb.Append(TitleLabel.text).Append(" | ").Append(m.Help.Replace("\n", " / ")).Append(" | ");
+            var rows = m.Focus == ExtraMenusState.FocusCustomizeList ? m.Abilities : m.Gear;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (i > 0) _sb.Append(" ; ");
+                _sb.Append(rows[i].Name);
+                if (rows[i].Detail.Length > 0) _sb.Append(' ').Append(rows[i].Detail);
+            }
+            if (m.CostLine.Length > 0) _sb.Append(" | cost ").Append(m.CostLine).Append(' ').Append(m.CostHave);
+            return _sb.ToString();
+        }
+
+        protected override void OnHidden()
+        {
+            _gear.Reset();
+            _abilities.Reset();
+        }
+
+        private void OnRow(int gameIndex)
+        {
+            if (!Open || !State.Open) return;
+            Driver.ClickRow(gameIndex, Situation, Now);
+        }
+
+        /// <summary>For the self-test: a click on a row as the pointer would.</summary>
+        internal void ClickRowForTest(int gameIndex) => OnRow(gameIndex);
+    }
+}

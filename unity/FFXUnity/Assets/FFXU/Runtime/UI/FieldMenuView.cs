@@ -28,6 +28,8 @@ namespace FFXU.Runtime.UI
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
         private readonly EquipmentPage _equipment;
+        private readonly AeonsPage _aeons;
+        private readonly CustomizePage _customize;
         private readonly PartyPickerView _picker;
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
@@ -36,6 +38,9 @@ namespace FFXU.Runtime.UI
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
         internal EquipmentPage Equipment => _equipment;
+        /// <summary>Lane B211: the styled Aeons and Customize pages.</summary>
+        internal AeonsPage Aeons => _aeons;
+        internal CustomizePage Customize => _customize;
         /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
         internal PartyPickerView Picker => _picker;
         internal bool PickerOpen => _picker.CardsOpen;
@@ -83,12 +88,15 @@ namespace FFXU.Runtime.UI
             _menu.style.left = Length.Percent(6); _menu.style.bottom = Length.Percent(6);
             Ui.Label(_menu, "ui-title", "Menu"); _choices = ui.Menu(_menu, "field-choices");
             _equipment = new EquipmentPage(safe, ui);
+            _aeons = new AeonsPage(safe, ui);
+            _customize = new CustomizePage(safe, ui);
             _pages = new IFieldMenuPage[]
             {
                 new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
                 new ConfigPage(safe, ui), new HelpPage(safe, ui), new OverdrivePage(safe, ui),
-                // lane B196: the Aeons and Customize sections and the story tutorial's own frame (slot 0x16, under them)
-                new AeonsPage(safe, ui), new CustomizePage(safe, ui), new TutorialPage(safe, ui),
+                // lane B196: the Aeons and Customize sections (styled by lane B211) and the story tutorial's own frame
+                // (slot 0x16, under them)
+                _aeons, _customize, new TutorialPage(safe, ui),
             };
             _grid = new SphereGridView(root);
             _formation = new FormationView(root);
@@ -122,6 +130,8 @@ namespace FFXU.Runtime.UI
             _grid.Dispose();
             _picker.Dispose();
             _equipment.Dispose();
+            _aeons.Dispose();
+            _customize.Dispose();
         }
 
         /// <summary>
