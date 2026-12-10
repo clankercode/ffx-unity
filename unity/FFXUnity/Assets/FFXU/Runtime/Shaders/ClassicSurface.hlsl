@@ -311,7 +311,8 @@ float4 Frag(Varyings i):SV_Target {
     #endif
     #if FFX_CHAR_GLASS
     // the game's Transparent pass of an ALPHA_ENABLED variant: alpha = texture a x MaterialColour a, blended over the
-    // picture (SRC_ALPHA, INV_SRC_ALPHA) after the alpha test (lane B40: Rikku's goggle lenses, alpha .51..1)
+    // picture (SRC_ALPHA, INV_SRC_ALPHA) after the alpha test (lane B40: Rikku's goggle lenses, alpha .51..1); lane
+    // B225: every character card, a coverage pass too (its alpha is the coverage, cut at ClassicMaterials.CoverageFloor)
     return float4(OutputColour(lit),saturate(c.a*_MaterialColour.a*_ActorAlpha));
     #else
     return float4(OutputColour(lit),_ActorAlpha);

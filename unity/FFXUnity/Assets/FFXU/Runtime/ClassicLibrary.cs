@@ -324,6 +324,9 @@ namespace FFXU.Runtime
             private readonly string _kind, _name;
             private readonly TextureFetcher _fetch;
             private readonly Dictionary<(int, long), UnityEngine.Material> _materials = new();
+            // lane B225: per glTF material its rank among the model's cards (blended soft-edge materials), -1 when none
+            private int[]? _cardRanks;
+            private int _cardCount;
             // lane B116: cached per-source-mesh smooth-hands and swapped-c10x draped-cloth meshes (owned by Asset).
             private readonly Dictionary<Mesh, Mesh> _smoothedMeshes = new();
             private readonly Dictionary<Mesh, Task<Mesh?>> _smoothingTasks = new();
@@ -335,6 +338,22 @@ namespace FFXU.Runtime
             internal Asset(GltfImport import, GltfExtras extras, string kind, string name, TextureFetcher fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
 
+            /// <summary>
+            /// Lane B225: the model's cards ranked in model order, each after the one before it in the draw order
+            /// (<see cref="ClassicMaterials.IsOrderedCard"/>: lenses are not counted, they draw at 3100 as before).
+            /// </summary>
+            private int CardRank(int index, out int count)
+            {
+                if (_cardRanks == null)
+                {
+                    _cardRanks = new int[_extras.Materials.Length];
+                    for (int i = 0; i < _cardRanks.Length; i++)
+                        _cardRanks[i] = ClassicMaterials.IsOrderedCard(_extras.Materials[i]) ? _cardCount++ : -1;
+                }
+                count = _cardCount;
+                return index >= 0 && index < _cardRanks.Length ? _cardRanks[index] : -1;
+            }
+
             private UnityEngine.Material MaterialFor(int index, long order)
             {
                 if (_kind != "map") order = 0;
@@ -343,8 +362,11 @@ namespace FFXU.Runtime
                 var x = valid ? _extras.Materials[index] : new MaterialExtras();
                 int texIndex = valid && index < _extras.BaseTextures.Length ? _extras.BaseTextures[index] : -1;
                 var tex = texIndex >= 0 ? _import.GetTexture(texIndex) : null;
-                m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d");
-                Looks.ShadowSettings.Material(m, _kind); // lane R7: casts and receives (Remastered only)
+                int rank = -1, cards = 0;
+                if (_kind == "chr") rank = CardRank(index, out cards);
+                m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d", rank, cards);
+                // lane R7: casts and receives (Remastered only); a character's cards (B225 review) cast with their body
+                Looks.ShadowSettings.Material(m, _kind, valid && ClassicMaterials.IsOrderedCard(x));
                 if (ClassicMaterials.IsWater(x)) _fetch.BindWater(m, x, _name);
                 return _materials[(index, order)] = m;
             }

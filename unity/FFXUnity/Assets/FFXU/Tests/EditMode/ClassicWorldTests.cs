@@ -83,22 +83,24 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void OtherBlendedCharacterMaterialsStayOpaqueWithTheirCut()
+        public void ASpecularCharacterMaterialStaysOpaqueWithItsCut()
         {
-            // a hair card (ALPHA_ENABLED without SPECULAR_SUGIMOTO) and a plain specular part keep the opaque state
-            foreach (var switches in new[] { "\"ALPHA_ENABLED\":\"1\"", "\"SPECULAR_SUGIMOTO\":\"1\"" })
+            // a plain specular part keeps the opaque state (a hair card, ALPHA_ENABLED without SPECULAR_SUGIMOTO, is
+            // blended since lane B225: HairBlendTests), here on an unblended pass whose program cuts
+            var extras = GltfExtras.Parse("{\"materials\":[{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\","
+                + "\"ffx_switches\":{\"SPECULAR_SUGIMOTO\":\"1\"},\"ffx_parameters\":{\"AlphaThreshold\":[0.521]},"
+                + "\"ffx_passes\":[{\"pass\":\"OpaqueNoMSAA\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,"
+                + "\"depth_func\":\"LESS_EQUAL\",\"ps_reads\":[\"AlphaThreshold\"]}]}}]}");
+            var m = ClassicMaterials.Apply(extras.Materials[0], null, 0, true, false);
+            try
             {
-                var m = CharacterMaterial(switches);
-                try
-                {
-                    Assert.That(m.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.False, switches);
-                    Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.521f).Within(1e-4), switches);
-                    Assert.That(m.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.One), switches);
-                    Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.Zero), switches);
-                    Assert.That(m.renderQueue, Is.EqualTo(2000), switches);
-                }
-                finally { Object.DestroyImmediate(m); }
+                Assert.That(m.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.False);
+                Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.521f).Within(1e-4));
+                Assert.That(m.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.One));
+                Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.Zero));
+                Assert.That(m.renderQueue, Is.EqualTo(2000));
             }
+            finally { Object.DestroyImmediate(m); }
         }
 
         [Test]
