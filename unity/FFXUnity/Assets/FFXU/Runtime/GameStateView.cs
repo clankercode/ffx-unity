@@ -628,6 +628,11 @@ public sealed class GameStateView
     public static bool ShowsInOwnCamera(Actor a, int magic, bool inFrustum, bool followed = false) =>
         Drawn(a) || (followed || inFrustum) && CulledByGameCamera(a, magic);
 
+    /// <summary>Review (B221): whether the own camera's frustum may cull this frame: only with a drawn camera, not on a
+    /// cut, and not on the first frame an own camera draws (its planes would be the previous camera's).</summary>
+    internal static bool OwnCullApplies(bool own, bool hasCamera, bool cut, bool wasOwn) =>
+        own && hasCamera && !cut && wasOwn && !OwnCameraShowsAll;
+
     /// <summary>Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> disables wider-viewport frustum un-culling.</summary>
     internal static bool LegacyGameFrustumCull = GameSettings.Flag("missing-geo-legacy");
 
@@ -712,7 +717,9 @@ public sealed class GameStateView
         // excepted. The planes are the camera the modes placed (one frame behind); without a camera, as in EditMode, or
         // with the A/B flag: every one of them, as before.
         var drawnCamera = UnityEngine.Camera.main;
-        bool ownCull = own && !OwnCameraShowsAll && drawnCamera != null;
+        // review (B221): on a cut, or the first frame an own camera draws, the planes are the camera of the frame
+        // before (the game's, or elsewhere): show every game-culled character that frame, none pops in a frame late
+        bool ownCull = OwnCullApplies(own, drawnCamera != null, Cut, _cachedActors != null && _cachedOwnCamera);
         int follows = ownCull && Cameras.CameraModes.Instance is { } cameraModes ? cameraModes.LeaderSlot : -1;
         bool hasFrustum = false;
         if (widerCull && Camera() is { } camFrame)
@@ -749,7 +756,7 @@ public sealed class GameStateView
                     Vector3.Lerp(_prevRoots[i].Origin, _curRoots[i].Origin, alpha));
             bool inFrustum = hasFrustum && InPaddedFrustum(_frustumPlanes, root.Origin);
             bool shown = own
-                ? !ownCull || ShowsInOwnCamera(a, magic, inFrustum, follows >= 0 && a.Slot == follows)
+                ? ShowsInOwnCamera(a, magic, !ownCull || inFrustum, follows >= 0 && a.Slot == follows)
                 : Shows(a, magic, false, inFrustum && CulledByGameFrustum(a, magic));
             list.Add(new ActorFrame(a, p, root, shown, alpha));
         }
