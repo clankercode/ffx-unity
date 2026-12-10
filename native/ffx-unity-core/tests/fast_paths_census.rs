@@ -47,6 +47,7 @@ fn census_one_save_per_area() {
     let b = Booted::boot(&dir, "fast-paths-census");
     b.fast();
     let mut bad = Vec::new();
+    let mut stop_reason = None;
     for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let (save, area) = item.split_once(':').unwrap_or((item, ""));
         let (save, battle) = save.split_once('b').map_or((save, None), |(s, f)| (s, f.parse::<i64>().ok()));
@@ -67,9 +68,15 @@ fn census_one_save_per_area() {
         let ce = delta(&counts("calc_element"), &ce0);
         let sb = delta(&counts("skeleton_bounds"), &sb0);
         let area = if battle.is_some() { format!("{area}+battle") } else { area.to_owned() };
+        // a host stop (an unported import, say) ends the sweep: this row says so, the rows so far stand
+        let stopped = b.stopped();
         let row = format!(
             "{save}\t{area}\t{map}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            if loaded { row_updates.to_string() } else { "no-load".to_owned() },
+            match (&stopped, loaded) {
+                (Some(_), _) => "stopped".to_owned(),
+                (None, true) => row_updates.to_string(),
+                (None, false) => "no-load".to_owned(),
+            },
             ce["checked"],
             ce["mismatches"],
             ce["fallbacks"],
@@ -85,7 +92,9 @@ fn census_one_save_per_area() {
         if ce["mismatches"] + sb["mismatches"] != 0 {
             bad.push(save);
         }
-        if !b.running() {
+        if let Some(why) = stopped {
+            eprintln!("census: the game stopped on save {save}: {why}");
+            stop_reason = Some(format!("save {save}: {why}"));
             break;
         }
     }
@@ -93,5 +102,10 @@ fn census_one_save_per_area() {
     eprintln!("total calc_element {ce:?}");
     eprintln!("total skeleton_bounds {:?}", counts("skeleton_bounds"));
     assert!(bad.is_empty(), "mismatches on saves {bad:?}");
+    if let Some(why) = stop_reason {
+        // the last row says "stopped"; tools/fast-paths-census.sh goes on with the saves after it
+        eprintln!("census: ended early, the game stopped on {why}");
+        return;
+    }
     b.stop();
 }

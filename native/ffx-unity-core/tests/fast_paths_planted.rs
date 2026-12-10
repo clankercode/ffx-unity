@@ -28,11 +28,13 @@ fn the_planted_rare_branches_write_what_the_games_function_writes() {
     let b = Booted::boot(&dir, "fast-paths-planted");
     assert!(b.devsave(41), "devsave 41: {}", b.state());
     let ran = b.play(500, 180);
+    assert_eq!(b.stopped(), None);
     eprintln!("devsave 41 (kino02): {ran} updates");
     assert!(b.devsave(7), "devsave 7: {}", b.state());
     b.play(60, 60);
     assert!(b.battle(6));
     let ran = b.play(600, 180);
+    assert_eq!(b.stopped(), None);
     eprintln!("battle 6 (bsil07): {ran} updates");
     let planted = counts("calc_element_planted");
     let natural = counts("calc_element");

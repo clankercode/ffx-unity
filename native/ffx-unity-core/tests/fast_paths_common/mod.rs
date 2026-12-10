@@ -91,11 +91,18 @@ impl Booted {
         unsafe { ffxu_is_running(self.g) == 1 }
     }
 
-    /// Waits up to `seconds` for `ready`; false on time out. Panics if the game stopped.
+    /// Why the game stopped (the host's `stopped` text), if it did.
+    pub fn stopped(&self) -> Option<String> {
+        (!self.running()).then(|| self.state()["stopped"].as_str().unwrap_or("stopped").to_owned())
+    }
+
+    /// Waits up to `seconds` for `ready`; false on time out or when the game stopped.
     pub fn wait(&self, seconds: u64, mut ready: impl FnMut() -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(seconds);
         while !ready() {
-            assert!(self.running(), "the game stopped: {}", self.state());
+            if !self.running() {
+                return false;
+            }
             if Instant::now() >= deadline {
                 return false;
             }
