@@ -158,10 +158,10 @@ namespace FFXU.Runtime
             Say("F10 Settings open/close verified");
 
             // 6. Intercept relaunch so we can test BOTH Load a save and Return to title in one run.
-            var relaunches = new List<(string Exe, string[] Args)>();
-            ui.RelaunchOverride = (exe, args) =>
+            var relaunches = new List<(string Exe, string[] Args, IDictionary<string, string?> Environment)>();
+            ui.RelaunchOverride = (exe, args, environment) =>
             {
-                relaunches.Add((exe, args));
+                relaunches.Add((exe, args, environment));
                 return (true, "Relaunch intercepted by self-test.");
             };
 
@@ -197,6 +197,17 @@ namespace FFXU.Runtime
                 if (relaunches.Count != 1 || Array.IndexOf(relaunches[0].Args, "--loadpack=" + tempSave) < 0)
                 {
                     Finish(false, $"Load a save did not invoke relaunch with --loadpack (count={relaunches.Count})");
+                    yield break;
+                }
+                // The new player gets the launch environment, not this process's: --stop-game-at set FFXU_STOP_GAME_AT
+                // here, and a relaunch that inherited it would stop the game again at once.
+                const string stopVariable = "FFXU_STOP_GAME_AT";
+                bool inProcess = Environment.GetEnvironmentVariable(stopVariable) != null;
+                bool inRelaunch = relaunches[0].Environment.ContainsKey(stopVariable);
+                Say($"relaunch environment: {stopVariable} in this process={inProcess}, in the relaunch={inRelaunch}");
+                if (inRelaunch)
+                {
+                    Finish(false, $"The relaunch environment carries {stopVariable}: the new player would stop again");
                     yield break;
                 }
                 Say($"Load a save relaunch verified: {string.Join(" ", relaunches[0].Args)}");

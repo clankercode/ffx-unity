@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
@@ -133,6 +134,65 @@ namespace FFXU.Tests.EditMode
             // Status updates cleanly
             view.SetStatus("Report copied to clipboard.");
             Assert.AreEqual("Report copied to clipboard.", view.StatusText);
+        }
+
+        [Test]
+        public void RelaunchEnvironment_IsTheLaunchNotTheProcessNow()
+        {
+            var atLaunch = new System.Collections.Hashtable { ["PATH"] = "/usr/bin", ["FFX_GAME_DIR"] = "/games/ffx" };
+            string? before = Environment.GetEnvironmentVariable("FFXU_STOP_GAME_AT");
+            try
+            {
+                // --stop-game-at made the host set this in the process: it must not reach the new player
+                Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", "5");
+                var environment = GameStoppedRules.RelaunchEnvironment(atLaunch);
+                Assert.IsFalse(environment.ContainsKey("FFXU_STOP_GAME_AT"), "the launch environment has no FFXU_STOP_GAME_AT");
+                Assert.AreEqual("/usr/bin", environment["PATH"]);
+                Assert.AreEqual("/games/ffx", environment["FFX_GAME_DIR"]);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", before);
+            }
+        }
+
+        [Test]
+        public void TryRelaunch_HandsTheLauncherTheLaunchEnvironment()
+        {
+            IDictionary? before = GameStoppedRules.LaunchEnvironment;
+            string? beforeFlag = Environment.GetEnvironmentVariable("FFXU_STOP_GAME_AT");
+            try
+            {
+                GameStoppedRules.LaunchEnvironment = new System.Collections.Hashtable { ["PATH"] = "/usr/bin" };
+                Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", "5");
+                IDictionary<string, string?>? seen = null;
+                var (ok, message) = GameStoppedRules.TryRelaunch(
+                    new[] { "--skip-opening" },
+                    (exe, args, environment) =>
+                    {
+                        seen = environment;
+                        return (true, "intercepted");
+                    });
+                Assert.IsTrue(ok, message);
+                Assert.IsNotNull(seen);
+                Assert.IsFalse(seen!.ContainsKey("FFXU_STOP_GAME_AT"), "the relaunch carries FFXU_STOP_GAME_AT");
+                Assert.AreEqual("/usr/bin", seen["PATH"]);
+
+                // Without a launch environment taken (the Editor): this process's, as before
+                GameStoppedRules.LaunchEnvironment = null;
+                GameStoppedRules.TryRelaunch(new[] { "--skip-opening" }, (exe, args, environment) =>
+                {
+                    seen = environment;
+                    return (true, "intercepted");
+                });
+                Assert.IsNotNull(seen);
+                Assert.AreEqual("5", seen!["FFXU_STOP_GAME_AT"]);
+            }
+            finally
+            {
+                GameStoppedRules.LaunchEnvironment = before;
+                Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", beforeFlag);
+            }
         }
 
         [Test]
