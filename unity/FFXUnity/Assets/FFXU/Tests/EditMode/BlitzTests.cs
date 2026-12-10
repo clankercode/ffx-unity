@@ -1059,8 +1059,9 @@ namespace FFXU.Tests
                 var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
                 view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
                 view.ShowForTest("Kimahri never fail again.", 256, 448, bare: true);
-                string first = null;
                 foreach (bool setting in new[] { false, true })
+                {
+                    string first = null;
                     foreach (bool classic in new[] { false, true })
                     {
                         FFXU.Runtime.UserSettings.Current.SubtitleBackground = setting;
@@ -1072,8 +1073,9 @@ namespace FFXU.Tests
                         Assert.That(line, Does.Contain(setting ? " band yes " : " band no "), $"{look}, band {setting}");
                         string withoutLook = line.Replace(look, "look");
                         if (first == null) first = withoutLook;
-                        Assert.That(withoutLook, Is.EqualTo(first), $"{look}, band {setting}: the same line as in the first look");
+                        Assert.That(withoutLook, Is.EqualTo(first), $"{look}, band {setting}: the same line as in the other look");
                     }
+                }
                 // a window with a plate keeps its plain text in both looks
                 view.ShowForTest("A window with a plate.", 256, 448, bare: false);
                 foreach (bool classic in new[] { false, true })
