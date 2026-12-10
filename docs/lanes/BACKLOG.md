@@ -875,6 +875,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
      `ExtraMenusState`;
   3. a skip runs the game's scripted tutorial at 8× (15-19 s); an instant abort needs research into a safe
      controller exit.
+  Follow-ups 1 and 2 → lane B211 `aeon-pages` (Opus, started 2026-12-10 13:1x).
 - **Retargeted models lerp mirrored bones** (B191 follow-up 3). **Lane B203 `retarget-snap`** (agy; brief
   `docs/lanes/briefs/B203-retarget-snap.md`). **Landed a2a4c731** (owner check 196; Opus-high review: land with
   follow-ups, 1 fix cc289cb4: the ancestor-snap mark was kept for only 256 bones, now per bone for any rig size,
