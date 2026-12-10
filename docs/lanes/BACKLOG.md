@@ -1207,7 +1207,7 @@ and room). Grouped by cause; started lanes first.
   (b) `MapLayers.cs:304`: an old plug-in draws the overlay rooms' layers always; (c) the overlay pass sets ZWrite 0 on
   shared materials and never restores it (safe today); (d) bsil00 sets `+0x93d` so counts as an overlay room (owner
   check 158); (e) low-alpha seas lose reflection as Rbase·a² (`Water.hlsl:296`); the travel map was checked in the
-  lane's pictures, not a fresh review run.
+  lane's pictures, not a fresh review run. (a)-(c) + task #67 **→ lane B214 `maplayers-cost`** (glm-5.4).
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
@@ -1528,7 +1528,8 @@ and room). Grouped by cause; started lanes first.
   movie self-test `--media-menu-pause` (save 22) failed with "the Esc menu did not open (route OpenMenu)". Esc was
   sent, the route said OpenMenu just before and 2 s after, and the game didn't pause. On the same player (lane
   audio-buses at d83ce6d) the run with the new buses passed and the run with `--media-whole-mix` failed, so it
-  doesn't depend on the mix. Leads to check in `PauseView`'s input code:
+  doesn't depend on the mix. **→ lane B212 `esc-movie`** (glm-5.4, started 2026-12-10 13:5x). Leads to check in
+  `PauseView`'s input code:
   - since cutscene-skip (0a38773), `if (escape && _skip.Active) { CancelSkip(...); return; }` eats an Esc while a
     skip is active;
   - `GameInput.OwnKey`/`WithholdUntilReleased` may hold Esc;
@@ -1560,6 +1561,7 @@ and room). Grouped by cause; started lanes first.
 - **B98 msg-skip** (20f994da): `MessageSkip.DecidePress` / `EffectiveLock*` / `WindowKind` are used only by
   `MsgSkipTests`, so the tests check copies of the rule, not the live path: route the live code through them.
   `--selftest-ux --devsave=7` stalls at the save-sphere choice on hidden x-boss (Fast and Classic alike).
+  **→ lane B213 `selftest-fixes`** (glm-5.4, with B92's multipart skip and the cutscene stall key).
 - **B100 kilika-flora** (37ac64f7), from its review (`.scratch/landed/kilika-flora/REVIEW.md`):
   1. genk00 #91 (axis share .637, band share .136) still counts as a made floor: one real ground part gets no grass.
   2. The town gate `IsNaturalRoom` now calls bika03, guad06, mcfr13, ptkl06, ptkl16, nagi00 (Calm Lands) and mcfr00
@@ -1567,7 +1569,7 @@ and room). Grouped by cause; started lanes first.
   3. Done by B113 `relief-strength` (landed 60d67be7): mihn00's stippled patch went from 26.8k to 2.1k pixels with
      the band-pass relief bake (owner check 112).
   4. klyt00 room setup with the rules on: 51.5-62.1 ms main-thread work vs 38.6-41.3 ms off, in the room's first
-     0.6 s (once per room; cause not isolated).
+     0.6 s (once per room; cause not isolated). **→ lane B215 `skip-nits`** (glm-5.4).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
