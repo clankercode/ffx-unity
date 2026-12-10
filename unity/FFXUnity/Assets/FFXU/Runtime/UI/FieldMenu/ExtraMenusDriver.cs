@@ -118,6 +118,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const int SettleUpdates = 5;
         public const double CommitHoldSeconds = 1.0;
         public const int MaxStalls = 6;
+        /// <summary>A tab's view-opening Confirm (never refused) is sent again while the game stays put, at most this often.</summary>
+        public const int MaxConfirms = 3;
 
         private enum Goal : byte { None, Tab, Aeon, Row, Answer, Cancel }
 
@@ -125,7 +127,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private int _target;
         private bool _yes;
         private ExtraWhere _origin;
-        private int _lastDistance = -1, _stalls, _attempts;
+        private int _lastDistance = -1, _stalls, _attempts, _confirms;
         private double _startedAt;
         private bool _flip;
         private bool _sentAny, _lastWasCommit;
@@ -141,7 +143,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public void Clear()
         {
-            _goal = Goal.None; _target = -1; _lastDistance = -1; _stalls = 0; _attempts = 0;
+            _goal = Goal.None; _target = -1; _lastDistance = -1; _stalls = 0; _attempts = 0; _confirms = 0;
         }
 
         public void Reset() { Clear(); _sentAny = false; _lastWasCommit = false; _flip = false; }
@@ -193,7 +195,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void Start(Goal g, int target, in ExtraSituation s, double now)
         {
             _goal = g; _target = target; _origin = s.Where; _startedAt = now;
-            _lastDistance = -1; _stalls = 0; _attempts = 0; _flip = false;
+            _lastDistance = -1; _stalls = 0; _attempts = 0; _confirms = 0; _flip = false;
         }
 
         /// <summary>
@@ -285,7 +287,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                     if (s.Where == want) { Clear(); return 0; }
                     return ScanCancel;
                 case ExtraWhere.AeonList:
-                    if (s.TabCursor == _target || s.TabCount <= 1) { Clear(); return ScanConfirm; }
+                    // the goal stays until the view is open: a Confirm the game drops during the list's move (seen
+                    // live on devsave 109) is sent again after the commit hold, never twice within it
+                    if (s.TabCursor == _target || s.TabCount <= 1) return OpeningConfirm();
                     return ScanCancel;
                 case ExtraWhere.Tabs:
                 {
@@ -337,8 +341,20 @@ namespace FFXU.Runtime.UI.FieldMenu
             if ((uint)_target >= (uint)s.ListCount || (uint)s.ListCursor >= (uint)s.ListCount) { Clear(); return 0; }
             int dist = Math.Abs(s.ListCursor - _target);
             if (!Progress(dist)) return 0;
+            // one Confirm only: a row the game refuses (it buzzes and stays) looks the same as a dropped tap, and a
+            // second Confirm would buzz twice; the pointer's next click sends it again
             if (dist == 0) { Clear(); return ScanConfirm; }
             return s.ListCursor < _target ? ScanDown : ScanUp;
+        }
+
+        /// <summary>
+        /// The Confirm that opens a tab's view. The goal is kept, so a Confirm the game drops is sent again after the
+        /// commit hold, up to <see cref="MaxConfirms"/> times.
+        /// </summary>
+        private int OpeningConfirm()
+        {
+            if (++_confirms > MaxConfirms) { Clear(); return 0; }
+            return ScanConfirm;
         }
 
         /// <summary>Wrap-aware taps between two places of <paramref name="count"/>.</summary>
