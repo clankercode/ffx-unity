@@ -1107,15 +1107,13 @@ namespace FFXU.Runtime.Effects.Remaster
         private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b)
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
-            // Tight geometric bound for large Light quads: above ~29 px of 540 all glow/corona/ring terms are < 0.5/255.
-            // Scaling both vertex offset and corner xy preserves exact rn and px = xy * extent in FragLight.
-            float geomScale = a.w > 0.5f && a.w < 1.5f && b.w > 29f ? 29f / b.w : 1f;
-            float gh = half * geomScale;
+            // a large light quad's height stops at 36 px of 540 (PyreSmokeMath.LightQuadYScale); corner y scaled with it
+            float ys = PyreSmokeMath.LightQuadYScale(a.w, b.w);
             int v = _vertexCount;
             for (int k = 0; k < 4; k++)
             {
-                float x = k == 0 || k == 3 ? -1 : 1, y = k < 2 ? -1 : 1;
-                _vertices[v + k] = new Vertex { Position = at + gh * (x * right + y * up), A = new Vector4(x * geomScale, y * geomScale, a.z, a.w), B = b };
+                float x = k == 0 || k == 3 ? -1 : 1, y = (k < 2 ? -1 : 1) * ys;
+                _vertices[v + k] = new Vertex { Position = at + half * (x * right + y * up), A = new Vector4(x, y, a.z, a.w), B = b };
             }
             if (a.w > 1.5f)
             {

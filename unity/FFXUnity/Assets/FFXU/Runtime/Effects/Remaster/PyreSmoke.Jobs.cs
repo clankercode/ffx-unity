@@ -415,12 +415,11 @@ namespace FFXU.Runtime.Effects.Remaster
 
             private void Quad(int v, float3 at, float half, float4 a, float4 b)
             {
-                float geomScale = a.w > 0.5f && a.w < 1.5f && b.w > 29f ? 29f / b.w : 1f;
-                float gh = half * geomScale;
+                float ys = LightQuadYScale(a.w, b.w);
                 for (int k = 0; k < 4; k++)
                 {
-                    float x = k == 0 || k == 3 ? -1 : 1, y = k < 2 ? -1 : 1;
-                    Scratch[v + k] = new Vertex { Position = at + gh * (x * Right + y * Up), A = new Vector4(x * geomScale, y * geomScale, a.z, a.w), B = b };
+                    float x = k == 0 || k == 3 ? -1 : 1, y = (k < 2 ? -1 : 1) * ys;
+                    Scratch[v + k] = new Vertex { Position = at + half * (x * Right + y * Up), A = new Vector4(x, y, a.z, a.w), B = b };
                 }
             }
 
@@ -805,5 +804,16 @@ namespace FFXU.Runtime.Effects.Remaster
             float k = 1f - 0.75f * t;
             return k > 1f ? 1f : k < 0f ? 0f : k;
         }
+
+        /// <summary>
+        /// Light quads (FragLight): past <see cref="LightQuadReach"/> px of 540 from the centre every term but the level
+        /// streak is under 0.25/255 (the corona, exp(-r/6) * 0.18 at r = 36 / 1.1, is 7.7e-4), so the quad's height stops
+        /// there. The streak runs along x and is still ~3/255 at 29 px, so the width stays (review fix: the lane's 29 px
+        /// square cap ended the streak with a hard edge and the corona at ~0.7/255).
+        /// </summary>
+        internal const float LightQuadReach = 36f;
+
+        internal static float LightQuadYScale(float kind, float extent)
+            => kind > 0.5f && kind < 1.5f && extent > LightQuadReach ? LightQuadReach / extent : 1f;
     }
 }
