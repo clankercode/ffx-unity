@@ -96,7 +96,9 @@ allocated, zero-GC placed-fly pool (`MaxPlaced = 256` since B197, generational `
 untouched shader without altering death-burst telemetry (`Started`, `FromBody`, `Showing`) or the synchronous burst
 fast path when no placed flies live. While placed flies are active, `Build()` defers to `beginCameraRendering`
 (`ClassicCamera`/`SandboxCamera` only, once per frame, skipped while paused unless the camera or fly state changes) so
-callers registered after `PyreSmoke` incur zero frame lag. `Runtime/Look/Fire/OpeningPyreflies.cs` and
+callers registered after `PyreSmoke` incur zero frame lag. The burst-only path (no placed flies) keeps its mesh
+on paused frames too (lane B207): it rebuilds only for a new burst, a camera pose/projection/pixel-size change, a
+gamma flip (F7) or a jobs switch. `Runtime/Look/Fire/OpeningPyreflies.cs` and
 `PyreflyCardTracker.cs` use this to replace the opening campfire scene's three emitters (`znkd06-fp5`, `-fp6`, `-fp17`)
 1:1 per native card, grouping each pyrefly's draws by `(ProgIdx, hi32 = (uint)(draw.Key >> 32))` with a velocity-predicted
 nearest-centre fallback, 1-capture grace, `GameStateView.Alpha` smoothing, and hard-cut clearing.
