@@ -722,7 +722,7 @@ public sealed class GameStateView
         }
         else if (ownCull && drawnCamera != null)
         {
-            GeometryUtility.CalculateFrustumPlanes(drawnCamera, _frustumPlanes);
+            GeometryUtility.CalculateFrustumPlanes(drawnCamera.projectionMatrix * drawnCamera.worldToCameraMatrix, _frustumPlanes);
             hasFrustum = true;
         }
         var prev = PreviousOf();
