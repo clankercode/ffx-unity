@@ -110,7 +110,7 @@ fn native_stall_census() {
         .parent()
         .unwrap();
     let scratch = root
-        .join(".scratch/load-stalls")
+        .join(".scratch/load-prefetch")
         .join(format!("native-census-{}", std::process::id()));
     let docs = scratch.join("documents");
     let ini = docs.join("Square Enix/FINAL FANTASY X&X-2 HD Remaster");
@@ -123,7 +123,7 @@ fn native_stall_census() {
     std::fs::write(ini.join("GameSetting.ini"), "Language=en\r\n").unwrap();
 
     if let Ok(prefix) = std::env::var("FFXU_CENSUS_SAMPLE") {
-        let p = root.join(".scratch/load-stalls").join(prefix);
+        let p = root.join(".scratch/load-prefetch").join(prefix);
         // SAFETY: before boot.
         unsafe { std::env::set_var("FFX_HOST_SAMPLE", &p) };
     }

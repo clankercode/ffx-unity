@@ -269,35 +269,28 @@
 .message-row-extra:hover, .message-row-extra:active { background-color: rgba(0, 0, 0, 0); }
 /* lane B180: a window that lays its rows in columns (Set Techs) */
 .message-grid .ui-row { padding-left: 4px; padding-right: 4px; }
-/* lane B154: a window the game draws without a plate (its kinds 1 and 2: names, logs, prompts, subtitles):
-   bare text, outlined and shadowed so it reads over any scene */
+/* lane B154: a window the game draws without a plate (its kinds 1 and 2: names, logs, prompts, subtitles): bare text
+   in the heavy style (lane B200, in both looks since lane B216) so it reads over any scene */
 .ui-panel.message-bare {
     background-color: rgba(0, 0, 0, 0);
     border-width: 0;
     border-top-width: 0;
     padding: 2px 6px 2px 6px;
 }
-/* lane B154: the soft band behind a bare line (Remastered): a feathered dark shade, no edges, no plate */
+/* lane B154: the soft band behind a bare line: a feathered dark shade, no edges, no plate. Shown for the
+   "Subtitle background" setting (off by default), in both looks since lane B216 */
 .message-band {
     position: absolute; /* reach and 9-slice set in code (MessageView.BandOutsetX/Y, BandFeather) */
     -unity-background-image-tint-color: rgba(255, 255, 255, 1);
     -unity-background-scale-mode: stretch-to-fill;
 }
-/* lane B184: the game's subtitle text (a clear semibold face, set in code: MessageView SetBare / Ui.SubtitleFont) with a
-   dark outline and a soft drop shadow, so it reads on bright and dark scenes alike without a band behind it */
-.message-bare Label {
-    color: #f6f6f0;
-    -unity-text-outline-width: 2px;
-    -unity-text-outline-color: rgba(6, 12, 18, 0.92);
-    text-shadow: 1px 2px 3px rgba(0, 0, 0, 0.85);
-}
 /* review of lane B200: wrapper around Body and Fill so both share one Yoga layout pass with no frame lag */
 .message-body { margin-top: 3px; margin-bottom: 5px; }
 .message-body > .ui-copy { margin: 0; }
-/* lane B200: the Remastered bare line (MessageView.HeavyStyle, Lato Bold set in code): the stroke outside the glyph only,
-   no shadow. UI Toolkit centres the outline on the glyph's edge, so the body draws the stroke alone (a dark face and a
-   dark outline: the glyph grown by half the outline) and its sibling .message-fill in .message-body draws the whole white
-   glyph on top */
+/* lane B200: the bare line (MessageView.HeavyStyle, Lato Bold set in code; every bare line, in both looks since
+   lane B216): the stroke outside the glyph only, no shadow. UI Toolkit centres the outline on the glyph's edge, so the
+   body draws the stroke alone (a dark face and a dark outline: the glyph grown by half the outline) and its sibling
+   .message-fill in .message-body draws the whole white glyph on top */
 .message-bare.message-heavy Label {
     color: rgba(4, 8, 12, 0.94);
     -unity-text-outline-width: 3.5px;

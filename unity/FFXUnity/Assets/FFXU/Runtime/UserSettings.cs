@@ -255,8 +255,9 @@ namespace FFXU.Runtime
         public bool VanillaSphereGridBackground;
 
         // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
-        // game's other plateless lines are clear semibold text with an outline and a shadow, nothing behind them (the
-        // owner, 2026-12-09). True: Remastered draws B154's soft dark band behind them again. Classic never has it.
+        // game's other plateless lines are bold text with the stroke outside the glyph (lane B200), nothing behind them
+        // (the owner, 2026-12-09). True: B154's soft dark band is drawn behind them again. The same in both looks
+        // (lane B216; before it, Classic had neither the band nor the bold face).
         // Command line: --subtitle-background=on|off (MessageView.SubtitleBackgroundArg).
         public bool SubtitleBackground;
 
