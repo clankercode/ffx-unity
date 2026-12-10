@@ -122,7 +122,9 @@ namespace FFXU.Runtime
         /// movie" happen on every run instead of some, so a fix is shown by <c>--focus-drop</c> passing:
         /// <c>--selftest-movie --movie-natural --media-menu-pause --devsave=22 --focus-drop</c>.
         /// </summary>
-        internal static bool DropFocus => GameSettings.Flag("focus-drop");
+        /// <summary>The EditMode tests' stand-in for the <c>--focus-drop</c> flag.</summary>
+        internal static Func<bool>? DropFocusOverrideForTest;
+        internal static bool DropFocus => DropFocusOverrideForTest?.Invoke() ?? GameSettings.Flag("focus-drop");
 
         private readonly string? _keyboardName;
         private readonly string? _padName;
