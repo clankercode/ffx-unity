@@ -12,6 +12,15 @@ entry, move it into that lane's brief and delete it here.
   runs `native.sh test`, so this can fail a build. Fix: make the A/B immune to host load (step the game on a fixed
   clock, or skip, not fail, when the control run differs), or prove the off-run difference is a real fast-path bug.
   Small; Sonnet or glm54.
+  **Landed e9d6344c** (B222, Sonnet-medium review: land with follow-ups, no fixes): the test's children run on the
+  virtual clock (`FFXU_VIRTUAL_CLOCK=1`, read only by `game.rs` and this test), so host load can't change the
+  battle; the event-20 difference matched load drift. Follow-up: planted fast-path faults (calc_element +50,
+  skeleton bounds zeroed, calc_element skipped) still pass, because the recorded events never read those bytes.
+  Record a CRC of bone matrices/bounds per update, or say in the header that the B205 census owns byte-equality.
+  Release 123 found a second cause (lead, 2026-12-10 17:4x): tries 1 and 2 failed because lanes rebuilt the shared
+  Cargo target under the release's test run (the A/B's re-executed test binary, then a doctest's rlib, vanished).
+  **Done e644a868:** `tools/native.sh` holds `.ffxu-target.lock` on the shared target for a whole
+  build/clippy/test run; others print "waiting for the shared Cargo target" and wait. Try 3 passed (522/0/4).
 - **EditMode tests that read the live look or the saved settings must pin them** (lead, 2026-12-07, after B114
   landed): `ShadowRuleTests.ParseEffectiveLabelAndUserSettingsOverride` failed on the main tree because
   `ShadowSettings.ChangesPipeline` reads `LiveLook.Classic`, which loads the editor's saved `ClassicLook` (true on
@@ -750,6 +759,11 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   (native 0x802d). Its twin `0x00638f80` (link) is missing too. After the stop, Insert/F10/Room graph/save/pause are
   dead or stuck. → **lane B220 `farplane-stop`** (agy Neon; brief `docs/lanes/briefs/B220-farplane-stop.md`):
   the thunks, a census of every unregistered call target, and a "the game stopped" screen that always recovers.
+  **Landed 71da58cb** (owner check 208; glm-5.4 high review: land with follow-ups, 4 fixes: a relaunch no longer
+  inherits `--stop-game-at`, Return to title names the game folder, census asserts 0 stubs and lists the 60
+  missing, docs; farplane self-test on save 210 PASS, sweep 3/3 exact, EditMode 104/104). Follow-ups: a host reset
+  seam in ffx-rust instead of a relaunch, a latch against two relaunches in one frame, the census helper list, F7
+  in the stop self-test.
 - **Cutscene parts in guad06 run at ~3 fps in First-person camera mode** (1405, 1405_2, 1406): opening the bug
   report (which pauses) fixes it; leaving First person fixes it. → **lane B221 `fp-cutscene-lag`** (glm-5.4;
   brief `docs/lanes/briefs/B221-fp-cutscene-lag.md`).

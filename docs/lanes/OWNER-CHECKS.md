@@ -1616,6 +1616,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - With the game's window unfocused, type in another app: the game must not move or react.
      Result:
 
+208. **The Farplane entrance and the "game stopped" page** (B220 farplane-stop, 71da58cb).
+     - From your save 210, walk forward into the Farplane: the entrance scene plays to the end, you get control,
+       and the way South out works (before, the game stopped here and Insert/F10/saves were dead).
+     - To see the new page on purpose, start with `--stop-game-at=5`: after 5 s a full-screen page says "The game
+       stopped: stopped on purpose (--stop-game-at=5)" with Load a save, Return to title, Copy report and Quit.
+       Try mouse and pad on it, and F7 for both looks. F12 > Save now, Quick save and the Saves page answer
+       "Saving is unavailable: the game stopped."; Esc, F10 and Insert still open and close.
+     - Return to title starts the game again at the title, and Load a save starts it in that save, also when the
+       welcome screen (not the command line) found your game folder.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

@@ -7,9 +7,14 @@
 //! at a time: developer save 7 (Besaid's beach), battle 6, the game's own auto-battle (F4). At every update it
 //! records the battlers as the state API carries them (HP, MP, KO, CTB, the damage last dealt) and the game's
 //! turn order (`ffxu_battle_view`). The parent asks that the three runs play the same events in the same order:
-//! who acts, the turn order, every hit's damage and HP. Not update by update: the control shows the game itself
-//! drifts by an update or two at the battle's start, so a run may get a few events further than another in
-//! its 1800 updates; the shorter must be the longer's start. Skipped without `FFX_GAME_DIR`.
+//! who acts, the turn order, every hit's damage and HP. Not update by update: a run may get an event further
+//! than another in its 1800 updates; the shorter must be the longer's start. Skipped without `FFX_GAME_DIR`.
+//!
+//! Lane B222: the children run on ffx-host's virtual clock (`FFXU_VIRTUAL_CLOCK=1`, which the core reads at
+//! start), so every update steps game time by exactly one frame whatever the host's load. On the real clock the
+//! game's per-update time step follows the wall clock, and under load (85-140 on 32 cores) the control run
+//! differed from the first event, or off differed from on at event 20 with on == control.
+//! `FFXU_BATTLE_AB_REAL_CLOCK=1` gives the real-clock runs back.
 
 use std::ffi::{CStr, CString, c_char};
 use std::fmt::Write as _;
@@ -324,6 +329,9 @@ fn a_battle_plays_the_same_with_the_fast_paths_off() {
             .env(CHILD, &out)
             .env("FFXU_FAST_SKELETON_BOUNDS", fast)
             .env("FFXU_FAST_CALC_ELEMENT", fast)
+            // game time steps by the updates alone, so the host's load cannot change what the battle does
+            // (FFXU_BATTLE_AB_REAL_CLOCK=1 gives the old real-clock runs back, to see the load's effect)
+            .env("FFXU_VIRTUAL_CLOCK", if std::env::var_os("FFXU_BATTLE_AB_REAL_CLOCK").is_some() { "0" } else { "1" })
             .env_remove("FFXU_FAST_VERIFY")
             .status()
             .unwrap();
@@ -355,6 +363,12 @@ fn a_battle_plays_the_same_with_the_fast_paths_off() {
         first_diff(&e_on, &e_off),
         first_diff(&e_control, &e_off)
     );
+    // the events where two runs part, to read what differs
+    for (name, a, b) in [("on/control", &e_on, &e_control), ("on/off", &e_on, &e_off), ("control/off", &e_control, &e_off)] {
+        if let Some(i) = first_diff(a, b) {
+            eprintln!("{name} part at event {i}:\n  first:  {}\n  second: {}", a[i], b[i]);
+        }
+    }
     // enough of the battle in every run to mean something: several hits and turns
     assert!(common >= 12 && hits(&e_on[..common]) >= 3, "too little battle: {e_on:#?}");
     // the game repeats itself (the control), and the off run plays the same events in the same order
