@@ -137,10 +137,18 @@
   while the still shows (`NAME-still-Card.png`, `NAME-still-Frame.png`), of the picture that follows it
   (`NAME-picture-after-the-still.png`), without a still, of the picture a second in (`NAME-picture.png`) and, with
   `--movie-fill-pool`, of the window 2 s after the fill ended (`after-the-fill.png`); the
-  check goes on meanwhile and fails if one of them is not on disk when it ends; `--movie-quit-after-picture=S` (0.1)
-  asks the player to quit S seconds after the movie's picture first showed and says so if it is still running 5 s
-  later (asked 0.1 s after a picture that came late, after a second without one, the player did not end in 5 of 6
-  runs: its main thread waits in the player's own code, before any quit callback). With `--devsave=22` (its movie
+  check goes on meanwhile and fails if one of them is not on disk when it ends. The still card is read off the
+  window half a second after it came (off `NAME-still-Card.png`, or a picture of the temporary folder without
+  `--movie-shots`): the check fails when the card's name is empty, when the card is light (the mean grey over its
+  box is 128 or more) or when its box shows no writing (under 40 pixels far from the card's own grey); a picture
+  that is black all over is not judged while `--movie-fill-pool` fills the pool, only said.
+  `--movie-quit-after-picture=S` (0.1) asks the player to quit S seconds after the movie's picture first showed,
+  as the game's own Quit does (`MovieView.Quit`, which the pause menu and the stopped view call): a movie that
+  shows is closed and its decoder stopped first, and the player stands on the stopped decoder
+  `--movie-quit-settle=S` seconds (0.25) before it quits; the check says so if the player is still running 5 s
+  later. Before the decoder was stopped first, asked 0.1 s after a picture that came late, after a second without
+  one, the player did not end in 6 of 7 runs: its main thread waited in the player's own code, before any quit
+  callback. With `--devsave=22` (its movie
   `LCI_us`) no route is needed; `--movie-skip=S` ends the runs that must be survived.
 - **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `DoubleTapAndWait`, `WaitUntil`) with real-time timeouts. A double tap of `\` therefore lands inside `DoubleTap.DefaultWindow` (0.35 s) across both slow 15 fps boxes (~267 ms) and fast 300 fps boxes (~97 ms). Lane B135 adds `SelfTestInput.ScanTapRetry` (update- and real-time-paced retries for DirectInput `TapUpdates` presses that may land during a menu fade-in, bounded by `SelfTestProgress`) and `SelfTestInput.SendPointer` (mouse hover via `PointerMoveEvent` matching `MenuList`, plus touch/mouse clicks), and makes `GameInput.TapUpdates` hitch-safe so an unpaused game-thread stall does not drop a held press or merge two queued presses. `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).

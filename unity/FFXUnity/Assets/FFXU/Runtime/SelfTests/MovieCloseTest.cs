@@ -58,7 +58,10 @@ namespace FFXU.Runtime
     /// and with <c>--movie-import-on-pool</c> (the file asked for on that pool, as before lane B223) a read that brings
     /// nothing, ended by the limit. <c>--movie-shots=DIR</c> keeps a picture of the window while the still shows and of the
     /// picture that follows it. <c>--movie-quit-after-picture=S</c> asks the player to quit S seconds after the movie's picture
-    /// first showed (asked 0.1 s after a picture that came late, the player did not end in 5 of 6 runs).</para>
+    /// first showed, as the game's own Quit does (a movie that shows is closed and its decoder stopped first: without that,
+    /// asked 0.1 s after a picture that came late, the player did not end in 6 of 7 runs). The still card is read off the
+    /// window half a second after it came: its name must not be empty, and the picture over its box must be dark and carry
+    /// writing.</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -79,6 +82,7 @@ namespace FFXU.Runtime
         private int _shotsWanted, _shotsWritten, _shotsDone; // the pictures asked for, on disk, and settled either way
         private double _opened = -1; // when the movie's view opened (for <see cref="FillPool"/>'s line)
         private int _poolHeld; // the thread pool's workers <see cref="FillPool"/> has busy, for the line each second
+        private string _cardFault = ""; // what is wrong with the still card (<see cref="CheckCard"/>): the check fails on it
         private bool _fromTalk, _unfocused, _refocused, _talkAll;
         private Mouse? _mouse;
         private InputSettings.BackgroundBehavior _background;
@@ -253,6 +257,7 @@ namespace FFXU.Runtime
             bool skipped = _skipAt < 0, cardSeen = false, pictureSeen = false;
             double stillWent = -1; // when the still gave way to the picture (-1: it has not yet)
             double quitAsked = -1; // when the player was asked to quit after the picture (--movie-quit-after-picture)
+            bool cardChecked = false; // the still card's reading asked for (once)
             _opened = opened;
             while (true)
             {
@@ -413,9 +418,15 @@ namespace FFXU.Runtime
                 if (view.Still != MovieView.StillKind.None)
                 {
                     cardSeen = true;
-                    if (!string.IsNullOrEmpty(_shots) && _shotTaken.Add($"still-{name}-{view.Still}"))
+                    // the card is read off the window as it stands (lane B226: its first picture was a white box with no name)
+                    if (view.Still == MovieView.StillKind.Card)
+                    {
+                        if (!cardChecked) { cardChecked = true; StartCoroutine(CheckCard(view, name, opened, Volatile.Read(ref _poolHeld))); }
+                    }
+                    else if (!string.IsNullOrEmpty(_shots) && _shotTaken.Add($"still-{name}-{view.Still}"))
                         StartCoroutine(Shot($"{_shots}/{name}-still-{view.Still}.png", .5f, opened));
                 }
+                if (_cardFault.Length > 0) { Finish(false, $"{name}: the still card is not as it must be: {_cardFault}"); yield break; }
                 if (view.PictureVisible)
                 {
                     if (quitAfter >= 0 && quitAsked < 0)
@@ -465,14 +476,17 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary><c>--movie-shots</c>: a picture of the window as it is <paramref name="after"/> seconds from now (0: this
-        /// frame), written by Unity at the end of a frame as the launcher's self-check asks for one, then waited for until
+        /// <summary>A picture of the window as it is <paramref name="after"/> seconds from now (0: this frame): the one
+        /// <c>--movie-shots</c> asks for and counts (<paramref name="kept"/>), or the still card's (<see cref="CheckCard"/>),
+        /// written by Unity at the end of a frame as the launcher's self-check asks for one, then waited for until
         /// its file is there and no longer growing. The check goes on meanwhile; at its end it waits for the pictures and
         /// says how many came (the verdict fails when one did not). A wait for the end of the frame itself never came
         /// back in the hidden runs, so none is used here.</summary>
-        private IEnumerator Shot(string path, float after, double opened)
+        private IEnumerator Shot(string path, float after, double opened) => Capture(path, after, opened, true);
+
+        private IEnumerator Capture(string path, float after, double opened, bool kept)
         {
-            _shotsWanted++;
+            if (kept) _shotsWanted++;
             if (after > 0) yield return new WaitForSecondsRealtime(after);
             else yield return null;
             if (File.Exists(path)) File.Delete(path);
@@ -489,26 +503,66 @@ namespace FFXU.Runtime
                 last = length;
             }
             var file = new FileInfo(path);
-            _shotsDone++;
+            if (kept) _shotsDone++;
             if (file.Exists && file.Length > 0)
             {
+                if (!kept) yield break;
                 _shotsWritten++;
                 Say($"picture {Path.GetFileName(path)}: the window {asked:F1} s after the movie's open, {file.Length / 1024} KiB");
             }
-            else Say($"picture {Path.GetFileName(path)}: the window {asked:F1} s after the movie's open was NOT written ({path})");
+            else if (kept) Say($"picture {Path.GetFileName(path)}: the window {asked:F1} s after the movie's open was NOT written ({path})");
         }
 
         /// <summary><c>--movie-quit-after-picture=S</c>: <paramref name="after"/> seconds after the movie's picture first
-        /// showed the player is asked to quit as it is at the check's end, and said so when it is still running 5 s
-        /// later (lane B226: met where the picture came late, after a second without one, and the quit followed
-        /// within 0.1 s: 5 of 6 such runs never ended).</summary>
+        /// showed the player is asked to quit as the game's own Quit does (<see cref="MovieView.Quit"/>: a movie that shows
+        /// is closed and its decoder stopped first), and said so when it is still running 5 s later (lane B226: without
+        /// that, where the picture came late, after a second without one, and the quit followed within 0.1 s, 6 of 7 such
+        /// runs never ended).</summary>
         private IEnumerator QuitNow(float after)
         {
             yield return new WaitForSecondsRealtime(after);
-            Say("Application.Quit now");
-            Application.Quit(0);
+            Say($"the player is asked to quit as the game's Quit does ({(MovieView.Instance is { IsActive: true } ? "its movie is closed and its decoder stopped first" : "no movie shows")})");
+            MovieView.Quit(0);
             yield return new WaitForSecondsRealtime(5f);
             Say("the player is still running 5 s after it was asked to quit");
+        }
+
+        /// <summary>Lane B226: the still card as it stands on the window, read half a second after it came, off the picture
+        /// <c>--movie-shots</c> asks for (<c>NAME-still-Card.png</c>) or one of the temporary folder that is not kept. The
+        /// card's name must not be empty, and over the card's own box the picture must be dark and carry writing
+        /// (<see cref="MovieView.CardPicture"/>). The lane's first card was white with white writing (its byte colours had
+        /// gone into the float colour constructor), and nothing measured it. A picture that is black all over is not judged
+        /// while the check fills the thread pool (the window's picture is black then; the lane's report), only said. What
+        /// is wrong goes to <see cref="_cardFault"/>, which the check fails on.</summary>
+        private IEnumerator CheckCard(MovieView view, string name, double opened, int poolHeld)
+        {
+            bool kept = !string.IsNullOrEmpty(_shots);
+            string file = kept ? $"{_shots}/{name}-still-Card.png" : Path.Combine(Application.temporaryCachePath, "movie-still-card.png");
+            yield return Capture(file, .5f, opened, kept);
+            if (_finished) yield break;
+            if (view.Still != MovieView.StillKind.Card) { Say("the card gave way before its picture was taken: not judged"); yield break; }
+            Rect box = view.CardBox;
+            string text = view.CardName, fault = "";
+            var picture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            try
+            {
+                if (!File.Exists(file)) fault = $"its picture {Path.GetFileName(file)} was not written";
+                else if (!picture.LoadImage(File.ReadAllBytes(file))) fault = $"its picture {Path.GetFileName(file)} could not be read back";
+                else
+                {
+                    // the picture has the window's pixels, the box the panel's
+                    int wide = Mathf.Max(1, Screen.width), high = Mathf.Max(1, Screen.height);
+                    var onPicture = new Rect(box.x * picture.width / wide, box.y * picture.height / high, box.width * picture.width / wide, box.height * picture.height / high);
+                    var reading = MovieView.CardPicture.Read(picture.GetPixels32(), picture.width, picture.height, onPicture);
+                    Say($"the card '{text}': its box {box.width:F0} x {box.height:F0} px at ({box.x:F0}, {box.y:F0}) of {wide} x {high}; mean grey {reading.Mean:F0}, its own grey {reading.Own:F0}, {reading.Ink} px of writing" +
+                        (reading.Black ? "; the picture is black all over" : ""));
+                    fault = MovieView.CardPicture.Fault(text, reading, poolHeld > 0);
+                    if (reading.Black && fault.Length == 0) Say("the window's picture is black all over while the thread pool is filled: the card is not judged");
+                }
+            }
+            catch (System.Exception e) { fault = $"its picture {Path.GetFileName(file)} could not be read ({e.GetType().Name})"; }
+            finally { Destroy(picture); }
+            _cardFault = fault;
         }
 
         /// <summary><c>--movie-fill-pool=S</c> (lane B226's experiment): from <paramref name="began"/> for S seconds (or until
@@ -853,7 +907,7 @@ namespace FFXU.Runtime
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1f);
-            Application.Quit(pass ? 0 : 1);
+            MovieView.Quit(pass ? 0 : 1);
         }
     }
 }

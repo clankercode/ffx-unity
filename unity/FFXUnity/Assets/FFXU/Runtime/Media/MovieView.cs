@@ -102,6 +102,10 @@ namespace FFXU.Runtime.Media
         /// skips it and waits for it to close first.</summary>
         internal bool Playing => _active != null;
         public string MovieName => _active?.name ?? "";
+        /// <summary>Lane B226: the name on the still card, and the card's box on the window (the panel's coordinates, from
+        /// its top left) while it shows: for the self-check's reading of the card's picture.</summary>
+        internal string CardName => _stillLabel.text;
+        internal Rect CardBox => _stillBox.worldBound;
         /// <summary>The volume (0..1) of a replacement movie's own soundtrack (its VideoPlayer's AudioSource), on top
         /// of the game's master volume. The stock movie's sound is the game's mix and follows the native levels.</summary>
         public float Volume { get => _volume; set => _volume = float.IsNaN(value) ? 1 : Mathf.Clamp01(value); }
@@ -216,6 +220,9 @@ namespace FFXU.Runtime.Media
             ? ParseSpan(GameSettings.Arg("movie-stall-frame")) : (0, 0);
         private static readonly bool RefuseEnd = CloseCheck && GameSettings.Flag("movie-refuse-end");
         private static readonly bool ImportOnPool = CloseCheck && GameSettings.Flag("movie-import-on-pool");
+        /// <summary>Lane B226: for that check alone, <c>--movie-quit-settle=S</c>: how long the player stands on the stopped
+        /// decoder before it quits (<see cref="QuitSettle"/> without it).</summary>
+        private static readonly float CheckQuitSettle = CloseCheck ? GameSettings.Float("movie-quit-settle", QuitSettle) : QuitSettle;
 
         /// <summary><c>S</c>, or <c>S:E</c>: seconds of a span and its end (0: open).</summary>
         internal static (double From, double Until) ParseSpan(string? text)
@@ -234,10 +241,20 @@ namespace FFXU.Runtime.Media
         /// last seek was issued (wall time; a seek holds the picture up to <see cref="SeekGate.InFlight"/>).</summary>
         private readonly StallWatch _stall = new();
         private double _seekAt = double.NegativeInfinity;
+        /// <summary>Lane B226: the still card's colours, the game's own panel look, as bytes through <see cref="Color32"/>.
+        /// They must not go into <c>new Color(r, g, b)</c> as they are: that one takes floats from 0 to 1 and clamps each
+        /// to 1, which made the card white with white writing (the lead's reading of the lane's first pictures).</summary>
+        internal static readonly Color CardBack = new Color32(13, 36, 45, 242);
+        /// <summary>The card's lighter top edge.</summary>
+        internal static readonly Color CardTop = new Color32(0x84, 0xc8, 0xba, 255);
+        /// <summary>The card's other three edges.</summary>
+        internal static readonly Color CardSide = new Color32(0x42, 0x6a, 0x70, 255);
+        /// <summary>The movie's name on the card.</summary>
+        internal static readonly Color CardText = new Color32(0xf4, 0xf5, 0xec, 255);
         /// <summary>Lane B226: the still: the movie's last decoded frame (kept while the picture plays, at most twice a second),
         /// when it showed, and for how long of the movie's running time.</summary>
         private Image _stillImage = null!;
-        private VisualElement _stillCard = null!;
+        private VisualElement _stillCard = null!, _stillBox = null!;
         private Label _stillLabel = null!;
         private RenderTexture? _stillRt;
         private double _stillKeptAt = double.NegativeInfinity, _stillAfter = -1, _stillFor, _stillInto;
@@ -338,23 +355,25 @@ namespace FFXU.Runtime.Media
             _stillCard.style.alignItems = Align.Center;
             _stillCard.style.justifyContent = Justify.Center;
             _stillCard.style.display = DisplayStyle.None;
-            var card = new VisualElement { pickingMode = PickingMode.Ignore };
-            card.style.paddingTop = card.style.paddingBottom = 16;
-            card.style.paddingLeft = card.style.paddingRight = 36;
-            card.style.backgroundColor = new Color(13, 36, 45, 242);
-            card.style.borderTopWidth = 3;
-            card.style.borderTopColor = new Color(0x84, 0xc8, 0xba);
-            card.style.borderLeftWidth = card.style.borderRightWidth = card.style.borderBottomWidth = 1;
-            card.style.borderLeftColor = card.style.borderRightColor = card.style.borderBottomColor = new Color(0x42, 0x6a, 0x70);
-            card.style.borderTopLeftRadius = card.style.borderTopRightRadius = card.style.borderBottomRightRadius = 4;
-            card.style.borderBottomLeftRadius = 12;
+            // the card's colours are bytes through Color32 (CardBack and the others): in the float constructor each of
+            // them clamps to 1, which made a white card with white writing
+            _stillBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            _stillBox.style.paddingTop = _stillBox.style.paddingBottom = 16;
+            _stillBox.style.paddingLeft = _stillBox.style.paddingRight = 36;
+            _stillBox.style.backgroundColor = CardBack;
+            _stillBox.style.borderTopWidth = 3;
+            _stillBox.style.borderTopColor = CardTop;
+            _stillBox.style.borderLeftWidth = _stillBox.style.borderRightWidth = _stillBox.style.borderBottomWidth = 1;
+            _stillBox.style.borderLeftColor = _stillBox.style.borderRightColor = _stillBox.style.borderBottomColor = CardSide;
+            _stillBox.style.borderTopLeftRadius = _stillBox.style.borderTopRightRadius = _stillBox.style.borderBottomRightRadius = 4;
+            _stillBox.style.borderBottomLeftRadius = 12;
             _stillLabel = new Label { pickingMode = PickingMode.Ignore };
             _stillLabel.style.fontSize = 26;
             _stillLabel.style.marginTop = _stillLabel.style.marginBottom = 0;
-            _stillLabel.style.color = new Color(0xf4, 0xf5, 0xec);
+            _stillLabel.style.color = CardText;
             _stillLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
-            card.Add(_stillLabel);
-            _stillCard.Add(card);
+            _stillBox.Add(_stillLabel);
+            _stillCard.Add(_stillBox);
             _fade = Cover(_back);
             _back.style.display = DisplayStyle.None;
             root.RegisterCallback<GeometryChangedEvent>(e => Resize(e.newRect.width, e.newRect.height));
@@ -1805,6 +1824,94 @@ namespace FFXU.Runtime.Media
             _stockTook = _preparedAfter = _pictureAfter = -1;
             _fades.Clear();
             Playback = new MoviePlayback();
+        }
+
+        /// <summary>Lane B226: how long the decoder is left stopped before the player quits over a movie, in seconds.</summary>
+        internal const float QuitSettle = .25f;
+
+        /// <summary>Lane B226: whether the decoder may be busy: a movie shows, or its decoder is started.</summary>
+        private bool DecoderBusy => _active != null || (_video != null && (_video.isPlaying || _video.isPrepared));
+
+        /// <summary>Lane B226: quits the player as <see cref="Application.Quit"/> does. A player asked to quit 0.1 s after a
+        /// picture that came late, with its decoder seeking, did not end in 6 of 7 runs: its main thread waited in the
+        /// player's own code, before any quit callback ran. So over a movie the decoder is stopped first, on frames the
+        /// player still runs, and left stopped for <see cref="QuitSettle"/> seconds; without a busy decoder the quit is
+        /// made at once.</summary>
+        internal static void Quit(int exitCode = 0)
+        {
+            var view = Instance;
+            if (view == null || !view.DecoderBusy) { Application.Quit(exitCode); return; }
+            view.StartCoroutine(view.QuitOverMovie(exitCode));
+        }
+
+        private System.Collections.IEnumerator QuitOverMovie(int exitCode)
+        {
+            Close();
+            yield return new WaitForSecondsRealtime(CheckQuitSettle);
+            Application.Quit(exitCode);
+        }
+
+        /// <summary>Lane B226: what a picture of the window shows over the still card's box, and whether that is a card as
+        /// it must be: the self-check's reading of the card (its rules, no Unity objects).</summary>
+        internal static class CardPicture
+        {
+            /// <summary>A card's box may not be lighter than this on average (grey, 0-255).</summary>
+            internal const float MeanMost = 128;
+            /// <summary>How many pixels of writing a card's box shows at least, and how far in grey writing lies from the
+            /// grey the box mostly is.</summary>
+            internal const int InkLeast = 40, InkFar = 64;
+            /// <summary>The box's edge, in pixels, left out of the reading: the card's own border is 3 at most.</summary>
+            private const int Edge = 4;
+
+            /// <summary>The box's mean grey, the grey the box mostly is (the card's own), its pixels of writing, and whether
+            /// the whole picture is black.</summary>
+            internal readonly struct Reading
+            {
+                internal readonly float Mean, Own;
+                internal readonly int Ink;
+                internal readonly bool Black;
+                internal Reading(float mean, float own, int ink, bool black) { Mean = mean; Own = own; Ink = ink; Black = black; }
+            }
+
+            /// <summary>Reads the box (<paramref name="box"/>: the panel's rectangle, from its top left) off a picture of
+            /// the whole window (<paramref name="pixels"/>: rows from the bottom).</summary>
+            internal static Reading Read(Color32[] pixels, int width, int height, Rect box)
+            {
+                bool black = true;
+                for (int i = 0; i < pixels.Length; i++)
+                    if ((pixels[i].r | pixels[i].g | pixels[i].b) != 0) { black = false; break; }
+                int x0 = Mathf.Clamp(Mathf.CeilToInt(box.xMin) + Edge, 0, width), x1 = Mathf.Clamp(Mathf.FloorToInt(box.xMax) - Edge, 0, width);
+                int y0 = Mathf.Clamp(height - Mathf.FloorToInt(box.yMax) + Edge, 0, height), y1 = Mathf.Clamp(height - Mathf.CeilToInt(box.yMin) - Edge, 0, height);
+                var greys = new System.Collections.Generic.List<float>(Mathf.Max(0, (x1 - x0) * (y1 - y0)));
+                float sum = 0;
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++)
+                    {
+                        if (x < 0 || y < 0 || x >= width || y >= height) continue;
+                        Color32 p = pixels[y * width + x];
+                        float grey = (p.r + p.g + p.b) / 3f;
+                        greys.Add(grey);
+                        sum += grey;
+                    }
+                if (greys.Count == 0) return new Reading(0, 0, 0, black);
+                greys.Sort();
+                float own = greys[greys.Count / 2];
+                int ink = 0;
+                foreach (float grey in greys) if (Math.Abs(grey - own) >= InkFar) ink++;
+                return new Reading(sum / greys.Count, own, ink, black);
+            }
+
+            /// <summary>What is wrong with a card whose name is <paramref name="name"/> and whose picture read
+            /// <paramref name="reading"/>: "" when nothing is. A picture that is black all over is not judged while the
+            /// check fills the thread pool (<paramref name="poolFilled"/>).</summary>
+            internal static string Fault(string name, Reading reading, bool poolFilled)
+            {
+                if (name.Length == 0) return "the card shows no name (its text is empty)";
+                if (reading.Black) return poolFilled ? "" : "the window's picture is black all over while the card shows";
+                if (reading.Mean >= MeanMost) return $"the card is light (mean grey {reading.Mean:F0} over its box, {MeanMost:F0} at most)";
+                if (reading.Ink < InkLeast) return $"the card shows no writing ({reading.Ink} px of it over its box, {InkLeast} at least)";
+                return "";
+            }
         }
 
         private void OnDestroy()
