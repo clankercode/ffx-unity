@@ -744,7 +744,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   dead or stuck. → **lane B220 `farplane-stop`** (agy Neon; brief `docs/lanes/briefs/B220-farplane-stop.md`):
   the thunks, a census of every unregistered call target, and a "the game stopped" screen that always recovers.
 - **Cutscene parts in guad06 run at ~3 fps in First-person camera mode** (1405, 1405_2, 1406): opening the bug
-  report (which pauses) fixes it; leaving First person fixes it. Not started.
+  report (which pauses) fixes it; leaving First person fixes it. → **lane B221 `fp-cutscene-lag`** (glm-5.4;
+  brief `docs/lanes/briefs/B221-fp-cutscene-lag.md`).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. Not
   started.
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). Not started.
