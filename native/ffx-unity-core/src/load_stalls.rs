@@ -39,7 +39,9 @@
 //!    replaces the per-64 KB-block `miniz_oxide` inflate (which allocates `input`, `out`,
 //!    and `Box<InflateState>` on every VBF block) with thread-local reusable buffers and
 //!    `flate2::Decompress` (`miniz_oxide` + `simd-adler32`), matching `ffx_core::zlib::uncompress`
-//!    error codes.
+//!    error codes. Lane B209: the inflate runs through `zlib-rs` (faster on the VBF's 64 KB
+//!    blocks) straight from the arena's source bytes; anything but a clean end goes back to the
+//!    `flate2` path for the same error codes. Verify compares bytes, length and `eax`.
 //! 6. **Fast nested-class search in `PParameterBuffer_VisitChildren` (`0x004d6c00`)**:
 //!    when called with `PFindNestedClassVisitor` (`0x00b13bb8`) during cluster pointer
 //!    fixups, skips primitive parameter types (whose `vtable[1]()` returns 0, immediately
@@ -52,9 +54,27 @@
 //!    `sub == 0` and no `PSharray` count-check flag), avoiding repeated 1-entry cache
 //!    thrashing across multi-member object arrays.
 //!
-//! Set `FFXU_FAST_LOAD=0` to disable all fixes (reverts to unmodified ports).
-//! Set `FFXU_FAST_LOAD_VERIFY=1` to verify bit-exact fast paths (`applyDefaultBuffer`,
-//! `PParameterBuffer_VisitChildren`, `Fixup_FindMember`) against the original ports.
+//! Lane B209 (`load-prefetch`) adds:
+//!
+//! 8. **Cloth bind off the executor path (`InsideTriangle`, `0x00828c10`)**: see `cloth_bind`.
+//!    The largest stall left in a cloth room (`Ch_PreCalcActiveClothMesh`, 20-105 ms per
+//!    character) was millions of `Exec::call` round trips to pure vector helpers.
+//! 9. **`UpdateMenu` latch (`0x0067faa0`)**: with Fix 4 the idle `UpdateMenu` jumped to the
+//!    hooked `SetUpAll` every frame; when nothing is set up and no scene byte asks for it, it
+//!    now returns at once (`edx:eax` 0, the same as the `SetUpAll` early return).
+//! 10. **Fix 1 under verify**: Fix 1 skips `stepTimer`, `afterGraphicSync` and the message pump
+//!    inside the cdread wait, so it cannot be compared byte for byte. Verify runs the game's
+//!    step and counts, on this thread, the `FfxFmod_soundLoop` and `LOADING_CALLBACK` calls
+//!    the step makes itself (the loop around it already makes both); a callback inside the
+//!    step is a mismatch.
+//! 11. **Cube maps (Fix 3)**: no `0x100` toggle is needed; see `fast_create_tex_nodata`.
+//!
+//! Set `FFXU_FAST_LOAD=0` (the player's `--no-fast-load`) to disable all fixes (reverts to
+//! unmodified ports).
+//! Set `FFXU_FAST_LOAD_VERIFY=1` (`--fast-load-verify`) to verify bit-exact fast paths
+//! (`applyDefaultBuffer`, `PParameterBuffer_VisitChildren`, `Fixup_FindMember`, `zlib_uncompress`,
+//! `InsideTriangle`, the `UpdateMenu` latch, the Fix 1 poll) against the original ports; the
+//! player prints `ffxu load-stalls verify=N/M` (checks/mismatches) once at quit.
 //! Set `FFXU_LOAD_STALLS_TRACE=1` for per-stall timing breakdowns on stderr.
 
 use std::cell::{Cell, RefCell};
@@ -968,6 +988,52 @@ pub(crate) fn zlib_inflate_into(
     }
 }
 
+/// Lane B209: the inflate itself through `zlib-rs` (about twice miniz_oxide's speed on the VBF's
+/// 64 KB blocks), straight from the arena's source bytes. A valid zlib stream inflates to the same
+/// bytes whatever library does it; anything but a clean end (`Z_OK` with the stream ended) goes
+/// back to the flate2 path above, which keeps the game's error codes.
+fn inflate_fast(output: &mut [u8], input: &[u8], decomp: &mut Decompress) -> Result<usize, i32> {
+    let (out, code) = zlib_rs::decompress_slice(output, input, zlib_rs::InflateConfig::default());
+    if code == zlib_rs::ReturnCode::Ok {
+        return Ok(out.len());
+    }
+    zlib_inflate_into(decomp, output, input)
+}
+
+/// Fix 5 under verify (lane B209): the fast inflate into scratch only, then the game's port, then
+/// the bytes it wrote, its length word and `eax` compared with the fast result.
+fn verify_zlib(e: &mut Exec, args: &Args, next: Next, dst: u32, dst_len_addr: u32) -> Ret {
+    let src = args.stack.get(2).copied().unwrap_or(0);
+    let src_len = args.stack.get(3).copied().unwrap_or(0) as usize;
+    let cap = read_u32(e.arena(), dst_len_addr) as usize;
+    let fast = ZLIB_SCRATCH.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let ZlibScratch { decomp, input, output } = &mut *s;
+        input.resize(src_len, 0);
+        output.resize(cap, 0);
+        e.arena().read_bytes(src, input);
+        inflate_fast(output, input, decomp).map(|n| output[..n].to_vec())
+    });
+    let ret = next.call(e, args);
+    let game_code = ret.eax.cast_signed();
+    let ok = match &fast {
+        Ok(bytes) => {
+            let n = read_u32(e.arena(), dst_len_addr) as usize;
+            let mut game = vec![0u8; n];
+            e.arena().read_bytes(dst, &mut game);
+            game_code == Z_OK && n == bytes.len() && game == *bytes
+        }
+        Err(code) => game_code == *code,
+    };
+    verify_record(ok, || {
+        format!(
+            "zlib_uncompress src={src:#x}+{src_len:#x}: fast {:?} game eax {game_code}",
+            fast.as_ref().map(Vec::len)
+        )
+    });
+    ret
+}
+
 fn fast_zlib_uncompress(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !FAST_ENABLED.load(Ordering::Relaxed) {
         return next.call(e, args);
@@ -988,17 +1054,27 @@ fn fast_zlib_uncompress(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !arena.is_mapped(src, src_usize) || !arena.is_mapped(dst, cap_usize) {
         return next.call(e, args);
     }
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        return verify_zlib(e, args, next, dst, dst_len_addr);
+    }
+    let arena = e.arena();
     let res = ZLIB_SCRATCH.with(|cell| {
         let mut s = cell.borrow_mut();
-        s.input.resize(src_usize, 0);
         s.output.resize(cap_usize, 0);
-        arena.read_bytes(src, &mut s.input);
         let ZlibScratch {
             decomp,
             input,
             output,
         } = &mut *s;
-        match zlib_inflate_into(decomp, output, input) {
+        // the source straight from the arena (mapped: checked above); a copy only if not
+        let src_bytes = if let Some(b) = arena.slice(src, src_len) {
+            b
+        } else {
+            input.resize(src_usize, 0);
+            arena.read_bytes(src, input);
+            &input[..]
+        };
+        match inflate_fast(output, src_bytes, decomp) {
             Ok(written) => {
                 arena.write_bytes(dst, &output[..written]);
                 let w32 = u32::try_from(written).unwrap_or(u32::MAX);
@@ -1734,6 +1810,37 @@ mod tests {
         // Overlapping default/inst falls back to `None`.
         w32(desc + 0x64, inst + 4);
         assert_eq!(try_fast_apply_default(&arena, desc, inst + 4, 2), None);
+    }
+
+    #[test]
+    fn zlib_rs_inflate_matches_flate2_and_keeps_error_codes() {
+        use std::io::Write as _;
+        // a 200 KB mix of runs and noise, like a VBF block run
+        let mut plain = Vec::with_capacity(200_000);
+        let mut x = 0x1234_5678u32;
+        while plain.len() < 200_000 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            let run = (x % 40) as usize;
+            plain.extend(std::iter::repeat_n((x >> 8) as u8, run));
+            plain.extend_from_slice(&x.to_le_bytes());
+        }
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+        enc.write_all(&plain).expect("compress");
+        let packed = enc.finish().expect("compress");
+        let mut decomp = Decompress::new(true);
+        let mut slow = vec![0u8; plain.len() + 16];
+        let mut fast = vec![0u8; plain.len() + 16];
+        let n_slow = zlib_inflate_into(&mut decomp, &mut slow, &packed).expect("flate2");
+        let n_fast = inflate_fast(&mut fast, &packed, &mut decomp).expect("zlib-rs");
+        assert_eq!((n_fast, &fast[..n_fast]), (n_slow, &slow[..n_slow]));
+        assert_eq!(&fast[..n_fast], &plain[..]);
+        // the error cases give flate2's codes
+        let mut small = vec![0u8; 1000];
+        assert_eq!(inflate_fast(&mut small, &packed, &mut decomp), Err(Z_BUF_ERROR));
+        assert_eq!(inflate_fast(&mut fast, &packed[..packed.len() / 2], &mut decomp), Err(Z_DATA_ERROR));
+        assert_eq!(inflate_fast(&mut fast, &[0xff, 0, 0x11, 0x22], &mut decomp), Err(Z_DATA_ERROR));
     }
 
     #[test]

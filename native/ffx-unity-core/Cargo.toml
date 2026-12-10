@@ -38,6 +38,8 @@ ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true
 toml = "1"
 flate2 = "1"
+# lane B209: Fix 5's inflate (Zlib licence; already in the lock through flate2)
+zlib-rs = "0.6.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # lane N3: the main thread's CPU time (clock_gettime), already in the lock file through ffx-host
