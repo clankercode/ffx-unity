@@ -645,14 +645,15 @@ namespace FFXU.Runtime.Effects.Remaster
                     Side[sb + i] = mSqr > 1e-8f ? mean * (1f / math.sqrt(mSqr)) : here;
                     before = here;
                 }
-                float kCur = RibbonTrimScale(Clamp01((age - Ages[sb]) * invHistory), Lights[sb]);
+                // the trim at each point covers both pieces it bounds (review fix: its neighbours on both sides)
+                float kPrev = 0f, kCur = RibbonTrimScale(Clamp01((age - Ages[sb]) * invHistory), Lights[sb]);
                 for (int i = 0; i < n; i++)
                 {
                     float kNext = i + 1 < n
                         ? RibbonTrimScale(Clamp01((age - Ages[sb + i + 1]) * invHistory), Lights[sb + i + 1])
                         : 0f;
-                    float kSafe = MaxF(kCur, kNext);
-                    kCur = kNext;
+                    float kSafe = MaxF(kPrev, MaxF(kCur, kNext));
+                    kPrev = kCur; kCur = kNext;
 
                     float3 p = Trail[sb + i];
                     float3 view = p - EyeAt;
@@ -781,20 +782,28 @@ namespace FFXU.Runtime.Effects.Remaster
             float mag = math.length(v);
             return mag > 1E-05f ? v / mag : float3.zero;
         }
-        // Lane B210: fast zero-pow conservative trim scale on |across| matching the visible ribbon support.
-        // Uses oneMinus^0.95 <= oneMinus + 0.019 (exact upper bound on [0, 1]) and 3t^2 - 2t^3 <= 3t^2, capped at
-        // 0.74 (where edges * sheet < 0.013 and outside all braided strands) and tapering analytically with
-        // edges <= 0.012 / fade on faint tails so zero visible strands or smoke plumes are ever clipped.
+        /// <summary>The ribbon's shader cut-off: FfxuPyreSmoke.shader FragSmoke returns nothing where fade * edges is below it.</summary>
+        internal const float RibbonCutoff = 0.004f;
+
+        /// <summary>
+        /// Lane B210 (review fix): the share of a ribbon's half-width the shader can light, so the quad can stop there.
+        /// FragSmoke returns 0 where fade * edges &lt; <see cref="RibbonCutoff"/>, edges = smoothstep(1, 0.25, |across|)^2,
+        /// and every term it draws is behind that test, so trimming to where edges = cutoff / fade changes no pixel.
+        /// Conservative: fade from an upper bound (x^0.95 &lt;= x + 0.019 on [0, 1]) and smoothstep's t from 3t^2 &gt;= it,
+        /// so the edge returned is never inside the true one. 0 when no part of the ribbon passes (fade &lt;= cutoff).
+        /// The review replaced the lane's 0.012 cut-off and 0.74 cap: filaments reach ~15 before the fe multiply, so
+        /// those cut light of up to ~15/255 at the ribbon's sides.
+        /// </summary>
         internal static float RibbonTrimScale(float share, float light)
         {
             float oneMinus = Clamp01(1f - share);
             float fade = (oneMinus > 0f ? oneMinus + 0.019f : 0f) * Clamp01(share * 40f + 0.25f) * light;
-            if (!(fade > 0.012f)) return 0f;
-            if (fade >= 0.14f) return 0.74f;
-            float u = math.sqrt(0.012f / fade);
-            if (u >= 1f) return 0f;
-            float k = 1f - 0.75f * math.sqrt(u * (1f / 3f));
-            return k > 0.74f ? 0.74f : k < 0f ? 0f : k;
+            if (!(fade > RibbonCutoff)) return 0f;
+            float s = math.sqrt(RibbonCutoff / fade);   // the smoothstep value at the edge
+            if (s >= 1f) return 0f;
+            float t = math.sqrt(s * (1f / 3f));           // <= the true t: 3t^2 - 2t^3 <= 3t^2
+            float k = 1f - 0.75f * t;
+            return k > 1f ? 1f : k < 0f ? 0f : k;
         }
     }
 }

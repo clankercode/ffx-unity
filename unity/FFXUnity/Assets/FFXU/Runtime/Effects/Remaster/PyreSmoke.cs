@@ -1404,14 +1404,14 @@ namespace FFXU.Runtime.Effects.Remaster
                 _side[i] = mSqr > 1e-8f ? mean * (1f / Mathf.Sqrt(mSqr)) : here;
                 before = here;
             }
-            float kCur = PyreSmokeMath.RibbonTrimScale(Mathf.Clamp01((age - _ages[0]) * invHistory), _lights[0]);
+            float kPrev = 0f, kCur = PyreSmokeMath.RibbonTrimScale(Mathf.Clamp01((age - _ages[0]) * invHistory), _lights[0]);
             for (int i = 0; i < n; i++)
             {
                 float kNext = i + 1 < n
                     ? PyreSmokeMath.RibbonTrimScale(Mathf.Clamp01((age - _ages[i + 1]) * invHistory), _lights[i + 1])
                     : 0f;
-                float kSafe = PyreSmokeMath.MaxF(kCur, kNext);
-                kCur = kNext;
+                float kSafe = PyreSmokeMath.MaxF(kPrev, PyreSmokeMath.MaxF(kCur, kNext));
+                kPrev = kCur; kCur = kNext;
 
                 var p = _trail[i];
                 var view = p - eyeAt;
