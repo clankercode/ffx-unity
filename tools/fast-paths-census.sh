@@ -29,6 +29,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$updates" =~ ^[0-9]+$ ]] || { echo "fast-paths-census: --updates must be a number" >&2; exit 2; }
 mkdir -p "$out"
+# absolute: the test binary runs in cargo's working directory, not this one
+out="$(cd -- "$out" && pwd)"
 tsv="$out/census.tsv"
 log="$out/census.log"
 rm -f -- "$tsv" "$log"
