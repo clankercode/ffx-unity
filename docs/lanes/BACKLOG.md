@@ -12,6 +12,10 @@ entry, move it into that lane's brief and delete it here.
   runs `native.sh test`, so this can fail a build. Fix: make the A/B immune to host load (step the game on a fixed
   clock, or skip, not fail, when the control run differs), or prove the off-run difference is a real fast-path bug.
   Small; Sonnet or glm54.
+  Release 123 found a second cause (lead, 2026-12-10 17:4x): tries 1 and 2 failed because lanes rebuilt the shared
+  Cargo target under the release's test run (the A/B's re-executed test binary, then a doctest's rlib, vanished).
+  **Done e644a868:** `tools/native.sh` holds `.ffxu-target.lock` on the shared target for a whole
+  build/clippy/test run; others print "waiting for the shared Cargo target" and wait. Try 3 passed (522/0/4).
 - **EditMode tests that read the live look or the saved settings must pin them** (lead, 2026-12-07, after B114
   landed): `ShadowRuleTests.ParseEffectiveLabelAndUserSettingsOverride` failed on the main tree because
   `ShadowSettings.ChangesPipeline` reads `LiveLook.Classic`, which loads the editor's saved `ClassicLook` (true on
