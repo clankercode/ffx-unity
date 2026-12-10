@@ -111,12 +111,13 @@ Shader "FFXU/Remaster/PyreSmoke"
                 return lerp(x0, x1, u.z);
             }
 
-            // 2-octave fbm band-limited by pixel footprint fp and visibility vis.
-            float ValFbm2(float3 p, float fp, float keep0, float vis)
+            // 2-octave fbm band-limited by the pixel footprint fp (review of B210: no visibility gate on octave 1; the
+            // filaments are iso-lines of n, so dropping it where they are faint moved them and left a seam)
+            float ValFbm2(float3 p, float fp, float keep0)
             {
                 float s = 0.5 * ValNoise(p) * keep0;
                 float keep1 = saturate(1.6 - fp * 6.09);
-                [branch] if (keep1 > 0.0 && vis > 0.015)
+                [branch] if (keep1 > 0.0)
                 {
                     p = float3(0.80 * p.x - 0.60 * p.z, p.y, 0.60 * p.x + 0.80 * p.z) * 2.03 + float3(5.1, 1.7, 9.3);
                     s += 0.25 * ValNoise(p) * keep1;
@@ -147,11 +148,8 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float dw = d * invWj;
                     float facing = keep > 0.0 ? lerp(0.75, 0.55 + 0.45 * sin(ang), keep) : 0.75;
                     float strand = (exp2(-1.44269504 * dw * dw) + 0.18 * exp2(-0.57707802 * dw)) * (wpx * invWj);
-                    if (fe > 0.04)
-                    {
-                        float dw3 = d / (wj * 2.5 + 2.0);
-                        if (dw3 < 2.6) strand += 0.08 * exp2(-1.44269504 * dw3 * dw3);
-                    }
+                    float dw3 = d / (wj * 2.5 + 2.0);
+                    if (dw3 < 2.6) strand += 0.08 * exp2(-1.44269504 * dw3 * dw3);
                     if (strand > 0.004)
                         col += Pal(palBase + 0.17 * j) * (strand * norm * facing);
                 }
@@ -187,54 +185,48 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float fp = max(fpv.x, fpv.y);
                 float keep0 = saturate(1.6 - fp * 3.0);
                 float2 w = 0.0;
-                [branch] if (fe >= 0.025 && keep0 > 0.0)
+                // review of B210: the warp everywhere it was before (a gate on fe moved strands and smoke at its contour)
+                [branch] if (keep0 > 0.0)
                     w = ValNoise2(p * 0.8 + float3(3.2, 7.1, 0.0)) * (0.55 * keep0);
 
-                // Four braided light strands — faint outer tails (fe < 0.035) run 2 strands (x2) for half the ALU
-                // while keeping all 4 strands on every bright foreground/turning ribbon (zero seams).
+                // Four braided light strands (review of B210: always all four; a 2-strand LOD on faint tails changed
+                // the pattern at its contour)
                 float3 col = 0.0;
                 float wpx = 0.8 + 1.2 * share;
                 float spread08 = 0.8 * spread;
                 float spread08InvFa = spread08 * invFa;
                 float acrossWarp = across - spread * (w.x * (0.25 + 0.6 * share));
-                float cut = fe < 0.08 ? 3.5 : 5.5;
-                float add = fe < 0.08 ? 2.0 : 4.0;
+                // review of B210: ffxu-dev's reach (6.5 wj + 5.5 px); the lane's 3.5/2 on faint ribbons cut the strands'
+                // soft tails at ~1-2/255
+                const float cut = 6.5, add = 5.5;
                 float minKeep = saturate(1.3 - 25.0 * fm);
                 float maxWj = wpx + (1.0 - minKeep) * spread08InvFa;
-                bool lowDetail = fe < 0.035;
                 [branch] if ((abs(acrossWarp) - spread08) * invFa < maxWj * cut + add)
                 {
                     float norm = 1.0 / (0.5 + 0.5 * wpx);
                     float palBase = hue + share * 1.1 + t * 0.05 + w.y * 0.45;
                     float seed713 = seed * 7.13;
                     EvalStrand(0, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
+                    EvalStrand(1, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
                     EvalStrand(2, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
-                    [branch] if (!lowDetail)
-                    {
-                        EvalStrand(1, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
-                        EvalStrand(3, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
-                    }
-                    else
-                    {
-                        col *= 2.0;
-                    }
+                    EvalStrand(3, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
                     float sw = 0.5 + 0.5 * sin(6.2832 * (share * 2.2 - t * 0.9) + seed * 20.0);
                     col *= 0.75 * (0.7 + 0.6 * (sw * sw * sw));
                 }
 
-                // Swirling caustic smoke sheet (visibility-weighted by fe so faint outer tails skip 3D noise)
+                // Swirling caustic smoke sheet. Review of B210: the old gates only (sheet, body); fe-weighted gates cut
+                // filaments that reach ~15x before the fe multiply, a visible edge of up to ~15/255.
                 float smShare = smoothstep(0.0, 0.25, share);
-                [branch] if (smShare * fe > 0.004 && keep0 > 0.0)
+                [branch] if (smShare > 0.01 && keep0 > 0.0)
                 {
                     float sheet = exp2(-4.61662413 * Sqr(across)) * smShare;
-                    [branch] if (sheet * fe > 0.004 && sheet > 0.01)
+                    [branch] if (sheet > 0.01)
                     {
                         float3 q = p + (0.35 + 1.5 * share) * float3(w.x, w.y, 0.4 * w.x);
                         float body = saturate((0.55 * ValNoise(q * 0.55 + float3(11.0, 5.0, 2.0)) * keep0 - 0.02) * 3.6);
-                        float vis = body * sheet * fe;
-                        [branch] if (vis > 0.004 && body * sheet > 0.01)
+                        [branch] if (body * sheet > 0.01)
                         {
-                            float n = ValFbm2(q, fp, keep0, vis) * 1.15 + 0.5;
+                            float n = ValFbm2(q, fp, keep0) * 1.15 + 0.5;
                             float sharp = saturate(1.25 - fp * 2.2);
                             float sig = 0.018 + 0.03 * share + 0.06 * fp;
                             float invSig = 1.0 / sig;
@@ -247,8 +239,9 @@ Shader "FFXU/Remaster/PyreSmoke"
                     }
                 }
 
-                // Motes — gated to the spread band where a mote can exist (skips integer hash on >60% of ribbon pixels)
-                [branch] if (fe > 0.008 && share > 0.02 && abs(across) < spread + 3.5 * fa)
+                // Motes, gated only to the band where one can reach (|across - ac| < sqrt(12) fa, |ac| <= spread). Review
+                // of B210: no fe or share gate; a mote is up to 2.2 before the fe multiply.
+                [branch] if (abs(across) < spread + 3.5 * fa)
                 {
                     float cell = floor(made * 12.0);
                     uint hm = HashMote(uint3((int)cell + 4096, (uint)(seed * 65536.0), 7u));
