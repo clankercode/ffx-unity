@@ -42,7 +42,22 @@ namespace FFXU.Tests.EditMode
         }
 
         // The engine takes an attribute only when its size is a multiple of four bytes, so one with fewer components
-        // than the value read from it is a Float32 one: here a place of two.
+        // than the value read from it is a Float32 one: here a normal of two, a colour of three and of one, a place of two.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Flat
+        {
+            public Vector3 Position;
+            public Vector2 Normal;
+            public Vector3 Colour;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Tint
+        {
+            public Vector3 Position;
+            public float R;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct Spot
         {
@@ -354,6 +369,44 @@ namespace FFXU.Tests.EditMode
                     + "; Mesh.uv of the last vertex, by the Mesh API: " + V2(reference.Uv0[258]));
                 Assert.That(copy.Uv0[258], Is.EqualTo(new Vector2(11 / 12f, 0f)), "the last vertex: nothing is read past the stream");
             });
+        }
+
+        /// <summary>
+        /// An attribute with fewer components than the value read from it, as far as the engine lays one out (a
+        /// texture coordinate of one is the test above): a normal of two, a colour of three without its alpha, a
+        /// colour of one. The copy gives the component that is not there what the Mesh API does.
+        /// </summary>
+        [Test]
+        public void AWorkerCopyGivesAMissingColourOrNormalComponentWhatTheMeshApiDoes()
+        {
+            WithMesh(() => ShortMesh("FoliageMeshCopy review normal of two, colour of three",
+                new[]
+                {
+                    new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+                    new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.Float32, 2),
+                    new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.Float32, 3),
+                },
+                p => Fill(p, (place, i) => new Flat
+                {
+                    Position = place,
+                    Normal = new Vector2((i % 9) / 8f - .5f, 1f - (i % 5) * .1f),
+                    Colour = new Vector3(Shade(i, 0) / 255f, Shade(i, 1) / 255f, Shade(i, 2) / 255f),
+                })),
+                mesh =>
+                {
+                    var copy = SameAsTheMeshApi(mesh);
+                    Assert.That(copy.Colours[5], Is.EqualTo(new Color(Shade(5, 0) / 255f, Shade(5, 1) / 255f, Shade(5, 2) / 255f, 0f)),
+                        "a colour without alpha has none: Mesh.colors gives 0 (the first version gave 1)");
+                    Assert.That(copy.Normals[5], Is.EqualTo(new Vector3(5f / 8f - .5f, 1f, 0f)), "a normal of two reads with no third component");
+                });
+            WithMesh(() => ShortMesh("FoliageMeshCopy review colour of one",
+                new[]
+                {
+                    new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+                    new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.Float32, 1),
+                },
+                p => Fill(p, (place, i) => new Tint { Position = place, R = Shade(i, 0) / 255f })),
+                mesh => SameAsTheMeshApi(mesh));
         }
 
         /// <summary>A place of two components: the third is 0, as Mesh.vertices gives it.</summary>
