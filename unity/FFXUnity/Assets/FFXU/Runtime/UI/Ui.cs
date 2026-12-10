@@ -1212,6 +1212,14 @@ namespace FFXU.Runtime.UI
             _saves.Hide();
         }
 
+        /// <summary>
+        /// The relaunch arguments of this run: its kept flags, the game folder when only the welcome named it, and
+        /// the save or the title (lane B220).
+        /// </summary>
+        private static string[] RelaunchArgs(string? savePath, bool classicBook) =>
+            GameStoppedRules.BuildRelaunchArgs(Environment.GetCommandLineArgs(), savePath, classicBook,
+                GameHost.Instance?.GameDirectory, Environment.GetEnvironmentVariable("FFX_GAME_DIR"));
+
         internal void RelaunchWithSave(SaveEntry entry)
         {
             if (entry == null) return;
@@ -1222,7 +1230,7 @@ namespace FFXU.Runtime.UI
                 Stopped.SetStatus(missing);
                 return;
             }
-            var args = GameStoppedRules.BuildRelaunchArgs(Environment.GetCommandLineArgs(), entry.File, entry.Classic);
+            var args = RelaunchArgs(entry.File, entry.Classic);
             var (ok, message) = GameStoppedRules.TryRelaunch(args, RelaunchOverride);
             _saves.Operation(false, message);
             Stopped.SetStatus(message);
@@ -1231,7 +1239,7 @@ namespace FFXU.Runtime.UI
 
         internal void RelaunchToTitle()
         {
-            var args = GameStoppedRules.BuildRelaunchArgs(Environment.GetCommandLineArgs(), null, false);
+            var args = RelaunchArgs(null, false);
             var (ok, message) = GameStoppedRules.TryRelaunch(args, RelaunchOverride);
             Stopped.SetStatus(message);
             if (!ok) Debug.LogWarning($"ffx: return to title: {message}");
