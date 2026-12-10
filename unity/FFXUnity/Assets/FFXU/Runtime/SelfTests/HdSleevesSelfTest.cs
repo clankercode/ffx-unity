@@ -392,7 +392,8 @@ namespace FFXU.Runtime
                 while (Time.realtimeSinceStartupAsDouble < end)
                 {
                     Progress($"{tag}: turning ({i * 30}°)");
-                    yield return null;
+                    // lane B218: count at the end of the frame, after the cloth stepped with this frame's camera and roots
+                    yield return EndOfFrame;
                     frames++;
                     var (seen, driven, skinned, who) = Census();
                     culledSeen += seen; culledDriven += driven; bindPose += skinned;
@@ -436,6 +437,9 @@ namespace FFXU.Runtime
         /// This frame: shown characters the game did not draw (hidden for its camera) that have cloth, how many of those
         /// have every surface on the C# cloth, and surfaces of shown characters with neither cloth (drawn skinned).
         /// </summary>
+        private static readonly HashSet<string> MissedLogged = new();
+        private static readonly WaitForEndOfFrame EndOfFrame = new();
+
         private static (int Seen, int Driven, int Skinned, string Who) Census()
         {
             int seen = 0, driven = 0, skinned = 0;
@@ -450,6 +454,7 @@ namespace FFXU.Runtime
                 if (model == null || model.Cloth.Count == 0 || world.RigView(f.Actor.Slot) is { IsReplacement: true }) continue;
                 if (world.OverrideOf(f.Actor.Slot) is { OwnsRoot: true }) continue;
                 bool all = true, any = false;
+                string? missed = null;
                 foreach (var item in model.Cloth)
                 {
                     if (item.DisplacementGroup != null || item.Renderer == null || !item.Renderer.enabled) continue;
@@ -457,13 +462,22 @@ namespace FFXU.Runtime
                     item.Renderer.GetPropertyBlock(block, item.Submesh);
                     bool on = block.GetVector(baseId).y > .5f;
                     if (!on) skinned++;
-                    if (item.Fallback is not { Running: true }) all = false;
+                    if (item.Fallback is not { Running: true })
+                    {
+                        all = false;
+                        missed ??= $"m{item.Surface.Model}p{item.Surface.Piece} " + (item.Fallback == null ? "no state"
+                            : item.Fallback.Topo == null ? "no topology" : item.Fallback.OffScreen ? "off screen" : "not running");
+                    }
                 }
                 if (!any || f.Actor.Drawn) continue;
-                // off the drawing camera (B35's padded box): the C# cloth is skipped and nobody sees it
-                if (Cloth.SkipsOffScreen(f.Root.Origin)) continue;
+                // off the drawing camera (B35's padded box): the C# cloth is skipped and nobody sees it. Lane B218: the cull's
+                // own decision for this frame (same root, same frustum), not a second test that can disagree with it
+                if (Cloth.SkipsOffScreen(f.Actor.Slot, Time.frameCount)) continue;
                 seen++;
                 if (all) { driven++; who = $"{f.Actor.Model}#{f.Actor.Slot}"; }
+                // review B208: name each character counted but not driven (once per character and reason; B218 kept it)
+                else if (missed != null && MissedLogged.Add($"{f.Actor.Model}#{f.Actor.Slot} {missed}"))
+                    Debug.Log($"ffx selftest hd-sleeves: census miss {f.Actor.Model}#{f.Actor.Slot}: {missed}");
             }
             return (seen, driven, skinned, who);
         }
