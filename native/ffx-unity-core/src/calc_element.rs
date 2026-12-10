@@ -22,7 +22,9 @@
 //! helpers (`0x00835f80`, `Ch_CheckRadian`, `Ch_ElemCalcQuaternion`,
 //! `graphicCharacterInstanceSetSkeletonMatricesRestoreDefault`). Any unusual
 //! layout, non-finite angle, unmapped memory or `FFXU_FAST_CALC_ELEMENT=0`
-//! falls back cleanly to `next` before modifying arena memory.
+//! falls back cleanly to `next` before modifying arena memory; a failed
+//! mid-run game call (quaternion, model 0x66's restore) puts back every byte
+//! written so far before falling back (B205).
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -225,8 +227,10 @@ fn verify_branches(e: &Exec, chr: u32) {
 fn verify(e: &mut Exec, args: &Args, next: Next, chr: u32) -> Ret {
     use crate::fast_verify::Spans;
     // Plant mode (B205, tests only): every calc_element call runs under one lock, so a planted
-    // global or a planted parent is never seen by another character's call; then this call's input
-    // is planted, compared and put back before the real call below.
+    // global or a planted parent is never seen by another character's Ch_CalcElement; then this
+    // call's input is planted, compared and put back before the real call below. Other functions
+    // on other job threads are not under the lock: a planted NO_SKELETON_UPLOAD (DRAW_DETACHED) can
+    // make a concurrent Ch_IdShadeCalc skip one frame's shade work (a test-mode-only perturbation).
     let _plant_lock = crate::fast_verify::plant().then(|| {
         let held = plant::LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plant::maybe_plant(e, args, next, chr);
@@ -529,17 +533,11 @@ enum Fast {
 }
 
 /// Whether `Ch_CalcElement` on this character calls back into the game part way through (an element
-/// with a quaternion matrix, or model 0x66's restore): a failed call there comes after writes, so the
-/// fast path saves what it may write first and puts it back before refusing (B205).
-fn calls_mid_run(arena: &Arena, chr: u32, elems_base: u32, elem_count: usize, uploads: bool, restore: bool) -> bool {
-    if uploads && restore && read_u16(arena, chr) == 0x66 {
-        return true;
-    }
-    (0..elem_count).any(|k| {
-        #[allow(clippy::cast_possible_truncation)]
-        let el = elems_base.wrapping_add((k as u32).wrapping_mul(ELEM_STRIDE));
-        read_u32(arena, el.wrapping_add(0xc8)) == 0 && read_u32(arena, el.wrapping_add(0xcc)) != 0
-    })
+/// with a quaternion matrix and no given matrix, `any_quat`, found by the pre-validation pass; or model
+/// 0x66's restore while uploading): a failed call there comes after writes, so the fast path saves what
+/// it may write first and puts it back before refusing (B205). Ordinary characters pay no extra pass.
+fn calls_mid_run(chr_id: u32, any_quat: bool, uploads: bool, restore: bool) -> bool {
+    any_quat || (uploads && restore && chr_id == 0x66)
 }
 
 /// A game call the fast path makes after it has written (`Ch_ElemCalcQuaternion`,
@@ -589,6 +587,8 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> Fast {
         inst0,
         inst1,
         chr_id,
+        restore_66,
+        any_quat,
     ) = {
         let arena = e.arena();
         if chr == 0
@@ -616,6 +616,8 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> Fast {
         let elem_count = usize::from(read_u16(arena, hdr.wrapping_add(0xa)));
         let mesh_flag = read_u16(arena, hdr.wrapping_add(8));
         let skip_upload = read_u32(arena, no_upload_addr) != 0;
+        // read once: the guard below and the restore call at the end must agree (B205 review)
+        let restore_66 = read_u32(arena, restore_66_addr) != 0;
         let inst0 = read_u32(arena, chr.wrapping_add(0x830));
         let inst1 = read_u32(arena, chr.wrapping_add(0x838));
         let chr_id = u32::from(read_u16(arena, chr));
@@ -648,7 +650,9 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> Fast {
             }
         }
 
-        // Pre-validate every element's pointers, angles and upload slots before writing anything.
+        // Pre-validate every element's pointers, angles and upload slots before writing anything;
+        // note on the way whether one takes `Ch_ElemCalcQuaternion` (the guard below).
+        let mut any_quat = false;
         let ok = SCRATCH.with(|cell| {
             let mut s = cell.borrow_mut();
             s.written.fill(false);
@@ -666,6 +670,7 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> Fast {
                         return false;
                     }
                 } else {
+                    any_quat |= read_u32(arena, el.wrapping_add(0xcc)) != 0;
                     for off in [0xe4u32, 0xe8, 0xec] {
                         let a = read_f32(arena, el.wrapping_add(off));
                         if !a.is_finite()
@@ -704,6 +709,8 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> Fast {
             inst0,
             inst1,
             chr_id,
+            restore_66,
+            any_quat,
         )
     };
     let _ = hdr;
@@ -712,8 +719,7 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> Fast {
     // failed call can put everything back and refuse (the game's function then runs on the same input).
     let guard = {
         let arena = e.arena();
-        let restore = read_u32(arena, restore_66_addr) != 0;
-        if calls_mid_run(arena, chr, elems_base, elem_count, mesh_flag != 0 && !skip_upload, restore) {
+        if calls_mid_run(chr_id, any_quat, mesh_flag != 0 && !skip_upload, restore_66) {
             let mut spans = crate::fast_verify::Spans::default();
             verify_spans(arena, chr, &mut spans);
             spans.save(arena);
@@ -975,8 +981,7 @@ fn try_calc_element(e: &mut Exec, chr: u32) -> Fast {
         });
     }
 
-    if mesh_flag != 0 && !skip_upload && read_u32(e.arena(), restore_66_addr) != 0 && chr_id == 0x66
-    {
+    if mesh_flag != 0 && !skip_upload && restore_66 && chr_id == 0x66 {
         let restore_addr = e.mem().rebase(RESTORE_SKELETON_MATRIX);
         for bone in [0x6bu32, 0x6c] {
             let inst = read_u32(e.arena(), chr.wrapping_add(0x830));
@@ -1034,16 +1039,16 @@ pub(crate) mod plant {
     }
 
     /// The planted variants, in turn order (also the `PLANTED` branch names).
-    pub(crate) const VARIANTS: [&str; 12] = [
+    pub(crate) const VARIANTS: [&str; 13] = [
         "given_world", "given", "given_skip", "quat_1", "quat_half", "quat_0", "quat_skip",
-        "restore_66", "id_206a", "fail_quat", "fail_restore", "restore_66_bone",
+        "restore_66", "id_206a", "fail_quat", "fail_restore", "restore_66_bone", "id_206a_kept",
     ];
 
     pub static PLANTED: Stats = Stats::new(
         "calc_element_planted",
         [
             VARIANTS[0], VARIANTS[1], VARIANTS[2], VARIANTS[3], VARIANTS[4], VARIANTS[5], VARIANTS[6],
-            VARIANTS[7], VARIANTS[8], VARIANTS[9], VARIANTS[10], VARIANTS[11], "", "", "", "",
+            VARIANTS[7], VARIANTS[8], VARIANTS[9], VARIANTS[10], VARIANTS[11], VARIANTS[12], "", "", "",
         ],
     );
 
@@ -1169,7 +1174,13 @@ pub(crate) mod plant {
                 }
                 _ => {}
             }
-            restore_bone = variant == 7 && holds_bone(arena, read_u32(arena, chr.wrapping_add(0x830)), &[0x6b, 0x6c]);
+            // whether the planted run really takes the branch's distinct path: a held bone for the restore,
+            // a bone at or past 0x42 (kept, not uploaded) for model 0x206a
+            let list0 = read_u32(arena, chr.wrapping_add(0x830));
+            let list1 = read_u32(arena, chr.wrapping_add(0x838));
+            restore_bone = (variant == 7 && holds_bone(arena, list0, |b| b == 0x6b || b == 0x6c))
+                || (variant == 8
+                    && (holds_bone(arena, list0, kept_206a) || holds_bone(arena, list1, kept_206a)));
         }
         let mut spans = Spans::default();
         verify_spans(e.arena(), chr, &mut spans);
@@ -1209,7 +1220,7 @@ pub(crate) mod plant {
             spans.restore(e.arena());
             PLANTED.branch(variant, 1);
             if restore_bone {
-                PLANTED.branch(11, 1);
+                PLANTED.branch(if variant == 8 { 12 } else { 11 }, 1);
             }
             PLANTED.record(&what, spans.diff(&fast, &game), spans.len());
         } else {
@@ -1222,26 +1233,45 @@ pub(crate) mod plant {
         true
     }
 
-    /// Whether any mesh of the instance list holds one of `bones` in its index table (entry 1 on,
-    /// as `...RestoreDefault` looks).
-    fn holds_bone(arena: &ffx_host::arena::Arena, list: u32, bones: &[u32]) -> bool {
+    /// A bone model 0x206a's upload keeps (`(bone as i32) >= 0x42`, as `SetSkeletonMatrices`).
+    #[allow(clippy::cast_possible_wrap)]
+    fn kept_206a(bone: u32) -> bool {
+        bone as i32 >= 0x42
+    }
+
+    /// Whether any mesh of the instance list holds a bone `wanted` accepts in its index table (entry
+    /// 1 on, as `...RestoreDefault` looks; entry 0 is a root, never one of these bones in practice).
+    fn holds_bone(arena: &ffx_host::arena::Arena, list: u32, wanted: impl Fn(u32) -> bool) -> bool {
         if list == 0 || !arena.is_mapped(list, 0x14) {
             return false;
         }
         let meshes = read_u32(arena, list) & 0x7fff_ffff;
         let items = read_u32(arena, list.wrapping_add(4));
         let outer = read_u32(arena, list.wrapping_add(0x10));
-        if meshes > super::MAX_MESHES || !arena.is_mapped(outer.wrapping_add(0x14), 4) {
+        if meshes > super::MAX_MESHES
+            || !arena.is_mapped(items, meshes as usize * 4)
+            || !arena.is_mapped(outer.wrapping_add(0x14), 4)
+        {
             return false;
         }
         let tables = read_u32(arena, outer.wrapping_add(0x14));
+        if !arena.is_mapped(tables, meshes as usize * 4) {
+            return false;
+        }
         (0..meshes).any(|i| {
             let inst = read_u32(arena, items.wrapping_add(4 * i));
             let index = read_u32(arena, tables.wrapping_add(4 * i));
+            if !arena.is_mapped(inst, 4) {
+                return false;
+            }
             let skel = read_u32(arena, inst);
+            if !arena.is_mapped(skel.wrapping_add(0x18), 4) {
+                return false;
+            }
             let count = read_u32(arena, skel.wrapping_add(0x18)) & 0x7fff_ffff;
             count <= super::MAX_UPLOAD_JOINTS
-                && (1..count).any(|j| bones.contains(&read_u32(arena, index.wrapping_add(4 * j))))
+                && arena.is_mapped(index, count as usize * 4)
+                && (1..count).any(|j| wanted(read_u32(arena, index.wrapping_add(4 * j))))
         })
     }
 }
@@ -1417,24 +1447,15 @@ mod tests {
     /// is one the fast path guards; the others need no snapshot.
     #[test]
     fn calls_mid_run_names_the_characters_that_need_a_guard() {
-        let arena = Arena::new().unwrap();
-        let base = 0x2200_0000u32;
-        arena.map(base, 0x4000, "mid_run_test").unwrap();
-        let chr = base;
-        let elems = base + 0x1000;
-        write_u32(&arena, chr, 0x0001);
-        assert!(!calls_mid_run(&arena, chr, elems, 3, true, true));
-        // a quaternion matrix on element 2
-        write_u32(&arena, elems + 2 * ELEM_STRIDE + 0xcc, 0x1234);
-        assert!(calls_mid_run(&arena, chr, elems, 3, true, false));
-        // ...but a given matrix wins: the quaternion is never read
-        write_u32(&arena, elems + 2 * ELEM_STRIDE + 0xc8, 0x5678);
-        assert!(!calls_mid_run(&arena, chr, elems, 3, true, false));
+        // an ordinary character: no guard, whatever the flags
+        assert!(!calls_mid_run(0x0001, false, true, true));
+        // an element taking `Ch_ElemCalcQuaternion` (the pre-validation pass found it)
+        assert!(calls_mid_run(0x0001, true, true, false));
+        assert!(calls_mid_run(0x0001, true, false, false));
         // model 0x66 restores only while uploading with the flag set
-        write_u32(&arena, chr, 0x0066);
-        assert!(calls_mid_run(&arena, chr, elems, 3, true, true));
-        assert!(!calls_mid_run(&arena, chr, elems, 3, false, true));
-        assert!(!calls_mid_run(&arena, chr, elems, 3, true, false));
+        assert!(calls_mid_run(0x0066, false, true, true));
+        assert!(!calls_mid_run(0x0066, false, false, true));
+        assert!(!calls_mid_run(0x0066, false, true, false));
     }
 
     /// B205: a failed mid-run call puts back every byte the fast path wrote and refuses, so the
