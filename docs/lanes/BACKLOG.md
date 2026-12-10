@@ -798,7 +798,10 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   into one fire: 6 torch fires for 18 cards. Now Candle (18), `FireRule.OneFirePerEntry` + `FireCatalogue.StacksWith`
   shared by the runtime and the census; census over 38 rooms: only guad06 changes; owner save 217: 18 drawn, 0
   doubled (lead checked the pictures). 76/76, sweep 3/3. Follow-up: a test that drives FireRuntime's merge loop.
-- **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). Not started.
+- **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). The lead's look: hard-edged strand
+  cards with dark wedge gaps, the lower layer much darker; likely the `ALPHA_ENABLED` hair cards drawn opaque with
+  the alpha cut (see "Character `ALPHA_ENABLED` materials blend as the game does"). → **lane B225 `hair-blend`**
+  (glm-5.4; brief `docs/lanes/briefs/B225-hair-blend.md`).
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
 
