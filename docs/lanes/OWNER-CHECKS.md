@@ -1610,6 +1610,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Walk a field room with many pyreflies (Zanarkand): same look, smooth frame rate.
      Result:
 
+207. **Esc after switching windows** (B212 esc-movie, f3ff5ea9).
+     - During a movie or a cutscene, switch to another window and back, then press Esc once: the PC menu opens on
+       the first press (before, the first Esc after a focus change could open nothing).
+     - With the game's window unfocused, type in another app: the game must not move or react.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
