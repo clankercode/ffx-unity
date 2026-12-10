@@ -317,6 +317,53 @@ namespace FFXU.Tests
             Assert.That(e.CustomizeRefused, Is.True, "no empty slot");
         }
 
+        private static ExtraMenusState CustomizeGear()
+        {
+            var st = new ExtraMenusState();
+            st.Flags = ExtraMenusState.FlagOpen;
+            st.Slot = ExtraMenusState.SlotCustomize;
+            st.Focus = ExtraMenusState.FocusCustomizeGear;
+            st.KaizouState = 2;
+            st.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 2 };
+            st.RowCount = 3;
+            for (int i = 0; i < 3; i++)
+                st.Rows[i] = new ExtraMenusRow { Id = (ushort)(10 + i), Kind = 1, Flags = ExtraMenusRow.FlagGear, GearName = (ushort)(0x40 + i) };
+            var e = ExtraMenusRowExt.Empty; // a celestial weapon
+            e.A0 = 0x8000; e.Slots = 4; e.GearFlags = 4; e.EquippedBy = 1;
+            st.RowExt[0] = e;
+            e = ExtraMenusRowExt.Empty; // both of its two slots are taken
+            e.A0 = 0x8001; e.A1 = 0x8002; e.Slots = 2;
+            st.RowExt[1] = e;
+            e = ExtraMenusRowExt.Empty; // one of four taken
+            e.A0 = 0x8003; e.Slots = 4;
+            st.RowExt[2] = e;
+            return st;
+        }
+
+        [Test]
+        public void APieceTheGameWontCustomiseIsGreyedAndStillTakesItsClick()
+        {
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(CustomizeGear(), Snap(1u << 9), new Text(), classic: false);
+            var gear = page.Model.Gear;
+            Assert.That(gear.Count, Is.EqualTo(3));
+            Assert.That(gear.TrueForAll(r => r.Enabled), Is.True, "greyed gear still takes its click: the game answers with its notice");
+            Assert.That(new[] { gear[0].Greyed, gear[1].Greyed, gear[2].Greyed },
+                Is.EqualTo(new[] { true, true, false }), "a celestial weapon and a piece with no empty slot");
+            for (int i = 0; i < 3; i++)
+                Assert.That(page.GearList.RowElement(i).ClassListContains("xm-row-disabled"), Is.EqualTo(gear[i].Greyed));
+            Assert.That(page.Driver.Busy, Is.False);
+            Assert.That(page.Driver.ClickRow(gear[0].GameIndex, page.Situation, 0), Is.True, "the row's click reaches the game's cursor");
+
+            // a row the game would only buzz (an ability the party is short of) is greyed and doesn't confirm
+            using var abilities = new CustomizePage(new VisualElement(), null);
+            abilities.RenderStaged(CustomizeList(), Snap(1u << 9), new Text(), classic: false);
+            var rows = abilities.Model.Abilities;
+            Assert.That(new[] { rows[0].Greyed, rows[1].Greyed, rows[2].Greyed }, Is.EqualTo(new[] { false, true, false }));
+            Assert.That(new[] { rows[0].Enabled, rows[1].Enabled, rows[2].Enabled }, Is.EqualTo(new[] { true, false, true }));
+        }
+
         [Test]
         public void AnAeonClickFlipsWithTheShoulders()
         {
