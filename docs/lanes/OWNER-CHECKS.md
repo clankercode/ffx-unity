@@ -1670,6 +1670,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        log's lines with "no picture" if that happens.
      Result:
 
+215. **The back of Yuna's hair** (B225 hair-blend, e4bc37f1). guad06 (Guadosalam mansion's Great Hall),
+     Remastered, free camera behind and above Yuna, standard and high-detail models: the hair edges should be soft,
+     with no hard sawtooth points or dark gaps between the layers, and the hair no darker than before. With hair sway
+     on, say whether a horizontal seam still shows at the back of the high-detail hair (a known follow-up). Also
+     glance at Tidus and other characters in battle: hair and card-made parts should blend, with their ground
+     shadows.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

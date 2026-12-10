@@ -803,6 +803,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   the alpha cut (see "Character `ALPHA_ENABLED` materials blend as the game does"). → **lane B225 `hair-blend`**
   (glm-5.4; brief `docs/lanes/briefs/B225-hair-blend.md`). B225 (2026-12-11) put the rule in (`ClassicMaterials.IsCharacterCard`, dev-tools "Character cards"; 12 tests, sweep 3/3 exact) with before/after close-ups in its `.scratch/hair-blend/sheets/` for the lead to read. The rule reaches the field and battle (pose and portrait dumps list every card blended), cost is flat and the sweep holds.
 Open after it: with hair sway on, the lead still reads a horizontal seam at the back of the high-detail hair (entry "HD hair sway seam", below).
+  **Landed e4bc37f1** (2026-12-11; glm-5.4 high review: land with follow-ups, 4 fixes: the close-up camera faced
+  the face from "behind" (models face -z of their root), lenses back at queue 3100, cards cast shadows again,
+  a cloth-copy test; EditMode 127/0/4, sweep 3/3). Lead read the true behind-and-above sheet
+  (`rv-owner-back-above.png`): the HD back hair's dark gaps and specks are gone, strand ends soft, not darker.
+  Follow-ups: hair cards shadow the hair (below); sway-on frames 0-14 after a camera cut 15 % darker in the
+  after player (cause not found); the in-player mesh facing read is weak; cards get no SSAO or depth (real
+  alpha-to-coverage under MSAA would give both); the HD sway seam (below).
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
 
