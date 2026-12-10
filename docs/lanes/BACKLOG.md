@@ -801,7 +801,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
 - **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). The lead's look: hard-edged strand
   cards with dark wedge gaps, the lower layer much darker; likely the `ALPHA_ENABLED` hair cards drawn opaque with
   the alpha cut (see "Character `ALPHA_ENABLED` materials blend as the game does"). → **lane B225 `hair-blend`**
-  (glm-5.4; brief `docs/lanes/briefs/B225-hair-blend.md`).
+  (glm-5.4; brief `docs/lanes/briefs/B225-hair-blend.md`). B225 (2026-12-11) put the rule in (`ClassicMaterials.IsCharacterCard`, dev-tools "Character cards"; 12 tests, sweep 3/3 exact) with before/after close-ups in its `.scratch/hair-blend/sheets/` for the lead to read. Open after it: the back of her hair in Remastered still reads 38 against 41 with SSAO off, as before the rule, and the battle portrait's material dump still lists her card draws opaque with the cut.
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
 
@@ -2004,7 +2004,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens was a solid block. B40 blends the 12 glass materials
   only; her eyes show through a tinted lens in both looks. Still to see: the goggles-off moment after Klikk (needs a
   save after the fight; `--pose-fight` stops at window 64).
-- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05). 98 of 276 character
+- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done for the field by B225: dev-tools "Character cards". Left: battle models, and a sweep picture check in a room with characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
   materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),
   some fiends and weapons. The game draws them in its blended Transparent pass (SRC_ALPHA, INV_SRC_ALPHA, depth
   write, cut at `AlphaThreshold`); FFXU (and gd-ffx) draws them opaque with the alpha test, and B40 blends only the
