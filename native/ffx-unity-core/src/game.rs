@@ -599,7 +599,9 @@ impl Game {
             return self.fail("game is not running or has not booted");
         };
         self.bridge.audio.set_muted(enabled);
-        shared.clock.set_frame_interval(enabled.then_some(0.0));
+        // an interval of 0 is one millisecond a frame on the virtual clock (lane B222): there the game's own interval
+        // (one vsync, 1/59.94 s) stays, so each update still moves game time by a frame
+        shared.clock.set_frame_interval((enabled && shared.clock.is_real()).then_some(0.0));
         shared.clock.set_vsync(enabled.then_some(false));
         true
     }
@@ -950,6 +952,11 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
     }));
 }
 
+/// Lane B222: `FFXU_VIRTUAL_CLOCK=1` runs the game on ffx-host's virtual clock (a test seam; the player never sets it).
+fn virtual_clock_requested() -> bool {
+    std::env::var("FFXU_VIRTUAL_CLOCK").is_ok_and(|v| v == "1")
+}
+
 fn run_game(
     exe: PathBuf,
     documents: PathBuf,
@@ -965,8 +972,9 @@ fn run_game(
             no_record: true,
             ..Default::default()
         },
-        // lane N3: the audit's runs step game time by the updates alone
-        real_clock: !crate::world_audit::enabled(),
+        // lane N3: the audit's runs step game time by the updates alone; lane B222: so do the tests that set
+        // `FFXU_VIRTUAL_CLOCK=1` (the fast-paths battle A/B), whose runs must not depend on the host's load
+        real_clock: !crate::world_audit::enabled() && !virtual_clock_requested(),
         skip_opening: !native_opening,
         ..Default::default()
     };
