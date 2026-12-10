@@ -20,12 +20,15 @@ namespace FFXU.Runtime.Effects
         internal readonly EffectView Effects = new();
         internal readonly FrameStats EffectCpu = new(), ClothCpu = new();
         internal long AllocatedBytes { get; private set; }
+        /// <summary>Lane B194: bytes the cloth part of the tick allocated (-1 = not measurable).</summary>
+        internal long ClothAllocatedBytes { get; private set; }
         private EffectsTest _test;
         private Remaster.RemasterRuntime _remaster; // lane R1: recreated effects
         internal Remaster.RemasterRuntime RemasterFx => _remaster;
         private long _decoded = -1;
         private int _capture = -1, _pending = -1, _models = -1;
         private int _clothActorRev = -1, _clothLookRev = -1, _clothDetailRev = -1;
+        private bool _clothOwnCamera;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -68,21 +71,26 @@ namespace FFXU.Runtime.Effects
                 Effects.Tick(s);
             }
             long mid = Stopwatch.GetTimestamp();
+            long clothAlloc = AllocCounter.TotalBytes();
             int actorRev = world.ActorClothRevision;
             int lookRev = Looks.LiveLook.Revision;
             int detailRev = Looks.ModelDetail.ModelDetailSettings.Revision;
+            bool ownCamera = GameStateView.OwnCamera;
             bool clothRebuild = ClothView.NeedsRebuild(
                 _pending, world.ModelsPending,
                 _models, world.Posed.Models,
                 _clothActorRev, actorRev,
                 _clothLookRev, lookRev,
-                _clothDetailRev, detailRev);
+                _clothDetailRev, detailRev,
+                _clothOwnCamera, ownCamera);
             if (Cloth.Tick(host.Game, view, world, clothRebuild))
             {
                 _pending = world.ModelsPending; _models = world.Posed.Models;
                 _clothActorRev = actorRev; _clothLookRev = lookRev; _clothDetailRev = detailRev;
+                _clothOwnCamera = ownCamera;
             }
             long end = Stopwatch.GetTimestamp();
+            ClothAllocatedBytes = AllocCounter.Since(clothAlloc);
             AllocatedBytes = AllocCounter.Since(alloc);
             EffectCpu.Add((float)((mid-start)/(double)Stopwatch.Frequency));
             ClothCpu.Add((float)((end-mid)/(double)Stopwatch.Frequency));

@@ -134,5 +134,23 @@ Shader "FFXU/Look/WaterVisibility"
             }
             ENDHLSL
         }
+
+        Pass // 4: lane B204 dev-only probe of URP per-camera globals active during MirrorPass (4x1 RGBAFloat)
+        {
+            Name "MirrorGlobalsProbe"
+            HLSLPROGRAM
+            #pragma vertex VertQuad
+            #pragma fragment Frag
+            #pragma target 3.5
+            float4 Frag(VaryingsQuad i) : SV_Target
+            {
+                int px = (int)i.positionCS.x;
+                if (px == 0) return _ScaledScreenParams;
+                if (px == 1) return _ScreenParams;
+                if (px == 2) return float4(_ProjectionParams.x, _ProjectionParams.y, _GlobalMipBias.x, unity_OrthoParams.w);
+                return float4(_Time.y, _ZBufferParams.z, _ZBufferParams.w, _GlobalMipBias.y);
+            }
+            ENDHLSL
+        }
     }
 }

@@ -710,6 +710,8 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(AmbientId, StudioAmbient);
             cmd.SetGlobalVectorArray(LightColours, StudioColours);
+            // lane B207: the room's see-through circle and 2D scenery clip are not this stage's
+            var roomClip = OffscreenRoomClip.Begin(cmd);
             _drawnMask = _outlined = _shrunkMask = 0;
             _forcedSkinsPrev.Clear();
             for (int i = 0; i < _forcedSkins.Count; i++) _forcedSkinsPrev.Add(_forcedSkins[i]);
@@ -731,6 +733,7 @@ namespace FFXU.Runtime.UI.Battle
             cmd.SetGlobalFloat(LinearOut, 0);
             cmd.SetGlobalVector(FogId, fog);
             cmd.SetGlobalVector(AmbientId, ambient);
+            OffscreenRoomClip.End(cmd, in roomClip);
             if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
             if (DrawnLast == 0) return;
@@ -1016,7 +1019,8 @@ namespace FFXU.Runtime.UI.Battle
             // a face is clipped at the front of its picture's sphere: an arm, a talon or a wing held before it is not
             // drawn (closer, at the part's own reach, cuts into the head: a part's box is wider than the face)
             float near = c.Close > 0 ? Mathf.Max(distance * .2f, distance - c.Radius) : distance * .2f;
-            var projection = Matrix4x4.Perspective(Fov, 1, near, distance * 2.5f);
+            float far = distance * 2.5f;
+            var projection = Matrix4x4.Perspective(Fov, 1, near, far);
             int csize = PortraitOutlineMask.RenderSize(c.Size, CanvasSlot, isMonster);
             c.CanvasSize = csize;
             var at = CanvasAt(cell);
@@ -1025,7 +1029,9 @@ namespace FFXU.Runtime.UI.Battle
             cmd.EnableScissorRect(slotRect);
             if (isMonster) Tone(cmd, ref c, cell, now);
             cmd.ClearRenderTarget(true, true, PortraitOutlineMask.BackdropClearColor(isMonster ? c.Back : PartyBack));
-            cmd.SetViewProjectionMatrices(view, projection);
+            var globals = OffscreenCameraGlobals.Perspective(view, projection, eye, near, far,
+                _canvas!.width, _canvas.height, _canvasMsaa);
+            OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
             // the lights go with the camera (a direction points from the surface to its light)
             Vector3 right = Vector3.Cross(Vector3.up, c.Direction).normalized;
             _studioDirs[0] = (c.Direction + .45f * Vector3.up + .40f * right).normalized;

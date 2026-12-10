@@ -812,7 +812,13 @@ namespace FFXU.Runtime.RoomMap
             _targets[0] = t.Scene.colorBuffer; _targets[1] = t.Aux.colorBuffer;
             cmd.SetRenderTarget(_targets, t.Scene.depthBuffer);
             cmd.SetViewport(viewport);
-            cmd.SetViewProjectionMatrices(view, projection);
+            float near = Mathf.Max(1f, f.Pose.Distance * .04f);
+            float far = f.Pose.Distance + Mathf.Max(f.Extent, 100f) * 3f + 500f;
+            var globals = OffscreenCameraGlobals.Perspective(view, projection, f.Pose.Eye, near, far,
+                t.Scene.width, t.Scene.height, msaaSamples: 1);
+            OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
+            // lane B207: the room's see-through circle and 2D scenery clip are not the map's
+            var roomClip = OffscreenRoomClip.Begin(cmd);
             _slab = RoomParts == 0;
             if (_slab)
             {
@@ -847,6 +853,7 @@ namespace FFXU.Runtime.RoomMap
             if (!_slab && _floorMesh != null) cmd.DrawMesh(_floorMesh, Matrix4x4.identity, _floor, 0, 0);
             if (_rimMesh != null) cmd.DrawMesh(_rimMesh, Matrix4x4.identity, _rim, 0, 0);
             if (_gateMesh != null) cmd.DrawMesh(_gateMesh, Matrix4x4.identity, _gate, 0, 0);
+            OffscreenRoomClip.End(cmd, in roomClip);
             Graphics.ExecuteCommandBuffer(cmd);
 
             t.BaseViewProjection = projection * view;
