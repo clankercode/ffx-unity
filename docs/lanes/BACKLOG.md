@@ -783,6 +783,11 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).
+  **Landed dc8b3aeb** (B224, owner check 212; Sonnet-medium review: land, no fixes). Cause: guad06 catalogued as
+  Torch, and the stacked-half merge (same program within 3 u) chained each candelabra's three wicks (2.4 u apart)
+  into one fire: 6 torch fires for 18 cards. Now Candle (18), `FireRule.OneFirePerEntry` + `FireCatalogue.StacksWith`
+  shared by the runtime and the census; census over 38 rooms: only guad06 changes; owner save 217: 18 drawn, 0
+  doubled (lead checked the pictures). 76/76, sweep 3/3. Follow-up: a test that drives FireRuntime's merge loop.
 - **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). Not started.
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
