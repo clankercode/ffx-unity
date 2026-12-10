@@ -41,6 +41,10 @@ namespace FFXU.Runtime
     /// <c>--pose-clip=N</c> (lane B40, with <c>--pose-closeup</c> and <c>--pose-shots</c>): the first close-up also keeps
     /// N frames at 60 fps (every drawn frame, <c>clip-*/NNNN.png</c> and <c>clip.csv</c> with each frame's update and real
     /// time), the camera turning half way round the head from the front, while the game plays on.
+/// <c>--pose-closeup-turn=DEG</c> (lane B225) starts the stills and the clip that far round the head from the front
+/// (180: behind); <c>--pose-closeup-lift=P</c> lifts the camera by that share of its distance (50: 27 degrees down, the
+/// owner's free camera); <c>--pose-closeup-distance=P</c> sets the distance as a share of the height and
+/// <c>--pose-closeup-sweep=DEG</c> how far the clip turns. The clip's JPEG rows come bottom first (flip them to read).
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
@@ -99,6 +103,11 @@ namespace FFXU.Runtime
         // --pose-clip-still (the close-up clip holds its camera still in front instead of turning)
         // lane B203: --pose-spikes-all extends SpikeCensus to all drawn actors (field + battle, party/HD/retargeted)
         private bool _idle, _clipStill, _spikesAll;
+        // lane B225: --pose-closeup-turn=DEG (the close-up starts that far round the head from the front; 180 is behind),
+        // --pose-closeup-lift=P (the camera that share of its distance above the head; 50 looks down 27 degrees, the
+        // owner's free camera), --pose-closeup-distance=P (the distance as a share of the character's height) and
+        // --pose-closeup-sweep=DEG (how far the clip turns from there)
+        private int _closeTurn, _closeSweep = 180, _closeDistance = 60, _closeLift = 10;
         private readonly Queue<string> _battles = new();
         private int _battlesDone, _battlesSkipped;
         private readonly SelfTestProgress _stall = new("Pose");
@@ -128,6 +137,10 @@ namespace FFXU.Runtime
             _spikesAll = GameSettings.Flag("pose-spikes-all");
             _idle = GameSettings.Flag("pose-idle");
             _clipStill = GameSettings.Flag("pose-clip-still");
+            _closeTurn = GameSettings.Int("pose-closeup-turn", 0);
+            _closeSweep = GameSettings.Int("pose-closeup-sweep", 180);
+            _closeDistance = Mathf.Clamp(GameSettings.Int("pose-closeup-distance", 60), 10, 1000);
+            _closeLift = Mathf.Clamp(GameSettings.Int("pose-closeup-lift", 10), -50, 200);
             foreach (var part in (GameSettings.Arg("pose-battles") ?? "").Split(';'))
                 if (part.Split(',').Length == 3) _battles.Enqueue(part.Trim());
             if (_battle == null && _battles.Count > 0) _battle = _battles.Dequeue();
@@ -443,19 +456,46 @@ namespace FFXU.Runtime
                 var facing = model.Root.transform.forward; facing.y = 0;
                 if (facing.sqrMagnitude < 1e-6f) facing = Vector3.forward;
                 facing.Normalize();
-                float distance = h * .6f;
+                float distance = h * _closeDistance * .01f;
                 // lane B191: a still clip frames the whole body from its front quarter (every vertex in view)
                 if (_clipStill) { head = bounds.center; facing = Quaternion.AngleAxis(50f, Vector3.up) * facing; distance = bounds.extents.magnitude * 3.4f; }
+                // lane B225: what the close-up draws, one line per renderer, so the picture can be read against the
+                // material rule (blend, cut, queue, the card variant, the shadow caster)
+                int srcId = Shader.PropertyToID("_SrcBlend"), dstId = Shader.PropertyToID("_DstBlend"), cutId = Shader.PropertyToID("_AlphaThreshold");
+                foreach (var part in model.Parts)
+                {
+                    if (part.Renderer == null || !part.Renderer.enabled || part.Renderer.sharedMaterials.Length == 0) continue;
+                    var sb = new System.Text.StringBuilder(160);
+                    foreach (var m in part.Renderer.sharedMaterials)
+                    {
+                        if (m == null) { sb.Append(" [null]"); continue; }
+                        float src = m.HasProperty(srcId) ? m.GetFloat(srcId) : -1, dst = m.HasProperty(dstId) ? m.GetFloat(dstId) : -1;
+                        float cut = m.HasProperty(cutId) ? m.GetFloat(cutId) : -1;
+                        sb.Append($" [{m.shader.name} b={src:0}/{dst:0} cut={cut:F2} q{m.renderQueue}")
+                          .Append(m.IsKeywordEnabled("FFX_CHAR_GLASS") ? " GLASS" : "").Append(m.GetShaderPassEnabled("ShadowCaster") ? " casts" : "").Append(']');
+                    }
+                    Debug.Log($"ffx pose: close-up materials {a.Model}: {sb}");
+                }
                 StartCoroutine(CloseUpShots(world, head, facing, distance, $"closeup-{a.Model}-{++_shots:00}", s.Update));
                 return;
             }
         }
+        /// <summary>
+        /// Lane B225: where the close-up camera stands for <paramref name="turn"/> degrees round the head from the way the
+        /// character faces (0 in front, 180 behind), lifted by <paramref name="lift"/> of its <paramref name="distance"/>.
+        /// </summary>
+        internal static Vector3 CloseUpFrom(Vector3 head, Vector3 facing, float distance, float turn, float lift) =>
+            head + Quaternion.AngleAxis(turn, Vector3.up) * facing * distance + Vector3.up * distance * lift;
+
         private IEnumerator CloseUpShots(StateView3D world, Vector3 head, Vector3 facing, float distance, string name, uint update)
         {
             _closing = true;
-            foreach (var (side, sign) in new[] { ("front", 1f), ("back", -1f) })
+            float start = _clipStill ? 0f : _closeTurn, lift = _clipStill ? .1f : _closeLift * .01f;
+            // the two stills: from the start angle and from its opposite (from the front as before; else named by angle)
+            foreach (float turn in new[] { start, start + 180f })
             {
-                world.CloseUp = (head + facing * (sign * distance) + Vector3.up * distance * .1f, head);
+                string side = start == 0f ? (turn == 0f ? "front" : "back") : $"t{turn % 360f:000}";
+                world.CloseUp = (CloseUpFrom(head, facing, distance, turn, lift), head);
                 yield return null; yield return null;
                 yield return new WaitForEndOfFrame();
                 string file = Path.Combine(Path.GetFullPath(_shotDir!), $"{name}-{side}.png");
@@ -474,9 +514,8 @@ namespace FFXU.Runtime
                 csv.WriteLine("frame,update,real_time_s");
                 for (int k = 0; k < frames; k++)
                 {
-                    float turn = _clipStill ? 0f : Mathf.PI * k / Math.Max(1, frames - 1);
-                    var around = Quaternion.AngleAxis(turn * Mathf.Rad2Deg, Vector3.up) * facing;
-                    world.CloseUp = (head + around * distance + Vector3.up * distance * .1f, head);
+                    float turn = start + (_clipStill ? 0f : _closeSweep * k / Math.Max(1, frames - 1));
+                    world.CloseUp = (CloseUpFrom(head, facing, distance, turn, lift), head);
                     yield return new WaitForEndOfFrame();
                     // read back on the GPU and encode off the main thread, so keeping a frame does not stall the next
                     var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
