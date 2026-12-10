@@ -1479,7 +1479,9 @@ and room). Grouped by cause; started lanes first.
 - **Classic subtitles the same as Remastered** (owner, 2026-12-10 13:5x: "the subtitles for classic view should be the
   same as those for remastered view"). **Lane B216 `classic-subtitles`** (glm-5.4; brief
   `docs/lanes/briefs/B216-classic-subtitles.md`): B200's heavy style, B154's band and B167's name gap apply in both
-  looks.
+  looks. **Landed 5582c41a** (e3458813; agy Neon review: land, no fixes; 13/13 style lines equal, 126/126 tests,
+  cost flat, sweep 3/3); owner check 204. Nits: the `MessageView.cs:1645` comment still says "(Remastered bare
+  lines)"; `BlitzSelfTest.cs:918-920` samples `gcLast` before its warm-up frame.
 
 ## Effects
 

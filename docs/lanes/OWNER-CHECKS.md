@@ -1320,8 +1320,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Subtitles, examine prompts, blitzball and battle tutorial/boss lines are clear semibold text with a thin dark
        outline and shadow. Try luca01 ("Datto…"), a dark room (Bevelle), Japanese text, the first Besaid tutorial.
      - Is it readable on bright and dark scenes? Settings › Interface › "Subtitle background" brings the band back
-       (Remastered only).
-     - Classic now uses the semibold face too: keep it, or should Classic keep the regular weight?
+       (in both looks since B216).
+     - Classic now uses the same bold face as Remastered (B216, your request 2026-12-10; check 204).
      Result:
 
 172. **Destination arrow and bug reports over the map** (B183 minimap-2, d1eb6f89; build 107). Your reports
@@ -1481,7 +1481,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Letters are bold with a full white face, a thin dark stroke outside only and no shadow; the button key keeps a
        light see-through pill with no black side borders.
      - Settings › Interface › "Subtitle background" still adds the dark band in Remastered.
-     - F7 to Classic: the previous outlined, shadowed look.
+     - F7 to Classic: since B216 (check 204), the same bold subtitles as Remastered.
 
 189. **Hair stays rooted on the scalp** (B198 hair-roots, 0d8d9e22; build 112). Your report genk16_a (Rikku's
      fringe bobbing at its base in battle).
@@ -1589,6 +1589,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        skirt and Lulu's dress and braids hang and swing like the game's own cloth, not looser.
      - Cut to a cutscene and re-enter a room: no freeze while the cloth settles (was 250-330 ms, now 4-12 ms).
      - Try Wakka in Besaid (kami01) at ×1, ×2 and ×4.
+
+204. **Classic subtitles the same as Remastered** (B216 classic-subtitles, 5582c41a). Your request 2026-12-10.
+     - In Classic, a voiced cutscene (Luca luca01, Datto) and a battle line: bold letters with a full white face
+       and a thin dark stroke outside, and the same gap after the speaker's name as in Remastered.
+     - Press F7 while a line is up: the subtitle does not change at all.
+     - Settings › Interface › "Subtitle background" adds the soft band in Classic too.
+     Result:
 
 ## Done
 
