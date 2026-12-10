@@ -120,6 +120,12 @@ namespace FFXU.Interop
             try { return ParseArray<CharacterPoint>(ReadText((b, n) => ffxu_classic_character_points(_game, name, b, n))); }
             catch (EntryPointNotFoundException) { return Array.Empty<CharacterPoint>(); }
         }
+        /// <summary>Lane B208: model <paramref name="name"/>'s per-strand PS2 cloth parameters (empty without the archive or an older library).</summary>
+        public ClothStrandParam[] ClassicClothParams(string name)
+        {
+            try { return ParseArray<ClothStrandParam>(ReadText((b, n) => ffxu_classic_cloth_params(_game, name, b, n))); }
+            catch (EntryPointNotFoundException) { return Array.Empty<ClothStrandParam>(); }
+        }
         public string ClassicTextureUses(string level) => ReadText((b, n) => ffxu_classic_texture_uses(_game, level, b, n));
         public string ClassicMapGameData(string level) => ReadText((b, n) => ffxu_classic_map_game_data(_game, level, b, n));
         public string[] ClassicEffectSwitches(string effect, string[] names) => WithUtf8List(names, p => ParseArray<string>(ReadText((b, n) => ffxu_classic_effect_switches(_game, effect, p, (uint)p.Length, b, n))));

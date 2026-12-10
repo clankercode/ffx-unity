@@ -81,6 +81,34 @@ pub struct Point {
     pub offset: [f32; 3],
 }
 
+/// Lane B208: per-strand cloth simulation parameters from a character's PS2 `.chr`
+/// model header (`Sg_ClothStep`, `0x24`-byte strand entries at `model + 0x1c`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClothStrandParams {
+    /// PS2 model index (`ffx_cloth[0]`).
+    pub model: u16,
+    /// Cloth strand index within the PS2 model (`ffx_cloth[1] % 100`).
+    pub strand: u16,
+    /// Gravity/lift force per tick (`s + 4`, PS2 units: 1000 = 1 bind unit).
+    pub gravity: f32,
+    /// Velocity retention per 30 Hz tick (`s + 0x18`, in `0..=1`).
+    pub damping: f32,
+    /// Fixed (pinned) point count (`s + 0`).
+    pub fixed_pts: u16,
+    /// Total simulated point count (`s + 0x1c`).
+    pub total_pts: u16,
+    /// Bone-attached anchor point count (`s + 0x13`).
+    pub anchors: u8,
+    /// Collision shape reference count (`s + 0x12`).
+    pub collisions: u8,
+    /// Max-length rod count (kinds 1 + 2: tension only, free to fold/compress).
+    pub max_rods: u16,
+    /// Min-length rod count (kinds 3 + 4: anti-collapse).
+    pub min_rods: u16,
+    /// Fixed-length rod count (kinds 5 + 6: stiff in stretch and compression).
+    pub fix_rods: u16,
+}
+
 /// The model name's kind and `chr/` folder, `None` for another name.
 fn kind_of(name: &str) -> Option<(&'static str, &'static str)> {
     let c = name.chars().next()?;
@@ -134,6 +162,126 @@ pub fn points_in(chr: &[u8]) -> Vec<Point> {
             })
         })
         .collect()
+}
+
+/// Counts max (1/2), min (3/4), and fixed (5/6) rod constraints in a strand's rod table.
+fn count_strand_rods(chr: &[u8], mut r: usize) -> (u16, u16, u16) {
+    let i16_at = |o: usize| -> Option<i16> {
+        Some(i16::from_le_bytes(chr.get(o..o + 2)?.try_into().ok()?))
+    };
+    let (mut max_rods, mut min_rods, mut fix_rods) = (0u16, 0u16, 0u16);
+    for _ in 0..64 {
+        let (Some(kind), Some(rn_i)) = (i16_at(r), i16_at(r + 2)) else { break };
+        if kind == 0 || !(0..=4096).contains(&rn_i) {
+            break;
+        }
+        let rn = rn_i.cast_unsigned();
+        let next_r = r.saturating_add(0xc).saturating_add(usize::from(rn) * 12);
+        if next_r > chr.len() {
+            break;
+        }
+        match kind {
+            1 | 2 => max_rods = max_rods.saturating_add(rn),
+            3 | 4 => min_rods = min_rods.saturating_add(rn),
+            5 | 6 => fix_rods = fix_rods.saturating_add(rn),
+            _ => {}
+        }
+        r = next_r;
+    }
+    (max_rods, min_rods, fix_rods)
+}
+
+/// Lane B208: the per-strand cloth parameters in a PS2 `.chr` archive
+/// (`Ch_ModelMapping` / `Sg_ClothStep`); empty when the archive has none or is older
+/// than model version `0x1314` (24-byte model entries without a cloth table).
+#[must_use]
+pub fn cloth_params_in(chr: &[u8]) -> Vec<ClothStrandParams> {
+    let u16_at = |o: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(chr.get(o..o + 2)?.try_into().ok()?))
+    };
+    let i16_at = |o: usize| -> Option<i16> {
+        Some(i16::from_le_bytes(chr.get(o..o + 2)?.try_into().ok()?))
+    };
+    let u32_at = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(chr.get(o..o + 4)?.try_into().ok()?))
+    };
+    let f32_at = |o: usize| -> Option<f32> {
+        Some(f32::from_le_bytes(chr.get(o..o + 4)?.try_into().ok()?))
+    };
+
+    let (Some(self_ptr), Some(entry_count), Some(e0)) = (u32_at(0), u32_at(4), u32_at(0x10)) else {
+        return Vec::new();
+    };
+    if entry_count == 0 || entry_count > 64 || e0 == 0 || e0 < self_ptr {
+        return Vec::new();
+    }
+    let hdr = (e0 - self_ptr) as usize;
+    let (Some(h_self), Some(ver), Some(m_count)) = (u32_at(hdr), u16_at(hdr + 4), u16_at(hdr + 6)) else {
+        return Vec::new();
+    };
+    if ver < 0x1314 || m_count == 0 || m_count > 64 {
+        return Vec::new();
+    }
+    let hptr = |off: usize| -> Option<usize> {
+        let v = u32_at(off)?;
+        if v == 0 || v < h_self {
+            return None;
+        }
+        let res = hdr.checked_add((v - h_self) as usize)?;
+        (res <= chr.len()).then_some(res)
+    };
+    let Some(mtbl) = hptr(hdr + 0x10) else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for mi in 0..usize::from(m_count) {
+        let e = mtbl.saturating_add(mi * 40);
+        let Some(c_count) = u16_at(e + 0x18) else { break };
+        if c_count == 0 || c_count > 128 {
+            continue;
+        }
+        let Some(ctbl) = hptr(e + 0x1c) else { continue };
+        for ci in 0..usize::from(c_count) {
+            let s = ctbl.saturating_add(ci * 0x24);
+            if s.saturating_add(0x24) > chr.len() {
+                break;
+            }
+            let (Some(fixed_i), Some(grav), Some(damp), Some(pts_i)) =
+                (i16_at(s), f32_at(s + 4), f32_at(s + 0x18), i16_at(s + 0x1c))
+            else {
+                break;
+            };
+            if !grav.is_finite()
+                || !(0.0..=5000.0).contains(&grav)
+                || !damp.is_finite()
+                || !(0.0..=1.0).contains(&damp)
+                || pts_i <= 0
+                || fixed_i < 0
+            {
+                continue;
+            }
+            let collisions = chr[s + 0x12].cast_signed().max(0).cast_unsigned();
+            let anchors = chr[s + 0x13].cast_signed().max(0).cast_unsigned();
+            let (max_rods, min_rods, fix_rods) = hptr(s + 0xc)
+                .map_or((0, 0, 0), |r| count_strand_rods(chr, r));
+            #[allow(clippy::cast_possible_truncation)]
+            out.push(ClothStrandParams {
+                model: mi as u16,
+                strand: ci as u16,
+                gravity: grav,
+                damping: damp,
+                fixed_pts: fixed_i.cast_unsigned(),
+                total_pts: pts_i.cast_unsigned(),
+                anchors,
+                collisions,
+                max_rods,
+                min_rods,
+                fix_rods,
+            });
+        }
+    }
+    out
 }
 
 /// Lane B145: one motion clip as plain floats, for a player that animates a
@@ -308,6 +456,16 @@ impl Importer {
         chr_path(name)
             .and_then(|p| self.read(&p).ok())
             .map(|b| points_in(&b))
+            .unwrap_or_default()
+    }
+
+    /// Lane B208: the per-strand cloth parameters of model `name`'s PS2 model
+    /// ([`cloth_params_in`]); empty without its `.chr` or when it has no cloth.
+    #[must_use]
+    pub fn character_cloth_params(&self, name: &str) -> Vec<ClothStrandParams> {
+        chr_path(name)
+            .and_then(|p| self.read(&p).ok())
+            .map(|b| cloth_params_in(&b))
             .unwrap_or_default()
     }
 
@@ -591,5 +749,83 @@ mod tests {
         assert_eq!(name("c001").as_deref(), Some("Tidus"));
         assert_eq!(name("c002").as_deref(), Some("Yuna"));
         assert_eq!(name("n001"), None);
+    }
+
+    #[test]
+    fn reads_cloth_params_synthetically_and_rejects_old_versions() {
+        // Build a minimal valid v0x1521 .chr with 1 model and 1 cloth strand (1 MaxPin run of 2, 1 Fix run of 1)
+        let mut chr = vec![0u8; 0x200];
+        let w16 = |b: &mut [u8], o: usize, v: u16| b[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        let w32 = |b: &mut [u8], o: usize, v: u32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        let wf = |b: &mut [u8], o: usize, v: f32| b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        w32(&mut chr, 0x00, 0x1000); // self_ptr
+        w32(&mut chr, 0x04, 1); // count
+        w32(&mut chr, 0x10, 0x1020); // hdr at 0x20
+        let hdr = 0x20usize;
+        w32(&mut chr, hdr, 0x2000); // h_self
+        w16(&mut chr, hdr + 4, 0x1521); // ver
+        w16(&mut chr, hdr + 6, 1); // m_count
+        w32(&mut chr, hdr + 0x10, 0x2040); // mtbl at hdr + 0x40 = 0x60
+        let m0 = hdr + 0x40;
+        w16(&mut chr, m0 + 0x18, 1); // c_count
+        w32(&mut chr, m0 + 0x1c, 0x2080); // ctbl at hdr + 0x80 = 0xa0
+        let s0 = hdr + 0x80;
+        w16(&mut chr, s0, 11); // fixed_pts
+        wf(&mut chr, s0 + 4, 400.0); // gravity
+        w32(&mut chr, s0 + 0xc, 0x20c0); // rods at hdr + 0xc0 = 0xe0
+        chr[s0 + 0x12] = 7; // collisions
+        chr[s0 + 0x13] = 3; // anchors
+        wf(&mut chr, s0 + 0x18, 0.6); // damping
+        w16(&mut chr, s0 + 0x1c, 40); // total_pts
+        let r0 = hdr + 0xc0;
+        w16(&mut chr, r0, 1); // MaxPin
+        w16(&mut chr, r0 + 2, 2); // n = 2
+        let r1 = r0 + 0xc + 24;
+        w16(&mut chr, r1, 6); // Fix
+        w16(&mut chr, r1 + 2, 1); // n = 1
+        let r2 = r1 + 0xc + 12;
+        w16(&mut chr, r2, 0); // terminator
+
+        let got = cloth_params_in(&chr);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].model, 0);
+        assert_eq!(got[0].strand, 0);
+        assert!((got[0].gravity - 400.0).abs() < 1e-4);
+        assert!((got[0].damping - 0.6).abs() < 1e-4);
+        assert_eq!((got[0].fixed_pts, got[0].total_pts, got[0].anchors, got[0].collisions), (11, 40, 3, 7));
+        assert_eq!((got[0].max_rods, got[0].min_rods, got[0].fix_rods), (2, 0, 1));
+
+        // Version 0 or < 0x1314 returns empty safely
+        w16(&mut chr, hdr + 4, 0);
+        assert!(cloth_params_in(&chr).is_empty());
+        w16(&mut chr, hdr + 4, 0x1017);
+        assert!(cloth_params_in(&chr).is_empty());
+    }
+
+    #[test]
+    fn party_cloth_params_from_the_players_archive() {
+        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
+            eprintln!("FFX_GAME_DIR is not set; skipping");
+            return;
+        };
+        let imp = Importer::open(std::path::Path::new(&dir)).unwrap();
+        for name in ["c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008", "c102", "c103", "c104", "c106", "c108"] {
+            let p = imp.character_cloth_params(name);
+            assert!(!p.is_empty(), "{name} should have cloth strands");
+            for s in &p {
+                assert!(s.gravity.is_finite() && (0.0..=5000.0).contains(&s.gravity), "{name}: {s:?}");
+                assert!(s.damping.is_finite() && (0.0..=1.0).contains(&s.damping), "{name}: {s:?}");
+                assert!(s.total_pts > 0, "{name}: {s:?}");
+            }
+        }
+        // Yuna c002 sleeve (0, 0): grav 400, damp 0.6, pure Max rods (0 min, 0 fix)
+        let yuna = imp.character_cloth_params("c002");
+        let sleeve = yuna.iter().find(|s| s.model == 0 && s.strand == 0).unwrap();
+        assert!((sleeve.gravity - 400.0).abs() < 1e-3);
+        assert!((sleeve.damping - 0.6).abs() < 1e-3);
+        assert!(sleeve.max_rods > 50 && sleeve.min_rods == 0 && sleeve.fix_rods == 0);
+        // Yuna c002 skirt (2, 11): bone anchors present
+        let skirt = yuna.iter().find(|s| s.model == 2 && s.strand == 11).unwrap();
+        assert!(skirt.anchors >= 10);
     }
 }
