@@ -1350,21 +1350,37 @@ namespace FFXU.Tests
             finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
+        // Review of B210: the trim must never cut a pixel FragSmoke can light. The shader returns 0 only where
+        // fade * edges < 0.004 (fade = (1 - share)^0.95 * saturate(share * 40 + 0.25) * light,
+        // edges = smoothstep(1, 0.25, |across|)^2), so every |across| with fade * edges >= 0.004 must be inside the trim.
+        // The lane's 0.012 cut-off and 0.74 cap failed this (at share 0.2, light 1: lit to |across| 0.86, trimmed at 0.74).
         [Test]
-        public void RibbonTrimScaleTrimsDeadOuterEdgesAndZeroesFadedTails()
+        public void RibbonTrimScaleNeverCutsAPixelTheShaderLights()
         {
-            Assert.That(PyreSmokeMath.RibbonTrimScale(1f, 1f), Is.EqualTo(0f), "share=1 tail has zero fade");
-            Assert.That(PyreSmokeMath.RibbonTrimScale(0.5f, 0f), Is.EqualTo(0f), "zero light has zero fade");
-            Assert.That(PyreSmokeMath.RibbonTrimScale(0.2f, 1f), Is.InRange(0.70f, 0.74f), "bright body trimmed to visible cap");
-            float prev = 0f;
-            for (int i = 0; i <= 20; i++)
+            int worstShare = -1;
+            float worstGap = 0f;
+            for (int si = 0; si <= 400; si++)
+            for (int li = 1; li <= 20; li++)
             {
-                float light = i / 20f;
-                float k = PyreSmokeMath.RibbonTrimScale(0.85f, light);
-                Assert.That(k, Is.InRange(0f, 0.74f));
-                Assert.That(k, Is.GreaterThanOrEqualTo(prev), "monotone non-decreasing with light");
-                prev = k;
+                float share = si / 400f, light = li / 20f;
+                float fade = Mathf.Pow(Mathf.Clamp01(1f - share), 0.95f) * Mathf.Clamp01(share * 40f + 0.25f) * light;
+                float k = PyreSmokeMath.RibbonTrimScale(share, light);
+                Assert.That(k, Is.InRange(0f, 1f));
+                // the outermost |across| the shader lights at this share and light
+                float lit = 0f;
+                for (int ai = 0; ai <= 2000; ai++)
+                {
+                    float across = ai / 2000f;
+                    float t = Mathf.Clamp01((1f - across) / 0.75f);
+                    float edges = t * t * (3f - 2f * t);
+                    if (fade * edges * edges >= PyreSmokeMath.RibbonCutoff) lit = across;
+                }
+                if (lit - k > worstGap) { worstGap = lit - k; worstShare = si; }
             }
+            Assert.That(worstGap, Is.LessThanOrEqualTo(1e-3f), $"the trim cuts lit ribbon (share {worstShare / 400f})");
+            Assert.That(PyreSmokeMath.RibbonTrimScale(1f, 1f), Is.EqualTo(0f), "the tail end (share 1) draws nothing");
+            Assert.That(PyreSmokeMath.RibbonTrimScale(0.5f, 0f), Is.EqualTo(0f), "an unlit ribbon draws nothing");
+            Assert.That(PyreSmokeMath.RibbonTrimScale(0.95f, 0.1f), Is.LessThan(0.7f), "a faint tail is still trimmed");
         }
 
         // Review of B210: the baked noise holds the integer hash's exact 16-bit values (the shader blends them in float,
