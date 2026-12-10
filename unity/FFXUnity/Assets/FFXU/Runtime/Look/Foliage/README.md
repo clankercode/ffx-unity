@@ -145,7 +145,8 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     `Mesh.vertices` and the like (1.4 to 12.1 ms of a room's set-up): it takes a read-only snapshot of the mesh's
     buffers (`Mesh.AcquireReadOnlyMeshData`) and the set-up worker copies it, value for value (a position, a colour
     and a texture coordinate stored as Float32, as the importer's room meshes store them, are each read as one
-    value; other layouts go component by component). The snapshot is
+    value; other layouts go component by component; an attribute with fewer components than the value read, a texture
+    coordinate of one or a colour without its alpha, gives 0 for the rest, as the Mesh API does). The snapshot is
     released on the main thread the frame after its read (Unity refuses `MeshDataArray.Dispose` from any other
     thread), and a set-up cancelled while its worker still reads has its snapshots released once that worker has
     ended. A mesh with a submesh that is not triangles is still read on the main thread. A submesh's indices get
