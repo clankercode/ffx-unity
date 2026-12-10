@@ -2640,7 +2640,7 @@ namespace FFXU.Runtime.Looks.Foliage
             if (_gcTimeUsable < 0)
             {
                 try { _gcTimeUsable = 1; BoehmFullGcTotalTime(); }
-                catch (Exception e) when (e is System.Runtime.InteropServices.DllNotFoundException || e is System.Runtime.InteropServices.EntryPointNotFoundException) { _gcTimeUsable = 0; }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException) { _gcTimeUsable = 0; }
             }
             return _gcTimeUsable == 1 ? BoehmFullGcTotalTime() : 0;
         }
