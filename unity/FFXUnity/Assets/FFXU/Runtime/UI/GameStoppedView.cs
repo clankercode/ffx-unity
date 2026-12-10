@@ -95,9 +95,13 @@ namespace FFXU.Runtime.UI
         /// Computes relaunch arguments for the standalone player from <paramref name="currentArgs"/> (which may include
         /// argv[0] at index 0). Preserves persistent flags (<c>--game-dir</c>, <c>--documents</c>, <c>--data-dir</c>,
         /// <c>--look</c>, <c>--language</c>, etc.), strips one-shot flags, and appends either <c>--loadpack</c> (when
-        /// <paramref name="savePath"/> is provided) or <c>--skip-opening</c> (Return to title).
+        /// <paramref name="savePath"/> is provided) or <c>--skip-opening</c> (Return to title). The relaunch skips
+        /// the welcome, so it must name the game folder itself: <paramref name="gameDirectory"/> (the folder this run
+        /// used) goes on the command line unless a kept <c>--game-dir=</c> or the environment's
+        /// <paramref name="gameFolderVariable"/> (<c>FFX_GAME_DIR</c>) already names one.
         /// </summary>
-        internal static string[] BuildRelaunchArgs(string[]? currentArgs, string? savePath, bool classicBook)
+        internal static string[] BuildRelaunchArgs(string[]? currentArgs, string? savePath, bool classicBook,
+            string? gameDirectory = null, string? gameFolderVariable = null)
         {
             var kept = new List<string>();
             if (currentArgs != null)
@@ -112,6 +116,10 @@ namespace FFXU.Runtime.UI
                     kept.Add(arg);
                 }
             }
+            // A run that took its folder from the welcome has no --game-dir to keep, and the relaunch skips the
+            // welcome: without the folder it is a tool run that boots nothing (GameHost.Start).
+            if (!NamesGameFolder(kept, gameFolderVariable) && !string.IsNullOrWhiteSpace(gameDirectory))
+                kept.Add("--game-dir=" + gameDirectory);
             if (!string.IsNullOrWhiteSpace(savePath))
             {
                 kept.Add("--loadpack=" + savePath);
@@ -123,6 +131,10 @@ namespace FFXU.Runtime.UI
             }
             return kept.ToArray();
         }
+
+        private static bool NamesGameFolder(List<string> kept, string? gameFolderVariable) =>
+            !string.IsNullOrEmpty(gameFolderVariable)
+            || kept.Exists(arg => arg.StartsWith("--game-dir=", StringComparison.OrdinalIgnoreCase));
 
         private static bool ShouldStrip(string arg)
         {

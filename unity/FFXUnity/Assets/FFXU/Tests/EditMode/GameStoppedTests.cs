@@ -196,6 +196,38 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void BuildRelaunchArgs_NamesTheGameFolderWhenOnlyTheWelcomeDid()
+        {
+            // The relaunch skips the welcome (--skip-opening and --loadpack make a tool run): GameHost.Start boots
+            // such a run only when a game folder is named
+            string[] title = GameStoppedRules.BuildRelaunchArgs(new[] { "FFXUnity", "--language=en" }, null, false, "/games/ffx", null);
+            StringAssert.Contains("--language=en", string.Join(" ", title));
+            CollectionAssert.Contains(title, "--game-dir=/games/ffx");
+            CollectionAssert.Contains(title, "--skip-opening");
+            string[] load = GameStoppedRules.BuildRelaunchArgs(new[] { "FFXUnity" }, "/saves/slot1.bin", true, "/games/ffx", null);
+            CollectionAssert.Contains(load, "--game-dir=/games/ffx");
+            CollectionAssert.Contains(load, "--loadpack=/saves/slot1.bin");
+            CollectionAssert.Contains(load, "--loadpack-book=classic");
+
+            // Named by an argument or by the environment (every tools/xleft.sh run): nothing added, nothing repeated
+            string[] byArg = GameStoppedRules.BuildRelaunchArgs(new[] { "FFXUnity", "--game-dir=/games/ffx" }, null, false, "/games/ffx", null);
+            Assert.AreEqual(1, Count(byArg, "--game-dir="));
+            string[] byEnvironment = GameStoppedRules.BuildRelaunchArgs(new[] { "FFXUnity" }, null, false, "/games/ffx", "/games/ffx");
+            Assert.AreEqual(0, Count(byEnvironment, "--game-dir="));
+
+            // No folder known (the game never started, a blank variable): none is made up
+            Assert.AreEqual(0, Count(GameStoppedRules.BuildRelaunchArgs(new[] { "FFXUnity" }, null, false, null, " "), "--game-dir="));
+        }
+
+        private static int Count(string[] args, string prefix)
+        {
+            int n = 0;
+            for (int i = 0; i < args.Length; i++)
+                if (args[i].StartsWith(prefix, StringComparison.Ordinal)) n++;
+            return n;
+        }
+
+        [Test]
         public void UiOrder_RegistersGameStoppedLayerAsFront()
         {
             Assert.IsTrue(UiOrder.FrontNames.Contains("game-stopped-layer"));
