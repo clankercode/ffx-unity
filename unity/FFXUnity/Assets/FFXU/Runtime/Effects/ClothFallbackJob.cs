@@ -21,15 +21,17 @@ namespace FFXU.Runtime.Effects
     /// </summary>
     internal static class ClothFallbackJob
     {
-        internal const int SkinBad = 1, NeedsStart = 2, NotFinite = 4;
+        internal const int SkinBad = 1, Started = 2, NotFinite = 4, StartedFromGame = 8;
+        internal const int NeedsStart = Started;
 
         internal struct Task
         {
             public int Slot, Count, Edge, EdgeCount, Cap, CapCount, Matrix, MatrixCount;
-            public int Rigid, Running;
+            public int Rigid, Running, CanFromGame, CanFromGameOnNotFinite;
             public float Dt, Scale;
             /// <summary>The frame's elapsed game time before the <see cref="ClothFallback.StepSeconds"/> cap (the warp rule).</summary>
             public float GameDt;
+            public float FollowDamping, TerminalGravity, AirDamping, CompressStiffness, SkinRetention;
         }
 
         internal struct Result
@@ -46,6 +48,7 @@ namespace FFXU.Runtime.Effects
         private static NativeArray<Task> _tasks;
         private static NativeArray<Result> _results;
         private static NativeArray<float3> _rest, _x, _v, _p, _skin, _skinPrev, _capA, _capB;
+        private static NativeArray<float4> _gameCur;
         private static NativeArray<BoneWeight> _weights;
         private static NativeArray<byte> _flags;
         private static NativeArray<int> _anchor, _edgeA, _edgeB;
@@ -62,13 +65,14 @@ namespace FFXU.Runtime.Effects
         internal static readonly List<ClothFallback.State> Batch = new();
         internal static readonly List<float> BatchDt = new();
         internal static readonly List<bool> BatchStart = new();
+        internal static readonly List<bool> BatchFresh = new();
 
         /// <summary>
-        /// Steps every surface of <see cref="Batch"/> (whose bones are posed for this frame) by its dt: skins it, and
-        /// unless it must start again (<see cref="BatchStart"/>), integrates and measures it. Returns, per surface, the
-        /// status bits; a surface with <see cref="SkinBad"/> has no usable skin this frame.
+        /// Steps every surface of <see cref="Batch"/> (whose bones are posed for this frame) by its dt: skins it,
+        /// runs its integration or Burst settle (on start/cut/warp/non-finite), and measures it. Returns, per surface,
+        /// the status bits; a surface with <see cref="SkinBad"/> has no usable skin this frame.
         /// </summary>
-        internal static void Run(List<Result> results)
+        internal static void Run(List<Result> results, uint update = 0, int room = 0)
         {
             results.Clear();
             int n = Batch.Count;
@@ -85,6 +89,7 @@ namespace FFXU.Runtime.Effects
             bool grown = Ensure(ref _rest, slots) | Ensure(ref _weights, slots) | Ensure(ref _flags, slots) | Ensure(ref _anchor, slots)
                 | Ensure(ref _tether, slots) | Ensure(ref _edgeA, edges) | Ensure(ref _edgeB, edges) | Ensure(ref _edgeLen, edges);
             Ensure(ref _x, slots); Ensure(ref _v, slots); Ensure(ref _p, slots); Ensure(ref _skin, slots); Ensure(ref _skinPrev, slots);
+            Ensure(ref _gameCur, slots);
             Ensure(ref _capA, Math.Max(1, caps)); Ensure(ref _capB, Math.Max(1, caps)); Ensure(ref _capR, Math.Max(1, caps));
             Ensure(ref _matrices, Math.Max(1, mats));
 
@@ -93,12 +98,14 @@ namespace FFXU.Runtime.Effects
             if (!same) _packed.Clear();
 
             var x = _x.Reinterpret<Vector3>(); var v = _v.Reinterpret<Vector3>(); var sp = _skinPrev.Reinterpret<Vector3>();
+            var gc = _gameCur.Reinterpret<Vector4>();
             var m4 = _matrices.Reinterpret<Matrix4x4>();
             int slot = 0, edge = 0, cap = 0, mat = 0;
             for (int k = 0; k < n; k++)
             {
                 var st = Batch[k];
                 var t = st.Topo!;
+                var cp = st.Params;
                 int count = t.Count, ec = t.EdgeA.Length;
                 if (!same)
                 {
@@ -114,6 +121,12 @@ namespace FFXU.Runtime.Effects
                     _packed.Add(t);
                 }
                 bool start = BatchStart[k];
+                bool fresh = k < BatchFresh.Count && BatchFresh[k];
+                bool hasGameBase = st.HasGame && st.GameRoom == room && st.GameCur.Length == count && update >= st.GameUpdate;
+                bool canFromGame = hasGameBase && update - st.GameUpdate <= (fresh ? 0u : 3u);
+                bool canFromGameOnNotFinite = hasGameBase && update == st.GameUpdate;
+                if (canFromGame || canFromGameOnNotFinite)
+                    NativeArray<Vector4>.Copy(st.GameCur, 0, gc, slot, count);
                 if (!start)
                 {
                     NativeArray<Vector3>.Copy(st.X, 0, x, slot, count);
@@ -128,7 +141,10 @@ namespace FFXU.Runtime.Effects
                 {
                     Slot = slot, Count = count, Edge = edge, EdgeCount = ec, Cap = cap, CapCount = st.CapCount,
                     Matrix = mat, MatrixCount = mc, Rigid = st.Bones == null ? 1 : 0, Running = start ? 0 : 1,
+                    CanFromGame = canFromGame ? 1 : 0, CanFromGameOnNotFinite = canFromGameOnNotFinite ? 1 : 0,
                     Dt = ClothFallback.StepSeconds(BatchDt[k]), GameDt = Math.Max(0f, BatchDt[k]), Scale = st.Scale,
+                    FollowDamping = cp.FollowDamping, TerminalGravity = cp.TerminalGravity, AirDamping = cp.AirDamping,
+                    CompressStiffness = cp.CompressStiffness, SkinRetention = cp.SkinRetention,
                 };
                 slot += count; edge += ec; cap += st.CapCount; mat += Math.Max(1, mc);
             }
@@ -137,7 +153,7 @@ namespace FFXU.Runtime.Effects
             {
                 Tasks = _tasks, Results = _results, Rest = _rest, Weights = _weights, Flags = _flags, Anchor = _anchor,
                 TetherLen = _tether, EdgeA = _edgeA, EdgeB = _edgeB, EdgeLen = _edgeLen, CapA = _capA, CapB = _capB, CapR = _capR,
-                Matrices = _matrices, X = _x, V = _v, P = _p, Skin = _skin, SkinPrev = _skinPrev,
+                Matrices = _matrices, GameCur = _gameCur, X = _x, V = _v, P = _p, Skin = _skin, SkinPrev = _skinPrev,
             }.Schedule(n, 1).Complete();
 
             var skin = _skin.Reinterpret<Vector3>();
@@ -149,7 +165,6 @@ namespace FFXU.Runtime.Effects
                 results.Add(r);
                 if ((r.Status & SkinBad) != 0) continue;
                 NativeArray<Vector3>.Copy(skin, task.Slot, st.Skin, 0, task.Count);
-                if (task.Running == 0 || r.Status != 0) continue;
                 NativeArray<Vector3>.Copy(x, task.Slot, st.X, 0, task.Count);
                 NativeArray<Vector3>.Copy(v, task.Slot, st.V, 0, task.Count);
             }
@@ -180,7 +195,7 @@ namespace FFXU.Runtime.Effects
         {
             _packed.Clear();
             Free(ref _tasks); Free(ref _results); Free(ref _rest); Free(ref _x); Free(ref _v); Free(ref _p); Free(ref _skin);
-            Free(ref _skinPrev); Free(ref _capA); Free(ref _capB); Free(ref _weights); Free(ref _flags); Free(ref _anchor);
+            Free(ref _skinPrev); Free(ref _gameCur); Free(ref _capA); Free(ref _capB); Free(ref _weights); Free(ref _flags); Free(ref _anchor);
             Free(ref _edgeA); Free(ref _edgeB); Free(ref _tether); Free(ref _edgeLen); Free(ref _capR); Free(ref _matrices);
         }
 
@@ -197,11 +212,13 @@ namespace FFXU.Runtime.Effects
             [ReadOnly] public NativeArray<float> TetherLen, EdgeLen, CapR;
             [ReadOnly] public NativeArray<float3> CapA, CapB;
             [ReadOnly] public NativeArray<float4x4> Matrices;
+            [ReadOnly] public NativeArray<float4> GameCur;
             [NativeDisableParallelForRestriction] public NativeArray<Result> Results;
             [NativeDisableParallelForRestriction] public NativeArray<float3> X, V, P, Skin, SkinPrev;
 
             private static float3 Mul(float4x4 m, float3 p) => m.c0.xyz * p.x + m.c1.xyz * p.y + m.c2.xyz * p.z + m.c3.xyz;
             private static bool Fin(float3 p) => math.all(math.isfinite(p));
+            private static bool Fin4(float4 p) => math.all(math.isfinite(p));
 
             public void Execute(int k)
             {
@@ -229,23 +246,45 @@ namespace FFXU.Runtime.Effects
                     if (!Fin(s)) { r.Status = SkinBad; Results[k] = r; return; }
                     Skin[o + i] = s;
                 }
-                if (t.Running == 0) { r.Status = NeedsStart; Results[k] = r; return; }
+                bool doStart = t.Running == 0;
+                bool useGame = t.CanFromGame != 0;
                 // ---- a pin too fast for the cloth (a warp, or a stall's motion in a capped step) snaps ----
-                float pin2 = 0f;
-                for (int i = 0; i < n; i++)
-                    if ((Flags[o + i] & 3) == 3) pin2 = math.max(pin2, math.lengthsq(Skin[o + i] - SkinPrev[o + i]));
-                r.PinMove = t.Scale > 0f ? math.sqrt(pin2) / t.Scale : 0f;
-                if (r.PinMove > ClothFallback.PinJumpBind(t.GameDt)) { r.Status = NeedsStart; Results[k] = r; return; }
-                if (t.Dt > 0f)
+                if (!doStart)
                 {
-                    float slip = Integrate(t);
-                    r.MaxSlip = t.Scale > 0f ? slip / t.Scale : slip;
+                    float pin2 = 0f;
                     for (int i = 0; i < n; i++)
-                        if ((Flags[o + i] & 1) != 0 && !Fin(X[o + i])) { r.Status = NotFinite; Results[k] = r; return; }
+                        if ((Flags[o + i] & 3) == 3) pin2 = math.max(pin2, math.lengthsq(Skin[o + i] - SkinPrev[o + i]));
+                    r.PinMove = t.Scale > 0f ? math.sqrt(pin2) / t.Scale : 0f;
+                    if (r.PinMove > ClothFallback.PinJumpBind(t.GameDt)) doStart = true;
                 }
-                else
+                if (!doStart)
                 {
-                    for (int i = 0; i < n; i++) if ((Flags[o + i] & 3) == 3) X[o + i] = Skin[o + i];
+                    if (t.Dt > 0f)
+                    {
+                        float slip = Integrate(t, t.Dt, false);
+                        r.MaxSlip = t.Scale > 0f ? slip / t.Scale : slip;
+                        for (int i = 0; i < n; i++)
+                        {
+                            if ((Flags[o + i] & 1) != 0 && !Fin(X[o + i]))
+                            {
+                                r.Status |= NotFinite;
+                                doStart = true;
+                                useGame = t.CanFromGameOnNotFinite != 0;
+                                break;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int i = 0; i < n; i++) if ((Flags[o + i] & 3) == 3) X[o + i] = Skin[o + i];
+                    }
+                }
+                if (doStart)
+                {
+                    r.Status |= Started;
+                    if (useGame) r.Status |= StartedFromGame;
+                    r.MaxSlip = 0f;
+                    SettleStart(t, useGame);
                 }
                 // ---- measure ----
                 float stretch = 0f;
@@ -267,21 +306,53 @@ namespace FFXU.Runtime.Effects
                 Results[k] = r;
             }
 
-            /// <summary>Steps the surface; returns the fastest free slot against its anchor pin's skin (world units/s).</summary>
-            private float Integrate(Task t)
+            /// <summary>Lane B208: Burst-compiled equivalent of managed <c>ClothFallback.Start</c> (4 or 36 settle steps).</summary>
+            private void SettleStart(Task t, bool useGame)
             {
                 int o = t.Slot, n = t.Count;
-                float dt = t.Dt, scale = t.Scale;
-                int steps = math.clamp((int)math.ceil(dt / ClothFallback.MaxSubstep - 1e-4f), 1, ClothFallback.MaxSubsteps);
+                for (int i = 0; i < n; i++)
+                {
+                    V[o + i] = float3.zero;
+                    SkinPrev[o + i] = Skin[o + i];
+                    float4 g = useGame ? GameCur[o + i] : float4.zero;
+                    bool pinned = (Flags[o + i] & 2) != 0;
+                    X[o + i] = useGame && !pinned && g.w > 0.5f && Fin4(g) ? g.xyz : Skin[o + i];
+                }
+                int steps = useGame ? 4 : ClothFallback.SettleSteps;
+                for (int s = 0; s < steps; s++) Integrate(t, 1f / 30f, true);
+                for (int i = 0; i < n; i++) P[o + i] = (Flags[o + i] & 3) == 3 ? Skin[o + i] : X[o + i];
+                for (int it = 0; it < 4; it++) { Collide(t); Edges(t); Tether(t, 1f); }
+                bool allFin = true;
+                for (int i = 0; i < n; i++)
+                {
+                    if ((Flags[o + i] & 1) != 0) X[o + i] = P[o + i];
+                    V[o + i] = float3.zero;
+                    if ((Flags[o + i] & 1) != 0 && !Fin(X[o + i])) allFin = false;
+                }
+                if (!allFin)
+                {
+                    for (int i = 0; i < n; i++) { X[o + i] = Skin[o + i]; V[o + i] = float3.zero; }
+                }
+            }
+
+            /// <summary>Steps the surface; returns the fastest free slot against its anchor pin's skin (world units/s).</summary>
+            private float Integrate(Task t, float dt, bool settle)
+            {
+                int o = t.Slot, n = t.Count;
+                float scale = t.Scale;
+                int steps = settle ? 1 : math.clamp((int)math.ceil(dt / ClothFallback.MaxSubstep - 1e-4f), 1, ClothFallback.MaxSubsteps);
                 float h = dt / steps;
-                float3 g = new float3(0f, -ClothFallback.GravityBind * scale, 0f);
-                float follow = math.exp(-ClothFallback.FollowDamping * h);
-                float air = math.exp(-ClothFallback.AirDamping * h);
+                float damp = settle ? math.max(12f, t.FollowDamping) : t.FollowDamping;
+                float follow = math.exp(-damp * h);
+                float air = math.exp(-t.AirDamping * h);
+                float3 gStep = new float3(0f, -t.TerminalGravity * scale * (1f - follow), 0f);
+                float skinK = t.SkinRetention > 0f ? 1f - math.exp(-t.SkinRetention * ClothFallback.SkinRetentionRate * h) : 0f;
                 float maxSpeed = ClothFallback.MaxSpeedBind * scale;
-                float invDt = 1f / dt;
+                float invDt = settle ? 0f : 1f / dt;
+                int iters = settle ? 6 : ClothFallback.Iterations;
                 for (int s = 0; s < steps; s++)
                 {
-                    float a = (s + 1f) / steps;
+                    float a = settle ? 1f : (s + 1f) / steps;
                     for (int i = 0; i < n; i++)
                     {
                         byte f = Flags[o + i];
@@ -289,14 +360,19 @@ namespace FFXU.Runtime.Effects
                         if ((f & 2) != 0) { P[o + i] = math.lerp(SkinPrev[o + i], Skin[o + i], a); continue; }
                         int an = Anchor[o + i];
                         float3 va = an >= 0 ? (Skin[o + an] - SkinPrev[o + an]) * invDt : float3.zero;
-                        float3 vel = V[o + i] + g * h;
-                        vel = (va + (vel - va) * follow) * air;
+                        float3 vel = (va + (V[o + i] - va) * follow + gStep) * air;
                         float sq = math.lengthsq(vel);
                         if (sq > maxSpeed * maxSpeed) vel *= maxSpeed / math.sqrt(sq);
                         V[o + i] = vel;
-                        P[o + i] = X[o + i] + vel * h;
+                        float3 p = X[o + i] + vel * h;
+                        if (skinK > 0f)
+                        {
+                            float3 target = math.lerp(SkinPrev[o + i], Skin[o + i], a);
+                            p += (target - p) * skinK;
+                        }
+                        P[o + i] = p;
                     }
-                    for (int it = 0; it < ClothFallback.Iterations; it++) { Edges(t); Tether(t, a); }
+                    for (int it = 0; it < iters; it++) { Edges(t); Tether(t, a); }
                     Collide(t);
                     Edges(t);
                     Tether(t, a);
@@ -309,6 +385,7 @@ namespace FFXU.Runtime.Effects
                         X[o + i] = P[o + i];
                     }
                 }
+                if (settle) return 0f;
                 float slip2 = 0f;
                 for (int i = 0; i < n; i++)
                 {
@@ -323,6 +400,7 @@ namespace FFXU.Runtime.Effects
             private void Edges(Task t)
             {
                 int o = t.Slot;
+                float comp = t.CompressStiffness;
                 for (int e = 0; e < t.EdgeCount; e++)
                 {
                     int ia = o + EdgeA[t.Edge + e], ib = o + EdgeB[t.Edge + e];
@@ -332,7 +410,13 @@ namespace FFXU.Runtime.Effects
                     float3 d = P[ib] - P[ia];
                     float len = math.length(d);
                     if (len < 1e-7f) continue;
-                    float k = (len - EdgeLen[t.Edge + e] * t.Scale) / (len * wsum);
+                    float err = len - EdgeLen[t.Edge + e] * t.Scale;
+                    if (err < 0f)
+                    {
+                        if (comp <= 0f) continue;
+                        err *= comp;
+                    }
+                    float k = err / (len * wsum);
                     P[ia] += d * (wa * k);
                     P[ib] -= d * (wb * k);
                 }
