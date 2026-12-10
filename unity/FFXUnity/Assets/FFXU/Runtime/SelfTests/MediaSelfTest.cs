@@ -70,7 +70,8 @@ namespace FFXU.Runtime
         private System.Threading.Tasks.Task<string>? _catchImport;
         private IDisposable? _catchRegistration;
         private readonly StringBuilder _catchReport = new();
-        private UnityEngine.InputSystem.Keyboard? _movieKeys;
+        /// <summary>Esc for the movie checks, through the shared self-test keys (their device ignores the window's focus, lane B212).</summary>
+        private readonly SelfTestInput _keys = new();
         private readonly SelfTestProgress _stall = new("Media");
         /// <summary>--media-menu-pause: the step, its start, the output peaks before, in and after the menu, the counters at
         /// its start, and the report.</summary>
@@ -664,14 +665,12 @@ namespace FFXU.Runtime
             switch (_pausePhase)
             {
                 case 0:
-                    _movieKeys = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
-                    _movieKeys.MakeCurrent();
-                    MovieEscape(true);
+                    _keys.Press(UnityEngine.InputSystem.Key.Escape);
                     _pauseAt = now;
                     _pausePhase++;
                     break;
                 case 1:
-                    MovieEscape(false);
+                    _keys.ReleaseKeys();
                     if (!game.IsPaused || video.isPlaying)
                     {
                         if (now - _pauseAt > 2) Finish(false, "Escape did not hold the movie");
@@ -685,12 +684,12 @@ namespace FFXU.Runtime
                     if (video.frame != _pausedFrame || !game.IsPaused) { Finish(false, "movie advanced in the Esc menu"); break; }
                     if (now - _pauseAt < .5) break;
                     _heldSeconds += now - _pauseAt;
-                    MovieEscape(true);
+                    _keys.Press(UnityEngine.InputSystem.Key.Escape);
                     _pauseAt = now;
                     _pausePhase++;
                     break;
                 case 3:
-                    MovieEscape(false);
+                    _keys.ReleaseKeys();
                     if (!game.IsPaused && video.frame > _pausedFrame)
                     {
                         if (video.frame - _pausedFrame > 2) { Finish(false, "movie jumped when the Esc menu closed"); break; }
@@ -818,13 +817,11 @@ namespace FFXU.Runtime
                     break;
                 case 2 when now - _ownerAt >= 4:
                     OwnerLog(game, movie, p, now, "step: Esc menu open");
-                    _movieKeys ??= UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
-                    _movieKeys.MakeCurrent();
-                    MovieEscape(true);
+                    _keys.Press(UnityEngine.InputSystem.Key.Escape);
                     _ownerStep++; _ownerAt = now;
                     break;
                 case 3:
-                    MovieEscape(false);
+                    _keys.ReleaseKeys();
                     if (!game.IsPaused) { if (now - _ownerAt > 2) Finish(false, "owner steps: Esc did not open the menu over the movie"); break; }
                     _ownerPausedFrame = video.frame;
                     _ownerStep++; _ownerAt = now;
@@ -832,11 +829,11 @@ namespace FFXU.Runtime
                 case 4 when now - _ownerAt >= 1:
                     game.SetSpeed(2);
                     OwnerLog(game, movie, p, now, "step: speed set to ×2 in the menu; Esc closes it");
-                    MovieEscape(true);
+                    _keys.Press(UnityEngine.InputSystem.Key.Escape);
                     _ownerStep++; _ownerAt = now;
                     break;
                 case 5:
-                    MovieEscape(false);
+                    _keys.ReleaseKeys();
                     if (!game.IsPaused && video.frame > _ownerPausedFrame)
                     {
                         OwnerLog(game, movie, p, now, FormattableString.Invariant($"resumed at decoder frame {video.frame} (held at {_ownerPausedFrame}) {now - _ownerAt:F3} s after the close"));
@@ -884,13 +881,11 @@ namespace FFXU.Runtime
                         if (now - _menuAt > 12) { _menuReport = $"Esc never routed to the menu (route {route})"; return true; }
                         break;
                     }
-                    _movieKeys ??= UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
-                    _movieKeys.MakeCurrent();
-                    MovieEscape(true);
+                    _keys.Press(UnityEngine.InputSystem.Key.Escape);
                     _menuAt = now; _menuStep++;
                     break;
                 case 2:
-                    MovieEscape(false);
+                    _keys.ReleaseKeys();
                     if (!game.IsPaused)
                     {
                         if (now - _menuAt > 2)
@@ -911,11 +906,11 @@ namespace FFXU.Runtime
                     long pulled = (GameHost.Instance?.AudioFrames ?? 0) - _menuPulled, mixed = s.AudioStretchIn - _menuMixed;
                     _menuIn = FormattableString.Invariant($"in the menu {now - _menuAt:F1} s: output peak RMS {_menuPeakIn:F5}, {pulled} frames pulled, {mixed} mixed, queue {_menuQueued} → {s.AudioQueued} frames");
                     _menuOk = _menuPeakIn < 1e-4 && mixed == 0 && Math.Abs(s.AudioQueued - _menuQueued) <= 1;
-                    MovieEscape(true);
+                    _keys.Press(UnityEngine.InputSystem.Key.Escape);
                     _menuAt = now; _menuStep++;
                     break;
                 case 4:
-                    MovieEscape(false);
+                    _keys.ReleaseKeys();
                     if (game.IsPaused) { if (now - _menuAt > 2) { _menuOk = false; _menuReport = "the Esc menu did not close; " + _menuIn; return true; } break; }
                     _menuAt = now; _menuStep++;
                     break;
@@ -949,13 +944,10 @@ namespace FFXU.Runtime
             return false;
         }
 
-        private void MovieEscape(bool pressed) => UnityEngine.InputSystem.InputSystem.QueueStateEvent(_movieKeys!,
-            pressed ? new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.Escape)
-                : new UnityEngine.InputSystem.LowLevel.KeyboardState());
 
         private void OnDestroy()
         {
-            if (_movieKeys != null) UnityEngine.InputSystem.InputSystem.RemoveDevice(_movieKeys);
+            _keys.Dispose();
             _registration?.Dispose();
             _catchRegistration?.Dispose();
             if (_tone != null) Destroy(_tone);
