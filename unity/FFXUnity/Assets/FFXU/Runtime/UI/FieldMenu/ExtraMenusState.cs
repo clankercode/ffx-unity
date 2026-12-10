@@ -46,14 +46,62 @@ namespace FFXU.Runtime.UI.FieldMenu
         public long GearRecord => IsGear ? GearName | (long)GearCharacter << 16 | (long)(GearKana != 0 ? 1 : 0) << 24 : -1;
     }
 
+    /// <summary>Lane B211: one aeon stat as the stat window draws it and <c>MenuSummon_GrowInfo</c> prices it.</summary>
+    public struct ExtraMenusStat
+    {
+        public const byte FlagGrows = 0x01, FlagKnown = 0x02;
+        public uint Value;
+        public uint Limit;
+        /// <summary>The sphere it takes, how many (1..99), the rise, and how many the party has (at most 255).</summary>
+        public ushort Item;
+        public byte Need;
+        public byte Rise;
+        public byte Owned;
+        public byte Flags;
+        /// <summary>Below its limit.</summary>
+        public bool Grows => (Flags & FlagGrows) != 0;
+        /// <summary>The price was read (<see cref="Item"/>, <see cref="Need"/>).</summary>
+        public bool Known => (Flags & FlagKnown) != 0;
+        public bool Enough => Known && Owned >= Need;
+    }
+
+    /// <summary>Lane B211: a row's extra: a gear row's abilities, slots, wearer and flags; an ability row's items owned.</summary>
+    public struct ExtraMenusRowExt
+    {
+        public const ushort NoAbility = 0xff;
+        public ushort A0, A1, A2, A3;
+        public byte Slots;
+        public byte EquippedBy;
+        public byte GearFlags;
+        public byte Owned;
+
+        public ushort Ability(int i) => i switch { 0 => A0, 1 => A1, 2 => A2, 3 => A3, _ => NoAbility };
+        public void SetAbility(int i, ushort v)
+        {
+            switch (i) { case 0: A0 = v; break; case 1: A1 = v; break; case 2: A2 = v; break; case 3: A3 = v; break; }
+        }
+        /// <summary>Abilities set (each slot not <see cref="NoAbility"/>).</summary>
+        public int Filled
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < 4; i++) if (Ability(i) != NoAbility && Ability(i) != 0) n++;
+                return n;
+            }
+        }
+        public static ExtraMenusRowExt Empty => new ExtraMenusRowExt
+            { A0 = NoAbility, A1 = NoAbility, A2 = NoAbility, A3 = NoAbility, EquippedBy = 0xff };
+    }
+
     /// <summary>
-    /// Decoded read-only snapshot of the Triangle menu's slots without another reader (<c>"FXXM"</c> v1, lane B196):
+    /// Decoded read-only snapshot of the Triangle menu's slots without another reader (<c>"FXXM"</c> v2, lanes B196/B211):
     /// Aeons (slot 7), Customize (slot 9) and the rest, plus the story tutorial (slot 0x16) that opens them. Matches
     /// <c>native/include/ffx_unity_extra_menus.h</c>. Parses in place; no allocation after construction.
     /// </summary>
     public sealed class ExtraMenusState
     {
-        public const ushort WireVersion = 1;
+        public const ushort WireVersion = 2;
         public const int HeaderBytes = 104;
         public const int HelpBytes = 128;
         public const int Labels = 16;
@@ -61,7 +109,21 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const int RowBytes = 12;
         public const int MaxRows = 64;
         public const int Windows = 4;
-        public const int WireBytes = HeaderBytes + HelpBytes + Labels * LabelBytes + RowBytes * MaxRows;
+        /// <summary>Version 1's part (1512 bytes), then lane B211's blocks (see the header).</summary>
+        public const int V1Bytes = HeaderBytes + HelpBytes + Labels * LabelBytes + RowBytes * MaxRows;
+        public const int ExtAeon = V1Bytes;
+        public const int ExtStats = ExtAeon + 24;
+        public const int StatBytes = 16;
+        public const int MaxCommands = 32;
+        public const int MaxOverdrives = 16;
+        public const int ExtCommands = ExtStats + 10 * StatBytes;
+        public const int ExtRows = ExtCommands + 2 * (MaxCommands + MaxOverdrives);
+        public const int RowExtBytes = 12;
+        public const int ExtGear = ExtRows + RowExtBytes * MaxRows;
+        public const int ExtDialog = ExtGear + 24;
+        public const int DialogText = 128;
+        public const int DialogLabel = 32;
+        public const int WireBytes = ExtDialog + 8 + DialogText + 2 * DialogLabel;
 
         public const ushort FlagOpen = 0x01;
         public const ushort FlagTutorial = 0x02;
@@ -81,9 +143,11 @@ namespace FFXU.Runtime.UI.FieldMenu
         public const int SlotCustomize = 9;
         public const int SlotTutorial = 0x16;
 
-        /// <summary>Label indices: the 3 aeon command rows, then the 10 stat names.</summary>
+        /// <summary>Label indices: the 3 aeon command rows, the 10 stat names, the aeon's two command-list captions.</summary>
         public const int LabelCommands = 0;
         public const int LabelStats = 3;
+        public const int LabelCommandList = 13;
+        public const int LabelOverdriveList = 14;
         public const int Stats = 10;
 
         /// <summary>Aeon command kinds (<c>0x0186a5b0</c>).</summary>
@@ -115,6 +179,42 @@ namespace FFXU.Runtime.UI.FieldMenu
         public readonly int[] LabelLength = new int[Labels];
         public readonly ExtraMenusRow[] Rows = new ExtraMenusRow[MaxRows];
 
+        // lane B211 (version 2)
+        /// <summary>The aeon's model id (<c>MsGetChrID</c>'s table), 0 unknown.</summary>
+        public ushort AeonModel;
+        /// <summary>The customise state (<c>0x0186aa68</c>): 2 the gear list, 7 the ability list, 0xc its yes/no.</summary>
+        public byte KaizouState;
+        public byte CommandIdCount;
+        public byte OverdriveIdCount;
+        /// <summary>The aeons listed (<see cref="AeonCount"/> of them).</summary>
+        public readonly byte[] Roster = new byte[16];
+        public readonly ExtraMenusStat[] StatInfo = new ExtraMenusStat[Stats];
+        public readonly ushort[] CommandIds = new ushort[MaxCommands];
+        public readonly ushort[] OverdriveIds = new ushort[MaxOverdrives];
+        public readonly ExtraMenusRowExt[] RowExt = new ExtraMenusRowExt[MaxRows];
+        /// <summary>The piece the customise lists are for (the gear list's cursor row).</summary>
+        public bool GearValid;
+        public byte GearKind;
+        public ushort GearId;
+        public ushort GearName;
+        public byte GearCharacter;
+        public byte GearKana;
+        public ExtraMenusRowExt GearExt;
+        /// <summary>The game's yes/no (or notice) window while the section waits on it.</summary>
+        public bool DialogPresent;
+        public bool DialogChoices;
+        public byte DialogState;
+        public short DialogCursor;
+        public readonly byte[] DialogTextBytes = new byte[DialogText];
+        public int DialogTextLength;
+        public readonly byte[] DialogYes = new byte[DialogLabel];
+        public int DialogYesLength;
+        public readonly byte[] DialogNo = new byte[DialogLabel];
+        public int DialogNoLength;
+
+        /// <summary>The piece's name record key for <see cref="Interop.FfxGame.WeaponName"/>, or -1.</summary>
+        public long GearRecord => GearValid ? GearName | (long)GearCharacter << 16 | (long)(GearKana != 0 ? 1 : 0) << 24 : -1;
+
         public ExtraMenusState()
         {
             for (int i = 0; i < Labels; i++) Label[i] = new byte[LabelBytes];
@@ -135,6 +235,19 @@ namespace FFXU.Runtime.UI.FieldMenu
             Array.Clear(Help, 0, HelpBytes);
             for (int i = 0; i < Labels; i++) { Array.Clear(Label[i], 0, LabelBytes); LabelLength[i] = 0; }
             Array.Clear(Rows, 0, MaxRows);
+            AeonModel = 0; KaizouState = 0; CommandIdCount = 0; OverdriveIdCount = 0;
+            for (int i = 0; i < Roster.Length; i++) Roster[i] = 0xff;
+            Array.Clear(StatInfo, 0, Stats);
+            Array.Clear(CommandIds, 0, MaxCommands);
+            Array.Clear(OverdriveIds, 0, MaxOverdrives);
+            for (int i = 0; i < MaxRows; i++) RowExt[i] = ExtraMenusRowExt.Empty;
+            GearValid = false; GearKind = 0; GearId = 0; GearName = 0; GearCharacter = 0; GearKana = 0;
+            GearExt = ExtraMenusRowExt.Empty;
+            DialogPresent = false; DialogChoices = false; DialogState = 0; DialogCursor = 0;
+            DialogTextLength = 0; DialogYesLength = 0; DialogNoLength = 0;
+            Array.Clear(DialogTextBytes, 0, DialogText);
+            Array.Clear(DialogYes, 0, DialogLabel);
+            Array.Clear(DialogNo, 0, DialogLabel);
         }
 
         /// <summary>Decodes <paramref name="length"/> bytes; false (state cleared) on a short or foreign record.</summary>
@@ -205,7 +318,128 @@ namespace FFXU.Runtime.UI.FieldMenu
                     GearKana = b[at + 11],
                 };
             }
+            ParseV2(b);
             return true;
+        }
+
+        private static ExtraMenusRowExt ReadRowExt(ReadOnlySpan<byte> s)
+        {
+            return new ExtraMenusRowExt
+            {
+                A0 = BinaryPrimitives.ReadUInt16LittleEndian(s),
+                A1 = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(2)),
+                A2 = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(4)),
+                A3 = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(6)),
+                Slots = Math.Min(s[8], (byte)4),
+                EquippedBy = s[9],
+                GearFlags = s[10],
+                Owned = s[11],
+            };
+        }
+
+        private static void WriteRowExt(Span<byte> s, in ExtraMenusRowExt r)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(s, r.A0);
+            BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(2), r.A1);
+            BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(4), r.A2);
+            BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(6), r.A3);
+            s[8] = r.Slots; s[9] = r.EquippedBy; s[10] = r.GearFlags; s[11] = r.Owned;
+        }
+
+        private void ParseV2(byte[] b)
+        {
+            var s = b.AsSpan();
+            AeonModel = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(ExtAeon));
+            KaizouState = b[ExtAeon + 2];
+            CommandIdCount = Math.Min(b[ExtAeon + 3], (byte)MaxCommands);
+            OverdriveIdCount = Math.Min(b[ExtAeon + 4], (byte)MaxOverdrives);
+            Buffer.BlockCopy(b, ExtAeon + 8, Roster, 0, 16);
+            for (int k = 0; k < Stats; k++)
+            {
+                int at = ExtStats + k * StatBytes;
+                StatInfo[k] = new ExtraMenusStat
+                {
+                    Value = BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(at)),
+                    Limit = BinaryPrimitives.ReadUInt32LittleEndian(s.Slice(at + 4)),
+                    Item = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(at + 8)),
+                    Need = b[at + 10], Rise = b[at + 11], Owned = b[at + 12], Flags = b[at + 13],
+                };
+            }
+            for (int k = 0; k < MaxCommands; k++)
+                CommandIds[k] = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(ExtCommands + 2 * k));
+            for (int k = 0; k < MaxOverdrives; k++)
+                OverdriveIds[k] = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(ExtCommands + 2 * (MaxCommands + k)));
+            for (int i = 0; i < MaxRows; i++) RowExt[i] = ReadRowExt(s.Slice(ExtRows + i * RowExtBytes));
+            int g = ExtGear;
+            GearValid = b[g] != 0; GearKind = b[g + 1];
+            GearId = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(g + 2));
+            GearName = BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(g + 4));
+            GearCharacter = b[g + 6]; GearKana = b[g + 7];
+            GearExt = ReadRowExt(s.Slice(g + 8));
+            int d = ExtDialog;
+            DialogPresent = b[d] != 0; DialogChoices = b[d + 1] != 0; DialogState = b[d + 2];
+            DialogTextLength = Math.Min((int)b[d + 3], DialogText);
+            DialogCursor = BinaryPrimitives.ReadInt16LittleEndian(s.Slice(d + 4));
+            DialogYesLength = Math.Min((int)b[d + 6], DialogLabel);
+            DialogNoLength = Math.Min((int)b[d + 7], DialogLabel);
+            Buffer.BlockCopy(b, d + 8, DialogTextBytes, 0, DialogTextLength);
+            Buffer.BlockCopy(b, d + 8 + DialogText, DialogYes, 0, DialogYesLength);
+            Buffer.BlockCopy(b, d + 8 + DialogText + DialogLabel, DialogNo, 0, DialogNoLength);
+        }
+
+        private void EncodeV2(byte[] b)
+        {
+            var s = b.AsSpan();
+            BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(ExtAeon), AeonModel);
+            b[ExtAeon + 2] = KaizouState;
+            b[ExtAeon + 3] = Math.Min(CommandIdCount, (byte)MaxCommands);
+            b[ExtAeon + 4] = Math.Min(OverdriveIdCount, (byte)MaxOverdrives);
+            Buffer.BlockCopy(Roster, 0, b, ExtAeon + 8, 16);
+            for (int k = 0; k < Stats; k++)
+            {
+                int at = ExtStats + k * StatBytes;
+                var st = StatInfo[k];
+                BinaryPrimitives.WriteUInt32LittleEndian(s.Slice(at), st.Value);
+                BinaryPrimitives.WriteUInt32LittleEndian(s.Slice(at + 4), st.Limit);
+                BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(at + 8), st.Item);
+                b[at + 10] = st.Need; b[at + 11] = st.Rise; b[at + 12] = st.Owned; b[at + 13] = st.Flags;
+            }
+            for (int k = 0; k < MaxCommands; k++)
+                BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(ExtCommands + 2 * k), CommandIds[k]);
+            for (int k = 0; k < MaxOverdrives; k++)
+                BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(ExtCommands + 2 * (MaxCommands + k)), OverdriveIds[k]);
+            for (int i = 0; i < MaxRows; i++) WriteRowExt(s.Slice(ExtRows + i * RowExtBytes), RowExt[i]);
+            int g = ExtGear;
+            b[g] = (byte)(GearValid ? 1 : 0); b[g + 1] = GearKind;
+            BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(g + 2), GearId);
+            BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(g + 4), GearName);
+            b[g + 6] = GearCharacter; b[g + 7] = GearKana;
+            WriteRowExt(s.Slice(g + 8), GearExt);
+            int d = ExtDialog;
+            b[d] = (byte)(DialogPresent ? 1 : 0); b[d + 1] = (byte)(DialogChoices ? 1 : 0); b[d + 2] = DialogState;
+            int tl = Math.Min(DialogTextLength, DialogText), yl = Math.Min(DialogYesLength, DialogLabel);
+            int nl = Math.Min(DialogNoLength, DialogLabel);
+            b[d + 3] = (byte)tl;
+            BinaryPrimitives.WriteInt16LittleEndian(s.Slice(d + 4), DialogCursor);
+            b[d + 6] = (byte)yl; b[d + 7] = (byte)nl;
+            Buffer.BlockCopy(DialogTextBytes, 0, b, d + 8, tl);
+            Buffer.BlockCopy(DialogYes, 0, b, d + 8 + DialogText, yl);
+            Buffer.BlockCopy(DialogNo, 0, b, d + 8 + DialogText + DialogLabel, nl);
+        }
+
+        /// <summary>For the checks: sets the dialog's text bytes (and Yes/No labels when <paramref name="yes"/> is set).</summary>
+        public void SetDialog(byte[] text, byte[]? yes, byte[]? no, short cursor)
+        {
+            DialogPresent = true;
+            DialogChoices = yes != null;
+            DialogState = 2;
+            DialogCursor = cursor;
+            DialogTextLength = Math.Min(text.Length, DialogText);
+            Buffer.BlockCopy(text, 0, DialogTextBytes, 0, DialogTextLength);
+            DialogYesLength = yes == null ? 0 : Math.Min(yes.Length, DialogLabel);
+            if (yes != null) Buffer.BlockCopy(yes, 0, DialogYes, 0, DialogYesLength);
+            DialogNoLength = no == null ? 0 : Math.Min(no.Length, DialogLabel);
+            if (no != null) Buffer.BlockCopy(no, 0, DialogNo, 0, DialogNoLength);
         }
 
         /// <summary>Encodes into the wire record (the checks' fixtures use it).</summary>
@@ -259,6 +493,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 BinaryPrimitives.WriteUInt16LittleEndian(s.Slice(at + 8), r.GearName);
                 b[at + 10] = r.GearCharacter; b[at + 11] = r.GearKana;
             }
+            EncodeV2(b);
         }
 
         /// <summary>For the checks: sets label <paramref name="i"/> to raw game-text bytes.</summary>
