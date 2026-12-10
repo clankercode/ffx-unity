@@ -13,14 +13,17 @@ namespace FFXU.Interop
 
         private bool _noExtraMenusState;
 
+        /// <summary>The record's size (version 2, lane B211; <c>ExtraMenusState.WireBytes</c>).</summary>
+        public const int ExtraMenusStateBytes = 2784;
+
         /// <summary>
-        /// Copies the newest update's extra menus record ("FXXM", 1512 bytes) into <paramref name="buffer"/> (at least
+        /// Copies the newest update's extra menus record ("FXXM", <see cref="ExtraMenusStateBytes"/>) into <paramref name="buffer"/> (at least
         /// that size). Returns its length while a watched slot is open, 0 when shut, without a game, or with an older
         /// native library that lacks this entry point.
         /// </summary>
         public int ExtraMenusState(byte[] buffer)
         {
-            if (_game == IntPtr.Zero || _noExtraMenusState || buffer == null || buffer.Length < 1512) return 0;
+            if (_game == IntPtr.Zero || _noExtraMenusState || buffer == null || buffer.Length < ExtraMenusStateBytes) return 0;
             try
             {
                 return Math.Max(0, ffxu_extra_menus_state(_game, buffer, (uint)buffer.Length));

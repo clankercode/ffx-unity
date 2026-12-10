@@ -361,12 +361,7 @@ namespace FFXU.Runtime
         }
 
         /// <summary>The newest native extra-menus record as the open page read it (null when none of those is open).</summary>
-        private static ExtraMenusState? Extra(Ui ui)
-        {
-            foreach (var p in ui.Field.Pages)
-                if (p is ExtraMenuPage e && e.Open) return e.State;
-            return null;
-        }
+        private static ExtraMenusState? Extra(Ui ui) => ui.Field.OpenExtraMenus;
 
         private void LogLine(Snapshot s, Ui ui, bool tutorial)
         {
@@ -386,6 +381,7 @@ namespace FFXU.Runtime
             string page = "";
             foreach (var p in ui.Field.Pages)
                 if (p.Open && p is FieldMenuPage fp) page = $"{fp.Built.Title} | {fp.Built.Text.Replace("\n", " / ")} | {string.Join(" ; ", fp.Built.Values)}";
+                else if (p.Open && p is ExtraStyledPage x) page = x.Summary;
             if (page.Length != 0 && page != _lastPage)
             {
                 _lastPage = page;
