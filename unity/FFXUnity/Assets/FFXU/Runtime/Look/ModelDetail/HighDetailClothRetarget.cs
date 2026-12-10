@@ -1026,6 +1026,103 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return result;
         }
 
+        /// <summary>
+        /// Lane B194: every cloth primitive of a GLB as <see cref="ClothFallback"/> builds it from the imported mesh
+        /// (slots, pins from vertex colour red, edges, tethers; pinless pieces pinned at their bone's end). For the census.
+        /// </summary>
+        internal static List<(int Mesh, int Prim, ClothView.Surface Surface, ClothFallback.Topology? Topology)> FallbackTopologies(
+            string glbPath)
+        {
+            var result = new List<(int, int, ClothView.Surface, ClothFallback.Topology?)>();
+            ReadGlb(glbPath, out var root, out var bin);
+            if (root["nodes"] is not JArray nodes || root["meshes"] is not JArray meshes) return result;
+            var skins = root["skins"] as JArray;
+            for (int ni = 0; ni < nodes.Count; ni++)
+            {
+                if (nodes[ni] is not JObject nd) continue;
+                int meshIdx = GltfExtras.Integer(nd["mesh"], -1);
+                if (meshIdx < 0 || meshIdx >= meshes.Count || meshes[meshIdx]?["primitives"] is not JArray prims) continue;
+                int skinIdx = GltfExtras.Integer(nd["skin"], -1);
+                Vector3[]? origins = null;
+                if (skins != null && skinIdx >= 0 && skinIdx < skins.Count
+                    && GltfExtras.Integer(skins[skinIdx]?["inverseBindMatrices"], -1) is int ibm && ibm >= 0)
+                {
+                    origins = ReadBindOrigins(root, bin, ibm);
+                }
+                for (int pi = 0; pi < prims.Count; pi++)
+                {
+                    if (prims[pi] is not JObject prim || prim["extras"]?["ffx_cloth"] is not JArray c || c.Count < 5) continue;
+                    var surf = new ClothView.Surface(
+                        GltfExtras.Integer(c[0], 0), GltfExtras.Integer(c[1], 0),
+                        GltfExtras.Integer(c[2], 0), GltfExtras.Integer(c[3], 0),
+                        GltfExtras.Integer(c[4], 2));
+                    if (prim["attributes"] is not JObject attrs) continue;
+                    var pos = ReadVec3(root, bin, GltfExtras.Integer(attrs["POSITION"], -1));
+                    var uv = ReadVec2(root, bin, GltfExtras.Integer(attrs["TEXCOORD_" + surf.UV], -1));
+                    if (pos.Length == 0 || uv.Length != pos.Length) { result.Add((meshIdx, pi, surf, null)); continue; }
+                    var u = new float[uv.Length];
+                    for (int i = 0; i < u.Length; i++) u[i] = uv[i].x;
+                    float[]? red = ReadColourRed(root, bin, GltfExtras.Integer(attrs["COLOR_0"], -1), pos.Length);
+                    BoneWeight[]? weights = null;
+                    int jAcc = GltfExtras.Integer(attrs["JOINTS_0"], -1), wAcc = GltfExtras.Integer(attrs["WEIGHTS_0"], -1);
+                    if (jAcc >= 0 && wAcc >= 0)
+                    {
+                        var j = ReadJoints4(root, bin, jAcc);
+                        var w = ReadVec4(root, bin, wAcc);
+                        if (j.Length == 4 * pos.Length && w.Length == pos.Length)
+                        {
+                            weights = new BoneWeight[pos.Length];
+                            for (int i = 0; i < pos.Length; i++)
+                                weights[i] = new BoneWeight
+                                {
+                                    boneIndex0 = j[4 * i], boneIndex1 = j[4 * i + 1], boneIndex2 = j[4 * i + 2], boneIndex3 = j[4 * i + 3],
+                                    weight0 = w[i].x, weight1 = w[i].y, weight2 = w[i].z, weight3 = w[i].w,
+                                };
+                        }
+                    }
+                    int idxAcc = GltfExtras.Integer(prim["indices"], -1);
+                    var tris = idxAcc >= 0 ? ReadIndices(root, bin, idxAcc) : SequentialIndices(pos.Length);
+                    result.Add((meshIdx, pi, surf, ClothFallback.Build(pos, u, red, tris, weights, surf.First, surf.Count, origins)));
+                }
+            }
+            return result;
+        }
+
+        private static float[]? ReadColourRed(JObject root, byte[] bin, int accIdx, int expect)
+        {
+            if (accIdx < 0 || !GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct) || count != expect)
+                return null;
+            var red = new float[count];
+            for (int i = 0; i < count; i++)
+            {
+                int p = off + i * stride;
+                red[i] = ct switch
+                {
+                    5126 when p + 4 <= bin.Length => BitConverter.ToSingle(bin, p),
+                    5121 when p + 1 <= bin.Length => bin[p] / 255f,
+                    5123 when p + 2 <= bin.Length => BitConverter.ToUInt16(bin, p) / 65535f,
+                    _ => 1f,
+                };
+            }
+            return red;
+        }
+
+        /// <summary>Each joint's origin in bind space: the translation of its inverse bind matrix's inverse.</summary>
+        private static Vector3[]? ReadBindOrigins(JObject root, byte[] bin, int accIdx)
+        {
+            if (!GetAccessorLayout(root, accIdx, out int off, out int stride, out int count, out int ct) || ct != 5126) return null;
+            var origins = new Vector3[count];
+            for (int i = 0; i < count; i++)
+            {
+                int p = off + i * stride;
+                if (p + 64 > bin.Length) return null;
+                var m = new Matrix4x4();
+                for (int k = 0; k < 16; k++) m[k % 4, k / 4] = BitConverter.ToSingle(bin, p + 4 * k); // column-major
+                origins[i] = m.inverse.MultiplyPoint3x4(Vector3.zero);
+            }
+            return origins;
+        }
+
         private static List<RigidPrim> ExtractRigidPrimitives(JObject root, byte[] bin)
         {
             var result = new List<RigidPrim>();

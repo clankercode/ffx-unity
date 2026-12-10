@@ -115,7 +115,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         private static readonly int LightColours = Shader.PropertyToID("_ffx_light_colours");
         private static readonly int ColourScale = Shader.PropertyToID("_ffx_colour_scale");
         private static readonly int ShadowId = Shader.PropertyToID("_FfxuShadow");
-        private static readonly int SeeFromId = Shader.PropertyToID("_ffxu_see_from");
         private static readonly int ThresholdId = Shader.PropertyToID("_AlphaThreshold");
         private static readonly int PoSource = Shader.PropertyToID("_PoSource"), PoRect = Shader.PropertyToID("_PoRect"),
             PoTexel = Shader.PropertyToID("_PoTexel"), PoBack = Shader.PropertyToID("_PoBack"),
@@ -427,7 +426,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             cmd.SetRenderTarget(_canvas, RenderBufferLoadAction.DontCare, store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             cmd.ClearRenderTarget(true, true, clearColor);
 
-            BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var seeFrom);
+            BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var roomClip);
             float focus = mark == Mark.Cursor ? 1f : 0f;
             DrawMemberToCanvas(cmd, cell, m, focus, _prefetchCount);
             cmd.DisableScissorRect();
@@ -447,7 +446,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             }
             ResolveCellToAtlas(cmd, cell, m, mark, false, focus, _backdrop.linear);
-            EndStudioGlobals(cmd, fog, ambient, scale, shadow, seeFrom);
+            EndStudioGlobals(cmd, fog, ambient, scale, shadow, in roomClip);
 
             var prev = RenderTexture.active;
             Graphics.ExecuteCommandBuffer(cmd);
@@ -1365,7 +1364,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             cmd.SetRenderTarget(_canvas, RenderBufferLoadAction.DontCare, store, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.DontCare);
             cmd.ClearRenderTarget(true, true, clearColor);
 
-            BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var seeFrom);
+            BeginStudioGlobals(cmd, out var fog, out var ambient, out var scale, out var shadow, out var roomClip);
 
             int drawn = 0;
             for (int i = 0; i < _cellCount; i++)
@@ -1425,36 +1424,36 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }
             }
 
-            EndStudioGlobals(cmd, fog, ambient, scale, shadow, seeFrom);
+            EndStudioGlobals(cmd, fog, ambient, scale, shadow, in roomClip);
             return drawn > 0;
         }
 
         private void BeginStudioGlobals(CommandBuffer cmd, out Vector4 fog, out Vector4 ambient, out Vector4 scale,
-            out Vector4 shadow, out Vector4 seeFrom)
+            out Vector4 shadow, out OffscreenRoomClip.Saved roomClip)
         {
             fog = Shader.GetGlobalVector(FogId);
             ambient = Shader.GetGlobalVector(AmbientId);
             scale = Shader.GetGlobalVector(ColourScale);
             shadow = Shader.GetGlobalVector(ShadowId);
-            seeFrom = Shader.GetGlobalVector(SeeFromId);
             Shader.GetGlobalVectorArray(LightDirs, _roomDirs);
             Shader.GetGlobalVectorArray(LightColours, _roomColours);
             cmd.SetGlobalFloat(LinearOut, 1f);
             cmd.SetGlobalVector(FogId, NoFog);
             cmd.SetGlobalVector(ColourScale, Vector4.one);
             cmd.SetGlobalVector(ShadowId, Vector4.zero);
-            cmd.SetGlobalVector(SeeFromId, Vector4.zero);
+            // lane B207: the room's see-through circle and 2D scenery clip are not this stage's
+            roomClip = OffscreenRoomClip.Begin(cmd);
         }
 
         private void EndStudioGlobals(CommandBuffer cmd, Vector4 fog, Vector4 ambient, Vector4 scale,
-            Vector4 shadow, Vector4 seeFrom)
+            Vector4 shadow, in OffscreenRoomClip.Saved roomClip)
         {
             cmd.SetGlobalFloat(LinearOut, 0f);
             cmd.SetGlobalVector(FogId, fog);
             cmd.SetGlobalVector(AmbientId, ambient);
             cmd.SetGlobalVector(ColourScale, scale);
             cmd.SetGlobalVector(ShadowId, shadow);
-            cmd.SetGlobalVector(SeeFromId, seeFrom);
+            OffscreenRoomClip.End(cmd, in roomClip);
             if (_roomDirs.Count > 0) cmd.SetGlobalVectorArray(LightDirs, _roomDirs);
             if (_roomColours.Count > 0) cmd.SetGlobalVectorArray(LightColours, _roomColours);
         }

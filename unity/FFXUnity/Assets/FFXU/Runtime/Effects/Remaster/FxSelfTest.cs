@@ -73,6 +73,10 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly bool _jobsAb = GameSettings.Flag("fx-jobs-ab");
         private bool _abStarted, _abDone, _abOk;
         private string _abLine = "";
+        // lane B207 review: --fx-pause-check, paused death burst across resize, x2 speed and F7 look switches
+        private readonly bool _pauseCheck = GameSettings.Flag("fx-pause-check");
+        private bool _pauseCheckStarted, _pauseCheckDone, _pauseCheckOk;
+        private string _pauseCheckLine = "";
         private int _phase, _captured, _events, _fired, _frames, _pausedFrames;
         private bool _battleParsed;
         private (int field, int group, int formation) _battle;
@@ -220,10 +224,25 @@ namespace FFXU.Runtime.Effects.Remaster
                         (abOk, line) => { _abOk = abOk; _abLine = line; _abDone = true; }));
                     return;
                 }
+                // lane B207 review (--fx-pause-check): verify paused skip, resize rebuild, x2 speed hold, and F7 toggle
+                if (ok && _pauseCheck && handler is PyreSmoke pauseSmoke && !_pauseCheckStarted)
+                {
+                    _pauseCheckStarted = true; _phase = 5;
+                    EffectsRuntime.Instance.StartCoroutine(RunPauseCheck(host, pauseSmoke));
+                    return;
+                }
                 // the cost is taken with the game still paused: nothing else in the frame changes meanwhile
                 if (ok && _cost > 0 && handler is PyreSmoke) { _summary = Summary(); _phase = 3; StartCost(); return; }
                 host.Game.SetPaused(false);
                 Finish(ok, Summary());
+                return;
+            }
+            if (_phase == 5)
+            {
+                if (!_pauseCheckDone) return;
+                Debug.Log($"ffx selftest {Name}: pause check {_pauseCheckLine}");
+                if (!_pauseCheckOk) { host.Game.SetPaused(false); Finish(false, "pause check: " + _pauseCheckLine); return; }
+                _phase = 2;
                 return;
             }
             if (_phase == 4)
@@ -868,6 +887,85 @@ namespace FFXU.Runtime.Effects.Remaster
             if (!(EffectReplacements.Find(Key) is PyreSmoke smoke) || camera == null || !smoke.Centre(0, out var centre)) return "";
             var p = camera.WorldToViewportPoint(centre);
             return p.z > 0 ? FormattableString.Invariant($", burst at {p.x * width:F0} {(1 - p.y) * height:F0}") : "";
+        }
+
+        private IEnumerator RunPauseCheck(GameHost host, PyreSmoke smoke)
+        {
+            int w0 = Screen.width, h0 = Screen.height;
+            double speed0 = host.Game.Speed;
+            bool ok = true;
+            var notes = new System.Text.StringBuilder();
+            try
+            {
+                // 1. Steady paused frames skip rebuilds while keeping the live death burst.
+                long b0 = smoke.Builds, s0 = smoke.PausedBuildsSkipped;
+                for (int i = 0; i < 10; i++) yield return null;
+                long bHeld = smoke.Builds - b0, sHeld = smoke.PausedBuildsSkipped - s0;
+                bool heldOk = smoke.Showing > 0 && smoke.Indices > 0 && bHeld == 0 && sHeld >= 8;
+                ok &= heldOk;
+                notes.Append($"held(showing={smoke.Showing},idx={smoke.Indices},builds=+{bHeld},skips=+{sHeld})");
+                if (_dir != null) yield return Capture(0, "pause-0-held");
+
+                // 2. Window resize while paused rebuilds, then resumes skipping.
+                long bBeforeResize = smoke.Builds;
+                int targetW = w0 == 1024 ? 1280 : 1024, targetH = h0 == 576 ? 720 : 576;
+                Screen.SetResolution(targetW, targetH, FullScreenMode.Windowed);
+                for (int i = 0; i < 30 && Screen.width == w0 && Screen.height == h0; i++) yield return null;
+                for (int i = 0; i < 4; i++) yield return null;
+                long bAfterResize = smoke.Builds;
+                long sBeforeResizeHold = smoke.PausedBuildsSkipped;
+                for (int i = 0; i < 8; i++) yield return null;
+                long bResizeHold = smoke.Builds - bAfterResize;
+                long sResizeHold = smoke.PausedBuildsSkipped - sBeforeResizeHold;
+                bool resizeOk = smoke.Showing > 0 && smoke.Indices > 0 && bAfterResize > bBeforeResize && bResizeHold == 0 && sResizeHold >= 6;
+                ok &= resizeOk;
+                notes.Append($" resize({w0}x{h0}->{Screen.width}x{Screen.height},builds=+{bAfterResize - bBeforeResize},holdBuilds=+{bResizeHold},holdSkips=+{sResizeHold})");
+                if (_dir != null) yield return Capture(0, "pause-1-resized");
+
+                // 3. Speed x2 while paused keeps the burst frozen (no drift, no spurious rebuild).
+                long bBeforeSpeed = smoke.Builds, sBeforeSpeed = smoke.PausedBuildsSkipped;
+                double clockBeforeSpeed = _runtime.Now;
+                host.Game.SetSpeed(2.0);
+                for (int i = 0; i < 8; i++) yield return null;
+                long bSpeed = smoke.Builds - bBeforeSpeed, sSpeed = smoke.PausedBuildsSkipped - sBeforeSpeed;
+                double driftSpeed = Math.Abs(_runtime.Now - clockBeforeSpeed);
+                bool speedOk = smoke.Showing > 0 && smoke.Indices > 0 && bSpeed == 0 && sSpeed >= 6 && driftSpeed == 0;
+                ok &= speedOk;
+                notes.Append($" x2(builds=+{bSpeed},skips=+{sSpeed},drift={driftSpeed:G3})");
+                if (_dir != null) yield return Capture(0, "pause-2-speed2x");
+
+                // 4. F7 while paused switches to Classic (clears Remastered bursts) and back to Remastered.
+                Looks.LiveLook.Toggle("FxPauseCheck");
+                for (int i = 0; i < 4; i++) yield return null;
+                bool classicOk = Looks.LiveLook.Classic && smoke.Showing == 0 && smoke.Indices == 0;
+                ok &= classicOk;
+                notes.Append($" f7Classic(classic={Looks.LiveLook.Classic},showing={smoke.Showing})");
+                if (_dir != null) yield return Capture(0, "pause-3-f7-classic");
+
+                Looks.LiveLook.Toggle("FxPauseCheck");
+                for (int i = 0; i < 4; i++) yield return null;
+                long bBeforeShow = smoke.Builds;
+                bool shown = smoke.Show(2, 1.5f, 35f, 9f);
+                yield return null;
+                yield return null;
+                long bAfterShow = smoke.Builds;
+                long sBeforePostF7 = smoke.PausedBuildsSkipped;
+                for (int i = 0; i < 6; i++) yield return null;
+                long bPostF7Hold = smoke.Builds - bAfterShow, sPostF7Hold = smoke.PausedBuildsSkipped - sBeforePostF7;
+                bool backOk = !Looks.LiveLook.Classic && shown && smoke.Showing > 0 && smoke.Indices > 0
+                    && bAfterShow > bBeforeShow && bPostF7Hold == 0 && sPostF7Hold >= 4;
+                ok &= backOk;
+                notes.Append($" f7Back(classic={Looks.LiveLook.Classic},builds=+{bAfterShow - bBeforeShow},holdBuilds=+{bPostF7Hold},holdSkips=+{sPostF7Hold})");
+                if (_dir != null) yield return Capture(0, "pause-4-f7-remastered");
+            }
+            finally
+            {
+                host.Game.SetSpeed(speed0);
+                Screen.SetResolution(w0, h0, FullScreenMode.Windowed);
+                _pauseCheckOk = ok;
+                _pauseCheckLine = (ok ? "OK " : "FAIL ") + notes.ToString();
+                _pauseCheckDone = true;
+            }
         }
 
         private void Finish(bool success, string note)

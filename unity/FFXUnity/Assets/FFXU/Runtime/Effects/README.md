@@ -6,6 +6,22 @@ FXDR reuses one ordered mesh and its staging buffers; CLTH reuses two capture fr
 
 Use the Linux player with `FFX_NO_STEAM=1`, an isolated display and `--documents` under `.scratch/`; see [the reference runner](../../../../../../docs/reference-oracle.md). `--selftest-effects --devsave=7` checks the owned save-sphere draw and moving, matched cloth. `--selftest-effects-battle --devsave=7 --shot=.scratch/battle-fx.png --shots=3` requests formation (3,0,0) and captures drawn effects during the fight. Use the usual `--shot ... --hold-shot --hold-update=...` for field pictures (use `--shot=PATH` syntax).
 
+## C# cloth (lane B194, `ClothFallback.cs`)
+
+When a cloth surface has no segment in the game's CLTH frame, the C# cloth drives it. That happens to a character
+the game hid for its own camera (own camera modes draw it; `Ch_UpdateClothHideFlag` then skips its cloth), and to
+the eight high-detail parts with no `c00x` match. The C# cloth is a position-based cloth on the surface's own mesh:
+pins are vertices with COLOR_0.r ≤ 0.3 (the game's cloth weight; a piece with none is pinned where it meets its
+bone), edges keep their rest length, tethers stop a free slot from moving further from its pin than its rest path
+along the mesh, and capsules fitted to the body's vertices push it out. It steps on the drawn game clock (sub-steps
+≤ 1/60 s): paused holds, a cut or warp snaps, and ×2/×4 runs the same cloth faster. It writes the same atlas texels
+as the game's cloth (free: position, weight 1; pinned: the skinned position, weight 0), so the shader is unchanged.
+When the game's segment comes back, the surface blends into it over 6 game updates. `--no-cloth-fallback` turns it
+off (the old bind-pose look); `--cloth-fallback-force=c002,...` puts those models on it even while the game runs
+their cloth (for comparisons). Live check: `--selftest-hd-sleeves` (accuracy against the game's cloth at ×1/×2/×4,
+close-ups, Third-person census, live switches, cost). Its constants stay in C#: they are per-step physics inside
+the hot loop (IL2CPP), not looks an owner tunes.
+
 ## Recreated effects (the replacement seam)
 
 `Remaster/` holds FFXU's own versions of some of the game's effects, and the seam a mod uses to add more. The game
@@ -80,7 +96,9 @@ allocated, zero-GC placed-fly pool (`MaxPlaced = 256` since B197, generational `
 untouched shader without altering death-burst telemetry (`Started`, `FromBody`, `Showing`) or the synchronous burst
 fast path when no placed flies live. While placed flies are active, `Build()` defers to `beginCameraRendering`
 (`ClassicCamera`/`SandboxCamera` only, once per frame, skipped while paused unless the camera or fly state changes) so
-callers registered after `PyreSmoke` incur zero frame lag. `Runtime/Look/Fire/OpeningPyreflies.cs` and
+callers registered after `PyreSmoke` incur zero frame lag. The burst-only path (no placed flies) keeps its mesh
+on paused frames too (lane B207): it rebuilds only for a new burst, a camera pose/projection/pixel-size change, a
+gamma flip (F7) or a jobs switch. `Runtime/Look/Fire/OpeningPyreflies.cs` and
 `PyreflyCardTracker.cs` use this to replace the opening campfire scene's three emitters (`znkd06-fp5`, `-fp6`, `-fp17`)
 1:1 per native card, grouping each pyrefly's draws by `(ProgIdx, hi32 = (uint)(draw.Key >> 32))` with a velocity-predicted
 nearest-centre fallback, 1-capture grace, `GameStateView.Alpha` smoothing, and hard-cut clearing.

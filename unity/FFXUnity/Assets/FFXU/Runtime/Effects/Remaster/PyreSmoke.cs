@@ -136,7 +136,9 @@ namespace FFXU.Runtime.Effects.Remaster
         private Camera _builtCam;
         private Vector3 _builtCamPos;
         private Quaternion _builtCamRot;
-        private float _builtViewHeight, _builtNear;
+        private float _builtNear, _builtFar, _builtAspect;
+        private int _builtPixelWidth, _builtPixelHeight, _builtScaledWidth, _builtScaledHeight;
+        private Matrix4x4 _builtProj;
         private int _vertexCount, _indexCount;
         private Mesh _mesh;
         private Material _material;
@@ -156,6 +158,8 @@ namespace FFXU.Runtime.Effects.Remaster
         internal int Vertices => _vertexCount;
         internal int Indices => _indexCount;
         internal long Builds { get; private set; }
+        /// <summary>Burst-only ticks that kept the last mesh because the game was paused and nothing changed (lane B207).</summary>
+        internal long PausedBuildsSkipped { get; private set; }
         public int MostLights { get; private set; }
         /// <summary>Lane B197: placed flies left out of the last build, wholly outside the view.</summary>
         public int PlacedCulled { get; private set; }
@@ -824,18 +828,26 @@ namespace FFXU.Runtime.Effects.Remaster
             {
                 if (b == null || !b.Active) continue;
                 b.Time += c.Dt;
-                if (b.Time >= b.End) { b.Active = false; continue; }
+                if (b.Time >= b.End) { b.Active = false; _builtValid = false; continue; }
                 any = true;
             }
             if (_placedActiveCount == 0)
             {
+                _placedDirty = false;
+                var camera = c.Camera;
+                if (!any || camera == null) { _vertexCount = _indexCount = 0; _meshDirty = false; _builtValid = false; return; }
+                Hook();
+                // lane B207 (B79's rule for the burst-only path too): a paused frame keeps the last mesh when nothing it
+                // was built from changed. Burst ages stop with the clock; a new or ended burst (Play, Kill, MakeRoom)
+                // clears _builtValid; the camera's pose, projection, pixel size and gamma (F7, a resize, a render scale or
+                // speed change) are CameraChanged's; the jobs/managed switch is _builtByJobs.
+                if (c.Dt <= 0f && !_meshDirty && _builtByJobs == UseJobs && !CameraChanged(camera, c.Gamma))
+                {
+                    PausedBuildsSkipped++;
+                    return;
+                }
                 _vertexCount = _indexCount = 0;
                 _meshDirty = false;
-                _placedDirty = false;
-                if (!any) { _builtValid = false; return; }
-                var camera = c.Camera;
-                if (camera == null) { _builtValid = false; return; }
-                Hook();
                 Build(camera, c.Gamma);
                 return;
             }
@@ -849,7 +861,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 return;
             }
             if (c.Camera != null && Ready) Hook();
-            if (c.Dt > 0f || _placedDirty || !_builtValid || (c.Camera != null && CameraChanged(c.Camera, c.Gamma)))
+            if (c.Dt > 0f || _placedDirty || !_builtValid || _builtByJobs != UseJobs || (c.Camera != null && CameraChanged(c.Camera, c.Gamma)))
                 _meshDirty = true;
         }
 
@@ -1017,12 +1029,26 @@ namespace FFXU.Runtime.Effects.Remaster
             && !float.IsNaN(v.y) && !float.IsInfinity(v.y)
             && !float.IsNaN(v.z) && !float.IsInfinity(v.z);
 
+        private static bool ProjectionEqual(in Matrix4x4 a, in Matrix4x4 b) =>
+            a.m00 == b.m00 && a.m01 == b.m01 && a.m02 == b.m02 && a.m03 == b.m03
+            && a.m10 == b.m10 && a.m11 == b.m11 && a.m12 == b.m12 && a.m13 == b.m13
+            && a.m20 == b.m20 && a.m21 == b.m21 && a.m22 == b.m22 && a.m23 == b.m23
+            && a.m30 == b.m30 && a.m31 == b.m31 && a.m32 == b.m32 && a.m33 == b.m33;
+
         private bool CameraChanged(Camera camera, bool gamma)
         {
             if (!_builtValid || !ReferenceEquals(camera, _builtCam) || gamma != _builtGamma) return true;
             var eye = camera.transform;
             if (eye.position != _builtCamPos || eye.rotation != _builtCamRot) return true;
-            return ViewHeight(camera) != _builtViewHeight || camera.nearClipPlane != _builtNear;
+            // lane B207: pixel size, scaled pixel size (render scale), aspect, clip planes and full projection matrix
+            // (FFX sets custom squeeze/shift on projectionMatrix, and placed-fly frustum culling reads all of it).
+            if (camera.pixelWidth != _builtPixelWidth || camera.pixelHeight != _builtPixelHeight
+                || camera.scaledPixelWidth != _builtScaledWidth || camera.scaledPixelHeight != _builtScaledHeight
+                || camera.aspect != _builtAspect
+                || camera.nearClipPlane != _builtNear || camera.farClipPlane != _builtFar)
+                return true;
+            var proj = camera.projectionMatrix;
+            return !ProjectionEqual(in proj, in _builtProj);
         }
 
         private void RecordBuiltCamera(Camera camera, bool gamma)
@@ -1032,8 +1058,14 @@ namespace FFXU.Runtime.Effects.Remaster
             var eye = camera.transform;
             _builtCamPos = eye.position;
             _builtCamRot = eye.rotation;
-            _builtViewHeight = ViewHeight(camera);
+            _builtProj = camera.projectionMatrix;
             _builtNear = camera.nearClipPlane;
+            _builtFar = camera.farClipPlane;
+            _builtPixelWidth = camera.pixelWidth;
+            _builtPixelHeight = camera.pixelHeight;
+            _builtScaledWidth = camera.scaledPixelWidth;
+            _builtScaledHeight = camera.scaledPixelHeight;
+            _builtAspect = camera.aspect;
             _builtGamma = gamma;
         }
 
@@ -1299,7 +1331,7 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             if (camera == null || camera != StateView3D.ClassicCamera && camera != SandboxCamera) return;
             bool gamma = _hasGamma ? _lastGamma : !camera.allowHDR;
-            if (_meshDirty || (HasAnyActive() && CameraChanged(camera, gamma)))
+            if (_meshDirty || (HasAnyActive() && (_builtByJobs != UseJobs || CameraChanged(camera, gamma))))
             {
                 _meshDirty = false;
                 _placedDirty = false;
