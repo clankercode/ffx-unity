@@ -436,6 +436,7 @@ impl Game {
                 asked = true;
             }
             if elapsed >= limit {
+                crate::load_stalls::report_at_quit();
                 return false;
             }
             thread::sleep(Duration::from_millis(5).min(limit.saturating_sub(elapsed)));
@@ -1084,10 +1085,12 @@ fn run_game(
             *slot = Some(Arc::clone(s));
         }
     }
-    match exec.run_entry() {
+    let outcome = match exec.run_entry() {
         Ok(stop) => stop.to_string(),
         Err(e) => format!("error: {e}"),
-    }
+    };
+    crate::load_stalls::report_at_quit(); // lane B209: `verify=N/M` once whenever verify is on
+    outcome
 }
 
 #[cfg(test)]
