@@ -780,6 +780,16 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
+  **Landed cd9425ff** (B223, owner check 214; glm-5.4 high review: land with follow-ups, 5 fixes: decoder restart
+  re-prepares the right file, give-up no longer latches "failed", a lost picture is watched again, view fields set
+  on the main thread, close line right after a skip; 4 new tests, EditMode 208/208, sweep 3/3). Found: the game
+  played PRO_us to its end while FFXU's picture never came; FFXU now watches for a missing picture, asks again,
+  restarts the decoder and ends the movie after 10 running seconds without one. Follow-ups:
+  (a) an unskippable movie with no picture stays black with sound until then;
+  (b) a stock import slower than 10 running seconds ends the movie;
+  (c) a decoder that stalls after its first frame is not watched;
+  (d) the owner's cause (thread-pool starvation) was not reproduced: the owner's next PRO_us report is the proof;
+  (e) the re-ask doubles a slow read; (f) StockParts is unused.
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).

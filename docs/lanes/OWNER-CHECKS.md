@@ -1663,6 +1663,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Skip a scene and click another window: "Skipping… waits while the window is unfocused" shows, and the skip
        goes on when you come back.
      Result:
+214. **Movies that lose their picture** (B223 movie-black, cd9425ff).
+     - Watch the Seymour movie in Guadosalam (guad06): the picture shows to the end, not a black screen.
+     - Click another window during a movie and come back: the picture is still there.
+     - If a movie ever goes black, it ends by itself within about 10 seconds, or Skip FMV ends it. Please send the
+       log's lines with "no picture" if that happens.
+     Result:
 
 ## Done
 
