@@ -918,6 +918,15 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   3. a skip runs the game's scripted tutorial at 8× (15-19 s); an instant abort needs research into a safe
      controller exit.
   Follow-ups 1 and 2 → lane B211 `aeon-pages` (Opus, started 2026-12-10 13:1x).
+  **Landed 5d475e78** (B211, owner check 210; glm-5.4 review: land with follow-ups, 5 fixes: a click on a greyed
+  piece reaches the game's "Cannot customize." 2670bf1d; the piece's slots card fills the right column 38148803,
+  900ccc24; the compare's After name wraps 521cf09b; dead code and the pages' own GC 4fb0fefc, 90aa6ffe). Styled
+  Aeons and Customize pages (aeon model, stats, Attributes with sphere and count; gear list, abilities with item,
+  Have N, Short, Now/After compare). EditMode 204/204, native 534/0/4, devsaves 109 (EN, 4:3 JP, 21:9) and 82
+  PASS, sweep 3/3, pages 0 B/frame. Lead looked at the EN and JP pictures. Follow-ups: (a) the hovered row's card
+  says "PREVIEW", not WEAPON/ARMOUR (one more byte in the row record); (b) Japanese: Tidus's name shows as
+  mis-decoded kana on the gear row and "empty slot", WEAPON, CELESTIAL and the hints stay in English; (c) +3-5
+  B/frame whole-frame GC while open, not the pages' C#; (d) an open/close and F7 loop in the self-test.
 - **Retargeted models lerp mirrored bones** (B191 follow-up 3). **Lane B203 `retarget-snap`** (agy; brief
   `docs/lanes/briefs/B203-retarget-snap.md`). **Landed a2a4c731** (owner check 196; Opus-high review: land with
   follow-ups, 1 fix cc289cb4: the ancestor-snap mark was kept for only 256 bones, now per bone for any rig size,

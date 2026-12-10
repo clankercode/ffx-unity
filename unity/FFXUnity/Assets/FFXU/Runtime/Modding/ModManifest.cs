@@ -14,7 +14,7 @@ namespace FFXU.Modding
     public sealed class ModManifest
     {
         /// <summary>The mod API this FFXU runs. A mod asking for a newer one is refused; older ones load.</summary>
-        public const int CurrentApi = 7;
+        public const int CurrentApi = 8;
         public const string FileName = "mod.toml", DefaultEntry = "main.lua";
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant);
 

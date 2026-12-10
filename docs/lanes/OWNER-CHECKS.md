@@ -1635,6 +1635,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Press F7 in a 2D room, twice: the layers look right in both looks and after a room change.
      Result:
 
+210. **Aeons and Customize pages** (B211 aeon-pages, 5d475e78).
+     - Triangle › Aeons on a save with several aeons: each aeon's model is drawn large with its stats, specials
+       and Overdrive; L1/R1, a click or the arrows change the aeon; Status / Abilities / Attributes open by click
+       or Confirm; Attributes shows each stat's sphere and count and asks the game's own "Raise … by …?".
+     - Yojimbo and the Magus Sisters: the Abilities tab is grey and does nothing.
+     - Triangle › Customize: grey pieces (celestial weapons, full pieces) answer "Cannot customize."; another piece
+       lists its abilities with item, count, Have N and "Short"; hovering shows the Now / After compare.
+     - Try F7, a 4:3 and an ultrawide window, and Japanese (known: some labels stay English there).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
