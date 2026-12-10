@@ -432,7 +432,10 @@ namespace FFXU.Runtime
         /// minutes while the keys kept coming: FFXU's own keys (Esc, the speed keys, the skip) worked, and the game's
         /// (walking, confirm) were held back as for an unfocused window.
         /// </summary>
-        private static bool KeyPressedHere() => UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true;
+        /// <summary>The EditMode tests' stand-in for "a key was pressed in the window this frame" (null in a player).</summary>
+        internal static Func<bool>? KeyPressedHereForTest;
+        private static bool KeyPressedHere() =>
+            KeyPressedHereForTest?.Invoke() ?? (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true);
 
         /// <summary>
         /// Regains the focus when a key was pressed in the window this frame (<see cref="KeyPressedHere"/>) and Unity's
