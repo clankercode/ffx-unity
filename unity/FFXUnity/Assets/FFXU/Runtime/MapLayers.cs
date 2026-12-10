@@ -300,11 +300,14 @@ namespace FFXU.Runtime
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
             Shader.SetGlobalFloat("_ffx_layer_scale_x", scaleX);
             Shader.SetGlobalVector("_ffx_layer_window", window);
+            long statesProbe = BenchProbe.Begin();
             bool hasStates = GameHost.Instance?.Game is { } game && game.ReadLayerStates(s.Update, _layerStates);
+            BenchProbe.End("layers/states", statesProbe);
             bool uiPrerenderDrawn = !hasStates || _layerStates.UiDrawn(s.World.Battle);
             bool layersDrawn = live == null || ShouldDrawLayers(live.Loaded, uiOverlay, live.Drawn, uiPrerenderDrawn);
             if (!uiOverlay) TickRebuilt(s, c, far);
             _visible.Clear();
+            bool blockProbe = BenchProbe.On;
             foreach (var (r, scene, id, _) in _layers)
             {
                 bool shown = true;
@@ -314,6 +317,7 @@ namespace FFXU.Runtime
                 r.enabled = on;
                 if (on)
                 {
+                    long blockStart = blockProbe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     if (hasStates && _layerStates.TryGet(scene, id, out var st))
                     {
                         _layerBlock.SetVector(LayerTransformId, new Vector4(st.Sx, st.Sy, st.Tx, st.Ty));
@@ -325,6 +329,7 @@ namespace FFXU.Runtime
                         _layerBlock.SetFloat(LayerAlphaId, 1f);
                     }
                     r.SetPropertyBlock(_layerBlock);
+                    if (blockProbe) BenchProbe.AddTicks("layers/blocks", System.Diagnostics.Stopwatch.GetTimestamp() - blockStart);
                 }
                 // lane R13: the rebuilt plane of this layer follows it (shown, picture); the flat one is then out of sight
                 if (!uiOverlay) _rebuilt?.Follow(r, on);
