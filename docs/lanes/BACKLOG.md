@@ -921,6 +921,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   2. no developer save rides a chocobo, the Shoopuf or the airship: log the fastest pin there against 600;
   3. run `Start`'s 36-step settle in the Burst job (cut/re-entry main-thread spikes);
   4. the game's own load stalls → lane B206 `load-stalls`.
+- **Stage clip globals and paused pyrefly rebuilds** (B204 follow-up 1, B202 follow-up 1). **Lane B207
+  `small-leftovers`** (Opus medium; brief `docs/lanes/briefs/B207-small-leftovers.md`). **Landed 935ef8be** (owner
+  check 200; agy Neon review: land, 2 fixes: `_ffxu_see_from` restored from the live value at submit, paused-skip
+  invalidation also on projection squeeze/shift, far plane and render scale; + `--fx-pause-check`). Every offscreen
+  stage draw zeroes `_FfxuSceneryBounds`/`_ffxu_see_from` (`OffscreenRoomClip`) and restores them; burst-only
+  pyrefly meshes keep their mesh on unchanged paused frames: paused 8 bursts +0.37 → +0.03 ms main, 0 B GC;
+  EditMode 222/222; sweep 3/3 exact. No follow-ups.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

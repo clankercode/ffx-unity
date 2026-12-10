@@ -1564,6 +1564,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Switch between Game and Third camera so characters leave and re-enter the game's view: no pop.
      - F7 to Classic in the Game camera: cloth as in 116.
 
+200. **3D previews whole in wide rooms; pyreflies still when paused** (B207 small-leftovers, 935ef8be).
+     - Win a battle in a wide (21:9) 2D room on Remastered: the results screen's 3D spoils and portraits, and the
+       party picker's models, show whole, with no edge cut off.
+     - Pause with pyreflies rising (a big fiend's death), then press F7, resize the window, move the Free camera and
+       change ×1/×2/×4: the flies stay put and redraw correctly after each change.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
