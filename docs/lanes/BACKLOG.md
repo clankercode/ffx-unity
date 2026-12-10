@@ -12,6 +12,11 @@ entry, move it into that lane's brief and delete it here.
   runs `native.sh test`, so this can fail a build. Fix: make the A/B immune to host load (step the game on a fixed
   clock, or skip, not fail, when the control run differs), or prove the off-run difference is a real fast-path bug.
   Small; Sonnet or glm54.
+  **Landed e9d6344c** (B222, Sonnet-medium review: land with follow-ups, no fixes): the test's children run on the
+  virtual clock (`FFXU_VIRTUAL_CLOCK=1`, read only by `game.rs` and this test), so host load can't change the
+  battle; the event-20 difference matched load drift. Follow-up: planted fast-path faults (calc_element +50,
+  skeleton bounds zeroed, calc_element skipped) still pass, because the recorded events never read those bytes.
+  Record a CRC of bone matrices/bounds per update, or say in the header that the B205 census owns byte-equality.
   Release 123 found a second cause (lead, 2026-12-10 17:4x): tries 1 and 2 failed because lanes rebuilt the shared
   Cargo target under the release's test run (the A/B's re-executed test binary, then a doctest's rlib, vanished).
   **Done e644a868:** `tools/native.sh` holds `.ffxu-target.lock` on the shared target for a whole
