@@ -1484,3 +1484,20 @@ filters) across cutscene plans:
 
 - **`--selftest-petrify=party|monster|probe`** (`Runtime/SelfTests/PetrifySelfTest.cs`): enters a battle (`--battle=30,0,4` on `--devsave=45` for Djose Highroad's two Basilisks, or `--battle=6,0,0` on `--devsave=105` with Rikku/Lulu for monster petrify/shatter), verifies `ActorStoneLook` reads the game's HSV pass and Petrify status, captures wide and close-up Remastered and Classic pictures (`--petrify-shots=DIR`), checks Soft/Esuna cure clearing (`--petrify-cure`), checks `--petrify-speed=N` (e.g. `2` or `4`), and verifies Remastered `StoneCrumble` chunks + zero ragdolls on shatter (`--petrify-shatter`). `--no-petrify-look` disables B193 for before pictures. `BenchTest` also accepts `--bench-wait-petrify` with `--bench=battle --devsave=45 --battle=30,0,4` to start its 10 s VSync-off window once a party member is petrified.
 - Tests: `tools/unity.sh test EditMode "Battle|Status|Petrif|Material"`.
+
+## Repeat runs and the focus flap (`tools/repeat-run.sh`, `--focus-drop`; lane B212)
+
+`--media-menu-pause` failed now and then with "the Esc menu did not open (route OpenMenu)". Every failing run had
+`ffx: focus lost at frame N (Application.isFocused False)` one to three seconds before the Esc: the hidden window lost
+the desktop's focus at the movie's end. Two faults chained, both fixed. FFXU read its own keys before the focus a key
+press proves was settled, so the first Esc after the flap opened nothing (`GameHost.Focused` now settles it on the
+frame's first read, whoever reads first). And a self-test's virtual device added while Unity reported no focus arrived
+disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run with a `--selftest` flag).
+
+- `tools/repeat-run.sh [--windowed] [--name NAME] [--timeout S] N -- <player args>` runs one self-check N times on a
+  test box and counts the verdicts from the logs (`.scratch/repeat/<name>.txt`; each run's line also says how often
+  the focus was lost and regained). A headless run is muted, so a check that measures sound takes `--windowed` and
+  `--audio`.
+- `--focus-drop` (a self-check that presses its keys through `SelfTestInput`): every press from all keys up first
+  takes the focus away, so each key is the first after a focus flap. `--selftest-movie --movie-natural
+  --media-menu-pause --devsave=22 --audio --focus-drop` failed on every run before the fix and passes after.
