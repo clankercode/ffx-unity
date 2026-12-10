@@ -516,6 +516,9 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
     isn't 0, and `Ch_UpdateClothHideFlag` copies the 0x08 bit into the cloth record, so an NPC the game's camera
     culls shows its hair and cloth skinned, not swaying, until the game's camera sees it. A fix needs a native or
     upstream change: run the cloth job for culled characters (docs/upstream/ write-up first; the owner decides).
+    **B194 hd-sleeves:** no native change needed: such a character's cloth now runs on the C# cloth
+    (`Effects/ClothFallback.cs`: pins from COLOR_0, edge + tether constraints, body capsules, the drawn game clock)
+    and blends back into the game's when its camera sees it again.
   - **A script's short clip distance** (`ChrSetClipZ`, native 0x503a, sets +0x174) hides a character on purpose via
     0x20; own modes now show it. Rare; watch for a script-hidden NPC appearing in Third person.
   - Characters past the game's clip distance always draw in own modes (no pop-in, by design).
@@ -904,6 +907,28 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. stage draws still run `SeeThroughClip`/`RoomSceneryClip` with atlas-size screen UV: zero `_FfxuSceneryBounds`
      in `BeginStudioGlobals` (check a 21:9 2D room with the results screen open);
   2. `OffscreenCameraGlobals.Perspective` reads time per call: hoist it for looped drawers if a cost lane wants it.
+- **Yuna's sleeves stuck out in FFXU's cameras** (owner report kino07, 2026-12-10 02:22). **Lane B194
+  `hd-sleeves`** (Opus; brief `docs/lanes/briefs/B194-hd-sleeves.md`). **Landed 2543274f** (owner check 199; agy Neon
+  review: land with follow-ups, 3 fixes: native buffers freed on editor quit and room-cache prune, multi-frame cut
+  double-snap, own-camera rebuild while paused + sticky re-entry + hand-off tail + bounds guards). Characters the game
+  culls get no game cloth, and 8 c10x parts have no c00x counterpart: a C# position-based cloth
+  (`ClothFallback.cs`, Burst step `ClothFallbackJob.cs`) runs only for those surfaces in FFXU's own cameras, blends
+  back into the game's cloth over 6 updates, restarts on cuts and stalls over 0.35 s, snaps on pin speed over
+  max(4, 600 × game dt), skips off-screen actors. kino07 x-left exclusive: main +0.38 ms, GPU +0.23, 0 B GC;
+  EditMode 80/80; sweep 3/3 exact. Follow-ups:
+  1. drape: the C# cloth hangs about 0.5 bind units looser than the game's where the game's barely moves (accuracy
+     self-test fails in bvyt09/kino07); kino07 ×4 accuracy samples nothing (reorder);
+  2. no developer save rides a chocobo, the Shoopuf or the airship: log the fastest pin there against 600;
+  3. run `Start`'s 36-step settle in the Burst job (cut/re-entry main-thread spikes);
+  4. the game's own load stalls → lane B206 `load-stalls`.
+  Follow-ups 1 and 3 → lane B208 `cloth-drape` (agy, started 2026-12-10 11:4x).
+- **Stage clip globals and paused pyrefly rebuilds** (B204 follow-up 1, B202 follow-up 1). **Lane B207
+  `small-leftovers`** (Opus medium; brief `docs/lanes/briefs/B207-small-leftovers.md`). **Landed 935ef8be** (owner
+  check 200; agy Neon review: land, 2 fixes: `_ffxu_see_from` restored from the live value at submit, paused-skip
+  invalidation also on projection squeeze/shift, far plane and render scale; + `--fx-pause-check`). Every offscreen
+  stage draw zeroes `_FfxuSceneryBounds`/`_ffxu_see_from` (`OffscreenRoomClip`) and restores them; burst-only
+  pyrefly meshes keep their mesh on unchanged paused frames: paused 8 bursts +0.37 → +0.03 ms main, 0 B GC;
+  EditMode 222/222; sweep 3/3 exact. No follow-ups.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

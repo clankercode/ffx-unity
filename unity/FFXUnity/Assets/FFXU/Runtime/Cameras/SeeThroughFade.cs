@@ -22,11 +22,20 @@ namespace FFXU.Runtime.Cameras
         private static ThirdPersonView.SeeThroughFrame _frame;
         private static Camera? _camera;
         private static int _logged;
+        private static CommandBuffer? _cmd;
 
         /// <summary>Whether the fade was on for the last frame (for the self-check and the cost).</summary>
         internal static bool On => _on;
         /// <summary>For the self-check: the fade held off for the renders in between (its before-and-after).</summary>
         internal static bool Suppressed;
+
+        /// <summary>The <c>_ffxu_see_from</c> value that applies to <paramref name="camera"/> on the current frame.</summary>
+        internal static Vector4 ValueFor(Camera? camera) =>
+            _on && !Suppressed && camera == _camera ? _frame.From : Vector4.zero;
+
+        /// <summary>Records setting <c>_ffxu_see_from</c> for <paramref name="camera"/> on <paramref name="cmd"/>.</summary>
+        internal static void RecordForCamera(CommandBuffer cmd, Camera? camera) =>
+            cmd.SetGlobalVector(From, ValueFor(camera));
 
         /// <summary>The fade for this frame: a pixel-round on-screen circle centred on <paramref name="chest"/>, keeping
         /// upward-facing ground near or below <paramref name="feetY"/> whole.</summary>
@@ -54,10 +63,19 @@ namespace FFXU.Runtime.Cameras
             _hooked = true;
             Shader.SetGlobalVector(Params, new Vector4(ThirdPersonView.SeeKeep, ThirdPersonView.SeeEdge,
                 ThirdPersonView.SeeFloorUpMin, ThirdPersonView.SeeFloorUpMax));
-            RenderPipelineManager.beginCameraRendering += (_, camera) =>
+            RenderPipelineManager.beginCameraRendering += (context, camera) =>
             {
-                bool mine = _on && !Suppressed && camera == _camera;
-                Shader.SetGlobalVector(From, mine ? _frame.From : Vector4.zero);
+                var value = ValueFor(camera);
+                bool mine = value.w > 0f;
+                // lane B207 review: keep the immediate global current for Shader.GetGlobalVector readers (e.g.
+                // WaterRuntime.RecordRenderGraph) AND record it on context so it runs after any beginContextRendering
+                // command buffers (OffscreenRoomClip.End), which read _ffxu_see_from before beginCameraRendering and
+                // would otherwise overwrite value with a stale or zero vector at context.Submit().
+                Shader.SetGlobalVector(From, value);
+                _cmd ??= new CommandBuffer { name = "FFXU see-through" };
+                _cmd.Clear();
+                _cmd.SetGlobalVector(From, value);
+                context.ExecuteCommandBuffer(_cmd);
                 if (mine && _logged < 3)
                 {
                     _logged++;
