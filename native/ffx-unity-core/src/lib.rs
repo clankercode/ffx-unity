@@ -13,6 +13,7 @@ mod buses; // lane B24 (audio-buses)
 mod calc_element; // lane B195 (cutscene-smooth): native fast path for Ch_CalcElement (0x00832760)
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
+mod cloth_bind; // lane B209 (load-prefetch): the cloth bind's InsideTriangle off the executor's call path
 mod cloth_note;
 mod dream; // lane B23 (screen-passes)
 mod fast_verify; // review of B195: --fast-paths-verify compares the fast paths with the game's functions
