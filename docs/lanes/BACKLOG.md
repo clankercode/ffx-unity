@@ -603,8 +603,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
   and unobtrusive, and play while the save is written. Goes to a UI-polish lane after B7, B8 and B10, or to the
   remaster art pass.
-  **Lane B217 `autosave-chocobo`** (agy, brief `docs/lanes/briefs/B217-autosave-chocobo.md`, started 2026-12-10
-  14:3x).
+  **Lane B217 `autosave-chocobo`** (agy, brief `docs/lanes/briefs/B217-autosave-chocobo.md`). **Landed a9ef42da**
+  (owner check 205; Opus-high review: land with follow-ups, 2 fixes: one-frame full-opacity flash on re-show, and
+  the ~81 ms start-up sheet build moved to a worker thread (main 0.34-0.58 ms, texture on first show 0.5-0.9 ms)
+  with 3 mip levels; dead `--autosave-label` removed; 53/53, sweep 3/3). Follow-ups: cache the drawn pixels so
+  later boots skip the 90-100 ms worker build; move the art into its own file.
 - **The full import shows its files too** (B8 part 2's review, 2026-12-04). The welcome's "Preparing your game."
   screen, during the optional full import (`ffxu_setup_import_all`: hundreds of maps and characters over minutes),
   still shows only a progress bar. Have `ffx_import::setup::import_all` report each job's name into the classic
