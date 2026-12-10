@@ -267,6 +267,37 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void HairCardsStopCastingWhileOtherCardsStillCast()
+        {
+            // Lane B227: the cards of a submesh that is all hair do not cast (a hair card's shadow fell on the hair
+            // under it); a body card still casts (B225 review); a non-card never does.
+            Assert.That(ShadowSettings.CastsCard(card: false, hair: false), Is.False);
+            Assert.That(ShadowSettings.CastsCard(card: false, hair: true), Is.False);
+            Assert.That(ShadowSettings.CastsCard(card: true, hair: false), Is.True, "a body card casts");
+            Assert.That(ShadowSettings.CastsCard(card: true, hair: true), Is.False, "a hair card does not cast");
+
+            var shader = Shader.Find("FFXU/Classic/Character");
+            Assert.IsNotNull(shader, "ClassicCharacter shader must load");
+            var mat = new Material(shader!);
+            try
+            {
+                // a hair card: drawn blended with the depth write (the B225 state)
+                mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                mat.SetFloat("_ZWrite", 1f);
+                ShadowSettings.Material(mat, "chr", ShadowSettings.CastsCard(card: true, hair: true));
+                Assert.That(mat.GetShaderPassEnabled("ShadowCaster"), Is.False, "a hair card has no ShadowCaster pass");
+                ShadowSettings.Material(mat, "chr", ShadowSettings.CastsCard(card: true, hair: false));
+                Assert.That(mat.GetShaderPassEnabled("ShadowCaster"), Is.True, "a body card keeps its ShadowCaster pass");
+                // the receive flag is the shader's own float: the editor's copy of the shader does not declare it
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(mat);
+            }
+        }
+
+        [Test]
         public void StackRuleCensusOnTheRealPartyModelsBindsOnlyFreeEndsOverARootedTop()
         {
             // Lane B227: every HD and standard party model from the import cache (game data, never into git). The

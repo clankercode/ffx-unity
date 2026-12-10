@@ -354,11 +354,15 @@ namespace FFXU.Runtime
                 return index >= 0 && index < _cardRanks.Length ? _cardRanks[index] : -1;
             }
 
+            /// <summary>Lane B227: the submeshes that carry hair (set once the hair weights are prepared).</summary>
+            private HashSet<int>? _hairSubmeshes;
+
             private UnityEngine.Material MaterialFor(int index, long order)
             {
                 if (_kind != "map") order = 0;
                 if (_materials.TryGetValue((index, order), out var m)) return m;
                 bool valid = index >= 0 && index < _extras.Materials.Length;
+                bool hair = _hairSubmeshes != null && _hairSubmeshes.Contains(index);
                 var x = valid ? _extras.Materials[index] : new MaterialExtras();
                 int texIndex = valid && index < _extras.BaseTextures.Length ? _extras.BaseTextures[index] : -1;
                 var tex = texIndex >= 0 ? _import.GetTexture(texIndex) : null;
@@ -366,7 +370,7 @@ namespace FFXU.Runtime
                 if (_kind == "chr") rank = CardRank(index, out cards);
                 m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d", rank, cards);
                 // lane R7: casts and receives (Remastered only); a character's cards (B225 review) cast with their body
-                Looks.ShadowSettings.Material(m, _kind, valid && ClassicMaterials.IsOrderedCard(x));
+                Looks.ShadowSettings.Material(m, _kind, valid && Looks.ShadowSettings.CastsCard(ClassicMaterials.IsOrderedCard(x), hair));
                 if (ClassicMaterials.IsWater(x)) _fetch.BindWater(m, x, _name);
                 return _materials[(index, order)] = m;
             }
@@ -673,10 +677,33 @@ namespace FFXU.Runtime
                 if (info != null)
                 {
                     Debug.Log($"ffx party-hair: prepared {_name} [{source.name}] ({profile.Key}): " +
-                        $"submeshes={info.HairSubmeshes.Length}, verts={info.WeightedVertices}");
+                        $"submeshes={info.HairSubmeshes.Length}, verts={info.WeightedVertices}, {info.StackedCards} card(s) on a ledge" +
+                        (Looks.ShadowSettings.CastsCard(true, true) ? ", hair casts" : ", hair does not cast"));
+                    MarkHairSubmeshes(info.HairSubmeshes);
                 }
                 _hairMeshes[source] = (weighted, info);
                 return weighted;
+            }
+
+            /// <summary>
+            /// Lane B227: the submeshes whose cards are hair stop casting (<see cref="Looks.ShadowSettings.CastsCard"/>):
+            /// their cards are 96-100 % hair (the rest eyelashes and shards), and a hair card's shadow fell on the hair
+            /// under it. The materials are cached per asset and shared by every instance of the model, field and battle
+            /// (cloth copies take the other submeshes), so the ones built before the hair was analysed are changed here.
+            /// </summary>
+            private void MarkHairSubmeshes(int[] submeshes)
+            {
+                bool fresh = _hairSubmeshes == null;
+                if (fresh) _hairSubmeshes = new HashSet<int>();
+                bool added = false;
+                for (int i = 0; i < submeshes.Length; i++) added |= _hairSubmeshes.Add(submeshes[i]);
+                if (!fresh && !added) return;
+                if (Looks.ShadowSettings.CastsCard(true, true)) return;
+                foreach (var kv in _materials)
+                {
+                    if (!_hairSubmeshes.Contains(kv.Key.Item1)) continue;
+                    kv.Value.SetShaderPassEnabled("ShadowCaster", false);
+                }
             }
 
             public void Dispose()
