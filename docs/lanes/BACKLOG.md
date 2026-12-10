@@ -732,6 +732,21 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-10 afternoon (builds 119/121)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) and `farplane/Player.log`.
+- **The Farplane entrance stops the game** (ikai01, story 1132): unported `0x00638f50`, a `mov ecx,[g_PhyreScene];
+  jmp` thunk to the ported `PhyreScene_resetMapObjects_0065f0e0`, called from `YnMapChain_clearBit0_0091a200`
+  (native 0x802d). Its twin `0x00638f80` (link) is missing too. After the stop, Insert/F10/Room graph/save/pause are
+  dead or stuck. → **lane B220 `farplane-stop`** (agy Neon; brief `docs/lanes/briefs/B220-farplane-stop.md`):
+  the thunks, a census of every unregistered call target, and a "the game stopped" screen that always recovers.
+- **Cutscene parts in guad06 run at ~3 fps in First-person camera mode** (1405, 1405_2, 1406): opening the bug
+  report (which pauses) fixes it; leaving First person fixes it. Not started.
+- **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. Not
+  started.
+- **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). Not started.
+- **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). Not started.
+
 ## Owner bug reports 2026-12-10 (builds 105/109)
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
