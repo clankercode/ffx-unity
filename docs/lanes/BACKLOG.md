@@ -603,6 +603,8 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
   and unobtrusive, and play while the save is written. Goes to a UI-polish lane after B7, B8 and B10, or to the
   remaster art pass.
+  **Lane B217 `autosave-chocobo`** (agy, brief `docs/lanes/briefs/B217-autosave-chocobo.md`, started 2026-12-10
+  14:3x).
 - **The full import shows its files too** (B8 part 2's review, 2026-12-04). The welcome's "Preparing your game."
   screen, during the optional full import (`ffxu_setup_import_all`: hundreds of maps and characters over minutes),
   still shows only a progress bar. Have `ffx_import::setup::import_all` report each job's name into the classic
@@ -924,6 +926,22 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   3. run `Start`'s 36-step settle in the Burst job (cut/re-entry main-thread spikes);
   4. the game's own load stalls → lane B206 `load-stalls`.
   Follow-ups 1 and 3 → lane B208 `cloth-drape` (agy, started 2026-12-10 11:4x).
+- **B194 follow-ups 1 and 3: cloth drape** (lane B208 `cloth-drape`, agy; brief
+  `docs/lanes/briefs/B208-cloth-drape.md`). **Landed 9b5860db** (owner check 203; Opus-high review: land with
+  follow-ups, 2 fixes: cloth-params C header gained the game handle + smoke test c01b6a7e, census names each part
+  still pinned 2bc2a627). A `.chr` cloth-strand reader (`chars.rs`, ver ≥ 0x1314) through the C ABI; per-part
+  damping, gravity, anchors and compress stiffness from `(model, piece % 100)`; `StitchSeams` welds UV/normal seam
+  splits (auto-pinned parts 40 → 9); the start settle runs in the Burst job (cut/re-entry spikes 250-330 → 4-12 ms).
+  Review: reader 276k fuzz cases 0 panics, 147/147 surfaces mapped, Burst = managed 1e-6; kino07 ×1 0.66 vs bind
+  3.55, bvyt09 PASS, kami01 (Wakka) 0.58 vs 0.62; x-left main +0.46 ms, render +0.01, GPU +0.31, 0 B GC; EditMode
+  84/84; sweep 3/3 exact. Follow-ups:
+  1. the Free-camera census at 3440×1440 fails at random (3/7 runs with B208, 0/3 on 119): `w012#17 m1p0 off
+     screen`, the cull's saved `entry.Root` disagrees with the census's root; diagnostic patch in
+     `.scratch/landed/cloth-drape/review/census-miss-diagnostic.patch`;
+     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x);
+  2. 9 parts stay pinned at their bone (c104, c107); c007 barely beats bind (3.30 vs 3.56);
+  3. `native.sh install` is really `install-unity`, and `native.sh test` skips ffx-import;
+  4. the ModelParams cache is never cleared; `StitchSeams` is O(n²).
 - **Stage clip globals and paused pyrefly rebuilds** (B204 follow-up 1, B202 follow-up 1). **Lane B207
   `small-leftovers`** (Opus medium; brief `docs/lanes/briefs/B207-small-leftovers.md`). **Landed 935ef8be** (owner
   check 200; agy Neon review: land, 2 fixes: `_ffxu_see_from` restored from the live value at submit, paused-skip
@@ -946,6 +964,19 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   4. `UpdateMenu` calls the hooked `SetUpAll` every frame: latch once per load;
   5. the remaining 640-1580 ms loads are real `.chr`/`.mgrp` reads and `Ch_Allocate2`: prefetch or move off thread.
   All five → lane B209 `load-prefetch` (Opus, started 2026-12-10 12:2x).
+- **B206 follow-ups 2-5: load prefetch** (lane B209 `load-prefetch`, Opus; brief
+  `docs/lanes/briefs/B209-load-prefetch.md`). **Landed ea34f292** (owner check 202; agy Neon review: land with
+  follow-ups, 3 fixes: cloth_bind guards + upstream constants + `frame_alloc` check 1209b8d2, quit report per
+  session + Fix 1 poll guard ecce95b8, `verify_zlib` alloc guard + inflate edge tests 0db62c35). The game's
+  `InsideTriangle` cloth bind runs natively from the ffx-rust crates (`cloth_bind.rs`; save 90 cloth setup 279 → 91
+  ms), inflate through zlib-rs from the arena (−25-30%), `verify=N/M` once at quit, `UpdateMenu` latch, Fix 1
+  verified. Review: 234,587 verified calls / 0 mismatches over 60 cloth models; x-left cold loads bvyt09 1091 ms,
+  kino07 604 ms, mtgz00 625 ms (1910 ms with `--no-fast-load`); frame cost flat; native 519/0/4; EditMode 67/0/2;
+  sweep 3/3 exact. Follow-ups:
+  1. per-call allocations: `MEMSET_THUNK`'s Vec (use a static zero buffer) and zlib-rs `InflateState` per VBF block
+     (reuse a `zlib_rs::Inflate` in `ZlibScratch`);
+  2. the remaining 604-1091 ms is cluster parsing (`PhyreMalloc`, `Cluster_ApplyPointerFixups`,
+     `fixupDataPointers`, `PNamespaceMapping_build`) and loader-thread VBF reads.
 - **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
   brief `docs/lanes/briefs/B205-fast-paths-verify.md`). **Landed 4d52acde** (no owner check: nothing new to see;
   lane's own Opus sub-review: 3 fixes b2337068; agy Neon review: land, 3 fixes: census exit kept across host stops
@@ -1444,6 +1475,11 @@ and room). Grouped by cause; started lanes first.
 
 - **Carry the host heap fix** (the owner, 2026-12-04: "yes"): landed 37c7a0c (lane `heap-fix`, agy1), with the
   review's follow-ups in e1abb79.
+
+- **Classic subtitles the same as Remastered** (owner, 2026-12-10 13:5x: "the subtitles for classic view should be the
+  same as those for remastered view"). **Lane B216 `classic-subtitles`** (glm-5.4; brief
+  `docs/lanes/briefs/B216-classic-subtitles.md`): B200's heavy style, B154's band and B167's name gap apply in both
+  looks.
 
 ## Effects
 

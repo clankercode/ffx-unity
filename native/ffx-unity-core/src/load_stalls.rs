@@ -39,7 +39,9 @@
 //!    replaces the per-64 KB-block `miniz_oxide` inflate (which allocates `input`, `out`,
 //!    and `Box<InflateState>` on every VBF block) with thread-local reusable buffers and
 //!    `flate2::Decompress` (`miniz_oxide` + `simd-adler32`), matching `ffx_core::zlib::uncompress`
-//!    error codes.
+//!    error codes. Lane B209: the inflate runs through `zlib-rs` (faster on the VBF's 64 KB
+//!    blocks) straight from the arena's source bytes; anything but a clean end goes back to the
+//!    `flate2` path for the same error codes. Verify compares bytes, length and `eax`.
 //! 6. **Fast nested-class search in `PParameterBuffer_VisitChildren` (`0x004d6c00`)**:
 //!    when called with `PFindNestedClassVisitor` (`0x00b13bb8`) during cluster pointer
 //!    fixups, skips primitive parameter types (whose `vtable[1]()` returns 0, immediately
@@ -52,9 +54,27 @@
 //!    `sub == 0` and no `PSharray` count-check flag), avoiding repeated 1-entry cache
 //!    thrashing across multi-member object arrays.
 //!
-//! Set `FFXU_FAST_LOAD=0` to disable all fixes (reverts to unmodified ports).
-//! Set `FFXU_FAST_LOAD_VERIFY=1` to verify bit-exact fast paths (`applyDefaultBuffer`,
-//! `PParameterBuffer_VisitChildren`, `Fixup_FindMember`) against the original ports.
+//! Lane B209 (`load-prefetch`) adds:
+//!
+//! 8. **Cloth bind off the executor path (`InsideTriangle`, `0x00828c10`)**: see `cloth_bind`.
+//!    The largest stall left in a cloth room (`Ch_PreCalcActiveClothMesh`, 20-105 ms per
+//!    character) was millions of `Exec::call` round trips to pure vector helpers.
+//! 9. **`UpdateMenu` latch (`0x0067faa0`)**: with Fix 4 the idle `UpdateMenu` jumped to the
+//!    hooked `SetUpAll` every frame; when nothing is set up and no scene byte asks for it, it
+//!    now returns at once (`edx:eax` 0, the same as the `SetUpAll` early return).
+//! 10. **Fix 1 under verify**: Fix 1 skips `stepTimer`, `afterGraphicSync` and the message pump
+//!     inside the cdread wait, so it cannot be compared byte for byte. Verify runs the game's
+//!     step and counts, on this thread, the `FfxFmod_soundLoop` and `LOADING_CALLBACK` calls
+//!     the step makes itself (the loop around it already makes both); a callback inside the
+//!     step is a mismatch.
+//! 11. **Cube maps (Fix 3)**: no `0x100` toggle is needed; see `fast_create_tex_nodata`.
+//!
+//! Set `FFXU_FAST_LOAD=0` (the player's `--no-fast-load`) to disable all fixes (reverts to
+//! unmodified ports).
+//! Set `FFXU_FAST_LOAD_VERIFY=1` (`--fast-load-verify`) to verify bit-exact fast paths
+//! (`applyDefaultBuffer`, `PParameterBuffer_VisitChildren`, `Fixup_FindMember`, `zlib_uncompress`,
+//! `InsideTriangle`, the `UpdateMenu` latch, the Fix 1 poll) against the original ports; the
+//! player prints `ffxu load-stalls verify=N/M` (checks/mismatches) once at quit.
 //! Set `FFXU_LOAD_STALLS_TRACE=1` for per-stall timing breakdowns on stderr.
 
 use std::cell::{Cell, RefCell};
@@ -72,6 +92,7 @@ use flate2::{Decompress, FlushDecompress, Status};
 const ZLIB_UNCOMPRESS: u32 = 0x0040_5e20;
 const PHYRE_MALLOC: u32 = 0x0042_fb80;
 const MENU_SETUP_ALL: u32 = 0x0067_e6c0;
+const MENU_UPDATE: u32 = 0x0067_faa0;
 const CD_READ_SYNC: u32 = 0x0076_c490;
 const MOVIE_CD_LOOP: u32 = 0x0076_e660;
 const RENDER_LOADING_SCREEN: u32 = 0x0064_2c00;
@@ -269,8 +290,26 @@ static C_TEX2D: Counter = Counter::new();
 static C_ASYNC_CLUSTER: Counter = Counter::new();
 static C_ASYNC_TASK: Counter = Counter::new();
 static C_SKIPPED_TEX_BYTES: AtomicU64 = AtomicU64::new(0);
+/// `UpdateMenu` calls answered by Fix 4b's latch.
+static C_MENU_LATCHED: AtomicU64 = AtomicU64::new(0);
 static VERIFY_CALLS: AtomicU64 = AtomicU64::new(0);
 static VERIFY_MISMATCHES: AtomicU64 = AtomicU64::new(0);
+/// Fix 1 under verify: polls checked, and how many of the game's steps ran the sound loop or the
+/// loading callback on the polling thread.
+static POLL_SKIPPED: AtomicU64 = AtomicU64::new(0);
+static POLL_SOUND_DIFFERS: AtomicU64 = AtomicU64::new(0);
+static POLL_CALLBACK_DIFFERS: AtomicU64 = AtomicU64::new(0);
+static QUIT_REPORTED: AtomicBool = AtomicBool::new(false);
+
+fn reset_session_counters() {
+    C_MENU_LATCHED.store(0, Ordering::Relaxed);
+    VERIFY_CALLS.store(0, Ordering::Relaxed);
+    VERIFY_MISMATCHES.store(0, Ordering::Relaxed);
+    POLL_SKIPPED.store(0, Ordering::Relaxed);
+    POLL_SOUND_DIFFERS.store(0, Ordering::Relaxed);
+    POLL_CALLBACK_DIFFERS.store(0, Ordering::Relaxed);
+    QUIT_REPORTED.store(false, Ordering::Relaxed);
+}
 
 /// Registers the load-stall optimizations (and optional trace hooks) on `table`.
 pub fn register(table: &mut Table) {
@@ -280,6 +319,7 @@ pub fn register(table: &mut Table) {
     FAST_ENABLED.store(fast, Ordering::Relaxed);
     VERIFY_ENABLED.store(verify, Ordering::Relaxed);
     TRACE_ON.store(trace, Ordering::Relaxed);
+    reset_session_counters();
 
     if fast {
         for (addr, f) in [
@@ -297,6 +337,7 @@ pub fn register(table: &mut Table) {
             (CREATE_DEVICE_TEX3D, fast_create_tex_default_usage),
             (CREATE_DEVICE_TEXCUBE, fast_create_tex_nodata),
             (MENU_SETUP_ALL, fast_menu_setup_all),
+            (MENU_UPDATE, fast_menu_update),
             (ZLIB_UNCOMPRESS, fast_zlib_uncompress),
             (PARAM_BUF_VISIT_CHILDREN, fast_param_buf_visit_children),
             (APPLY_PTR_FIXUPS, scoped_fixup_cache),
@@ -305,6 +346,18 @@ pub fn register(table: &mut Table) {
             (FIXUP_FIND_MEMBER, fast_fixup_find_member),
         ] {
             assert!(table.chain(addr, Link::Rust(f)), "no port at {addr:#x}");
+        }
+        // Lane B209: the cloth bind's InsideTriangle off the executor's call path.
+        crate::cloth_bind::register(table, true);
+        if verify {
+            for (addr, f) in [
+                (FMOD_SOUND_LOOP, probe_sound_loop as fn(&mut Exec, &Args, Next) -> Ret),
+                (PS2_LOADING_CALLBACK, probe_loading_callback),
+            ] {
+                if !table.chain(addr, Link::Rust(f)) {
+                    eprintln!("ffxu load-stalls: no port for the poll probe at {addr:#x}");
+                }
+            }
         }
     }
 
@@ -331,6 +384,65 @@ pub fn register(table: &mut Table) {
         ] {
             assert!(table.chain(addr, Link::Rust(f)), "no port at {addr:#x}");
         }
+        for &(addr, name, f, _) in ALLOC_PROBES {
+            if !table.chain(addr, Link::Rust(f)) {
+                eprintln!("ffxu load-trace: no port for probe {name} at {addr:#x}");
+            }
+        }
+    }
+}
+
+/// Whether the load fixes are on (`FFXU_FAST_LOAD` not `0`).
+pub fn fast_enabled() -> bool {
+    FAST_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Whether verify mode is on (`FFXU_FAST_LOAD_VERIFY=1`).
+pub fn verify_enabled() -> bool {
+    VERIFY_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Counts one verified call (`verify=N/M`); a mismatch is logged (the first 32 in full).
+pub fn verify_record(ok: bool, what: impl FnOnce() -> String) {
+    VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
+    if !ok {
+        let n = VERIFY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
+        if n < 32 {
+            eprintln!("ffxu load-stalls VERIFY MISMATCH {}", what());
+        }
+    }
+}
+
+/// The verify summary line (`verify=N/M`, then the per-fix counts), or `None` when verify is off.
+pub fn verify_summary() -> Option<String> {
+    if !VERIFY_ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let (fast, direct, routed) = crate::cloth_bind::counts();
+    Some(format!(
+        "ffxu load-stalls verify={}/{} (checked/mismatches; clothFast={fast} direct={direct} \
+         routed={routed}; poll skipped={} sound-in-step={} callback-in-step={})",
+        VERIFY_CALLS.load(Ordering::Relaxed),
+        VERIFY_MISMATCHES.load(Ordering::Relaxed),
+        POLL_SKIPPED.load(Ordering::Relaxed),
+        POLL_SOUND_DIFFERS.load(Ordering::Relaxed),
+        POLL_CALLBACK_DIFFERS.load(Ordering::Relaxed),
+    ))
+}
+
+fn take_quit_summary() -> Option<String> {
+    let line = verify_summary()?;
+    if QUIT_REPORTED.swap(true, Ordering::Relaxed) {
+        return None;
+    }
+    Some(line)
+}
+
+/// Prints the verify summary once at quit whenever verify is on (lane B209; before only under
+/// `FFXU_LOAD_STALLS_TRACE=1`).
+pub fn report_at_quit() {
+    if let Some(line) = take_quit_summary() {
+        eprintln!("{line}");
     }
 }
 
@@ -344,9 +456,105 @@ fn read_u32(arena: &Arena, addr: u32) -> u32 {
 // Fix 1: graphicRenderLoadingScreen_00642c00 (0x0064_2c00)
 // ============================================================================
 
+/// `FfxFmod_soundLoop(this)` (`0x007070d0`): the sound system's per-frame update (33 ms gate).
+const FMOD_SOUND_LOOP: u32 = 0x0070_70d0;
+/// `graphicProcessPs2DataLoadingCallback()` (`0x006427f0`): runs the pending character-load
+/// callbacks.
+const PS2_LOADING_CALLBACK: u32 = 0x0064_27f0;
+
+thread_local! {
+    /// Set while this thread runs the game's loading-screen step under Fix 1's verify.
+    static IN_POLL_STEP: Cell<bool> = const { Cell::new(false) };
+    /// Sound-loop and loading-callback calls this thread made inside that step.
+    static POLL_STEP_CALLS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+}
+
+struct PollStepGuard {
+    prev_in: bool,
+    prev_calls: (u32, u32),
+}
+
+impl PollStepGuard {
+    fn enter() -> Self {
+        let prev_in = IN_POLL_STEP.with(|f| f.replace(true));
+        let prev_calls = POLL_STEP_CALLS.with(|c| c.replace((0, 0)));
+        Self { prev_in, prev_calls }
+    }
+
+    fn finish(self) -> (u32, u32) {
+        POLL_STEP_CALLS.with(Cell::get)
+    }
+}
+
+impl Drop for PollStepGuard {
+    fn drop(&mut self) {
+        IN_POLL_STEP.with(|f| f.set(self.prev_in));
+        POLL_STEP_CALLS.with(|c| c.set(self.prev_calls));
+    }
+}
+
+fn note_sound_loop_call() {
+    if IN_POLL_STEP.with(Cell::get) {
+        POLL_STEP_CALLS.with(|c| {
+            let (s, l) = c.get();
+            c.set((s + 1, l));
+        });
+    }
+}
+
+fn note_loading_callback_call() {
+    if IN_POLL_STEP.with(Cell::get) {
+        POLL_STEP_CALLS.with(|c| {
+            let (s, l) = c.get();
+            c.set((s, l + 1));
+        });
+    }
+}
+
+/// Verify-only probe on `FfxFmod_soundLoop`: counts calls made inside the game's loading-screen step.
+fn probe_sound_loop(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    note_sound_loop_call();
+    next.call(e, args)
+}
+
+/// Verify-only probe on the loading callback: counts calls made inside the game's loading-screen step.
+fn probe_loading_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    note_loading_callback_call();
+    next.call(e, args)
+}
+
+/// Fix 1 under verify (lane B209). Each poll the fast path would answer runs the game's own step
+/// instead, and the step's own calls to the sound loop and the loading callback are counted on this
+/// thread. Other threads are not counted: the audio thread and the loader keep running during the
+/// step's 60-100 ms sleep. The read loop around the poll (`MovieCdReadTaskLoop`) runs `iSoundLoop`
+/// and the loading callback itself on every pass. So the fast path keeps both, only more often.
+/// - A step that runs the loading callback is a mismatch: the fast path would delay a load's
+///   callback by a pass.
+/// - A step that runs the sound loop is counted (`sound-in-step`): the sound loop has its own 33 ms
+///   gate, and the read loop's `iSoundLoop` calls it at least as often.
+fn verify_loading_screen_poll(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    POLL_SKIPPED.fetch_add(1, Ordering::Relaxed);
+    let guard = PollStepGuard::enter();
+    let ret = next.call(e, args);
+    let (sound, callbacks) = guard.finish();
+    if sound != 0 {
+        POLL_SOUND_DIFFERS.fetch_add(1, Ordering::Relaxed);
+    }
+    if callbacks != 0 {
+        POLL_CALLBACK_DIFFERS.fetch_add(1, Ordering::Relaxed);
+    }
+    verify_record(callbacks == 0, || {
+        format!("loading-screen poll: the game's step ran the loading callback {callbacks}x")
+    });
+    ret
+}
+
 fn fast_render_loading_screen(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !FAST_ENABLED.load(Ordering::Relaxed) {
         return next.call(e, args);
+    }
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        return verify_loading_screen_poll(e, args, next);
     }
     // Preserve deferred mesh-instance cleanup when the loading screen flag is set,
     // without rendering to gfx::Null or sleeping 60–100 ms per semaphore poll.
@@ -715,6 +923,13 @@ fn fast_create_tex_default_usage(e: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
+/// Cube maps (`PTextureCubeMapD3D11_create`, `0x00590800`): `data = 0` only. The B206 review asked
+/// for the 2D/3D `0x100` toggle here too; it has no counterpart. The 2D/3D creates read the flag word
+/// `+0x14` bit `0x100` to choose their D3D usage, so the toggle keeps them on `Usage = DEFAULT` when
+/// no data comes. The cube-map create always writes `Usage = DEFAULT` (`desc + 0x1c = 0`, `CPUAccess`
+/// 0) and reads `+0x14` only for its sRGB bind and mip rule, and `ffx_host::gfx` keeps a CPU shadow
+/// copy only for `Usage >= 2`. A cube map made without data therefore keeps no copy already (lane
+/// B209).
 fn fast_create_tex_nodata(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let in_tex = TEX_SKIP.with(|c| c.get().in_textures);
     if !in_tex {
@@ -742,6 +957,53 @@ fn fast_menu_setup_all(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if this != 0 && e.arena().is_mapped(this.wrapping_add(0x2ec30), 4) {
         e.mem().write(this.wrapping_add(0x2ec30), 0u32);
     }
+    Ret::u64(0)
+}
+
+/// Whether `MenuManager_UpdateMenu(this)` would only call the fast `SetUpAll` above with nothing to
+/// change: no swap pending (`+0x5b9c`), the scene's skip bytes (`+0xfa9c`, `+0xfa9d`) clear, so the
+/// original jumps to `SetUpAll`, and the geometry count `+0x2ec30` already 0, so the fast `SetUpAll`
+/// would write 0 over 0 and return 0.
+fn menu_update_is_idle(e: &Exec, this: u32) -> bool {
+    if this == 0
+        || !e.arena().is_mapped(this.wrapping_add(0x5b9c), 1)
+        || !e.arena().is_mapped(this.wrapping_add(0x2ec30), 4)
+    {
+        return false;
+    }
+    let scene_at = e.mem().rebase(PHYRE_SCENE_GLOBAL);
+    if !e.arena().is_mapped(scene_at, 4) {
+        return false;
+    }
+    let scene: u32 = e.mem().read(scene_at);
+    if scene == 0 || !e.arena().is_mapped(scene.wrapping_add(0xfa9c), 2) {
+        return false;
+    }
+    e.mem().read::<u8>(this.wrapping_add(0x5b9c)) == 0
+        && e.mem().read::<u8>(scene.wrapping_add(0xfa9c)) == 0
+        && e.mem().read::<u8>(scene.wrapping_add(0xfa9d)) == 0
+        && e.mem().read::<u32>(this.wrapping_add(0x2ec30)) == 0
+}
+
+/// Fix 4b (lane B209): `MenuManager_UpdateMenu` (`0x0067faa0`) runs every update and, with Fix 4's
+/// menus never set up, jumps to the hooked `SetUpAll` each time. Once a load's first call has reset
+/// the geometry count, every later call would change nothing and return 0; this answers 0 itself
+/// (a latch on the game's own state, so a load that rebuilds menus runs `SetUpAll` again). Under
+/// verify the call goes through and its result is checked.
+fn fast_menu_update(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) || !menu_update_is_idle(e, args.ecx) {
+        return next.call(e, args);
+    }
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        let this = args.ecx;
+        let ret = next.call(e, args);
+        let count: u32 = e.mem().read(this.wrapping_add(0x2ec30));
+        let ok = ret.eax == 0 && ret.edx.unwrap_or(0) == 0 && count == 0;
+        verify_record(ok, || format!("UpdateMenu latch: eax {:#x}, count {count}", ret.eax));
+        return ret;
+    }
+    C_MENU_LATCHED.fetch_add(1, Ordering::Relaxed);
+    // the original jumps to `SetUpAll`, whose fast path returns `edx:eax` 0
     Ret::u64(0)
 }
 
@@ -773,6 +1035,56 @@ pub(crate) fn zlib_inflate_into(
     }
 }
 
+/// Lane B209: the inflate itself through `zlib-rs` (about twice miniz_oxide's speed on the VBF's
+/// 64 KB blocks), straight from the arena's source bytes. A valid zlib stream inflates to the same
+/// bytes whatever library does it; anything but a clean end (`Z_OK` with the stream ended) goes
+/// back to the flate2 path above, which keeps the game's error codes.
+fn inflate_fast(output: &mut [u8], input: &[u8], decomp: &mut Decompress) -> Result<usize, i32> {
+    let (out, code) = zlib_rs::decompress_slice(output, input, zlib_rs::InflateConfig::default());
+    if code == zlib_rs::ReturnCode::Ok {
+        return Ok(out.len());
+    }
+    zlib_inflate_into(decomp, output, input)
+}
+
+/// Fix 5 under verify (lane B209): the fast inflate into scratch only, then the game's port, then
+/// the bytes it wrote, its length word and `eax` compared with the fast result.
+fn verify_zlib(e: &mut Exec, args: &Args, next: Next, dst: u32, dst_len_addr: u32) -> Ret {
+    let src = args.stack.get(2).copied().unwrap_or(0);
+    let src_len = args.stack.get(3).copied().unwrap_or(0) as usize;
+    let cap = read_u32(e.arena(), dst_len_addr) as usize;
+    let fast = ZLIB_SCRATCH.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let ZlibScratch { decomp, input, output } = &mut *s;
+        input.resize(src_len, 0);
+        output.resize(cap, 0);
+        e.arena().read_bytes(src, input);
+        inflate_fast(output, input, decomp).map(|n| output[..n].to_vec())
+    });
+    let ret = next.call(e, args);
+    let game_code = ret.eax.cast_signed();
+    let ok = match &fast {
+        Ok(bytes) => {
+            let n = read_u32(e.arena(), dst_len_addr) as usize;
+            if game_code == Z_OK && n == bytes.len() {
+                let mut game = vec![0u8; n];
+                e.arena().read_bytes(dst, &mut game);
+                game == *bytes
+            } else {
+                false
+            }
+        }
+        Err(code) => game_code == *code,
+    };
+    verify_record(ok, || {
+        format!(
+            "zlib_uncompress src={src:#x}+{src_len:#x}: fast {:?} game eax {game_code}",
+            fast.as_ref().map(Vec::len)
+        )
+    });
+    ret
+}
+
 fn fast_zlib_uncompress(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !FAST_ENABLED.load(Ordering::Relaxed) {
         return next.call(e, args);
@@ -793,17 +1105,27 @@ fn fast_zlib_uncompress(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !arena.is_mapped(src, src_usize) || !arena.is_mapped(dst, cap_usize) {
         return next.call(e, args);
     }
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        return verify_zlib(e, args, next, dst, dst_len_addr);
+    }
+    let arena = e.arena();
     let res = ZLIB_SCRATCH.with(|cell| {
         let mut s = cell.borrow_mut();
-        s.input.resize(src_usize, 0);
         s.output.resize(cap_usize, 0);
-        arena.read_bytes(src, &mut s.input);
         let ZlibScratch {
             decomp,
             input,
             output,
         } = &mut *s;
-        match zlib_inflate_into(decomp, output, input) {
+        // the source straight from the arena (mapped: checked above); a copy only if not
+        let src_bytes = if let Some(b) = arena.slice(src, src_len) {
+            b
+        } else {
+            input.resize(src_usize, 0);
+            arena.read_bytes(src, input);
+            &input[..]
+        };
+        match inflate_fast(output, src_bytes, decomp) {
             Ok(written) => {
                 arena.write_bytes(dst, &output[..written]);
                 let w32 = u32::try_from(written).unwrap_or(u32::MAX);
@@ -1231,6 +1553,17 @@ fn dump_trace(why: &str, took_ms: f64) {
     ] {
         s.push_str(&fmt(name, c));
     }
+    for &(_, name, _, c) in ALLOC_PROBES {
+        s.push_str(&fmt(name, c));
+    }
+    let latched = C_MENU_LATCHED.swap(0, Ordering::Relaxed);
+    if latched > 0 {
+        s.push_str(&format!(" menuLatched={latched}"));
+    }
+    let (cloth_fast, cloth_direct, cloth_routed) = crate::cloth_bind::counts();
+    if cloth_fast > 0 {
+        s.push_str(&format!(" clothFast={cloth_fast}(direct={cloth_direct},routed={cloth_routed})"));
+    }
     if bytes > 0 {
         s.push_str(&format!(" vfileMB={:.2}", bytes as f64 / (1024.0 * 1024.0)));
     }
@@ -1362,9 +1695,60 @@ fn t_cache_chrs(e: &mut Exec, args: &Args, next: Next) -> Ret {
     r
 }
 
+
+// Trace-only probes for the callees of `Ch_Allocate` (`0x00824f90`), counted only while a
+// `Ch_Allocate2` is running on this thread (lane B209: where the actor-setup time goes).
+thread_local! {
+    static IN_ALLOC2: Cell<u32> = const { Cell::new(0) };
+}
+
+macro_rules! alloc_probes {
+    ($( $f:ident, $c:ident, $addr:expr, $name:expr; )*) => {
+        $( static $c: Counter = Counter::new(); )*
+        $(
+            fn $f(e: &mut Exec, args: &Args, next: Next) -> Ret {
+                if IN_ALLOC2.with(Cell::get) == 0 {
+                    return next.call(e, args);
+                }
+                let t = Instant::now();
+                let r = next.call(e, args);
+                $c.record(ns_since(t));
+                r
+            }
+        )*
+        const ALLOC_PROBES: &[(u32, &str, fn(&mut Exec, &Args, Next) -> Ret, &Counter)] =
+            &[$( ($addr, $name, $f, &$c), )*];
+    };
+}
+
+alloc_probes! {
+    p_blk_get_handle, C_P_BLK, 0x0082_5a40, "blkGetHandle";
+    p_init_bones, C_P_BONES, 0x0082_77f0, "initBones";
+    p_monster_init, C_P_MONSTER, 0x007f_c780, "monsterInit";
+    p_calc_element, C_P_ELEMENT, 0x0083_2760, "calcElement";
+    p_neck_init, C_P_NECK, 0x0083_4e60, "neckInit";
+    p_regist, C_P_REGIST, 0x0063_d370, "registInst";
+    p_render_data, C_P_RENDER, 0x0084_0890, "existRender";
+    p_shadow_data, C_P_SHADOW, 0x0084_08d0, "existShadow";
+    p_set_lock, C_P_LOCK, 0x0084_0ac0, "cacheLock";
+    p_mem_check, C_P_MEMCHK, 0x0083_c4d0, "memSetCheck";
+    p_read_mgrp, C_P_MGRP, 0x0083_6870, "readSysMgrp";
+    p_load_motion, C_P_LOADMOT, 0x0083_75f0, "loadMotionGrp";
+    p_read_sync, C_P_SYNC, 0x0082_a5e0, "chReadSync";
+    p_load_cluster, C_P_CLUSTER, 0x0057_bce0, "loadCluster";
+    p_on_loaded, C_P_ONLOADED, 0x0082_7d10, "onInstLoaded";
+    p_cloth_vb, C_P_CLOTHVB, 0x0063_a810, "clothVB";
+    p_cloth_precalc, C_P_PRECALC, 0x0082_7e90, "clothPreCalc";
+    p_cloth_mapping, C_P_MAPPING, 0x0082_6340, "clothMapping";
+    p_cloth_entry, C_P_CENTRY, 0x0084_05b0, "clothEntry";
+    p_cloth_exist, C_P_CEXIST, 0x0084_0850, "clothExist";
+}
+
 fn t_ch_alloc2(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let t = Instant::now();
+    IN_ALLOC2.with(|d| d.set(d.get() + 1));
     let r = next.call(e, args);
+    IN_ALLOC2.with(|d| d.set(d.get() - 1));
     let ns = ns_since(t);
     C_CH_ALLOC2.record(ns);
     if ns >= 20_000_000 {
@@ -1480,6 +1864,109 @@ mod tests {
     }
 
     #[test]
+    fn zlib_rs_inflate_matches_flate2_and_keeps_error_codes() {
+        use std::io::Write as _;
+        // a 200 KB mix of runs and noise, like a VBF block run
+        let mut plain = Vec::with_capacity(200_000);
+        let mut x = 0x1234_5678u32;
+        while plain.len() < 200_000 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            let run = (x % 40) as usize;
+            plain.extend(std::iter::repeat_n((x >> 8) as u8, run));
+            plain.extend_from_slice(&x.to_le_bytes());
+        }
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+        enc.write_all(&plain).expect("compress");
+        let packed = enc.finish().expect("compress");
+        let mut decomp = Decompress::new(true);
+        let mut slow = vec![0u8; plain.len() + 16];
+        let mut fast = vec![0u8; plain.len() + 16];
+        let n_slow = zlib_inflate_into(&mut decomp, &mut slow, &packed).expect("flate2");
+        let n_fast = inflate_fast(&mut fast, &packed, &mut decomp).expect("zlib-rs");
+        assert_eq!((n_fast, &fast[..n_fast]), (n_slow, &slow[..n_slow]));
+        assert_eq!(&fast[..n_fast], &plain[..]);
+        // the error cases give flate2's codes
+        let mut small = vec![0u8; 1000];
+        assert_eq!(inflate_fast(&mut small, &packed, &mut decomp), Err(Z_BUF_ERROR));
+        assert_eq!(inflate_fast(&mut fast, &packed[..packed.len() / 2], &mut decomp), Err(Z_DATA_ERROR));
+        assert_eq!(inflate_fast(&mut fast, &[0xff, 0, 0x11, 0x22], &mut decomp), Err(Z_DATA_ERROR));
+    }
+
+    #[test]
+    fn zlib_rs_inflate_edge_cases_match_flate2_and_stay_in_bounds() {
+        use std::io::Write as _;
+        let mut decomp = Decompress::new(true);
+
+        let compress = |data: &[u8]| {
+            let mut enc =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+            enc.write_all(data).expect("compress");
+            enc.finish().expect("compress")
+        };
+
+        let plain = b"The quick brown fox jumps over the lazy dog. ".repeat(128);
+        let packed = compress(&plain);
+        let empty_packed = compress(&[]);
+
+        // Helper comparing inflate_fast vs zlib_inflate_into and verifying sentinel bytes
+        // immediately past `cap` are never written.
+        let mut check = |cap: usize, input: &[u8]| -> Result<Vec<u8>, i32> {
+            const SENTINEL: u8 = 0xa5;
+            let mut fast_buf = vec![SENTINEL; cap + 32];
+            let mut slow_buf = vec![SENTINEL; cap + 32];
+            let r_fast = inflate_fast(&mut fast_buf[..cap], input, &mut decomp);
+            let r_slow = zlib_inflate_into(&mut decomp, &mut slow_buf[..cap], input);
+            assert!(
+                fast_buf[cap..].iter().all(|&b| b == SENTINEL),
+                "inflate_fast wrote past destination cap={cap}"
+            );
+            assert_eq!(r_fast, r_slow, "code mismatch for cap={cap} input_len={}", input.len());
+            if let Ok(n) = r_fast {
+                assert!(n <= cap);
+                assert_eq!(&fast_buf[..n], &slow_buf[..n]);
+                Ok(fast_buf[..n].to_vec())
+            } else {
+                Err(r_fast.unwrap_err())
+            }
+        };
+
+        // Exact-fit output buffer and 1-byte-short output buffer.
+        assert_eq!(check(plain.len(), &packed).expect("exact fit"), plain);
+        assert_eq!(check(plain.len() - 1, &packed), Err(Z_BUF_ERROR));
+        assert_eq!(check(0, &packed), Err(Z_BUF_ERROR));
+
+        // Valid 0-byte zlib stream into both 0-byte and non-empty buffers.
+        assert_eq!(check(0, &empty_packed).expect("empty into 0"), b"");
+        assert_eq!(check(16, &empty_packed).expect("empty into 16"), b"");
+
+        // Empty input and truncated header / body / Adler-32 trailer.
+        assert_eq!(check(64, &[]), Err(Z_DATA_ERROR));
+        for cut in [1, 2, 3, packed.len() / 2, packed.len() - 3, packed.len() - 1] {
+            assert_eq!(check(plain.len() + 16, &packed[..cut]), Err(Z_DATA_ERROR));
+        }
+
+        // Corrupt Adler-32 checksum.
+        let mut bad_adler = packed.clone();
+        *bad_adler.last_mut().unwrap() ^= 0x01;
+        assert_eq!(check(plain.len() + 16, &bad_adler), Err(Z_DATA_ERROR));
+
+        // Trailing bytes after a complete zlib stream match flate2.
+        let mut trailing = packed.clone();
+        trailing.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+        assert_eq!(check(plain.len() + 16, &trailing).expect("trailing"), plain);
+
+        // Preset-dictionary (FDICT) zlib header (0x78 0xbb passes FCHECK, requests dict).
+        let fdict = [0x78, 0xbb, 0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01];
+        assert_eq!(check(64, &fdict), Err(Z_DATA_ERROR));
+
+        // Invalid CINFO (> 7) and invalid FCHECK.
+        assert_eq!(check(64, &[0x88, 0x00, 0x03, 0x00]), Err(Z_DATA_ERROR));
+        assert_eq!(check(64, &[0x78, 0x9d, 0x03, 0x00]), Err(Z_DATA_ERROR));
+    }
+
+    #[test]
     fn zlib_inflate_matches_ffx_core_contract() {
         // zlib.compress(b"hello hello hello hello", 9)
         const HELLO: &[u8] = &[
@@ -1566,5 +2053,48 @@ mod tests {
         // 4. Member owned by a nested sub-view not in view_child's chain -> rejected.
         w32(member, foreign_view);
         assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
+    }
+
+    #[test]
+    fn quit_summary_prints_once_per_session_and_resets() {
+        let prev = VERIFY_ENABLED.swap(false, Ordering::Relaxed);
+        reset_session_counters();
+        assert_eq!(take_quit_summary(), None);
+
+        VERIFY_ENABLED.store(true, Ordering::Relaxed);
+        let first = take_quit_summary().expect("first quit summary");
+        assert!(first.contains("verify=0/0"));
+        assert_eq!(take_quit_summary(), None, "second call in same session must not repeat");
+
+        // Starting a new session resets the latch so the next quit reports once again.
+        reset_session_counters();
+        assert!(take_quit_summary().is_some());
+        assert_eq!(take_quit_summary(), None);
+        VERIFY_ENABLED.store(prev, Ordering::Relaxed);
+        reset_session_counters();
+    }
+
+    #[test]
+    fn poll_step_guard_counts_only_polling_thread_and_restores_on_nested_or_drop() {
+        let outer = PollStepGuard::enter();
+        note_sound_loop_call();
+
+        // A concurrent thread calling both probes must not affect this thread's poll counts.
+        let other = std::thread::spawn(|| {
+            note_sound_loop_call();
+            note_loading_callback_call();
+            POLL_STEP_CALLS.with(Cell::get)
+        });
+        assert_eq!(other.join().expect("thread"), (0, 0));
+
+        // Nested poll step starts clean and restores the outer state on drop.
+        {
+            let inner = PollStepGuard::enter();
+            note_loading_callback_call();
+            assert_eq!(inner.finish(), (0, 1));
+        }
+        note_sound_loop_call();
+        assert_eq!(outer.finish(), (2, 0));
+        assert!(!IN_POLL_STEP.with(Cell::get));
     }
 }
