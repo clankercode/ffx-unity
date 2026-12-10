@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FFXU.Api;
 using FFXU.Runtime.Rooms3D;
+using LayerRuntimeState = FFXU.Interop.LayerRuntimeState;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -27,11 +28,32 @@ namespace FFXU.Runtime
         private string _wanted = "", _pending = "", _ready = "", _shown = "";
         private Task<ClassicLibrary.Instance?>? _task;
         private ClassicLibrary.Instance? _readyModel, _model;
-        private readonly List<(Renderer Renderer, int Scene, int Id, float Depth)> _layers = new();
+        /// <summary>One painted layer of the shown room, with what its renderer was last given (lane B214).</summary>
+        private sealed class Layer
+        {
+            public Renderer? Renderer;
+            public int Scene, Id;
+            public float Depth;
+            /// <summary><c>enabled</c> as last set: -1 not yet, 0 off, 1 on (a fresh model's are the import's).</summary>
+            public int Enabled = -1;
+            /// <summary>A property block was applied, holding <see cref="HasState"/> and <see cref="State"/>.</summary>
+            public bool BlockApplied, HasState;
+            public LayerRuntimeState State;
+        }
+        private readonly List<Layer> _layers = new();
         private readonly List<Renderer> _visible = new();
         private readonly Dictionary<Renderer, Mesh> _meshes = new();
         private readonly FFXU.Interop.LayerStates _layerStates = new();
         private readonly MaterialPropertyBlock _layerBlock = new();
+        // lane B214: the states are read when the plug-in's change counter moves since the states held were read
+        // (the counter is asked once a game update); what each layer's renderer was given is kept, so a quiet room
+        // sets nothing
+        private long _statesUpdate = -1;
+        private bool _statesHeld, _statesVersioned;
+        private uint _statesVersion;
+        private GameStateView.CameraFrame _window;
+        private int _noCameraFrames; // task #67: ticks of the shown room so far without a game camera
+        private bool _overlaySaid;
         private RoomSideFill? _sideFill;
         private int _map = -1;
         private bool _lastUiOverlay;
@@ -205,8 +227,9 @@ namespace FFXU.Runtime
                 if (_layers.Count == 0 || Looks.LiveLook.ClassicOnly || RebuildOff || _shown.Length == 0) return;
                 if (GameHost.Instance?.Game is not { } game) return;
                 var sources = new List<RebuiltRoom.Source>(_layers.Count);
-                foreach (var (r, scene, id, _) in _layers)
-                    if (_meshes.TryGetValue(r, out var mesh)) sources.Add(new RebuiltRoom.Source(r, mesh, scene, id));
+                foreach (var l in _layers)
+                    if (l.Renderer is { } r && _meshes.TryGetValue(r, out var mesh))
+                        sources.Add(new RebuiltRoom.Source(r, mesh, l.Scene, l.Id));
                 _rebuilt = new RebuiltRoom(_shown, s.World.Map, sources, game);
                 _rebuiltOrdered = false;
             }
@@ -249,11 +272,14 @@ namespace FFXU.Runtime
         internal void Show(string level)
         {
             if (level == _shown && (_readyModel == null || _readyModel == _model)) return;
+            // task #67: a room left before its camera came still says how many of its frames had none
+            if (_noCameraFrames > 0)
+                Debug.Log($"ffx: 2D layers: {_noCameraFrames} frames without a game camera at {_shown} (room left)");
             _rebuilt?.Dispose(); _rebuilt = null; _rebuiltOrdered = false; _hasRoomPainting = false;
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
             // the materials are the import's and outlive the model: they get their own textures back
             _animations?.Dispose(); _animations = null;
-            _shown = level; _layers.Clear(); _meshes.Clear(); _map = -1;
+            _shown = level; _layers.Clear(); _meshes.Clear(); _map = -1; _noCameraFrames = 0; _overlaySaid = false;
             _model = level == _ready ? _readyModel : null;
             if (_model == null) { ClearSideFill(); return; }
             _model.Root.SetActive(true);
@@ -265,7 +291,11 @@ namespace FFXU.Runtime
                 // each layer's blend and depth write by its effect variant (gd-ffx's FixLayers)
                 foreach (var mat in part.Renderer.sharedMaterials)
                     if (mat != null) ClassicMaterials.LayerVariant(mat, mat.name, GameHost.Instance?.Game);
-                _layers.Add((part.Renderer, int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), part.Mesh.bounds.center.z));
+                _layers.Add(new Layer
+                {
+                    Renderer = part.Renderer, Scene = int.Parse(match.Groups[1].Value), Id = int.Parse(match.Groups[2].Value),
+                    Depth = part.Mesh.bounds.center.z,
+                });
                 _meshes[part.Renderer] = part.Mesh;
             }
             _layers.Sort((a, b) =>
@@ -274,13 +304,92 @@ namespace FFXU.Runtime
                 return cmp != 0 ? cmp : a.Id.CompareTo(b.Id);
             });
             _farFirst.Clear();
-            foreach (var l in _layers) _farFirst.Add(l.Renderer);
+            foreach (var l in _layers) if (l.Renderer is { } r) _farFirst.Add(r);
             if (_lib != null) _animations = TextureAnimations.Load(_lib, "map2d", level);
         }
-        internal void Tick(Snapshot s, float far, GameStateView.CameraFrame c)
+        /// <summary>
+        /// Lane B214 (task #67): the painting's window for a frame without a game camera (a room's first frames): the
+        /// snapshot's layer block carries the squeeze, the pan and the shift that
+        /// <see cref="LayerWindow(GameStateView.CameraFrame, float)"/> needs, the camera's transform and lens aside.
+        /// Null when the block is not valid (the window of the frame before is then kept).
+        /// </summary>
+        internal static GameStateView.CameraFrame? WindowFrame(bool valid, bool squeezed, float pan, float shiftX, float shiftY) =>
+            valid
+                ? new GameStateView.CameraFrame(default, 0f, 0f, 0f, squeezed, new Vector2(shiftX, shiftY), pan, 0f)
+                : (GameStateView.CameraFrame?)null;
+        /// <summary>
+        /// Lane B214: whether a UI prerender overlay's layers draw. With the states (<paramref name="hasStates"/>) it is
+        /// the game's <c>DrawUIPrerenderScene</c> (<see cref="FFXU.Interop.LayerStates.UiDrawn"/>); without them the game's
+        /// flag is not known and they do not (B164's review: a plug-in built before it exported the states drew them always).
+        /// </summary>
+        internal static bool UiPrerenderDrawn(bool hasStates, bool uiActive, bool uiSuppressed, bool battle) =>
+            hasStates && uiActive && (!uiSuppressed || battle);
+        /// <summary>
+        /// Lane B214: whether the states held are still the game's, so that they need no reading this update: they carry
+        /// the plug-in's change counter as of their read (<paramref name="versioned"/>), the plug-in answered
+        /// (<paramref name="exported"/>) and its counter did not move.
+        /// </summary>
+        internal static bool StatesUnchanged(bool held, bool versioned, bool exported, uint now, uint heldVersion) =>
+            held && versioned && exported && now == heldVersion;
+        /// <summary>Lane B214: whether a layer's renderer needs its property block set for a state it was not given.</summary>
+        internal static bool BlockNeeded(bool blockApplied, bool has, bool appliedHas, LayerRuntimeState state, LayerRuntimeState applied) =>
+            !blockApplied || has != appliedHas || has && !SameState(state, applied);
+        internal static bool SameState(in LayerRuntimeState a, in LayerRuntimeState b) =>
+            a.Sx == b.Sx && a.Sy == b.Sy && a.Tx == b.Tx && a.Ty == b.Ty && a.Alpha == b.Alpha;
+        /// <summary>
+        /// Lane B214 (review): whether a layer's state is looked for in a tick. Only a layer that draws; when the states
+        /// were read this call (<paramref name="statesChanged"/>), when it never got a block
+        /// (<paramref name="blockApplied"/> false), and when it just turned on (<paramref name="turnsOn"/>): a block is set
+        /// only for a layer that draws, so one that was off while its alpha, offset or scale moved (hidden by the
+        /// game's show table, or by a closed UI prerender gate) would come back on with the block of before and keep it
+        /// until its state moved again.
+        /// </summary>
+        internal static bool BlockLookedFor(bool on, bool turnsOn, bool statesChanged, bool blockApplied) =>
+            on && (statesChanged || !blockApplied || turnsOn);
+        private static bool _warnedNoStates;
+        /// <summary>
+        /// Lane B214: the 2D layers' runtime states of <paramref name="s"/>, read again only when the plug-in's change
+        /// counter moved since the states held were read (asked once a game update). True when they were read this
+        /// call; <paramref name="hasStates"/> is whether any are held. A plug-in without the counter is asked every
+        /// game update, as every tick was before.
+        /// </summary>
+        private bool RefreshStates(Snapshot s, out bool hasStates)
+        {
+            hasStates = _statesHeld;
+            if (GameHost.Instance?.Game is not { } game) { _statesHeld = false; hasStates = false; return false; }
+            if (s.Update == _statesUpdate) return false;
+            bool again = s.Update < _statesUpdate; // the game's updates went back (a load, another game)
+            _statesUpdate = s.Update;
+            if (!again && _statesVersioned)
+            {
+                bool exported = game.LayerStatesVersion(out uint now);
+                if (StatesUnchanged(_statesHeld, _statesVersioned, exported, now, _statesVersion)) return false;
+                _statesVersioned = false;
+            }
+            hasStates = _statesHeld = game.ReadLayerStates(s.Update, _layerStates);
+            _statesVersioned = _layerStates.HasVersion;
+            _statesVersion = _layerStates.Version;
+            return true;
+        }
+        private void ApplyBlock(Layer l, bool has, LayerRuntimeState state)
+        {
+            _layerBlock.SetVector(LayerTransformId, has ? new Vector4(state.Sx, state.Sy, state.Tx, state.Ty) : IdentityTransform);
+            _layerBlock.SetFloat(LayerAlphaId, has ? state.Alpha : 1f);
+            l.Renderer!.SetPropertyBlock(_layerBlock);
+            l.BlockApplied = true; l.HasState = has; l.State = state;
+        }
+        /// <summary>
+        /// The layers of the shown room as of <paramref name="s"/>: which draw, their pass, their window, their runtime
+        /// transform and alpha. <paramref name="camera"/> is the game's camera this frame, or null in a room's first
+        /// frames, before the game has one (task #67): the layers need only the painting's window, which the snapshot's
+        /// layer block carries then; the room's 3D rebuild needs the camera and waits for it.
+        /// </summary>
+        internal void Tick(Snapshot s, float far, GameStateView.CameraFrame? camera)
         {
             if (_ready == _shown && _readyModel != null && _readyModel != _model) Show(_shown);
             if (_layers.Count == 0) { ClearSideFill(); return; }
+            var c = camera ?? WindowFrame(s.Layers.Valid, s.Layers.Squeezed, s.Layers.Pan, s.Layers.ShiftX, s.Layers.ShiftY) ?? _window;
+            _window = c;
             var live = s.Layers.Valid ? s.Layers : null;
             bool uiOverlay = live != null && live.Off;
             if (_map != s.World.Map || _lastUiOverlay != uiOverlay)
@@ -290,7 +399,7 @@ namespace FFXU.Runtime
                 bool atc = !uiOverlay && Array.IndexOf(BlendedMaps, _map) < 0;
                 int baseQueue = uiOverlay ? 3900 : 2501;
                 for (int i = 0; i < _layers.Count; i++)
-                    foreach (var mat in _layers[i].Renderer.sharedMaterials)
+                    foreach (var mat in _layers[i].Renderer!.sharedMaterials)
                         if (mat != null) ClassicMaterials.LayerPass(mat, atc, baseQueue + i, uiOverlay);
                 _rebuilt?.SyncCuts();
             }
@@ -300,35 +409,61 @@ namespace FFXU.Runtime
             Shader.SetGlobalFloat("_ffx_layer_far", far * .99f);
             Shader.SetGlobalFloat("_ffx_layer_scale_x", scaleX);
             Shader.SetGlobalVector("_ffx_layer_window", window);
-            bool hasStates = GameHost.Instance?.Game is { } game && game.ReadLayerStates(s.Update, _layerStates);
-            bool uiPrerenderDrawn = !hasStates || _layerStates.UiDrawn(s.World.Battle);
-            bool layersDrawn = live == null || ShouldDrawLayers(live.Loaded, uiOverlay, live.Drawn, uiPrerenderDrawn);
-            if (!uiOverlay) TickRebuilt(s, c, far);
-            _visible.Clear();
-            foreach (var (r, scene, id, _) in _layers)
+            long statesProbe = BenchProbe.Begin();
+            bool statesChanged = RefreshStates(s, out bool hasStates);
+            BenchProbe.End("layers/states", statesProbe);
+            // lane B214: once a run, why an overlay's layers stay undrawn (a level still loading has no states to miss)
+            if (uiOverlay && live is { Loaded: true } && !hasStates && !_warnedNoStates)
             {
+                _warnedNoStates = true;
+                Debug.LogWarning(GameHost.Instance?.Game is { LayerStatesExported: false }
+                    ? "ffx: 2D layer states: the plug-in does not export them (ffxu_layer_states): UI prerender overlay layers stay undrawn"
+                    : "ffx: 2D layer states: none read for a UI prerender overlay room: its layers stay undrawn");
+            }
+            bool uiPrerenderDrawn = UiPrerenderDrawn(hasStates,
+                (_layerStates.Flags & FFXU.Interop.LayerStates.FlagUiActive) != 0,
+                (_layerStates.Flags & FFXU.Interop.LayerStates.FlagUiSuppressed) != 0, s.World.Battle);
+            bool layersDrawn = live == null || ShouldDrawLayers(live.Loaded, uiOverlay, live.Drawn, uiPrerenderDrawn);
+            if (!uiOverlay && camera != null) TickRebuilt(s, c, far);
+            _visible.Clear();
+            bool blockProbe = BenchProbe.On;
+            foreach (var l in _layers)
+            {
+                var r = l.Renderer!;
+                int scene = l.Scene, id = l.Id;
                 bool shown = true;
                 if (live != null)
                     foreach (var e in live.Entries) if (e.Scene == scene && e.Id == id) shown = e.Shown;
                 bool on = shown && scene == (live?.Scene ?? 0) && layersDrawn;
-                r.enabled = on;
-                if (on)
+                bool turnsOn = on && l.Enabled != 1;
+                if (l.Enabled != (on ? 1 : 0)) { r.enabled = on; l.Enabled = on ? 1 : 0; }
+                // lane B214: a block only for a state the renderer was not given (the material's own is the identity at
+                // alpha 1); the state is looked for when the states were read this call, and when the layer turns on
+                // (review: it may have been off while its state moved)
+                if (BlockLookedFor(on, turnsOn, statesChanged, l.BlockApplied))
                 {
-                    if (hasStates && _layerStates.TryGet(scene, id, out var st))
-                    {
-                        _layerBlock.SetVector(LayerTransformId, new Vector4(st.Sx, st.Sy, st.Tx, st.Ty));
-                        _layerBlock.SetFloat(LayerAlphaId, st.Alpha);
-                    }
-                    else
-                    {
-                        _layerBlock.SetVector(LayerTransformId, IdentityTransform);
-                        _layerBlock.SetFloat(LayerAlphaId, 1f);
-                    }
-                    r.SetPropertyBlock(_layerBlock);
+                    long blockStart = blockProbe ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    bool found = _layerStates.TryGet(scene, id, out var st), has = hasStates && found;
+                    if (BlockNeeded(l.BlockApplied, has, l.HasState, st, l.State)) ApplyBlock(l, has, st);
+                    if (blockProbe) BenchProbe.AddTicks("layers/blocks", System.Diagnostics.Stopwatch.GetTimestamp() - blockStart);
                 }
                 // lane R13: the rebuilt plane of this layer follows it (shown, picture); the flat one is then out of sight
                 if (!uiOverlay) _rebuilt?.Follow(r, on);
                 if (on) _visible.Add(r);
+            }
+            // task #67: said once a room, when it happened: the layers followed the snapshot before the game had a camera
+            if (camera == null) _noCameraFrames++;
+            else if (_noCameraFrames > 0)
+            {
+                Debug.Log($"ffx: 2D layers: {_noCameraFrames} frames without a game camera at {_shown} ({_visible.Count} drawn)");
+                _noCameraFrames = 0;
+            }
+            // lane B214: once an overlay room, what its layers do (the states, the game's DrawUIPrerenderScene)
+            if (uiOverlay && !_overlaySaid)
+            {
+                _overlaySaid = true;
+                Debug.Log($"ffx: 2D layers: UI prerender overlay at {_shown}: {(layersDrawn ? "drawn" : "undrawn")}, " +
+                    $"states {(hasStates ? "read" : "none")}, {_visible.Count} of {_layers.Count} layers on");
             }
             if (_rebuilt != null && !uiOverlay)
             {
