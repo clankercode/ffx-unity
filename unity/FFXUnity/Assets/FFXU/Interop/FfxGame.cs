@@ -529,6 +529,14 @@ namespace FFXU.Interop
     }
 
     [Serializable]
+    public sealed class ClothStrandParam
+    {
+        public int model, strand;
+        public float gravity, damping;
+        public int fixedPts, totalPts, anchors, collisions, maxRods, minRods, fixRods;
+    }
+
+    [Serializable]
     public sealed class LibraryVersion
     {
         public string ffx_rust_commit = "", library_version = "";
