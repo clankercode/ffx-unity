@@ -829,15 +829,14 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void SubtitleBackgroundIsOffByDefaultAndOnlyInRemastered()
+        public void SubtitleBackgroundIsOffByDefaultAndTheSameInBothLooks()
         {
-            // lane B184 (owner, 2026-12-09): subtitles are clear semibold text with nothing behind them, unless the player
-            // turns Settings › Interface › "Subtitle background" on; Classic never draws the band
+            // lane B184 (owner, 2026-12-09): subtitles are clear text with nothing behind them, unless the player turns
+            // Settings › Interface › "Subtitle background" on. Lane B216 (owner, 2026-12-10: "the subtitles for classic
+            // view should be the same as those for remastered view"): the setting is the whole rule, in both looks
             Assert.That(new FFXU.Runtime.UserSettings().SubtitleBackground, Is.False, "off by default");
-            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: false, setting: false), Is.False);
-            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: false, setting: true), Is.True);
-            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: true, setting: true), Is.False);
-            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(classic: true, setting: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(setting: false), Is.False);
+            Assert.That(FFXU.Runtime.UI.MessageView.BandRule(setting: true), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.ParseSwitch("ON"), Is.True);
             Assert.That(FFXU.Runtime.UI.MessageView.ParseSwitch("off"), Is.False);
             Assert.That(FFXU.Runtime.UI.MessageView.ParseSwitch("maybe"), Is.Null);
@@ -845,7 +844,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ABareLineHasNoBandByDefault()
+        public void ABareLineHasNoBandByDefaultInBothLooks()
         {
             bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground; // review of B184: restored
             UnityEngine.GameObject host = null;
@@ -865,28 +864,34 @@ namespace FFXU.Tests
                 FFXU.Runtime.UserSettings.Current.SubtitleBackground = false;
                 view.SyncBands();
                 Assert.That(view.BandShownForTest(15), Is.False, "and takes it away at once");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BandShownForTest(15), Is.False, "Classic, setting off: no band either");
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
+                view.SyncBands();
+                Assert.That(view.BandShownForTest(15), Is.True, "lane B216: the setting brings the band to Classic too");
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = false;
+                view.SyncBands();
+                Assert.That(view.BandShownForTest(15), Is.False);
             }
             finally
             {
                 FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
-                view?.Dispose();
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
 
         [Test]
-        public void TheHeavyStyleIsEveryRemasteredBareLine()
+        public void TheHeavyStyleIsEveryBareLineInBothLooks()
         {
-            // lane B200: Remastered bare lines are bold with the stroke outside; Classic and windows with a plate are not
-            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: true, classic: false), Is.True);
-            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: true, classic: true), Is.False);
-            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: false, classic: false), Is.False);
-            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: false, classic: true), Is.False);
+            // lane B200: bare lines are bold with the stroke outside; lane B216: in both looks (it was Remastered's
+            // only). Windows with a plate are not.
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: true), Is.True);
+            Assert.That(FFXU.Runtime.UI.MessageView.HeavyStyle(bare: false), Is.False);
         }
 
         [Test]
-        public void ARemasteredBareLineDrawsItsFillOverTheStrokeAndFollowsTheLook()
+        public void ABareLineDrawsItsFillOverTheStrokeInBothLooks()
         {
             bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground;
             UnityEngine.GameObject host = null;
@@ -902,9 +907,10 @@ namespace FFXU.Tests
                 Assert.That(view.HeavyForTest(15, out string fill), Is.True, "Remastered bare line: heavy style");
                 Assert.That(fill, Does.Contain("Kimahri never fail again."), "the fill carries the body's text");
                 FFXU.Runtime.Looks.LiveLook.Set(true, "test");
-                Assert.That(view.HeavyForTest(15, out _), Is.False, "Classic at once: no fill, B184's look");
+                Assert.That(view.HeavyForTest(15, out fill), Is.True, "lane B216: Classic draws the same, at once");
+                Assert.That(fill, Does.Contain("Kimahri never fail again."), "with the same fill");
                 FFXU.Runtime.Looks.LiveLook.Set(false, "test");
-                Assert.That(view.HeavyForTest(15, out _), Is.True, "back to Remastered at once");
+                Assert.That(view.HeavyForTest(15, out _), Is.True, "back to Remastered: the same");
                 FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
                 view.SyncBands();
                 Assert.That(view.HeavyForTest(15, out _), Is.True, "the band setting keeps the heavy text");
@@ -914,14 +920,13 @@ namespace FFXU.Tests
             finally
             {
                 FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
-                view?.Dispose();
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
 
         [Test]
-        public void HeavyStrokeLayerStripsMarkTagsOnlyAndRestoresThemInClassic()
+        public void HeavyStrokeLayerStripsMarkTagsOnlyInBothLooks()
         {
             // review of lane B200: button <mark> tags outlined on the dark stroke layer turned into an opaque grey slab
             string plain = "Kimahri <color=#ff8be0>Peyd</color> never fail.";
@@ -943,28 +948,29 @@ namespace FFXU.Tests
                 Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "heavy stroke drops mark so it is not outlined");
                 Assert.That(view.BodyTextForTest(15), Does.Contain("<b>"), "stroke keeps bold glyph styling");
                 FFXU.Runtime.Looks.LiveLook.Set(true, "test");
-                Assert.That(view.BodyTextForTest(15), Does.Contain("<mark="), "Classic restores the button pill on Body");
+                Assert.That(view.HeavyForTest(15, out fill), Is.True, "lane B216: Classic draws the same two layers");
+                Assert.That(view.BodyTextForTest(15), Does.Not.Contain("<mark="), "the stroke without the pill");
+                Assert.That(fill, Does.Contain("<mark="), "the fill with it");
             }
             finally
             {
-                view?.Dispose();
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
 
         [Test]
-        public void ClassicBareToggleStillUpdatesTheSubtitleFont()
+        public void AReusedMessageWindowUpdatesTheSubtitleFontInBothLooks()
         {
-            // review of lane B200: in Classic Heavy is always false, so SyncStyle must still re-apply the font when
-            // Bare toggles between plated (Regular) and bare (Semibold) on a reused window
+            // review of lane B200: SyncStyle must re-apply the font when Bare toggles between plated (Regular) and bare
+            // (the subtitle face) on a reused window. Lane B216: a bare line takes Lato Bold in both looks.
             UnityEngine.GameObject host = null;
             FFXU.Runtime.UI.MessageView view = null;
             UnityEngine.TextCore.Text.FontAsset semi = null, bold = null;
             try
             {
                 FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
-                host = new UnityEngine.GameObject("Classic bare font test");
+                host = new UnityEngine.GameObject("Bare font test");
                 var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
                 semi = UnityEngine.ScriptableObject.CreateInstance<UnityEngine.TextCore.Text.FontAsset>();
                 bold = UnityEngine.ScriptableObject.CreateInstance<UnityEngine.TextCore.Text.FontAsset>();
@@ -977,18 +983,19 @@ namespace FFXU.Tests
                 Assert.That(view.BodyFontForTest(15).keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Null), "plated: inherit Regular");
 
                 view.ShowForTest("Bare in Classic.", 256, 448, bare: true);
-                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(semi), "Classic bare: Lato Semibold");
+                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(bold), "Classic bare: Lato Bold");
 
                 view.ShowForTest("Plated again.", 256, 448, bare: false);
                 Assert.That(view.BodyFontForTest(15).keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Null), "back to plated: Regular");
 
                 view.ShowForTest("Bare again.", 256, 448, bare: true);
                 FFXU.Runtime.Looks.LiveLook.Set(false, "test");
-                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(bold), "F7 Remastered bare: Lato Bold");
+                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(bold), "F7 to Remastered, bare: Lato Bold");
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BodyFontForTest(15).value.fontAsset, Is.SameAs(bold), "F7 to Classic, bare: the same Lato Bold");
             }
             finally
             {
-                view?.Dispose();
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
                 if (semi != null) UnityEngine.Object.DestroyImmediate(semi);
@@ -1018,7 +1025,6 @@ namespace FFXU.Tests
             }
             finally
             {
-                view?.Dispose();
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
@@ -1035,34 +1041,104 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void BareBandFollowsTheLookWithoutAWindowUpdate()
+        public void TheBareMessageStyleBandAndGapAreTheSameInBothLooks()
         {
-            // F7 while the game is paused (or a self-test holds it): no window update runs, the band must still follow
+            // lane B216 (the owner, 2026-12-10: "the subtitles for classic view should be the same as those for
+            // remastered view"): a bare line's style, band and name gap follow the window kind and the "Subtitle
+            // background" setting, never the look. Before it Classic drew B184's semibold, outlined and shadowed text
+            // without the band and without B167's name gap.
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 3), Is.EqualTo(FFXU.Runtime.UI.MessageView.BareNameGapPoints));
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 2), Is.EqualTo(FFXU.Runtime.UI.MessageView.BareNameGapPoints));
             bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground; // review of B184: restored
             UnityEngine.GameObject host = null;
             FFXU.Runtime.UI.MessageView view = null;
             try
             {
                 FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
-                // lane B184: the band is the player's choice now (Settings › Interface › "Subtitle background")
-                FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
-                host = new UnityEngine.GameObject("Blitz band look test");
+                host = new UnityEngine.GameObject("Bare line in both looks test");
                 var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
                 view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
-                view.ShowForTest("line", 256, 448, bare: true);
-                Assert.That(view.BandShownForTest(15), Is.True, "Remastered: band under the bare line");
-                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
-                Assert.That(view.BandShownForTest(15), Is.False, "Classic at once: the game's own bare text");
-                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
-                Assert.That(view.BandShownForTest(15), Is.True, "back to Remastered at once");
-                view.Dispose();
-                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
-                Assert.That(view.BandShownForTest(15), Is.True, "a disposed view no longer listens");
+                view.ShowForTest("Kimahri never fail again.", 256, 448, bare: true);
+                string first = null;
+                foreach (bool setting in new[] { false, true })
+                    foreach (bool classic in new[] { false, true })
+                    {
+                        FFXU.Runtime.UserSettings.Current.SubtitleBackground = setting;
+                        FFXU.Runtime.Looks.LiveLook.Set(classic, "test");
+                        view.SyncBands();
+                        string line = view.BareStyleForTest();
+                        string look = classic ? "look classic" : "look remastered";
+                        Assert.That(line, Does.StartWith(look + " name-gap 6 | 15 heavy yes"), $"{look}, band {setting}");
+                        Assert.That(line, Does.Contain(setting ? " band yes " : " band no "), $"{look}, band {setting}");
+                        string withoutLook = line.Replace(look, "look");
+                        if (first == null) first = withoutLook;
+                        Assert.That(withoutLook, Is.EqualTo(first), $"{look}, band {setting}: the same line as in the first look");
+                    }
+                // a window with a plate keeps its plain text in both looks
+                view.ShowForTest("A window with a plate.", 256, 448, bare: false);
+                foreach (bool classic in new[] { false, true })
+                {
+                    FFXU.Runtime.Looks.LiveLook.Set(classic, "test");
+                    Assert.That(view.BareStyleForTest(), Is.EqualTo((classic ? "look classic" : "look remastered")
+                        + " name-gap 6"), "no bare window is drawn");
+                    Assert.That(view.HeavyForTest(15, out _), Is.False, "a window with a plate: plain text, no fill");
+                }
             }
             finally
             {
                 FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
-                view?.Dispose();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void AMessageLineIsTheSameInBothLooksThroughF7()
+        {
+            // F7 while the game is paused (or a self-test holds it): no window update runs. Lane B216: the line has
+            // nothing to restyle, so it is the same at once in both looks (the view no longer listens to the look),
+            // and frames with the line up allocate nothing in either look
+            long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            if (before < 0) Assert.Ignore(FFXU.Runtime.Allocation.AllocCounter.NotMeasurable);
+            bool savedBackground = FFXU.Runtime.UserSettings.Current.SubtitleBackground; // review of B184: restored
+            UnityEngine.GameObject host = null;
+            FFXU.Runtime.UI.MessageView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = true;
+                host = new UnityEngine.GameObject("Message line look test");
+                var ui = host.AddComponent<FFXU.Runtime.UI.Ui>();
+                view = new FFXU.Runtime.UI.MessageView(new UnityEngine.UIElements.VisualElement(), ui);
+                view.ShowForTest("line", 256, 448, bare: true);
+                Assert.That(view.BandShownForTest(15), Is.True, "Remastered: band under the bare line");
+                string remastered = view.BareStyleForTest();
+                Assert.That(remastered, Does.StartWith("look remastered name-gap 6 | 15 heavy yes").And.Contain(" band yes "));
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                Assert.That(view.BandShownForTest(15), Is.True, "Classic at once: the same band");
+                Assert.That(view.BareStyleForTest(), Is.EqualTo(remastered.Replace("look remastered", "look classic")),
+                    "the same line at once, but for the look's name");
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                Assert.That(view.BareStyleForTest(), Is.EqualTo(remastered), "back to Remastered at once: the same");
+                // frames with the line up: nothing allocated per frame, in either look
+                foreach (bool classic in new[] { false, true, false })
+                {
+                    FFXU.Runtime.Looks.LiveLook.Set(classic, "test");
+                    for (int i = 0; i < 4; i++) view.Tick(1f / 60f); // warm
+                    before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int i = 0; i < 240; i++) view.Tick(1f / 60f);
+                    Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(before), Is.EqualTo(0L),
+                        $"{(classic ? "Classic" : "Remastered")}: 240 frames with the line up");
+                }
+                // the counter is live in this test: a planted allocation is seen
+                before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                byte[] planted = new byte[65536];
+                Assert.That(planted.Length, Is.EqualTo(65536));
+                Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(before), Is.GreaterThanOrEqualTo(65536L));
+            }
+            finally
+            {
+                FFXU.Runtime.UserSettings.Current.SubtitleBackground = savedBackground;
                 FFXU.Runtime.Looks.LiveLook.ForgetForTest();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
@@ -1212,15 +1288,14 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void BareRightAnchoredNameKeepsAGapInRemasteredOnly()
+        public void BareRightAnchoredNameKeepsAGapInBothLooks()
         {
             // lane B167: "グラーブ" (anchor 3, bottom-right on the point just left of its stat row) touched the first HP digit
-            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 3, true), Is.GreaterThan(0f), "Remastered: a gap");
-            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 2, true), Is.GreaterThan(0f));
-            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 3, false), Is.EqualTo(0f), "Classic: the game's place");
-            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(false, 3, true), Is.EqualTo(0f), "a plated window: no change");
-            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 0, true), Is.EqualTo(0f), "left-anchored: no change");
-            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 4, true), Is.EqualTo(0f));
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 3), Is.GreaterThan(0f), "a gap");
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 2), Is.GreaterThan(0f));
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(false, 3), Is.EqualTo(0f), "a plated window: no change");
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 0), Is.EqualTo(0f), "left-anchored: no change");
+            Assert.That(FFXU.Runtime.UI.MessageView.BareNameGap(true, 4), Is.EqualTo(0f));
             // sideways only: small against the tag's height, so it stays on its row
             Assert.That(FFXU.Runtime.UI.MessageView.BareNameGapPoints, Is.LessThan(FFXU.Runtime.UI.MessageView.GameLinePitch(
                 new UnityEngine.Vector2(1280, 720)) / 2f));

@@ -1280,15 +1280,16 @@ pick per opening. In the team menus hover moves the game's cursor; Set Mark show
 "Mark:" his EN/AT against each opponent's. Rows come from their `{10:xx}` marks in text order, so Set Techs' grid
 (marked column by column) keeps every row and its cursor, and lines without a mark among the rows (Assign Positions'
 placed players) are shown in place, never picked. Cutscene lines in the game's subtitle style (MsgSetStyle 1) draw without a plate, in battle too (lane B184: the
-battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). Lane B184: they are clear semibold
-text (Lato Semibold, with the CJK families' bold faces as fallbacks) with a 2 px dark outline and a soft drop shadow,
-nothing behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for
-one run) brings back B154's feathered dark band in Remastered; Classic never has it. Lane B200 (the owner, genk13:
-"semibold or heavier ... stroke is okay but should only be outside. no shadow"): in Remastered they are Lato Bold with
-the dark stroke outside the glyph only and no shadow (`MessageView.HeavyStyle`). UI Toolkit centres
-`-unity-text-outline` on the glyph's edge, so the body label draws the stroke (a dark face and a 3.5 px dark outline)
-and a sibling label (`.message-fill`, inside `.message-body`) draws the whole white glyph over it. Classic keeps B184's
-semibold, outlined and shadowed text.
+battle tutorial's lines and the bosses' talk keep B47's place and lose the plate). They are clear text with nothing
+behind them. Settings › Interface › "Subtitle background" (off by default; `--subtitle-background=on|off` for one
+run) brings back B154's feathered dark band. Lane B200 (the owner, genk13: "semibold or heavier ... stroke is okay
+but should only be outside. no shadow"): they are Lato Bold with the dark stroke outside the glyph only and no shadow
+(`MessageView.HeavyStyle`). UI Toolkit centres `-unity-text-outline` on the glyph's edge, so the body label draws the
+stroke (a dark face and a 3.5 px dark outline) and a sibling label (`.message-fill`, inside `.message-body`) draws
+the whole white glyph over it. Lane B216 (the owner, 2026-12-10: "the subtitles for classic view should be the same
+as those for remastered view"): the same in both looks. The style, the band setting and B167's name-tag gap
+(`BareNameGap`, 6 points) take no look; before, Classic drew B184's semibold, outlined and shadowed text, without the
+band and without the gap. Nothing in the message view listens to F7 any more.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
@@ -1325,6 +1326,11 @@ semibold, outlined and shadowed text.
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
   `--blitz-cost=S`, the test line's frame cost is measured too (`cost subtitle-band` or `cost subtitle-clear`).
+  Lane B216: each bare picture logs the line's style state (`ffx selftest blitz: bare-style look classic|remastered
+  name-gap N | ID heavy yes|no font bold|semibold|inherited stroke Npx fill yes|no fill-stroke Npx band yes|no box
+  x,y wxh`), the same line in both looks must differ in `look` only. With a switchable look (no `--look=`) the held
+  line is pictured and logged again in the other look (`NNN-bare-LOOK.png`, with its glyph-free `-under` twin).
+  `cost` lines end with the managed bytes a frame allocated (`gc N B/frame`), or why that is not measurable.
 
 ## Character rig maps (lane B156)
 
