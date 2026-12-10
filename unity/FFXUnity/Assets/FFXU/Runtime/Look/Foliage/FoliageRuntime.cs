@@ -2722,13 +2722,18 @@ namespace FFXU.Runtime.Looks.Foliage
 
         /// <summary>
         /// Lane B215, dev builds (<c>--foliage-verify-mesh-read</c>): copies every mesh the worker copied again on
-        /// the main thread and logs whether the two differ, with the layouts the room's meshes use.
+        /// the main thread and logs whether the two differ, the meshes that differ and where (at most
+        /// <see cref="MaxDifferingMeshes"/>), and the layouts the room's meshes use. Its own cost lands in the
+        /// Worker:consume step, so a run with it is no measurement of the set-up.
         /// </summary>
+        private const int MaxDifferingMeshes = 8;
+
         private static void VerifyWorkerMeshRead(RoomSetup setup)
         {
             int meshes = 0, differing = 0, values = 0;
             string? first = null;
             var layouts = new HashSet<string>(StringComparer.Ordinal);
+            var differ = new List<string>();
             foreach (var kv in setup.MeshCache)
             {
                 if (!kv.Value.ByWorker) continue;
@@ -2741,9 +2746,12 @@ namespace FFXU.Runtime.Looks.Foliage
                 differing++;
                 values += diff;
                 first ??= kv.Key.name;
+                if (differ.Count < MaxDifferingMeshes)
+                    differ.Add($"{kv.Key.name} ({kv.Value.Describe()}): {kv.Value.DifferenceNote(reference)}");
             }
             Debug.Log($"ffx foliage: {setup.Room}: mesh read check: {meshes} mesh(es) copied by the worker, {differing} differ"
                 + (differing > 0 ? $" ({values} value(s), first {first})" : "") + $"; {layouts.Count} layout(s)");
+            foreach (var line in differ) Debug.Log($"ffx foliage: {setup.Room}: mesh differs: {line}");
             foreach (var layout in layouts) Debug.Log($"ffx foliage: {setup.Room}: mesh layout: {layout}");
         }
 

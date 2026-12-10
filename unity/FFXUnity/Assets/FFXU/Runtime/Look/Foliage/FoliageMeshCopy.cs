@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Unity.Collections;
 using UnityEngine;
@@ -155,11 +156,15 @@ namespace FFXU.Runtime.Looks.Foliage
                     var sub = _submeshes[i];
                     int n = sub.indexCount;
                     var target = new int[n];
+                    // The index buffer counts a submesh's indices from the submesh's own first vertex where the mesh
+                    // gives it one (SubMeshDescriptor.baseVertex: the importer builds a room mesh's later submeshes
+                    // behind their own vertex block); Mesh.GetTriangles and the GPU add it, so the copy does.
+                    int baseVertex = sub.baseVertex;
                     for (int k = 0; k < n; k++)
                     {
                         int at = sub.indexStart + k;
-                        target[k] = wide ? MemoryMarshal.Read<int>(indices.Slice(at * 4, 4))
-                            : MemoryMarshal.Read<ushort>(indices.Slice(at * 2, 2));
+                        target[k] = baseVertex + (wide ? MemoryMarshal.Read<int>(indices.Slice(at * 4, 4))
+                            : MemoryMarshal.Read<ushort>(indices.Slice(at * 2, 2)));
                     }
                     tris[i] = target;
                 }
@@ -179,15 +184,59 @@ namespace FFXU.Runtime.Looks.Foliage
         /// </summary>
         public int CountDifferences(FoliageMeshCopy other)
         {
-            int diff = Diff(Vertices, other.Vertices, (a, b) => a.x != b.x || a.y != b.y || a.z != b.z);
-            diff += Diff(Normals, other.Normals, (a, b) => a.x != b.x || a.y != b.y || a.z != b.z);
-            diff += Diff(Uv0, other.Uv0, (a, b) => a.x != b.x || a.y != b.y);
-            diff += Diff(Uv1, other.Uv1, (a, b) => a.x != b.x || a.y != b.y);
-            diff += Diff(Colours, other.Colours, (a, b) => a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a);
-            if (SubmeshTris.Length != other.SubmeshTris.Length) return diff + 1;
-            for (int i = 0; i < SubmeshTris.Length; i++) diff += Diff(SubmeshTris[i], other.SubmeshTris[i], (a, b) => a != b);
+            var notes = DescribeDifferences(other);
+            if (notes.Count == 0) return 0;
+            int diff = 0;
+            foreach (var note in notes) diff += note.Count;
             return diff;
         }
+
+        /// <summary>
+        /// How many values differ from <paramref name="other"/> in each array and where the first one is (lengths
+        /// that differ are one value at no place), for the log of the check.
+        /// </summary>
+        public List<(string Array, int Count, int First)> DescribeDifferences(FoliageMeshCopy other)
+        {
+            var notes = new List<(string, int, int)>();
+            Note(notes, "vertices", DiffAt(Vertices, other.Vertices, PlaceDiffers));
+            Note(notes, "normals", DiffAt(Normals, other.Normals, PlaceDiffers));
+            Note(notes, "uv0", DiffAt(Uv0, other.Uv0, CoordDiffers));
+            Note(notes, "uv1", DiffAt(Uv1, other.Uv1, CoordDiffers));
+            Note(notes, "colours", DiffAt(Colours, other.Colours, ColourDiffers));
+            if (SubmeshTris.Length != other.SubmeshTris.Length)
+            {
+                Note(notes, "submeshes", (1, -1));
+                return notes;
+            }
+            for (int i = 0; i < SubmeshTris.Length; i++)
+                Note(notes, SubmeshTris.Length > 1 ? $"triangles of submesh {i}" : "triangles",
+                    DiffAt(SubmeshTris[i], other.SubmeshTris[i], (a, b) => a != b));
+            return notes;
+        }
+
+        /// <summary><see cref="DescribeDifferences"/> as one line: "colours 1 from value 3, triangles of submesh 1 12 from value 0".</summary>
+        public string DifferenceNote(FoliageMeshCopy other)
+        {
+            var notes = DescribeDifferences(other);
+            if (notes.Count == 0) return "nothing";
+            var text = new System.Text.StringBuilder();
+            foreach (var note in notes)
+            {
+                if (text.Length > 0) text.Append(", ");
+                text.Append(note.Array).Append(' ').Append(note.Count);
+                if (note.First >= 0) text.Append(" from value ").Append(note.First);
+            }
+            return text.ToString();
+        }
+
+        private static void Note(List<(string Array, int Count, int First)> notes, string name, (int Count, int First) diff)
+        {
+            if (diff.Count > 0) notes.Add((name, diff.Count, diff.First));
+        }
+
+        private static bool PlaceDiffers(Vector3 a, Vector3 b) => a.x != b.x || a.y != b.y || a.z != b.z;
+        private static bool CoordDiffers(Vector2 a, Vector2 b) => a.x != b.x || a.y != b.y;
+        private static bool ColourDiffers(Color a, Color b) => a.r != b.r || a.g != b.g || a.b != b.b || a.a != b.a;
 
         /// <summary>The layout as one line, for the log (which formats a room's meshes really use).</summary>
         public string Describe()
@@ -217,12 +266,14 @@ namespace FFXU.Runtime.Looks.Foliage
             into.SubmeshTris = subTris;
         }
 
-        private static int Diff<T>(T[] a, T[] b, Func<T, T, bool> differs)
+        /// <summary>How many values of two arrays differ (one, at no place, when their lengths differ) and the first.</summary>
+        private static (int Count, int First) DiffAt<T>(T[] a, T[] b, Func<T, T, bool> differs)
         {
-            if (a.Length != b.Length) return 1;
-            int diff = 0;
-            for (int i = 0; i < a.Length; i++) if (differs(a[i], b[i])) diff++;
-            return diff;
+            if (a.Length != b.Length) return (1, -1);
+            int diff = 0, first = -1;
+            for (int i = 0; i < a.Length; i++)
+                if (differs(a[i], b[i])) { diff++; if (first < 0) first = i; }
+            return (diff, first);
         }
 
         /// <summary>The bytes of one vertex buffer stream, and the bytes one vertex takes in it.</summary>

@@ -140,10 +140,14 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     buffers (`Mesh.AcquireReadOnlyMeshData`) and the set-up worker copies it, value for value. The snapshot is
     released on the main thread the frame after its read (Unity refuses `MeshDataArray.Dispose` from any other
     thread), and a set-up cancelled while its worker still reads has its snapshots released once that worker has
-    ended. A mesh with a submesh that is not triangles is still read on the main thread.
+    ended. A mesh with a submesh that is not triangles is still read on the main thread. A submesh's indices get
+    its `baseVertex`, as `Mesh.GetTriangles` gives them: the importer (glTFast) builds a room mesh's later submeshes
+    behind their own vertex block, and without it the rules read wrong triangles (the live check below counted 27-123k
+    index values in 10-24 of a room's meshes, and `bsil00` lost its underwater flora).
   - Dev flags: `--foliage-mesh-read=main` reads every mesh on the main thread as before; `--foliage-verify-mesh-read`
-    reads every mesh the old way too and logs `mesh read check: N mesh(es) copied by the worker, D differ` and
-    each layout the room's meshes use.
+    reads every mesh the old way too and logs `mesh read check: N mesh(es) copied by the worker, D differ`, each
+    mesh that differs and where (`mesh differs: …`), and each layout the room's meshes use. Its cost lands in the
+    Worker:consume step, so a run with it is no measurement of the set-up.
 - Lane B199 (`flora-rooms`):
   - **Vegetation-only ground grass (`FoliageRules`, `FoliageGrass`, `FloraCover`, `FloraDetail`):** ground-grass
     classification requires true vegetation hue (`VegGreenShare >= 0.45` in `56-120°`, rejecting `45-56°` dry
