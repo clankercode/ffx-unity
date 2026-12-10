@@ -139,7 +139,6 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         public bool Busy => _goal != Goal.None;
         public int WrongWays { get; private set; }
-        public int StallAborts { get; private set; }
         /// <summary>For the checks: the last scan planned (0 none).</summary>
         public int LastScan { get; private set; }
 
@@ -371,7 +370,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 // the same distance: the tap was lost (sent again after the settle), up to MaxStalls times
                 if (dist == _lastDistance && dist > 0)
                 {
-                    if (++_stalls > MaxStalls) { StallAborts++; Clear(); return false; }
+                    if (++_stalls > MaxStalls) { Clear(); return false; }
                 }
                 else _stalls = 0;
             }

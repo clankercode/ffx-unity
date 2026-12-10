@@ -721,8 +721,14 @@ namespace FFXU.Runtime.SelfTests
             var wait = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
             var rt = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
             var gp = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time", 4);
-            long pageTicks = 0, calls = 0;
-            ExtraStyledPage.RenderCost = t => { pageTicks += t; calls++; };
+            long pageTicks = 0, calls = 0, pageBytes = 0, pageAllocCalls = 0;
+            bool pageBytesKnown = true;
+            ExtraStyledPage.RenderCost = (t, bytes) =>
+            {
+                pageTicks += t; calls++;
+                if (bytes < 0) pageBytesKnown = false;
+                else { pageBytes += bytes; if (bytes > 0) pageAllocCalls++; }
+            };
             ExtraStyledPage.PumpCost = t => { pageTicks += t; calls++; };
             var work = new List<double>(4096);
             var render = new List<double>(4096);
@@ -755,7 +761,10 @@ namespace FFXU.Runtime.SelfTests
             Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
             Debug.Log(Tag + $"cost {label} frames={frames} page-calls={calls} main-work {Dist(work)} render {Dist(render)} "
                 + $"gpu {Dist(gpu)} pages {Dist(pageMs)} "
-                + (gcKnown ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame" : AllocCounter.NotMeasurable));
+                + (gcKnown ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame" : AllocCounter.NotMeasurable)
+                + (calls > 0
+                    ? $" pages-gc {(pageBytesKnown && frames > 0 ? pageBytes / (double)frames : -1):F0} B/frame over {calls} calls ({pageAllocCalls} with bytes)"
+                    : " pages-gc n/a (no calls)"));
             if (shut && calls != 0) Finish(false, $"the styled pages ran {calls} times while shut");
         }
 
