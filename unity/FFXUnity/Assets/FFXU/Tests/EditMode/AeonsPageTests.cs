@@ -245,6 +245,36 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ATabClickConfirmsAgainWhenTheGameDropsTheConfirm()
+        {
+            var d = new ExtraMenusDriver();
+            var s = new ExtraSituation { Where = ExtraWhere.AeonList, Ready = true, TabCursor = 1, TabCount = 3, AeonCount = 2 };
+            Assert.That(d.ClickTab(1, s, 0), Is.True);
+            Assert.That(d.NextScan(s, true, false, false, 0.0), Is.EqualTo(ExtraMenusDriver.ScanConfirm));
+            // the game dropped it: still on the aeon list, ten updates later and past the commit hold
+            s.Update += 10;
+            Assert.That(d.NextScan(s, true, false, false, 0.5), Is.EqualTo(0), "never twice within the commit hold");
+            Assert.That(d.Busy, Is.True, "the goal stays until the view opens");
+            Assert.That(d.NextScan(s, true, false, false, 1.2), Is.EqualTo(ExtraMenusDriver.ScanConfirm));
+            s.Where = ExtraWhere.Growth; s.Update += 10;
+            Assert.That(d.NextScan(s, true, false, false, 2.5), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False, "open: done");
+        }
+
+        [Test]
+        public void ATabConfirmGivesUpAfterAFewWhenTheGameNeverOpens()
+        {
+            var d = new ExtraMenusDriver();
+            var s = new ExtraSituation { Where = ExtraWhere.AeonList, Ready = true, TabCursor = 0, TabCount = 3, AeonCount = 2 };
+            d.ClickTab(0, s, 0);
+            Assert.That(Walk(d, s, (x, _) => x), Is.EqualTo("Confirm Confirm Confirm"));
+            Assert.That(d.Busy, Is.False);
+            // a row click stays one Confirm: a refused row would otherwise buzz again
+            d.ClickRow(2, List(ExtraWhere.Stats, 2, 10), 0);
+            Assert.That(Walk(d, List(ExtraWhere.Stats, 2, 10), (x, _) => x), Is.EqualTo("Confirm"));
+        }
+
+        [Test]
         public void AnAeonClickFlipsWithTheShoulders()
         {
             var d = new ExtraMenusDriver();

@@ -351,11 +351,10 @@ namespace FFXU.Runtime.SelfTests
             if (m.Rows.Count > 1)
             {
                 int was = page.Model.ListCursor;
-                host.TapUpdates(DownScan);
-                yield return WaitUntil(() => page.Model.ListCursor != was, $"{name}: the game's Down moves its cursor");
+                yield return TapUntil(host, DownScan, () => page.Model.ListCursor != was, $"{name}: the game's Down moves its cursor");
                 if (_done) yield break;
-                host.TapUpdates(0xc8);
-                yield return WaitUntil(() => page.Model.ListCursor == was, $"{name}: the game's Up moves it back");
+                Debug.Log(Tag + $"{name}: the game's Down moved the drawn cursor {was} -> {page.Model.ListCursor}");
+                yield return TapUntil(host, 0xc8, () => page.Model.ListCursor == was, $"{name}: the game's Up moves it back");
             }
         }
 
@@ -702,6 +701,19 @@ namespace FFXU.Runtime.SelfTests
                 }))
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
+            }
+        }
+
+        /// <summary>The game's own key, tapped again every 12 updates until it takes (a tap during a window's move is
+        /// dropped by the game, as a player's would be); the stall rule ends it.</summary>
+        private IEnumerator TapUntil(GameHost host, int scan, Func<bool> done, string step)
+        {
+            int serial = ++_waitSerial;
+            while (!_done && !done())
+            {
+                host.TapUpdates(scan);
+                yield return WaitUpdates(host, 12);
+                if (_stall.Check(Time.realtimeSinceStartupAsDouble, step, serial, step)) { Finish(false, _stall.Message); yield break; }
             }
         }
 
