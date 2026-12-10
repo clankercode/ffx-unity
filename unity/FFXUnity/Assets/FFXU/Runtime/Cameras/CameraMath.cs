@@ -16,6 +16,22 @@ namespace FFXU.Runtime.Cameras
     {
         public static readonly string[] Names = { "Game", "Free", "Third person", "First person" };
 
+        /// <summary>
+        /// Lane B221: a mode's name as a command line gives it (<c>--camera=game|free|third|first</c>, any case, the
+        /// number as the operations menu orders them, or <c>1st</c>/<c>3rd</c>); null for anything else.
+        /// </summary>
+        public static CameraMode? ParseMode(string? text)
+        {
+            switch ((text ?? "").Trim().ToLowerInvariant())
+            {
+                case "game": return CameraMode.Game;
+                case "free": return CameraMode.Free;
+                case "third": case "3rd": case "third-person": return CameraMode.Third;
+                case "first": case "1st": case "first-person": return CameraMode.First;
+            }
+            return int.TryParse(text, out int at) && at >= 0 && at < Names.Length ? (CameraMode?)at : null;
+        }
+
         // ---- the suspend rules ------------------------------------------------------------------------------------------
 
         /// <summary>What the frame shows that a camera mode must give way to (the game's camera wins).</summary>
