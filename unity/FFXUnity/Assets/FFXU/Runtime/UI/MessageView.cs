@@ -149,6 +149,47 @@ namespace FFXU.Runtime.UI
             foreach (var w in _windows.Values) w.SyncBand();
         }
 
+        /// <summary>
+        /// For the checks (lane B216): how every shown bare line is drawn now, in the look of the moment: the look, the
+        /// room a right-anchored bare name tag keeps (<see cref="BareNameGap"/>), and per window the heavy style, the
+        /// body's font and stroke, the fill, the band and the panel's box. A Classic and a Remastered line of one text
+        /// must read the same but for <c>look</c>.
+        /// </summary>
+        internal string BareStyleForTest()
+        {
+            var b = new System.Text.StringBuilder(160);
+            b.Append("look ").Append(FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered")
+                .Append(" name-gap ").Append(BareNameGap(true, 3, RemasteredLook()).ToString("0.#", CultureInfo.InvariantCulture));
+            foreach (var w in _windows.Values)
+            {
+                if (!w.Shown || !w.Bare) continue;
+                var body = w.Body.resolvedStyle;
+                var fill = w.Fill.resolvedStyle;
+                var box = w.Panel.layout;
+                b.Append(" | ").Append(w.Id).Append(" heavy ").Append(w.Heavy ? "yes" : "no")
+                    .Append(" font ").Append(BareFontName(body.unityFontDefinition.fontAsset))
+                    .Append(" stroke ").Append(body.unityTextOutlineWidth.ToString("0.#", CultureInfo.InvariantCulture)).Append("px")
+                    .Append(" fill ").Append(fill.display == DisplayStyle.Flex ? "yes" : "no")
+                    .Append(" fill-stroke ").Append(fill.unityTextOutlineWidth.ToString("0.#", CultureInfo.InvariantCulture)).Append("px")
+                    .Append(" band ").Append(w.Band.resolvedStyle.display == DisplayStyle.Flex ? "yes" : "no")
+                    .Append(" box ").Append(Mathf.RoundToInt(box.x)).Append(',').Append(Mathf.RoundToInt(box.y))
+                    .Append(' ').Append(Mathf.RoundToInt(box.width)).Append('x').Append(Mathf.RoundToInt(box.height));
+            }
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// For the checks: a body font by the face FFXU gives bare lines (<c>bold</c>: the subtitle face,
+        /// <c>semibold</c>: its fallback), else by its asset's name; <c>inherited</c> when the label has none of its own.
+        /// </summary>
+        private string BareFontName(UnityEngine.TextCore.Text.FontAsset asset)
+        {
+            if (asset == null) return "inherited";
+            if (_ui != null && asset == _ui.SubtitleBoldFont.value.fontAsset) return "bold";
+            if (_ui != null && asset == _ui.SubtitleFont.value.fontAsset) return "semibold";
+            return asset.name;
+        }
+
         private Rect PartyRect()
         {
             if (_party == null) _party = _root.Q("battle-party");
