@@ -29,10 +29,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _costCard;
         private readonly Label _costTitle, _costLine, _costHave;
         private readonly ExtraRowList _gear, _abilities;
-        private readonly VisualElement _compare, _compareNames;
+        private readonly VisualElement _lower, _compare, _compareNames;
         private readonly Label _compareWornName, _compareSelName;
         private readonly Label[] _compareWorn = new Label[GearCompareModel.Rows], _compareSel = new Label[GearCompareModel.Rows];
         private readonly StringBuilder _sb = new();
+        /// <summary>The least height given to the slots card (<see cref="FitBoard"/>); -1 until it is laid out.</summary>
+        private float _boardFloor = -1f;
 
         internal CustomizeModel Model => _model;
         internal ExtraRowList GearList => _gear;
@@ -74,16 +76,20 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             Box(_piece, "xm-board-space");
             _pieceStatus = Ui.Label(_piece, "xm-board-status", "");
+            // the card is as tall as the lists' column once either is laid out
+            _piece.RegisterCallback<GeometryChangedEvent>(FitBoard);
+            LeftColumn.RegisterCallback<GeometryChangedEvent>(FitBoard);
+            RightColumn.RegisterCallback<GeometryChangedEvent>(FitBoard);
 
             // right: the abilities the piece can take, the cost and the comparison
             _abilities = new ExtraRowList(RightColumn, "customize-abilities", OnRow, SetHover, ClearHover, Invalidate);
-            var lower = Box(RightColumn, "equip-lower");
-            _costCard = Box(lower, "equip-card");
+            _lower = Box(RightColumn, "equip-lower");
+            _costCard = Box(_lower, "equip-card");
             _costCard.AddToClassList("xm-cost");
             _costTitle = Ui.Label(_costCard, "equip-slot-name", "");
             _costLine = Ui.Label(_costCard, "xm-cost-line", "");
             _costHave = Ui.Label(_costCard, "xm-cost-have", "");
-            _compare = Box(lower, "equip-card");
+            _compare = Box(_lower, "equip-card");
             _compare.AddToClassList("equip-compare");
             var cmpHead = Box(_compare, "equip-compare-head");
             Ui.Label(cmpHead, "equip-compare-title", "COMPARE");
@@ -107,6 +113,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             Ui.Show(_compare, false);
             Ui.Show(_costCard, false);
+        }
+
+        /// <summary>
+        /// The slots card is at least as tall as the column the lists are in. That column sets the row's height and
+        /// the card's own column is only stretched to it afterwards, so a card that grows keeps the height of its own
+        /// lines; whenever the card or either column is laid out, the card takes the lists' height as its least height.
+        /// <see cref="Apply"/> clears it when the card changes column.
+        /// </summary>
+        private void FitBoard(GeometryChangedEvent _)
+        {
+            VisualElement lists = _piece.parent == LeftColumn ? RightColumn : LeftColumn;
+            float h = lists.layout.height;
+            if (!(h > 1f) || System.Math.Abs(h - _boardFloor) < 0.5f) return;
+            _boardFloor = h;
+            _piece.style.minHeight = h;
         }
 
         /// <summary>One of the compare's two columns (half the width; the left one has the divider on its right).</summary>
@@ -135,6 +156,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 if (list) LeftColumn.Add(_piece);
                 else RightColumn.Insert(0, _piece);
+                // the other page's least height would hold the row open: the card is measured afresh (FitBoard follows)
+                _piece.style.minHeight = StyleKeyword.Undefined;
+                _boardFloor = -1f;
             }
             Ui.Text(_pieceKind, m.PieceKind);
             Ui.Show(_pieceKind, m.PieceKind.Length > 0);
@@ -152,6 +176,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             Ui.Text(_pieceStatus, m.PieceStatus);
             Ui.Show(_pieceStatus, m.PieceStatus.Length > 0);
             Ui.Show(_abilities.Root, list);
+            // the cost and the compare sit under the abilities. An empty lower box keeps a least height of 150 px,
+            // which would hold the row open under the slots card
+            Ui.Show(_lower, list);
             if (list) _abilities.Apply("Abilities", m.Abilities, "Nothing to add");
             bool cost = list && m.CostTitle.Length > 0;
             Ui.Show(_costCard, cost);

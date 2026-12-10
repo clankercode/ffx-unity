@@ -429,12 +429,15 @@ namespace FFXU.Runtime.SelfTests
                 page.ClearHover(hover);
             }
 
-            // the piece's slots fill the column the gear list isn't in
+            // the piece's slots fill the column the gear list isn't in, and are as tall as the list's column
             Rect board = page.Board.worldBound;
+            float listH = page.GearList.Root.parent?.worldBound.height ?? 0f;
             Debug.Log(Tag + $"piece '{m.PieceName}' ({m.PieceKind}) {m.PieceSlots} slots, '{m.PieceStatus}': "
-                + $"card {board.width:F0}x{board.height:F0} px");
+                + $"card {board.width:F0}x{board.height:F0} px, the gear list's column {listH:F0} px, {page.GearList.Window.VisibleLines} rows");
             if (page.Board.parent == page.GearList.Root.parent)
             { Finish(false, "customize: the piece's slots share the gear list's column"); yield break; }
+            if (listH > 0f && board.height < listH - 2f)
+            { Finish(false, $"customize: the slots card ({board.height:F0} px) is shorter than the gear list's column ({listH:F0} px)"); yield break; }
 
             // a piece the game won't customise: greyed, and its click brings the game's own notice, answered No
             int refused = -1, pick = -1;
@@ -477,6 +480,15 @@ namespace FFXU.Runtime.SelfTests
             string piece = m.PieceName;
             Debug.Log(Tag + $"piece '{piece}' cells=[{string.Join(", ", m.PieceCells)}] abilities={m.Abilities.Count} | {page.Summary}");
             if (!page.State.GearValid || piece.Length == 0) { Finish(false, "customize: the chosen piece is not drawn"); yield break; }
+
+            // the card sits beside the abilities now, as tall as their column
+            float abilitiesH = page.AbilityList.Root.parent?.worldBound.height ?? 0f;
+            Debug.Log(Tag + $"slots card beside the abilities: {page.Board.worldBound.width:F0}x{page.Board.worldBound.height:F0} px, "
+                + $"their column {abilitiesH:F0} px");
+            if (page.Board.parent != page.GearList.Root.parent)
+            { Finish(false, "customize: the slots card is not beside the abilities"); yield break; }
+            if (abilitiesH > 0f && page.Board.worldBound.height < abilitiesH - 2f)
+            { Finish(false, "customize: the slots card is shorter than the column beside it"); yield break; }
 
             // hover an ability: its cost and the compare pane
             int usable = -1;
