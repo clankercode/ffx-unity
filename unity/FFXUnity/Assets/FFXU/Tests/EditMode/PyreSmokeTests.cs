@@ -1052,6 +1052,106 @@ namespace FFXU.Tests
             finally { smoke.Dispose(); UnityEngine.Object.DestroyImmediate(go); }
         }
 
+        // lane B207 review: custom projection changes (FFX squeeze/shift with unchanged m11/pixel size/aspect),
+        // farClipPlane, UseJobs toggle on placed flies, and ClearPlaced leaving a burst active while paused must all
+        // rebuild once and then resume skipping.
+        [Test]
+        public void PausedSkipRebuildsOnCustomProjectionFarClipUseJobsAndClearPlaced()
+        {
+            var go = new GameObject("PyreSmokeTests paused edge cases");
+            var smoke = new PyreSmoke(null);
+            var prevSandbox = PyreSmoke.SandboxCamera;
+            try
+            {
+                var camera = go.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                camera.fieldOfView = 40f;
+                camera.aspect = 16f / 9f;
+                camera.nearClipPlane = 0.5f;
+                camera.farClipPlane = 200f;
+                PyreSmoke.SandboxCamera = camera;
+
+                var run = new EffectContext(1f / 60f, 0, null, camera, true, null, Matrix4x4.identity);
+                var paused = new EffectContext(0f, 0, null, camera, true, null, Matrix4x4.identity);
+
+                // Start with a burst plus two placed flies: one centered, one off to the right just outside a narrow projection.
+                smoke.Play(new Vector3(0, 0, 40), 9f, 123u, 0, 1.0f);
+                var hIn = smoke.SpawnPlaced(new Vector3(0, 0, 30), 0.9f, 1.5f, 11u, history: 0.7f, group: 0x197);
+                var hSide = smoke.SpawnPlaced(new Vector3(60, 0, 40), 0.9f, 1.5f, 22u, history: 0.7f, group: 0x197);
+                var narrow = Matrix4x4.Perspective(40f, 16f / 9f, 0.5f, 200f);
+                narrow.m00 *= 2.5f; // squeezed horizontal frustum so hSide at x=60,z=40 is outside
+                camera.projectionMatrix = narrow;
+                smoke.Tick(null, run);
+                smoke.UpdatePlaced(hIn, new Vector3(0, 0, 30), 0.9f, 1.5f, 1f / 60f);
+                smoke.UpdatePlaced(hSide, new Vector3(60, 0, 40), 0.9f, 1.5f, 1f / 60f);
+                smoke.NotePlacedContext(camera, gamma: true);
+                smoke.EnqueueForTest(camera);
+                long built = smoke.Builds;
+                Assert.That(built, Is.EqualTo(1));
+                Assert.That(smoke.PlacedCulled, Is.EqualTo(1), "side fly starts culled under squeezed projection");
+
+                // Unchanged paused frame skips.
+                smoke.Tick(null, paused);
+                smoke.NotePlacedContext(camera, gamma: true);
+                smoke.EnqueueForTest(camera);
+                Assert.That(smoke.Builds, Is.EqualTo(built));
+
+                // Widening m00 only (same m11, pixelWidth, pixelHeight, aspect, nearClipPlane) must rebuild and un-cull hSide.
+                var wide = narrow;
+                wide.m00 *= 0.2f;
+                camera.projectionMatrix = wide;
+                smoke.Tick(null, paused);
+                smoke.NotePlacedContext(camera, gamma: true);
+                smoke.EnqueueForTest(camera);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "custom projection m00 change while paused rebuilds");
+                Assert.That(smoke.PlacedCulled, Is.EqualTo(0), "side fly enters view after projection widens");
+
+                // Changing farClipPlane while paused rebuilds once, then skips again.
+                camera.farClipPlane = 500f;
+                smoke.Tick(null, paused);
+                smoke.NotePlacedContext(camera, gamma: true);
+                smoke.EnqueueForTest(camera);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "farClipPlane change while paused rebuilds");
+                smoke.Tick(null, paused);
+                smoke.NotePlacedContext(camera, gamma: true);
+                smoke.EnqueueForTest(camera);
+                Assert.That(smoke.Builds, Is.EqualTo(built));
+
+                // Toggling UseJobs while paused on the placed-flies path rebuilds once.
+                smoke.UseJobs = !smoke.UseJobs;
+                smoke.Tick(null, paused);
+                smoke.NotePlacedContext(camera, gamma: true);
+                smoke.EnqueueForTest(camera);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "UseJobs toggle while paused rebuilds placed flies");
+                smoke.UseJobs = !smoke.UseJobs;
+                smoke.Tick(null, paused);
+                smoke.NotePlacedContext(camera, gamma: true);
+                smoke.EnqueueForTest(camera);
+                Assert.That(smoke.Builds, Is.EqualTo(++built));
+
+                // Clearing placed flies while paused leaves the burst active; next burst-only paused tick must rebuild without placed vertices.
+                int vertsWithPlaced = smoke.Vertices;
+                smoke.ClearPlaced(0x197);
+                smoke.Tick(null, paused);
+                Assert.That(smoke.Builds, Is.EqualTo(++built), "ClearPlaced with active burst rebuilds on paused burst-only tick");
+                Assert.That(smoke.Vertices, Is.LessThan(vertsWithPlaced), "placed-fly vertices removed");
+                Assert.That(smoke.Vertices, Is.GreaterThan(0), "burst vertices remain");
+
+                // Subsequent unchanged burst-only paused tick skips with 0 B allocated.
+                long skippedBefore = smoke.PausedBuildsSkipped;
+                smoke.Tick(null, paused);
+                Assert.That(smoke.Builds, Is.EqualTo(built));
+                Assert.That(smoke.PausedBuildsSkipped, Is.EqualTo(skippedBefore + 1));
+                FFXU.Tests.Allocations.None("burst-only paused skip after CameraChanged update", () => smoke.Tick(null, paused));
+            }
+            finally
+            {
+                PyreSmoke.SandboxCamera = prevSandbox;
+                smoke.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [Test]
         public void DeferredBuildRunsOncePerFrameIgnoresOtherCamerasAndSkipsUnchangedPause()
         {
