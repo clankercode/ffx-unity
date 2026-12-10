@@ -168,6 +168,11 @@ namespace FFXU.Runtime
                     if (_finished) yield break;
                 }
             }
+            // no route: the save's own scene opens the movie (a developer save's, a few frames after its room), with the
+            // focus already away when asked for (lane B223: the census of other movies)
+            if (_fromTalk && !_unfocused) TakeFocus(host!, ref unfocus, "before the movie");
+            double opensBy = Time.realtimeSinceStartupAsDouble + 60;
+            while (MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < opensBy) yield return null;
             if (MovieView.Instance is not { IsActive: true } view0) { Finish(false, "no movie opened"); yield break; }
 
             var view = view0;
