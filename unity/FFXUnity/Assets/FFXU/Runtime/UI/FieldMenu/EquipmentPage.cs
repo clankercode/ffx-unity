@@ -539,7 +539,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             if ((toClear & TapMaskShoulder) != 0) { host.ClearTap(EquipmentDriver.ScanL1); host.ClearTap(EquipmentDriver.ScanR1); }
         }
 
-        private static bool PlayerActedThisFrame()
+        /// <summary>A key or button the player pressed this frame (lane B211's pages share it).</summary>
+        internal static bool PlayerActedThisFrame()
         {
             var kb = Keyboard.current;
             if (kb != null && (kb.upArrowKey.wasPressedThisFrame || kb.downArrowKey.wasPressedThisFrame

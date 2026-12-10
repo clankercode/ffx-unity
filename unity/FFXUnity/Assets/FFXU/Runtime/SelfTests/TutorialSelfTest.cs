@@ -365,6 +365,7 @@ namespace FFXU.Runtime
         {
             foreach (var p in ui.Field.Pages)
                 if (p is ExtraMenuPage e && e.Open) return e.State;
+                else if (p is ExtraStyledPage x && x.Open) return x.State;
             return null;
         }
 
@@ -386,6 +387,7 @@ namespace FFXU.Runtime
             string page = "";
             foreach (var p in ui.Field.Pages)
                 if (p.Open && p is FieldMenuPage fp) page = $"{fp.Built.Title} | {fp.Built.Text.Replace("\n", " / ")} | {string.Join(" ; ", fp.Built.Values)}";
+                else if (p.Open && p is ExtraStyledPage x) page = x.Summary;
             if (page.Length != 0 && page != _lastPage)
             {
                 _lastPage = page;

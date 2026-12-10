@@ -1,0 +1,50 @@
+/* FFXU (lane B211, aeon-pages): what Triangle › Aeons and Customize add to the equipment page's sheet. */
+
+.xm-left-col { width: 44%; }
+
+.xm-aeon-card { flex-shrink: 0; }
+.xm-aeon-top { flex-direction: row; align-items: center; margin-bottom: 6px; }
+.xm-model {
+    width: 200px; height: 200px; flex-shrink: 0; overflow: hidden;
+    align-items: center; justify-content: center;
+    background-color: rgb(10, 30, 40); border-width: 1px; border-color: rgba(66, 106, 112, 0.75); border-radius: 4px;
+}
+.xm-model-image { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+.xm-initial {
+    margin: 0; padding: 0; font-size: 96px; color: #3d656c; -unity-font-style: bold;
+    -unity-text-align: middle-center;
+}
+.xm-model-missing {
+    position: absolute; left: 0; right: 0; bottom: 6px; margin: 0; padding: 0;
+    font-size: 11px; color: #6f8f8a; -unity-text-align: middle-center;
+}
+.xm-aeon-who { flex-grow: 1; flex-shrink: 1; min-width: 0; margin-left: 12px; }
+.xm-gauge { margin: 4px 0 0 0; padding: 0; font-size: 14px; color: #f3c787; }
+
+.xm-command-card { flex-shrink: 1; min-height: 0; overflow: hidden; }
+.xm-command-list { margin: 2px 0 6px 0; padding: 0; font-size: 14px; color: #f0f4ee; white-space: normal; }
+
+.xm-stat-fixed { color: #6f8f8a; }
+
+.xm-row-detail { letter-spacing: 0; font-size: 14px; color: #b1dccc; }
+.xm-row-disabled > .equip-row-name { color: #7d8f8c; }
+.xm-row-short > .xm-row-detail { color: #ff9d8a; }
+
+.xm-cost { flex-shrink: 0; min-width: 220px; }
+.xm-cost-line { margin: 2px 0 0 0; padding: 0; font-size: 15px; color: #f0f4ee; }
+.xm-cost-have { margin: 2px 0 0 0; padding: 0; font-size: 14px; color: #b1dccc; }
+.xm-piece { flex-shrink: 0; }
+.xm-customize .equip-lower .xm-cost { flex-grow: 0; margin-right: 8px; }
+
+Button.xm-tab-focused { border-color: #ffe1aa; }
+
+/* Classic: the PS2 navy */
+.equip-classic .xm-model { background-color: rgb(10, 14, 42); border-color: #3a3f6b; border-radius: 0; }
+.equip-classic .xm-initial { color: #5a5f88; }
+.equip-classic .xm-gauge { color: #fff27a; }
+.equip-classic .xm-row-detail { color: #c9cde8; }
+.equip-classic .xm-row-disabled > .equip-row-name,
+.equip-classic .xm-stat-fixed { color: #6a6f99; }
+.equip-classic .xm-cost-line { color: #ffffff; }
+.equip-classic .xm-cost-have { color: #c9cde8; }
+.equip-classic Button.xm-tab-focused { border-color: #fff27a; }
