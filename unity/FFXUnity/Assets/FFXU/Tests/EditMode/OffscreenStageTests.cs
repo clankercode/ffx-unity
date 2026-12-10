@@ -64,7 +64,8 @@ namespace FFXU.Tests.EditMode
             foreach (var file in Directory.GetFiles(runtime, "*.cs", SearchOption.AllDirectories))
             {
                 string text = File.ReadAllText(file);
-                if (!text.Contains("beginContextRendering +=") || !text.Contains("context.ExecuteCommandBuffer")) continue;
+                if (!text.Contains("beginContextRendering +=") || !text.Contains("context.ExecuteCommandBuffer")
+                    || !text.Contains("SetRenderTarget(")) continue;
                 stages++;
                 if (!text.Contains("OffscreenStage.Allow(")) missing.Add(Path.GetFileName(file));
             }
@@ -87,7 +88,9 @@ namespace FFXU.Tests.EditMode
                 if (name == "OffscreenCameraGlobals.cs") continue;
                 string text = File.ReadAllText(file);
                 bool preCameraGraphPass = Regex.IsMatch(text, @"\bRenderPassEvent\.BeforeRendering\b");
-                bool contextStage = text.Contains("beginContextRendering +=") && text.Contains("context.ExecuteCommandBuffer");
+                bool contextStage = text.Contains("beginContextRendering +=")
+                    && text.Contains("context.ExecuteCommandBuffer")
+                    && text.Contains("SetRenderTarget(");
                 bool directSceneStage = text.Contains("Graphics.ExecuteCommandBuffer(")
                     && (text.Contains("DrawRenderer(") || text.Contains("DrawMesh("))
                     && text.Contains("SetRenderTarget(");
@@ -156,12 +159,83 @@ namespace FFXU.Tests.EditMode
                 Graphics.ExecuteCommandBuffer(cmd);
                 Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SceneryBoundsId), Is.EqualTo(bounds), "the room's painting edge back");
                 Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId), Is.EqualTo(seeFrom), "the room's circle back");
+                FFXU.Tests.Allocations.None("OffscreenRoomClip Begin/End", () =>
+                {
+                    cmd.Clear();
+                    var s = OffscreenRoomClip.Begin(cmd);
+                    OffscreenRoomClip.End(cmd, in s);
+                });
             }
             finally
             {
                 cmd.Release();
                 Shader.SetGlobalVector(OffscreenRoomClip.SceneryBoundsId, savedBounds);
                 Shader.SetGlobalVector(OffscreenRoomClip.SeeFromId, savedSee);
+            }
+        }
+
+        // lane B207 review: a beginContextRendering stage captures _ffxu_see_from before beginCameraRendering runs, so
+        // its buffered OffscreenRoomClip.End runs at context.Submit() with the previous frame's (or zero) vector.
+        // Recording SeeThroughFade on context in beginCameraRendering ensures the camera renders with the current frame's
+        // _ffxu_see_from (and zero for non-world cameras) without allocating per frame.
+        [Test]
+        public void SeeThroughFadeRecordedOnContextOverridesStaleStageRestore()
+        {
+            var worldGo = new GameObject("OffscreenStageTests world cam");
+            var otherGo = new GameObject("OffscreenStageTests other cam");
+            var savedSee = Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId);
+            var stageCmd = new UnityEngine.Rendering.CommandBuffer { name = "stage" };
+            var seeCmd = new UnityEngine.Rendering.CommandBuffer { name = "see-through" };
+            try
+            {
+                var worldCam = worldGo.AddComponent<Camera>();
+                var otherCam = otherGo.AddComponent<Camera>();
+                worldCam.transform.SetPositionAndRotation(new Vector3(0f, 15f, -40f), Quaternion.identity);
+                var stale = new Vector4(99f, 99f, 99f, 0.2f);
+                Shader.SetGlobalVector(OffscreenRoomClip.SeeFromId, stale);
+
+                // LateUpdate: SeeThroughFade computes this frame's circle without pushing _ffxu_see_from yet.
+                FFXU.Runtime.Cameras.SeeThroughFade.Set(worldCam, worldCam.transform.position,
+                    new Vector3(0f, 12f, 0f), feetY: 0f, leaderHeight: 16.8f, FFXU.Runtime.Cameras.SeeThroughSize.Normal);
+                var current = FFXU.Runtime.Cameras.SeeThroughFade.ValueFor(worldCam);
+                Assert.That(current.w, Is.GreaterThan(0f), "see-through active for world camera");
+                Assert.That(FFXU.Runtime.Cameras.SeeThroughFade.ValueFor(otherCam), Is.EqualTo(Vector4.zero), "off for other cameras");
+
+                // beginContextRendering: stage buffers Begin + End, capturing the stale pre-camera value.
+                var saved = OffscreenRoomClip.Begin(stageCmd);
+                Assert.That(saved.SeeFrom, Is.EqualTo(stale));
+                OffscreenRoomClip.End(stageCmd, in saved);
+
+                // beginCameraRendering: immediate Shader.SetGlobalVector runs first, and SeeThroughFade records on context.
+                Shader.SetGlobalVector(OffscreenRoomClip.SeeFromId, current);
+                FFXU.Runtime.Cameras.SeeThroughFade.RecordForCamera(seeCmd, worldCam);
+
+                // context.Submit(): stageCmd runs first (clobbering _ffxu_see_from back to stale), then seeCmd restores current.
+                Graphics.ExecuteCommandBuffer(stageCmd);
+                Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId), Is.EqualTo(stale), "buffered End ran with stale value");
+                Graphics.ExecuteCommandBuffer(seeCmd);
+                Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId), Is.EqualTo(current), "context-recorded SeeThroughFade wins");
+
+                // Other camera gets zero even after stageCmd.
+                seeCmd.Clear();
+                FFXU.Runtime.Cameras.SeeThroughFade.RecordForCamera(seeCmd, otherCam);
+                Graphics.ExecuteCommandBuffer(seeCmd);
+                Assert.That(Shader.GetGlobalVector(OffscreenRoomClip.SeeFromId), Is.EqualTo(Vector4.zero));
+
+                FFXU.Tests.Allocations.None("SeeThroughFade RecordForCamera", () =>
+                {
+                    seeCmd.Clear();
+                    FFXU.Runtime.Cameras.SeeThroughFade.RecordForCamera(seeCmd, worldCam);
+                });
+            }
+            finally
+            {
+                FFXU.Runtime.Cameras.SeeThroughFade.Off();
+                stageCmd.Release();
+                seeCmd.Release();
+                Shader.SetGlobalVector(OffscreenRoomClip.SeeFromId, savedSee);
+                UnityEngine.Object.DestroyImmediate(worldGo);
+                UnityEngine.Object.DestroyImmediate(otherGo);
             }
         }
 
