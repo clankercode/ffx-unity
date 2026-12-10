@@ -132,18 +132,24 @@ namespace FFXU.Runtime.Looks
 
         // ---- casters and receivers (ClassicLibrary calls these) ------------------------------------------------------
 
-        private static readonly int Receive = Shader.PropertyToID("_ShadowReceive");
+        private static readonly int Receive = Shader.PropertyToID("_ShadowReceive"), DepthWrite = Shader.PropertyToID("_ZWrite");
 
         /// <summary>
         /// A classic material: receives (map surfaces drawn opaque or cut out, and characters) and casts (opaque or cut
-        /// out, of characters and the map's objects). Blended materials (glows, shafts, the baked shadow films, cloth
-        /// fringes drawn blended) neither cast nor receive. Classic: nothing.
+        /// out, of characters and the map's objects). Blended materials (glows, shafts, the baked shadow films, the
+        /// lenses) neither cast nor receive. A character's card (lane B225: hair, fringes and coverage parts, drawn
+        /// blended with the depth write) is one of the casters and receivers too, as it was while it was drawn opaque:
+        /// <paramref name="card"/> says so (ClassicLibrary knows the material's passes; the state alone cannot tell a
+        /// card from a lens). Without it a card took the shadow but cast none, and the 142 models made of cards only
+        /// (Tidus's arms and legs among them) lost their shadow on the ground. Classic: nothing.
         /// </summary>
-        public static void Material(Material m, string kind)
+        public static void Material(Material m, string kind, bool card = false)
         {
             bool solid = Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.One)
                 && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.Zero);
-            bool used = !LiveLook.ClassicOnly && solid && (kind == "chr" || kind == "map");
+            bool shadowed = !LiveLook.ClassicOnly && (kind == "chr" || kind == "map");
+            bool writes = m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f;
+            bool used = shadowed && (solid || card && kind == "chr" && writes);
             if (m.HasProperty(Receive)) m.SetFloat(Receive, used ? 1 : 0);
             m.SetShaderPassEnabled("ShadowCaster", used);
         }

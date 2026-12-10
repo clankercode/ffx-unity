@@ -1,6 +1,7 @@
 // Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/ClassicMaterials.cs.
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
-// (see THIRD-PARTY-NOTICES.md). Changes for Unity: fixed shaders with pass-state material properties.
+// (see THIRD-PARTY-NOTICES.md). Changes for Unity: fixed shaders with pass-state material properties; character
+// cards drawn as the game draws them (lane B225).
 #nullable enable
 using System;
 using System.Linq;
@@ -63,22 +64,77 @@ namespace FFXU.Runtime
             };
         }
         /// <summary>
-        /// Lane B40: a character material the game draws blended, as glass: the <c>ALPHA_ENABLED</c> variant with
-        /// <c>SPECULAR_SUGIMOTO</c> (Rikku's goggle lenses, c041), whose mapped pass (Transparent) blends. It keeps that
-        /// pass's blend, depth write and cull, the alpha test, and its alpha; every other character material stays opaque
-        /// with the alpha test (the other <c>ALPHA_ENABLED</c> ones, hair cards among them, are left as they were).
-        /// </summary>
-        /// <summary>
         /// Lane B174: the face culling the game draws a character material with: its mapped pass's cull and front-face
-        /// order (<see cref="StateOf"/>), Back when the import wrote no passes. FFXU draws the material opaque with the
-        /// alpha test whatever the pass blends, but which faces show is the game's: a <c>DOUBLE_SIDED</c> variant (pass
-        /// cull <c>NONE</c>) is drawn from both sides (Off), so a two-sided body such as a flan's innards, wound inward,
-        /// shows its near wall and not only the far one.
+        /// order (<see cref="StateOf"/>), Back when the import wrote no passes. The material is cut and blended as its
+        /// card rules say (<see cref="IsCharacterCard"/>), but which faces show is the game's: a <c>DOUBLE_SIDED</c>
+        /// variant (pass cull <c>NONE</c>) is drawn from both sides (Off), so a two-sided body such as a flan's innards,
+        /// wound inward, shows its near wall and not only the far one.
         /// </summary>
         internal static CullMode CharacterCull(MaterialExtras x) => MapPass(x) == null ? CullMode.Back : StateOf(x, false).Cull;
 
+        /// <summary>
+        /// Lane B225: a character material whose mapped pass blends (the <c>ALPHA_ENABLED</c> variants: hair cards,
+        /// cloth fringes, lenses): the game draws it in its Transparent pass over what is behind, with the depth write,
+        /// the cut and the alpha that pass has. Lane B40 drew only the lens subset (<see cref="IsCharacterGlass"/>) that
+        /// way and every other one opaque with the cut, which hardens each card's edge.
+        /// </summary>
+        internal static bool IsCharacterBlended(MaterialExtras x) => MapPass(x)?.Blend != null;
+
+        /// <summary>Lane B40: the lens subset of <see cref="IsCharacterBlended"/> (<c>SPECULAR_SUGIMOTO</c> with it).</summary>
         internal static bool IsCharacterGlass(MaterialExtras x) =>
             x.Switches.Contains("ALPHA_ENABLED") && x.Switches.Contains("SPECULAR_SUGIMOTO") && MapPass(x)?.Blend != null;
+
+        /// <summary>
+        /// Lane B225: a character material whose mapped pass is unblended under <c>alpha_to_coverage</c> while its pixel
+        /// program never reads <c>AlphaThreshold</c> (the high-detail field models' hair and head parts, c102 material 22):
+        /// the game has no alpha test there, the texture's alpha is sample coverage, so the card's edge is soft. FFXU cut
+        /// every character material at <c>AlphaThreshold</c> (0.8 there), which took the strands' edges away: over the
+        /// covered texels of c102's hair 4.7 % lie between 0.05 and the cut, 18 % for c006's material 5.
+        /// </summary>
+        internal static bool IsCharacterCoverage(MaterialExtras x)
+        {
+            var pass = MapPass(x);
+            return pass != null && pass.Blend == null && pass.AlphaToCoverage == true
+                && (pass.PsReads?.Contains("AlphaThreshold") != true);
+        }
+
+        /// <summary>
+        /// Lane B225: a character card: a material the game draws with a soft edge, blended with its own alpha
+        /// (<see cref="IsCharacterBlended"/>, or coverage emulated by blending: <see cref="IsCharacterCoverage"/>).
+        /// Cards draw after the opaque parts, each at its own queue (<see cref="CardQueue"/>).
+        /// </summary>
+        internal static bool IsCharacterCard(MaterialExtras x) => IsCharacterBlended(x) || IsCharacterCoverage(x);
+
+        /// <summary>
+        /// Lane B225 review: a card that takes a queue of its own (<see cref="CardQueue"/>). Not a lens
+        /// (<see cref="IsCharacterGlass"/>): the 86 lenses keep what lane B40 gave them, the game's blended queue (3100),
+        /// and no real-time shadow, as before this lane.
+        /// </summary>
+        internal static bool IsOrderedCard(MaterialExtras x) => IsCharacterCard(x) && !IsCharacterGlass(x);
+
+        /// <summary>
+        /// The cut of a coverage card emulated by blending. Alpha-to-coverage with 4 samples covers no sample while the
+        /// alpha is under 1/8 (2 samples: under 1/4), so texels under it draw nothing and write no depth; above it the
+        /// resolved coverage is the alpha, which is what blending gives.
+        /// </summary>
+        internal const float CoverageFloor = 0.125f;
+
+        /// <summary>Lane B225: the alpha cut of a character material: the game's, or <see cref="CoverageFloor"/> for coverage.</summary>
+        internal static float CharacterCut(MaterialExtras x) => IsCharacterCoverage(x) ? CoverageFloor : Value(x, "AlphaThreshold");
+
+        /// <summary>Lane B225: the most cards one model gets a queue of its own for.</summary>
+        internal const int CardSlots = 80;
+
+        /// <summary>
+        /// Lane B225: the render queue of a character's card number <paramref name="rank"/> (in model order) of
+        /// <paramref name="count"/>: one queue each, the first card at the top, all under the game's blended band (3100,
+        /// where the other blended scene parts start). Unity sorts blended draws by queue first and by distance only at
+        /// equal queues, so cards of one model keep their order however the camera turns (hair over hair never swaps), and
+        /// a model's cards still draw before the map's blended parts, as the model's opaque parts do.
+        /// </summary>
+        internal static int CardQueue(int rank, int count) =>
+            CardQueueTop - Math.Clamp(count, 1, CardSlots) + 1 + Math.Clamp(rank, 0, Math.Clamp(count, 1, CardSlots) - 1);
+        private const int CardQueueTop = 3099;
 
         /// <summary>
         /// Lane B110: a map mesh segment whose D3D11 shader reads <c>COLOR0</c> into <c>alpha</c> under
@@ -158,7 +214,12 @@ namespace FFXU.Runtime
             return Value(x, "AlphaThreshold") > 0f;
         }
 
-        public static Material Apply(MaterialExtras x, Texture2D? texture, long order, bool actor, bool layers)
+        /// <summary>
+        /// <paramref name="cardRank"/> (<paramref name="cardCount"/>): a character material's rank among its model's
+        /// cards in model order, for <see cref="CardQueue"/> (lane B225; none when negative or the count is 0).
+        /// </summary>
+        public static Material Apply(MaterialExtras x, Texture2D? texture, long order, bool actor, bool layers,
+            int cardRank = -1, int cardCount = 0)
         {
             bool water = IsWater(x);
             bool layer = layers || Contains(x, "prerendered");
@@ -169,12 +230,15 @@ namespace FFXU.Runtime
             var m = new Material(shader) { name = x.Effect ?? family };
             var pass = MapPass(x);
             var s = StateOf(x, water && pass == null);
-            bool glass = character && IsCharacterGlass(x);
-            if (glass) s = StateOf(x, false);
+            // lane B225: a character card (a material the game draws with a soft edge) is blended with its own alpha. A
+            // blended pass keeps its state; a coverage pass is unblended, so its blending emulates the coverage.
+            bool blended = character && IsCharacterBlended(x), coverage = character && IsCharacterCoverage(x);
+            if (blended) s = StateOf(x, false);
             else if (layer || character) s = StateOf(new MaterialExtras(), layer);
-            // lane B174: a character keeps FFXU's opaque, alpha-cut state but takes the game's own face culling from its
-            // mapped pass (the game's DOUBLE_SIDED variant is "cull NONE": the flans' innards, Seymour's robes, hair cards).
-            if (character && !glass) s.Cull = CharacterCull(x);
+            if (coverage) { s.Blend = true; s.Src = BlendMode.SrcAlpha; s.Dst = BlendMode.OneMinusSrcAlpha; }
+            // lane B174: every other character material keeps FFXU's opaque, alpha-cut state but takes the game's own face
+            // culling from its mapped pass (the game's DOUBLE_SIDED variant is "cull NONE": the flans' innards, robes, hair).
+            if (character && !blended) s.Cull = CharacterCull(x);
             if (layer) s.Cull = CullMode.Off;
             bool refract = water && x.Switches.Contains("REFRACTION_ENABLED");
             if (refract)
@@ -184,14 +248,15 @@ namespace FFXU.Runtime
                 // The reference shader's R24G8 channel read is not the camera depth test here.
             }
             ApplyState(m, s);
-            m.renderQueue = RenderQueue(order, layer, s.Post, s.Blend);
+            bool ordered = cardRank >= 0 && cardCount > 0 && (blended || coverage) && !IsCharacterGlass(x);
+            m.renderQueue = ordered && !s.Post ? CardQueue(cardRank, cardCount) : RenderQueue(order, layer, s.Post, s.Blend);
             if (texture != null) m.SetTexture("_Tex", texture);
             m.SetVector("_MaterialColour", Vector(x.Floats("MaterialColour", One)));
             m.SetVector("_Emissiveness", pass?.PsReads?.Contains("MaterialEmissiveness") == false ? Vector4.zero : Vector(x.Floats("MaterialEmissiveness", Zero)));
             m.SetVector("_VertexColour", Vector(x.Floats("VertexColorOrigin", One)));
             var fog = x.Floats("fgEff", One);
             m.SetFloat("_FogEffect", (fog[0] + fog[1] + fog[2]) / 3);
-            m.SetFloat("_AlphaThreshold", Value(x, "AlphaThreshold"));
+            m.SetFloat("_AlphaThreshold", character ? CharacterCut(x) : Value(x, "AlphaThreshold"));
             m.SetVector("_Scroll", Scroll(x, "ScrollSpeed"));
             m.SetFloat("_UvMorphSet", UV(x, "TEXCOORD5", 1));
             Keyword(m, "FFX_FOG", pass?.PsReads?.Contains("fgEff") != false);
@@ -204,7 +269,8 @@ namespace FFXU.Runtime
             Keyword(m, "FFX_UV_SCROLL", x.Switches.Contains("UV_SCROLL"));
             Keyword(m, "FFX_TEXTURE", x.Switches.Contains("TEXTURE_ENABLED"));
             Keyword(m, "FFX_REFRACTION", refract);
-            Keyword(m, "FFX_CHAR_GLASS", glass);
+            // the shader's blended character output (its own alpha; lane B40 named it for the lenses)
+            Keyword(m, "FFX_CHAR_GLASS", blended || coverage);
             if (water)
             {
                 m.SetVector("_UVSets", new Vector4(UV(x, "TEXCOORD0"), UV(x, "TEXCOORD4"), UV(x, "TEXCOORD6"), UV(x, "TEXCOORD7", 1)));
