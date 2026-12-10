@@ -938,6 +938,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. the Free-camera census at 3440×1440 fails at random (3/7 runs with B208, 0/3 on 119): `w012#17 m1p0 off
      screen`, the cull's saved `entry.Root` disagrees with the census's root; diagnostic patch in
      `.scratch/landed/cloth-drape/review/census-miss-diagnostic.patch`;
+     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x);
   2. 9 parts stay pinned at their bone (c104, c107); c007 barely beats bind (3.30 vs 3.56);
   3. `native.sh install` is really `install-unity`, and `native.sh test` skips ffx-import;
   4. the ModelParams cache is never cleared; `StitchSeams` is O(n²).
