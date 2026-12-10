@@ -1,0 +1,1570 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Lane B206 (`load-stalls`): general native fixes for main-thread stalls during boot,
+//! room loads, and event setup.
+//!
+//! All fixes keep game logic, snapshot cadence, and visual output exact (`FFXU` runs
+//! Phyre against `ffx_host::gfx::Null`; Unity renders from its own extracted assets):
+//!
+//! 1. **Loading-screen poll sleep (`graphicRenderLoadingScreen_00642c00`, `0x00642c00`)**:
+//!    `MovieCdReadTaskLoop` (`0x0076e660`) calls `0x00642c00` on every `POLL_SEMA` miss
+//!    while `LOADING_ACTIVE` is set. `PhyreScene_renderLoadingScreen` draws an unseen
+//!    Phyre loading screen to `gfx::Null` and calls `SleepThreadInMillisecond(60..100)`,
+//!    blocking the main thread ~200 ms per poll (~800 ms per room load even for 2 ms
+//!    reads). We keep `PhyreScene_doDeleteMeshInstances` when active and sleep 1 ms so
+//!    `CdReadSync` wakes immediately when `AsyncLoadManager` signals the semaphore.
+//! 2. **Bulk default-buffer merge (`Phyre_PClassDescriptor_applyDefaultBufferWithValidation`,
+//!    `0x0043c160`)**: the ported loop reads and writes three single bytes per arena byte
+//!    across millions of cluster bytes (~100 ms on x-boss, ~250 ms on x-left per load).
+//!    Once `compute_buffers` has run (`flags >> 31 != 0`), we bulk-read/merge/write the
+//!    exact `(default & mask) | (!mask & instance)` bytes in one pass.
+//! 3. **Skip unseen DDS pixel payloads in `Phyre_PBinary_loadClusterTextures` (`0x00465ab0`)**:
+//!    index and vertex data blocks (Steps 1–2) run untouched (character cloth reads back
+//!    vertex data blocks via `CopyResource`/`Map`); in Step 3 (`textures != 0`),
+//!    `loadClusterTextures` allocates `2 * textures` bytes and decompresses 40–85 MB of
+//!    `.dds.phyre` pixel payloads from the VBF only for `gfx::Null` to drop them
+//!    immediately. We shrink the unused Step 3 scratch `PhyreMalloc` to 16 bytes, seek
+//!    the `PStreamReader` past each mip level (`0x0057e160`) without decompressing, and
+//!    pass `data = 0` (keeping `Usage = DEFAULT` so `gfx.rs` allocates no CPU shadow copy)
+//!    to `CreateDeviceTexture` (`0x0058fc20`, `0x005903a0`, `0x00590800`), preserving all
+//!    texture headers, dimensions, resize, COM handles, SRVs, binds, and reload registry
+//!    entries.
+//! 4. **Skip unseen Phyre 2D menu mesh setup (`MenuManager_SetUpAllMenuInstance`,
+//!    `0x0067e6c0`)**: on Update 1 this allocates 2,800 `MenuDynamicGeometry` shaders/meshes
+//!    for `PhyreScene_DrawNormalUI` (which draws to `gfx::Null`), stalling boot 163 ms on
+//!    x-boss / 418–476 ms on x-left. Leaving `+0x5b9c` and `+0x5b9d` at 0 is already
+//!    handled by every `MenuManager` accessor and destructor, while `graphicDrawUIElement`
+//!    (`dream.rs`) and Iggy menus are untouched.
+//! 5. **Reusable-buffer zlib inflate (`zlib_uncompress`, `0x00405e20`)**:
+//!    replaces the per-64 KB-block `miniz_oxide` inflate (which allocates `input`, `out`,
+//!    and `Box<InflateState>` on every VBF block) with thread-local reusable buffers and
+//!    `flate2::Decompress` (`miniz_oxide` + `simd-adler32`), matching `ffx_core::zlib::uncompress`
+//!    error codes.
+//! 6. **Fast nested-class search in `PParameterBuffer_VisitChildren` (`0x004d6c00`)**:
+//!    when called with `PFindNestedClassVisitor` (`0x00b13bb8`) during cluster pointer
+//!    fixups, skips primitive parameter types (whose `vtable[1]()` returns 0, immediately
+//!    returning from `visit_nested`), invokes `PFindNestedClassVisitor_visit_0047fa10`
+//!    directly for `OBJECT_KINDS`, and stops as soon as the target is found.
+//! 7. **Multi-entry member cache for `Fixup_FindMember` (`0x0057a280`)**:
+//!    during `Cluster_ApplyPointerFixups` / `fixupDataPointers` / `Cluster_ApplyPointerArrayFixups`,
+//!    caches `(gen, cache, view, class_entry, offset)` lookups for direct non-nested leaf
+//!    members (owned by `class_entry`'s chain before any out-of-range nested visitor, with
+//!    `sub == 0` and no `PSharray` count-check flag), avoiding repeated 1-entry cache
+//!    thrashing across multi-member object arrays.
+//!
+//! Set `FFXU_FAST_LOAD=0` to disable all fixes (reverts to unmodified ports).
+//! Set `FFXU_FAST_LOAD_VERIFY=1` to verify bit-exact fast paths (`applyDefaultBuffer`,
+//! `PParameterBuffer_VisitChildren`, `Fixup_FindMember`) against the original ports.
+//! Set `FFXU_LOAD_STALLS_TRACE=1` for per-stall timing breakdowns on stderr.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
+
+use ffx_bridge::Mem as _;
+use ffx_host::arena::Arena;
+use ffx_host::exec::{Exec, Next};
+use ffx_host::table::{Args, Conv, Link, Ret, Table};
+use flate2::{Decompress, FlushDecompress, Status};
+
+// Hooked game symbols.
+const ZLIB_UNCOMPRESS: u32 = 0x0040_5e20;
+const PHYRE_MALLOC: u32 = 0x0042_fb80;
+const MENU_SETUP_ALL: u32 = 0x0067_e6c0;
+const CD_READ_SYNC: u32 = 0x0076_c490;
+const MOVIE_CD_LOOP: u32 = 0x0076_e660;
+const RENDER_LOADING_SCREEN: u32 = 0x0064_2c00;
+const LOAD_CLUSTER: u32 = 0x0057_bce0;
+const LOAD_CLUSTER_TEXTURES: u32 = 0x0046_5ab0;
+const RELOAD_CLUSTER_TEXTURES: u32 = 0x0046_6da0;
+const GET_TEXTURE_QUALITY: u32 = 0x0059_47d0;
+const READ_EXACT: u32 = 0x0057_dd30;
+const STREAM_SKIP: u32 = 0x0057_e160;
+const READ_VFILE: u32 = 0x0061_bfe0;
+const APPLY_DEFAULT_BUF: u32 = 0x0043_c160;
+const FIXUP_DATA_PTRS: u32 = 0x0057_a320;
+const APPLY_PTR_FIXUPS: u32 = 0x0057_a6b0;
+const APPLY_PTR_ARRAY_FIXUPS: u32 = 0x0057_acd0;
+const FIXUP_FIND_MEMBER: u32 = 0x0057_a280;
+const PARAM_BUF_VISIT_CHILDREN: u32 = 0x004d_6c00;
+const PARAMETER_TABLE: u32 = 0x004d_5f30;
+const NESTED_VISITOR_VFTABLE: u32 = 0x00b1_3bb8;
+const NESTED_VISITOR_VISIT: u32 = 0x0047_fa10;
+const MUTEX_LOCK_INNER: u32 = 0x0043_1850;
+const SG_EVENTJUMP_CACHE_CHRS: u32 = 0x0083_b670;
+const CH_ALLOCATE2: u32 = 0x0082_5650;
+const CREATE_DEVICE_TEX2D: u32 = 0x0058_fc20;
+const CREATE_DEVICE_TEX3D: u32 = 0x0059_03a0;
+const CREATE_DEVICE_TEXCUBE: u32 = 0x0059_0800;
+const ASYNC_LOAD_CLUSTER: u32 = 0x0069_1660;
+const ASYNC_REGIST_TASK: u32 = 0x0069_18b0;
+
+// Helpers invoked by Fix 1 (`graphicRenderLoadingScreen_00642c00`).
+const PHYRE_SCENE_GLOBAL: u32 = 0x00cc_b9d8;
+const GET_APPLICATION: u32 = 0x0062_3b90;
+const DELETE_MESH_INSTANCES: u32 = 0x0065_a620;
+const SLEEP_MS: u32 = 0x006f_2d20;
+
+/// `ffx_pload::error::SHORT_IO`.
+const SHORT_IO: u32 = 9;
+
+/// Standard zlib return codes matching `ffx_core::zlib`.
+const Z_OK: i32 = 0;
+const Z_DATA_ERROR: i32 = -3;
+const Z_BUF_ERROR: i32 = -5;
+
+/// `ffx_prender::h1_small5::OBJECT_KINDS`: parameter kinds (`+2`) visited as one object of a class.
+const OBJECT_KINDS: [(u8, u32); 11] = [
+    (0x42, 0x00c9_bef8),
+    (0x43, 0x00c9_bf90),
+    (0x44, 0x00c9_c028),
+    (0x47, 0x00c9_c0c0),
+    (0x48, 0x00c9_c158),
+    (0x49, 0x00c9_c1f0),
+    (0x4b, 0x00c9_c288),
+    (0x4c, 0x00c9_c320),
+    (0x4a, 0x00c9_be60),
+    (0x4d, 0x00c9_c4e8),
+    (0x4e, 0x00c9_c580),
+];
+
+/// Valid primitive element indices in `ffx_prender::h1_small5::ELEMENT_TYPES` (indices whose
+/// `getter` returns a primitive `PType` with `vtable[1]() == 0`, never calling `PhyrePrintf`).
+const ELEMENT_IS_PRIMITIVE: [bool; 51] = [
+    true, true, true, true, // 0..4: F32
+    true, true, true, true, // 4..8: U16
+    true, true, true, true, // 8..12: U32
+    true, true, true, true, // 12..16: U16
+    true, true, true, true, // 16..20: U8
+    false, false, false, false, // 20..24: None
+    false, false, false, false, // 24..28: None
+    true, true, true, true, // 28..32: I32
+    true, true, true, true, // 32..36: I16
+    true, // 36: CHAR
+    false, false, false, // 37..40: None
+    true, true, true, true, // 40..44: U16
+    false, false, false, false, // 44..48: None
+    true, true, true, // 48..51: F32x12, F32x16, U32
+];
+
+static FAST_ENABLED: AtomicBool = AtomicBool::new(true);
+static VERIFY_ENABLED: AtomicBool = AtomicBool::new(false);
+static TRACE_ON: AtomicBool = AtomicBool::new(false);
+
+/// Per-thread state for Fix 3 (skipping unseen DDS pixel reads & scratch malloc inside
+/// `loadClusterTextures` / `reloadClusterTextures`).
+#[derive(Clone, Copy, Default)]
+struct TexSkipState {
+    /// Active cluster-texture call depth (> 0 inside `loadClusterTextures`).
+    depth: u32,
+    /// The `PStreamReader` whose texture payload reads should be skipped.
+    stream: u32,
+    /// Number of Step 1/2 `READ_EXACT` calls remaining before Step 3 starts (`index != 0` + `data != 0`).
+    pre_reads_remaining: u8,
+    /// Exact byte size of Step 3's unused scratch `PhyreMalloc(2 * textures, 0x10)` (0 once shrunk).
+    scratch_alloc_bytes: u32,
+    /// True once `GET_TEXTURE_QUALITY` has been reached (Steps 1–2 finished; only Step 3 remains).
+    in_textures: bool,
+}
+
+struct ZlibScratch {
+    decomp: Decompress,
+    input: Vec<u8>,
+    output: Vec<u8>,
+}
+
+impl ZlibScratch {
+    fn new() -> Self {
+        Self {
+            decomp: Decompress::new(true),
+            input: Vec::with_capacity(65536),
+            output: Vec::with_capacity(65536),
+        }
+    }
+}
+
+type FixupCacheKey = (u64, u32, u32, u32, u32);
+type FixupCacheVal = (u32, u32, u32);
+
+struct FixupCacheState {
+    next_gen: u64,
+    gen_stack: Vec<u64>,
+    /// Key: `(gen, cache_this, view, class_entry, offset)` -> `(member, elem, cursor_step)`.
+    map: HashMap<FixupCacheKey, FixupCacheVal>,
+}
+
+impl FixupCacheState {
+    fn new() -> Self {
+        Self {
+            next_gen: 1,
+            gen_stack: Vec::with_capacity(4),
+            map: HashMap::with_capacity(256),
+        }
+    }
+}
+
+thread_local! {
+    static TEX_SKIP: Cell<TexSkipState> = const {
+        Cell::new(TexSkipState {
+            depth: 0,
+            stream: 0,
+            pre_reads_remaining: 0,
+            scratch_alloc_bytes: 0,
+            in_textures: false,
+        })
+    };
+    static DEF_SCRATCH: RefCell<(Vec<u8>, Vec<u8>, Vec<u8>)> =
+        const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
+    static ZLIB_SCRATCH: RefCell<ZlibScratch> = RefCell::new(ZlibScratch::new());
+    static PARAM_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static FIXUP_CACHE: RefCell<FixupCacheState> = RefCell::new(FixupCacheState::new());
+}
+
+struct Counter {
+    calls: AtomicU64,
+    ns: AtomicU64,
+    max_ns: AtomicU64,
+}
+
+impl Counter {
+    const fn new() -> Self {
+        Self {
+            calls: AtomicU64::new(0),
+            ns: AtomicU64::new(0),
+            max_ns: AtomicU64::new(0),
+        }
+    }
+
+    fn record(&self, dt_ns: u64) {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.ns.fetch_add(dt_ns, Ordering::Relaxed);
+        self.max_ns.fetch_max(dt_ns, Ordering::Relaxed);
+    }
+
+    fn take(&self) -> (u64, f64, f64) {
+        let c = self.calls.swap(0, Ordering::Relaxed);
+        let n = self.ns.swap(0, Ordering::Relaxed);
+        let m = self.max_ns.swap(0, Ordering::Relaxed);
+        (c, n as f64 / 1e6, m as f64 / 1e6)
+    }
+}
+
+static C_MENU_SETUP: Counter = Counter::new();
+static C_CD_SYNC: Counter = Counter::new();
+static C_MOVIE_LOOP: Counter = Counter::new();
+static C_LOAD_SCR: Counter = Counter::new();
+static C_LOAD_CLUSTER: Counter = Counter::new();
+static C_LOAD_CLUSTER_DDS: Counter = Counter::new();
+static C_LOAD_CLUSTER_DAE: Counter = Counter::new();
+static C_LOAD_TEX: Counter = Counter::new();
+static C_READ_VFILE: Counter = Counter::new();
+static C_READ_VFILE_BYTES: AtomicU64 = AtomicU64::new(0);
+static C_APPLY_DEF: Counter = Counter::new();
+static C_FIXUPS: Counter = Counter::new();
+static C_MUTEX_LOCK: Counter = Counter::new();
+static C_CACHE_CHRS: Counter = Counter::new();
+static C_CH_ALLOC2: Counter = Counter::new();
+static C_TEX2D: Counter = Counter::new();
+static C_ASYNC_CLUSTER: Counter = Counter::new();
+static C_ASYNC_TASK: Counter = Counter::new();
+static C_SKIPPED_TEX_BYTES: AtomicU64 = AtomicU64::new(0);
+static VERIFY_CALLS: AtomicU64 = AtomicU64::new(0);
+static VERIFY_MISMATCHES: AtomicU64 = AtomicU64::new(0);
+
+/// Registers the load-stall optimizations (and optional trace hooks) on `table`.
+pub fn register(table: &mut Table) {
+    let fast = std::env::var_os("FFXU_FAST_LOAD").is_none_or(|v| v != "0");
+    let verify = std::env::var_os("FFXU_FAST_LOAD_VERIFY").is_some_and(|v| v == "1");
+    let trace = std::env::var_os("FFXU_LOAD_STALLS_TRACE").is_some_and(|v| v == "1");
+    FAST_ENABLED.store(fast, Ordering::Relaxed);
+    VERIFY_ENABLED.store(verify, Ordering::Relaxed);
+    TRACE_ON.store(trace, Ordering::Relaxed);
+
+    if fast {
+        for (addr, f) in [
+            (
+                RENDER_LOADING_SCREEN,
+                fast_render_loading_screen as fn(&mut Exec, &Args, Next) -> Ret,
+            ),
+            (APPLY_DEFAULT_BUF, fast_apply_default_buffer),
+            (LOAD_CLUSTER_TEXTURES, fast_load_cluster_textures),
+            (RELOAD_CLUSTER_TEXTURES, fast_reload_cluster_textures),
+            (PHYRE_MALLOC, fast_phyre_malloc_in_tex_skip),
+            (GET_TEXTURE_QUALITY, fast_get_texture_quality),
+            (READ_EXACT, fast_read_exact),
+            (CREATE_DEVICE_TEX2D, fast_create_tex_default_usage),
+            (CREATE_DEVICE_TEX3D, fast_create_tex_default_usage),
+            (CREATE_DEVICE_TEXCUBE, fast_create_tex_nodata),
+            (MENU_SETUP_ALL, fast_menu_setup_all),
+            (ZLIB_UNCOMPRESS, fast_zlib_uncompress),
+            (PARAM_BUF_VISIT_CHILDREN, fast_param_buf_visit_children),
+            (APPLY_PTR_FIXUPS, scoped_fixup_cache),
+            (FIXUP_DATA_PTRS, scoped_fixup_cache),
+            (APPLY_PTR_ARRAY_FIXUPS, scoped_fixup_cache),
+            (FIXUP_FIND_MEMBER, fast_fixup_find_member),
+        ] {
+            assert!(table.chain(addr, Link::Rust(f)), "no port at {addr:#x}");
+        }
+    }
+
+    if trace {
+        for (addr, f) in [
+            (
+                MENU_SETUP_ALL,
+                t_menu_setup as fn(&mut Exec, &Args, Next) -> Ret,
+            ),
+            (CD_READ_SYNC, t_cd_sync),
+            (MOVIE_CD_LOOP, t_movie_loop),
+            (RENDER_LOADING_SCREEN, t_load_scr),
+            (LOAD_CLUSTER, t_load_cluster),
+            (LOAD_CLUSTER_TEXTURES, t_load_tex),
+            (READ_VFILE, t_read_vfile),
+            (APPLY_DEFAULT_BUF, t_apply_def),
+            (APPLY_PTR_FIXUPS, t_fixups),
+            (MUTEX_LOCK_INNER, t_mutex_lock),
+            (SG_EVENTJUMP_CACHE_CHRS, t_cache_chrs),
+            (CH_ALLOCATE2, t_ch_alloc2),
+            (CREATE_DEVICE_TEX2D, t_tex2d),
+            (ASYNC_LOAD_CLUSTER, t_async_cluster),
+            (ASYNC_REGIST_TASK, t_async_task),
+        ] {
+            assert!(table.chain(addr, Link::Rust(f)), "no port at {addr:#x}");
+        }
+    }
+}
+
+fn read_u32(arena: &Arena, addr: u32) -> u32 {
+    let mut b = [0u8; 4];
+    arena.read_bytes(addr, &mut b);
+    u32::from_le_bytes(b)
+}
+
+// ============================================================================
+// Fix 1: graphicRenderLoadingScreen_00642c00 (0x0064_2c00)
+// ============================================================================
+
+fn fast_render_loading_screen(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    // Preserve deferred mesh-instance cleanup when the loading screen flag is set,
+    // without rendering to gfx::Null or sleeping 60–100 ms per semaphore poll.
+    let scene_addr = e.mem().rebase(PHYRE_SCENE_GLOBAL);
+    let scene: u32 = if e.arena().is_mapped(scene_addr, 4) {
+        e.mem().read(scene_addr)
+    } else {
+        0
+    };
+    if scene != 0 {
+        let app = e
+            .call(GET_APPLICATION, Conv::Cdecl, &Args::default())
+            .map_or(0, |r| r.eax);
+        if app != 0 && e.arena().is_mapped(app.wrapping_add(0x3a0), 2) {
+            let shown = e.mem().read::<u8>(app.wrapping_add(0x3a0)) != 0
+                || e.mem().read::<u8>(app.wrapping_add(0x3a1)) != 0;
+            if shown {
+                let del_args = Args {
+                    ecx: scene,
+                    ..Args::default()
+                };
+                let _ = e.call(DELETE_MESH_INSTANCES, Conv::Thiscall, &del_args);
+            }
+        }
+    }
+    // Route the 1 ms poll yield through SleepThreadInMillisecond (0x006f_2d20) so
+    // ffx-host's clock wait accounting and clean shutdown interruption remain intact.
+    let sleep_args = Args {
+        stack: vec![1],
+        ..Args::default()
+    };
+    let _ = e.call(SLEEP_MS, Conv::Cdecl, &sleep_args);
+    Ret::eax(0)
+}
+
+// ============================================================================
+// Fix 2: Phyre_PClassDescriptor_applyDefaultBufferWithValidation (0x0043_c160)
+// ============================================================================
+
+/// Pure byte-exact merge matching `ffx_pload::p1_misc::core::merge_default`:
+/// for each of `n` contiguous `size`-byte instances in `inst`, replaces bits where
+/// `mask` is 1 with the corresponding bits from `default`.
+pub(crate) fn merge_default_instances(default: &[u8], mask: &[u8], inst: &mut [u8]) {
+    debug_assert_eq!(default.len(), mask.len());
+    let size = default.len();
+    if size == 0 {
+        return;
+    }
+    debug_assert_eq!(inst.len() % size, 0);
+    for chunk in inst.chunks_exact_mut(size) {
+        for ((v, &d), &k) in chunk.iter_mut().zip(default.iter()).zip(mask.iter()) {
+            *v = (d & k) | (!k & *v);
+        }
+    }
+}
+
+fn ranges_overlap(a_start: u32, a_len: u32, b_start: u32, b_len: u32) -> bool {
+    let a_end = u64::from(a_start) + u64::from(a_len);
+    let b_end = u64::from(b_start) + u64::from(b_len);
+    u64::from(a_start) < b_end && u64::from(b_start) < a_end
+}
+
+fn try_fast_apply_default(arena: &Arena, desc: u32, p: u32, n: u32) -> Option<u32> {
+    if desc == 0 || !arena.is_mapped(desc, 0x94) {
+        return None;
+    }
+    let flags = read_u32(arena, desc.wrapping_add(0x90));
+    if flags & 0x1000_0000 != 0 {
+        return Some((flags & !0xff) | 1);
+    }
+    if flags >> 31 == 0 {
+        // Buffers not computed yet; let the original port compute them once.
+        return None;
+    }
+    let default = read_u32(arena, desc.wrapping_add(0x64));
+    let mask = read_u32(arena, desc.wrapping_add(0x68));
+    if p == 0 || default == 0 || mask == 0 {
+        return Some(flags & !0xff);
+    }
+    let size = read_u32(arena, desc.wrapping_add(0x1c));
+    let offset = read_u32(arena, desc.wrapping_add(0x8c));
+    if n == 0 || size == 0 {
+        return Some(1);
+    }
+    let total = size.checked_mul(n)?;
+    let inst_start = p.wrapping_sub(offset);
+    default.checked_add(size)?;
+    mask.checked_add(size)?;
+    inst_start.checked_add(total)?;
+    if ranges_overlap(default, size, inst_start, total)
+        || ranges_overlap(mask, size, inst_start, total)
+    {
+        return None;
+    }
+    let size_usize = usize::try_from(size).ok()?;
+    let total_usize = usize::try_from(total).ok()?;
+    if !arena.is_mapped(default, size_usize)
+        || !arena.is_mapped(mask, size_usize)
+        || !arena.is_mapped(inst_start, total_usize)
+    {
+        return None;
+    }
+    DEF_SCRATCH.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let (def_buf, mask_buf, inst_buf) = &mut *guard;
+        def_buf.resize(size_usize, 0);
+        mask_buf.resize(size_usize, 0);
+        inst_buf.resize(total_usize, 0);
+        arena.read_bytes(default, def_buf);
+        arena.read_bytes(mask, mask_buf);
+        arena.read_bytes(inst_start, inst_buf);
+        merge_default_instances(def_buf, mask_buf, inst_buf);
+        arena.write_bytes(inst_start, inst_buf);
+    });
+    Some(1)
+}
+
+fn fast_apply_default_buffer(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let desc = args.ecx;
+    let p = args.stack.first().copied().unwrap_or(0);
+    let n = args.stack.get(1).copied().unwrap_or(0);
+
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        if let Some((inst_start, pre_bytes)) = snapshot_apply_default_target(e.arena(), desc, p, n)
+            && let Some(fast_eax) = try_fast_apply_default(e.arena(), desc, p, n)
+        {
+            let mut fast_bytes = vec![0u8; pre_bytes.len()];
+            e.arena().read_bytes(inst_start, &mut fast_bytes);
+            e.arena().write_bytes(inst_start, &pre_bytes);
+            let orig = next.call(e, args);
+            let mut orig_bytes = vec![0u8; pre_bytes.len()];
+            e.arena().read_bytes(inst_start, &mut orig_bytes);
+            VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
+            if orig.eax != fast_eax || orig_bytes != fast_bytes {
+                VERIFY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
+                eprintln!(
+                    "ffxu load-stalls VERIFY MISMATCH applyDefaultBuffer desc={desc:#x} p={p:#x} n={n} fast_eax={fast_eax:#x} orig_eax={:#x} bytes_match={}",
+                    orig.eax,
+                    orig_bytes == fast_bytes
+                );
+            }
+            return orig;
+        }
+        return next.call(e, args);
+    }
+
+    match try_fast_apply_default(e.arena(), desc, p, n) {
+        Some(eax) => Ret::eax(eax),
+        None => next.call(e, args),
+    }
+}
+
+fn snapshot_apply_default_target(
+    arena: &Arena,
+    desc: u32,
+    p: u32,
+    n: u32,
+) -> Option<(u32, Vec<u8>)> {
+    if desc == 0 || !arena.is_mapped(desc, 0x94) {
+        return None;
+    }
+    let flags = read_u32(arena, desc.wrapping_add(0x90));
+    if flags & 0x1000_0000 != 0 || flags >> 31 == 0 {
+        return None;
+    }
+    let default = read_u32(arena, desc.wrapping_add(0x64));
+    let mask = read_u32(arena, desc.wrapping_add(0x68));
+    if p == 0 || default == 0 || mask == 0 {
+        return None;
+    }
+    let size = read_u32(arena, desc.wrapping_add(0x1c));
+    let offset = read_u32(arena, desc.wrapping_add(0x8c));
+    if n == 0 || size == 0 {
+        return None;
+    }
+    let total = size.checked_mul(n)?;
+    let inst_start = p.wrapping_sub(offset);
+    inst_start.checked_add(total)?;
+    let total_usize = usize::try_from(total).ok()?;
+    if !arena.is_mapped(inst_start, total_usize) {
+        return None;
+    }
+    let mut pre = vec![0u8; total_usize];
+    arena.read_bytes(inst_start, &mut pre);
+    Some((inst_start, pre))
+}
+
+// ============================================================================
+// Fix 3: Skip unseen DDS pixel payloads in loadClusterTextures (0x0046_5ab0)
+// ============================================================================
+
+struct TexSkipGuard {
+    prev: TexSkipState,
+}
+
+impl TexSkipGuard {
+    fn enter(stream: u32, pre_reads_remaining: u8, scratch_alloc_bytes: u32) -> Self {
+        let prev = TEX_SKIP.with(|c| {
+            let old = c.get();
+            c.set(TexSkipState {
+                depth: old.depth + 1,
+                stream,
+                pre_reads_remaining,
+                scratch_alloc_bytes,
+                in_textures: false,
+            });
+            old
+        });
+        Self { prev }
+    }
+}
+
+impl Drop for TexSkipGuard {
+    fn drop(&mut self) {
+        TEX_SKIP.with(|c| c.set(self.prev));
+    }
+}
+
+fn fast_load_cluster_textures(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let loader = args.ecx;
+    let stream = args.stack.first().copied().unwrap_or(0);
+    if loader == 0 || stream == 0 || !e.arena().is_mapped(loader.wrapping_add(0x14), 12) {
+        return next.call(e, args);
+    }
+    let data: u32 = e.mem().read(loader.wrapping_add(0x14));
+    let index: u32 = e.mem().read(loader.wrapping_add(0x18));
+    let textures: u32 = e.mem().read(loader.wrapping_add(0x1c));
+    if textures == 0 {
+        return next.call(e, args);
+    }
+    let pre_reads = u8::from(index != 0) + u8::from(data != 0);
+    let scratch_bytes = textures.wrapping_add(textures);
+    let _guard = TexSkipGuard::enter(stream, pre_reads, scratch_bytes);
+    next.call(e, args)
+}
+
+fn fast_reload_cluster_textures(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let stream = args.stack.first().copied().unwrap_or(0);
+    let info = args.stack.get(1).copied().unwrap_or(0);
+    if stream == 0 {
+        return next.call(e, args);
+    }
+    let scratch_bytes = if info != 0 && e.arena().is_mapped(info.wrapping_add(0x24), 4) {
+        let count: u32 = e.mem().read(info.wrapping_add(0x24));
+        count.wrapping_add(count)
+    } else {
+        0
+    };
+    let _guard = TexSkipGuard::enter(stream, 0, scratch_bytes);
+    next.call(e, args)
+}
+
+fn fast_phyre_malloc_in_tex_skip(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let shrink = TEX_SKIP.with(|c| {
+        let mut s = c.get();
+        if s.depth > 0
+            && !s.in_textures
+            && s.pre_reads_remaining == 0
+            && s.scratch_alloc_bytes > 16
+            && args.stack.first().copied() == Some(s.scratch_alloc_bytes)
+            && args.stack.get(1).copied() == Some(0x10)
+        {
+            s.scratch_alloc_bytes = 0;
+            c.set(s);
+            true
+        } else {
+            false
+        }
+    });
+    if !shrink {
+        return next.call(e, args);
+    }
+    let mut mod_args = args.clone();
+    mod_args.stack[0] = 16;
+    next.call(e, &mod_args)
+}
+
+fn fast_get_texture_quality(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let r = next.call(e, args);
+    TEX_SKIP.with(|c| {
+        let mut s = c.get();
+        if s.depth > 0 {
+            s.in_textures = true;
+            c.set(s);
+        }
+    });
+    r
+}
+
+fn fast_read_exact(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let action = TEX_SKIP.with(|c| {
+        let mut s = c.get();
+        if s.depth == 0 || s.stream == 0 || args.ecx != s.stream {
+            return 0u8;
+        }
+        if s.in_textures {
+            return 2u8;
+        }
+        if s.pre_reads_remaining > 0 {
+            s.pre_reads_remaining -= 1;
+            c.set(s);
+        }
+        0u8
+    });
+    if action != 2 {
+        return next.call(e, args);
+    }
+    let n = args.stack.get(1).copied().unwrap_or(0);
+    if n == 0 {
+        return Ret::eax(0);
+    }
+    let skip_args = Args {
+        ecx: args.ecx,
+        stack: vec![n],
+        ..Args::default()
+    };
+    let got = e
+        .call(STREAM_SKIP, Conv::Thiscall, &skip_args)
+        .map_or(0, |r| r.eax);
+    if got == n {
+        C_SKIPPED_TEX_BYTES.fetch_add(u64::from(n), Ordering::Relaxed);
+        Ret::eax(0)
+    } else {
+        Ret::eax(SHORT_IO)
+    }
+}
+
+/// Runs `PTexture2DD3D11_CreateDeviceTexture` (`0x0058fc20`) or `PTexture3DD3D11_create`
+/// (`0x005903a0`) with `data = 0` and bit 8 (`0x100`, render-target) temporarily set on
+/// `this + 0x14` so 1-mip textures stay `Usage = DEFAULT` (avoiding a CPU shadow copy in
+/// `ffx-host/src/gfx.rs`). Under `gfx::Null`, the extra `BindFlags` bit stored by `GetDesc`
+/// is ignored; `PTexture2DD3D11_createViews` inspects only bit 3 (`SRV`).
+fn fast_create_tex_default_usage(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let in_tex = TEX_SKIP.with(|c| c.get().in_textures);
+    if !in_tex {
+        return next.call(e, args);
+    }
+    let this = args.ecx;
+    let data = args.stack.first().copied().unwrap_or(0);
+    let map = args.stack.get(3).copied().unwrap_or(0);
+    if data == 0 || map != 0 || this == 0 || !e.arena().is_mapped(this.wrapping_add(0x14), 4) {
+        return next.call(e, args);
+    }
+    let flags_addr = this.wrapping_add(0x14);
+    let orig_flags: u32 = e.mem().read(flags_addr);
+    let toggled = (orig_flags & 0x100) == 0;
+    if toggled {
+        e.mem().write(flags_addr, orig_flags | 0x100);
+    }
+    let mut mod_args = args.clone();
+    mod_args.stack[0] = 0;
+    let ret = next.call(e, &mod_args);
+    if toggled {
+        let cur: u32 = e.mem().read(flags_addr);
+        e.mem().write(flags_addr, cur & !0x100);
+    }
+    ret
+}
+
+fn fast_create_tex_nodata(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let in_tex = TEX_SKIP.with(|c| c.get().in_textures);
+    if !in_tex {
+        return next.call(e, args);
+    }
+    let data = args.stack.first().copied().unwrap_or(0);
+    let map = args.stack.get(3).copied().unwrap_or(0);
+    if data == 0 || map != 0 {
+        return next.call(e, args);
+    }
+    let mut mod_args = args.clone();
+    mod_args.stack[0] = 0;
+    next.call(e, &mod_args)
+}
+
+// ============================================================================
+// Fix 4: MenuManager_SetUpAllMenuInstance (0x0067_e6c0)
+// ============================================================================
+
+fn fast_menu_setup_all(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let this = args.ecx;
+    if this != 0 && e.arena().is_mapped(this.wrapping_add(0x2ec30), 4) {
+        e.mem().write(this.wrapping_add(0x2ec30), 0u32);
+    }
+    Ret::u64(0)
+}
+
+// ============================================================================
+// Fix 5: zlib_uncompress (0x0040_5e20) via flate2::Decompress with reusable buffers
+// ============================================================================
+
+/// Pure zlib inflate matching `ffx_core::zlib::uncompress` error codes (`Z_OK`, `Z_DATA_ERROR`, `Z_BUF_ERROR`).
+pub(crate) fn zlib_inflate_into(
+    decomp: &mut Decompress,
+    dst: &mut [u8],
+    src: &[u8],
+) -> Result<usize, i32> {
+    decomp.reset(true);
+    match decomp.decompress(src, dst, FlushDecompress::Finish) {
+        Ok(Status::StreamEnd) => {
+            #[allow(clippy::cast_possible_truncation)]
+            Ok(decomp.total_out() as usize)
+        }
+        Ok(Status::Ok | Status::BufError) => {
+            #[allow(clippy::cast_possible_truncation)]
+            if decomp.total_in() as usize == src.len() {
+                Err(Z_DATA_ERROR)
+            } else {
+                Err(Z_BUF_ERROR)
+            }
+        }
+        Err(_) => Err(Z_DATA_ERROR),
+    }
+}
+
+fn fast_zlib_uncompress(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let dst = args.stack.first().copied().unwrap_or(0);
+    let dst_len_addr = args.stack.get(1).copied().unwrap_or(0);
+    let src = args.stack.get(2).copied().unwrap_or(0);
+    let src_len = args.stack.get(3).copied().unwrap_or(0);
+    let arena = e.arena();
+    if dst == 0 || dst_len_addr == 0 || src == 0 || !arena.is_mapped(dst_len_addr, 4) {
+        return next.call(e, args);
+    }
+    let capacity = read_u32(arena, dst_len_addr);
+    let (Ok(src_usize), Ok(cap_usize)) = (usize::try_from(src_len), usize::try_from(capacity))
+    else {
+        return next.call(e, args);
+    };
+    if !arena.is_mapped(src, src_usize) || !arena.is_mapped(dst, cap_usize) {
+        return next.call(e, args);
+    }
+    let res = ZLIB_SCRATCH.with(|cell| {
+        let mut s = cell.borrow_mut();
+        s.input.resize(src_usize, 0);
+        s.output.resize(cap_usize, 0);
+        arena.read_bytes(src, &mut s.input);
+        let ZlibScratch {
+            decomp,
+            input,
+            output,
+        } = &mut *s;
+        match zlib_inflate_into(decomp, output, input) {
+            Ok(written) => {
+                arena.write_bytes(dst, &output[..written]);
+                let w32 = u32::try_from(written).unwrap_or(u32::MAX);
+                arena.write_bytes(dst_len_addr, &w32.to_le_bytes());
+                Z_OK
+            }
+            Err(code) => code,
+        }
+    });
+    Ret::eax(res.cast_unsigned())
+}
+
+// ============================================================================
+// Fix 6: PParameterBuffer_VisitChildren (0x004d_6c00) for PFindNestedClassVisitor
+// ============================================================================
+
+fn object_kind_desc(kind: u8) -> Option<u32> {
+    OBJECT_KINDS
+        .iter()
+        .find_map(|&(k, desc)| (k == kind).then_some(desc))
+}
+
+fn fast_param_buf_visit_children(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let buffer = args.stack.first().copied().unwrap_or(0);
+    let visitor = args.stack.get(1).copied().unwrap_or(0);
+    if buffer == 0 || visitor == 0 {
+        return next.call(e, args);
+    }
+    let nested_vt = e.mem().rebase(NESTED_VISITOR_VFTABLE);
+    if !e.arena().is_mapped(visitor, 0x20)
+        || read_u32(e.arena(), visitor) != nested_vt
+        || !e.arena().is_mapped(nested_vt.wrapping_add(12), 4)
+        || !e.arena().is_mapped(buffer, 0x10)
+    {
+        return next.call(e, args);
+    }
+    // Check visitor slot 3 (stop?).
+    let stop_fn = read_u32(e.arena(), nested_vt.wrapping_add(12));
+    let stop = e
+        .call(
+            stop_fn,
+            Conv::Thiscall,
+            &Args {
+                ecx: visitor,
+                ..Args::default()
+            },
+        )
+        .map_or(1, |r| r.eax);
+    if stop & 0xff != 0 {
+        return Ret::eax(stop);
+    }
+
+    let ctx = read_u32(e.arena(), visitor.wrapping_add(4));
+    let count = read_u32(e.arena(), buffer.wrapping_add(8)) & 0x7fff_ffff;
+    let data = read_u32(e.arena(), buffer.wrapping_add(0xc));
+    let table = e
+        .call(
+            PARAMETER_TABLE,
+            Conv::Thiscall,
+            &Args {
+                ecx: ctx,
+                stack: vec![data],
+                ..Args::default()
+            },
+        )
+        .map_or(0, |r| r.eax);
+    if count == 0 {
+        return Ret::eax(table);
+    }
+    let Some(bytes_len) = count.checked_mul(16) else {
+        return next.call(e, args);
+    };
+    let Ok(bytes_usize) = usize::try_from(bytes_len) else {
+        return next.call(e, args);
+    };
+    if data == 0
+        || !e.arena().is_mapped(data, bytes_usize)
+        || (table != 0 && !e.arena().is_mapped(table, bytes_usize))
+    {
+        return next.call(e, args);
+    }
+
+    // Verify no unknown element type would need PhyrePrintf, and collect OBJECT_KINDS indices.
+    let buf_size = read_u32(e.arena(), buffer);
+    let mut obj_entries: Vec<(u32, u32)> = Vec::new();
+    let valid = PARAM_SCRATCH.with(|cell| {
+        let mut entries = cell.borrow_mut();
+        entries.resize(bytes_usize, 0);
+        e.arena().read_bytes(data, &mut entries);
+        for i in 0..(count as usize) {
+            let base = i * 16;
+            let kind = entries[base + 2];
+            if let Some(desc) = object_kind_desc(kind) {
+                let offset = u32::from(u16::from_le_bytes([entries[base + 8], entries[base + 9]]));
+                let sz_word =
+                    u32::from(u16::from_le_bytes([entries[base + 10], entries[base + 11]]));
+                let end = (sz_word & 0x1fff) + offset;
+                let p = if table != 0 {
+                    buffer.wrapping_add(offset)
+                } else if end > buf_size || offset < 4 {
+                    0
+                } else {
+                    buffer.wrapping_add(offset)
+                };
+                obj_entries.push((p, desc));
+            } else {
+                let element = usize::from(entries[base + 3]);
+                if element >= ELEMENT_IS_PRIMITIVE.len() || !ELEMENT_IS_PRIMITIVE[element] {
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    if !valid {
+        return next.call(e, args);
+    }
+
+    let orig_18 = read_u32(e.arena(), visitor.wrapping_add(0x18));
+    let orig_1c = read_u32(e.arena(), visitor.wrapping_add(0x1c));
+
+    for &(p, desc) in &obj_entries {
+        if read_u32(e.arena(), visitor.wrapping_add(0x18)) != 0 {
+            break;
+        }
+        let desc_rebased = e.mem().rebase(desc);
+        let _ = e.call(
+            NESTED_VISITOR_VISIT,
+            Conv::Thiscall,
+            &Args {
+                ecx: visitor,
+                stack: vec![p, 1, desc_rebased, 0],
+                ..Args::default()
+            },
+        );
+    }
+    let fast_eax = bytes_len;
+
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        let fast_18 = read_u32(e.arena(), visitor.wrapping_add(0x18));
+        let fast_1c = read_u32(e.arena(), visitor.wrapping_add(0x1c));
+        e.mem().write(visitor.wrapping_add(0x18), orig_18);
+        e.mem().write(visitor.wrapping_add(0x1c), orig_1c);
+        let orig = next.call(e, args);
+        let check_18 = read_u32(e.arena(), visitor.wrapping_add(0x18));
+        let check_1c = read_u32(e.arena(), visitor.wrapping_add(0x1c));
+        VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
+        if orig.eax != fast_eax || check_18 != fast_18 || check_1c != fast_1c {
+            VERIFY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
+            eprintln!(
+                "ffxu load-stalls VERIFY MISMATCH visitChildren buf={buffer:#x} eax={fast_eax:#x}/{:#x} +18={fast_18:#x}/{check_18:#x} +1c={fast_1c:#x}/{check_1c:#x}",
+                orig.eax
+            );
+        }
+        return orig;
+    }
+
+    Ret::eax(fast_eax)
+}
+
+// ============================================================================
+// Fix 7: Multi-entry cache for Fixup_FindMember (0x0057_a280)
+// ============================================================================
+
+struct FixupCacheGuard;
+
+impl FixupCacheGuard {
+    fn enter() -> Self {
+        FIXUP_CACHE.with(|cell| {
+            let mut st = cell.borrow_mut();
+            if st.gen_stack.is_empty() {
+                st.map.clear();
+            }
+            let g = st.next_gen;
+            st.next_gen = st.next_gen.wrapping_add(1);
+            st.gen_stack.push(g);
+        });
+        Self
+    }
+}
+
+impl Drop for FixupCacheGuard {
+    fn drop(&mut self) {
+        FIXUP_CACHE.with(|cell| {
+            let mut st = cell.borrow_mut();
+            st.gen_stack.pop();
+            if st.gen_stack.is_empty() {
+                st.map.clear();
+            }
+        });
+    }
+}
+
+fn scoped_fixup_cache(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let _guard = FixupCacheGuard::enter();
+    next.call(e, args)
+}
+
+/// Returns `true` iff `m` (the member returned by `Class_FindMemberByOffset` for `(b, offset)`)
+/// is a direct, instance-independent leaf member of `b`'s class-view chain:
+/// 1. `m`'s owning view (`d = [m + 0]`) appears in `b`'s parent chain (`v = [v]`) strictly before
+///    any view whose range ends at or before `offset` (`start + offset >= end`, which would enter
+///    instance-dependent `nested()` / `VisitChildren`).
+/// 2. `m` has no nested sub-view (`[m + 0x14] == 0`), so `member_step` unconditionally returns 0
+///    regardless of instance memory (e.g. `PSharray` inline-vs-heap count).
+/// 3. `m`'s underlying data member (`[m + 4]`) does not set `flags & 0x40` (`PSharray` check).
+///
+/// Under (1)–(3), `Phyre_PClassView_findMember_0047d3e0` never reads `*object` or recurses into any
+/// nested class, so `(m, element, step = 0)` is a pure function of immutable cluster metadata.
+fn is_cacheable_direct_member(arena: &Arena, class_entry: u32, offset: u32, member: u32) -> bool {
+    if member == 0 || !arena.is_mapped(member, 0x18) {
+        return false;
+    }
+    // No nested sub-view => member_step always returns 0 without recursing.
+    if read_u32(arena, member.wrapping_add(0x14)) != 0 {
+        return false;
+    }
+    // Underlying PClassDataMember must not carry the PSharray count-check bit (0x40).
+    let data_member = read_u32(arena, member.wrapping_add(4));
+    if data_member == 0
+        || !arena.is_mapped(data_member.wrapping_add(0x10), 4)
+        || (read_u32(arena, data_member.wrapping_add(0x10)) & 0x40) != 0
+    {
+        return false;
+    }
+    let owner_view = read_u32(arena, member);
+    if owner_view == 0 {
+        return false;
+    }
+    let mut v = class_entry;
+    for _ in 0..32 {
+        if v == 0 {
+            return false;
+        }
+        if !arena.is_mapped(v, 12) {
+            return false;
+        }
+        let cls = read_u32(arena, v.wrapping_add(4));
+        let members = read_u32(arena, v.wrapping_add(8));
+        if members != 0 && cls != 0 {
+            if !arena.is_mapped(cls, 0x20) {
+                return false;
+            }
+            let start = read_u32(arena, cls.wrapping_add(0x18));
+            let end = read_u32(arena, cls.wrapping_add(4)) & 0x0fff_ffff;
+            if start.wrapping_add(offset) >= end {
+                return false;
+            }
+        }
+        if v == owner_view {
+            return true;
+        }
+        v = read_u32(arena, v);
+    }
+    false
+}
+
+fn fast_fixup_find_member(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !FAST_ENABLED.load(Ordering::Relaxed) {
+        return next.call(e, args);
+    }
+    let Some(cur_gen) = FIXUP_CACHE.with(|c| c.borrow().gen_stack.last().copied()) else {
+        return next.call(e, args);
+    };
+    let this = args.ecx;
+    let index = args.stack.first().copied().unwrap_or(0);
+    let cursor = args.stack.get(1).copied().unwrap_or(0);
+    let a = args.stack.get(2).copied().unwrap_or(0);
+    let element = args.stack.get(3).copied().unwrap_or(0);
+    let b = args.stack.get(4).copied().unwrap_or(0);
+    let arena = e.arena();
+    if this == 0
+        || cursor == 0
+        || element == 0
+        || !arena.is_mapped(this, 0x24)
+        || !arena.is_mapped(cursor, 4)
+        || !arena.is_mapped(element, 4)
+    {
+        return next.call(e, args);
+    }
+    let view = read_u32(arena, this);
+    if view == 0 || !arena.is_mapped(view, 0x1c) {
+        return next.call(e, args);
+    }
+    let class = read_u32(arena, view);
+    if class != 0 && arena.is_mapped(class.wrapping_add(0x10), 4) {
+        let member_count = read_u32(arena, class.wrapping_add(0x10));
+        if index < member_count {
+            let members = read_u32(arena, view.wrapping_add(0x18));
+            let m = (index << 5).wrapping_add(members);
+            if m != 0 {
+                return Ret::eax(m);
+            }
+        }
+    }
+    // Check game's 1-entry cache inline.
+    if read_u32(arena, this.wrapping_add(4)) == b && read_u32(arena, this.wrapping_add(8)) == a {
+        let elem = read_u32(arena, this.wrapping_add(0x18));
+        let step = read_u32(arena, this.wrapping_add(0x14));
+        let p = read_u32(arena, cursor);
+        let hits = read_u32(arena, this.wrapping_add(0x1c));
+        let m = read_u32(arena, this.wrapping_add(0x10));
+        e.mem().write(element, elem);
+        e.mem().write(cursor, p.wrapping_add(step));
+        e.mem().write(this.wrapping_add(0x1c), hits.wrapping_add(1));
+        return Ret::eax(m);
+    }
+    // Check multi-entry cache (only direct instance-independent leaf members are inserted).
+    let cached = FIXUP_CACHE.with(|c| c.borrow().map.get(&(cur_gen, this, view, b, a)).copied());
+    if let Some((m, elem, step)) = cached {
+        let old_p = read_u32(arena, cursor);
+        let old_elem = read_u32(arena, element);
+        if VERIFY_ENABLED.load(Ordering::Relaxed) {
+            let orig = next.call(e, args);
+            let orig_p = read_u32(e.arena(), cursor);
+            let orig_elem = read_u32(e.arena(), element);
+            VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
+            if orig.eax != m || orig_p != old_p.wrapping_add(step) || orig_elem != elem {
+                VERIFY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
+                eprintln!(
+                    "ffxu load-stalls VERIFY MISMATCH fixupFindMember b={b:#x} a={a:#x} m={m:#x}/{:#x} p={:#x}/{orig_p:#x} elem={elem:#x}/{orig_elem:#x} (old_elem={old_elem:#x})",
+                    orig.eax,
+                    old_p.wrapping_add(step),
+                );
+            }
+            return orig;
+        }
+        let _ = old_elem;
+        e.mem().write(element, elem);
+        e.mem().write(cursor, old_p.wrapping_add(step));
+        e.mem().write(this.wrapping_add(0x10), m);
+        e.mem().write(this.wrapping_add(4), b);
+        e.mem().write(this.wrapping_add(0x18), elem);
+        e.mem().write(this.wrapping_add(8), a);
+        e.mem().write(this.wrapping_add(0x14), step);
+        let hits = read_u32(e.arena(), this.wrapping_add(0x1c));
+        e.mem().write(this.wrapping_add(0x1c), hits.wrapping_add(1));
+        return Ret::eax(m);
+    }
+    let old_p = read_u32(arena, cursor);
+    let ret = next.call(e, args);
+    if ret.eax != 0 {
+        let new_p = read_u32(e.arena(), cursor);
+        let step = new_p.wrapping_sub(old_p);
+        if step == 0 && is_cacheable_direct_member(e.arena(), b, a, ret.eax) {
+            let elem = read_u32(e.arena(), element);
+            FIXUP_CACHE.with(|c| {
+                c.borrow_mut()
+                    .map
+                    .insert((cur_gen, this, view, b, a), (ret.eax, elem, step));
+            });
+        }
+    }
+    ret
+}
+
+// ============================================================================
+// Diagnostic tracing (opt-in via FFXU_LOAD_STALLS_TRACE=1)
+// ============================================================================
+
+fn read_cstr(e: &Exec, ptr: u32) -> String {
+    if ptr == 0 {
+        return String::new();
+    }
+    let arena = e.arena();
+    let mem = e.mem();
+    let mut out = Vec::with_capacity(64);
+    for i in 0..256u32 {
+        let a = ptr.wrapping_add(i);
+        if !arena.is_mapped(a, 1) {
+            break;
+        }
+        let b: u8 = mem.read(a);
+        if b == 0 {
+            break;
+        }
+        out.push(b);
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn ns_since(t: Instant) -> u64 {
+    #[allow(clippy::cast_possible_truncation)]
+    {
+        t.elapsed().as_nanos() as u64
+    }
+}
+
+fn dump_trace(why: &str, took_ms: f64) {
+    let fmt = |name: &str, c: &Counter| -> String {
+        let (n, ms, mx) = c.take();
+        if n == 0 {
+            String::new()
+        } else {
+            format!(" {name}={n}({ms:.1}ms,max={mx:.1})")
+        }
+    };
+    let bytes = C_READ_VFILE_BYTES.swap(0, Ordering::Relaxed);
+    let skipped = C_SKIPPED_TEX_BYTES.swap(0, Ordering::Relaxed);
+    let mut s = format!("ffxu load-trace [{why} {took_ms:.1}ms]:");
+    for (name, c) in [
+        ("menuSetup", &C_MENU_SETUP),
+        ("cdSync", &C_CD_SYNC),
+        ("cdLoop", &C_MOVIE_LOOP),
+        ("loadScr", &C_LOAD_SCR),
+        ("cacheChrs", &C_CACHE_CHRS),
+        ("chAlloc2", &C_CH_ALLOC2),
+        ("loadCluster", &C_LOAD_CLUSTER),
+        ("dds", &C_LOAD_CLUSTER_DDS),
+        ("dae", &C_LOAD_CLUSTER_DAE),
+        ("loadTex", &C_LOAD_TEX),
+        ("tex2d", &C_TEX2D),
+        ("vfile", &C_READ_VFILE),
+        ("applyDef", &C_APPLY_DEF),
+        ("fixups", &C_FIXUPS),
+        ("mutexLock", &C_MUTEX_LOCK),
+        ("asyncCluster", &C_ASYNC_CLUSTER),
+        ("asyncTask", &C_ASYNC_TASK),
+    ] {
+        s.push_str(&fmt(name, c));
+    }
+    if bytes > 0 {
+        s.push_str(&format!(" vfileMB={:.2}", bytes as f64 / (1024.0 * 1024.0)));
+    }
+    if skipped > 0 {
+        s.push_str(&format!(
+            " skipTexMB={:.2}",
+            skipped as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    if VERIFY_ENABLED.load(Ordering::Relaxed) {
+        s.push_str(&format!(
+            " verify={}/{}",
+            VERIFY_CALLS.load(Ordering::Relaxed),
+            VERIFY_MISMATCHES.load(Ordering::Relaxed)
+        ));
+    }
+    eprintln!("{s}");
+}
+
+fn t_menu_setup(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    let ns = ns_since(t);
+    C_MENU_SETUP.record(ns);
+    if ns >= 1_000_000 {
+        dump_trace("MenuManager_SetUpAllMenuInstance", ns as f64 / 1e6);
+    }
+    r
+}
+
+fn t_cd_sync(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let mode = args.stack.first().copied().unwrap_or(0);
+    if mode == 1 {
+        return next.call(e, args);
+    }
+    let t = Instant::now();
+    let r = next.call(e, args);
+    let ns = ns_since(t);
+    C_CD_SYNC.record(ns);
+    if ns >= 20_000_000 {
+        dump_trace("CdReadSync(0)", ns as f64 / 1e6);
+    }
+    r
+}
+
+fn t_movie_loop(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_MOVIE_LOOP.record(ns_since(t));
+    r
+}
+
+fn t_load_scr(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_LOAD_SCR.record(ns_since(t));
+    r
+}
+
+fn t_load_cluster(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let stream = args.stack.first().copied().unwrap_or(0);
+    let name = if stream != 0 && e.arena().is_mapped(stream.wrapping_add(8), 4) {
+        let word: u32 = e.mem().read(stream.wrapping_add(8));
+        read_cstr(e, word & !1)
+    } else {
+        String::new()
+    };
+    let t = Instant::now();
+    let r = next.call(e, args);
+    let ns = ns_since(t);
+    C_LOAD_CLUSTER.record(ns);
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".dds.phyre") {
+        C_LOAD_CLUSTER_DDS.record(ns);
+    } else if lower.ends_with(".dae.phyre") {
+        C_LOAD_CLUSTER_DAE.record(ns);
+    }
+    r
+}
+
+fn t_load_tex(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_LOAD_TEX.record(ns_since(t));
+    r
+}
+
+fn t_read_vfile(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let len = args.stack.get(1).copied().unwrap_or(0);
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_READ_VFILE.record(ns_since(t));
+    C_READ_VFILE_BYTES.fetch_add(u64::from(len), Ordering::Relaxed);
+    r
+}
+
+fn t_apply_def(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_APPLY_DEF.record(ns_since(t));
+    r
+}
+
+fn t_fixups(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_FIXUPS.record(ns_since(t));
+    r
+}
+
+fn t_mutex_lock(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    let ns = ns_since(t);
+    if ns >= 1_000_000 {
+        C_MUTEX_LOCK.record(ns);
+    }
+    r
+}
+
+fn t_cache_chrs(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    let ns = ns_since(t);
+    C_CACHE_CHRS.record(ns);
+    if ns >= 20_000_000 {
+        dump_trace("Sg_EventjumpCacheChrs", ns as f64 / 1e6);
+    }
+    r
+}
+
+fn t_ch_alloc2(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    let ns = ns_since(t);
+    C_CH_ALLOC2.record(ns);
+    if ns >= 20_000_000 {
+        dump_trace("Ch_Allocate2", ns as f64 / 1e6);
+    }
+    r
+}
+
+fn t_tex2d(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_TEX2D.record(ns_since(t));
+    r
+}
+
+fn t_async_cluster(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_ASYNC_CLUSTER.record(ns_since(t));
+    r
+}
+
+fn t_async_task(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let t = Instant::now();
+    let r = next.call(e, args);
+    C_ASYNC_TASK.record(ns_since(t));
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_default_matches_scalar_formula_for_all_byte_triples() {
+        let mut default = vec![0u8; 256];
+        let mut mask = vec![0u8; 256];
+        let mut inst = vec![0u8; 256 * 3];
+        for i in 0..256 {
+            default[i] = (i as u8).wrapping_mul(37).wrapping_add(11);
+            mask[i] = (i as u8).wrapping_mul(73).wrapping_add(5);
+        }
+        for (idx, b) in inst.iter_mut().enumerate() {
+            *b = (idx as u8).wrapping_mul(19).wrapping_add(3);
+        }
+        let mut expected = inst.clone();
+        for chunk in expected.as_chunks_mut::<256>().0 {
+            for i in 0..256 {
+                chunk[i] = (default[i] & mask[i]) | (!mask[i] & chunk[i]);
+            }
+        }
+        merge_default_instances(&default, &mask, &mut inst);
+        assert_eq!(inst, expected);
+    }
+
+    #[test]
+    fn ranges_overlap_boundary_cases() {
+        assert!(!ranges_overlap(0x1000, 0x100, 0x1100, 0x100));
+        assert!(!ranges_overlap(0x1100, 0x100, 0x1000, 0x100));
+        assert!(ranges_overlap(0x1000, 0x101, 0x1100, 0x100));
+        assert!(ranges_overlap(0x1000, 0x100, 0x1080, 0x10));
+        assert!(!ranges_overlap(0x1000, 0, 0x1000, 0x10));
+    }
+
+    #[test]
+    fn try_fast_apply_default_handles_flags_null_and_merge() {
+        let arena = Arena::new().expect("arena");
+        let base = 0x2000_0000u32;
+        arena.map(base, 0x1000, "load_stalls_test").expect("map");
+        let w32 = |addr: u32, v: u32| arena.write_bytes(addr, &v.to_le_bytes());
+        let desc = base;
+        let default = base + 0x100;
+        let mask = base + 0x200;
+        let inst = base + 0x300;
+
+        // Bit 28 set -> returns (flags & !0xff) | 1 immediately.
+        w32(desc + 0x90, 0x1000_ab00u32);
+        assert_eq!(try_fast_apply_default(&arena, desc, inst, 2), Some(0x1000_ab01));
+
+        // Bit 31 clear -> defers to original port (`None`).
+        w32(desc + 0x90, 0x0000_ab00u32);
+        assert_eq!(try_fast_apply_default(&arena, desc, inst, 2), None);
+
+        // Bit 31 set, null p -> returns flags & !0xff.
+        w32(desc + 0x90, 0x8000_abffu32);
+        w32(desc + 0x64, default);
+        w32(desc + 0x68, mask);
+        assert_eq!(try_fast_apply_default(&arena, desc, 0, 2), Some(0x8000_ab00));
+
+        // Bit 31 set, valid merge with offset = 4, size = 8, n = 2.
+        w32(desc + 0x1c, 8u32);
+        w32(desc + 0x8c, 4u32);
+        let d = [0xAA, 0x55, 0xF0, 0x0F, 0x12, 0x34, 0x56, 0x78];
+        let k = [0xFF, 0x00, 0x0F, 0xF0, 0xAA, 0x55, 0xFF, 0x00];
+        let init = [
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, // inst 0
+            0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, // inst 1
+        ];
+        arena.write_bytes(default, &d);
+        arena.write_bytes(mask, &k);
+        arena.write_bytes(inst, &init);
+
+        assert_eq!(try_fast_apply_default(&arena, desc, inst + 4, 2), Some(1));
+        let mut got = [0u8; 16];
+        arena.read_bytes(inst, &mut got);
+        let mut expected = init;
+        merge_default_instances(&d, &k, &mut expected);
+        assert_eq!(got, expected);
+
+        // Overlapping default/inst falls back to `None`.
+        w32(desc + 0x64, inst + 4);
+        assert_eq!(try_fast_apply_default(&arena, desc, inst + 4, 2), None);
+    }
+
+    #[test]
+    fn zlib_inflate_matches_ffx_core_contract() {
+        // zlib.compress(b"hello hello hello hello", 9)
+        const HELLO: &[u8] = &[
+            0x78, 0xda, 0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x27, 0x01, 0x68, 0x03,
+            0x08, 0xb1,
+        ];
+        let mut decomp = Decompress::new(true);
+        let mut out = [0u8; 64];
+        let n = zlib_inflate_into(&mut decomp, &mut out, HELLO).expect("inflate");
+        assert_eq!(&out[..n], b"hello hello hello hello");
+
+        // Reuse the same Decompress instance across calls.
+        let mut out2 = [0u8; 64];
+        let n2 = zlib_inflate_into(&mut decomp, &mut out2, HELLO).expect("reused inflate");
+        assert_eq!(&out2[..n2], b"hello hello hello hello");
+
+        // Small buffer -> Z_BUF_ERROR (-5).
+        let mut small = [0u8; 4];
+        assert_eq!(zlib_inflate_into(&mut decomp, &mut small, HELLO), Err(Z_BUF_ERROR));
+
+        // Truncated stream -> Z_DATA_ERROR (-3).
+        assert_eq!(
+            zlib_inflate_into(&mut decomp, &mut out, &HELLO[..6]),
+            Err(Z_DATA_ERROR)
+        );
+
+        // Corrupt bytes -> Z_DATA_ERROR (-3).
+        assert_eq!(
+            zlib_inflate_into(&mut decomp, &mut out, &[0xff, 0x00, 0x11, 0x22]),
+            Err(Z_DATA_ERROR)
+        );
+    }
+
+    #[test]
+    fn is_cacheable_direct_member_enforces_direct_leaf_invariants() {
+        let arena = Arena::new().expect("arena");
+        let base = 0x2100_0000u32;
+        arena.map(base, 0x1000, "load_stalls_direct").expect("map");
+        let w32 = |addr: u32, v: u32| arena.write_bytes(addr, &v.to_le_bytes());
+
+        let view_child = base;
+        let view_parent = base + 0x40;
+        let cls_child = base + 0x100;
+        let cls_parent = base + 0x200;
+        let members_desc = base + 0x300;
+        let member = base + 0x400;
+        let data_member = base + 0x500;
+        let foreign_view = base + 0x600;
+
+        // Parent chain: view_child -> view_parent -> 0
+        w32(view_child, view_parent);
+        w32(view_child + 4, cls_child);
+        w32(view_child + 8, members_desc);
+        w32(view_parent, 0);
+        w32(view_parent + 4, cls_parent);
+        w32(view_parent + 8, members_desc);
+
+        // Ranges: [start=0, end=0x100) for both views.
+        w32(cls_child + 0x04, 0x100);
+        w32(cls_child + 0x18, 0);
+        w32(cls_parent + 0x04, 0x100);
+        w32(cls_parent + 0x18, 0);
+
+        // Direct leaf member owned by view_parent, no sub-view, no PSharray flag.
+        w32(member, view_parent);
+        w32(member + 4, data_member);
+        w32(member + 0x14, 0);
+        w32(data_member + 0x10, 0);
+        assert!(is_cacheable_direct_member(&arena, view_child, 0x20, member));
+
+        // 1. Out-of-range offset (start + offset >= end) could enter nested() -> rejected.
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x100, member));
+
+        // 2. Non-null nested sub-view (+0x14 != 0) -> rejected (PSharray or embedded sub-object).
+        w32(member + 0x14, foreign_view);
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
+        w32(member + 0x14, 0);
+
+        // 3. PSharray count-check flag (bit 6 = 0x40) on data_member -> rejected.
+        w32(data_member + 0x10, 0x40);
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
+        w32(data_member + 0x10, 0);
+
+        // 4. Member owned by a nested sub-view not in view_child's chain -> rejected.
+        w32(member, foreign_view);
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
+    }
+}

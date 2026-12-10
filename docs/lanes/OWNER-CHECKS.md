@@ -1570,6 +1570,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Pause with pyreflies rising (a big fiend's death), then press F7, resize the window, move the Free camera and
        change ×1/×2/×4: the flies stay put and redraw correctly after each change.
 
+201. **Faster boot and room loads** (B206 load-stalls, 90e4d43e).
+     - Start FFXU: no half-second freeze before the title screen.
+     - Load or walk into heavy rooms (Bevelle bvyt09, Mushroom Rock Road kino07, Kilika, Calm Lands): room changes
+       and cutscene starts freeze about half as long as in 117, with no multi-second stalls.
+     - Textures, cloth, menus (Esc, Triangle, save screens, the sphere grid, blitzball, tutorials) and the dream
+       filter look and work as in 117 in both looks. If anything differs, try it with `--no-fast-load` and note
+       which one is wrong.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
