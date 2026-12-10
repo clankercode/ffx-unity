@@ -6,6 +6,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
@@ -74,6 +75,7 @@ namespace FFXU.Runtime
         private float _tap = .45f, _skipAt = -1;
         private string? _shots;
         private readonly HashSet<string> _shotTaken = new();
+        private int _shotsWanted, _shotsWritten, _shotsDone; // the pictures asked for, on disk, and settled either way
         private double _opened = -1; // when the movie's view opened (for <see cref="FillPool"/>'s line)
         private bool _fromTalk, _unfocused, _refocused, _talkAll;
         private Mouse? _mouse;
@@ -273,7 +275,7 @@ namespace FFXU.Runtime
                         $"the game's movie player {state.player:x} open {state.seq} playing {state.playing} ended {state.ended} frame {state.frame}; " +
                         $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused}; " +
                         $"speed {game.RunningSpeed:G}× (asked {game.Speed:G}×) paused {state.paused} held {game.IsPaused}; heard {view.HeardForTest:F2} s at ×{view.HeardRateForTest:G}, picture target {view.TargetTime:F2} s; " +
-                        $"update {host.View.Current?.Update} {host.View.Current?.World.Level}");
+                        $"update {host.View.Current?.Update} {host.View.Current?.World.Level}; frame {Time.frameCount}");
                 }
                 if (!view.IsActive)
                 {
@@ -357,6 +359,19 @@ namespace FFXU.Runtime
                             $"stand until its movie went");
                         yield break;
                     }
+                    // the pictures asked for (--movie-shots) are the lead's evidence: they must be on disk before the verdict
+                    string pictures = "";
+                    if (!string.IsNullOrEmpty(_shots))
+                    {
+                        double untilShots = Time.realtimeSinceStartupAsDouble + 3;
+                        while (_shotsDone < _shotsWanted && Time.realtimeSinceStartupAsDouble < untilShots) yield return null;
+                        pictures = $"; {_shotsWritten} of {_shotsWanted} picture(s) written under {_shots}";
+                    }
+                    if (_shotsDone < _shotsWanted)
+                    {
+                        Finish(false, $"{name}: {_shotsWritten} of {_shotsWanted} picture(s) asked for were written under {_shots}");
+                        yield break;
+                    }
                     if (!byTheLimit)
                     {
                         Finish(false, $"{name}: {faultName}, and the view closed {after:F1} s after the open, not by the " +
@@ -367,7 +382,7 @@ namespace FFXU.Runtime
                         Say($"{name}: the game did not end the movie when the view asked; it went by itself at {after:F1} s");
                     string how = ends ? faultName : survivedName.Length > 0 ? $"{survivedName}, survived" : "no fault";
                     Finish(to >= from + 10, $"{name}: {how}: the view closed {after:F1} s after the open with its movie gone, the game running on " +
-                        $"(update {from} to {to}; the picture {MovieView.LastPictureAfter:F2} s after the open{(ends ? $"; skip applied {state.skip_applied}" : "")}; {did})");
+                        $"(update {from} to {to}; the picture {MovieView.LastPictureAfter:F2} s after the open{(ends ? $"; skip applied {state.skip_applied}" : "")}; {did}{pictures})");
                     yield break;
                 }
                 bool held = state.paused || game.IsPaused || host.View.Current?.World.Paused == true;
@@ -436,14 +451,37 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary><c>--movie-shots</c>: a picture of the window as it is <paramref name="after"/> seconds from now, written
-        /// by Unity once that frame is drawn (the path is said in the log).</summary>
+        /// <summary><c>--movie-shots</c>: a picture of the window as it is <paramref name="after"/> seconds from now (0: this
+        /// frame), written by Unity at the end of a frame as the launcher's self-check asks for one, then waited for until
+        /// its file is there and no longer growing. The check goes on meanwhile; at its end it waits for the pictures and
+        /// says how many came (the verdict fails when one did not). A wait for the end of the frame itself never came
+        /// back in the hidden runs, so none is used here.</summary>
         private IEnumerator Shot(string path, float after, double opened)
         {
+            _shotsWanted++;
             if (after > 0) yield return new WaitForSecondsRealtime(after);
-            else yield return new WaitForEndOfFrame();
+            else yield return null;
+            if (File.Exists(path)) File.Delete(path);
             ScreenCapture.CaptureScreenshot(path);
-            Say($"a picture of the window {Time.realtimeSinceStartupAsDouble - opened:F1} s after the movie's open is being written to {path}");
+            double asked = Time.realtimeSinceStartupAsDouble - opened;
+            long last = -1;
+            double until = Time.realtimeSinceStartupAsDouble + 5;
+            while (Time.realtimeSinceStartupAsDouble < until)
+            {
+                yield return null;
+                var info = new FileInfo(path);
+                long length = info.Exists ? info.Length : 0;
+                if (length > 0 && length == last) break;
+                last = length;
+            }
+            var file = new FileInfo(path);
+            _shotsDone++;
+            if (file.Exists && file.Length > 0)
+            {
+                _shotsWritten++;
+                Say($"picture {Path.GetFileName(path)}: the window {asked:F1} s after the movie's open, {file.Length / 1024} KiB");
+            }
+            else Say($"picture {Path.GetFileName(path)}: the window {asked:F1} s after the movie's open was NOT written ({path})");
         }
 
         /// <summary><c>--movie-fill-pool=S</c> (lane B226's experiment): from <paramref name="began"/> for S seconds (or until the
