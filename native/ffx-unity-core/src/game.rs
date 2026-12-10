@@ -1082,10 +1082,12 @@ fn run_game(
             *slot = Some(Arc::clone(s));
         }
     }
-    match exec.run_entry() {
+    let outcome = match exec.run_entry() {
         Ok(stop) => stop.to_string(),
         Err(e) => format!("error: {e}"),
-    }
+    };
+    crate::load_stalls::report_at_quit(); // lane B209: `verify=N/M` once whenever verify is on
+    outcome
 }
 
 #[cfg(test)]
