@@ -112,8 +112,16 @@ namespace FFXU.Runtime.Looks.Hair
         private const float StackGapMin = 0.15f, StackGapMax = 0.50f;
         /// <summary>... and within this distance of it across (x and z), bind units.</summary>
         private const float StackReach = 0.30f;
-        /// <summary>Dev builds: <c>--hair-no-stack</c> leaves every card the sway B225 gave it (before pictures).</summary>
-        private static readonly bool StackRuleOff = BuildFlavor.IsDev && GameSettings.Flag("hair-no-stack");
+        /// <summary>
+        /// Lane B227: the stack rule is off. It closes the cap's own tear, but the long cards lying over the cap keep
+        /// their full sway and open larger ones: with sway on, the back of HD Yuna's hair (hiku08, close-up from behind)
+        /// is darker than at rest over 177 pixels by more than 20 without the rule and over 746 with it. A dev build
+        /// starts it with <c>--hair-stack</c>; tests force it (<see cref="StackRuleForced"/>). The seam needs one
+        /// amplitude for a position shared by overlapping cards, not a factor per card.
+        /// </summary>
+        internal static bool? StackRuleForced;
+        private static readonly bool StackRuleDev = BuildFlavor.IsDev && GameSettings.Flag("hair-stack");
+        internal static bool StackRuleOn => StackRuleForced ?? StackRuleDev;
 
         /// <summary>
         /// Clones <paramref name="source"/> (unless <paramref name="mutateInPlace"/> is true) and writes smooth
@@ -848,7 +856,7 @@ namespace FFXU.Runtime.Looks.Hair
             int[] vertexOwner)
         {
             int scaled = 0;
-            if (StackRuleOff) return scaled;
+            if (!StackRuleOn) return scaled;
             for (int ci = 0; ci < cards.Count; ci++)
             {
                 var c = cards[ci];
