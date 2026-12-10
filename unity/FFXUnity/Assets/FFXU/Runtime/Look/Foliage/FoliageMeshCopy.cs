@@ -16,6 +16,11 @@ namespace FFXU.Runtime.Looks.Foliage
     /// snapshot is released on the main thread (<see cref="Release"/>: Unity refuses MeshDataArray.Dispose from any
     /// other thread), as soon as the worker has read it. A mesh with a submesh that is not triangles is left to
     /// <see cref="ReadOnMainThread"/>, as is every mesh with <c>--foliage-mesh-read=main</c>.
+    /// <para>An attribute with fewer components than the value read (one texture coordinate, say) gives 0 for the
+    /// rest, as the Mesh API does; the bytes there are the next attribute's, or on the last vertex nobody's, and the
+    /// first version read them (its review, lane B215). Signed-byte normals are the one value not quite value for
+    /// value: Mesh.normals multiplies the byte by the float nearest 1/127 and this divides by 127, one float step
+    /// apart for 12 of the 136 bytes of one test mesh. The rooms measured keep every attribute as Float32.</para>
     /// </summary>
     internal class FoliageMeshCopy
     {
@@ -304,7 +309,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private static Vector3 ReadVector3(ReadOnlySpan<byte> view, int at, VertexAttributeFormat format, int dimension)
         {
             if (format == VertexAttributeFormat.Float32 && dimension == 3) return MemoryMarshal.Read<Vector3>(view.Slice(at, 12));
-            return new Vector3(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format),
+            return new Vector3(ReadComponent(view, at, 0, format), dimension > 1 ? ReadComponent(view, at, 1, format) : 0f,
                 dimension > 2 ? ReadComponent(view, at, 2, format) : 0f);
         }
 
@@ -312,7 +317,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private static Color ReadColour(ReadOnlySpan<byte> view, int at, VertexAttributeFormat format, int dimension)
         {
             if (format == VertexAttributeFormat.Float32 && dimension == 4) return MemoryMarshal.Read<Color>(view.Slice(at, 16));
-            return new Color(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format),
+            return new Color(ReadComponent(view, at, 0, format), dimension > 1 ? ReadComponent(view, at, 1, format) : 0f,
                 dimension > 2 ? ReadComponent(view, at, 2, format) : 0f,
                 dimension > 3 ? ReadComponent(view, at, 3, format) : 1f);
         }
@@ -321,7 +326,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private static Vector2 ReadVector2(ReadOnlySpan<byte> view, int at, VertexAttributeFormat format, int dimension)
         {
             if (format == VertexAttributeFormat.Float32 && dimension == 2) return MemoryMarshal.Read<Vector2>(view.Slice(at, 8));
-            return new Vector2(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format));
+            return new Vector2(ReadComponent(view, at, 0, format), dimension > 1 ? ReadComponent(view, at, 1, format) : 0f);
         }
 
         /// <summary>Bytes in one component of a vertex attribute format.</summary>
