@@ -2680,8 +2680,10 @@ namespace FFXU.Runtime.DebugTools
         private string? QueryWarpRefusal(int map, int entrance)
         {
             if (WarpCheckOverride != null) return WarpCheckOverride(map, entrance);
-            var game = GameHost.Instance?.Game;
-            if (game == null) return "game is not running";
+            var host = GameHost.Instance;
+            var game = host?.Game;
+            if (host?.GameStopped == true || (game != null && !game.IsRunning)) return UI.GameStoppedRules.StoppedLabel;
+            if (game == null) return "Game is not running";
             return game.MapJumpRefusal(map, entrance);
         }
 
