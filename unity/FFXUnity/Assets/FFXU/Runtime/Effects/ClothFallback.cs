@@ -134,6 +134,63 @@ namespace FFXU.Runtime.Effects
         internal const float CollisionMargin = 0.08f;
         /// <summary>An edge longer than this times its rest (or skinned) length counts as stretched in the diagnostics.</summary>
         internal const float StretchedRatio = 1.3f;
+        /// <summary>Lane B208: coincident UV/normal seam vertices closer than this (bind units) are stitched across split components.</summary>
+        internal const float SeamWeldBind = 0.02f;
+        /// <summary>Lane B208: unpinned sub-components within this gap (bind units) of a pinned component are bridged instead of auto-pinned in mid-air.</summary>
+        internal const float SeamBridgeBind = 0.15f;
+        /// <summary>Lane B208: continuous pull rate (1/s) toward the skinned pose at full <see cref="ClothParams.SkinRetention"/>.</summary>
+        internal const float SkinRetentionRate = 18f;
+
+        /// <summary>
+        /// Lane B208: per-surface cloth parameters derived from the game's PS2 <c>.chr</c> strand data
+        /// (<see cref="FromStrand"/>) or <see cref="Default"/> when no <c>.chr</c> data is available.
+        /// </summary>
+        internal struct ClothParams
+        {
+            /// <summary>Continuous damping rate (1/s) relative to anchor pin: -30 * ln(damp).</summary>
+            public float FollowDamping;
+            /// <summary>Terminal downward fall speed under gravity (bind units/s): 60 * (grav / 1000) / (1 - damp).</summary>
+            public float TerminalGravity;
+            /// <summary>Air drag on absolute motion (1/s).</summary>
+            public float AirDamping;
+            /// <summary>Edge compression stiffness in [0, 1] from (minRods + fixRods) / totalRods.</summary>
+            public float CompressStiffness;
+            /// <summary>Soft skin-retention factor in [0, 1] from bone anchors and fixed-point fraction.</summary>
+            public float SkinRetention;
+
+            internal static readonly ClothParams Default = new ClothParams
+            {
+                FollowDamping = ClothFallback.FollowDamping,
+                TerminalGravity = GravityBind / ClothFallback.FollowDamping,
+                AirDamping = ClothFallback.AirDamping,
+                CompressStiffness = 1f,
+                SkinRetention = 0f,
+            };
+
+            internal static ClothParams FromStrand(Interop.ClothStrandParam s)
+            {
+                float damp = Mathf.Clamp(s.damping, 0.05f, 0.92f);
+                float follow = -30f * Mathf.Log(damp);
+                // Cap terminal fall speed so PBD does not introduce steady-state gravity sag on long chains while
+                // preserving the relative gravity scaling across strands (0 -> weightless, 1000 -> ~24 bind units/s).
+                float vTerm = s.gravity <= 0f ? 0f : Mathf.Min(24f, 18f * (s.gravity / 1000f) / Mathf.Max(0.25f, 1f - damp));
+                int totalRods = s.maxRods + s.minRods + s.fixRods;
+                float compress = totalRods > 0 ? Mathf.Clamp01((s.minRods + s.fixRods) / (float)totalRods) : 0.35f;
+                int freePts = Math.Max(1, s.totalPts - s.fixedPts);
+                float anchorFrac = Mathf.Clamp01(s.anchors / (float)freePts);
+                float fixedFrac = s.totalPts > 0 ? Mathf.Clamp01(s.fixedPts / (float)s.totalPts) : 0f;
+                float anchorPull = Mathf.Clamp01((anchorFrac - 0.10f) / 0.40f);
+                float fixedPull = Mathf.Clamp01((fixedFrac - 0.55f) / 0.30f);
+                return new ClothParams
+                {
+                    FollowDamping = follow,
+                    TerminalGravity = vTerm,
+                    AirDamping = ClothFallback.AirDamping,
+                    CompressStiffness = compress,
+                    SkinRetention = Mathf.Max(anchorPull, fixedPull),
+                };
+            }
+        }
 
         private static HashSet<string> ParseForced(string? arg)
         {
@@ -169,6 +226,8 @@ namespace FFXU.Runtime.Effects
             public int[] Anchor = Array.Empty<int>();
             public float[] TetherLen = Array.Empty<float>();
             public int Used, Free, Pins, AutoPins;
+            /// <summary>Lane B208: count of trailing seam-stitch edges appended after triangle edges.</summary>
+            public int StitchEdges;
             /// <summary>Distinct bones the slots are skinned to.</summary>
             public int[] Bones = Array.Empty<int>();
             /// <summary>Per slot for the Burst step: bit 0 used, bit 1 pinned (built once).</summary>
@@ -237,6 +296,9 @@ namespace FFXU.Runtime.Effects
             }
             for (int s = 0; s < count; s++) if (t.Rep[s] >= 0) t.Used++;
             if (t.Used == 0) return null;
+            int meshEdges = ea.Count;
+            StitchSeams(t, edges, ea, eb);
+            t.StitchEdges = ea.Count - meshEdges;
             t.EdgeA = ea.ToArray();
             t.EdgeB = eb.ToArray();
             t.EdgeLen = new float[t.EdgeA.Length];
@@ -258,6 +320,123 @@ namespace FFXU.Runtime.Effects
             bones.CopyTo(t.Bones);
             Array.Sort(t.Bones);
             return t;
+        }
+
+        /// <summary>
+        /// Lane B208: reconnects HD cloth submeshes split across UV/normal seams or small chain-link gaps
+        /// (e.g. Lulu's 4 long braids, Yuna's tassels, Auron's strap) before <see cref="PinUnanchoredPieces"/> runs,
+        /// so split unpinned pieces hang from their true root pins instead of being auto-pinned in mid-air.
+        /// </summary>
+        private static void StitchSeams(Topology t, HashSet<long> edges, List<int> ea, List<int> eb)
+        {
+            int n = t.Count;
+            var used = new List<int>(t.Used);
+            for (int s = 0; s < n; s++) if (t.Rep[s] >= 0) used.Add(s);
+            if (used.Count < 2) return;
+
+            void AddEdge(int a, int b)
+            {
+                if (a == b) return;
+                long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                if (!edges.Add(key)) return;
+                ea.Add(a); eb.Add(b);
+            }
+
+            // Pass 1: label initial connected components from triangle edges and weld coincident/near-coincident
+            // vertices (< SeamWeldBind) that belong to different components.
+            var parent = new int[n];
+            for (int i = 0; i < n; i++) parent[i] = i;
+            int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            void Union(int a, int b) { int ra = Find(a), rb = Find(b); if (ra != rb) parent[ra] = rb; }
+            for (int e = 0; e < ea.Count; e++) Union(ea[e], eb[e]);
+            var initComp = new int[n];
+            for (int i = 0; i < n; i++) initComp[i] = Find(i);
+
+            float weldSq = SeamWeldBind * SeamWeldBind;
+            for (int i = 0; i < used.Count; i++)
+            {
+                int a = used[i];
+                int ca = initComp[a];
+                Vector3 pa = t.Rest[a];
+                for (int j = i + 1; j < used.Count; j++)
+                {
+                    int b = used[j];
+                    if (ca == initComp[b]) continue;
+                    if ((pa - t.Rest[b]).sqrMagnitude <= weldSq)
+                    {
+                        AddEdge(a, b);
+                        Union(a, b);
+                    }
+                }
+            }
+
+            // Pass 2: iteratively bridge any remaining unpinned component within SeamBridgeBind of the pinned graph.
+            var hasPin = new bool[n];
+            for (int i = 0; i < used.Count; i++)
+                if (t.Pinned[used[i]]) hasPin[Find(used[i])] = true;
+            bool anyPinned = false;
+            for (int i = 0; i < used.Count; i++) if (hasPin[Find(used[i])]) { anyPinned = true; break; }
+            if (!anyPinned) return;
+
+            var pinnedSlots = new List<int>(used.Count);
+            var unpinnedByRoot = new Dictionary<int, List<int>>();
+            while (true)
+            {
+                pinnedSlots.Clear();
+                unpinnedByRoot.Clear();
+                for (int i = 0; i < used.Count; i++)
+                {
+                    int s = used[i];
+                    int r = Find(s);
+                    if (hasPin[r]) pinnedSlots.Add(s);
+                    else
+                    {
+                        if (!unpinnedByRoot.TryGetValue(r, out var list)) unpinnedByRoot[r] = list = new List<int>();
+                        list.Add(s);
+                    }
+                }
+                if (unpinnedByRoot.Count == 0) break;
+
+                int bestRoot = -1;
+                float bestSq = SeamBridgeBind * SeamBridgeBind;
+                foreach (var kv in unpinnedByRoot)
+                {
+                    var list = kv.Value;
+                    float compSq = float.MaxValue;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Vector3 pu = t.Rest[list[i]];
+                        for (int j = 0; j < pinnedSlots.Count; j++)
+                        {
+                            float d2 = (pu - t.Rest[pinnedSlots[j]]).sqrMagnitude;
+                            if (d2 < compSq) compSq = d2;
+                        }
+                    }
+                    if (compSq <= bestSq) { bestSq = compSq; bestRoot = kv.Key; }
+                }
+                if (bestRoot < 0) break;
+
+                float band = Mathf.Max(Mathf.Sqrt(bestSq) * 1.5f, 0.05f);
+                float bandSq = band * band;
+                var bridgeComp = unpinnedByRoot[bestRoot];
+                int added = 0;
+                for (int i = 0; i < bridgeComp.Count; i++)
+                {
+                    int u = bridgeComp[i];
+                    Vector3 pu = t.Rest[u];
+                    int nearest = -1;
+                    float nearSq = bandSq;
+                    for (int j = 0; j < pinnedSlots.Count; j++)
+                    {
+                        int v = pinnedSlots[j];
+                        float d2 = (pu - t.Rest[v]).sqrMagnitude;
+                        if (d2 <= nearSq) { nearSq = d2; nearest = v; }
+                    }
+                    if (nearest >= 0) { AddEdge(u, nearest); Union(u, nearest); added++; }
+                }
+                if (added == 0) break;
+                hasPin[Find(bridgeComp[0])] = true;
+            }
         }
 
         /// <summary>
@@ -455,6 +634,8 @@ namespace FFXU.Runtime.Effects
             public Capsule[] Capsules = Array.Empty<Capsule>();
             /// <summary>Per capsule, the radius this surface collides with (shrunk to clear its free slots' bind pose; 0: none).</summary>
             public float[] CapsuleRadius = Array.Empty<float>();
+            /// <summary>Lane B208: per-surface simulation parameters from the game's PS2 <c>.chr</c> strand (or <see cref="ClothParams.Default"/>).</summary>
+            public ClothParams Params = ClothParams.Default;
             public Vector3[] X = Array.Empty<Vector3>(), V = Array.Empty<Vector3>(), P = Array.Empty<Vector3>();
             public Vector3[] Skin = Array.Empty<Vector3>(), SkinPrev = Array.Empty<Vector3>();
             public Matrix4x4[] SkinM = Array.Empty<Matrix4x4>();
@@ -568,6 +749,7 @@ namespace FFXU.Runtime.Effects
 
         private static readonly Dictionary<(Mesh Mesh, int Submesh, int Uv, int First, int Count), Topology?> Topologies = new();
         private static readonly Dictionary<(Mesh Mesh, ulong ClothMask), Capsule[]> Bodies = new();
+        private static readonly Dictionary<string, Dictionary<(int Model, int Strand), ClothParams>> ModelParams = new(StringComparer.OrdinalIgnoreCase);
         private static readonly List<Vector3> VertScratch = new();
         private static readonly List<Vector2> UvScratch = new();
         private static readonly List<Color> ColourScratch = new();
@@ -575,10 +757,35 @@ namespace FFXU.Runtime.Effects
         private static readonly HashSet<Mesh> WarnedUnreadable = new();
 
         /// <summary>
+        /// Lane B208: resolves the game's per-strand cloth parameters for <paramref name="modelName"/> at
+        /// (<paramref name="ps2Model"/>, <paramref name="ps2Piece"/> % 100), cached once per model name.
+        /// </summary>
+        internal static ClothParams ResolveParams(Interop.FfxGame? game, string? modelName, int ps2Model, int ps2Piece)
+        {
+            if (game == null || string.IsNullOrEmpty(modelName)) return ClothParams.Default;
+            if (!ModelParams.TryGetValue(modelName!, out var byStrand))
+            {
+                byStrand = new Dictionary<(int, int), ClothParams>();
+                var list = game.ClassicClothParams(modelName!);
+                for (int i = 0; i < list.Length; i++)
+                    byStrand[(list[i].model, list[i].strand)] = ClothParams.FromStrand(list[i]);
+                ModelParams[modelName!] = byStrand;
+            }
+            int strand = ps2Piece >= 0 ? ps2Piece % 100 : ps2Piece;
+            return byStrand.TryGetValue((ps2Model, strand), out var p) ? p : ClothParams.Default;
+        }
+
+        /// <summary>
         /// The state that drives <paramref name="item"/> this frame, built or rebuilt when the renderer's mesh changed;
         /// null when the surface cannot be driven (no readable mesh, or no free slot).
         /// </summary>
-        internal static State? Prepare(ClothView.Binding item, List<ClothView.Binding> modelCloth)
+        internal static State? Prepare(
+            ClothView.Binding item,
+            List<ClothView.Binding> modelCloth,
+            Interop.FfxGame? game = null,
+            string? paramModel = null,
+            int paramPs2Model = -1,
+            int paramPs2Piece = -1)
         {
             var renderer = item.Renderer;
             if (renderer == null) return null;
@@ -586,7 +793,12 @@ namespace FFXU.Runtime.Effects
             Mesh? mesh = smr != null ? smr.sharedMesh : renderer.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
             var st = item.Fallback ??= new State();
             if (mesh == null) return null;
-            if (ReferenceEquals(st.Source, mesh) && st.Topo != null && !st.Broken) return st;
+            if (ReferenceEquals(st.Source, mesh) && st.Topo != null && !st.Broken)
+            {
+                if (game != null && !string.IsNullOrEmpty(paramModel))
+                    st.Params = ResolveParams(game, paramModel, paramPs2Model >= 0 ? paramPs2Model : item.Surface.Model, paramPs2Piece >= 0 ? paramPs2Piece : item.Surface.Piece);
+                return st;
+            }
             if (ReferenceEquals(st.Source, mesh) && st.Broken) return null;
             st.Source = mesh;
             st.Running = false;
@@ -607,6 +819,7 @@ namespace FFXU.Runtime.Effects
             }
             if (topo == null || topo.Free == 0) return null;
             st.Topo = topo;
+            st.Params = ResolveParams(game, paramModel, paramPs2Model >= 0 ? paramPs2Model : item.Surface.Model, paramPs2Piece >= 0 ? paramPs2Piece : item.Surface.Piece);
             if (smr != null)
             {
                 st.Bones = smr.bones;
@@ -647,6 +860,7 @@ namespace FFXU.Runtime.Effects
         {
             Topologies.Clear();
             Bodies.Clear();
+            ModelParams.Clear();
             WarnedUnreadable.Clear();
             ClothFallbackJob.Dispose();
         }
@@ -855,7 +1069,7 @@ namespace FFXU.Runtime.Effects
         /// warp or a non-finite result starts again: from the game's last positions when they are at most
         /// <paramref name="gameGap"/> updates old, otherwise from the bind pose settled under gravity.
         /// </summary>
-        internal static void Advance(State st, float dt, bool snap, uint update = 0, uint gameGap = 3)
+        internal static void Advance(State st, float dt, bool snap, uint update = 0, uint gameGap = 3, int room = 0)
         {
             var t = st.Topo!;
             st.Snapped = false;
@@ -872,13 +1086,13 @@ namespace FFXU.Runtime.Effects
             }
             if (snap || !st.Running)
             {
-                Start(st, update, gameGap);
+                Start(st, update, gameGap, room);
                 st.Snapped = true;
             }
             else if (dt > 0f)
             {
                 Integrate(st, StepSeconds(dt), false);
-                if (!AllFinite(st)) { Start(st, update, 0); st.Snapped = true; }
+                if (!AllFinite(st)) { Start(st, update, 0, room); st.Snapped = true; }
             }
             else
             {
@@ -890,28 +1104,23 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// After <see cref="ClothFallbackJob.Run"/> skinned (and, unless it had to start, stepped) the surface: a start
-        /// (first frame, cut, warp, non-finite) runs here as in <see cref="Advance"/>; otherwise the job's diagnostics.
+        /// After <see cref="ClothFallbackJob.Run"/> skinned and stepped (or Burst-settled on start/cut/warp/non-finite)
+        /// the surface: records state flags and copies the job's diagnostics. No managed settle runs here (lane B208).
         /// </summary>
         internal static void AfterJob(State st, ClothFallbackJob.Result r, bool start, uint update, bool fresh = false, int room = 0)
         {
             var t = st.Topo!;
-            st.Snapped = false;
-            st.MaxSlip = 0f;
-            if (start || (r.Status & (ClothFallbackJob.NeedsStart | ClothFallbackJob.NotFinite)) != 0)
-            {
-                st.PinMove = r.PinMove;
-                // fresh: the surface comes back from off screen; the game's texels may be from long ago and elsewhere,
-                // so only this update's are used (otherwise it settles from the skin of this frame)
-                Start(st, update, (r.Status & ClothFallbackJob.NotFinite) != 0 || fresh ? 0u : 3u, room);
-                st.Snapped = true;
-                st.HasSkinPrev = true;
-                Array.Copy(st.Skin, st.SkinPrev, t.Count);
-                Measure(st);
-                return;
-            }
+            bool started = start || (r.Status & ClothFallbackJob.Started) != 0;
+            st.Snapped = started;
+            if (started) st.StartedFromGame = (r.Status & ClothFallbackJob.StartedFromGame) != 0;
+            st.Running = true;
+            st.HasSkinPrev = true;
             Array.Copy(st.Skin, st.SkinPrev, t.Count);
-            st.MaxStretch = r.MaxStretch; st.MaxSpeed = r.MaxSpeed; st.MaxSlip = r.MaxSlip; st.Edges = r.Edges; st.Stretched = r.Stretched;
+            st.MaxStretch = r.MaxStretch;
+            st.MaxSpeed = r.MaxSpeed;
+            st.MaxSlip = started ? 0f : r.MaxSlip;
+            st.Edges = r.Edges;
+            st.Stretched = r.Stretched;
             st.PinMove = r.PinMove;
         }
 
@@ -932,22 +1141,29 @@ namespace FFXU.Runtime.Effects
             // from the game's positions a few steps reconcile them; from the bind pose the cloth must fall first
             int steps = fromGame ? 4 : SettleSteps;
             for (int s = 0; s < steps; s++) Integrate(st, 1f / 30f, true);
-            for (int i = 0; i < t.Count; i++) st.V[i] = Vector3.zero;
+            // remove residual per-step gravity sag on the initial drawn frame while respecting capsules
+            for (int i = 0; i < t.Count; i++) st.P[i] = t.Rep[i] >= 0 && t.Pinned[i] ? st.Skin[i] : st.X[i];
+            for (int it = 0; it < 4; it++) { Collide(st); Edges(st); Tether(st, 1f); }
+            for (int i = 0; i < t.Count; i++) { if (t.Rep[i] >= 0) st.X[i] = st.P[i]; st.V[i] = Vector3.zero; }
             if (!AllFinite(st)) { for (int i = 0; i < t.Count; i++) { st.X[i] = st.Skin[i]; st.V[i] = Vector3.zero; } }
         }
 
         private static void Integrate(State st, float dt, bool settle)
         {
             var t = st.Topo!;
+            var cp = st.Params;
             int n = t.Count;
             float scale = st.Scale;
-            int steps = Substeps(dt);
+            int steps = settle ? 1 : Substeps(dt);
             float h = dt / steps;
-            Vector3 g = Vector3.down * (GravityBind * scale);
-            float follow = Mathf.Exp(-(settle ? 12f : FollowDamping) * h);
-            float air = Mathf.Exp(-AirDamping * h);
+            float damp = settle ? Mathf.Max(12f, cp.FollowDamping) : cp.FollowDamping;
+            float follow = Mathf.Exp(-damp * h);
+            float air = Mathf.Exp(-cp.AirDamping * h);
+            Vector3 gStep = Vector3.down * (cp.TerminalGravity * scale * (1f - follow));
+            float skinK = cp.SkinRetention > 0f ? 1f - Mathf.Exp(-cp.SkinRetention * SkinRetentionRate * h) : 0f;
             float maxSpeed = MaxSpeedBind * scale;
             float invDt = settle ? 0f : 1f / dt;
+            int iters = settle ? 6 : Iterations;
             for (int s = 0; s < steps; s++)
             {
                 float a = settle ? 1f : (s + 1f) / steps;
@@ -957,14 +1173,19 @@ namespace FFXU.Runtime.Effects
                     if (t.Pinned[i]) { st.P[i] = Vector3.LerpUnclamped(st.SkinPrev[i], st.Skin[i], a); continue; }
                     int an = t.Anchor[i];
                     Vector3 va = an >= 0 ? (st.Skin[an] - st.SkinPrev[an]) * invDt : Vector3.zero;
-                    Vector3 v = st.V[i] + g * h;
-                    v = (va + (v - va) * follow) * air;
+                    Vector3 v = (va + (st.V[i] - va) * follow + gStep) * air;
                     float sp = v.sqrMagnitude;
                     if (sp > maxSpeed * maxSpeed) v *= maxSpeed / Mathf.Sqrt(sp);
                     st.V[i] = v;
-                    st.P[i] = st.X[i] + v * h;
+                    Vector3 p = st.X[i] + v * h;
+                    if (skinK > 0f)
+                    {
+                        Vector3 target = Vector3.LerpUnclamped(st.SkinPrev[i], st.Skin[i], a);
+                        p += (target - p) * skinK;
+                    }
+                    st.P[i] = p;
                 }
-                for (int it = 0; it < Iterations; it++)
+                for (int it = 0; it < iters; it++)
                 {
                     Edges(st);
                     Tether(st, a);
@@ -997,6 +1218,7 @@ namespace FFXU.Runtime.Effects
         {
             var t = st.Topo!;
             float scale = st.Scale;
+            float comp = st.Params.CompressStiffness;
             for (int e = 0; e < t.EdgeA.Length; e++)
             {
                 int ia = t.EdgeA[e], ib = t.EdgeB[e];
@@ -1006,7 +1228,13 @@ namespace FFXU.Runtime.Effects
                 Vector3 d = st.P[ib] - st.P[ia];
                 float len = d.magnitude;
                 if (len < 1e-7f) continue;
-                float k = (len - t.EdgeLen[e] * scale) / (len * wsum);
+                float err = len - t.EdgeLen[e] * scale;
+                if (err < 0f)
+                {
+                    if (comp <= 0f) continue;
+                    err *= comp;
+                }
+                float k = err / (len * wsum);
                 st.P[ia] += d * (wa * k);
                 st.P[ib] -= d * (wb * k);
             }
