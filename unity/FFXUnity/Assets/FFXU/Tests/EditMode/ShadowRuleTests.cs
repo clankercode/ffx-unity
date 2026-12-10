@@ -493,7 +493,8 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void CharacterGlassNeitherCastsNorReceivesWhileOpaqueCharacterDoes()
         {
-            // lane B40 (rikku-goggles) + lane R7 (shadows): blended glass lenses stay off while opaque characters cast/receive
+            // lane B40 (rikku-goggles) + lane R7 (shadows) + lane B225 (hair-blend): opaque characters cast and receive;
+            // a blended character card (a lens, hair) receives with its body and casts none
             var shader = Resources.Load<Shader>("ClassicCharacter");
             Assert.IsNotNull(shader);
             var opaque = new Material(shader);
@@ -510,7 +511,7 @@ namespace FFXU.Tests.EditMode
                 glass.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
                 glass.EnableKeyword("FFX_CHAR_GLASS");
                 ShadowSettings.Material(glass, "chr");
-                Assert.That(glass.GetFloat("_ShadowReceive"), Is.EqualTo(0));
+                Assert.That(glass.GetFloat("_ShadowReceive"), Is.EqualTo(1));
                 Assert.IsFalse(glass.GetShaderPassEnabled("ShadowCaster"));
             }
             finally

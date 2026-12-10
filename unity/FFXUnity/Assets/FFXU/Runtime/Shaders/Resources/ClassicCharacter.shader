@@ -1,7 +1,7 @@
 // Ported from gd-ffx (https://github.com/yutamago/gd-ffx, commit dc64581), godot/src/ClassicMaterials.cs.
 // Copyright (c) the gd-ffx contributors. Licensed under MIT OR Apache-2.0
 // (see THIRD-PARTY-NOTICES.md). Changes for Unity: URP depth and forward passes;
-// a blended glass variant (lane B40).
+// a blended character output (lane B40's glass lenses, lane B225's cards: hair, fringes).
 Shader "FFXU/Classic/Character"
 {
     Properties
@@ -78,7 +78,8 @@ Shader "FFXU/Classic/Character"
             #pragma target 3.5
             #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
 
-            // lane B40: the game's blended glass variant (ALPHA_ENABLED with SPECULAR_SUGIMOTO, a goggle lens)
+            // lane B225: a character card is blended with its own alpha (every blended pass: hair, fringes, and lane
+            // B40's glass lenses, ALPHA_ENABLED with SPECULAR_SUGIMOTO; coverage passes emulated by blending)
             #pragma multi_compile_local _ FFX_CHAR_GLASS
             #define FFX_CHARACTER 1
             #include "../ClassicSurface.hlsl"
