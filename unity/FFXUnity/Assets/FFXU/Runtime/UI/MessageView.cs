@@ -98,23 +98,12 @@ namespace FFXU.Runtime.UI
             _party = root.Q("battle-party");
             if (_party != null)
                 _party.RegisterCallback<GeometryChangedEvent>(_ => PlaceShown());
-            // lane B154: the band follows F7 at once, also while the game is paused (no window update to sync it then)
-            FFXU.Runtime.Looks.LiveLook.Changed += OnLook;
+            // lane B216: the view does not follow the look: bare lines are drawn the same in Classic and Remastered
+            // (B154's LiveLook.Changed listener is gone), so F7 has nothing to restyle here
             // lane B154: a resize re-anchors every window (Window.Place on the root's geometry change); the bare lines'
             // separation is redone after those, from the new places, also while the game is held (no window update)
             root.RegisterCallback<GeometryChangedEvent>(_ => root.schedule.Execute(SeparateBare));
         }
-
-        private void OnLook(bool classic)
-        {
-            SyncBands();
-            // lane B167: a bare name tag's Remastered gap (BareNameGap) comes and goes with the look, without an update
-            foreach (var w in _windows.Values)
-                if (w.Shown && w.Bare) w.Place();
-        }
-
-        /// <summary>Lane B154: stops following the look (the Ui going away).</summary>
-        internal void Dispose() => FFXU.Runtime.Looks.LiveLook.Changed -= OnLook;
 
         /// <summary>Tests (lane B200): whether the window is drawn in the heavy style, and its fill's text.</summary>
         internal bool HeavyForTest(int id, out string fill)
@@ -143,7 +132,7 @@ namespace FFXU.Runtime.UI
         internal bool BandShownForTest(int id) =>
             _windows.TryGetValue(id, out var w) && w.Band.style.display.value == DisplayStyle.Flex;
 
-        /// <summary>Lane B154: every window's band shown or hidden for the current look (<see cref="BandWanted"/>).</summary>
+        /// <summary>Lane B154: every window's band shown or hidden for the "Subtitle background" setting (<see cref="BandWanted"/>).</summary>
         internal void SyncBands()
         {
             foreach (var w in _windows.Values) w.SyncBand();
@@ -152,14 +141,14 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// For the checks (lane B216): how every shown bare line is drawn now, in the look of the moment: the look, the
         /// room a right-anchored bare name tag keeps (<see cref="BareNameGap"/>), and per window the heavy style, the
-        /// body's font and stroke, the fill, the band and the panel's box. A Classic and a Remastered line of one text
-        /// must read the same but for <c>look</c>.
+        /// body's font and stroke, the fill, the band and the panel's box. The line of one text must read the same in
+        /// Classic and in Remastered but for <c>look</c>: nothing here depends on it.
         /// </summary>
         internal string BareStyleForTest()
         {
             var b = new System.Text.StringBuilder(160);
             b.Append("look ").Append(FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered")
-                .Append(" name-gap ").Append(BareNameGap(true, 3, RemasteredLook()).ToString("0.#", CultureInfo.InvariantCulture));
+                .Append(" name-gap ").Append(BareNameGap(true, 3).ToString("0.#", CultureInfo.InvariantCulture));
             foreach (var w in _windows.Values)
             {
                 if (!w.Shown || !w.Bare) continue;
@@ -278,12 +267,12 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Lane B167 (Remastered only): the room a bare name tag the script puts by its right edge (anchors 2 and 3, the
-        /// blitzball names left of their stat rows) keeps from the point, so a name ("グラーブ") doesn't touch the row's
-        /// first digit. Sideways only: the tag stays on its row. Classic draws it where the game does.
+        /// Lane B167: the room a bare name tag the script puts by its right edge (anchors 2 and 3, the blitzball names
+        /// left of their stat rows) keeps from the point, so a name ("グラーブ") doesn't touch the row's first digit.
+        /// Sideways only: the tag stays on its row. Lane B216: in both looks (it was Remastered's only).
         /// </summary>
-        internal static float BareNameGap(bool bare, int anchor, bool remastered) =>
-            bare && remastered && (anchor == 2 || anchor == 3) ? BareNameGapPoints : 0f;
+        internal static float BareNameGap(bool bare, int anchor) =>
+            bare && (anchor == 2 || anchor == 3) ? BareNameGapPoints : 0f;
 
         internal const float BareNameGapPoints = 6f;
 
@@ -953,16 +942,17 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Lane B154: whether bare lines get their soft band. Lane B184: only when the player asks for it (Settings ›
-        /// Interface › "Subtitle background", off by default), and never in Classic (the game's own bare text).
+        /// Interface › "Subtitle background", off by default). Lane B216: the setting is the whole rule, in both looks
+        /// (Classic never had the band before).
         /// </summary>
-        internal static bool BandRule(bool classic, bool setting) => setting && !classic;
+        internal static bool BandRule(bool setting) => setting;
 
         /// <summary>
         /// Lane B200: whether a line is drawn in the heavy style (Lato Bold, a dark stroke outside the glyph only, no
-        /// shadow): every bare line (subtitles, prompts, names, battle lines) in the Remastered look, with or without the
-        /// band. Classic keeps the game's own look of them (B184's semibold, outlined and shadowed text).
+        /// shadow): every bare line (subtitles, prompts, names, battle lines), with or without the band. Lane B216: in
+        /// both looks (Classic kept B184's semibold, outlined and shadowed text before).
         /// </summary>
-        internal static bool HeavyStyle(bool bare, bool classic) => bare && !classic;
+        internal static bool HeavyStyle(bool bare) => bare;
 
         /// <summary>
         /// Review of lane B200: strips <c>&lt;mark...&gt;</c> and <c>&lt;/mark&gt;</c> tags for the heavy stroke layer so
@@ -995,13 +985,7 @@ namespace FFXU.Runtime.UI
             return sb.ToString();
         }
 
-        internal static Func<bool> BandWanted = () => BandRule(FFXU.Runtime.Looks.LiveLook.Classic, SubtitleBackground);
-
-        /// <summary>
-        /// Lane B184: the Remastered look of a bare line for the name-gap rule (<see cref="BareNameGap"/>), which is the
-        /// look's, not the band's: the gap stays when the band is off.
-        /// </summary>
-        private static bool RemasteredLook() => !FFXU.Runtime.Looks.LiveLook.Classic;
+        internal static Func<bool> BandWanted = () => BandRule(SubtitleBackground);
 
         private static Texture2D? _bandTexture;
 
@@ -1366,8 +1350,9 @@ namespace FFXU.Runtime.UI
                 + $" lines {(r.GameRows != null ? "yes" : "no")}";
         }
 
-        /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the Remastered band), for
-        /// the contrast check on scenes where no line is spoken (developer saves open at a save sphere).</param>
+        /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the band when Settings ›
+        /// Interface › "Subtitle background" is on), for the contrast check on scenes where no line is spoken (developer
+        /// saves open at a save sphere).</param>
         internal void ShowForTest(string text, int x, int y, bool bare = false)
         {
             _testLine = text; _testX = x; _testY = y; _testBare = bare;
@@ -1464,12 +1449,12 @@ namespace FFXU.Runtime.UI
             }
 
             /// <summary>
-            /// Lane B200: the white glyphs of a Remastered bare line, a copy of <see cref="Body"/> laid over it. UI
-            /// Toolkit centres <c>-unity-text-outline</c> on the glyph's edge, so B184's outline ate half its width out
-            /// of every stem (the owner, genk13 at 3440×1440, UI scale 0.8: "Subtitles aren't clear enough ... stroke
-            /// is okay but should only be outside. no shadow"). In the heavy style the body draws the stroke alone (a
-            /// dark face with a dark outline: the glyph grown by half the outline) and this label draws the full
-            /// glyph on top, so the stroke shows only outside it.
+            /// Lane B200: the white glyphs of a bare line, a copy of <see cref="Body"/> laid over it. UI Toolkit centres
+            /// <c>-unity-text-outline</c> on the glyph's edge, so B184's outline ate half its width out of every stem
+            /// (the owner, genk13 at 3440×1440, UI scale 0.8: "Subtitles aren't clear enough ... stroke is okay but
+            /// should only be outside. no shadow"). In the heavy style the body draws the stroke alone (a dark face with
+            /// a dark outline: the glyph grown by half the outline) and this label draws the full glyph on top, so the
+            /// stroke shows only outside it. Lane B216: in both looks.
             /// </summary>
             internal readonly Label Fill;
             /// <summary>Lane B200: drawn in the heavy style (<see cref="HeavyStyle"/>): bold, stroke outside, no shadow.</summary>
@@ -1493,13 +1478,12 @@ namespace FFXU.Runtime.UI
             private string _rawBody = "", _strokeBody = "";
 
             /// <summary>
-            /// Lane B200: the bare line's style for the look: Remastered draws the heavy style (Lato Bold, the stroke
-            /// outside the glyph, no shadow); Classic keeps B184's (Lato Semibold, centred outline, soft shadow); a
-            /// window with a plate inherits the UI's Lato Regular.
+            /// Lane B200: the bare line's style: the heavy style (Lato Bold, the stroke outside the glyph, no shadow),
+            /// in both looks (lane B216); a window with a plate inherits the UI's Lato Regular.
             /// </summary>
             private void SyncStyle()
             {
-                bool heavy = HeavyStyle(Bare, FFXU.Runtime.Looks.LiveLook.Classic);
+                bool heavy = HeavyStyle(Bare);
                 if (heavy == Heavy && Bare == _styledBare && _styled) return;
                 _styled = true;
                 _styledBare = Bare;
@@ -1507,16 +1491,16 @@ namespace FFXU.Runtime.UI
                 Panel.EnableInClassList("message-heavy", heavy);
                 Ui.Show(Fill, heavy);
                 Body.style.unityFontDefinition = _ui == null || !Bare ? new StyleFontDefinition(StyleKeyword.Null)
-                    : heavy ? _ui.SubtitleBoldFont : _ui.SubtitleFont;
+                    : _ui.SubtitleBoldFont;
                 Fill.style.unityFontDefinition = Body.style.unityFontDefinition;
                 Ui.Text(Body, heavy ? _strokeBody : _rawBody);
             }
             private bool _styled, _styledBare;
 
             /// <summary>
-            /// Lane B154: the soft band behind a bare line in the Remastered look: a feathered, low-alpha dark shade
-            /// under the text only (no edges, no plate), so the line reads over a bright beach or the stadium's lights
-            /// (the outline alone measured 1.0:1 there against a 4.5:1 target). Classic keeps the game's own bare text.
+            /// Lane B154: the soft band behind a bare line (Settings › Interface › "Subtitle background"): a feathered,
+            /// low-alpha dark shade under the text only (no edges, no plate), so the line reads over a bright beach or the
+            /// stadium's lights (the outline alone measured 1.0:1 there against a 4.5:1 target). Lane B216: in both looks.
             /// </summary>
             internal readonly VisualElement Band;
 
@@ -1766,9 +1750,9 @@ namespace FFXU.Runtime.UI
                         ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
                         : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
                         : Anchor(view, size, X, Y);
-                // lane B167: a right-anchored bare name tag kept a little off its row's first digit (Remastered)
+                // lane B167: a right-anchored bare name tag kept a little off its row's first digit (lane B216: both looks)
                 if (!Borderless && !UseFrameRect && IsBlitzAnchor(PointAnchor))
-                    at.x = Mathf.Max(EdgeMargin, at.x - BareNameGap(Bare, PointAnchor, RemasteredLook()));
+                    at.x = Mathf.Max(EdgeMargin, at.x - BareNameGap(Bare, PointAnchor));
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);

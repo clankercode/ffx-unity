@@ -741,8 +741,8 @@ namespace FFXU.Runtime.SelfTests
 
         /// <summary>
         /// Lane B216: the line just pictured, held still, in the other look (what F7 shows while a line is up): its style
-        /// line and a picture <c>NNN-TAG-LOOK.png</c>, then the look as it was. Nothing with a pinned look, without a
-        /// picture folder, or when the line has closed since.
+        /// line, a picture <c>NNN-TAG-LOOK.png</c> and its glyph-free twin, then the look as it was. Nothing with a
+        /// pinned look, without a picture folder, or when the line has closed since.
         /// </summary>
         private IEnumerator OtherLook(string tag)
         {
@@ -763,7 +763,19 @@ namespace FFXU.Runtime.SelfTests
                 Log($"bare-style {mv.BareStyleForTest()}");
                 yield return new WaitForEndOfFrame();
                 string path = Path.Combine(_shots, $"{_shot++:D3}-{tag}-{look}.png");
-                if (Shoot(path)) Log($"picture {path} (F7: the same line in the other look)");
+                if (!Shoot(path)) yield break;
+                Log($"picture {path} (F7: the same line in the other look)");
+                // and the same frame without the glyphs (as Capture keeps for the run's own look), so the two looks'
+                // glyph masks can be counted against each other without a picture being opened
+                string under = Path.ChangeExtension(path, null) + "-under.png";
+                mv.HideBareTextForTest(true);
+                try
+                {
+                    yield return null;
+                    yield return new WaitForEndOfFrame();
+                    if (Shoot(under)) Log($"backdrop {under}");
+                }
+                finally { mv.HideBareTextForTest(false); }
             }
             finally
             {
