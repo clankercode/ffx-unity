@@ -386,8 +386,7 @@ namespace FFXU.Runtime.Looks.Fire
                         for (int p = 0; p < i; p++)
                         {
                             var prev = fpEntries[p];
-                            if (prev.ProgIndex == fe.ProgIndex && prev.IsActive
-                                && (prev.Pos - fe.Pos).sqrMagnitude < 3.0f * 3.0f)
+                            if (FireCatalogue.StacksWith(in prev, in fe, in rule))
                             {
                                 mirroredHalf = true;
                                 break;
