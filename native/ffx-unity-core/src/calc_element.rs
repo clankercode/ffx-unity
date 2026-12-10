@@ -1089,30 +1089,48 @@ pub(crate) mod plant {
         m
     }
 
+    /// Whether the character's `n` elements at `elems` are mapped (`plant_one` never reads or writes
+    /// an unmapped element array on a fallback character).
+    pub(super) fn elems_mapped(arena: &ffx_host::arena::Arena, elems: u32, n: u32) -> bool {
+        n > 0
+            && elems != 0
+            && (n as usize)
+                .checked_mul(ELEM_STRIDE as usize)
+                .is_some_and(|len| arena.is_mapped(elems, len))
+    }
+
     #[allow(clippy::too_many_lines)]
     fn plant_one(e: &mut Exec, args: &Args, next: Next, chr: u32, variant: usize, turn: u64) -> bool {
         let skip_addr = e.mem().rebase(NO_SKELETON_UPLOAD);
         let restore_addr = e.mem().rebase(RESTORE_66);
-        let (parent, elems, n, uploads) = {
+        let (parent, elems, n, elems_ok, uploads) = {
             let arena = e.arena();
             let hdr = read_u32(arena, chr.wrapping_add(0x1c0));
-            if hdr == 0 || !arena.is_mapped(hdr, 0x10) {
+            if hdr == 0
+                || !arena.is_mapped(hdr, 0x10)
+                || !arena.is_mapped(skip_addr, 4)
+                || !arena.is_mapped(restore_addr, 4)
+            {
                 return false;
             }
             let n = u32::from(read_u16(arena, hdr.wrapping_add(0xa)));
+            let elems = read_u32(arena, chr.wrapping_add(0x328));
+            let elems_ok = elems_mapped(arena, elems, n);
             let uploads = read_u16(arena, hdr.wrapping_add(8)) != 0 && read_u32(arena, skip_addr) == 0;
-            (read_u32(arena, chr.wrapping_add(0x19c)), read_u32(arena, chr.wrapping_add(0x328)), n, uploads)
+            (read_u32(arena, chr.wrapping_add(0x19c)), elems, n, elems_ok, uploads)
         };
         let elem = |k: u32| elems.wrapping_add(k.wrapping_mul(ELEM_STRIDE));
         #[allow(clippy::cast_possible_truncation)]
         let pick = (turn / 4 % u64::from(n.max(1))) as u32;
         // an element without a given matrix (the quaternion is read only on those)
-        let quat_elem = (0..n)
-            .map(|k| elem((pick + k) % n))
-            .find(|&el| read_u32(e.arena(), el.wrapping_add(0xc8)) == 0);
+        let quat_elem = elems_ok.then(|| {
+            (0..n)
+                .map(|k| elem((pick + k) % n))
+                .find(|&el| read_u32(e.arena(), el.wrapping_add(0xc8)) == 0)
+        }).flatten();
         let fits = match variant {
             0 => parent == 0,
-            1 | 2 => n > 0,
+            1 | 2 => elems_ok,
             3..=6 | 9 => quat_elem.is_some(),
             7 | 8 | 10 => uploads,
             _ => false,
@@ -1492,6 +1510,61 @@ mod tests {
         // no guard (nothing written yet): still a refusal
         assert_eq!(give_back(&arena, None), Fast::Refused);
         assert!(!plant::fail_now());
+    }
+
+    #[test]
+    fn plant_elems_mapped_rejects_null_zero_and_unmapped() {
+        let arena = Arena::new().unwrap();
+        let base = 0x2400_0000u32;
+        arena.map(base, 0x1000, "plant_elems_mapped_test").unwrap();
+        assert!(!plant::elems_mapped(&arena, base, 0));
+        assert!(!plant::elems_mapped(&arena, 0, 2));
+        assert!(!plant::elems_mapped(&arena, 0x7000_0000, 2));
+        // 2 elements fit in 0x1000 (2 * 0x160 = 0x2c0); 12 elements (0x1080) spill past the mapping.
+        assert!(plant::elems_mapped(&arena, base, 2));
+        assert!(!plant::elems_mapped(&arena, base, 12));
+    }
+
+    #[test]
+    fn give_back_restores_uploaded_skeleton_matrices_too() {
+        let arena = Arena::new().unwrap();
+        let base = 0x2500_0000u32;
+        arena.map(base, 0x4000, "give_back_uploads_test").unwrap();
+        let chr = base;
+        let hdr = base + 0x900;
+        let elems = base + 0x1000;
+        let list0 = base + 0x1800;
+        let items0 = base + 0x1900;
+        let inst0 = base + 0x1a00;
+        let skel0 = base + 0x1b00;
+        let out0 = base + 0x2000;
+        write_u32(&arena, chr + 0x1c0, hdr);
+        write_u32(&arena, chr + 0x328, elems);
+        arena.write_bytes(hdr + 0xa, &1u16.to_le_bytes());
+        write_u32(&arena, chr + 0x830, list0);
+        write_u32(&arena, list0, 1);
+        write_u32(&arena, list0 + 4, items0);
+        write_u32(&arena, items0, inst0);
+        write_u32(&arena, inst0, skel0);
+        write_u32(&arena, inst0 + 0xc, out0);
+        write_u32(&arena, skel0 + 0x18, 2);
+        for k in 0..0x80u32 {
+            #[allow(clippy::cast_possible_truncation)]
+            arena.write_bytes(out0 + k, &[(k ^ 0x5a) as u8]);
+        }
+        let mut guard = crate::fast_verify::Spans::default();
+        verify_spans(&arena, chr, &mut guard);
+        assert_eq!(guard.len(), 0x140 + ELEM_STRIDE as usize + 2 * 0x40);
+        guard.save(&arena);
+        let mut before = Vec::new();
+        guard.read(&arena, &mut before);
+        // Simulate Step 3 upload + bone 0x6b restore before bone 0x6c fails.
+        write_matrix(&arena, out0, &IDENTITY);
+        write_matrix(&arena, out0 + 0x40, &IDENTITY);
+        assert_eq!(give_back(&arena, Some(&guard)), Fast::Refused);
+        let mut after = Vec::new();
+        guard.read(&arena, &mut after);
+        assert_eq!(guard.diff(&before, &after), None);
     }
 
     struct ArenaMem<'a>(&'a Arena);
