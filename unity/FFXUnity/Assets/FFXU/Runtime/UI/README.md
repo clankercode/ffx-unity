@@ -69,7 +69,10 @@ focus.
 The tutorial stall stop (10 s without a change in the tutorial's state) counts
 the running event's frame only while no window is open: the frame goes up every
 update an event runs, so with a window open only the state counts, and a
-tutorial line that never advances stops the skip (lane B215).
+tutorial line that never advances stops the skip (lane B215). The state is the
+map, the story, the running event's name, the menus, the grid, and every open
+window's state, mode, flags, choice, pick and text bytes; a closed window is no
+state. It is the same key the self-test's stall check uses (lane B213).
 
 ### The PC menu (lane B7)
 
