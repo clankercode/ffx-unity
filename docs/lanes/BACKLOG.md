@@ -896,6 +896,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   +0.18 ms; 0 B in spans; look 0.00003/255 at 3440×1440; EditMode 199/0/4; sweep 3/3 exact. Follow-ups:
   1. burst-only meshes still rebuild on paused frames (`PyreSmoke.TickInner`, about 0.18 ms now);
   2. the 64-fly death still fails B109's 0.5 ms/burst GPU draw gate (+1.25 ms GPU), as before B202.
+  Follow-up 2 → lane B210 `pyre-gpu` (agy, started 2026-12-10 12:5x).
 - **Offscreen passes ran with the main camera's globals** (B201 follow-ups 1, 2 and 6). **Lane B204
   `mirror-params`** (agy; brief `docs/lanes/briefs/B204-mirror-params.md`). **Landed 279df5a1** (owner check 198;
   Opus-high review: land with follow-ups, 1 docs fix 72e7e884, URP 6.3 parity checked line by line).
@@ -921,6 +922,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   2. no developer save rides a chocobo, the Shoopuf or the airship: log the fastest pin there against 600;
   3. run `Start`'s 36-step settle in the Burst job (cut/re-entry main-thread spikes);
   4. the game's own load stalls → lane B206 `load-stalls`.
+  Follow-ups 1 and 3 → lane B208 `cloth-drape` (agy, started 2026-12-10 11:4x).
 - **Stage clip globals and paused pyrefly rebuilds** (B204 follow-up 1, B202 follow-up 1). **Lane B207
   `small-leftovers`** (Opus medium; brief `docs/lanes/briefs/B207-small-leftovers.md`). **Landed 935ef8be** (owner
   check 200; agy Neon review: land, 2 fixes: `_ffxu_see_from` restored from the live value at submit, paused-skip
@@ -928,6 +930,30 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   stage draw zeroes `_FfxuSceneryBounds`/`_ffxu_see_from` (`OffscreenRoomClip`) and restores them; burst-only
   pyrefly meshes keep their mesh on unchanged paused frames: paused 8 bursts +0.37 → +0.03 ms main, 0 B GC;
   EditMode 222/222; sweep 3/3 exact. No follow-ups.
+- **The game's own load stalls** (B194 follow-up 4). **Lane B206 `load-stalls`** (agy; brief
+  `docs/lanes/briefs/B206-load-stalls.md`). **Landed 90e4d43e** (owner check 201; Opus-high review: land with
+  follow-ups, 1 fix 7602c4c7: player flags `--no-fast-load`/`--fast-load-verify`, + 5 tests). Seven native hooks on
+  the game's load path (`load_stalls.rs`): no unseen Phyre loading-screen render + 60-100 ms sleep per poll, cluster
+  textures skip pixel decompression/upload (Unity draws from FFXU's import), bulk default-buffer merge, no unseen
+  Phyre 2D menu meshes, reused zlib buffers, primitive-skipping visitor, scoped fixup-member cache. 31 rooms 2-3×
+  faster (x-left: bvyt09 2597 → 1576 ms, kino07 1275 → 638 ms, boot update 1 450 → <50 ms), steady state flat;
+  verify 23,705/0; live A/B identical (look switch 108, battle, Esc menu); native 504/0/4; sweep 3/3 exact.
+  Follow-ups:
+  1. cube maps: give `fast_create_tex_nodata` the same 0x100 toggle as 2D/3D (load_stalls.rs:718);
+  2. Fix 1 (loading-screen poll) has no bit-exact check: count skipped polls and compare sound/callback state;
+  3. print `verify=N/M` at quit whenever verify is on, not only under trace;
+  4. `UpdateMenu` calls the hooked `SetUpAll` every frame: latch once per load;
+  5. the remaining 640-1580 ms loads are real `.chr`/`.mgrp` reads and `Ch_Allocate2`: prefetch or move off thread.
+  All five → lane B209 `load-prefetch` (Opus, started 2026-12-10 12:2x).
+- **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
+  brief `docs/lanes/briefs/B205-fast-paths-verify.md`). **Landed 4d52acde** (no owner check: nothing new to see;
+  lane's own Opus sub-review: 3 fixes b2337068; agy Neon review: land, 3 fixes: census exit kept across host stops
+  c60904f3, plant checks the bone array is mapped 38d29f5d, planted test asserts the rare branches ran 9b669e01).
+  The five rare `calc_element` branches proven by planted live inputs (3,670 calls, 0 mismatches) and a 25-area
+  census (`tools/fast-paths-census.sh`: 74,943 + 55,707 calls, 0 mismatches; a planted wrong byte fails it); a call
+  that fails part way restores every byte and falls back to the game's function (`Fast::{Done,Refused}` + `Spans`);
+  self-test boot wait 120 s. kino02 ×2: 60.1 updates/s vs 48.9 with `--no-fast-paths`, frame work/render/GPU flat.
+  Native 510/0/4, EditMode 68/68, sweep 3/3 exact. No follow-ups.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 

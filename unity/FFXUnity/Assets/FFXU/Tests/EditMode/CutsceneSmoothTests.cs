@@ -26,6 +26,14 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheSelfTestsInitialBootWaitsTwoMinutes()
+        {
+            // B205: 60 s ran out on a cold data folder; 120 s like the other self-tests (B128)
+            Assert.AreEqual(120.0, CutsceneSmoothSelfTest.InitialBootSeconds);
+            Assert.AreEqual(SelfTestProgress.BootStallSeconds, CutsceneSmoothSelfTest.InitialBootSeconds);
+        }
+
+        [Test]
         public void ScreenFilterBlendsFadeSmoothlyBetweenSnapshots()
         {
             var view = new ScreenFilterView();

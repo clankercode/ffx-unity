@@ -202,6 +202,9 @@ namespace FFXU.Runtime
                     if (GameSettings.Flag("no-fast-paths") || GameSettings.Flag("no-fast-calc-element"))
                         Environment.SetEnvironmentVariable("FFXU_FAST_CALC_ELEMENT", "0");
                     if (GameSettings.Flag("fast-paths-verify")) Environment.SetEnvironmentVariable("FFXU_FAST_VERIFY", "1");
+                    // --no-fast-load, --fast-load-verify (review of B206): the load-stall hooks' off switch and their
+                    // bit-exact check, which the core reads once at start (GameSettings.FastLoadEnv)
+                    foreach (var (name, value) in GameSettings.FastLoadEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's

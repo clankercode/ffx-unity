@@ -72,7 +72,8 @@ case "$command" in
         skips="$(mktemp "${TMPDIR:-/tmp}/ffxu-native-skips.XXXXXX")"
         export FFXU_TEST_SKIPS="$skips"
         status=0
-        "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core || status=$?
+        # extra arguments after the platform go to cargo test (B205: `tools/native.sh test linux --test fast_paths_census`)
+        "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core "${@:3}" || status=$?
         skipped="$(sort -u "$skips" | grep -c . || true)"
         if [[ "$skipped" -gt 0 ]]; then
             printf 'native: SKIPPED %s game-gated test(s) without the game (FFX_GAME_DIR %s):\n' "$skipped" \
@@ -94,5 +95,5 @@ case "$command" in
         install -Dm755 -- "$own" "$dest/$plugin"
         printf 'Installed %s, built at %s\n' "$dest/$plugin" "$(cat "$own.rev" 2>/dev/null || echo '?')"
         ;;
-    *) printf 'Usage: tools/native.sh {build [linux|windows]|test|clippy|install-unity [linux|windows]}\n' >&2; exit 2 ;;
+    *) printf 'Usage: tools/native.sh {build [linux|windows]|test [linux [cargo test args]]|clippy|install-unity [linux|windows]}\n' >&2; exit 2 ;;
 esac

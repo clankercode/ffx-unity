@@ -15,22 +15,42 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use ffx_host::arena::Arena;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+static PLANT: AtomicBool = AtomicBool::new(false);
 
-/// Whether verify mode is on, from `FFXU_FAST_VERIFY` (`1` turns it on).
+/// Whether verify mode is on, from `FFXU_FAST_VERIFY` (`1` turns it on; `plant` too, see
+/// [`plant_for`]).
 #[must_use]
 pub fn enabled_for(env: Option<&std::ffi::OsStr>) -> bool {
-    env.is_some_and(|v| v == "1")
+    env.is_some_and(|v| v == "1" || v == "plant")
+}
+
+/// Whether verify mode also plants the rare branches (B205, `FFXU_FAST_VERIFY=plant`): the fast
+/// paths' verify forces branches no developer save reaches onto live characters, compares, then
+/// puts the input back and runs the game's call as it was (`calc_element::plant`). A test mode.
+#[must_use]
+pub fn plant_for(env: Option<&std::ffi::OsStr>) -> bool {
+    env.is_some_and(|v| v == "plant")
 }
 
 /// Reads `FFXU_FAST_VERIFY` (called when the fast paths are registered, before boot).
 pub fn configure() {
-    ENABLED.store(enabled_for(std::env::var_os("FFXU_FAST_VERIFY").as_deref()), Ordering::Relaxed);
+    let env = std::env::var_os("FFXU_FAST_VERIFY");
+    ENABLED.store(enabled_for(env.as_deref()), Ordering::Relaxed);
+    PLANT.store(plant_for(env.as_deref()), Ordering::Relaxed);
 }
 
 #[inline]
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
+
+#[inline]
+pub fn plant() -> bool {
+    PLANT.load(Ordering::Relaxed)
+}
+
+/// Branch counters per fast path.
+pub const BRANCHES: usize = 16;
 
 /// Counters for one fast path in verify mode.
 pub struct Stats {
@@ -40,20 +60,20 @@ pub struct Stats {
     /// Bytes compared so far (all spans of all checked calls).
     pub bytes: AtomicU64,
     /// Per-branch counts the fast path's inputs took (named by `branch_names`).
-    pub branches: [AtomicU64; 12],
-    pub branch_names: [&'static str; 12],
+    pub branches: [AtomicU64; BRANCHES],
+    pub branch_names: [&'static str; BRANCHES],
     /// Calls the fast path refused (the game's function ran alone).
     pub fallbacks: AtomicU64,
 }
 
 impl Stats {
-    pub const fn new(name: &'static str, branch_names: [&'static str; 12]) -> Self {
+    pub const fn new(name: &'static str, branch_names: [&'static str; BRANCHES]) -> Self {
         Self {
             name,
             checked: AtomicU64::new(0),
             mismatches: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
-            branches: [const { AtomicU64::new(0) }; 12],
+            branches: [const { AtomicU64::new(0) }; BRANCHES],
             branch_names,
             fallbacks: AtomicU64::new(0),
         }
@@ -212,6 +232,10 @@ mod tests {
         assert!(!enabled_for(None));
         assert!(!enabled_for(Some(std::ffi::OsStr::new("0"))));
         assert!(enabled_for(Some(std::ffi::OsStr::new("1"))));
+        assert!(enabled_for(Some(std::ffi::OsStr::new("plant"))));
+        assert!(!plant_for(Some(std::ffi::OsStr::new("1"))));
+        assert!(plant_for(Some(std::ffi::OsStr::new("plant"))));
+        assert!(!plant_for(None));
     }
 
     /// The check catches a planted one-bit difference in the game's run, names its address, and puts
@@ -256,7 +280,7 @@ mod tests {
         assert_eq!(d.fast, [0xaa, 0xbb, 0xcc, 0xdd]);
         assert_eq!(d.game, [0xaa, 0xbb, 0xcc, 0xdc]);
 
-        let stats = Stats::new("test", ["a", "", "", "", "", "", "", "", "", "", "", ""]);
+        let stats = Stats::new("test", ["a", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
         assert!(!stats.record("planted", Some(d), 24));
         assert!(stats.record("same", None, 24));
         stats.branch(0, 3);
