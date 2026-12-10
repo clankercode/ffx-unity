@@ -767,9 +767,27 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
 - **Cutscene parts in guad06 run at ~3 fps in First-person camera mode** (1405, 1405_2, 1406): opening the bug
   report (which pauses) fixes it; leaving First person fixes it. → **lane B221 `fp-cutscene-lag`** (glm-5.4;
   brief `docs/lanes/briefs/B221-fp-cutscene-lag.md`).
-- **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. Not
-  started.
-- **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). Not started.
+  **Landed aaa55d2c** (B221, owner check 211; Sonnet-medium review: land with follow-ups, 1 fix 24e85fd1: the own
+  camera's frustum cull waits for a frame it drew, none on a cut). Not reproduced: at both 14:05 reports the game's
+  camera drew (First person gave way: "no leader"); the hall's one door is closed by the story from Q-68; the hall
+  event at x2 held 60 updates/s on x-boss in every camera (x-left 40-46 in all cameras: the game loop). Changed:
+  own cameras pose only game-culled characters inside their frustum (+ the leader): First +1.0-1.1 → +0.03-0.31
+  ms over Game on the first talk scene. New `--selftest-camera-cutscene`, `--camera=`, `--camera-lock`,
+  `--own-camera-shows-all` (A/B). Camera EditMode 132/132, sweep 3/3, ops-cameras quick PASS. Follow-ups: (a) one
+  x1 run of the hall event through the proposal scene and the FMV at 3440x1440 in the three cameras; (b) frame
+  times in the bug report's snapshot; (c) size-aware padding for big bodies (35 units may pop at the very edge);
+  (d) a live fast-turn First person pop-in look (picture for the lead).
+- **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
+  window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
+  `docs/lanes/briefs/B223-movie-black.md`).
+- **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
+  guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
+  `docs/lanes/briefs/B224-guad-candles.md`).
+  **Landed dc8b3aeb** (B224, owner check 212; Sonnet-medium review: land, no fixes). Cause: guad06 catalogued as
+  Torch, and the stacked-half merge (same program within 3 u) chained each candelabra's three wicks (2.4 u apart)
+  into one fire: 6 torch fires for 18 cards. Now Candle (18), `FireRule.OneFirePerEntry` + `FireCatalogue.StacksWith`
+  shared by the runtime and the census; census over 38 rooms: only guad06 changes; owner save 217: 18 drawn, 0
+  doubled (lead checked the pictures). 76/76, sweep 3/3. Follow-up: a test that drives FireRuntime's merge loop.
 - **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). Not started.
 
 ## Owner bug reports 2026-12-10 (builds 105/109)

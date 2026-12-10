@@ -375,6 +375,7 @@ namespace FFXU.Runtime.Looks.Fire
                     // Count expected active catalogued game fire instances by FireType directly from live g_FpData.
                     var expectedByType = new Dictionary<FireType, int>();
                     var expectedIds = new HashSet<string>(StringComparer.Ordinal);
+                    var candleSeeds = new Dictionary<uint, bool>(); // Lane B224: fires of one-fire-per-entry rules (candle wicks)
                     var fpEntries = fireRt.LiveFpEntries;
                     for (int i = 0; i < fpEntries.Count; i++)
                     {
@@ -386,8 +387,7 @@ namespace FFXU.Runtime.Looks.Fire
                         for (int p = 0; p < i; p++)
                         {
                             var prev = fpEntries[p];
-                            if (prev.ProgIndex == fe.ProgIndex && prev.IsActive
-                                && (prev.Pos - fe.Pos).sqrMagnitude < 3.0f * 3.0f)
+                            if (FireCatalogue.StacksWith(in prev, in fe, in rule))
                             {
                                 mirroredHalf = true;
                                 break;
@@ -396,6 +396,7 @@ namespace FFXU.Runtime.Looks.Fire
                         if (mirroredHalf) continue;
                         expectedByType[rule.Type] = expectedByType.TryGetValue(rule.Type, out int c) ? c + 1 : 1;
                         expectedIds.Add($"{levelKey}-fp{fe.EntryIndex}");
+                        candleSeeds[FireDetector.HashId($"{levelKey}-fp{fe.EntryIndex}")] = rule.OneFirePerEntry;
                     }
                     int expectedFires = expectedIds.Count;
                     var typeParts = new List<string>();
@@ -464,7 +465,10 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         for (int b = a + 1; b < activeNow; b++)
                         {
-                            if (Vector3.Distance(_srcBuf[a].Base, _srcBuf[b].Base) < 2.5f)
+                            // Lane B224: wicks of a candelabra stand 2.4 u apart; only two flames on one wick are a double
+                            bool wicks = candleSeeds.TryGetValue(_srcBuf[a].Seed, out bool ca) && ca
+                                && candleSeeds.TryGetValue(_srcBuf[b].Seed, out bool cb) && cb;
+                            if (Vector3.Distance(_srcBuf[a].Base, _srcBuf[b].Base) < (wicks ? 0.5f : 2.5f))
                                 spatialDoubles++;
                         }
                     }
