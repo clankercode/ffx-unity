@@ -213,6 +213,39 @@ namespace FFXU.Tests
             Assert.That(states.HasVersion, Is.False);
         }
 
+        /// <summary>
+        /// One read as the plug-in writes it: "LYRS", update 10, no flags, one entry (scene 0, id 0, the identity
+        /// transform, alpha 1/2), then LE32 the counter. The same bytes are checked where they are written
+        /// (<c>native/ffx-unity-core/src/layer_state.rs</c>, <c>the_encoding_is_the_one_the_frontend_decodes</c>), so an
+        /// encoding changed on one side alone fails a test.
+        /// </summary>
+        internal const string LayerStateBuffer =
+            "4c5952530a0000000000000001000000" + "000000000000803f0000803f00000000000000000000003f" + "04030201";
+
+        [Test]
+        public void TheLayerStateBufferIsTheOneBothSidesShare()
+        {
+            var bytes = new byte[LayerStateBuffer.Length / 2];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = Convert.ToByte(LayerStateBuffer.Substring(i * 2, 2), 16);
+            Assert.That(bytes.Length, Is.EqualTo(16 + 24 + 4), "header, one entry, the counter");
+            var states = new LayerStates();
+            Assert.That(states.Parse(bytes), Is.True);
+            Assert.That(states.Update, Is.EqualTo(10u));
+            Assert.That(states.Flags, Is.EqualTo(0u));
+            Assert.That(states.UiDrawn(battle: false), Is.False, "no flags: not drawn");
+            Assert.That(states.HasVersion, Is.True);
+            Assert.That(states.Version, Is.EqualTo(0x01020304u), "the counter, least significant byte first");
+            Assert.That(states.Entries.Count, Is.EqualTo(1), "the counter is no entry");
+            Assert.That(states.TryGet(scene: 0, id: 0, out var l), Is.True);
+            Assert.That(l.Scene, Is.EqualTo(0));
+            Assert.That(l.Id, Is.EqualTo(0));
+            Assert.That(l.Sx, Is.EqualTo(1f));
+            Assert.That(l.Sy, Is.EqualTo(1f));
+            Assert.That(l.Tx, Is.EqualTo(0f));
+            Assert.That(l.Ty, Is.EqualTo(0f));
+            Assert.That(l.Alpha, Is.EqualTo(0.5f));
+        }
+
         [Test]
         public void TheStatesAreHeldWhileThePlugInsCounterStandsStill()
         {
