@@ -289,7 +289,7 @@ namespace FFXU.Runtime
                 {
                     // while the game changes rooms or shows its title screens there is no picture of the game to keep (it is
                     // black, and the checks' read-backs of it come back black with the box too): the key is answered, not opened
-                    if (host.View.Current is { } view && NoPicture(view)) UI.Ui.Instance?.Notice("Bug report: not while the game changes rooms");
+                    if (!host.GameStopped && host.View.Current is { } view && NoPicture(view)) UI.Ui.Instance?.Notice("Bug report: not while the game changes rooms");
                     else Begin(host, game);
                 }
                 else if (_selfTest != 0 && _testStage == 0) SelfTest(host, game);
@@ -355,7 +355,7 @@ namespace FFXU.Runtime
         /// <summary>The key, over any overlay (<see cref="FfxuKeys.BugReportKeyReady"/>): the window focused, no key being
         /// bound, and no visible text field focused (works with the enlarged room map, room graph, and menus open).</summary>
         private static bool ReadKey(GameHost host) =>
-            host.Error.Length == 0 && FfxuKeys.BugReportKeyReady(host, Keyboard.current);
+            (host.Error.Length == 0 || host.GameStopped) && FfxuKeys.BugReportKeyReady(host, Keyboard.current);
 
         private void OnDisable()
         {
@@ -527,7 +527,8 @@ namespace FFXU.Runtime
             d.PlaceIndex = game.SavePlace;
             d.Named = place.Length != 0;
             SetPlace(d, place);
-            d.Mode = battle ? "a battle"
+            d.Mode = host.GameStopped ? $"the game stopped ({host.StoppedReason})"
+                : battle ? "a battle"
                 : s.Menus.MainMask != 0 || s.Menus.SaveState != 0 || s.SphereGrid.Open ? "a game menu"
                 : Media.MovieView.Instance is { IsActive: true } ? "a movie"
                 : w.PlayerControl ? "the field (the player has control)" : "a cutscene or an event (the game has control)";
