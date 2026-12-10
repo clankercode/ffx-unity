@@ -777,9 +777,12 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   x1 run of the hall event through the proposal scene and the FMV at 3440x1440 in the three cameras; (b) frame
   times in the bug report's snapshot; (c) size-aware padding for big bodies (35 units may pop at the very edge);
   (d) a live fast-turn First person pop-in look (picture for the lead).
-- **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. Not
-  started.
-- **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). Not started.
+- **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
+  window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
+  `docs/lanes/briefs/B223-movie-black.md`).
+- **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
+  guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
+  `docs/lanes/briefs/B224-guad-candles.md`).
 - **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). Not started.
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
