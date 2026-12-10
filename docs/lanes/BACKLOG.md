@@ -801,7 +801,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
 - **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). The lead's look: hard-edged strand
   cards with dark wedge gaps, the lower layer much darker; likely the `ALPHA_ENABLED` hair cards drawn opaque with
   the alpha cut (see "Character `ALPHA_ENABLED` materials blend as the game does"). → **lane B225 `hair-blend`**
-  (glm-5.4; brief `docs/lanes/briefs/B225-hair-blend.md`). B225 (2026-12-11) put the rule in (`ClassicMaterials.IsCharacterCard`, dev-tools "Character cards"; 12 tests, sweep 3/3 exact) with before/after close-ups in its `.scratch/hair-blend/sheets/` for the lead to read. Open after it: the back of her hair in Remastered still reads 38 against 41 with SSAO off, as before the rule, and the battle portrait's material dump still lists her card draws opaque with the cut.
+  (glm-5.4; brief `docs/lanes/briefs/B225-hair-blend.md`). B225 (2026-12-11) put the rule in (`ClassicMaterials.IsCharacterCard`, dev-tools "Character cards"; 12 tests, sweep 3/3 exact) with before/after close-ups in its `.scratch/hair-blend/sheets/` for the lead to read. The rule reaches the field and battle (pose and portrait dumps list every card blended), cost is flat and the sweep holds.
+Open after it: with hair sway on, the lead still reads a horizontal seam at the back of the high-detail hair (entry "HD hair sway seam", below).
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
 
@@ -2004,7 +2005,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens was a solid block. B40 blends the 12 glass materials
   only; her eyes show through a tinted lens in both looks. Still to see: the goggles-off moment after Klikk (needs a
   save after the fight; `--pose-fight` stops at window 64).
-- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done for the field by B225: dev-tools "Character cards". Left: battle models, and a sweep picture check in a room with characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
+- **HD hair sway seam at the back of the head (from B225, 2026-12-11)**. With Remastered hair sway on, the high-detail Yuna (c102) shows a
+  horizontal seam at the back of her hair; with sway off it is gone. Measured on the real models (`PartyHairMeshPrep.AnalyzeStrands`): c102 has
+  53 cards; the two cap cards over the back of the skull (0.05-0.29 from the head) swing at their lower edge (mean weight of the lowest quarter
+  0.37 and 0.86), while the long strands under them (cards 20-22) are rooted on the nape (weight 0 at the top), so the cap's edge leaves
+  them. c002 has no two cards within 0.1 of each other. Tried and dropped: "a root end that lies under another card follows that card"; in
+  c102's crown 776 pinned roots lie within 0.1 of swinging vertices and 249 off-head root ends lie under other cards, and the carried
+  amplitude inflates to 1.0 through that cluster. To try with pictures: (a) a card may not swing more than what lies under it (damp the
+  cap's edge to the strands there); (b) a card's swing follows its stand-off from the skull (this would also damp bangs hanging close to
+  the face, which B198's fringe tests keep moving). Data: lane B225's scratch (`stack-census.txt`, `stack-back.txt`).
+- **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done by B225 for the field and battle: dev-tools "Character cards". Left: a sweep picture check in a room with
+  characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
   materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),
   some fiends and weapons. The game draws them in its blended Transparent pass (SRC_ALPHA, INV_SRC_ALPHA, depth
   write, cut at `AlphaThreshold`); FFXU (and gd-ffx) draws them opaque with the alpha test, and B40 blends only the
