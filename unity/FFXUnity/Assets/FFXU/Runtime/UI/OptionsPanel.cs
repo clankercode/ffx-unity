@@ -403,7 +403,8 @@ namespace FFXU.Runtime.UI
                     _prefs.VanillaSphereGridBackground = !_prefs.VanillaSphereGridBackground;
                 },
                 overrideArg: "vanilla-sphere-grid-bg", commandLine: SphereGridBackgroundRules.CliPinned);
-            // lane B184 (subtitle-look): the soft dark band behind subtitles and other bare lines (off by default; Remastered)
+            // lane B184 (subtitle-look): the soft dark band behind subtitles and other bare lines (off by default; in
+            // both looks since lane B216)
             bool subtitleBgCli = MessageView.SubtitleBackgroundArg.HasValue;
             Choice(InterfacePage, "Subtitle background",
                 () => OnOff(MessageView.SubtitleBackground),
