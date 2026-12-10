@@ -532,6 +532,11 @@ namespace FFXU.Runtime
             double by = Time.realtimeSinceStartupAsDouble + 10;
             while (modes != null && modes.Drawn != want && Time.realtimeSinceStartupAsDouble < by) { Progress($"cost: waiting for {want}"); yield return null; }
             string camera = modes?.Drawn.ToString() ?? "none";
+            // Free: the census's turn (30° each .6 s from the game's yaw), so characters leave and re-enter the game's view
+            // and the cull and its re-entries are part of what is measured; Third keeps its fixed boom (B208's numbers)
+            bool orbit = want == CameraMode.Free && modes != null && modes.Drawn == CameraMode.Free;
+            float baseYaw = 0;
+            if (orbit) { var gf = modes!.GameForward; baseYaw = Mathf.Atan2(gf.x, gf.y) * Mathf.Rad2Deg; camera += " turning"; }
             try
             {
                 foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
@@ -542,8 +547,10 @@ namespace FFXU.Runtime
                     var main = new List<double>(4096); var render = new List<double>(4096); var gpu = new List<double>(4096);
                     var cloth = new List<double>(4096); var gc = new List<double>(4096); var fxGc = new List<double>(4096); var clothGc = new List<double>(4096);
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
+                    double start = Time.realtimeSinceStartupAsDouble;
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
+                        if (orbit) modes!.OrbitYaw = baseYaw + 30 * (int)((Time.realtimeSinceStartupAsDouble - start) / .6);
                         yield return null;
                         double m = mainRec.Valid && mainRec.Count > 0 && mainRec.LastValue > 0 ? mainRec.LastValue * 1e-6 : -1;
                         double w = Math.Max(waitRec.Valid && waitRec.Count > 0 ? waitRec.LastValue * 1e-6 : 0,
