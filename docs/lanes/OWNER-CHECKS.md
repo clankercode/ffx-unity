@@ -1584,6 +1584,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Go through several room changes, open the Esc and Triangle menus and fight a battle: cloth, menus and music
        are unchanged. If anything differs, try `--no-fast-load` (turns every load fix off) and note which is wrong.
 
+203. **Cloth hangs like the game's in the Third and Free cameras** (B208 cloth-drape, 9b5860db).
+     - In Mushroom Rock Road (kino07) and Bevelle (bvyt09), switch to the Third or Free camera: Yuna's sleeves and
+       skirt and Lulu's dress and braids hang and swing like the game's own cloth, not looser.
+     - Cut to a cutscene and re-enter a room: no freeze while the cloth settles (was 250-330 ms, now 4-12 ms).
+     - Try Wakka in Besaid (kami01) at ×1, ×2 and ×4.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

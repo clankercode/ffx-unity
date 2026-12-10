@@ -314,6 +314,12 @@ namespace FFXU.Runtime.Effects
         internal readonly List<float> DeviationAfter = new(), DeviationBefore = new();
         /// <summary>Per character model, the sums behind <see cref="DeviationAfter"/>/<see cref="DeviationBefore"/> (checks only).</summary>
         internal readonly Dictionary<string, (double After, double Before, int Count)> DeviationByModel = new();
+        /// <summary>Per surface (model, ps2 model, ps2 piece, slot count), accuracy sums (checks only).</summary>
+        internal readonly Dictionary<(string Model, int Ps2Model, int Ps2Piece, int Count), (double After, double Before, float MaxAfter, float MaxBefore, int Count)> DeviationBySurface = new();
+        /// <summary>Lane B208: main-thread StepFallbacks ms on cut/start frames and re-entry frames (checks only).</summary>
+        internal readonly List<double> FallbackCutMs = new(), FallbackReentryMs = new();
+        /// <summary>Lane B208: when set by a self-test, the next StepFallbacks forces a cut frame on all active surfaces.</summary>
+        internal bool ForceFallbackCutOnce;
         private uint _update;
         private int _handoffs;
         private double _clockLast;
@@ -418,7 +424,7 @@ namespace FFXU.Runtime.Effects
                 if (model == null || !f.Shown) continue;
                 if (world.IsModelSwapped(a.Slot))
                 {
-                    if (TickSwappedActor(a, f.Previous, f.Root.Origin, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
+                    if (TickSwappedActor(game, world, a, f.Previous, f.Root.Origin, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
                         characters++;
                     continue;
                 }
@@ -474,7 +480,7 @@ namespace FFXU.Runtime.Effects
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
                     // review B194 (2): only in FFXU's own cameras; in the game's camera an actor it does not draw (B159's
                     // wide view) keeps the game's behaviour
-                    else if ((forced || !a.Drawn && GameStateView.OwnCamera) && TryFallback(item, model, a.Model, f.Root.Origin, ref next, out offset))
+                    else if ((forced || !a.Drawn && GameStateView.OwnCamera) && TryFallback(item, model, a.Model, f.Root.Origin, ref next, out offset, game, a.Model, s.Model, s.Piece))
                     {
                         any = true;
                         // a forced surface the game still simulates is not an unmatched segment
@@ -581,11 +587,21 @@ namespace FFXU.Runtime.Effects
         /// Lane B194: gives <paramref name="item"/> atlas slots driven by <see cref="ClothFallback"/> this update.
         /// False (and <paramref name="offset"/> unset) when the fallback is off or cannot drive the surface.
         /// </summary>
-        private bool TryFallback(Binding item, ClassicLibrary.Instance model, string actorModel, Vector3 root, ref int next, out int offset)
+        private bool TryFallback(
+            Binding item,
+            ClassicLibrary.Instance model,
+            string actorModel,
+            Vector3 root,
+            ref int next,
+            out int offset,
+            FfxGame game = null,
+            string paramModel = null,
+            int paramPs2Model = -1,
+            int paramPs2Piece = -1)
         {
             offset = int.MinValue;
             if (!ClothFallback.Enabled || item.Renderer == null) return false;
-            var st = ClothFallback.Prepare(item, model.Cloth);
+            var st = ClothFallback.Prepare(item, model.Cloth, game, paramModel, paramPs2Model, paramPs2Piece);
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
@@ -641,8 +657,10 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane B194: steps every surface the C# cloth drives and writes its slots into the atlas.</summary>
         private void StepFallbacks(float dt, bool cut, float alpha)
         {
+            if (ForceFallbackCutOnce) { ForceFallbackCutOnce = false; cut = true; }
+            long t0 = MeasureFallback ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             int frame = Time.frameCount;
-            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0;
+            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0, frameReentries = 0;
             float stretch = 0f, speed = 0f, slip = 0f;
             // pose every surface on the main thread (transforms), then skin + step them all in one Burst job
             var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
@@ -650,7 +668,7 @@ namespace FFXU.Runtime.Effects
             if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _frustum);
             _culling = cull;
             var batch = ClothFallbackJob.Batch;
-            batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); _batchAt.Clear();
+            batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear(); _batchAt.Clear();
             for (int k = 0; k < _fallback.Count; k++)
             {
                 var entry = _fallback[k];
@@ -685,9 +703,10 @@ namespace FFXU.Runtime.Effects
                 batch.Add(st);
                 ClothFallbackJob.BatchDt.Add(dt);
                 ClothFallbackJob.BatchStart.Add(cut || st.LastFrame < frame - 1 || !st.Running || !st.HasSkinPrev);
+                ClothFallbackJob.BatchFresh.Add(entry.Reentry);
                 _batchAt.Add(k);
             }
-            ClothFallbackJob.Run(_batchResults);
+            ClothFallbackJob.Run(_batchResults, _update, _roomGeneration);
             for (int b = 0; b < batch.Count; b++)
             {
                 var entry = _fallback[_batchAt[b]];
@@ -707,6 +726,7 @@ namespace FFXU.Runtime.Effects
                 bool reentry = entry.Reentry;
                 if (reentry)
                 {
+                    frameReentries++;
                     entry.Reentry = false;
                     _fallback[_batchAt[b]] = entry;
                 }
@@ -728,6 +748,7 @@ namespace FFXU.Runtime.Effects
                     var t = st.Topo;
                     float inv = 1f / Mathf.Max(st.Scale, 1e-6f);
                     double sa = 0, sb = 0; int sn = 0;
+                    float ma = 0f, mb = 0f;
                     for (int i = 0; i < n; i++)
                     {
                         if (t.Rep[i] < 0 || t.Pinned[i]) continue;
@@ -737,11 +758,16 @@ namespace FFXU.Runtime.Effects
                         DeviationAfter.Add(da);
                         DeviationBefore.Add(db);
                         sa += da; sb += db; sn++;
+                        if (da > ma) ma = da;
+                        if (db > mb) mb = db;
                     }
                     if (sn > 0 && entry.Model != null)
                     {
                         DeviationByModel.TryGetValue(entry.Model, out var acc);
                         DeviationByModel[entry.Model] = (acc.After + sa, acc.Before + sb, acc.Count + sn);
+                        var skey = (entry.Model, item.Surface.Model, item.Surface.Piece, item.Surface.Count);
+                        DeviationBySurface.TryGetValue(skey, out var sacc);
+                        DeviationBySurface[skey] = (sacc.After + sa, sacc.Before + sb, Mathf.Max(sacc.MaxAfter, ma), Mathf.Max(sacc.MaxBefore, mb), sacc.Count + sn);
                     }
                 }
                 surfaces++;
@@ -757,6 +783,12 @@ namespace FFXU.Runtime.Effects
             FallbackPeakSlip = Mathf.Max(FallbackPeakSlip, slip);
             FallbackShown = (surfaces, slots, stretch, speed, snaps, handoffs);
             FallbackOffScreen = skipped;
+            if (MeasureFallback && snaps > 0)
+            {
+                double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                if (cut) FallbackCutMs.Add(ms);
+                else if (frameReentries > 0) FallbackReentryMs.Add(ms);
+            }
         }
 
         /// <summary>Lane B194: off-screen fallback surfaces are skipped (false only for A/B runs: --no-cloth-cull).</summary>
@@ -799,6 +831,8 @@ namespace FFXU.Runtime.Effects
         /// actor's live PS2 cloth simulation (barycentric surface transfer + bone-local displacement transfer).
         /// </summary>
         private bool TickSwappedActor(
+            FfxGame game,
+            StateView3D world,
             Api.Actor a,
             Api.Actor prevActor,
             Vector3 root,
@@ -911,7 +945,11 @@ namespace FFXU.Runtime.Effects
                     vertices += bindCount;
                     AfterGame(item, dirOffset + item.Surface.First, bindCount);
                 }
-                else if ((forced || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(item, model, a.Model, root, ref next, out dirOffset))
+                else if ((forced || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(
+                    item, model, a.Model, root, ref next, out dirOffset, game,
+                    transfers && xfer != null ? a.Model : (world.VisualModelName(a.Slot) ?? a.Model),
+                    transfers && xfer != null ? xfer.LowSurface.Model : item.Surface.Model,
+                    transfers && xfer != null ? xfer.LowSurface.Piece : item.Surface.Piece))
                 {
                     any = true;
                     if (forced && MeasureFallback && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0)
