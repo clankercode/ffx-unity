@@ -688,7 +688,7 @@ namespace FFXU.Tests.EditMode
                         Vector3 headPos = new Vector3(inv.m03, inv.m13, inv.m23);
                         var strands = PartyHairMeshPrep.AnalyzeStrands(
                             prepared, mats, clothMask, info.HeadUnityBone, headPos,
-                            info.HairSubmeshes, profile!, out _, out _, out _);
+                            info.HairSubmeshes, profile!, out _, out _, out _, out _);
                         Assert.That(strands.Count, Is.GreaterThan(0), $"{id}: expected hair strands");
 
                         float maxRootW = 0f, maxTipW = 0f, frontMaxRootW = 0f, frontMaxTipW = 0f;

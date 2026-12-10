@@ -848,7 +848,7 @@ namespace FFXU.Runtime.Looks.Hair
 
             var strands = PartyHairMeshPrep.AnalyzeStrands(
                 mesh, mats, null, headBone, headPos, hairSubs, profile,
-                out _, out _, out _);
+                out _, out _, out _, out _);
 
             var uv4L = new List<Vector2>(vCount);
             var uv5L = new List<Vector2>(vCount);

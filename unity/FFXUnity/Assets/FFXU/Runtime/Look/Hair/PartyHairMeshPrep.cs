@@ -1,4 +1,4 @@
-// FFXU (lanes B185 hair, B198 hair-roots): load-time per-vertex 4-chain hair weight preparation (UV4/UV5) for party models.
+// FFXU (lanes B185 hair, B198 hair-roots, B227 hair-sway-seam): load-time per-vertex 4-chain hair weight preparation (UV4/UV5) for party models.
 // Pure deterministic per-strand scalp-root geodesic analysis; cached per mesh in ClassicLibrary; zero runtime vertex cost.
 #nullable enable
 using System;
@@ -23,6 +23,8 @@ namespace FFXU.Runtime.Looks.Hair
         /// <summary>Submesh indices carrying non-zero hair weights.</summary>
         public readonly int[] HairSubmeshes;
         public readonly int WeightedVertices;
+        /// <summary>Lane B227: how many cards the stack rule damped (their free end lies over the rooted top of another card).</summary>
+        public readonly int StackedCards;
 
         public PartyHairMeshInfo(
             PartyHairProfile profile,
@@ -32,7 +34,8 @@ namespace FFXU.Runtime.Looks.Hair
             Vector3[] chainRootsBind,
             Vector3[] chainTipsBind,
             int[] hairSubmeshes,
-            int weightedVertices)
+            int weightedVertices,
+            int stackedCards = 0)
         {
             Profile = profile;
             HeadUnityBone = headUnityBone;
@@ -42,6 +45,7 @@ namespace FFXU.Runtime.Looks.Hair
             ChainTipsBind = chainTipsBind;
             HairSubmeshes = hairSubmeshes;
             WeightedVertices = weightedVertices;
+            StackedCards = stackedCards;
         }
     }
 
@@ -55,6 +59,17 @@ namespace FFXU.Runtime.Looks.Hair
         public readonly bool IsFront;
         public readonly int SharedOpaqueCount;
         public readonly float MaxGeoDistance;
+        /// <summary>
+        /// Lane B227: the stack rule's factor on this card's weights; 1 when no rooted top end of another card lies
+        /// under its free end. Roots stay 0 either way.
+        /// </summary>
+        public readonly float StackScale;
+        /// <summary>Lane B227: the most weight this card's free end keeps (<see cref="PartyHairMeshPrep.StackAllow"/> of the
+        /// lowest ledge under it); 1 when the rule did not bind.</summary>
+        public readonly float StackLimit;
+        /// <summary>Lane B227: the vertices whose weight this card gives (a vertex two cards share swings with the one
+        /// that gives more); empty for a card the rule did not bind.</summary>
+        public readonly int[] DrivenVertices;
 
         public HairStrandComponent(
             int submesh,
@@ -63,7 +78,10 @@ namespace FFXU.Runtime.Looks.Hair
             bool isUpright,
             bool isFront,
             int sharedOpaqueCount,
-            float maxGeoDistance)
+            float maxGeoDistance,
+            float stackScale = 1f,
+            float stackLimit = 1f,
+            int[]? drivenVertices = null)
         {
             Submesh = submesh;
             RootVertices = rootVertices;
@@ -72,6 +90,9 @@ namespace FFXU.Runtime.Looks.Hair
             IsFront = isFront;
             SharedOpaqueCount = sharedOpaqueCount;
             MaxGeoDistance = maxGeoDistance;
+            StackScale = stackScale;
+            StackLimit = stackLimit;
+            DrivenVertices = drivenVertices ?? Array.Empty<int>();
         }
     }
 
@@ -81,6 +102,16 @@ namespace FFXU.Runtime.Looks.Hair
         private const float OpaqueGridCell = 0.25f;
         private const float ExactScalpEps = 0.025f;
         private const float RefStrandGeoLen = 0.75f;
+
+        // ---- the stack rule (lane B227) -------------------------------------------------------------------------------
+        /// <summary>The free end of a card: the last share of its root-to-tip length.</summary>
+        private const float StackTipShare = 0.85f;
+        /// <summary>A card's rooted top end: its roots in this share of the card's height at the top.</summary>
+        private const float StackTopBand = 0.20f;
+        /// <summary>A ledge: another card's rooted top end lies this far (at least / at most) below the free end, bind units.</summary>
+        private const float StackGapMin = 0.15f, StackGapMax = 0.50f;
+        /// <summary>... and within this distance of it across (x and z), bind units.</summary>
+        private const float StackReach = 0.30f;
 
         /// <summary>
         /// Clones <paramref name="source"/> (unless <paramref name="mutateInPlace"/> is true) and writes smooth
@@ -192,7 +223,7 @@ namespace FFXU.Runtime.Looks.Hair
             var strands = AnalyzeStrands(
                 source, materials, clothSubmeshes, headBone, headPosBind,
                 candidateSubs, profile,
-                out var vertexCantilever, out var vertexIsUpright, out var vertexInQualifyingSub);
+                out var vertexCantilever, out var vertexIsUpright, out var vertexInQualifyingSub, out int stackedCards);
 
             if (strands.Count == 0) return source;
 
@@ -298,7 +329,8 @@ namespace FFXU.Runtime.Looks.Hair
                 rootsBind,
                 tipsBind,
                 qualifyingSubList.ToArray(),
-                weightedVerts);
+                weightedVerts,
+                stackedCards);
             return dst;
         }
 
@@ -318,7 +350,8 @@ namespace FFXU.Runtime.Looks.Hair
             PartyHairProfile profile,
             out float[] vertexCantilever,
             out bool[] vertexIsUpright,
-            out bool[] vertexInQualifyingSub)
+            out bool[] vertexInQualifyingSub,
+            out int stackedCards)
         {
             var verts = source.vertices;
             int vCount = verts.Length;
@@ -326,6 +359,7 @@ namespace FFXU.Runtime.Looks.Hair
             vertexCantilever = new float[vCount];
             vertexIsUpright = new bool[vCount];
             vertexInQualifyingSub = new bool[vCount];
+            stackedCards = 0;
             var result = new List<HairStrandComponent>(32);
             if (vCount == 0 || weights.Length != vCount || candidateSubmeshes.Count == 0) return result;
 
@@ -376,6 +410,10 @@ namespace FFXU.Runtime.Looks.Hair
             bool hasOpaque = opaqueCount > 0;
 
             var vertexPinned = new bool[vCount];
+            // Lane B227: the card whose weight a vertex carries (a vertex used by two submeshes lies in two cards)
+            var vertexOwner = new int[vCount];
+            Array.Fill(vertexOwner, -1);
+            var stackCards = new List<StackCard>(result.Capacity);
             var heapDist = new List<float>(128);
             var heapNode = new List<int>(128);
 
@@ -691,23 +729,195 @@ namespace FFXU.Runtime.Looks.Hair
                             {
                                 vertexCantilever[vi] = cant;
                                 vertexIsUpright[vi] = isUpright;
+                                vertexOwner[vi] = stackCards.Count;
                             }
                             if (isTip) tipOrig.Add(vi);
                         }
                     }
 
+                    // Lane B227 (the stack rule): the card as the pass after this loop sees it; its component is built
+                    // once that pass has told how far the card may swing.
+                    var card = new StackCard(
+                        comp, roots, subOfVertex[w2v[comp[0]][0]], rootOrig.ToArray(), tipOrig.ToArray(), isUpright,
+                        (sumZ / n) < headPosBind.z - 0.15f, sharedIdx.Count, maxGeo);
+                    float freeCut = maxGeo * StackTipShare, topCut = minY + (maxY - minY) * StackTopBand;
+                    float freeY = 0f, rootY = 0f;
+                    for (int ci = 0; ci < n; ci++)
+                    {
+                        int u = comp[ci];
+                        float gd = geoDist[u];
+                        if (float.IsFinite(gd) && gd >= freeCut)
+                        {
+                            card.Free.Add(u);
+                            freeY += wPos[u].y;
+                        }
+                    }
+                    foreach (int r in roots)
+                    {
+                        rootY += wPos[r].y;
+                        if (wPos[r].y <= topCut) card.TopRoots.Add(r);
+                    }
+                    // hanging: its free end is its lower end (bind +y is down) and its roots its upper end
+                    card.Hanging = !isUpright && card.Free.Count > 0 && card.TopRoots.Count > 0
+                        && freeY / card.Free.Count > rootY / roots.Count;
+                    stackCards.Add(card);
+                }
+
+                stackedCards = ApplyStackRule(stackCards, wPos, w2v, vertexPinned, vertexCantilever, vertexOwner);
+                for (int i = 0; i < stackCards.Count; i++)
+                {
+                    var c = stackCards[i];
                     result.Add(new HairStrandComponent(
-                        subOfVertex[w2v[comp[0]][0]],
-                        rootOrig.ToArray(),
-                        tipOrig.ToArray(),
-                        isUpright,
-                        (sumZ / n) < headPosBind.z - 0.15f,
-                        sharedIdx.Count,
-                        maxGeo));
+                        c.Submesh, c.RootOrig, c.TipOrig, c.Upright, c.Front, c.Shared, c.MaxGeo, c.Scale, c.Limit,
+                        c.Scale < 1f ? c.Driven.ToArray() : null));
                 }
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Lane B227: one welded card as <see cref="ApplyStackRule"/> reads it, carrying what its
+        /// <see cref="HairStrandComponent"/> is built from.
+        /// </summary>
+        private sealed class StackCard
+        {
+            public readonly List<int> Comp;
+            public readonly HashSet<int> Roots;
+            public readonly int Submesh;
+            public readonly int[] RootOrig;
+            public readonly int[] TipOrig;
+            public readonly bool Upright;
+            public readonly bool Front;
+            public readonly int Shared;
+            public readonly float MaxGeo;
+            /// <summary>The free end (see <see cref="StackTipShare"/>).</summary>
+            public readonly List<int> Free = new List<int>(16);
+            /// <summary>The roots in the card's top band (see <see cref="StackTopBand"/>).</summary>
+            public readonly List<int> TopRoots = new List<int>(8);
+            /// <summary>The card's free end is its lower end and its roots its upper end (bind +y is down).</summary>
+            public bool Hanging;
+            public float Scale = 1f;
+            public float Limit = 1f;
+            public readonly List<int> Driven = new List<int>(64);
+
+            public StackCard(
+                List<int> comp,
+                HashSet<int> roots,
+                int submesh,
+                int[] rootOrig,
+                int[] tipOrig,
+                bool upright,
+                bool front,
+                int shared,
+                float maxGeo)
+            {
+                Comp = comp;
+                Roots = roots;
+                Submesh = submesh;
+                RootOrig = rootOrig;
+                TipOrig = tipOrig;
+                Upright = upright;
+                Front = front;
+                Shared = shared;
+                MaxGeo = maxGeo;
+            }
+        }
+
+        /// <summary>
+        /// Lane B227, the stack rule (the owner's "a card may not swing more than what lies under it"): hair is built of
+        /// cards stacked down the head, each swinging from its own roots. Where a card's free end comes down over the
+        /// rooted top end of another card with a strip of scalp between (HD Yuna's cap cards over her nape strands,
+        /// 0.26 apart), the upper end swung to its full weight over a lower end that is still: with sway on the strip
+        /// widened and narrowed, a horizontal seam that is gone with sway off. The upper card now swings as a whole no
+        /// more than hair of that gap's length hanging from the lower card's root would: every weight of the card is
+        /// scaled by the least of (drop / <see cref="RefStrandGeoLen"/>)^2 over the ledges under its free end, divided by
+        /// the weight there. Roots are never touched and nothing grows (B225's other way round, a root under a card
+        /// following that card, inflated through the dense crown cluster); a fringe tip has no rooted top end under it
+        /// and keeps its sway. Only the weights the card itself gives a vertex are scaled: a vertex used by two
+        /// submeshes lies in two cards and swings with whichever gives it more. Returns the number of cards scaled.
+        /// </summary>
+        private static int ApplyStackRule(
+            List<StackCard> cards,
+            List<Vector3> wPos,
+            List<List<int>> w2v,
+            bool[] vertexPinned,
+            float[] vertexCantilever,
+            int[] vertexOwner)
+        {
+            int scaled = 0;
+            for (int ci = 0; ci < cards.Count; ci++)
+            {
+                var c = cards[ci];
+                if (!c.Hanging) continue;
+                float scale = 1f, limit = 1f;
+                for (int fi = 0; fi < c.Free.Count; fi++)
+                {
+                    int u = c.Free[fi];
+                    float w = 0f;
+                    var orig = w2v[u];
+                    for (int oi = 0; oi < orig.Count; oi++)
+                    {
+                        int vi = orig[oi];
+                        if (vertexOwner[vi] == ci && !vertexPinned[vi] && vertexCantilever[vi] > w) w = vertexCantilever[vi];
+                    }
+                    if (w <= 1e-6f) continue;
+                    Vector3 p = wPos[u];
+                    for (int di = 0; di < cards.Count; di++)
+                    {
+                        if (di == ci) continue;
+                        var d = cards[di];
+                        if (!d.Hanging) continue;
+                        for (int ri = 0; ri < d.TopRoots.Count; ri++)
+                        {
+                            Vector3 q = wPos[d.TopRoots[ri]];
+                            if (!StackLedge(q.y - p.y, q.x - p.x, q.z - p.z)) continue;
+                            float allow = StackAllow(q.y - p.y);
+                            if (allow < limit) limit = allow;
+                            float s = allow / w;
+                            if (s < scale) scale = s;
+                        }
+                    }
+                }
+                if (scale >= 1f - 1e-4f) continue;
+                scaled++;
+                c.Scale = scale;
+                c.Limit = limit;
+                for (int vi = 0; vi < c.Comp.Count; vi++)
+                {
+                    int u = c.Comp[vi];
+                    if (c.Roots.Contains(u)) continue;
+                    var orig = w2v[u];
+                    for (int oi = 0; oi < orig.Count; oi++)
+                    {
+                        int v = orig[oi];
+                        if (vertexPinned[v] || vertexOwner[v] != ci) continue;
+                        vertexCantilever[v] *= scale;
+                        c.Driven.Add(v);
+                    }
+                }
+            }
+            return scaled;
+        }
+
+        /// <summary>
+        /// Whether a point lies on a ledge under a card's free end: it is the rooted top of another hanging card,
+        /// <paramref name="drop"/> below the free end (bind +y is down: 0.15..0.50) and within <see cref="StackReach"/>
+        /// of it across. Nearer than that the two cards slide over each other (a fringe over the temple hairline) and
+        /// no strip of scalp opens between them.
+        /// </summary>
+        internal static bool StackLedge(float drop, float dx, float dz) =>
+            drop >= StackGapMin && drop <= StackGapMax && dx * dx + dz * dz <= StackReach * StackReach + 1e-6f;
+
+        /// <summary>
+        /// The weight a card's free end may keep over a ledge <paramref name="drop"/> below it: that of hair of the
+        /// gap's length growing from the lower card's root, the same law as the strands' own (squared over
+        /// <see cref="RefStrandGeoLen"/>), never above 1.
+        /// </summary>
+        internal static float StackAllow(float drop)
+        {
+            float t = Mathf.Clamp01(drop / RefStrandGeoLen);
+            return t * t;
         }
 
         /// <summary>
