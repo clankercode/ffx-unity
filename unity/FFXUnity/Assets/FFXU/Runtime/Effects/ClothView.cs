@@ -300,8 +300,9 @@ namespace FFXU.Runtime.Effects
             public int Ci, Pi;
             public Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer Xfer;
             public string Model;
-            // the actor's drawn root (world), for the off-screen test (B35's padded frustum box)
-            public Vector3 Root;
+            // lane B218: the actor's slot; the off-screen test reads its root as drawn in the frame it steps
+            // (OffScreenNow), never a root saved at the update that built this list
+            public ushort Slot;
             // came back on screen this update (restarts from this frame's skin, gated by the self-test)
             public bool Reentry;
         }
@@ -373,7 +374,7 @@ namespace FFXU.Runtime.Effects
                 // lane B194: the C# cloth steps every drawn frame (the game's cloth only on updates, interpolated)
                 if (_fallback.Count != 0)
                 {
-                    StepFallbacks(clothDt, clothCut, view.Cut ? 1f : view.Alpha);
+                    StepFallbacks(view, clothDt, clothCut, view.Cut ? 1f : view.Alpha);
                     Upload(_lastNext, _lastNext);
                 }
                 return true;
@@ -424,7 +425,7 @@ namespace FFXU.Runtime.Effects
                 if (model == null || !f.Shown) continue;
                 if (world.IsModelSwapped(a.Slot))
                 {
-                    if (TickSwappedActor(game, world, a, f.Previous, f.Root.Origin, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
+                    if (TickSwappedActor(game, world, a, f.Previous, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
                         characters++;
                     continue;
                 }
@@ -480,7 +481,7 @@ namespace FFXU.Runtime.Effects
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
                     // review B194 (2): only in FFXU's own cameras; in the game's camera an actor it does not draw (B159's
                     // wide view) keeps the game's behaviour
-                    else if ((forced || !a.Drawn && GameStateView.OwnCamera) && TryFallback(item, model, a.Model, f.Root.Origin, ref next, out offset, game, a.Model, s.Model, s.Piece))
+                    else if ((forced || !a.Drawn && GameStateView.OwnCamera) && TryFallback(item, model, a.Model, a.Slot, ref next, out offset, game, a.Model, s.Model, s.Piece))
                     {
                         any = true;
                         // a forced surface the game still simulates is not an unmatched segment
@@ -514,7 +515,7 @@ namespace FFXU.Runtime.Effects
                         UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
                 }
             }
-            StepFallbacks(clothDt, clothCut, view.Cut ? 1f : view.Alpha);
+            StepFallbacks(view, clothDt, clothCut, view.Cut ? 1f : view.Alpha);
             int prevNext = _lastNext;
             _lastNext = next;
             Upload(next, prevNext);
@@ -591,7 +592,7 @@ namespace FFXU.Runtime.Effects
             Binding item,
             ClassicLibrary.Instance model,
             string actorModel,
-            Vector3 root,
+            ushort slot,
             ref int next,
             out int offset,
             FfxGame game = null,
@@ -605,7 +606,7 @@ namespace FFXU.Runtime.Effects
             if (st?.Topo == null || st.Topo.Count != item.Surface.Count) return false;
             item.Handoff = 0;
             Grow(ref _texels, 2 * (next + st.Topo.Count));
-            _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1, Model = actorModel, Root = root });
+            _fallback.Add(new FallbackSlot { Item = item, At = next, Ci = -1, Pi = -1, Model = actorModel, Slot = slot });
             offset = next - item.Surface.First;
             next += st.Topo.Count;
             return true;
@@ -655,7 +656,7 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>Lane B194: steps every surface the C# cloth drives and writes its slots into the atlas.</summary>
-        private void StepFallbacks(float dt, bool cut, float alpha)
+        private void StepFallbacks(GameStateView view, float dt, bool cut, float alpha)
         {
             if (ForceFallbackCutOnce) { ForceFallbackCutOnce = false; cut = true; }
             long t0 = MeasureFallback ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -666,7 +667,7 @@ namespace FFXU.Runtime.Effects
             var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
             bool cull = cam != null && cam.isActiveAndEnabled && CullOffScreen && !cut;
             if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _frustum);
-            _culling = cull;
+            DecideOffScreen(view, cull, frame);
             var batch = ClothFallbackJob.Batch;
             batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear(); _batchAt.Clear();
             for (int k = 0; k < _fallback.Count; k++)
@@ -678,7 +679,7 @@ namespace FFXU.Runtime.Effects
                 // lane B194: a character outside the drawing camera's view (B35's padded box round its root) is neither
                 // posed nor stepped. It draws skinned meanwhile (unseen) and stops running, so the frame it comes back
                 // into the box starts again like a cut (ClothFallback.Start: from the game's last cloth, else settled).
-                if (cull && !ClothFallback.Forced.Contains(entry.Model ?? "") && !GameStateView.InPaddedFrustum(_frustum, entry.Root))
+                if (OffScreenNow(entry.Slot))
                 {
                     Array.Clear(_texels, 2 * entry.At, 2 * st.Topo.Count);
                     st.Running = false;
@@ -796,7 +797,12 @@ namespace FFXU.Runtime.Effects
         internal static int TraceStretch;
         internal static bool CullOffScreen = !GameSettings.Flag("no-cloth-cull");
         private readonly Plane[] _frustum = new Plane[6];
-        private bool _culling;
+        /// <summary>
+        /// Lane B218: this frame's one off-screen decision per character slot (true: culled), and the frame it was made in.
+        /// The cull, its counters and every check read it, so they cannot disagree.
+        /// </summary>
+        private readonly Dictionary<ushort, bool> _offScreen = new();
+        private int _offScreenFrame = int.MinValue;
         /// <summary>Lane B194: surfaces that came back on screen and started again (a self-test counts camera turns).</summary>
         public int FallbackReentries { get; set; }
         /// <summary>Lane B194: highest edge stretch in the frame a surface came back on screen (reset by the self-test).</summary>
@@ -805,10 +811,56 @@ namespace FFXU.Runtime.Effects
         public float FallbackPeakPinSpeed { get; set; }
 
         /// <summary>
-        /// Lane B194: true when this update skipped the C# cloth of a character rooted at <paramref name="root"/>
-        /// because it is outside the drawing camera's view (B35's padded box), so a census does not count it.
+        /// Lane B218: decides, once a frame, which characters with a C# cloth surface are off screen: outside the drawing
+        /// camera's view (B35's padded box) round the root drawn this frame (<see cref="GameStateView.Actors"/>, interpolated
+        /// between updates and settled while a camera holds the game). A forced character is never culled; with no cull
+        /// (a cut, no camera, <c>--no-cloth-cull</c>) every character is on screen. B194 tested a root saved when the
+        /// list was built at the update, so while the Free camera held the game the cull kept a root from the update's
+        /// first frame (alpha 0.09) and a check reading the drawn root (alpha 1) disagreed near the box's edge.
         /// </summary>
-        internal bool SkipsOffScreen(Vector3 root) => _culling && !GameStateView.InPaddedFrustum(_frustum, root);
+        private void DecideOffScreen(GameStateView view, bool cull, int frame)
+        {
+            _offScreen.Clear();
+            _offScreenFrame = frame;
+            if (!cull || _fallback.Count == 0) return;
+            for (int k = 0; k < _fallback.Count; k++) _offScreen[_fallback[k].Slot] = false;
+            DecideSlots(view);
+        }
+
+        /// <summary>For each slot already in <see cref="_offScreen"/>: off screen round the root it is drawn at now.</summary>
+        private void DecideSlots(GameStateView view)
+        {
+            var forced = ClothFallback.Forced;
+            foreach (var f in view.Actors())
+            {
+                if (!_offScreen.ContainsKey(f.Actor.Slot)) continue;
+                if (forced.Count != 0 && forced.Contains(f.Actor.Model)) continue;
+                _offScreen[f.Actor.Slot] = !GameStateView.InPaddedFrustum(_frustum, f.Root.Origin);
+            }
+        }
+
+        /// <summary>
+        /// Test seam (lane B218): the decision <see cref="StepFallbacks"/> makes for <paramref name="slots"/> in
+        /// <paramref name="frame"/> against <paramref name="planes"/>, without a camera, renderers or the Burst step.
+        /// </summary>
+        internal void DecideOffScreenForTest(GameStateView view, Plane[] planes, int frame, params ushort[] slots)
+        {
+            Array.Copy(planes, _frustum, 6);
+            _offScreen.Clear();
+            _offScreenFrame = frame;
+            foreach (var slot in slots) _offScreen[slot] = false;
+            DecideSlots(view);
+        }
+
+        private bool OffScreenNow(ushort slot) => _offScreen.TryGetValue(slot, out bool off) && off;
+
+        /// <summary>
+        /// Lane B194/B218: true when the C# cloth of the character in <paramref name="slot"/> was skipped this frame because
+        /// it is off screen (the cull's own decision, <see cref="DecideOffScreen"/>), so a census does not count it. False
+        /// when no cloth stepped this frame (<paramref name="frame"/> is not the frame the decision was made in).
+        /// </summary>
+        internal bool SkipsOffScreen(ushort slot, int frame) => frame == _offScreenFrame && OffScreenNow(slot);
+
 
         private void DisableActorCloth(ClassicLibrary.Instance model)
         {
@@ -835,7 +887,6 @@ namespace FFXU.Runtime.Effects
             StateView3D world,
             Api.Actor a,
             Api.Actor prevActor,
-            Vector3 root,
             GameStateView view,
             ClassicLibrary.Instance model,
             Frame cur,
@@ -946,7 +997,7 @@ namespace FFXU.Runtime.Effects
                     AfterGame(item, dirOffset + item.Surface.First, bindCount);
                 }
                 else if ((forced || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(
-                    item, model, a.Model, root, ref next, out dirOffset, game,
+                    item, model, a.Model, a.Slot, ref next, out dirOffset, game,
                     transfers && xfer != null ? a.Model : (world.VisualModelName(a.Slot) ?? a.Model),
                     transfers && xfer != null ? xfer.LowSurface.Model : item.Surface.Model,
                     transfers && xfer != null ? xfer.LowSurface.Piece : item.Surface.Piece))
