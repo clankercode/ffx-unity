@@ -2005,6 +2005,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (`ClassicMaterials.Apply`, from the gd-ffx port), so the lens was a solid block. B40 blends the 12 glass materials
   only; her eyes show through a tinted lens in both looks. Still to see: the goggles-off moment after Klikk (needs a
   save after the fight; `--pose-fight` stops at window 64).
+- **Hair cards shadow the hair** (from the B225 review, 2026-12-11). Cards cast the real-time shadow again, as before B225
+  (without the caster, 142 models made of cards only lost their shadow on the ground), so at the back of the high-detail hair the
+  lower cards take the cap cards' shadow: 6 of 255 luma on build 119's numbers, where SSAO added 10 more (that is gone now). To
+  lose the 6 and keep the ground shadows, hair cards alone would have to stop casting: the sway lanes' strand data (B185, B198)
+  knows which cards are hair.
 - **HD hair sway seam at the back of the head (from B225, 2026-12-11)**. With Remastered hair sway on, the high-detail Yuna (c102) shows a
   horizontal seam at the back of her hair; with sway off it is gone. Measured on the real models (`PartyHairMeshPrep.AnalyzeStrands`): c102 has
   53 cards; the two cap cards over the back of the skull (0.05-0.29 from the head) swing at their lower edge (mean weight of the lowest quarter

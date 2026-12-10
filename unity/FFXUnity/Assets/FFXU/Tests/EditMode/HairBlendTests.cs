@@ -241,20 +241,29 @@ namespace FFXU.Tests
             finally { Object.DestroyImmediate(blended); Object.DestroyImmediate(covered); }
         }
 
-
-
         [Test]
-        public void ACardTakesTheRealTimeShadowWithItsBodyAndCastsNone()
+        public void ACardsCastAndTakeTheRealTimeShadowWithTheirBodyAndALensDoesNeither()
         {
-            // cards over cards or over the face darkened the hair (lane B225): no caster, the body's shadow stays
-            var card = Card(Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\"", .35));
+            // B225 review: a card casts as it did while FFXU drew it opaque (142 models are cards only, and their shadow
+            // on the ground went with the caster); ClassicLibrary names the cards, for the state cannot tell one from a lens
+            var hairX = Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\"", .35);
+            var lensX = Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\",\"SPECULAR_SUGIMOTO\":\"1\"", .6);
+            var hair = Card(hairX);
+            var coverage = Card(Extras(CoveragePass()));
+            var lens = Card(lensX);
             var body = Card(Extras(Pass("Opaque")));
             var mapBlend = ClassicMaterials.Apply(Extras(HairPass(), effect: "PS3Data/Shaders/PhyreMapShader.fx#00"), null, 0, false, false);
             try
             {
-                ShadowSettings.Material(card, "chr");
-                Assert.That(card.GetFloat("_ShadowReceive"), Is.EqualTo(1));
-                Assert.That(card.GetShaderPassEnabled("ShadowCaster"), Is.False);
+                ShadowSettings.Material(hair, "chr", ClassicMaterials.IsOrderedCard(hairX));
+                Assert.That(hair.GetFloat("_ShadowReceive"), Is.EqualTo(1));
+                Assert.That(hair.GetShaderPassEnabled("ShadowCaster"), Is.True, "hair casts: its shadow on the face and on the ground");
+                ShadowSettings.Material(coverage, "chr", ClassicMaterials.IsOrderedCard(Extras(CoveragePass())));
+                Assert.That(coverage.GetFloat("_ShadowReceive"), Is.EqualTo(1));
+                Assert.That(coverage.GetShaderPassEnabled("ShadowCaster"), Is.True, "a coverage part is a body that casts");
+                ShadowSettings.Material(lens, "chr", ClassicMaterials.IsOrderedCard(lensX));
+                Assert.That(lens.GetFloat("_ShadowReceive"), Is.EqualTo(0), "a lens: as lane B40 left it");
+                Assert.That(lens.GetShaderPassEnabled("ShadowCaster"), Is.False);
                 ShadowSettings.Material(body, "chr");
                 Assert.That(body.GetFloat("_ShadowReceive"), Is.EqualTo(1));
                 Assert.That(body.GetShaderPassEnabled("ShadowCaster"), Is.True);
@@ -264,8 +273,21 @@ namespace FFXU.Tests
             }
             finally
             {
-                Object.DestroyImmediate(card); Object.DestroyImmediate(body); Object.DestroyImmediate(mapBlend);
+                Object.DestroyImmediate(hair); Object.DestroyImmediate(coverage); Object.DestroyImmediate(lens);
+                Object.DestroyImmediate(body); Object.DestroyImmediate(mapBlend);
             }
         }
+
+        [Test]
+        public void OnlyCardsAreRankedForTheQueue()
+        {
+            // B225 review: the 86 lenses are not cards for the queue (they keep 3100); hair and coverage parts are.
+            // (ClassicLibrary asks only for characters: a map material's passes say nothing about its kind.)
+            Assert.That(ClassicMaterials.IsOrderedCard(Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\"")), Is.True);
+            Assert.That(ClassicMaterials.IsOrderedCard(Extras(CoveragePass())), Is.True);
+            Assert.That(ClassicMaterials.IsOrderedCard(Extras(Pass("Opaque"))), Is.False);
+            Assert.That(ClassicMaterials.IsOrderedCard(Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\",\"SPECULAR_SUGIMOTO\":\"1\"")), Is.False);
+        }
+
     }
 }

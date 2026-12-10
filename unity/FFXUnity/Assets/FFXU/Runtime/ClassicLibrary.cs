@@ -365,7 +365,8 @@ namespace FFXU.Runtime
                 int rank = -1, cards = 0;
                 if (_kind == "chr") rank = CardRank(index, out cards);
                 m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d", rank, cards);
-                Looks.ShadowSettings.Material(m, _kind); // lane R7: casts and receives (Remastered only)
+                // lane R7: casts and receives (Remastered only); a character's cards (B225 review) cast with their body
+                Looks.ShadowSettings.Material(m, _kind, valid && ClassicMaterials.IsOrderedCard(x));
                 if (ClassicMaterials.IsWater(x)) _fetch.BindWater(m, x, _name);
                 return _materials[(index, order)] = m;
             }
