@@ -2,7 +2,7 @@
 
 B164 `water-edges` follow-ups (a)-(c) and task #67 (`docs/lanes/BACKLOG.md`, B164 entry; room-animations review nit):
 
-1. `MapLayers.cs:303` reads layer states every tick in every 2D room, not only with an overlay up. Read
+1. `Runtime/MapLayers.cs:303` reads layer states every tick in every 2D room, not only with an overlay up. Read
    them only when something uses them, and measure main-thread work before/after in a 2D room (bsil00 or kami00).
 2. `MapLayers.cs:304`: an old plug-in (no layer-state export) draws the overlay rooms' layers always; make it fall
    back to the right default and log once.
