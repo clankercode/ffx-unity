@@ -44,8 +44,15 @@ int32_t ffxu_message_windows(ffxu_game *g, uint32_t update, uint8_t *out, uint32
  * flags as of update (negative: newest). Binary: "LYRS", LE32 update, LE32
  * flags (bit 0 UI prerender active, bit 1 UI suppressed outside battle), LE32
  * count; then per layer (24 bytes): LE16 scene, LE16 id, LE f32 sx, sy, tx, ty,
- * alpha (0..1). Returns 1 when non-empty, 0 when no 2D layers are loaded. */
+ * alpha (0..1). Lane B214: the buffer ends with LE32, the change counter as of
+ * what was read (ffxu_layer_states_version). Returns 1 when anything was read
+ * (from lane B214: at least the counter, when no 2D layers are loaded), else 0. */
 int32_t ffxu_layer_states(ffxu_game *g, int64_t update, ffxu_buf *out);
+/* Lane B214: how often the 2D layer states changed since the game started (the observer's
+ * counter: an alpha, a transform or a UI prerender flag). Asking keeps the observer reading
+ * for the next updates; a frontend calls ffxu_layer_states only after the number moved from
+ * the one its last buffer ended with. */
+uint32_t ffxu_layer_states_version(ffxu_game *g);
 /* Encoding is selected by the original consumer: 0 Tk/GameCode, 1 Flash/UTF-8. */
 int32_t ffxu_localized_text(ffxu_game *g, uint32_t index, const char *language, uint32_t encoding, char *buf, uint32_t cap);
 /* A kernel id's name, encoded: id >> 12 2 an item, 3 a command, 4 and 6 a monster's ability, 8 an
