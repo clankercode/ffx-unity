@@ -113,7 +113,7 @@ Re-entry still behaves like a cut. The orbit lines after the fix:
 ## Files changed (lane vs ffxu-dev)
 
 - `unity/FFXUnity/Assets/FFXU/Runtime/Effects/ClothView.cs` (+73/-17: per-frame off-screen decision; rebuild on switch)
-- `unity/FFXUnity/Assets/FFXU/Runtime/SelfTests/HdSleevesSelfTest.cs` (end-of-frame census reading the cull's decision;
+- `unity/FFXUnity/Assets/FFXU/Runtime/SelfTests/HdSleevesSelfTest.cs` (+53/-9: end-of-frame census reading the cull's decision;
   bind-pose names; Free cost camera)
 - `unity/FFXUnity/Assets/FFXU/Runtime/Effects/README.md`
 - `unity/FFXUnity/Assets/FFXU/Tests/EditMode/ClothCullTests.cs` + `.meta` (new)
