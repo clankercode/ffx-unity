@@ -306,11 +306,15 @@ namespace FFXU.Tests
         public void APieceTheGameWontCustomiseIsGreyed()
         {
             var e = ExtraMenusRowExt.Empty;
-            Assert.That(e.CustomizeRefused, Is.False);
-            e.GearFlags = 2;
-            Assert.That(e.CustomizeRefused, Is.True, "record flag 2: MenuEquip_IsSelectable(id, 1) refuses it");
-            e.GearFlags = 4;
-            Assert.That(e.CustomizeRefused, Is.False, "flags 4/8 only matter to the equip list");
+            e.Slots = 2; e.A0 = 0x8000;
+            Assert.That(e.CustomizeRefused, Is.False, "one of two slots free");
+            foreach (byte f in new byte[] { 2, 4, 8 })
+            {
+                e.GearFlags = f;
+                Assert.That(e.CustomizeRefused, Is.True, $"record flag {f}: MenuEquip_IsSelectable(id, 0) refuses it");
+            }
+            e.GearFlags = 0; e.A1 = 0x8001;
+            Assert.That(e.CustomizeRefused, Is.True, "no empty slot");
         }
 
         [Test]

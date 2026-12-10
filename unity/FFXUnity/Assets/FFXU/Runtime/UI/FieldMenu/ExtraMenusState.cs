@@ -78,10 +78,19 @@ namespace FFXU.Runtime.UI.FieldMenu
         public ushort Ability(int i) => i switch { 0 => A0, 1 => A1, 2 => A2, 3 => A3, _ => NoAbility };
 
         /// <summary>
-        /// A piece the game won't customise (its record flag 2, as <c>MenuEquip_IsSelectable(id, 1)</c> reads it): the
-        /// game answers its click with a notice, not the ability list.
+        /// A piece the game won't customise, as <c>MenuEquip_IsSelectable(id, 0)</c> reads it: record flag 2, flags 4
+        /// or 8 (the celestial weapons), or no empty slot. The game answers its click with a notice.
         /// </summary>
-        public bool CustomizeRefused => (GearFlags & 2) != 0;
+        public bool CustomizeRefused
+        {
+            get
+            {
+                if ((GearFlags & 0xe) != 0) return true;
+                int used = 0;
+                for (int i = 0; i < 4; i++) { ushort a = Ability(i); if (a != NoAbility && a != 0) used++; }
+                return used >= Slots;
+            }
+        }
         public void SetAbility(int i, ushort v)
         {
             switch (i) { case 0: A0 = v; break; case 1: A1 = v; break; case 2: A2 = v; break; case 3: A3 = v; break; }
