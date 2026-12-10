@@ -782,16 +782,19 @@ namespace FFXU.Runtime.Effects.Remaster
             return mag > 1E-05f ? v / mag : float3.zero;
         }
         // Lane B210: fast zero-pow conservative trim scale on |across| matching the visible ribbon support.
-        // Uses oneMinus^0.95 <= oneMinus + 0.019 (exact upper bound on [0, 1]), capped at 0.68 on bright segments
-        // and tapering smoothly with sqrt((fade - 0.022) / 0.478) across faint tails so the widest, dimmest tail
-        // quads (~60% of raw overdraw) shrink before rasterization (~44% ribbon area saved, ~0.18/255 mean RGB diff).
+        // Uses oneMinus^0.95 <= oneMinus + 0.019 (exact upper bound on [0, 1]) and 3t^2 - 2t^3 <= 3t^2, capped at
+        // 0.74 (where edges * sheet < 0.013 and outside all braided strands) and tapering analytically with
+        // edges <= 0.012 / fade on faint tails so zero visible strands or smoke plumes are ever clipped.
         internal static float RibbonTrimScale(float share, float light)
         {
             float oneMinus = Clamp01(1f - share);
             float fade = (oneMinus > 0f ? oneMinus + 0.019f : 0f) * Clamp01(share * 40f + 0.25f) * light;
-            if (!(fade > 0.022f)) return 0f;
-            if (fade >= 0.50f) return 0.68f;
-            return 0.68f * math.sqrt((fade - 0.022f) * (1f / (0.50f - 0.022f)));
+            if (!(fade > 0.012f)) return 0f;
+            if (fade >= 0.14f) return 0.74f;
+            float u = math.sqrt(0.012f / fade);
+            if (u >= 1f) return 0f;
+            float k = 1f - 0.75f * math.sqrt(u * (1f / 3f));
+            return k > 0.74f ? 0.74f : k < 0f ? 0f : k;
         }
     }
 }
