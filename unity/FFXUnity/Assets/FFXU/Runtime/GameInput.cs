@@ -183,13 +183,21 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// The one scan code whose update-paced taps (<see cref="TapUpdates"/>) are dropped instead of queued; -1,
+        /// always, unless a self-test plants a stall (lane B213: <c>--selftest-cutscene-skip --skip-plant-stall</c>
+        /// drops Confirm, so a line that waits for it never advances and the check's stall rule must fail). A test
+        /// seam, never a setting: nothing else writes it.
+        /// </summary>
+        internal static int DroppedTapScan = -1;
+
+        /// <summary>
         /// Queues one press of <paramref name="scan"/> held for <paramref name="updates"/> of the game's updates, then
         /// released for at least two before the next queued press of the same key: taps measured in the game's
         /// updates, not wall time, so none is missed when updates come slowly.
         /// </summary>
         public void TapUpdates(int scan, int updates)
         {
-            if ((uint)scan > 255 || scan <= 1 || _pcCaptured) return;
+            if ((uint)scan > 255 || scan <= 1 || _pcCaptured || scan == DroppedTapScan) return;
             _queued[scan]++;
             _queuedHold[scan] = Math.Max(1, updates);
         }
