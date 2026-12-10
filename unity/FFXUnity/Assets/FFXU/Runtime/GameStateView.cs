@@ -600,8 +600,9 @@ public sealed class GameStateView
     /// Whether to show the character. With the game's camera (<paramref name="ownCamera"/> false) it is
     /// <see cref="Drawn(Actor)"/>, plus (via the wider-frustum overload) actors culled solely by the game's narrow
     /// 16:9/4:3 frustum when Unity's viewport sees wider/taller. With FFXU's own camera (Third, First, Free) a character
-    /// the game hid only for its camera is shown too (<see cref="CulledByGameCamera"/>), and Unity's own frustum culling
-    /// decides the view.
+    /// the game hid only for its camera is shown wherever it stands (<see cref="CulledByGameCamera"/>): the rule before
+    /// lane B221, still the one of the A/B flag <c>--own-camera-shows-all</c>. The character list itself asks the drawn
+    /// camera's frustum (<see cref="ShowsInOwnCamera"/>).
     /// </summary>
     public static bool Shows(Actor a, int magic, bool ownCamera) => Drawn(a) || ownCamera && CulledByGameCamera(a, magic);
 
@@ -614,8 +615,25 @@ public sealed class GameStateView
     public static bool Shows(Actor a, int magic, bool ownCamera, bool widerInFrustum) =>
         Drawn(a) || (ownCamera ? CulledByGameCamera(a, magic) : widerInFrustum && CulledByGameFrustum(a, magic));
 
+    /// <summary>
+    /// Lane B221: the rule the character list (<see cref="Actors"/>) uses with FFXU's own camera (Third, First, Free).
+    /// Of the characters the game hid for its camera (<see cref="CulledByGameCamera"/>) the own camera poses, clothes
+    /// and hairs only those whose padded box (<see cref="FrustumActorHalfExtent"/>) meets the frustum of the camera drawn
+    /// now (<paramref name="inFrustum"/>): it costs by what it shows, as the game's camera does, so a cutscene costs no
+    /// more in First or Third person than with the game's camera. The leader the own camera follows
+    /// (<paramref name="followed"/>) stays shown wherever it stands: the camera's eye and boom reach a teleported leader
+    /// a few frames late, and the leader is found again only among the shown (<c>CameraModes.FindLeader</c>). What the
+    /// game draws stays drawn; <c>ChrSetClipZ</c> (<c>0x20</c>) and all script/event/battle hides stay.
+    /// </summary>
+    public static bool ShowsInOwnCamera(Actor a, int magic, bool inFrustum, bool followed = false) =>
+        Drawn(a) || (followed || inFrustum) && CulledByGameCamera(a, magic);
+
     /// <summary>Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> disables wider-viewport frustum un-culling.</summary>
     internal static bool LegacyGameFrustumCull = GameSettings.Flag("missing-geo-legacy");
+
+    /// <summary>Lane B221 diagnostic A/B: <c>--own-camera-shows-all</c> shows an own camera every character the game hid
+    /// for its camera, wherever it stands (the rule before the drawn camera's frustum).</summary>
+    internal static bool OwnCameraShowsAll = GameSettings.Flag("own-camera-shows-all");
 
     /// <summary>Half-extent (world units) of the padded bounding box tested around a frustum-culled actor's root.</summary>
     internal const float FrustumActorHalfExtent = 35f;
@@ -690,10 +708,21 @@ public sealed class GameStateView
         {
             return _cachedActors;
         }
+        // lane B221: an own camera poses only the game-culled characters inside its own frustum, the leader it follows
+        // excepted. The planes are the camera the modes placed (one frame behind); without a camera, as in EditMode, or
+        // with the A/B flag: every one of them, as before.
+        var drawnCamera = UnityEngine.Camera.main;
+        bool ownCull = own && !OwnCameraShowsAll && drawnCamera != null;
+        int follows = ownCull && Cameras.CameraModes.Instance is { } cameraModes ? cameraModes.LeaderSlot : -1;
         bool hasFrustum = false;
         if (widerCull && Camera() is { } camFrame)
         {
             GameFrustumPlanes(camFrame, vpFrame, _frustumPlanes);
+            hasFrustum = true;
+        }
+        else if (ownCull && drawnCamera != null)
+        {
+            GeometryUtility.CalculateFrustumPlanes(drawnCamera, _frustumPlanes);
             hasFrustum = true;
         }
         var prev = PreviousOf();
@@ -718,8 +747,11 @@ public sealed class GameStateView
                 root = new Transform3D(
                     new Basis(Quaternion.Slerp(_prevRots[i], _curRots[i], alpha)),
                     Vector3.Lerp(_prevRoots[i].Origin, _curRoots[i].Origin, alpha));
-            bool widerInFrustum = hasFrustum && CulledByGameFrustum(a, magic) && InPaddedFrustum(_frustumPlanes, root.Origin);
-            list.Add(new ActorFrame(a, p, root, Shows(a, magic, own, widerInFrustum), alpha));
+            bool inFrustum = hasFrustum && InPaddedFrustum(_frustumPlanes, root.Origin);
+            bool shown = own
+                ? !ownCull || ShowsInOwnCamera(a, magic, inFrustum, follows >= 0 && a.Slot == follows)
+                : Shows(a, magic, false, inFrustum && CulledByGameFrustum(a, magic));
+            list.Add(new ActorFrame(a, p, root, shown, alpha));
         }
         _cachedActors = view;
         _cachedFrame = frame;
