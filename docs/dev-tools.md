@@ -1466,6 +1466,18 @@ filters) across cutscene plans:
 - `--fast-paths-verify` (`FFXU_FAST_VERIFY=1`, `fast_verify.rs`): runs each fast call and then the game's function on
   the same input, compares every byte either may write, keeps the game's result, and logs `ffxu fast-verify:` lines
   (mismatches in full, a summary every 4096 calls). Native: `tests/fast_paths_verify.rs` (needs `FFX_GAME_DIR`).
+- Lane B205: a game call the `calc_element` fast path makes part way (`Ch_ElemCalcQuaternion`, model 0x66's restore)
+  that fails puts back every byte the fast path wrote and falls back to the game's function (it used to report the
+  call handled). `FFXU_FAST_VERIFY=plant` (tests only) also forces the branches no developer save reaches onto live
+  characters (a given world matrix `+0x10c`, a given element matrix `+0xc8` with and without uploads, a quaternion
+  matrix `+0xcc` at weights 1/0.375/0, model 0x66's restore, model 0x206a's kept bones, and a failing call), compares
+  each with the game's function and puts the input back; its line is `calc_element_planted` in
+  `ffxu_fast_paths_verify`. Native: `tests/fast_paths_planted.rs`.
+- `tools/fast-paths-census.sh [--saves 7b6:bsil,41:kino] [--updates N] [--out DIR]`: the verify census, one developer
+  save per area (25 by default, save 7 with battle 6), headless with no player; writes
+  `.scratch/fast-paths-census/census.{tsv,md,log}` (calls, mismatches, fallbacks, branch counts per area) and exits
+  1 on any mismatch. Runs `tests/fast_paths_census.rs` through `tools/native.sh test linux --test ...` (extra
+  arguments after the platform go to `cargo test`).
 - Tests: `tools/unity.sh test EditMode "Cutscene|Smooth|Frame|Camera|Anim"`.
 
 ## Petrify look and shatter check (lane B193)
