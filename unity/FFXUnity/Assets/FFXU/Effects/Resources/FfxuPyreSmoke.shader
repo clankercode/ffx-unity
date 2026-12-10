@@ -62,22 +62,21 @@ Shader "FFXU/Remaster/PyreSmoke"
             #pragma fragment FragSmoke
             #pragma target 3.5
 
-            // a.w carries precomputed pow(saturate(1 - share), 0.95) from the vertex shader.
-            // fp.xy: pixel noise footprint (along, across); fp.z: precomputed spread = 0.6 * pow(share, 0.6).
-            struct VOutSmoke { float4 cs : SV_POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float3 fp : TEXCOORD2; };
+            // fp: how far a pixel reaches in the smoke's noise coordinates (along, across), smooth over the ribbon.
+            // Review of B210: fade's pow(1 - share, 0.95) and spread's pow(share, 0.6) stay per pixel, as before; made
+            // per vertex they were interpolated linearly across a segment and moved the strands (up to ~200/255 at a
+            // strand's core near the light).
+            struct VOutSmoke { float4 cs : SV_POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float2 fp : TEXCOORD2; };
 
             VOutSmoke VertSmoke(VIn v)
             {
                 VOutSmoke o;
                 o.cs = TransformWorldToHClip(v.pos);
-                float share = saturate(v.a.y);
-                o.a = float4(v.a.xyz, pow(saturate(1.0 - share), 0.95));
-                o.b = v.b;
+                o.a = v.a; o.b = v.b;
                 // world units a pixel spans at this depth
                 // abs: on Vulkan/D3D an intermediate target's projection is flipped and m11 is negative (ClassicSurface.hlsl:69)
                 float wpp = 2.0 * o.cs.w / (abs(UNITY_MATRIX_P[1][1]) * _ScreenParams.y);
-                float spread = 0.6 * pow(share, 0.6);
-                o.fp = float3(3.1 * v.c.x * wpp, 1.6 * wpp / max(v.b.w, 1e-4), spread);
+                o.fp = float2(3.1 * v.c.x * wpp, 1.6 * wpp / max(v.b.w, 1e-4));
                 return o;
             }
 
@@ -175,13 +174,13 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float hue = b.x, seed = b.y, lit = b.z;
                 float t = _PyreTime;
 
-                float fade = a.w * saturate(share * 40.0 + 0.25) * lit;
+                float fade = pow(saturate(1.0 - share), 0.95) * saturate(share * 40.0 + 0.25) * lit;
                 float edges = Sqr(smoothstep(1.0, 0.25, abs(across)));
                 float fe = fade * edges;
                 if (fe < 0.004) return 0;
 
-                float2 fpv = i.fp.xy;
-                float spread = i.fp.z;
+                float2 fpv = i.fp;
+                float spread = 0.6 * pow(share, 0.6);
                 float fa = max(fpv.y * (1.0 / 1.6), 1e-4), fm = max(fpv.x * (1.0 / 3.1), 1e-6);
                 float invFa = 1.0 / fa;
                 float3 p = float3(made * 3.1 + seed * 41.0, across * (1.1 + 0.6 * share), t * 0.42 + seed * 17.0);
