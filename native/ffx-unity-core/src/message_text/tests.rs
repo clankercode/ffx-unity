@@ -2,9 +2,27 @@ use std::collections::BTreeMap;
 
 // Count allocations on this test's thread only; unrelated tests run concurrently. The crate's unit tests
 // may have only this one #[global_allocator].
-struct CountingAllocator;
+pub(crate) struct CountingAllocator;
 thread_local! {
-    static ALLOCATIONS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    pub(crate) static ALLOCATIONS: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Allocations this thread makes inside `f`, and `f`'s result (lane B219: other modules' tests
+/// count with the same allocator). Only this thread is counted, and the count is dropped again
+/// when `f` unwinds.
+pub(crate) fn allocations_in<R>(f: impl FnOnce() -> R) -> (usize, R) {
+    struct Disarm;
+    impl Drop for Disarm {
+        fn drop(&mut self) {
+            ALLOCATIONS.with(|count| count.set(None));
+        }
+    }
+    let _disarm = Disarm;
+    ALLOCATIONS.with(|count| count.set(Some(0)));
+    let result = f();
+    let allocations = ALLOCATIONS.with(|count| count.get()).unwrap_or(usize::MAX);
+    (allocations, result)
 }
 
 fn count_allocation() {
