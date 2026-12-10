@@ -528,6 +528,15 @@ namespace FFXU.Runtime
             var modes = CameraModes.Instance;
             var want = string.Equals(GameSettings.Arg("sleeves-cost-camera"), "free", StringComparison.OrdinalIgnoreCase)
                 ? CameraMode.Free : CameraMode.Third;
+            if (want == CameraMode.Free && modes != null)
+            {
+                // as the census: Third first, so the game's camera is behind the leader and hides characters for itself
+                // (Free holds the game with whatever it hid; from the Game camera nobody is hidden and no C# cloth runs)
+                modes.Ask(CameraMode.Third);
+                double third = Time.realtimeSinceStartupAsDouble + 10;
+                while (modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < third) { Progress("cost: waiting for Third"); yield return null; }
+                yield return Seconds(2, "cost: Third settling");
+            }
             modes?.Ask(want);
             double by = Time.realtimeSinceStartupAsDouble + 10;
             while (modes != null && modes.Drawn != want && Time.realtimeSinceStartupAsDouble < by) { Progress($"cost: waiting for {want}"); yield return null; }

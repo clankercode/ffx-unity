@@ -369,6 +369,9 @@ namespace FFXU.Runtime.Effects
             Shader.SetGlobalFloat(AlphaId, view.Cut ? 1 : view.Alpha);
             float clothDt = FallbackClock(view, now, world.MapLevel, out bool clothCut);
             bool fresh = view.Decoded != _decoded;
+            // lane B218: the C# cloth switched on or off since the list was built (the cost passes) rebuilds it too; a held
+            // game (Free) brings no new update, and the list built while it was off would stay empty
+            if (ClothFallback.Enabled != _builtWithFallback) rebuild = true;
             if (!fresh && !rebuild && !_retry)
             {
                 // lane B194: the C# cloth steps every drawn frame (the game's cloth only on updates, interpolated)
@@ -381,6 +384,7 @@ namespace FFXU.Runtime.Effects
             }
             _decoded = view.Decoded;
             _update = now.Update;
+            _builtWithFallback = ClothFallback.Enabled;
             _fallback.Clear();
             _handoffs = 0;
             if (_level != world.MapLevel)
@@ -801,6 +805,7 @@ namespace FFXU.Runtime.Effects
         /// Lane B218: this frame's one off-screen decision per character slot (true: culled), and the frame it was made in.
         /// The cull, its counters and every check read it, so they cannot disagree.
         /// </summary>
+        private bool _builtWithFallback = ClothFallback.Enabled;
         private readonly Dictionary<ushort, bool> _offScreen = new();
         private int _offScreenFrame = int.MinValue;
         /// <summary>Lane B194: surfaces that came back on screen and started again (a self-test counts camera turns).</summary>
