@@ -48,6 +48,8 @@ namespace FFXU.Runtime
 /// The turn is measured from the way the face points: the characters are built facing -z of their root, so the root's
 /// forward is the back of the head (<see cref="FacingOf"/>); the mesh is read to confirm it and every shot's camera is
 /// logged with where it stands (<see cref="LogShot"/>).
+/// <c>--pose-warp=MAP,ENT</c> (lane B227, with <c>--pose-watch</c>) jumps to that room once the developer save's own
+/// field is ready and follows it there instead, so a developer save can stand in for an owner's save in another room.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
@@ -111,6 +113,9 @@ namespace FFXU.Runtime
         // owner's free camera), --pose-closeup-distance=P (the distance as a share of the character's height) and
         // --pose-closeup-sweep=DEG (how far the clip turns from there)
         private int _closeTurn, _closeSweep = 180, _closeDistance = 60, _closeLift = 10;
+        private int _warpMap, _warpEntrance;
+        private bool _warping;
+        private string? _warpError;
         private readonly Queue<string> _battles = new();
         private int _battlesDone, _battlesSkipped;
         private readonly SelfTestProgress _stall = new("Pose");
@@ -144,6 +149,14 @@ namespace FFXU.Runtime
             _closeSweep = GameSettings.Int("pose-closeup-sweep", 180);
             _closeDistance = Mathf.Clamp(GameSettings.Int("pose-closeup-distance", 60), 10, 1000);
             _closeLift = Mathf.Clamp(GameSettings.Int("pose-closeup-lift", 10), -50, 200);
+            if (GameSettings.Arg("pose-warp") is { Length: > 0 } warp)
+            {
+                var wp = warp.Split(',');
+                // a malformed value is refused once the game is up (Finish needs its view)
+                if (wp.Length == 2 && int.TryParse(wp[0], out int map) && int.TryParse(wp[1], out int ent) && map > 0 && ent >= 0)
+                { _warpMap = map; _warpEntrance = ent; }
+                else _warpMap = -1;
+            }
             foreach (var part in (GameSettings.Arg("pose-battles") ?? "").Split(';'))
                 if (part.Split(',').Length == 3) _battles.Enqueue(part.Trim());
             if (_battle == null && _battles.Count > 0) _battle = _battles.Dequeue();
@@ -180,6 +193,16 @@ namespace FFXU.Runtime
             Trace(world, s);
             if (_sizeCheck && now >= _nextSize) { _nextSize = now + 2; SizeSweep(world, s); }
             if (_walkError != null) { Report(host, s, "walk-failed"); Finish(false, _walkError); return; }
+            if (_warpError != null) { Report(host, s, "warp-failed"); Finish(false, _warpError); return; }
+            if (_warping) return;
+            if (_warpMap != 0)
+            {
+                if (_warpMap < 0) { Finish(false, "use --pose-warp=MAP,ENTRANCE"); return; }
+                if (!Ready(world, s)) return;
+                _warping = true;
+                StartCoroutine(Warp(host, _warpMap, _warpEntrance));
+                return;
+            }
             if (_walking) return;
             // a scene in the room walked into: confirm through its talking
             if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 2); }
@@ -392,6 +415,41 @@ namespace FFXU.Runtime
                 if (instance.Cloth.Count == 0 && _line.ToString().Contains(": 0 segment(s)")) continue;
                 Debug.Log($"ffx pose: trace {s.World.Level} update {s.Update} {a.Model}#{a.Slot}: {_line}");
             }
+        }
+
+        /// <summary>
+        /// Lane B227 (<c>--pose-warp=MAP,ENT</c>): jumps to the room and ends once its models are posed; the watch
+        /// starts there. The time limit is the jump's alone: a room that never settles fails the run.
+        /// </summary>
+        private IEnumerator Warp(GameHost host, int map, int entrance)
+        {
+            var world = StateView3D.Instance;
+            string from = world.MapLevel;
+            Debug.Log($"ffx pose: warp to map {map} entrance {entrance} asked from {from}");
+            if (host.Game == null || !host.Game.RequestMapJump(map, entrance))
+            { _warpError = $"cannot jump to map {map} entrance {entrance}"; yield break; }
+            double start = Time.realtimeSinceStartupAsDouble;
+            string seen = from;
+            bool arrived = false;
+            while (!_finish && Time.realtimeSinceStartupAsDouble - start < 60)
+            {
+                var s = host.View.Current;
+                if (s != null)
+                {
+                    if (!arrived && s.World.Level != from)
+                    {
+                        arrived = true;
+                        seen = s.World.Level;
+                        Debug.Log($"ffx pose: warped to {seen} (map {s.World.Map}) after {Time.realtimeSinceStartupAsDouble - start:F1} s");
+                    }
+                    if (arrived && s.World.Level != seen) seen = s.World.Level;
+                    if (arrived && s.World.Level == seen && s.World.PlayerControl && Ready(world!, s)) yield break;
+                }
+                yield return null;
+            }
+            if (!_finish) _warpError = arrived
+                ? $"{seen} (map {map} entrance {entrance}) gave no field control with its models posed in 60 s"
+                : $"the jump to map {map} entrance {entrance} did not leave {from} in 60 s";
         }
 
         private void Watch(GameHost host, StateView3D world, Snapshot s, double now)
