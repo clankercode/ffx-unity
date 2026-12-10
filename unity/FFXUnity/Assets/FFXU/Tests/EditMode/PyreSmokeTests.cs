@@ -1366,5 +1366,41 @@ namespace FFXU.Tests
                 prev = k;
             }
         }
+
+        // Review of B210: the baked noise holds the integer hash's exact 16-bit values (the shader blends them in float,
+        // as ffxu-dev's ValNoise did), so the noise is the same function wherever the indices don't wrap.
+        [Test]
+        public void BakedNoiseIsTheShadersIntegerHash()
+        {
+            // the hash FfxuPyreSmoke.shader used in ffxu-dev (Hash, Val, Val2), written out here on its own
+            static uint Hash(uint x, uint y, uint z)
+            {
+                uint h = x * 1597334677u ^ y * 3812015801u ^ z * 2798796415u;
+                h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+                h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+                return h;
+            }
+            for (int x = -20; x < 108; x += 7)
+            for (int y = -6; y < 10; y++)
+            for (int z = 0; z < 128; z += 13)
+                Assert.That(PyreSmoke.NoiseHash(x, y, z), Is.EqualTo(Hash((uint)x, (uint)y, (uint)z)), $"({x},{y},{z})");
+        }
+
+        // Review of B210: the palette the LUT is baked from is ffxu-dev's Pal(t), the same maths.
+        [Test]
+        public void BakedPaletteIsTheShadersPal()
+        {
+            static float S(float x) => Mathf.Clamp01(x) * Mathf.Clamp01(x) * (3f - 2f * Mathf.Clamp01(x));
+            for (float t = -2f; t <= 66f; t += 0.37f)
+            {
+                float s = 0.5f + 0.5f * Mathf.Sin(6.2832f * t), u = 0.5f + 0.5f * Mathf.Sin(6.2832f * (t * 0.63f + 0.2f));
+                Vector3 a = new(0f, 0.85f, 1f), b = new(0.3f, 0.35f, 1f), c = new(0.95f, 0.3f, 1f), d = new(0.15f, 1f, 0.7f);
+                Vector3 cool = Vector3.Lerp(Vector3.Lerp(a, b, s), Vector3.Lerp(c, d, s), u);
+                float g = S((0.5f + 0.5f * Mathf.Sin(6.2832f * (t * 0.41f + 0.55f)) - 0.82f) / 0.15f);
+                Vector3 warm = Vector3.Lerp(new Vector3(1f, 0.2f, 0.55f), new Vector3(1f, 0.62f, 0.12f), 0.5f + 0.5f * Mathf.Sin(6.2832f * t * 1.3f));
+                Vector3 want = Vector3.Lerp(cool, warm, g), got = PyreSmoke.EvalPalette(t);
+                Assert.That((want - got).magnitude, Is.LessThan(1e-5f), $"t {t}");
+            }
+        }
     }
 }
