@@ -987,6 +987,7 @@ fn run_game(
     crate::msg_skip::register(&mut table); // lane B98: message lock diagnostics and fast dismiss
     crate::ap_share::register(&mut table); // optional full-party AP share at battle end
     crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
+    crate::load_stalls::register(&mut table); // lane B206: load-stall diagnostics & fixes
     crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
     crate::skeleton_bounds::register(&mut table); // lane B195: native fast path for updateBoundsFromSkeleton
     crate::calc_element::register(&mut table); // lane B195: native fast path for Ch_CalcElement
