@@ -104,8 +104,8 @@ namespace FFXU.Runtime
             if (host.View.Current is not { } s) { _summary!.text = "Waiting for game state"; return; }
             var w = s.World;
             _summary!.text = $"Map {w.Map}  {w.Level}\nEntrance {w.Entrance}   ·   Story {w.Story}   ·   Update {s.Update}\n"
-                + $"{(w.Battle ? "Battle" : "Field")}   ·   {(w.PlayerControl ? "Player control" : "Script control")}   ·   {game.Speed:G}×"
-                + (game.IsPaused ? "   ·   Native updates parked" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s"
+                + (!game.IsRunning ? $"GAME STOPPED: {host.StoppedReason}" : $"{(w.Battle ? "Battle" : "Field")}   ·   {(w.PlayerControl ? "Player control" : "Script control")}   ·   {game.Speed:G}×")
+                + (game.IsRunning && game.IsPaused ? "   ·   Native updates parked" : "") + $"\n{s.Actors.Count} actors   ·   Game time {s.GameTime:F2} s"
                 + (HostMemoryWatch.Last is { } memory ? $"\nHost memory: {HostMemoryWatch.Line}{(HostMemoryWatch.Level(memory) switch { 2 => "   ·   FULL: save and restart", 1 => "   ·   filling up: restart soon", _ => "" })}" : "");
             if (!_full) return;
             _text.Clear();
@@ -220,12 +220,14 @@ namespace FFXU.Runtime
             AttachAction(actions, devsave, "Load", () =>
             {
                 if (GameHost.Instance?.Game is not { } g || UI.Ui.Instance is not { } ui) return;
+                if (!g.IsRunning) { SetStatus(UI.GameStoppedRules.StoppedLabel + "."); return; }
                 int before = ui.SaveNoticeSeq;
                 if (ui.LoadDevSave(g, devsave.value)) DevSaveAsked(g);
                 else SetStatus(ui.SaveNoticeSeq != before ? ui.SaveNotice : "Another save or load is running.");
             });
             AttachAction(actions, battle, "Start", () =>
             {
+                if (GameHost.Instance?.Game is { IsRunning: false }) { SetStatus(UI.GameStoppedRules.StoppedLabel + "."); return; }
                 var parts = battle.value.Split(',');
                 if (parts.Length == 3 && int.TryParse(parts[0], out int field) && int.TryParse(parts[1], out int group)
                     && int.TryParse(parts[2], out int form)) Request(g => g.RequestBattle(field, group, form), battle: true);
