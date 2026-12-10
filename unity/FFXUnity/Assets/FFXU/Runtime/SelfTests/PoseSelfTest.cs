@@ -45,6 +45,9 @@ namespace FFXU.Runtime
 /// (180: behind); <c>--pose-closeup-lift=P</c> lifts the camera by that share of its distance (50: 27 degrees down, the
 /// owner's free camera); <c>--pose-closeup-distance=P</c> sets the distance as a share of the height and
 /// <c>--pose-closeup-sweep=DEG</c> how far the clip turns. The clip's JPEG rows come bottom first (flip them to read).
+/// The turn is measured from the way the face points: the characters are built facing -z of their root, so the root's
+/// forward is the back of the head (<see cref="FacingOf"/>); the mesh is read to confirm it and every shot's camera is
+/// logged with where it stands (<see cref="LogShot"/>).
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
@@ -453,9 +456,7 @@ namespace FFXU.Runtime
                 // the head: the top sixth of the character, faced the way the character faces
                 float h = bounds.size.y;
                 var head = new Vector3(bounds.center.x, bounds.max.y - h / 12, bounds.center.z);
-                var facing = model.Root.transform.forward; facing.y = 0;
-                if (facing.sqrMagnitude < 1e-6f) facing = Vector3.forward;
-                facing.Normalize();
+                var facing = Facing(model, a.Model);
                 float distance = h * _closeDistance * .01f;
                 // lane B191: a still clip frames the whole body from its front quarter (every vertex in view)
                 if (_clipStill) { head = bounds.center; facing = Quaternion.AngleAxis(50f, Vector3.up) * facing; distance = bounds.extents.magnitude * 3.4f; }
@@ -481,6 +482,78 @@ namespace FFXU.Runtime
             }
         }
         /// <summary>
+        /// The horizontal way a character's face points. The game builds its characters facing -z of their root (the bind
+        /// pose is y-down, rolled half a turn about z, which leaves z where it was), so the root's forward is the back of
+        /// the head. Until the B225 review the close-up took it for the front and photographed the face from "behind".
+        /// </summary>
+        internal static Vector3 FacingOf(Transform root)
+        {
+            var facing = -root.forward; facing.y = 0;
+            if (facing.sqrMagnitude < 1e-6f) facing = Vector3.back;
+            return facing.normalized;
+        }
+
+        /// <summary>
+        /// Where a camera stands relative to the head: along the way the face points (negative: behind it) and above it.
+        /// </summary>
+        internal static (float Along, float Above) Offset(Vector3 eye, Vector3 head, Vector3 facing) =>
+            (Vector3.Dot(eye - head, facing), eye.y - head.y);
+
+        /// <summary>
+        /// The mesh's own word on the facing, from its bind pose: the top tenth of the figure's height is its head and the
+        /// tenth under that its neck; returns where the head's centre stands beside the neck's, flattened (zero when a band
+        /// is empty). A face and nose are ahead of the neck; a horn, a mane or hair rolled up at the back are not.
+        /// </summary>
+        internal static Vector3 AheadOfNeck(IReadOnlyList<Vector3> points)
+        {
+            if (points.Count < 4) return Vector3.zero;
+            float top = float.NegativeInfinity, bottom = float.PositiveInfinity;
+            foreach (var p in points) { if (p.y > top) top = p.y; if (p.y < bottom) bottom = p.y; }
+            float band = (top - bottom) / 10;
+            var head = Vector3.zero; var neck = Vector3.zero; int heads = 0, necks = 0;
+            foreach (var p in points)
+            {
+                if (p.y >= top - band) { head += p; heads++; }
+                else if (p.y >= top - 2 * band) { neck += p; necks++; }
+            }
+            if (heads == 0 || necks == 0) return Vector3.zero;
+            var d = head / heads - neck / necks; d.y = 0;
+            return d;
+        }
+
+        /// <summary>The close-up model's vertices in its bind pose, in the world (every main bone's, at most a few thousand).</summary>
+        private static List<Vector3> BindPoints(ClassicLibrary.Instance model)
+        {
+            var points = new List<Vector3>();
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer skin || skin.sharedMesh is not { isReadable: true } mesh) continue;
+                var bind = mesh.bindposes; var bones = skin.bones; var weights = mesh.boneWeights; var vertices = mesh.vertices;
+                if (bind == null || bones == null || weights == null || vertices == null || bind.Length != bones.Length) continue;
+                int stride = Math.Max(1, vertices.Length / 4000);
+                for (int i = 0; i < vertices.Length && i < weights.Length; i += stride)
+                {
+                    int bone = weights[i].boneIndex0;
+                    if ((uint)bone >= (uint)bind.Length) continue;
+                    points.Add(skin.transform.TransformPoint(bind[bone].inverse.MultiplyPoint3x4(vertices[i])));
+                }
+            }
+            return points;
+        }
+
+        private Vector3 Facing(ClassicLibrary.Instance model, string name)
+        {
+            var facing = FacingOf(model.Root.transform);
+            var root = model.Root.transform.forward; root.y = 0;
+            var mesh = AheadOfNeck(BindPoints(model));
+            float angle = mesh.sqrMagnitude > 1e-10f ? Vector3.Angle(mesh, facing) : -1f;
+            string says = angle < 0 ? "no skinned mesh" : angle > 90f ? "the other way, DISAGREES" : "the same way";
+            Debug.Log($"ffx pose: close-up facing {name}: root forward ({root.x:F2}, {root.z:F2}), used -root forward ({facing.x:F2}, {facing.z:F2}); "
+              + $"mesh: the head's centre stands {mesh.magnitude:F3} from the neck's centre toward ({mesh.x:F2}, {mesh.z:F2}), {angle:0} degrees from it: {says}");
+            return facing;
+        }
+
+        /// <summary>
         /// Lane B225: where the close-up camera stands for <paramref name="turn"/> degrees round the head from the way the
         /// character faces (0 in front, 180 behind), lifted by <paramref name="lift"/> of its <paramref name="distance"/>.
         /// </summary>
@@ -495,13 +568,15 @@ namespace FFXU.Runtime
             foreach (float turn in new[] { start, start + 180f })
             {
                 string side = start == 0f ? (turn == 0f ? "front" : "back") : $"t{turn % 360f:000}";
-                world.CloseUp = (CloseUpFrom(head, facing, distance, turn, lift), head);
+                Vector3 eye = CloseUpFrom(head, facing, distance, turn, lift);
+                world.CloseUp = (eye, head);
                 yield return null; yield return null;
                 yield return new WaitForEndOfFrame();
                 string file = Path.Combine(Path.GetFullPath(_shotDir!), $"{name}-{side}.png");
                 ScreenCapture.CaptureScreenshot(file);
                 yield return null;
                 Debug.Log($"ffx pose: close-up {file} at update {update}");
+                LogShot($"{name}-{side}", eye, head, facing, turn, lift);
             }
             if (_clipFrames > 0)
             {
@@ -515,7 +590,9 @@ namespace FFXU.Runtime
                 for (int k = 0; k < frames; k++)
                 {
                     float turn = start + (_clipStill ? 0f : _closeSweep * k / Math.Max(1, frames - 1));
-                    world.CloseUp = (CloseUpFrom(head, facing, distance, turn, lift), head);
+                    Vector3 eye = CloseUpFrom(head, facing, distance, turn, lift);
+                    world.CloseUp = (eye, head);
+                    if (k == 0 || k == frames - 1) LogShot($"{name} clip frame {k}", eye, head, facing, turn, lift);
                     yield return new WaitForEndOfFrame();
                     // read back on the GPU and encode off the main thread, so keeping a frame does not stall the next
                     var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
@@ -547,6 +624,22 @@ namespace FFXU.Runtime
             }
             world.CloseUp = null;
             _closing = false;
+        }
+
+        /// <summary>
+        /// The camera's numbers for one shot (where it stands along the facing and above the head), and an error when a shot
+        /// asked from behind stands in front or one asked from above under the head.
+        /// </summary>
+        private static void LogShot(string shot, Vector3 eye, Vector3 head, Vector3 facing, float turn, float lift)
+        {
+            var offset = Offset(eye, head, facing);
+            bool behind = Mathf.Abs(Mathf.DeltaAngle(turn, 180f)) < 90f;
+            Debug.Log($"ffx pose: close-up {shot}: turn {turn:0}, lift {lift:0.00}: eye ({eye.x:F2}, {eye.y:F2}, {eye.z:F2}), head ({head.x:F2}, {head.y:F2}, "
+              + $"{head.z:F2}), facing ({facing.x:F2}, {facing.z:F2}): {offset.Along:F2} along the facing ({(behind ? "behind" : "in front")}), {offset.Above:F2} above the head");
+            if (behind ? offset.Along >= 0f : offset.Along <= 0f)
+                Debug.LogError($"ffx pose: close-up {shot}: turn {turn:0} must stand {(behind ? "behind" : "in front of")} the head, it stands {offset.Along:F2} along the facing");
+            if (lift > 0f ? offset.Above <= 0f : lift < 0f && offset.Above >= 0f)
+                Debug.LogError($"ffx pose: close-up {shot}: lift {lift:0.00} must stand {(lift > 0f ? "above" : "under")} the head, it stands {offset.Above:F2} above it");
         }
 
         private IEnumerator WatchClip(GameHost host, int frames)
