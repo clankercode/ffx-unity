@@ -551,6 +551,9 @@ namespace FFXU.Runtime
             string when = _opened < 0 ? "before the movie opened" : $"{_opened - began:F2} s before the movie's open";
             Say($"the thread pool was filled for {now - began:F1} s, begun {when} and let go {(_opened < 0 ? "before it opened" : $"{now - _opened:F1} s after it")}: " +
                 $"at most {mostRunning} of the pool's workers busy with it, at most {mostWaiting} of its tasks waiting at once");
+            // and a picture once the pool is free again, to set beside the one taken while it was filled
+            if (!_finished && !string.IsNullOrEmpty(_shots) && _shotTaken.Add("after-the-fill"))
+                StartCoroutine(Shot($"{_shots}/after-the-fill.png", 2f, _opened));
         }
 
         /// <summary><see cref="FillPool"/>: the blocking tasks it keeps running at once (more than the pool has threads).</summary>
