@@ -12,6 +12,7 @@ using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -439,12 +440,14 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log(Tag + "gear flags/slots:" + flagsLine);
             foreach (var r in m.Gear)
             {
-                if (!r.Enabled && refused < 0) refused = r.GameIndex;
-                if (r.Enabled && pick < 0) pick = r.GameIndex;
+                if (r.Greyed && refused < 0) refused = r.GameIndex;
+                if (!r.Greyed && pick < 0) pick = r.GameIndex;
             }
             if (refused >= 0)
             {
-                page.ClickRowForTest(refused);
+                // the pointer's tap on the greyed row itself when the list shows it (the seam only when it doesn't)
+                if (TapShownRow(page.GearList, refused)) Debug.Log(Tag + $"refused piece {refused}: tapped through the row's own pointer handlers");
+                else page.ClickRowForTest(refused);
                 yield return WaitDriven(page, () => page.State.DialogPresent && page.DialogShown && !page.Driver.Busy, $"refused gear click {refused}");
                 if (_done) yield break;
                 Debug.Log(Tag + $"refused piece {refused}: the game's notice (choices={page.State.DialogChoices})");
@@ -529,6 +532,26 @@ namespace FFXU.Runtime.SelfTests
         }
 
         private bool _drawnCostOpen;
+
+        /// <summary>
+        /// A tap on a row the list shows, through the row's own pointer handlers (the mouse's click goes through the same
+        /// gate); false if the list doesn't show the row.
+        /// </summary>
+        private static bool TapShownRow(ExtraRowList list, int gameIndex)
+        {
+            for (int i = 0; i < list.VisibleCount; i++)
+            {
+                if (list.RowGameIndex(i) != gameIndex) continue;
+                var element = list.RowElement(i);
+                var at = element.worldBound.center;
+                var touch = new Touch { fingerId = 7, phase = TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
+                using (var down = PointerDownEvent.GetPooled(touch, default)) { down.target = element; element.SendEvent(down); }
+                touch.phase = TouchPhase.Ended;
+                using (var up = PointerUpEvent.GetPooled(touch, default)) { up.target = element; element.SendEvent(up); }
+                return true;
+            }
+            return false;
+        }
 
         private static bool SameGear(in ExtraMenusRowExt a, in ExtraMenusRowExt b) =>
             a.A0 == b.A0 && a.A1 == b.A1 && a.A2 == b.A2 && a.A3 == b.A3 && a.Slots == b.Slots;

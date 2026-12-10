@@ -26,7 +26,16 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string Detail;
         /// <summary>A short tag: "Learnt", "Short", "Equipped by …".</summary>
         public string Badge;
+        /// <summary>
+        /// A click acts on the row (the driver walks the game's cursor there and confirms). Off for a row the game
+        /// would only buzz: it stays as it is.
+        /// </summary>
         public bool Enabled;
+        /// <summary>
+        /// Drawn greyed. Gear the game won't customise is greyed and still takes its click: the game answers with its
+        /// own notice.
+        /// </summary>
+        public bool Greyed;
         public bool Cursor;
         public bool Hovered;
         /// <summary>The row can't be afforded (drawn red).</summary>
@@ -226,7 +235,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 {
                     GameIndex = game, Name = t.Kernel(r.Id),
                     Detail = r.HasItem ? $"{t.Kernel(r.Item)} ×{r.Need}" : "",
-                    Badge = badge, Enabled = r.Kind == ExtraMenusRow.GrowLearnable, Cursor = game == ListCursor,
+                    Badge = badge, Enabled = r.Kind == ExtraMenusRow.GrowLearnable,
+                    Greyed = r.Kind != ExtraMenusRow.GrowLearnable, Cursor = game == ListCursor,
                     Hovered = game == hover, Short = shortOf,
                 });
                 if (game == (hover >= 0 ? hover : ListCursor)) inspect = i;
@@ -260,7 +270,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Rows.Add(new ExtraRow
                 {
                     GameIndex = k, Name = StatNames[k], Detail = value + (cost.Length > 0 ? "    " + cost : ""),
-                    Badge = "", Enabled = grows, Cursor = k == ListCursor, Hovered = k == hover,
+                    Badge = "", Enabled = grows, Greyed = !grows, Cursor = k == ListCursor, Hovered = k == hover,
                     Short = info.Known && info.Grows && info.Owned < info.Need,
                 });
             }
@@ -370,8 +380,9 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Gear.Add(new ExtraRow
                 {
                     GameIndex = game, Name = t.GearName(r.GearRecord), Detail = Dots(e),
-                    // greyed: a piece the game won't customise (a click still goes to the game, which says why)
-                    Badge = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "", Enabled = !e.CustomizeRefused,
+                    // greyed, and its click still goes to the game, which answers with its own notice
+                    Badge = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "", Enabled = true,
+                    Greyed = e.CustomizeRefused,
                     Cursor = game == GearCursor, Hovered = game == hover,
                 });
             }
@@ -414,7 +425,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 {
                     GameIndex = game, Name = t.Kernel(r.Id),
                     Detail = r.HasItem ? $"{t.Kernel(r.Item)} ×{r.Need}  ({owned})" : "",
-                    Badge = badge, Enabled = r.Kind == ExtraMenusRow.KaizouUsable, Cursor = game == ListCursor,
+                    Badge = badge, Enabled = r.Kind == ExtraMenusRow.KaizouUsable,
+                    Greyed = r.Kind != ExtraMenusRow.KaizouUsable, Cursor = game == ListCursor,
                     Hovered = game == hover, Short = r.HasItem && owned < r.Need,
                 });
                 if (game == (hover >= 0 ? hover : ListCursor)) inspect = i;

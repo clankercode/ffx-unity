@@ -597,7 +597,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Ui.Show(_badge, r.Badge.Length > 0);
                 Root.EnableInClassList("equip-row-selected", r.Cursor);
                 Root.EnableInClassList("equip-row-hovered", r.Hovered && !r.Cursor);
-                Root.EnableInClassList("xm-row-disabled", !r.Enabled);
+                Root.EnableInClassList("xm-row-disabled", r.Greyed);
                 Root.EnableInClassList("xm-row-short", r.Short);
             }
 
