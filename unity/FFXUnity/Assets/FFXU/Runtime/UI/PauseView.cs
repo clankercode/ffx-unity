@@ -855,7 +855,7 @@ namespace FFXU.Runtime.UI
                     }
                     break;
                 case Page.Quit:
-                    if (row == 1) Application.Quit();
+                    if (row == 1) FFXU.Runtime.Media.MovieView.Quit(); // over a movie its decoder is stopped first (lane B226)
                     else if (row == QuitAfterSaveRow)
                     {
                         if (QuickSaveAndQuit == null || !QuickSaveAndQuit()) _note = NotNow;

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using UnityEngine;
 using FFXU.Interop;
 using FFXU.Runtime.Media;
 using NUnit.Framework;
@@ -698,6 +699,113 @@ namespace FFXU.Tests.EditMode
             foreach (string bad in new[] { "", "1,2,3", "1,2,3,4,5,6", "a,2,3,4,5", "1;2,3,4,5", "1,2,3,4,x" })
                 Assert.That(MovieReadProgress.Parse(Text(bad), bad.Length), Is.EqualTo(default(MovieReadProgress)), $"'{bad}' reads as no read");
             Assert.That(read.ToString(), Is.EqualTo("1234567,89101112,1,1,2"));
+        }
+
+        // lane B226: the still card's colours (bytes through Color32) and the reading of the card off the window
+
+        private const int Wide = 1280, High = 720;
+        private static readonly Rect CardBox = new Rect(540, 330, 200, 60); // a card's box as the panel gives it
+        private static readonly Color32 CardFill = new Color32(13, 36, 45, 242), CardStroke = new Color32(0xf4, 0xf5, 0xec, 255);
+
+        private static Color32[] Window(Color32 fill)
+        {
+            var pixels = new Color32[Wide * High];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = fill;
+            return pixels;
+        }
+
+        private static void Put(Color32[] pixels, int x, int y, Color32 colour) => pixels[y * Wide + x] = colour;
+
+        private static void RectOf(Color32[] pixels, int x0, int y0, int x1, int y1, Color32 colour)
+        {
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++) Put(pixels, x, y, colour);
+        }
+
+        [Test]
+        public void TheCardsColoursAreADarkCardLightWritingAndEdgesBetween()
+        {
+            // in the float colour constructor every byte clamps to 1: a white card with white writing (the lane's first)
+            Assert.That(MovieView.CardBack.maxColorComponent, Is.LessThan(.5f));
+            Assert.That(MovieView.CardBack.a, Is.GreaterThan(.9f));
+            Assert.That(Mathf.Min(MovieView.CardText.r, Mathf.Min(MovieView.CardText.g, MovieView.CardText.b)), Is.GreaterThan(.8f));
+            Assert.That(MovieView.CardText.grayscale - MovieView.CardBack.grayscale, Is.GreaterThan(.5f));
+            Assert.That(MovieView.CardSide.grayscale, Is.GreaterThan(MovieView.CardBack.grayscale));
+            Assert.That(MovieView.CardTop.grayscale, Is.GreaterThan(MovieView.CardSide.grayscale));
+        }
+
+        [Test]
+        public void AWhiteCardIsReadAsLight()
+        {
+            var reading = MovieView.CardPicture.Read(Window(new Color32(255, 255, 255, 255)), Wide, High, CardBox);
+            Assert.That((reading.Mean, reading.Own, reading.Ink, reading.Black), Is.EqualTo((255f, 255f, 0, false)));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Does.Contain("light"));
+        }
+
+        [Test]
+        public void ADarkCardWithoutWritingIsReadAsUnwritten()
+        {
+            var reading = MovieView.CardPicture.Read(Window(CardFill), Wide, High, CardBox);
+            Assert.That(reading.Mean, Is.LessThan(MovieView.CardPicture.MeanMost));
+            Assert.That(reading.Ink, Is.EqualTo(0));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Does.Contain("no writing"));
+        }
+
+        [Test]
+        public void ADarkCardWithItsNameIsReadAsAFineCard()
+        {
+            var pixels = Window(new Color32(0, 0, 0, 255));
+            // the card, and on it eleven standing strokes for the name's letters
+            RectOf(pixels, 540, 330, 740, 390, CardFill);
+            for (int letter = 0; letter < 11; letter++) RectOf(pixels, 560 + letter * 14, 352, 566 + letter * 14, 368, CardStroke);
+            var reading = MovieView.CardPicture.Read(pixels, Wide, High, CardBox);
+            Assert.That(reading.Ink, Is.EqualTo(11 * 6 * 16));
+            Assert.That(reading.Black, Is.False);
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Is.EqualTo(""));
+        }
+
+        [Test]
+        public void TheCardsBoxIsReadTheRightWayUp()
+        {
+            // a box near the top of the window: the panel counts from the top, the picture from the bottom
+            var box = new Rect(540, 100, 200, 60);
+            var pixels = Window(new Color32(0, 0, 0, 255));
+            RectOf(pixels, 540, 560, 740, 620, CardFill); // the card: picture rows 720 - 160 to 720 - 100
+            RectOf(pixels, 600, 570, 610, 586, CardStroke);
+            RectOf(pixels, 540, 100, 740, 160, CardStroke); // a light patch where the box would be read the wrong way up
+            var reading = MovieView.CardPicture.Read(pixels, Wide, High, box);
+            Assert.That(reading.Ink, Is.EqualTo(10 * 16));
+            Assert.That(reading.Mean, Is.LessThan(MovieView.CardPicture.MeanMost), "the dark card was read, not the light patch");
+        }
+
+        [Test]
+        public void TheWritingIsCountedInsideTheCardOnlyAndNotOnItsEdge()
+        {
+            var pixels = Window(new Color32(0, 0, 0, 255));
+            // the card with a light top edge 3 px wide, as its own edge is, and light pixels all round it outside the box
+            RectOf(pixels, 540, 330, 740, 390, CardFill);
+            RectOf(pixels, 540, 330, 740, 333, CardStroke);
+            RectOf(pixels, 530, 320, 750, 330, CardStroke);
+            RectOf(pixels, 530, 390, 750, 400, CardStroke);
+            var reading = MovieView.CardPicture.Read(pixels, Wide, High, CardBox);
+            Assert.That(reading.Ink, Is.EqualTo(0), "the edge and what lies outside the box are not writing");
+            Assert.That(reading.Own, Is.EqualTo((13f + 36 + 45) / 3).Within(.01f));
+        }
+
+        [Test]
+        public void AnEmptyNameIsNoCard()
+        {
+            var reading = MovieView.CardPicture.Read(Window(CardFill), Wide, High, CardBox);
+            Assert.That(MovieView.CardPicture.Fault("", reading, false), Does.Contain("no name"));
+        }
+
+        [Test]
+        public void ABlackPictureIsNotJudgedWhileThePoolIsFilled()
+        {
+            var black = MovieView.CardPicture.Read(Window(new Color32(0, 0, 0, 255)), Wide, High, CardBox);
+            Assert.That(black.Black, Is.True);
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, true), Is.EqualTo(""));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, false), Does.Contain("black"));
         }
     }
 }
