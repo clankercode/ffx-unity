@@ -41,7 +41,8 @@
 //!    `flate2::Decompress` (`miniz_oxide` + `simd-adler32`), matching `ffx_core::zlib::uncompress`
 //!    error codes. Lane B209: the inflate runs through `zlib-rs` (faster on the VBF's 64 KB
 //!    blocks) straight from the arena's source bytes; anything but a clean end goes back to the
-//!    `flate2` path for the same error codes. Verify compares bytes, length and `eax`.
+//!    `flate2` path for the same error codes. Verify compares bytes, length and `eax`. Lane B219:
+//!    one `zlib-rs` state per thread in `ZlibScratch`, reset per block: a block allocates nothing.
 //! 6. **Fast nested-class search in `PParameterBuffer_VisitChildren` (`0x004d6c00`)**:
 //!    when called with `PFindNestedClassVisitor` (`0x00b13bb8`) during cluster pointer
 //!    fixups, skips primitive parameter types (whose `vtable[1]()` returns 0, immediately
@@ -87,6 +88,7 @@ use ffx_host::arena::Arena;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 use flate2::{Decompress, FlushDecompress, Status};
+use zlib_rs::{Inflate, InflateFlush, ReturnCode};
 
 // Hooked game symbols.
 const ZLIB_UNCOMPRESS: u32 = 0x0040_5e20;
@@ -191,6 +193,9 @@ struct TexSkipState {
 
 struct ZlibScratch {
     decomp: Decompress,
+    /// The `zlib-rs` state, made once per thread with its 32 KiB window and reset for every block
+    /// (lane B219; `decompress_slice` makes and frees one per call).
+    inflate: Inflate,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -199,6 +204,7 @@ impl ZlibScratch {
     fn new() -> Self {
         Self {
             decomp: Decompress::new(true),
+            inflate: Inflate::new(true, 15),
             input: Vec::with_capacity(65536),
             output: Vec::with_capacity(65536),
         }
@@ -1039,12 +1045,64 @@ pub(crate) fn zlib_inflate_into(
 /// 64 KB blocks), straight from the arena's source bytes. A valid zlib stream inflates to the same
 /// bytes whatever library does it; anything but a clean end (`Z_OK` with the stream ended) goes
 /// back to the flate2 path above, which keeps the game's error codes.
-fn inflate_fast(output: &mut [u8], input: &[u8], decomp: &mut Decompress) -> Result<usize, i32> {
-    let (out, code) = zlib_rs::decompress_slice(output, input, zlib_rs::InflateConfig::default());
-    if code == zlib_rs::ReturnCode::Ok {
-        return Ok(out.len());
+///
+/// Lane B219: over `inflate`, the thread's kept state (see [`uncompress_kept`]), which does what
+/// `zlib_rs::decompress_slice` does without making a state per call.
+fn inflate_fast(
+    output: &mut [u8],
+    input: &[u8],
+    inflate: &mut Inflate,
+    decomp: &mut Decompress,
+) -> Result<usize, i32> {
+    uncompress_kept(inflate, output, input)
+        .or_else(|_| zlib_inflate_into(decomp, output, input))
+}
+
+/// `zlib_rs::inflate::uncompress2` (what `zlib_rs::decompress_slice` calls; the crate keeps that
+/// module private) over the kept state: the same loop and the same code, and nothing allocated
+/// (`Inflate::new` makes the state and its window once, `reset` only clears them).
+///
+/// Each turn hands inflate what is left of the input and the output; `uncompress2` hands it the
+/// same bytes a `u32` of bytes at a time, which its `avail_in` and `avail_out` keep track of. A
+/// turn that made no progress gets the `Z_BUF_ERROR` the turn after it would return.
+fn uncompress_kept(
+    state: &mut Inflate,
+    output: &mut [u8],
+    input: &[u8],
+) -> Result<usize, ReturnCode> {
+    state.reset(true);
+    // `uncompress2` writes into a 1-byte stub when the output is empty, to tell an empty stream
+    // from a truncated one
+    let mut stub = [0u8];
+    let empty = output.is_empty();
+    let dest: &mut [u8] = if empty { &mut stub } else { output };
+    let code = loop {
+        let before = (state.total_in(), state.total_out());
+        let turn = state.decompress(
+            &input[before.0 as usize..],
+            &mut dest[before.1 as usize..],
+            InflateFlush::NoFlush,
+        );
+        match turn {
+            Ok(zlib_rs::Status::Ok) if (state.total_in(), state.total_out()) != before => continue,
+            Ok(zlib_rs::Status::Ok | zlib_rs::Status::BufError) => break ReturnCode::BufError,
+            Ok(zlib_rs::Status::StreamEnd) => break ReturnCode::StreamEnd,
+            Err(e) => break ReturnCode::from(e),
+        }
+    };
+    let written = state.total_out();
+    // `left + avail_out` of `uncompress2`: the output room the stream did not fill (it sets `left`
+    // to 1 when bytes went into the stub: a stream without room is not an empty one)
+    let mut unused = dest.len() as u64 - written;
+    if empty && written != 0 && code == ReturnCode::BufError {
+        unused = 1;
     }
-    zlib_inflate_into(decomp, output, input)
+    match code {
+        ReturnCode::StreamEnd => Ok(written.min(output.len() as u64) as usize),
+        ReturnCode::NeedDict => Err(ReturnCode::DataError),
+        ReturnCode::BufError if unused != 0 => Err(ReturnCode::DataError),
+        other => Err(other),
+    }
 }
 
 /// Fix 5 under verify (lane B209): the fast inflate into scratch only, then the game's port, then
@@ -1055,11 +1113,16 @@ fn verify_zlib(e: &mut Exec, args: &Args, next: Next, dst: u32, dst_len_addr: u3
     let cap = read_u32(e.arena(), dst_len_addr) as usize;
     let fast = ZLIB_SCRATCH.with(|cell| {
         let mut s = cell.borrow_mut();
-        let ZlibScratch { decomp, input, output } = &mut *s;
+        let ZlibScratch {
+            decomp,
+            inflate,
+            input,
+            output,
+        } = &mut *s;
         input.resize(src_len, 0);
         output.resize(cap, 0);
         e.arena().read_bytes(src, input);
-        inflate_fast(output, input, decomp).map(|n| output[..n].to_vec())
+        inflate_fast(output, input, inflate, decomp).map(|n| output[..n].to_vec())
     });
     let ret = next.call(e, args);
     let game_code = ret.eax.cast_signed();
@@ -1114,6 +1177,7 @@ fn fast_zlib_uncompress(e: &mut Exec, args: &Args, next: Next) -> Ret {
         s.output.resize(cap_usize, 0);
         let ZlibScratch {
             decomp,
+            inflate,
             input,
             output,
         } = &mut *s;
@@ -1125,7 +1189,7 @@ fn fast_zlib_uncompress(e: &mut Exec, args: &Args, next: Next) -> Ret {
             arena.read_bytes(src, input);
             &input[..]
         };
-        match inflate_fast(output, src_bytes, decomp) {
+        match inflate_fast(output, src_bytes, inflate, decomp) {
             Ok(written) => {
                 arena.write_bytes(dst, &output[..written]);
                 let w32 = u32::try_from(written).unwrap_or(u32::MAX);
@@ -1881,23 +1945,31 @@ mod tests {
         enc.write_all(&plain).expect("compress");
         let packed = enc.finish().expect("compress");
         let mut decomp = Decompress::new(true);
+        let mut inflate = Inflate::new(true, 15);
         let mut slow = vec![0u8; plain.len() + 16];
         let mut fast = vec![0u8; plain.len() + 16];
         let n_slow = zlib_inflate_into(&mut decomp, &mut slow, &packed).expect("flate2");
-        let n_fast = inflate_fast(&mut fast, &packed, &mut decomp).expect("zlib-rs");
+        let n_fast = inflate_fast(&mut fast, &packed, &mut inflate, &mut decomp).expect("zlib-rs");
         assert_eq!((n_fast, &fast[..n_fast]), (n_slow, &slow[..n_slow]));
         assert_eq!(&fast[..n_fast], &plain[..]);
         // the error cases give flate2's codes
         let mut small = vec![0u8; 1000];
-        assert_eq!(inflate_fast(&mut small, &packed, &mut decomp), Err(Z_BUF_ERROR));
-        assert_eq!(inflate_fast(&mut fast, &packed[..packed.len() / 2], &mut decomp), Err(Z_DATA_ERROR));
-        assert_eq!(inflate_fast(&mut fast, &[0xff, 0, 0x11, 0x22], &mut decomp), Err(Z_DATA_ERROR));
+        assert_eq!(inflate_fast(&mut small, &packed, &mut inflate, &mut decomp), Err(Z_BUF_ERROR));
+        assert_eq!(
+            inflate_fast(&mut fast, &packed[..packed.len() / 2], &mut inflate, &mut decomp),
+            Err(Z_DATA_ERROR)
+        );
+        assert_eq!(
+            inflate_fast(&mut fast, &[0xff, 0, 0x11, 0x22], &mut inflate, &mut decomp),
+            Err(Z_DATA_ERROR)
+        );
     }
 
     #[test]
     fn zlib_rs_inflate_edge_cases_match_flate2_and_stay_in_bounds() {
         use std::io::Write as _;
         let mut decomp = Decompress::new(true);
+        let mut inflate = Inflate::new(true, 15);
 
         let compress = |data: &[u8]| {
             let mut enc =
@@ -1916,7 +1988,7 @@ mod tests {
             const SENTINEL: u8 = 0xa5;
             let mut fast_buf = vec![SENTINEL; cap + 32];
             let mut slow_buf = vec![SENTINEL; cap + 32];
-            let r_fast = inflate_fast(&mut fast_buf[..cap], input, &mut decomp);
+            let r_fast = inflate_fast(&mut fast_buf[..cap], input, &mut inflate, &mut decomp);
             let r_slow = zlib_inflate_into(&mut decomp, &mut slow_buf[..cap], input);
             assert!(
                 fast_buf[cap..].iter().all(|&b| b == SENTINEL),
@@ -1964,6 +2036,236 @@ mod tests {
         // Invalid CINFO (> 7) and invalid FCHECK.
         assert_eq!(check(64, &[0x88, 0x00, 0x03, 0x00]), Err(Z_DATA_ERROR));
         assert_eq!(check(64, &[0x78, 0x9d, 0x03, 0x00]), Err(Z_DATA_ERROR));
+    }
+
+    /// `inflate_fast` as it was before lane B219: `zlib-rs` makes a state, its window included,
+    /// per call.
+    fn inflate_fresh(
+        output: &mut [u8],
+        input: &[u8],
+        decomp: &mut Decompress,
+    ) -> Result<usize, i32> {
+        let (out, code) =
+            zlib_rs::decompress_slice(output, input, zlib_rs::InflateConfig::default());
+        if code == ReturnCode::Ok {
+            return Ok(out.len());
+        }
+        zlib_inflate_into(decomp, output, input)
+    }
+
+    /// A small deterministic generator (xorshift), so every stream and every damage repeats.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            #[allow(clippy::cast_possible_truncation)] // a remainder: below `n`
+            {
+                (self.next() % n as u64) as usize
+            }
+        }
+    }
+
+    /// Lane B219: the kept state against the path before (`decompress_slice`, then the flate2
+    /// fallback) over many streams: random, run-like and real-looking data, empty, truncated,
+    /// corrupt, with output buffers of every size. The result, the bytes written and every other
+    /// byte of the output buffer (a failure's partial writes included) must be the old path's.
+    #[test]
+    fn kept_inflate_is_decompress_slice_byte_for_byte() {
+        use std::io::Write as _;
+        let mut rng = Rng(0x1234_5678_9abc_def0);
+        // plain data as the VBF's blocks hold it: runs and noise, one byte repeated, text, noise
+        let mut plains: Vec<Vec<u8>> = Vec::new();
+        for len in [0usize, 1, 2, 999, 4096, 65_535, 65_536, 65_537, 70_000] {
+            let mut plain = Vec::with_capacity(len);
+            while plain.len() < len {
+                let x = rng.next();
+                let run = (x % 300) as usize;
+                #[allow(clippy::cast_possible_truncation)] // a byte of the generated word
+                let byte = (x >> 8) as u8;
+                plain.extend(std::iter::repeat_n(byte, run).take(len - plain.len()));
+                plain.extend(x.to_le_bytes().into_iter().take(len - plain.len()));
+            }
+            plains.push(plain);
+        }
+        for len in [0usize, 1, 1000, 65_536] {
+            plains.push(vec![0u8; len]);
+            plains.push(b"Final Fantasy X ".iter().cycle().take(len).copied().collect());
+            plains.push((0..len).map(|_| rng.next() as u8).collect());
+        }
+        // whole streams from two deflaters and several levels (stored, fixed and dynamic blocks)
+        let mut streams: Vec<(Vec<u8>, usize)> = Vec::new(); // (packed, plain length)
+        for plain in &plains {
+            for level in [0u32, 1, 6, 9] {
+                let mut enc =
+                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(level));
+                enc.write_all(plain).expect("compress");
+                streams.push((enc.finish().expect("compress"), plain.len()));
+            }
+            // `zlib-rs`'s own deflate (level 6 by default), through its one-shot call
+            let mut packed = vec![0u8; zlib_rs::compress_bound(plain.len())];
+            let (out, code) =
+                zlib_rs::compress_slice(&mut packed, plain, zlib_rs::DeflateConfig::default());
+            assert_eq!(code, ReturnCode::Ok);
+            streams.push((out.to_vec(), plain.len()));
+        }
+        // every stream cut short at fixed and random points, with a bit flipped, with trailing
+        // bytes; then junk and hand-made headers (a dictionary asked for, an invalid CINFO, an
+        // invalid FCHECK)
+        let whole = streams.len();
+        for i in 0..whole {
+            let (packed, plain_len) = streams[i].clone();
+            let len = packed.len();
+            let mut cuts = vec![0, 1, 2, 3, 4, 5, len / 8, len / 2];
+            cuts.extend([len.saturating_sub(4), len.saturating_sub(1)]);
+            cuts.extend((0..6).map(|_| rng.below(len + 1)));
+            for cut in cuts {
+                streams.push((packed[..cut].to_vec(), plain_len));
+            }
+            for at in [0, 1, 2, len / 2, len.saturating_sub(5), len.saturating_sub(1)] {
+                if at < len {
+                    let mut bad = packed.clone();
+                    bad[at] ^= 1u8 << rng.below(8);
+                    streams.push((bad, plain_len));
+                }
+            }
+            let mut trailing = packed.clone();
+            trailing.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+            streams.push((trailing, plain_len));
+        }
+        for len in [0usize, 1, 2, 3, 4, 8, 40] {
+            streams.push(((0..len).map(|_| rng.next() as u8).collect(), 0));
+        }
+        for (packed, plain_len) in [
+            (vec![0x78, 0xbb, 0x00, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01], 64),
+            (vec![0x88, 0x00, 0x03, 0x00], 64),
+            (vec![0x78, 0x9d, 0x03, 0x00], 64),
+        ] {
+            streams.push((packed, plain_len));
+        }
+
+        let mut decomp = Decompress::new(true);
+        let mut inflate = Inflate::new(true, 15);
+        let (mut cases, mut oks, mut buf_errors, mut data_errors) = (0usize, 0, 0, 0);
+        for (packed, plain_len) in &streams {
+            let mut caps = vec![0, 1, plain_len / 2, plain_len + 64];
+            if *plain_len > 0 {
+                caps.push(plain_len - 1);
+            }
+            caps.push(*plain_len);
+            caps.dedup();
+            for cap in caps {
+                let tail = 64;
+                let mut old = vec![0xa5u8; cap + tail];
+                let mut new = vec![0xa5u8; cap + tail];
+                let r_old = inflate_fresh(&mut old[..cap], packed, &mut decomp);
+                let r_new = inflate_fast(&mut new[..cap], packed, &mut inflate, &mut decomp);
+                assert_eq!(
+                    (r_new, &new),
+                    (r_old, &old),
+                    "packed {} bytes, cap {cap}: the kept state differs from the old path",
+                    packed.len()
+                );
+                assert!(old[cap..].iter().all(|&b| b == 0xa5), "a write past the output ({cap})");
+                match r_new {
+                    Ok(n) => {
+                        oks += 1;
+                        assert!(n <= *plain_len);
+                    }
+                    Err(Z_BUF_ERROR) => buf_errors += 1,
+                    Err(Z_DATA_ERROR) => data_errors += 1,
+                    Err(other) => unreachable!("no other code: {other}"),
+                }
+                cases += 1;
+            }
+        }
+        // every kind of stream and answer took part
+        eprintln!(
+            "kept inflate: {cases} cases over {} streams: {oks} ok, {buf_errors} buffer, \
+             {data_errors} data",
+            streams.len()
+        );
+        assert!(streams.len() > 2000 && cases > 10_000, "{cases} cases");
+        assert!(
+            oks > 1000 && buf_errors > 100 && data_errors > 2000,
+            "{oks} {buf_errors} {data_errors}"
+        );
+    }
+
+    /// Lane B219: the inflate allocates nothing per block. Before, `zlib-rs` made a state (its
+    /// 32 KiB window included) for every call; now one per thread is made with the scratch.
+    #[test]
+    fn kept_inflate_allocates_nothing_per_block() {
+        use crate::message_text::tests::allocations_in;
+        use std::io::Write as _;
+        let compress = |data: &[u8]| -> Vec<u8> {
+            let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+            enc.write_all(data).expect("compress");
+            enc.finish().expect("compress")
+        };
+        let packed = compress(&(0..65_536u32).map(|i| (i * 7 + i / 251) as u8).collect::<Vec<_>>());
+        let empty = compress(&[]);
+        let corrupt = {
+            let mut bad = packed.clone();
+            *bad.last_mut().unwrap() ^= 0x01; // the Adler-32
+            bad
+        };
+        let mut decomp = Decompress::new(true);
+        let mut out = vec![0u8; 65_536 + 64];
+        let mut old = out.clone();
+
+        // before: one state per call, for a block that inflates and for one that fails
+        let (allocs, r) = allocations_in(|| inflate_fresh(&mut out, &packed, &mut decomp));
+        assert_eq!((allocs, r), (1, Ok(65_536)));
+        let (allocs, r) = allocations_in(|| inflate_fresh(&mut out, &corrupt, &mut decomp));
+        assert_eq!((allocs, r), (1, Err(Z_DATA_ERROR)));
+        // the kept state is made once, the scratch with it (the flate2 state, this state, two
+        // buffers)
+        let (allocs, made) = allocations_in(|| Inflate::new(true, 15));
+        assert_eq!(allocs, 1);
+        drop(made);
+        let (allocs, made) = allocations_in(ZlibScratch::new);
+        assert_eq!(allocs, 4);
+        drop(made);
+
+        // now: warm, then nothing per block, through every kind of answer over the same state
+        let mut inflate = Inflate::new(true, 15);
+        assert_eq!(inflate_fast(&mut out, &packed, &mut inflate, &mut decomp), Ok(65_536));
+        let blocks = [
+            &packed[..],
+            &packed[..1000],
+            &packed[1000..],
+            &empty,
+            &corrupt,
+            &packed[..packed.len() / 2],
+            &[0xff, 0, 0x11, 0x22],
+            &packed[..],
+        ];
+        let mut calls = 0usize;
+        for input in blocks {
+            for cap in [out.len(), 1000, 0] {
+                out.fill(0xa5);
+                old.fill(0xa5);
+                let (allocs, r_new) = allocations_in(|| {
+                    inflate_fast(&mut out[..cap], input, &mut inflate, &mut decomp)
+                });
+                let r_old = inflate_fresh(&mut old[..cap], input, &mut decomp);
+                assert_eq!(
+                    (allocs, r_new, &out),
+                    (0, r_old, &old),
+                    "input {} bytes into {cap}",
+                    input.len()
+                );
+                calls += 1;
+            }
+        }
+        assert_eq!(calls, 24);
     }
 
     #[test]
