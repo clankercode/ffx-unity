@@ -32,7 +32,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B220 (farplane-stop): recovery screen shown whenever the native game thread stops.</summary>
         internal GameStoppedView Stopped { get; private set; }
         /// <summary>Test seam (lane B220): intercepts standalone player relaunches in self-tests and EditMode tests.</summary>
-        internal Func<string, string[], (bool Ok, string Message)>? RelaunchOverride { get; set; }
+        internal GameStoppedRules.Relauncher? RelaunchOverride { get; set; }
         internal bool StoppedSavesOpen => _stoppedSaves;
         private bool _stoppedSaves;
         internal Cloister.CloisterView Cloister { get; private set; }

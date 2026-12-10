@@ -162,6 +162,9 @@ namespace FFXU.Runtime
                         _startupPackTrace = Debug.isDebugBuild || GameSettings.Flag("loadpack-trace");
                         _startupPackDeadline = Time.realtimeSinceStartupAsDouble + 60;
                     }
+                    // The environment the core is about to be configured from: a relaunch after a stop starts with
+                    // this one, without the variables the flags below set (lane B220's review)
+                    UI.GameStoppedRules.LaunchEnvironment ??= Environment.GetEnvironmentVariables();
                     Environment.SetEnvironmentVariable("FFX_NO_STEAM", "1");
                     // --host-hitch-ms=N (diagnostics): the host's hitch sampler reports updates over N ms with the main
                     // thread's stacks (default 100; B18 looks at movies' ~20 ms waits with it)

@@ -1,6 +1,7 @@
 // FFXU (lane B220, farplane-stop): recovery screen shown when the native game thread stops for any reason.
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -132,13 +133,34 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Relaunches the standalone player executable with <paramref name="args"/>. In the Unity Editor, returns a
-        /// clear refusal explaining that the native core runs once per process.
+        /// The environment this process was started with, taken by the host (<c>GameHost.StartGame</c>) before it
+        /// sets the core's variables from the command line. A relaunch gets this, not the process's environment as it
+        /// is now: the one-shot flags are not carried over, and a new player that inherited their variables would run
+        /// them again (FFXU_STOP_GAME_AT from --stop-game-at stops the game a second later, over and over).
         /// </summary>
-        internal static (bool Ok, string Message) TryRelaunch(string[] args, Func<string, string[], (bool Ok, string Message)>? launcherOverride = null)
+        internal static IDictionary? LaunchEnvironment { get; set; }
+
+        /// <summary>Starts the player. <see cref="TryRelaunch"/> does; tests and self-tests intercept it.</summary>
+        internal delegate (bool Ok, string Message) Relauncher(string exe, string[] args, IDictionary<string, string?> environment);
+
+        /// <summary>The environment a relaunch starts with: the launch's when the host took it, else this process's.</summary>
+        internal static Dictionary<string, string?> RelaunchEnvironment(IDictionary? atLaunch)
         {
+            var environment = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (DictionaryEntry entry in atLaunch ?? Environment.GetEnvironmentVariables())
+                if (entry.Key is string name && entry.Value is string value) environment[name] = value;
+            return environment;
+        }
+
+        /// <summary>
+        /// Relaunches the standalone player executable with <paramref name="args"/> and the launch environment. In
+        /// the Unity Editor, returns a clear refusal explaining that the native core runs once per process.
+        /// </summary>
+        internal static (bool Ok, string Message) TryRelaunch(string[] args, Relauncher? launcherOverride = null)
+        {
+            IDictionary<string, string?> environment = RelaunchEnvironment(LaunchEnvironment);
             if (launcherOverride != null)
-                return launcherOverride(ResolveExecutablePath(), args);
+                return launcherOverride(ResolveExecutablePath(), args, environment);
 #if UNITY_EDITOR
             return (false, "Cannot restart the native game inside the Unity Editor (the core runs once per process). Stop Play Mode and restart the Editor.");
 #else
@@ -154,6 +176,9 @@ namespace FFXU.Runtime.UI
                 };
                 for (int i = 0; i < args.Length; i++)
                     info.ArgumentList.Add(args[i]);
+                info.Environment.Clear();
+                foreach (var pair in environment)
+                    info.Environment[pair.Key] = pair.Value;
                 Process.Start(info);
                 Application.Quit(0);
                 return (true, "Restarting FFX Unity…");
