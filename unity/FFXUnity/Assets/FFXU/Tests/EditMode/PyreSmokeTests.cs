@@ -1383,6 +1383,23 @@ namespace FFXU.Tests
             Assert.That(PyreSmokeMath.RibbonTrimScale(0.95f, 0.1f), Is.LessThan(0.7f), "a faint tail is still trimmed");
         }
 
+        // Review of B210: a light quad keeps its full width (the level streak) and loses height only where FragLight
+        // draws nothing visible.
+        [Test]
+        public void LightQuadTrimKeepsTheStreakAndCutsOnlyDarkHeight()
+        {
+            Assert.That(PyreSmokeMath.LightQuadYScale(1f, 20f), Is.EqualTo(1f), "a small light keeps its whole quad");
+            Assert.That(PyreSmokeMath.LightQuadYScale(0f, 80f), Is.EqualTo(1f), "smoke is not a light");
+            Assert.That(PyreSmokeMath.LightQuadYScale(2f, 80f), Is.EqualTo(1f), "the flash is not a light");
+            float ys = PyreSmokeMath.LightQuadYScale(1f, 80f);
+            Assert.That(ys * 80f, Is.EqualTo(PyreSmokeMath.LightQuadReach).Within(1e-4f));
+            // the brightest term past the cut (no streak: px.y is the cut, so it is at most exp(-2.94 * 36^2) there)
+            float r = PyreSmokeMath.LightQuadReach / 1.1f;   // the breath can shrink r by 1/1.1
+            float worst = Mathf.Exp(-r * r / 2.25f) * 3.2f + Mathf.Exp(-r * r / 20.25f) * 1.6f + Mathf.Exp(-r / 6f) * 0.18f
+                + Mathf.Exp(-r * r / 144f) * 0.32f;
+            Assert.That(worst * 1.1f * 255f, Is.LessThan(0.5f), "every radial term is under 0.5/255 past the cut");
+        }
+
         // Review of B210: the baked noise holds the integer hash's exact 16-bit values (the shader blends them in float,
         // as ffxu-dev's ValNoise did), so the noise is the same function wherever the indices don't wrap.
         [Test]
