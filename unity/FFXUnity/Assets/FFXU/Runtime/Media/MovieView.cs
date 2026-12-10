@@ -69,6 +69,11 @@ namespace FFXU.Runtime.Media
             public readonly double Read;
             public StockImport(string path, double read) { Path = path; Read = read; }
         }
+        /// <summary>What a start of the decoder plays: the movie's replacement, else the stock file; nothing before that came.</summary>
+        internal enum DecoderSource : byte { None, Stock, Replacement }
+        /// <summary>What the view does when the watch has given the picture up: the game is asked to end the movie, or a
+        /// replacement that gave no picture gives way to the stock movie.</summary>
+        internal enum NoPictureEnd : byte { AskTheGame, StockInstead }
         /// <summary>A game movie is open (playing, skipped or ending, until the game closes its player): lane B148's load
         /// skips it and waits for it to close first.</summary>
         internal bool Playing => _active != null;
@@ -144,6 +149,8 @@ namespace FFXU.Runtime.Media
         internal const double NoPictureLimit = 10;
         private const double SayAfter = 3, SayEvery = 5;
         private string? _stockPath;
+        /// <summary>Lane B223: the present source's picture has come (set in <see cref="FirstPicture"/>, cleared with the
+        /// picture in <see cref="ClearPicture"/>): until then the movie is watched (<see cref="NoPictureWatch"/>).</summary>
         private bool _everPicture;
         private readonly NoPictureWatch _watch = new();
         private double _traceAt;
@@ -472,16 +479,10 @@ namespace FFXU.Runtime.Media
                 }
                 if ((step & NoPictureStep.RestartDecoder) != 0)
                 {
-                    Debug.LogWarning($"ffx: movies: {MovieName}: the decoder gave no first frame {FirstFrameLimit:F0} s after it started; starting it again ({_watch.Restarts} of {MaxRestarts}; {Stages()})");
-                    Black();
-                    if (_stockPath != null) Prepare(null, _stockPath, false);
+                    Debug.LogWarning($"ffx: movies: {MovieName}: the decoder gave no first frame {FirstFrameLimit:F0} s after it started; starting it again with {(_replacement != null ? "the replacement" : "the stock file")} ({_watch.Restarts} of {MaxRestarts}; {Stages()})");
+                    RestartDecoder();
                 }
-                if ((step & NoPictureStep.GiveUp) != 0)
-                {
-                    Debug.LogWarning($"ffx: movies: {MovieName}: no picture {into:F0} s into the movie ({Stages()}); ending the movie, as one that cannot be decoded is ended");
-                    _failed = true;
-                }
-                if (_failed) return;
+                if ((step & NoPictureStep.GiveUp) != 0 && GiveUp(into)) return;
             }
             if (!_video.isPrepared && _prepareDeadline > 0 && Time.realtimeSinceStartupAsDouble >= _prepareDeadline)
                 OnError(_video, "decoder did not prepare within 10 seconds");
@@ -695,7 +696,6 @@ namespace FFXU.Runtime.Media
         internal enum NoPictureStep : byte { None = 0, Say = 1, RetryImport = 2, RestartDecoder = 4, GiveUp = 8 }
 
         /// <summary>
-        /// <summary>
         /// Lane B223: watches the game's movie while FFXU's picture has not come. Time is the movie's running seconds
         /// (wall time while the game's movie frame moves: a pause or a hold takes none, and every game speed is the
         /// same), for the owner's movie of 2026-12-10 stood black for its whole length with the stock file's import and
@@ -704,8 +704,15 @@ namespace FFXU.Runtime.Media
         /// <item>the stock file not in <see cref="ImportLimit"/> s after the movie began: asked for again
         /// (<see cref="NoPictureStep.RetryImport"/>, once);</item>
         /// <item>the decoder started (prepared and told to play) and no first frame <see cref="FirstFrameLimit"/> s after:
-        /// started again (<see cref="NoPictureStep.RestartDecoder"/>, at most <see cref="MaxRestarts"/> times);</item>
-        /// <item><see cref="NoPictureLimit"/> s into the movie with no picture: <see cref="NoPictureStep.GiveUp"/>;</item>
+        /// started again (<see cref="NoPictureStep.RestartDecoder"/>, at most <see cref="MaxRestarts"/> times) with what it
+        /// plays (<see cref="SourceToStart"/>: the replacement when the movie has one, else the stock file);</item>
+        /// <item><see cref="NoPictureLimit"/> s of a source with no picture: <see cref="NoPictureStep.GiveUp"/>, and
+        /// then <see cref="EndOf"/>: a replacement gives way to the stock movie and every stage is watched again
+        /// (<see cref="Again"/>), else the game is asked to end the movie (<see cref="EndDue"/>: at once, and again
+        /// each second while it refuses). A movie the game lets nobody end keeps its view, which shows the picture if
+        /// it still comes: the view is not left failed over it (the review of lane B223);</item>
+        /// <item>a picture that goes while its movie plays (its source changes) is watched for again
+        /// (<see cref="Again"/>).</item>
         /// <item>from 3 s in, <see cref="NoPictureStep.Say"/> every 5 s.</item>
         /// </list>
         /// Free of Unity objects, for the EditMode tests.
@@ -714,17 +721,34 @@ namespace FFXU.Runtime.Media
         {
             /// <summary>Two moves of the movie's frame further apart than this are a pause or a hold between them.</summary>
             internal const double StillAfter = 1;
+            /// <summary>Seconds between two asks to end the movie once the limit is reached: the game may refuse one
+            /// (a movie it lets nobody skip, a player not ready), and is asked again.</summary>
+            internal const double AskAgainEvery = 1;
 
             /// <summary>How long the movie has run since it was opened (wall seconds in which its frame moved).</summary>
             internal double Into { get; private set; }
+            /// <summary>The running seconds of the picture's present source: the movie's since its begin, or since the stock
+            /// movie took a replacement's place (<see cref="Again"/>). The limits are counted in these.</summary>
+            internal double Tried => Into - _from;
             /// <summary>When the decoder was started, in the movie's running seconds (-1: it is not started).</summary>
             internal double StartedAt { get; private set; } = -1;
             /// <summary>How many times the decoder was started again.</summary>
             internal int Restarts { get; private set; }
             /// <summary>Whether the stock file was asked for again.</summary>
             internal bool Retried { get; private set; }
-            private double _lastSaid = double.NegativeInfinity, _movedAt;
+            /// <summary>Whether the game refused to end the movie once it was asked.</summary>
+            internal bool Refused { get; private set; }
+            private double _from, _lastSaid = double.NegativeInfinity, _askedAt = double.NegativeInfinity, _movedAt;
             private long _lastFrame = long.MinValue;
+
+            /// <summary>What a start of the decoder plays: the movie's replacement when it has one, else the stock file
+            /// (<paramref name="stockFile"/>: the view has its path); nothing before that came.</summary>
+            internal static DecoderSource SourceToStart(bool replacement, bool stockFile) => replacement ? DecoderSource.Replacement
+                : stockFile ? DecoderSource.Stock : DecoderSource.None;
+
+            /// <summary>What the view does at the limit: a replacement that gave no picture gives way to the stock movie
+            /// (as one that cannot be decoded does, <c>OnError</c>); else the game is asked to end the movie.</summary>
+            internal static NoPictureEnd EndOf(bool replacement) => replacement ? NoPictureEnd.StockInstead : NoPictureEnd.AskTheGame;
 
             /// <summary>A look at the game's movie at its frame <paramref name="movieFrame"/> and the wall time
             /// <paramref name="now"/>: when the frame moved, the time since its last move counts, if that was within
@@ -746,8 +770,36 @@ namespace FFXU.Runtime.Media
             /// <summary>A new movie: everything is watched again.</summary>
             internal void Reset()
             {
-                Into = 0; StartedAt = -1; Restarts = 0; Retried = false; _lastSaid = double.NegativeInfinity;
-                _movedAt = 0; _lastFrame = long.MinValue;
+                Into = 0; StartedAt = -1; Restarts = 0; Retried = Refused = false;
+                _lastSaid = _askedAt = double.NegativeInfinity;
+                _from = _movedAt = 0; _lastFrame = long.MinValue;
+            }
+
+            /// <summary>The picture's source changes while the movie plays (the stock file after its replacement gave no
+            /// picture, a replacement changed or one that failed, a skip the game refused): every stage is watched again
+            /// and the limits are counted from here; the movie's own time (<see cref="Into"/>) and the lines' cadence go
+            /// on.</summary>
+            internal void Again()
+            {
+                _from = Into; StartedAt = -1; Restarts = 0; Retried = Refused = false; _askedAt = double.NegativeInfinity;
+            }
+
+            /// <summary>Whether to ask the game to end the movie now: from <see cref="NoPictureLimit"/> of the present
+            /// source on, at once and then at most every <see cref="AskAgainEvery"/> seconds while no picture comes (a
+            /// refusal does not end the asking).</summary>
+            internal bool EndDue(double now)
+            {
+                if (Tried < NoPictureLimit || now - _askedAt < AskAgainEvery) return false;
+                _askedAt = now;
+                return true;
+            }
+
+            /// <summary>The game refused to end the movie: true the first time (to say so once).</summary>
+            internal bool RefusedEnd()
+            {
+                bool first = !Refused;
+                Refused = true;
+                return first;
             }
 
             /// <summary>What to do now: <paramref name="importing"/> true while a stock file is being read,
@@ -759,10 +811,11 @@ namespace FFXU.Runtime.Media
                 if (decoderFrame >= 0) return NoPictureStep.None;
                 // paused or held: the movie's frame has not moved within the last second, so nothing is said or tried
                 bool running = now - _movedAt <= StillAfter;
-                NoPictureStep step = Into >= NoPictureLimit ? NoPictureStep.GiveUp : NoPictureStep.None;
+                double tried = Tried;
+                NoPictureStep step = tried >= NoPictureLimit ? NoPictureStep.GiveUp : NoPictureStep.None;
                 if (step == NoPictureStep.None && running)
                 {
-                    if (importing && !Retried && Into >= ImportLimit) { Retried = true; step |= NoPictureStep.RetryImport; }
+                    if (importing && !Retried && tried >= ImportLimit) { Retried = true; step |= NoPictureStep.RetryImport; }
                     if (prepared && StartedAt >= 0 && Restarts < MaxRestarts && Into - StartedAt >= FirstFrameLimit)
                     { Restarts++; step |= NoPictureStep.RestartDecoder; }
                 }
@@ -998,14 +1051,16 @@ namespace FFXU.Runtime.Media
         /// with the stage that took the time; with <c>--movie-trace</c> always.</summary>
         private void FirstPicture(double clock)
         {
-            _pictureAfter = clock - _openedAt;
-            LastPictureAfter = _pictureAfter;
-            _everPicture = true;
+            double after = clock - _openedAt;
+            _everPicture = true; // the present source's picture is up: the watch is off until it goes (ClearPicture)
+            // the movie's first picture, which the close line and the checks name: a later source's does not move it
+            bool first = _pictureAfter < 0;
+            if (first) { _pictureAfter = after; LastPictureAfter = after; }
             bool trace = GameSettings.Flag("movie-trace") || GameSettings.Flag("selftest-movie");
-            if (_pictureAfter >= LatePictureSeconds)
-                Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: the picture came {_pictureAfter:F1} s after the movie began ({Stages()})"));
+            if (after >= LatePictureSeconds)
+                Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: the picture came {after:F1} s after the movie began ({Stages()})"));
             else if (trace)
-                Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName}: the picture came {_pictureAfter:F2} s after the movie began ({Stages()})"));
+                Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName}: the picture came {after:F2} s after the movie began ({Stages()})"));
         }
 
         /// <summary>Asks for the open movie's stock file on a thread of its own (lane B223: not the thread pool, where
@@ -1025,6 +1080,57 @@ namespace FFXU.Runtime.Media
                 string path = game.ImportMovieNow(name);
                 return new StockImport(path, Math.Max(0, clock.Elapsed.TotalSeconds - delay));
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+
+        /// <summary>Stops the decoder and starts it again with what the open movie plays (<see cref="NoPictureWatch.SourceToStart"/>):
+        /// the replacement (its clip or file, its own soundtrack as before), else the stock file. Lane B223's review: the
+        /// restart used to stop a replacement's decoder for good, which left the movie black until it was ended.</summary>
+        private void RestartDecoder()
+        {
+            Black();
+            switch (NoPictureWatch.SourceToStart(_replacement != null, _stockPath != null))
+            {
+                case DecoderSource.Replacement:
+                    Prepare(_replacement!.Clip, _replacement.LocalPath, _replacement.ReplaceSound);
+                    break;
+                case DecoderSource.Stock:
+                    Prepare(null, _stockPath, false);
+                    break;
+            }
+        }
+
+        /// <summary>What the view does when the watch has given its picture up (lane B223; <see cref="NoPictureWatch.EndOf"/>):
+        /// a replacement that gave none gives way to the stock movie, as one that cannot be decoded does, and the stages
+        /// are watched again; else the game is asked to end the movie, as Skip FMV asks (only where the game allows a
+        /// skip), at once and again each second while it refuses. A refusal fails nothing: the view stays, shows its
+        /// picture if it still comes (on the heard sound's clock) and leaves the game's sound alone. True while the movie
+        /// is being skipped.</summary>
+        private bool GiveUp(double into)
+        {
+            if (NoPictureWatch.EndOf(_replacement != null) == NoPictureEnd.StockInstead)
+            {
+                Debug.LogWarning($"ffx: movies: {MovieName}: no picture {into:F0} s into the movie ({Stages()}); its replacement gave none: playing the stock movie instead");
+                _replacement = null;
+                _stockPath = null;
+                ClearPicture();
+                ImportStock();
+                return false;
+            }
+            // the game ends the movie only where it allows a skip (as Skip FMV asks): at once, and again each second
+            // while it does not. The line is said with the first ask only: a movie that refuses for a minute would say
+            // it sixty times
+            if (!_watch.EndDue(Time.realtimeSinceStartupAsDouble)) return false;
+            bool refusedBefore = _watch.Refused;
+            if (!refusedBefore)
+                Debug.LogWarning($"ffx: movies: {MovieName}: no picture {into:F0} s into the movie ({Stages()}); ending the movie, as one that cannot be decoded is ended");
+            if (Skip())
+            {
+                if (refusedBefore) Debug.Log($"ffx: movies: {MovieName}: the game ends the movie now, asked again");
+                return true;
+            }
+            if (_watch.RefusedEnd())
+                Debug.LogWarning($"ffx: movies: {MovieName}: the game does not end this movie when asked (one it lets nobody skip, or not ready yet): the view stays, shows its picture if it comes, and asks again each second");
+            return false;
         }
 
         private void ImportStock()
@@ -1097,6 +1203,12 @@ namespace FFXU.Runtime.Media
             Black();
             _back.style.display = DisplayStyle.None;
             Mute(false);
+            // the movie plays on without its picture, and another source is to bring it (a replacement changed or one
+            // that failed, a skip the game refused after the picture had gone for it): it is waited for as a first one,
+            // the watch's stages run again and its limits count from here (lane B223's review: a picture lost after the
+            // first one came was never watched, and the movie could stand black to its end)
+            _everPicture = false;
+            _watch.Again();
         }
 
         private double _goneSince = -1, _stoppedSince = -1;
@@ -1117,7 +1229,10 @@ namespace FFXU.Runtime.Media
 
         private void Close()
         {
-            if (_active != null) Debug.Log($"ffx: movies: closed {MovieName} (open {_active.seq}; picture shown {_visible})");
+            // "picture shown": whether this movie's picture ever came (and when), not whether it is up now: a movie skipped
+            // after its picture was up closes with it down (lane B223's review: the line read as "never shown")
+            bool shown = _pictureAfter >= 0;
+            if (_active != null) Debug.Log($"ffx: movies: closed {MovieName} (open {_active.seq}; picture shown {shown}{(shown ? $" from {_pictureAfter:F2} s after the open" : "")})");
             ClearPicture();
             _clipRecorder?.Dispose();
             _clipRecorder = null;

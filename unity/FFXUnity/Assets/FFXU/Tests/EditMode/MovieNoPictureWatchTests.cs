@@ -71,6 +71,15 @@ namespace FFXU.Tests.EditMode
                 Restarted.Clear();
                 GaveUp = null;
             }
+
+            /// <summary>The picture's source changes while the movie plays (the view's ClearPicture): what was said and
+            /// tried for the last source is not the new one's.</summary>
+            internal void OtherSource()
+            {
+                Said.Clear();
+                Restarted.Clear();
+                GaveUp = null;
+            }
         }
 
         [Test]
@@ -271,6 +280,83 @@ namespace FFXU.Tests.EditMode
             Assert.That(sim.Watch.Retried, Is.True);
             Assert.That(sim.Restarted.Count, Is.EqualTo(1), "and the decoder is started again at three seconds");
             Assert.That(sim.GaveUp, Is.Null, "until ten seconds");
+        }
+
+        // the review of lane B223
+
+        [Test]
+        public void AStartedAgainDecoderPlaysWhatTheMoviePlays()
+        {
+            // the replacement when the movie has one, its stock file in or not; else the stock file; nothing before that came
+            Assert.That(MovieView.NoPictureWatch.SourceToStart(replacement: true, stockFile: false), Is.EqualTo(MovieView.DecoderSource.Replacement));
+            Assert.That(MovieView.NoPictureWatch.SourceToStart(replacement: true, stockFile: true), Is.EqualTo(MovieView.DecoderSource.Replacement));
+            Assert.That(MovieView.NoPictureWatch.SourceToStart(replacement: false, stockFile: true), Is.EqualTo(MovieView.DecoderSource.Stock));
+            Assert.That(MovieView.NoPictureWatch.SourceToStart(replacement: false, stockFile: false), Is.EqualTo(MovieView.DecoderSource.None));
+        }
+
+        [Test]
+        public void AtTheLimitAReplacementGivesWayToTheStockMovieAndTheGameIsAskedOnlyForAStockOne()
+        {
+            Assert.That(MovieView.NoPictureWatch.EndOf(replacement: true), Is.EqualTo(MovieView.NoPictureEnd.StockInstead));
+            Assert.That(MovieView.NoPictureWatch.EndOf(replacement: false), Is.EqualTo(MovieView.NoPictureEnd.AskTheGame));
+        }
+
+        [Test]
+        public void ASecondSourceIsWatchedAgainFromItsOwnBegin()
+        {
+            var sim = new Sim();
+            sim.Watch.Started();
+            sim.Run(MovieView.NoPictureLimit + At, importing: true, prepared: true);
+            Assert.That(sim.GaveUp, Is.Not.Null, "the first source gave no picture in ten seconds");
+            Assert.That(sim.Restarted.Count, Is.EqualTo(MovieView.MaxRestarts));
+            double into = sim.Into, at = sim.Time;
+            sim.OtherSource();
+            // the stock movie takes a replacement's place (the view's ClearPicture): every stage is watched again
+            sim.Watch.Again();
+            Assert.That(sim.Into, Is.EqualTo(into).Within(1e-9), "the movie's own time goes on");
+            Assert.That(sim.Watch.Tried, Is.Zero, "the new source's time starts here");
+            Assert.That(sim.Watch.StartedAt, Is.EqualTo(-1), "its decoder is not started yet");
+            Assert.That(sim.Watch.Restarts, Is.Zero);
+            Assert.That(sim.Watch.Retried, Is.False, "its stock file may be asked for again");
+            sim.Watch.Started();
+            Assert.That(sim.Run(at + MovieView.FirstFrameLimit - At, importing: true, prepared: true) & (Restart | Retry | GiveUp), Is.EqualTo(None),
+                "nothing at once: the time the first source took counts for nothing");
+            Assert.That(sim.Run(at + MovieView.FirstFrameLimit + At, importing: true, prepared: true) & (Restart | Retry | GiveUp), Is.EqualTo(Restart),
+                "its decoder is started again three seconds after its start");
+            Assert.That(sim.Watch.Retried, Is.False, "its stock file is not asked for again before four seconds");
+            Assert.That(sim.Run(at + MovieView.ImportLimit + At, importing: true, prepared: true) & (Restart | Retry | GiveUp), Is.EqualTo(Retry),
+                "and is at four");
+            Assert.That(sim.Restarted.Count, Is.EqualTo(1));
+            Assert.That(sim.GaveUp, Is.Null, "not given up with what is left of the first source's time");
+            Assert.That(sim.Run(at + MovieView.NoPictureLimit - At, importing: true, prepared: true) & GiveUp, Is.EqualTo(None));
+            Assert.That(sim.Run(at + MovieView.NoPictureLimit + At, importing: true, prepared: true) & GiveUp, Is.EqualTo(GiveUp),
+                "ten seconds after the second source began, not before");
+            Assert.That(sim.Said.Count, Is.EqualTo(2), "the missing picture is still said every five seconds of the movie");
+            Assert.That(sim.Said[1] - sim.Said[0], Is.EqualTo(5).Within(At));
+        }
+
+        [Test]
+        public void TheGameIsAskedToEndTheMovieAtOnceThenEachSecondWhileItRefuses()
+        {
+            var watch = new MovieView.NoPictureWatch();
+            for (int k = 0; k <= MovieView.NoPictureLimit * 2 - 2; k++) watch.Look(k, k * .5, true); // nine seconds
+            Assert.That(watch.Into, Is.EqualTo(9).Within(1e-9));
+            Assert.That(watch.EndDue(9), Is.False, "not before the limit");
+            watch.Look(19, 9.5, true);
+            watch.Look(20, MovieView.NoPictureLimit, true);
+            Assert.That(watch.Into, Is.EqualTo(MovieView.NoPictureLimit).Within(1e-9));
+            Assert.That(watch.EndDue(MovieView.NoPictureLimit), Is.True, "at once at the limit");
+            Assert.That(watch.RefusedEnd(), Is.True, "the first refusal is news");
+            Assert.That(watch.RefusedEnd(), Is.False, "the next ones are not");
+            Assert.That(watch.EndDue(MovieView.NoPictureLimit + .5), Is.False, "not twice within a second");
+            Assert.That(watch.EndDue(MovieView.NoPictureLimit + MovieView.NoPictureWatch.AskAgainEvery), Is.True, "asked again a second later");
+            Assert.That(watch.EndDue(MovieView.NoPictureLimit + 2.3), Is.True);
+            Assert.That(watch.Refused, Is.True);
+            watch.Again();
+            Assert.That(watch.Refused, Is.False, "another source: the asking starts over");
+            Assert.That(watch.EndDue(MovieView.NoPictureLimit + 3), Is.False, "and not before its own ten seconds");
+            watch.Reset();
+            Assert.That(watch.Refused, Is.False, "nor in the next movie");
         }
     }
 }
