@@ -42,6 +42,7 @@ namespace FFXU.Runtime.Operations
         private static void StepSpeed(int direction)
         {
             if (GameHost.Instance?.Game is not { } game) return;
+            if (!game.IsRunning) { OperationRows.Say(GameStoppedRules.StoppedLabel + "."); return; }
             int index = UserSettings.StepSpeed(game.Speed, direction);
             double speed = UserSettings.Speeds[index];
             game.SetSpeed(speed);
@@ -54,6 +55,7 @@ namespace FFXU.Runtime.Operations
         internal static void SetPaused(bool on)
         {
             if (GameHost.Instance is not { Started: true } host) return;
+            if (host.GameStopped || host.Game is { IsRunning: false }) { OperationRows.Say(GameStoppedRules.StoppedLabel + "."); return; }
             host.HoldPause(PauseOwner, on);
             _paused = on;
             OperationRows.Say(on ? "The game is paused at its frame boundary; Step runs one update." : "The game runs.");
@@ -62,6 +64,7 @@ namespace FFXU.Runtime.Operations
         private static void Step()
         {
             if (GameHost.Instance?.Game is not { } game) return;
+            if (!game.IsRunning) { OperationRows.Say(GameStoppedRules.StoppedLabel + "."); return; }
             if (!game.IsPaused && !_paused && Cameras.CameraModes.Instance?.HoldsPause != true) { OperationRows.Say("Pause first: Step runs one update of a paused game."); return; }
             OperationRows.Say(game.Step() ? $"Stepped from update {GameHost.Instance.View.Current?.Update.ToString() ?? "?"}." : game.LastError);
         }
@@ -69,6 +72,7 @@ namespace FFXU.Runtime.Operations
         private static void SaveNow()
         {
             if (GameHost.Instance?.Game is not { } game || Ui.Instance is not { } ui) return;
+            if (!game.IsRunning) { OperationRows.Say(GameStoppedRules.SaveRefusalMessage); return; }
             // the save is packed at a native frame boundary: a held game never reaches one
             if (game.IsPaused) { OperationRows.Say("Saving needs the game running: let go of Pause (and leave the free camera) first."); return; }
             OperationRows.Say(ui.SaveNow(game));
@@ -77,6 +81,12 @@ namespace FFXU.Runtime.Operations
         private static void Load()
         {
             if (GameHost.Instance is not { Started: true, Game: { } game } host || Ui.Instance is not { } ui) return;
+            if (host.GameStopped || !game.IsRunning)
+            {
+                if (OperationsMenu.Instance is { } ops) ops.Close(host);
+                ui.OpenStoppedSaves();
+                return;
+            }
             // a load is taken at a native frame boundary too: one picked while this menu's pause or the free camera holds
             // the game would wait unseen behind the Esc menu
             if (_paused || Cameras.CameraModes.Instance?.HoldsPause == true)

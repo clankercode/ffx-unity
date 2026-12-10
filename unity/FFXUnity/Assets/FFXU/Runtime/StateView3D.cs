@@ -359,6 +359,13 @@ namespace FFXU.Runtime
                     _camera.ResetProjectionMatrix();
                 }
             }
+            else if (_camera != null)
+            {
+                // lane B214 (task #67): a room's first frames may have no game camera yet; the 2D layers follow the
+                // snapshot all the same, in the window its layer block carries, instead of staying as imported until
+                // the camera comes (every layer on, no pass, no runtime state)
+                _layers.Tick(s, _camera.farClipPlane, null);
+            }
             bool lookUpdate = false;
             if (_decoded != view.Decoded)
             {
