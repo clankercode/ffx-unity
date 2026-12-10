@@ -79,6 +79,9 @@ namespace FFXU.Runtime
             StartCoroutine(Run(host));
         }
 
+        /// <summary>The initial boot stage's limit: a cold data folder can take more than a minute (B205).</summary>
+        internal const double InitialBootSeconds = SelfTestProgress.BootStallSeconds;
+
         private static bool MapSettled(GameHost host) =>
             host.View.Current is { } s
             && !s.World.MapChange
@@ -277,8 +280,9 @@ namespace FFXU.Runtime
                 entries.Add(parsed);
             }
 
-            // Wait for initial save boot.
-            Stage("initial boot", 60, "initial developer save to load");
+            // Wait for initial save boot: a cold data folder can take more than a minute (B205; 120 s as B128
+            // gave the other self-tests' boot waits).
+            Stage("initial boot", InitialBootSeconds, "initial developer save to load");
             while (!late() && !MapSettled(host)) yield return null;
             if (late()) { Finish(false, "initial save never settled"); yield break; }
 
