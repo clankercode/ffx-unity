@@ -27,13 +27,15 @@ namespace FFXU.Runtime
     /// <para><c>--movie-walk=STEPS</c> (lane B223) walks a save that starts in the field into its scene first, as
     /// <c>--camera-cutscene-route</c> is: steps <c>u</c>, <c>r</c>, <c>d</c>, <c>l</c> with seconds (<c>u2.5,r1.5,u8</c>),
     /// each while the player has the control, until the game takes it; then <c>--movie-tap=S</c> (0.45; 0 for none) taps
-    /// <c>--movie-import-delay=S</c> holds the stock file's import S seconds (a fault): the rule is then that the view
-    /// ends the movie by <see cref="MovieView.NoPictureLimit"/> of the movie's own time and closes; <c>--movie-no-watch</c>
-    /// turns the view's watch off (the A/B). Confirm through the talking until the movie opens (<c>--movie-walks</c>, 12, walks at most when the scene gives the
+    /// Confirm through the talking until the movie opens (<c>--movie-walks</c>, 12, walks at most when the scene gives the
     /// control back). <c>--movie-talk-all</c> walks a route of its own instead: up to every character drawn in the room,
     /// the nearest first, with Confirm tapped on the way and for <c>--movie-stand</c> (4) seconds by it, two rounds: a
     /// scene whose movie comes after a talk with each of several characters (the hall of guad06: five) is walked through
     /// them.</para>
+    /// <para><c>--movie-import-delay=S</c> holds the stock file's import S seconds (a fault): the rule is then that the view
+    /// ends the movie by <see cref="MovieView.NoPictureLimit"/> of the movie's own time and closes; <c>--movie-no-watch</c>
+    /// turns the view's watch off (the A/B). The check fails too when the view closes while its own movie still plays in
+    /// the game (lane B223's review).</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -177,7 +179,7 @@ namespace FFXU.Runtime
 
             var view = view0;
             string name = view.MovieName;
-            uint player = view.Playback.player;
+            uint player = 0, seq = 0; // the game's movie once it names it (below)
             Say($"{name} opened at {Where(host)}");
             if (_skipAt >= 0)
             {
@@ -203,7 +205,7 @@ namespace FFXU.Runtime
                 if (_stall.Check(now, $"movie-close {name}", state.frame, Math.Max(30, unfocus + 10), "the movie and its view to finish"))
                 { Finish(false, _stall.Message); yield break; }
                 bool gameMovie = state.playing && !state.ended && state.player != 0;
-                if (player == 0 && state.player != 0) player = state.player;
+                if (player == 0 && state.player != 0) { player = state.player; seq = state.seq; }
                 var button = SkipFmvButton.Instance;
                 if (now >= nextLog)
                 {
@@ -216,8 +218,16 @@ namespace FFXU.Runtime
                 }
                 if (!view.IsActive)
                 {
+                    double after = now - opened;
+                    // the game's movie went with the view: ended, skipped, stopped, or another one took its place. A view that
+                    // closes over its own movie still playing leaves that movie without its picture (lane B223's review)
+                    bool movieWent = !state.playing || state.ended || state.skip_applied || state.player != player || state.seq != seq;
+                    // a fault that lasts past the limit: the view ends the movie by the limit, neither sooner (a false
+                    // ending) nor much later, unless the check's own Skip FMV click ended it
+                    bool byTheLimit = !fault || clickedAt >= 0
+                        || (after >= MovieView.NoPictureLimit - .5 && after <= MovieView.NoPictureLimit + 4);
                     Say($"{name}: the view closed {(goneAt < 0 ? "with the game's movie still up" : $"{now - goneAt:F2} s after the game's movie went")}" +
-                        $" (picture {view.PictureAfter:F2} s after the open)");
+                        $" (picture {MovieView.LastPictureAfter:F2} s after the open)");
                     if (!_refocused) { _refocused = true; host.ForceFocusForTest(true); }
                     if (skipped && button is { ClickCount: >= 1, LastClickAccepted: true })
                         Say($"{name}: Skip FMV ended it ({button.ClickCount} click(s), the last accepted)");
@@ -231,7 +241,20 @@ namespace FFXU.Runtime
                         yield return null;
                     }
                     long to = host.View.Current?.Update ?? 0;
-                    Finish(to >= from + 10, $"{name}: {(fault ? $"the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s, no picture came, and the view closed {now - opened:F1} s after the open with the movie ended (skip applied {state.skip_applied})" : "the view closed and the game ran on")} (update {from} to {to}{(fault ? "" : $"; the picture {MovieView.LastPictureAfter:F2} s after the open")})");
+                    if (!movieWent)
+                    {
+                        Finish(false, $"{name}: the view closed {after:F1} s after the open while its own movie still plays in the game (player " +
+                            $"{state.player:x} open {state.seq} playing {state.playing} ended {state.ended} skip applied {state.skip_applied}): it must " +
+                            $"stand until its movie went");
+                        yield break;
+                    }
+                    if (!byTheLimit)
+                    {
+                        Finish(false, $"{name}: the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s, and the view closed {after:F1} s after the " +
+                            $"open, not by the {MovieView.NoPictureLimit:F0} s limit: a movie that is merely slow must not be ended sooner, nor a black one much later");
+                        yield break;
+                    }
+                    Finish(to >= from + 10, $"{name}: {(fault ? $"the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s, no picture came, and the view closed {after:F1} s after the open with the movie ended (skip applied {state.skip_applied})" : "the view closed and the game ran on")} (update {from} to {to}{(fault ? "" : $"; the picture {MovieView.LastPictureAfter:F2} s after the open")})");
                     yield break;
                 }
                 bool held = state.paused || game.IsPaused || host.View.Current?.World.Paused == true;
