@@ -975,6 +975,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   sweep 3/3 exact. Follow-ups:
   1. per-call allocations: `MEMSET_THUNK`'s Vec (use a static zero buffer) and zlib-rs `InflateState` per VBF block
      (reuse a `zlib_rs::Inflate` in `ZlibScratch`);
+     → **lane B219 `load-allocs`** (glm-5.4, started 2026-12-10 15:3x; brief
+     `docs/lanes/briefs/B219-load-allocs.md`);
   2. the remaining 604-1091 ms is cluster parsing (`PhyreMalloc`, `Cluster_ApplyPointerFixups`,
      `fixupDataPointers`, `PNamespaceMapping_build`) and loader-thread VBF reads.
 - **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
@@ -1599,7 +1601,13 @@ and room). Grouped by cause; started lanes first.
 - **B98 msg-skip** (20f994da): `MessageSkip.DecidePress` / `EffectiveLock*` / `WindowKind` are used only by
   `MsgSkipTests`, so the tests check copies of the rule, not the live path: route the live code through them.
   `--selftest-ux --devsave=7` stalls at the save-sphere choice on hidden x-boss (Fast and Classic alike).
-  **→ lane B213 `selftest-fixes`** (glm-5.4, with B92's multipart skip and the cutscene stall key).
+  **→ lane B213 `selftest-fixes`** (glm-5.4, with B92's multipart skip and the cutscene stall key). **Landed
+  a2c10c3d** (d424dd1a; agy Neon review: land with follow-ups, no fixes; no owner check). The cutscene-skip
+  self-test's progress key is state only (a planted stall fails in 18 s, was 189 s); `--selftest-multipart` on a
+  scripted battle ends `SKIP`, exit 0; `--selftest-ux --devsave=7` already passed since B135; the unused C# copy of
+  the message-skip rule removed (the native `msg_skip.rs` tests carry the same vectors). Full EditMode 2755/0/17,
+  review 86/86, sweep 3/3. Follow-ups: live `CutsceneSkip.cs:338` mixes `EventFrame` into its stall key, so the
+  10 s tutorial stall stop never fires (sent to B215); reset `GameInput.DroppedTapScan` in `RealDataIsolation`.
 - **B100 kilika-flora** (37ac64f7), from its review (`.scratch/landed/kilika-flora/REVIEW.md`):
   1. genk00 #91 (axis share .637, band share .136) still counts as a made floor: one real ground part gets no grass.
   2. The town gate `IsNaturalRoom` now calls bika03, guad06, mcfr13, ptkl06, ptkl16, nagi00 (Calm Lands) and mcfr00
