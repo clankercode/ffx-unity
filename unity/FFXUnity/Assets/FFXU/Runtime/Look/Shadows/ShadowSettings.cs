@@ -132,19 +132,23 @@ namespace FFXU.Runtime.Looks
 
         // ---- casters and receivers (ClassicLibrary calls these) ------------------------------------------------------
 
-        private static readonly int Receive = Shader.PropertyToID("_ShadowReceive");
+        private static readonly int Receive = Shader.PropertyToID("_ShadowReceive"), DepthWrite = Shader.PropertyToID("_ZWrite");
 
         /// <summary>
         /// A classic material: receives (map surfaces drawn opaque or cut out, and characters) and casts (opaque or cut
         /// out, of characters and the map's objects). Blended materials (glows, shafts, the baked shadow films, cloth
-        /// fringes drawn blended) neither cast nor receive. Classic: nothing.
+        /// fringes drawn blended) neither cast nor receive, but for a character's cards (lane B225): a card is blended
+        /// and keeps its depth write (hair, fringes, lenses), takes the real-time shadow with the body it sits on and
+        /// casts none, for cards over cards or over the face made the hair dark. Classic: nothing.
         /// </summary>
         public static void Material(Material m, string kind)
         {
             bool solid = Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.One)
                 && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.Zero);
-            bool used = !LiveLook.ClassicOnly && solid && (kind == "chr" || kind == "map");
-            if (m.HasProperty(Receive)) m.SetFloat(Receive, used ? 1 : 0);
+            bool shadowed = !LiveLook.ClassicOnly && (kind == "chr" || kind == "map");
+            bool used = shadowed && solid;
+            bool card = shadowed && kind == "chr" && !solid && m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f;
+            if (m.HasProperty(Receive)) m.SetFloat(Receive, used || card ? 1 : 0);
             m.SetShaderPassEnabled("ShadowCaster", used);
         }
 

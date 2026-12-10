@@ -115,7 +115,8 @@ namespace FFXU.Tests
             WithMaterial(Extras("\"ALPHA_ENABLED\":\"1\"", "Transparent", "FRONT", true), m =>
             {
                 Assert.That(m.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
-                Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.Zero), "still drawn opaque with its cut");
+                // lane B225: the card is blended with its cut; the culling is still the pass's
+                Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha), "a card: blended with its cut");
             });
         }
 

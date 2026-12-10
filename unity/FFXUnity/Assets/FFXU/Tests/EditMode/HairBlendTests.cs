@@ -1,0 +1,267 @@
+// FFXU (lane B225, hair-blend): the character card rule: which character materials blend, their pass state, their order.
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Tests
+{
+    public sealed class HairBlendTests
+    {
+        private const string Character = "PS3Data/Shaders/PhyreChrLitShader.fx#00";
+
+        /// <summary>A D3D11 pass of the import's <c>ffx_passes</c> (the character passes all cull FRONT, front_ccw false).</summary>
+        private static string Pass(string name, bool atc = false, bool blend = false, bool readsCut = true) =>
+            "{\"pass\":\"" + name + "\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"depth_func\":\"LESS_EQUAL\","
+            + "\"alpha_to_coverage\":" + (atc ? "true" : "false") + ",\"ps_reads\":[\""
+            + (readsCut ? "AlphaThreshold" : "MaterialColour") + "\"]"
+            + (blend ? ",\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"}" : "") + "}";
+
+        /// <summary>The Transparent pass of c002 material 4 (Yuna's hair, ALPHA_ENABLED).</summary>
+        private static string HairPass() => Pass("Transparent", blend: true);
+
+        /// <summary>The Opaque pass of c102 material 22 (the high-detail Yuna's hair): coverage, no discard.</summary>
+        private static string CoveragePass() => Pass("Opaque", atc: true, readsCut: false);
+
+        /// <summary>A MASK material as the import writes it.</summary>
+        private static MaterialExtras Extras(string passes, string switches = "", double threshold = .8, string effect = Character) =>
+            GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{\"ffx_effect\":\"" + effect + "\","
+                + "\"ffx_switches\":{" + switches + "},\"ffx_parameters\":{\"AlphaThreshold\":[" + threshold
+                + "]},\"ffx_passes\":[" + passes + "]}}]}").Materials[0];
+
+        private static Material Card(MaterialExtras x, int rank = -1, int count = 0, bool actor = true) =>
+            ClassicMaterials.Apply(x, null, 0, actor, false, rank, count);
+
+        private static void Blended(Material m)
+        {
+            Assert.That(m.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.True);
+            Assert.That(m.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.SrcAlpha));
+            Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha));
+            Assert.That(m.GetFloat("_ZWrite"), Is.EqualTo(1));
+            Assert.That(m.GetFloat("_ZTest"), Is.EqualTo((float)CompareFunction.LessEqual));
+        }
+
+        private static void Opaque(Material m)
+        {
+            Assert.That(m.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.False);
+            Assert.That(m.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.One));
+            Assert.That(m.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.Zero));
+            Assert.That(m.renderQueue, Is.EqualTo(2000));
+        }
+
+        [Test]
+        public void AHairCardIsBlendedWithTheGamesPassStateAndCut()
+        {
+            var x = Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\"", .35);
+            Assert.That(ClassicMaterials.IsCharacterCard(x), Is.True);
+            Assert.That(ClassicMaterials.IsCharacterBlended(x), Is.True);
+            Assert.That(ClassicMaterials.IsCharacterCoverage(x), Is.False);
+            Assert.That(ClassicMaterials.IsCharacterGlass(x), Is.False);
+            var m = Card(x);
+            try
+            {
+                Blended(m);
+                Assert.That(m.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.35f).Within(1e-5));
+                // no rank at hand: the game's blended queue, where the lens drew before (queue 3100 for render order 0)
+                Assert.That(m.renderQueue, Is.EqualTo(3100));
+            }
+            finally { Object.DestroyImmediate(m); }
+            m = Card(x, 0, 1);
+            try { Assert.That(m.renderQueue, Is.EqualTo(3099), "one card of one: the top of the card band"); }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void ALensKeepsItsState()
+        {
+            // lane B40 (Rikku's goggle lenses): still blended, the lens subset of the cards
+            var x = Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\",\"SPECULAR_SUGIMOTO\":\"1\"", .521);
+            Assert.That(ClassicMaterials.IsCharacterGlass(x), Is.True);
+            Assert.That(ClassicMaterials.IsCharacterCard(x), Is.True);
+            var m = Card(x);
+            try
+            {
+                Blended(m);
+                Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.521f).Within(1e-4));
+            }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void ACoverageCardIsBlendedWithoutTheHardCut()
+        {
+            var x = Extras(CoveragePass());
+            Assert.That(ClassicMaterials.IsCharacterCoverage(x), Is.True);
+            Assert.That(ClassicMaterials.IsCharacterBlended(x), Is.False);
+            Assert.That(ClassicMaterials.IsCharacterCard(x), Is.True);
+            var m = Card(x);
+            try
+            {
+                // the texture's alpha is the coverage: blended, depth written like the pass, cut only where no sample is covered
+                Blended(m);
+                Assert.That(m.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back), "cull FRONT, front_ccw: Unity's Back");
+                Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(ClassicMaterials.CoverageFloor));
+                Assert.That(ClassicMaterials.CharacterCut(x), Is.Not.EqualTo(.8f), "the material's AlphaThreshold is not the cut");
+            }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void APassWhoseProgramCutsStaysOpaqueWithItsCut()
+        {
+            // a MASK material without ALPHA_ENABLED whose Opaque (or OpaqueNoMSAA) program discards under AlphaThreshold
+            foreach (var name in new[] { "Opaque", "OpaqueNoMSAA" })
+            {
+                var x = Extras(Pass(name, atc: name == "Opaque"), threshold: .5);
+                Assert.That(ClassicMaterials.IsCharacterCoverage(x), Is.False, name);
+                Assert.That(ClassicMaterials.IsCharacterCard(x), Is.False, name);
+                var m = Card(x);
+                try
+                {
+                    Opaque(m);
+                    Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.5f).Within(1e-5), name);
+                }
+                finally { Object.DestroyImmediate(m); }
+            }
+        }
+
+        [Test]
+        public void ACoveragePassWhoseProgramAlsoCutsIsCutNotCovered()
+        {
+            // 3 character materials (the census): alpha_to_coverage and a program that reads AlphaThreshold: the game cuts
+            var x = Extras(Pass("Opaque", atc: true), threshold: .4);
+            Assert.That(ClassicMaterials.IsCharacterCoverage(x), Is.False);
+            var m = Card(x);
+            try { Opaque(m); Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.4f).Within(1e-5)); }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void AMaskMaterialTheGameNeitherCutsNorCoversKeepsTheCut()
+        {
+            // 55 materials: a threshold, an unblended pass without alpha-to-coverage and a program that does not read it,
+            // but transparent texels in their covered area: the pass data cannot be whole there, so the cut stays
+            var x = Extras(Pass("Opaque", readsCut: false), threshold: .6);
+            Assert.That(ClassicMaterials.IsCharacterCard(x), Is.False);
+            var m = Card(x, 3, 5);
+            try
+            {
+                Opaque(m);
+                Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.6f).Within(1e-5));
+            }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void APartWithoutPassesStaysOpaqueWithItsCut()
+        {
+            var x = GltfExtras.Parse("{\"materials\":[{\"extras\":{\"ffx_effect\":\"" + Character + "\","
+                + "\"ffx_switches\":{\"ALPHA_ENABLED\":1},\"ffx_parameters\":{\"AlphaThreshold\":[0.3]}}}]}").Materials[0];
+            Assert.That(ClassicMaterials.IsCharacterCard(x), Is.False);
+            var m = Card(x);
+            try { Opaque(m); Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.3f).Within(1e-5)); }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void CardsDrawInModelOrderEachAfterTheLastUnderTheBlendedBand()
+        {
+            // c102 has 14 cards, c006 17, the most of any model 35: every card a queue of its own, in model order,
+            // all under 3100 where the map's blended parts start (Unity sorts blended draws by queue, then by distance)
+            Assert.That(ClassicMaterials.CardQueue(0, 14), Is.EqualTo(3086));
+            Assert.That(ClassicMaterials.CardQueue(13, 14), Is.EqualTo(3099));
+            Assert.That(ClassicMaterials.CardQueue(0, 1), Is.EqualTo(3099));
+            Assert.That(ClassicMaterials.CardQueue(0, 35), Is.EqualTo(3065));
+            Assert.That(ClassicMaterials.CardQueue(34, 35), Is.EqualTo(3099));
+            for (int count = 1; count <= 200; count += 37)
+                for (int rank = 0; rank < count + 3; rank++)
+                {
+                    int q = ClassicMaterials.CardQueue(rank, count);
+                    Assert.That(q, Is.GreaterThan((int)RenderQueue.Transparent), "count {0} rank {1}", count, rank);
+                    Assert.That(q, Is.LessThan(3100), "count {0} rank {1}", count, rank);
+                    Assert.That(q, Is.LessThanOrEqualTo(ClassicMaterials.CardQueue(rank + 1, count)), "count {0} rank {1}", count, rank);
+                }
+            Assert.That(ClassicMaterials.CardQueue(0, 500), Is.EqualTo(ClassicMaterials.CardQueue(0, ClassicMaterials.CardSlots)), "at most CardSlots");
+            Assert.That(ClassicMaterials.CardQueue(99, 3), Is.EqualTo(3099), "no rank past the last card");
+            Assert.That(ClassicMaterials.CardQueue(0, 0), Is.EqualTo(3099), "no count: the top");
+        }
+
+        [Test]
+        public void TheRankDecidesTheQueueAndOpaquesKeepTheirs()
+        {
+            var hair = Card(Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\"", .35), 5, 14);
+            var lens = Card(Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\",\"SPECULAR_SUGIMOTO\":\"1\"", .6), 13, 14);
+            var coverage = Card(Extras(CoveragePass()), 0, 14);
+            var body = Card(Extras(Pass("Opaque")), 4, 14);
+            try
+            {
+                Assert.That(hair.renderQueue, Is.EqualTo(3091));
+                Assert.That(lens.renderQueue, Is.EqualTo(3099), "the last card draws last");
+                Assert.That(coverage.renderQueue, Is.EqualTo(3086));
+                Assert.That(body.renderQueue, Is.EqualTo(2000), "a rank never moves an opaque part");
+            }
+            finally
+            {
+                Object.DestroyImmediate(hair); Object.DestroyImmediate(lens);
+                Object.DestroyImmediate(coverage); Object.DestroyImmediate(body);
+            }
+        }
+
+        [Test]
+        public void APostTransparentCardKeepsTheGamesPostQueue()
+        {
+            var m = Card(Extras(Pass("postTransparent", blend: true), "\"ALPHA_ENABLED\":\"1\""), 2, 3);
+            try
+            {
+                Blended(m);
+                Assert.That(m.renderQueue, Is.EqualTo(3800), "after the picture as before, not in the card band");
+            }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [Test]
+        public void TheRuleIsForCharactersOnly()
+        {
+            // the same passes on a map material (not the character shader family) keep the map's state and cut
+            const string map = "PS3Data/Shaders/PhyreMapShader.fx#00";
+            var blended = ClassicMaterials.Apply(Extras(HairPass(), effect: map), null, 7, false, false, 0, 1);
+            var covered = ClassicMaterials.Apply(Extras(CoveragePass(), effect: map), null, 0, false, false, 0, 1);
+            try
+            {
+                Assert.That(blended.IsKeywordEnabled("FFX_CHAR_GLASS"), Is.False);
+                Assert.That(blended.renderQueue, Is.EqualTo(ClassicMaterials.RenderQueue(7, false, false, true)));
+                Assert.That(blended.GetFloat("_AlphaThreshold"), Is.EqualTo(.8f).Within(1e-5), "a map keeps its cut at AlphaThreshold");
+                Assert.That(covered.GetFloat("_AlphaThreshold"), Is.EqualTo(.8f).Within(1e-5));
+                Assert.That(covered.renderQueue, Is.EqualTo(2000));
+            }
+            finally { Object.DestroyImmediate(blended); Object.DestroyImmediate(covered); }
+        }
+
+        [Test]
+        public void ACardTakesTheRealTimeShadowWithItsBodyAndCastsNone()
+        {
+            // cards over cards or over the face darkened the hair (lane B225): no caster, the body's shadow stays
+            var card = Card(Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\"", .35));
+            var body = Card(Extras(Pass("Opaque")));
+            var mapBlend = ClassicMaterials.Apply(Extras(HairPass(), effect: "PS3Data/Shaders/PhyreMapShader.fx#00"), null, 0, false, false);
+            try
+            {
+                ShadowSettings.Material(card, "chr");
+                Assert.That(card.GetFloat("_ShadowReceive"), Is.EqualTo(1));
+                Assert.That(card.GetShaderPassEnabled("ShadowCaster"), Is.False);
+                ShadowSettings.Material(body, "chr");
+                Assert.That(body.GetFloat("_ShadowReceive"), Is.EqualTo(1));
+                Assert.That(body.GetShaderPassEnabled("ShadowCaster"), Is.True);
+                ShadowSettings.Material(mapBlend, "map");
+                Assert.That(mapBlend.GetFloat("_ShadowReceive"), Is.EqualTo(0), "a map's blended material: neither, as before");
+                Assert.That(mapBlend.GetShaderPassEnabled("ShadowCaster"), Is.False);
+            }
+            finally
+            {
+                Object.DestroyImmediate(card); Object.DestroyImmediate(body); Object.DestroyImmediate(mapBlend);
+            }
+        }
+    }
+}
