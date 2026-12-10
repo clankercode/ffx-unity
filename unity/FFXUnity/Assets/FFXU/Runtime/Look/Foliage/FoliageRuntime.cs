@@ -148,6 +148,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private static readonly bool VerifyMeshRead = BuildFlavor.IsDev && GameSettings.Flag("foliage-verify-mesh-read");
         // Lane B215, dev builds (--foliage-gc-watch): a spinning thread measures the collector's stops during a set-up
         private static readonly bool GcWatch = BuildFlavor.IsDev && GameSettings.Flag("foliage-gc-watch");
+        /// <summary>Dev builds: the room's log line splits "unattributed" by the frame's phase.</summary>
+        private static readonly bool UntimedSplit = BuildFlavor.IsDev;
         /// <summary>
         /// Lane B215: set-ups cancelled while their worker still read mesh snapshots. Unity releases a snapshot only
         /// on the main thread (<see cref="FoliageMeshCopy.Release"/>), so the next <see cref="Tick"/> after each of
@@ -1026,6 +1028,40 @@ namespace FFXU.Runtime.Looks.Foliage
             public int CollectionsAtStep, GcSteps;
             public readonly List<string> GcStepTags = new List<string>();
             public const int MaxGcStepTags = 8;
+            // The worker's mesh copies (the room's log line): the first one's ms and the longest one's.
+            public double FirstMeshReadMs, LongestMeshReadMs;
+            // Dev builds: each set-up frame's ms that no step timed, by the frame's phase ("unattributed" split).
+            public const double UntimedPhaseMinMs = 0.05;
+            public readonly Dictionary<string, double> UntimedByPhase = new Dictionary<string, double>(StringComparer.Ordinal);
+            private readonly List<long> _stepStarts = new List<long>(), _stepEnds = new List<long>();
+
+            /// <summary>
+            /// The ms of the frame that began <paramref name="baseMs"/> before <paramref name="frameStart"/> that no
+            /// step timed: the frame's length less the union of its steps' spans (a step's parts lie inside it).
+            /// </summary>
+            public double UntimedThisFrame(double frameMs, long frameStart, double baseMs)
+            {
+                var starts = _stepStarts.ToArray();
+                var ends = _stepEnds.ToArray();
+                _stepStarts.Clear();
+                _stepEnds.Clear();
+                if (starts.Length == 0) return Math.Max(0.0, frameMs);
+                Array.Sort(starts);
+                Array.Sort(ends);
+                long at = frameStart - (long)(baseMs * Stopwatch.Frequency / 1000.0);
+                long covered = 0;
+                int s = 0, e = 0, open = 0;
+                while (s < starts.Length || e < ends.Length)
+                {
+                    bool endsFirst = e < ends.Length && (s >= starts.Length || ends[e] <= starts[s]);
+                    long next = endsFirst ? ends[e] : starts[s];
+                    if (open > 0) covered += next - at;
+                    at = next;
+                    if (endsFirst) { open--; e++; }
+                    else { open++; s++; }
+                }
+                return Math.Max(0.0, frameMs - covered * 1000.0 / Stopwatch.Frequency);
+            }
 
             /// <summary>Main thread. Starts the collector watch (dev builds with <c>--foliage-gc-watch</c> only).</summary>
             public void BeginGcWatch()
@@ -1055,7 +1091,9 @@ namespace FFXU.Runtime.Looks.Foliage
             /// </summary>
             public void AddMs(string step, long fromTicks)
             {
-                double ms = (Stopwatch.GetTimestamp() - fromTicks) * 1000.0 / Stopwatch.Frequency;
+                long to = Stopwatch.GetTimestamp();
+                if (UntimedSplit) { _stepStarts.Add(fromTicks); _stepEnds.Add(to); }
+                double ms = (to - fromTicks) * 1000.0 / Stopwatch.Frequency;
                 if (StepMs.TryGetValue(step, out double sum)) StepMs[step] = sum + ms;
                 else { StepMs[step] = ms; StepOrder.Add(step); }
                 long allocated = Allocation.AllocCounter.TotalBytes();
@@ -1074,9 +1112,11 @@ namespace FFXU.Runtime.Looks.Foliage
             }
 
             /// <summary>Keeps the <see cref="MaxSlowFrames"/> longest set-up frames above <see cref="SlowFrameMs"/>.</summary>
-            public void NoteFrame(double frameMs, string phaseTag)
+            public void NoteFrame(double frameMs, string phaseTag, double untimed)
             {
                 if (frameMs < SlowFrameMs) return;
+                // with what no step timed in it (dev builds), when that is worth a line
+                if (untimed >= 0.3) phaseTag += ", " + FormattableString.Invariant($"{untimed:F1}") + " ms outside the steps";
                 if (SlowFrames.Count == MaxSlowFrames)
                 {
                     int smallest = 0;
@@ -1329,7 +1369,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (!setup.Splitter.IsDone) goto DoneFrame;
                         if (setup.Parts.Count == 0)
                         {
-                            RecordFrameTime(setup, ElapsedMs(), phaseTag);
+                            RecordFrameTime(setup, ElapsedMs(), phaseTag, frameStart, baseMs);
                             CompleteEmptySetup(setup);
                             return;
                         }
@@ -1391,17 +1431,23 @@ namespace FFXU.Runtime.Looks.Foliage
             }
         DoneFrame:
             if (_setup == setup)
-                RecordFrameTime(setup, ElapsedMs(), phaseTag);
+                RecordFrameTime(setup, ElapsedMs(), phaseTag, frameStart, baseMs);
         }
 
-        private static void RecordFrameTime(RoomSetup setup, double frameMs, string phaseTag)
+        private static void RecordFrameTime(RoomSetup setup, double frameMs, string phaseTag, long frameStart, double baseMs)
         {
             setup.Frames++;
             // a collection that began outside the timed steps of this frame belongs to none of them
             setup.CollectionsAtStep = GC.CollectionCount(0);
             setup.MainThreadMs += frameMs;
             if (frameMs > setup.MaxFrameMs) { setup.MaxFrameMs = frameMs; setup.MaxFramePhase = phaseTag; }
-            setup.NoteFrame(frameMs, phaseTag);
+            double untimed = UntimedSplit ? setup.UntimedThisFrame(frameMs, frameStart, baseMs) : 0;
+            if (untimed >= RoomSetup.UntimedPhaseMinMs)
+            {
+                setup.UntimedByPhase.TryGetValue(phaseTag, out double sum);
+                setup.UntimedByPhase[phaseTag] = sum + untimed;
+            }
+            setup.NoteFrame(frameMs, phaseTag, untimed);
         }
 
         private static void ExtractPart(RoomSetup setup, int index)
@@ -1708,16 +1754,19 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <summary>Lane B215. Worker thread. Copies every mesh snapshot the main thread took (none is released here).</summary>
         private static void ReadMeshSnapshots(RoomSetup setup, CancellationToken ct)
         {
-            double ms = 0;
+            double ms = 0, longest = 0;
             int count = 0;
             foreach (var kv in setup.MeshCache)
             {
                 ct.ThrowIfCancellationRequested();
                 if (!kv.Value.HasSnapshot) continue;
                 kv.Value.Read();
+                if (count == 0) setup.FirstMeshReadMs = kv.Value.ReadMs;
+                if (kv.Value.ReadMs > longest) longest = kv.Value.ReadMs;
                 ms += kv.Value.ReadMs;
                 count++;
             }
+            setup.LongestMeshReadMs = longest;
             setup.WorkerMeshReadMs = ms;
             setup.Snapshots = count;
         }
@@ -2682,7 +2731,7 @@ namespace FFXU.Runtime.Looks.Foliage
             setup.AddMs("Reveal:apply", applyBegan);
 
             double totalFrameMs = baseMs + (Stopwatch.GetTimestamp() - frameStart) * 1000.0 / Stopwatch.Frequency;
-            RecordFrameTime(setup, totalFrameMs, "Reveal");
+            RecordFrameTime(setup, totalFrameMs, "Reveal", frameStart, baseMs);
             SetupMs = setup.MainThreadMs;
             MaxSetupFrameMs = setup.MaxFrameMs;
             SetupFrames = setup.Frames;
@@ -2737,6 +2786,19 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }
             AppendStep(text, "unattributed", Math.Max(0.0, setup.MainThreadMs - known));
+            if (UntimedSplit && setup.UntimedByPhase.Count > 0)
+            {
+                // which phases' frames it fell in, the largest first
+                var byPhase = new List<KeyValuePair<string, double>>(setup.UntimedByPhase);
+                byPhase.Sort((a, b) => b.Value.CompareTo(a.Value));
+                text.Append(" (");
+                for (int i = 0; i < byPhase.Count; i++)
+                {
+                    if (i > 0) text.Append(", ");
+                    text.Append(byPhase[i].Key).Append(' ').Append(FormattableString.Invariant($"{byPhase[i].Value:F1}"));
+                }
+                text.Append(')');
+            }
             if (setup.Snapshots > 0)
                 text.Append("; the snapshots were released in ").Append(FormattableString.Invariant($"{setup.ReleaseMs:F1} ms"));
             text.Append("; worker ").Append(FormattableString.Invariant($"{setup.WorkerMs:F1} ms"))
@@ -2744,7 +2806,9 @@ namespace FFXU.Runtime.Looks.Foliage
                 .Append(" on its thread");
             if (setup.Snapshots > 0)
                 text.Append(" (").Append(setup.Snapshots).Append(" mesh snapshot(s) copied there in ")
-                    .Append(FormattableString.Invariant($"{setup.WorkerMeshReadMs:F1} ms")).Append(')');
+                    .Append(FormattableString.Invariant($"{setup.WorkerMeshReadMs:F1} ms"))
+                    .Append(FormattableString.Invariant($"; the first took {setup.FirstMeshReadMs:F1} ms, the longest {setup.LongestMeshReadMs:F1}"))
+                    .Append(')');
             text.Append(", walk mesh ").Append(FormattableString.Invariant($"{setup.FloorMs:F1} ms"));
             long allocated = Allocation.AllocCounter.Since(setup.AllocStart);
             if (allocated >= 0)

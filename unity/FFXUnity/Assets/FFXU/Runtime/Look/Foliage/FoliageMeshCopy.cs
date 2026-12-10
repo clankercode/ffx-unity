@@ -106,12 +106,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         int dimension = data.GetVertexAttributeDimension(VertexAttribute.Position);
                         int offset = data.GetVertexAttributeOffset(VertexAttribute.Position);
                         var vertices = new Vector3[count];
-                        for (int i = 0; i < count; i++)
-                        {
-                            int at = i * stride + offset;
-                            vertices[i] = new Vector3(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format),
-                                dimension > 2 ? ReadComponent(view, at, 2, format) : 0f);
-                        }
+                        for (int i = 0; i < count; i++) vertices[i] = ReadVector3(view, i * stride + offset, format, dimension);
                         Vertices = vertices;
                     }
                     if (data.HasVertexAttribute(VertexAttribute.Normal))
@@ -121,12 +116,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         int dimension = data.GetVertexAttributeDimension(VertexAttribute.Normal);
                         int offset = data.GetVertexAttributeOffset(VertexAttribute.Normal);
                         var normals = new Vector3[count];
-                        for (int i = 0; i < count; i++)
-                        {
-                            int at = i * stride + offset;
-                            normals[i] = new Vector3(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format),
-                                dimension > 2 ? ReadComponent(view, at, 2, format) : 0f);
-                        }
+                        for (int i = 0; i < count; i++) normals[i] = ReadVector3(view, i * stride + offset, format, dimension);
                         Normals = normals;
                     }
                     Uv0 = ReadTexCoords(data, VertexAttribute.TexCoord0, count);
@@ -138,13 +128,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         int dimension = data.GetVertexAttributeDimension(VertexAttribute.Color);
                         int offset = data.GetVertexAttributeOffset(VertexAttribute.Color);
                         var colours = new Color[count];
-                        for (int i = 0; i < count; i++)
-                        {
-                            int at = i * stride + offset;
-                            colours[i] = new Color(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format),
-                                dimension > 2 ? ReadComponent(view, at, 2, format) : 0f,
-                                dimension > 3 ? ReadComponent(view, at, 3, format) : 1f);
-                        }
+                        for (int i = 0; i < count; i++) colours[i] = ReadColour(view, i * stride + offset, format, dimension);
                         Colours = colours;
                     }
                 }
@@ -160,7 +144,22 @@ namespace FFXU.Runtime.Looks.Foliage
                     // gives it one (SubMeshDescriptor.baseVertex: the importer builds a room mesh's later submeshes
                     // behind their own vertex block); Mesh.GetTriangles and the GPU add it, so the copy does.
                     int baseVertex = sub.baseVertex;
-                    for (int k = 0; k < n; k++)
+                    int unit = wide ? 4 : 2;
+                    if (baseVertex == 0 && indices.Length % unit == 0)
+                    {
+                        // one read a vertex: the buffer cast whole (MemoryMarshal.Cast needs a whole number of values)
+                        if (wide)
+                        {
+                            var values = MemoryMarshal.Cast<byte, int>(indices);
+                            for (int k = 0; k < n; k++) target[k] = values[sub.indexStart + k];
+                        }
+                        else
+                        {
+                            var values = MemoryMarshal.Cast<byte, ushort>(indices);
+                            for (int k = 0; k < n; k++) target[k] = values[sub.indexStart + k];
+                        }
+                    }
+                    else for (int k = 0; k < n; k++)
                     {
                         int at = sub.indexStart + k;
                         target[k] = baseVertex + (wide ? MemoryMarshal.Read<int>(indices.Slice(at * 4, 4))
@@ -290,14 +289,39 @@ namespace FFXU.Runtime.Looks.Foliage
             if (count == 0 || !data.HasVertexAttribute(attribute)) return Array.Empty<Vector2>();
             var view = Stream(data, attribute, out int stride);
             var format = data.GetVertexAttributeFormat(attribute);
+            int dimension = data.GetVertexAttributeDimension(attribute);
             int offset = data.GetVertexAttributeOffset(attribute);
             var uvs = new Vector2[count];
-            for (int i = 0; i < count; i++)
-            {
-                int at = i * stride + offset;
-                uvs[i] = new Vector2(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format));
-            }
+            for (int i = 0; i < count; i++) uvs[i] = ReadVector2(view, i * stride + offset, format, dimension);
             return uvs;
+        }
+
+        /// <summary>
+        /// A three-component attribute at byte <paramref name="at"/> as Mesh.vertices or Mesh.normals gives it. The
+        /// importer's meshes keep them as three Float32, read as one Vector3 (12 bytes in one read); the other
+        /// formats and dimensions go component by component, to the same values.
+        /// </summary>
+        private static Vector3 ReadVector3(ReadOnlySpan<byte> view, int at, VertexAttributeFormat format, int dimension)
+        {
+            if (format == VertexAttributeFormat.Float32 && dimension == 3) return MemoryMarshal.Read<Vector3>(view.Slice(at, 12));
+            return new Vector3(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format),
+                dimension > 2 ? ReadComponent(view, at, 2, format) : 0f);
+        }
+
+        /// <summary>A four-component colour attribute as Mesh.colors gives it (four Float32: one read of 16 bytes).</summary>
+        private static Color ReadColour(ReadOnlySpan<byte> view, int at, VertexAttributeFormat format, int dimension)
+        {
+            if (format == VertexAttributeFormat.Float32 && dimension == 4) return MemoryMarshal.Read<Color>(view.Slice(at, 16));
+            return new Color(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format),
+                dimension > 2 ? ReadComponent(view, at, 2, format) : 0f,
+                dimension > 3 ? ReadComponent(view, at, 3, format) : 1f);
+        }
+
+        /// <summary>A texture coordinate set's two components as Mesh.uv gives it (two Float32: one read of 8 bytes).</summary>
+        private static Vector2 ReadVector2(ReadOnlySpan<byte> view, int at, VertexAttributeFormat format, int dimension)
+        {
+            if (format == VertexAttributeFormat.Float32 && dimension == 2) return MemoryMarshal.Read<Vector2>(view.Slice(at, 8));
+            return new Vector2(ReadComponent(view, at, 0, format), ReadComponent(view, at, 1, format));
         }
 
         /// <summary>Bytes in one component of a vertex attribute format.</summary>
