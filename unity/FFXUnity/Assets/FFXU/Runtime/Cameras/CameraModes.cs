@@ -179,6 +179,10 @@ namespace FFXU.Runtime.Cameras
             // lane B41: the Free camera's field of view (it starts at the game camera's each time Free is entered)
             OperationRows.Number(Section, "Free camera field of view", () => _freeFovWanted, v => _freeFovWanted = v,
                 ThirdPersonView.MinFov, ThirdPersonView.MaxFov, ThirdPersonView.FovStep, "0", "°");
+            // lane B221: a run may start in a mode (--camera=game|free|third|first, --camera-lock): the checks' and the
+            // benches' players, which take no key (the mode is still kept for the session only)
+            if (CameraMath.ParseMode(GameSettings.Arg("camera")) is { } asked) Ask(asked);
+            CameraLocked |= GameSettings.Flag("camera-lock");
         }
 
         private string ReadMode()
