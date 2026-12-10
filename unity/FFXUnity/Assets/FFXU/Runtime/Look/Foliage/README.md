@@ -131,10 +131,12 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     Dev flags `--flora-legacy-biome` and `--flora-legacy-visibility` restore pre-B179 behaviour for A/B checks.
 - Lane B215 (`skip-nits`), the set-up's cost and where it goes:
   - **The room's log line.** After "set up in N ms main-thread" the next line, `set-up time:`, splits those ms by
-    step (each without the parts it timed itself), says what ran on the worker (its time, bytes, the mesh copies),
-    how much the process allocated meanwhile, in which steps a garbage collection began, the longest set-up frames
-    and the last room's teardown. The first room of a run pays the engine's first use of each material, render
-    target and mesh copy (in `klyt00` 43.6 ms as the first room, 15.5 ms as the second).
+    step (each without the parts it timed itself) with the process's bytes allocated meanwhile, and names
+    `unattributed`, what no step timed; it says how long the main thread took to release the mesh snapshots, what
+    ran on the worker (its time, bytes, the mesh copies), how much the process allocated meanwhile, after which
+    steps a garbage collection was noticed, the longest set-up frames and the last room's teardown. The first room
+    of a run pays the engine's first use of each material, render target and mesh copy (in `klyt00` 43.6 ms as the
+    first room, 15.5 ms as the second).
   - **Mesh copies on the worker (`FoliageMeshCopy`).** The main thread no longer copies every part's mesh out with
     `Mesh.vertices` and the like (1.4 to 12.1 ms of a room's set-up): it takes a read-only snapshot of the mesh's
     buffers (`Mesh.AcquireReadOnlyMeshData`) and the set-up worker copies it, value for value. The snapshot is
@@ -147,7 +149,10 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
   - Dev flags: `--foliage-mesh-read=main` reads every mesh on the main thread as before; `--foliage-verify-mesh-read`
     reads every mesh the old way too and logs `mesh read check: N mesh(es) copied by the worker, D differ`, each
     mesh that differs and where (`mesh differs: …`), and each layout the room's meshes use. Its cost lands in the
-    Worker:consume step, so a run with it is no measurement of the set-up.
+    Worker:consume step, so a run with it is no measurement of the set-up. `--foliage-gc-watch` has a spinning
+    thread measure the garbage collector's stops (`GcPauseWatch`: a stop suspends every thread, so the spinner
+    stalls for its length) and adds to the log line how often and how long the collector stopped the process; the
+    spinner takes a core while a set-up runs.
 - Lane B199 (`flora-rooms`):
   - **Vegetation-only ground grass (`FoliageRules`, `FoliageGrass`, `FloraCover`, `FloraDetail`):** ground-grass
     classification requires true vegetation hue (`VegGreenShare >= 0.45` in `56-120°`, rejecting `45-56°` dry
