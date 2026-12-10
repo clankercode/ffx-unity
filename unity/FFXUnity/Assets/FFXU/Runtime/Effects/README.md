@@ -28,6 +28,16 @@ check: `--selftest-hd-sleeves` (accuracy against the game's cloth at ×1/×2/×4
 switches, cost). Its constants stay in C#: they are per-step physics inside the hot loop (IL2CPP), not looks an
 owner tunes.
 
+Off screen (B194, B218): a character whose padded box (B35's, round its root) is outside the drawing camera's view is
+neither posed nor stepped, and starts again like a cut when it comes back. `ClothView` decides that once a frame, per
+character slot, from the root drawn that frame (`GameStateView.Actors()`, interpolated, settled while the Free camera
+holds the game) and that frame's frustum; the cull, `FallbackOffScreen` and the census (`SkipsOffScreen(slot,
+frame)`, read at the end of the frame) all read that one decision. B194 tested a root saved at the game update, so
+in Free the cull kept the update's first-frame root (alpha 0.09) while the census read the settled one, and the two
+disagreed near the box's edge (the B208 review's flaky Free census). `--no-cloth-cull` turns the cull off. The
+C# cloth list is built on a game update, and again when `ClothFallback.Enabled` changes: while Free holds the game no
+update comes, so a list built with the fallback off would stay empty (`--sleeves-cost-camera=free` measures Free).
+
 ## Recreated effects (the replacement seam)
 
 `Remaster/` holds FFXU's own versions of some of the game's effects, and the seam a mod uses to add more. The game

@@ -33,9 +33,17 @@ namespace FFXU.Runtime
         private readonly HashSet<object> _captors = new();
         private GameAudio? _audio;
         private BootSelfTest? _selfTest;
-        private bool _focused, _assumeFocus, _requestOpen, _pcCaptured;
+        private bool _focused, _assumeFocus, _requestOpen, _pcCaptured, _settingFocus;
         private int _devsave;
-        internal bool Focused => _focused;
+        /// <summary>
+        /// True while the player window has the focus (<c>--assume-focus</c> keeps it true). A key pressed in the
+        /// window proves it for the frame whatever Unity's last focus event said (<see cref="KeyPressedHere"/>), and
+        /// that is settled on the frame's first read, here: the readers before <see cref="Update"/> (the test helper
+        /// and the debug views, which run first) and the ones inside it (the PC menu's keys) all get the same answer.
+        /// Lane B212: the regain came in Update, after the PC menu's keys were read, so the first Esc after a focus
+        /// flap, the press that proved the focus, opened nothing.
+        /// </summary>
+        internal bool Focused => _focused || !_settingFocus && SettleFocus();
         private byte[]? _startupPack;
         private bool _startupPackClassic;
         private byte[]? _startupPackResult;
@@ -307,9 +315,10 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx: request: {result}");
                         _requestOpen = false;
                     }
+                // The focus a key press proves is settled before anything reads the frame's keys, the PC menu's first.
+                SettleFocus();
                 FfxuKeys.TickBlocked();
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
-                if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
                 bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
                 bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
                     || (UI.Ui.Instance?.Pause?.Blocking ?? false)
@@ -423,7 +432,21 @@ namespace FFXU.Runtime
         /// minutes while the keys kept coming: FFXU's own keys (Esc, the speed keys, the skip) worked, and the game's
         /// (walking, confirm) were held back as for an unfocused window.
         /// </summary>
-        private static bool KeyPressedHere() => UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true;
+        /// <summary>The EditMode tests' stand-in for "a key was pressed in the window this frame" (null in a player).</summary>
+        internal static Func<bool>? KeyPressedHereForTest;
+        private static bool KeyPressedHere() =>
+            KeyPressedHereForTest?.Invoke() ?? (UnityEngine.InputSystem.Keyboard.current?.anyKey.wasPressedThisFrame == true);
+
+        /// <summary>
+        /// Regains the focus when a key was pressed in the window this frame (<see cref="KeyPressedHere"/>) and Unity's
+        /// last word was a loss; true once the window counts as focused. <see cref="Focused"/> calls it on the frame's
+        /// first read and <see cref="Update"/> first in its input turn, so nothing acts on the frame's keys before it.
+        /// </summary>
+        internal bool SettleFocus()
+        {
+            if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
+            return _focused;
+        }
 
         /// <summary>For the self-checks (lane B42): the window's focus lost or regained as a window manager would, even
         /// under <c>--assume-focus</c> (which otherwise keeps every run focused).</summary>
@@ -442,7 +465,11 @@ namespace FFXU.Runtime
             // window is treated as focused throughout, as gd-ffx's headless runs never lose it.
             if (_assumeFocus) focused = true;
             _focused = focused;
-            FocusChanged?.Invoke(focused);
+            // While the change is told, a reader of Focused takes the flag as it is: a key pressed this frame is
+            // settled once the telling is over, not in the middle of it.
+            _settingFocus = true;
+            try { FocusChanged?.Invoke(focused); }
+            finally { _settingFocus = false; }
             if (!Started || Game == null) return;
             if (!focused && !StartupPackPending) _input.ReleaseHeld(Game);
             Game.SetFocus(focused || StartupPackPending);
