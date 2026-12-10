@@ -800,7 +800,13 @@ namespace FFXU.Tests.EditMode
                             if (len < ClothFallback.WeldedBind) zeroEdges++;
                             else { shortest = Mathf.Min(shortest, len); if (len < 2f * ClothFallback.WeldedBind) under2++; }
                         }
-                        if (topo.AutoPins > 0) autoPinned++;
+                        if (topo.AutoPins > 0)
+                        {
+                            autoPinned++;
+                            // review B208: name each part still pinned at its bone, so a reviewer can judge whether it is real
+                            TestContext.WriteLine($"  auto-pinned {high} m{mesh}p{prim} ({surface.Count} slots, {topo.Pins} pins, " +
+                                $"{topo.AutoPins} auto, {topo.StitchEdges} stitch edges)");
+                        }
                         if (swapped && !transfer)
                             TestContext.WriteLine($"  {high} m{mesh}p{prim} ({surface.Count} slots, {topo.Pins} pins, {topo.AutoPins} auto): " +
                                 "no c00x counterpart → C# cloth");
