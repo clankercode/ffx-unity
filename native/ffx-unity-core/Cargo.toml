@@ -30,10 +30,16 @@ ffx-text.workspace = true
 ffx-vbf.workspace = true
 # lane B163: the speed booster's own rules (SpdCtrl), already linked through ffx-host
 ffx-pcui.workspace = true
+# lane B209 (load-prefetch): the cloth bind's InsideTriangle port and its helpers
+ffx-chara.workspace = true
+ffx-sg.workspace = true
+ffx-ps2.workspace = true
 ffx-import = { path = "../ffx-import" }
 serde_json.workspace = true
 toml = "1"
 flate2 = "1"
+# lane B209: Fix 5's inflate (Zlib licence; already in the lock through flate2)
+zlib-rs = "0.6.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # lane N3: the main thread's CPU time (clock_gettime), already in the lock file through ffx-host
