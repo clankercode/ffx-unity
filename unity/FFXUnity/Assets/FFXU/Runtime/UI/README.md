@@ -283,9 +283,24 @@ isolated `--data-dir` under `.scratch/`. Player checks:
   player control, the menu's warm-up, the open windows); so does free control on a map other than the beach.
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
-- `--selftest-cutscene-skip [--skip-walk=MAP] [--skip-shot=PATH]`, `--selftest-cutscene-skip=natural`,
-  and `--selftest-cutscene-skip=movie`: cutscene skip (`Ctrl+Shift+Right`) for movies and in-engine scenes,
-  verifying the "Skipping…" notice, cancel/restore, and state equivalence against a natural run.
+- `--selftest-cutscene-skip [--devsave=N] [--skip-walk=MAP] [--skip-shot=PATH] [--skip-trace[=S]]
+  [--skip-plant-stall]`, `--selftest-cutscene-skip=natural`, `=movie` and `=choice`: cutscene skip
+  (`Ctrl+Shift+Right`) for movies and in-engine scenes, verifying the "Skipping…" notice, cancel/restore, and state
+  equivalence against a natural run. With `--devsave=N` the scene is the save's own (`--devsave=6`, Besaid's arrival):
+  the check waits for it past the title's map (and skips a movie that plays before it) and starts when the skip's own
+  rule lets it; 5 s after that with control back, or nothing to skip, it fails and says which. While the skip and the
+  natural run wait for the scene to end, a plain line that stays open for Confirm fails in 5 s whatever the event's
+  frame counter does: only the scene's state counts there (the map, the story, the running event's name and every
+  open window's state, text, choice and cursor); with no window open, the event's frame is the motion, since a scene
+  may play on in silence. A window no tap of the check's can end (a voiced line, a timed caption, a choice) and a
+  movie are the game's own waits: held for at most 60 s of one still stretch. `--skip-plant-stall` drops every
+  Confirm tap (`GameInput.DroppedTapScan`, reset when the check ends), so the check must fail that way: its live
+  proof is `--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-plant-stall` (worker 7's first
+  line waits for Confirm; the check fails in 5 s with `CutsceneSkip stalled for 5 s in step choice skip phase 2`).
+  `--skip-trace[=S]` logs the scene's state every S seconds (0.25). `=choice` needs a talk that shows a plain
+  waiting line before its choice; on `--devsave=7` (Besaid Beach) no worker 0-79 does (lane B213: workers 3-7 give
+  lines that end with control, 18 opens a choice at once, the rest do not talk), so there it only serves the
+  planted-stall proof.
 - `--selftest-pc-menu-bench --devsave=7` (the real GPU only: see above; its open gate leaves out the rail's map still, which it logs as `still_ms`)
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N]`: the bug report's box and files (`docs/dev-tools.md`)
 - `--selftest-saves-menu --devsave=7 [--battle=3,0,0]` and
