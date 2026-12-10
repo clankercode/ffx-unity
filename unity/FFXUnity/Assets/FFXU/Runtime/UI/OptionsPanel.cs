@@ -413,6 +413,15 @@ namespace FFXU.Runtime.UI
                     _prefs.SubtitleBackground = !_prefs.SubtitleBackground;
                     _ui.Messages?.SyncBands();
                 }, overrideArg: null, commandLine: subtitleBgCli);
+            // lane B217 (autosave-chocobo): Chocobo (default), Text ("Autosaving…"), or Off
+            bool autosaveIndicatorCli = AutosaveChocobo.CliPinned;
+            Choice(InterfacePage, "Autosave indicator",
+                () => AutosaveChocobo.ModeName(AutosaveChocobo.EffectiveMode(_prefs)),
+                d =>
+                {
+                    if (autosaveIndicatorCli) return;
+                    _prefs.AutosaveIndicator = Cycle(_prefs.AutosaveIndicator, d, AutosaveChocobo.ModeNames.Length);
+                }, overrideArg: null, commandLine: autosaveIndicatorCli);
             BuildModsPage(); // lane B62
             if (DeveloperPageIndex >= 0)
             {

@@ -162,6 +162,8 @@ namespace FFXU.Runtime.UI
         private readonly Dictionary<int, System.Threading.Tasks.Task<string>> _placeNames = new();
         private string _placeNamesLanguage = "";
         private OpeningView _opening;
+        /// <summary>Lane B217: the bottom-right autosave indicator (for self-tests and checks).</summary>
+        internal AutosaveChocobo Autosave => _opening?.Autosave;
         private BoosterView _boosters;
         private PickupFeed _pickups;
         internal PickupFeed Pickups => _pickups;
@@ -1121,6 +1123,7 @@ namespace FFXU.Runtime.UI
                 RoomMap.MapView.StillScale = null;
             }
             Messages?.Dispose(); // lane B154: the band's look listener
+            _opening?.Dispose(); // lane B217: the autosave chocobo sprite sheet
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
