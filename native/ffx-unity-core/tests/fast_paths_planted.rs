@@ -42,7 +42,7 @@ fn the_planted_rare_branches_write_what_the_games_function_writes() {
     eprintln!("calc_element {natural:?}");
     for k in [
         "given_world", "given", "given_skip", "quat_1", "quat_half", "quat_0", "quat_skip", "restore_66",
-        "id_206a", "fail_quat", "fail_restore",
+        "restore_66_bone", "id_206a", "id_206a_kept", "fail_quat", "fail_restore",
     ] {
         assert!(planted[k] > 0, "never planted {k}: {planted:?}");
     }
