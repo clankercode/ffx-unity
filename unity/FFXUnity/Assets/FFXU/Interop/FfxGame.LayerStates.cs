@@ -1,5 +1,5 @@
-// FFXU (lane B164, water-edges): runtime 2D map layer alpha, offset/scale transforms and UI prerender flags
-// (native/include/ffx_unity_classic.h, ffxu_layer_states).
+// FFXU (lane B164, water-edges; lane B214, maplayers-cost): runtime 2D map layer alpha, offset/scale
+// transforms and UI prerender flags (native/include/ffx_unity_classic.h, ffxu_layer_states).
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -27,9 +27,17 @@ namespace FFXU.Interop
         public const uint FlagUiSuppressed = 1u << 1;
         private const int HeaderLen = 16;
         private const int EntryLen = 24;
+        /// <summary>Lane B214: the change counter the plug-in ends its buffer with.</summary>
+        private const int VersionLen = 4;
 
         public uint Update;
         public uint Flags;
+        /// <summary>
+        /// Lane B214: the plug-in's change counter as of the states read (<c>ffxu_layer_states_version</c>), valid when
+        /// <see cref="HasVersion"/>: the states held are the game's until that number moves.
+        /// </summary>
+        public bool HasVersion;
+        public uint Version;
         public readonly List<LayerRuntimeState> Entries = new();
 
         /// <summary>True when FFX's <c>PhyreScene_DrawUIPrerenderScene</c> draws the UI prerender pass this frame.</summary>
@@ -46,16 +54,36 @@ namespace FFXU.Interop
             return false;
         }
 
-        /// <summary>Decodes <c>ffxu_layer_states</c>' binary buffer; false when empty or malformed.</summary>
-        public bool Parse(ReadOnlySpan<byte> b)
+        /// <summary>Nothing held: no entries, no counter.</summary>
+        internal void Reset()
         {
             Entries.Clear();
+            HasVersion = false;
+            Version = 0;
+        }
+
+        /// <summary>
+        /// Decodes <c>ffxu_layer_states</c>' binary buffer; false when no 2D layers were loaded at the update read,
+        /// or when it is malformed. A plug-in of lane B214 ends the buffer with its change counter
+        /// (<see cref="Version"/>, <see cref="HasVersion"/>); one before it writes none.
+        /// </summary>
+        public bool Parse(ReadOnlySpan<byte> b)
+        {
+            Reset();
+            // the counter alone: no 2D layers were loaded at the update read
+            if (b.Length == VersionLen) { Version = BitConverter.ToUInt32(b); HasVersion = true; return false; }
             if (b.Length < HeaderLen) return false;
             if (b[0] != (byte)'L' || b[1] != (byte)'Y' || b[2] != (byte)'R' || b[3] != (byte)'S') return false;
             Update = BitConverter.ToUInt32(b.Slice(4, 4));
             Flags = BitConverter.ToUInt32(b.Slice(8, 4));
             uint count = BitConverter.ToUInt32(b.Slice(12, 4));
-            if (HeaderLen + (long)count * EntryLen > b.Length) return false;
+            long body = HeaderLen + (long)count * EntryLen;
+            if (body == b.Length - VersionLen)
+            {
+                Version = BitConverter.ToUInt32(b.Slice((int)body, VersionLen));
+                HasVersion = true;
+            }
+            else if (body != b.Length) return false;
             for (int i = 0; i < count; i++)
             {
                 var s = b.Slice(HeaderLen + i * EntryLen, EntryLen);
@@ -77,20 +105,46 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_layer_states(IntPtr g, long update, out NativeMethods.Buffer result);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern uint ffxu_layer_states_version(IntPtr g);
+
         private byte[] _layerStateBytes = Array.Empty<byte>();
-        private bool _noLayerStates;
+        private bool _noLayerStates, _noLayerStatesVersion;
+
+        /// <summary>
+        /// Lane B214: false once the plug-in proved to lack <c>ffxu_layer_states</c> (built before lane B164), so a
+        /// frontend can say why it has no 2D layer states.
+        /// </summary>
+        public bool LayerStatesExported => !_noLayerStates;
 
         /// <summary>
         /// Fills <paramref name="into"/> with the 2D layers' runtime alpha, offset/scale transforms and UI prerender
         /// flags as of <paramref name="update"/>; false when no 2D layers are loaded or the plug-in lacks the export.
+        /// The plug-in's change counter as of the read lands in <see cref="LayerStates.Version"/>
+        /// (<see cref="LayerStates.HasVersion"/>).
         /// </summary>
         public bool ReadLayerStates(long update, LayerStates into)
         {
-            if (_game == IntPtr.Zero || _noLayerStates) return false;
+            if (_game == IntPtr.Zero || _noLayerStates) { into.Reset(); return false; }
             int n;
             try { n = CopyInto(ffxu_layer_states(_game, update, out var b), b, ref _layerStateBytes); }
-            catch (EntryPointNotFoundException) { _noLayerStates = true; return false; }
-            return n > 0 && into.Parse(_layerStateBytes.AsSpan(0, n));
+            catch (EntryPointNotFoundException) { _noLayerStates = true; into.Reset(); return false; }
+            if (n <= 0) { into.Reset(); return false; }
+            return into.Parse(_layerStateBytes.AsSpan(0, n));
+        }
+
+        /// <summary>
+        /// Lane B214: how often the 2D layers' states changed since the game started; asking also keeps the plug-in
+        /// reading them at the game's update boundaries. False when the plug-in lacks the export: the states are then
+        /// read every game update, as before.
+        /// </summary>
+        public bool LayerStatesVersion(out uint version)
+        {
+            version = 0;
+            if (_game == IntPtr.Zero || _noLayerStatesVersion) return false;
+            try { version = ffxu_layer_states_version(_game); }
+            catch (EntryPointNotFoundException) { _noLayerStatesVersion = true; return false; }
+            return true;
         }
     }
 }

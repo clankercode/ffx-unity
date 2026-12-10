@@ -101,6 +101,223 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void LayerPassPutsTheVariantsDepthWriteBackAfterAnOverlay()
+        {
+            // lane B214: the overlay pass turned ZWrite off on the shared material and nothing turned it back, so a
+            // layer later drawn in the map's own pass neither wrote depth nor cut at alpha 0.5
+            var shader = Resources.Load<Shader>("ClassicLayer");
+            Assert.That(shader, Is.Not.Null);
+            var writes = new Material(shader);
+            var maskDepth = new Material(shader);
+            var bare = new Material(shader);
+            try
+            {
+                ClassicMaterials.LayerVariant(writes, additive: false, maskDepth: false);
+                ClassicMaterials.LayerVariant(maskDepth, additive: true, maskDepth: true);
+                Assert.That(writes.GetTag(ClassicMaterials.LayerDepthWriteTag, false, ""), Is.EqualTo("1"));
+                Assert.That(maskDepth.GetTag(ClassicMaterials.LayerDepthWriteTag, false, ""), Is.EqualTo("0"));
+                Assert.That(maskDepth.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.One), "ADDITIVE_BLENDING blends added");
+
+                ClassicMaterials.LayerPass(writes, atc: false, queue: 3900, uiOverlay: true);
+                ClassicMaterials.LayerPass(maskDepth, atc: false, queue: 3901, uiOverlay: true);
+                Assert.That(writes.GetFloat("_ZWrite"), Is.EqualTo(0f));
+                Assert.That(maskDepth.GetFloat("_ZWrite"), Is.EqualTo(0f));
+
+                ClassicMaterials.LayerPass(writes, atc: true, queue: 2501, uiOverlay: false);
+                Assert.That(writes.GetFloat("_ZWrite"), Is.EqualTo(1f), "the variant's depth write is back");
+                Assert.That(writes.GetFloat("_AlphaThreshold"), Is.EqualTo(0.5f), "and the layer that writes depth cuts");
+                Assert.That(writes.GetFloat("_ZTest"), Is.EqualTo((float)CompareFunction.LessEqual));
+                Assert.That(writes.GetFloat("_LayerOverlay"), Is.EqualTo(0f));
+
+                ClassicMaterials.LayerPass(maskDepth, atc: true, queue: 2502, uiOverlay: false);
+                Assert.That(maskDepth.GetFloat("_ZWrite"), Is.EqualTo(0f), "MASK_DEPTH stays off");
+                Assert.That(maskDepth.GetFloat("_AlphaThreshold"), Is.EqualTo(0f), "a layer that writes no depth never cuts");
+
+                // a material that never was a variant keeps the depth write it has (nothing noted to put back)
+                ClassicMaterials.LayerPass(bare, atc: false, queue: 3902, uiOverlay: true);
+                ClassicMaterials.LayerPass(bare, atc: true, queue: 2503, uiOverlay: false);
+                Assert.That(bare.GetFloat("_ZWrite"), Is.EqualTo(0f));
+                Assert.That(bare.GetFloat("_AlphaThreshold"), Is.EqualTo(0f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(writes);
+                UnityEngine.Object.DestroyImmediate(maskDepth);
+                UnityEngine.Object.DestroyImmediate(bare);
+            }
+        }
+
+        [Test]
+        public void UiPrerenderOverlayLayersStayUndrawnWithoutTheStates()
+        {
+            // lane B214 (B164's review): without the states the game's DrawUIPrerenderScene is not known: not drawn
+            Assert.That(MapLayers.UiPrerenderDrawn(hasStates: false, uiActive: true, uiSuppressed: false, battle: false), Is.False);
+            // with them, the game's pass
+            Assert.That(MapLayers.UiPrerenderDrawn(hasStates: true, uiActive: true, uiSuppressed: false, battle: false), Is.True);
+            Assert.That(MapLayers.UiPrerenderDrawn(hasStates: true, uiActive: false, uiSuppressed: false, battle: false), Is.False);
+            Assert.That(MapLayers.UiPrerenderDrawn(hasStates: true, uiActive: true, uiSuppressed: true, battle: false), Is.False, "suppressed outside battle");
+            Assert.That(MapLayers.UiPrerenderDrawn(hasStates: true, uiActive: true, uiSuppressed: true, battle: true), Is.True, "allowed in battle");
+
+            // and the draw rule of the room follows
+            Assert.That(MapLayers.ShouldDrawLayers(loaded: true, uiOverlay: true, drawn: false,
+                uiPrerenderDrawn: MapLayers.UiPrerenderDrawn(false, true, false, false)), Is.False);
+            Assert.That(MapLayers.ShouldDrawLayers(loaded: true, uiOverlay: true, drawn: false,
+                uiPrerenderDrawn: MapLayers.UiPrerenderDrawn(true, true, false, false)), Is.True);
+        }
+
+        [Test]
+        public void LayerStatesReadTheChangeCounterThePlugInEndsItsBufferWith()
+        {
+            // lane B214: the B164 buffer, the B214 one (the counter appended) and the counter alone (no layers loaded)
+            var body = new byte[16 + 24];
+            body[0] = (byte)'L'; body[1] = (byte)'Y'; body[2] = (byte)'R'; body[3] = (byte)'S';
+            BitConverter.TryWriteBytes(body.AsSpan(4, 4), 77u);
+            BitConverter.TryWriteBytes(body.AsSpan(8, 4), LayerStates.FlagUiActive);
+            BitConverter.TryWriteBytes(body.AsSpan(12, 4), 1u);
+            BitConverter.TryWriteBytes(body.AsSpan(16, 2), (short)3);
+            BitConverter.TryWriteBytes(body.AsSpan(18, 2), (short)5);
+            BitConverter.TryWriteBytes(body.AsSpan(36, 4), 0.25f);
+
+            var states = new LayerStates();
+            Assert.That(states.Parse(body), Is.True, "a plug-in before B214 writes no counter");
+            Assert.That(states.HasVersion, Is.False);
+            Assert.That(states.Update, Is.EqualTo(77u));
+            Assert.That(states.TryGet(3, 5, out var l), Is.True);
+            Assert.That(l.Alpha, Is.EqualTo(0.25f));
+
+            var withCounter = new byte[body.Length + 4];
+            body.CopyTo(withCounter, 0);
+            BitConverter.TryWriteBytes(withCounter.AsSpan(body.Length, 4), 1234u);
+            states.Parse(body);
+            Assert.That(states.Parse(withCounter), Is.True);
+            Assert.That(states.HasVersion, Is.True);
+            Assert.That(states.Version, Is.EqualTo(1234u));
+            Assert.That(states.Update, Is.EqualTo(77u));
+            Assert.That(states.UiDrawn(battle: false), Is.True);
+            Assert.That(states.Entries.Count, Is.EqualTo(1), "the counter is no entry");
+            Assert.That(states.TryGet(3, 5, out l), Is.True);
+            Assert.That(l.Alpha, Is.EqualTo(0.25f).Within(1e-6f));
+
+            var alone = new byte[4];
+            BitConverter.TryWriteBytes(alone, 1235u);
+            Assert.That(states.Parse(alone), Is.False, "no 2D layers were loaded at the update read");
+            Assert.That(states.HasVersion, Is.True);
+            Assert.That(states.Version, Is.EqualTo(1235u));
+            Assert.That(states.Entries, Is.Empty);
+
+            // malformed: no states, and no counter trusted
+            Assert.That(states.Parse(withCounter.AsSpan(0, withCounter.Length - 1)), Is.False);
+            Assert.That(states.HasVersion, Is.False);
+            Assert.That(states.Parse(withCounter.AsSpan(0, 20)), Is.False);
+            Assert.That(states.Parse(ReadOnlySpan<byte>.Empty), Is.False);
+            Assert.That(states.HasVersion, Is.False);
+        }
+
+        /// <summary>
+        /// One read as the plug-in writes it: "LYRS", update 10, no flags, one entry (scene 0, id 0, the identity
+        /// transform, alpha 1/2), then LE32 the counter. The same bytes are checked where they are written
+        /// (<c>native/ffx-unity-core/src/layer_state.rs</c>, <c>the_encoding_is_the_one_the_frontend_decodes</c>), so an
+        /// encoding changed on one side alone fails a test.
+        /// </summary>
+        internal const string LayerStateBuffer =
+            "4c5952530a0000000000000001000000" + "000000000000803f0000803f00000000000000000000003f" + "04030201";
+
+        [Test]
+        public void TheLayerStateBufferIsTheOneBothSidesShare()
+        {
+            var bytes = new byte[LayerStateBuffer.Length / 2];
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = Convert.ToByte(LayerStateBuffer.Substring(i * 2, 2), 16);
+            Assert.That(bytes.Length, Is.EqualTo(16 + 24 + 4), "header, one entry, the counter");
+            var states = new LayerStates();
+            Assert.That(states.Parse(bytes), Is.True);
+            Assert.That(states.Update, Is.EqualTo(10u));
+            Assert.That(states.Flags, Is.EqualTo(0u));
+            Assert.That(states.UiDrawn(battle: false), Is.False, "no flags: not drawn");
+            Assert.That(states.HasVersion, Is.True);
+            Assert.That(states.Version, Is.EqualTo(0x01020304u), "the counter, least significant byte first");
+            Assert.That(states.Entries.Count, Is.EqualTo(1), "the counter is no entry");
+            Assert.That(states.TryGet(scene: 0, id: 0, out var l), Is.True);
+            Assert.That(l.Scene, Is.EqualTo(0));
+            Assert.That(l.Id, Is.EqualTo(0));
+            Assert.That(l.Sx, Is.EqualTo(1f));
+            Assert.That(l.Sy, Is.EqualTo(1f));
+            Assert.That(l.Tx, Is.EqualTo(0f));
+            Assert.That(l.Ty, Is.EqualTo(0f));
+            Assert.That(l.Alpha, Is.EqualTo(0.5f));
+        }
+
+        [Test]
+        public void TheStatesAreHeldWhileThePlugInsCounterStandsStill()
+        {
+            // lane B214: held states that carry the counter are the game's until it moves
+            Assert.That(MapLayers.StatesUnchanged(held: true, versioned: true, exported: true, now: 9, heldVersion: 9), Is.True);
+            Assert.That(MapLayers.StatesUnchanged(held: true, versioned: true, exported: true, now: 10, heldVersion: 9), Is.False, "a change");
+            // nothing held (none were loaded), no counter (a plug-in before B214), no answer: read again
+            Assert.That(MapLayers.StatesUnchanged(held: false, versioned: true, exported: true, now: 9, heldVersion: 9), Is.False);
+            Assert.That(MapLayers.StatesUnchanged(held: true, versioned: false, exported: true, now: 9, heldVersion: 0), Is.False);
+            Assert.That(MapLayers.StatesUnchanged(held: true, versioned: true, exported: false, now: 0, heldVersion: 0), Is.False);
+        }
+
+        [Test]
+        public void ALayersBlockIsSetOnlyForAStateItsRendererWasNotGiven()
+        {
+            // lane B214: the block was set on every visible layer every tick; now for a new state only
+            var identity = new LayerRuntimeState(0, 1, 1f, 1f, 0f, 0f, 1f);
+            var faded = new LayerRuntimeState(0, 1, 1f, 1f, 0f, 0f, 0.5f);
+            Assert.That(MapLayers.BlockNeeded(blockApplied: false, has: false, appliedHas: false, default, default), Is.True, "the first block");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: false, appliedHas: false, default, default), Is.False);
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: false, appliedHas: true, default, faded), Is.True, "the layer's state is gone");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: false, faded, default), Is.True, "the layer got one");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: true, faded, faded), Is.False, "the same");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: true, faded, identity), Is.True, "an alpha step");
+            var moved = new LayerRuntimeState(0, 1, 2f, 2f, 0f, 0f, 0.5f);
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: true, moved, faded), Is.True, "a transform");
+            Assert.That(MapLayers.SameState(faded, faded), Is.True);
+            Assert.That(MapLayers.SameState(faded, identity), Is.False);
+        }
+
+        [Test]
+        public void ALayerBackOnGetsItsStatesLookedForThoughNothingWasReadThatTick()
+        {
+            // lane B214 review: a block was set only for a layer that draws, and only when the states were read that
+            // tick. A layer hidden while its alpha, offset or scale moved (the game's show table, a closed UI prerender
+            // gate) came back on with the block of before and kept it until its state moved again.
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: false, statesChanged: true, blockApplied: true), Is.True, "read this tick");
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: true, statesChanged: true, blockApplied: false), Is.True, "its first frame");
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: true, statesChanged: false, blockApplied: true), Is.True,
+                "back on with nothing read: its state may have moved while it was off");
+            Assert.That(MapLayers.BlockLookedFor(on: true, turnsOn: false, statesChanged: false, blockApplied: true), Is.False,
+                "on and nothing read: the block it has is the game's");
+            Assert.That(MapLayers.BlockLookedFor(on: false, turnsOn: false, statesChanged: true, blockApplied: true), Is.False, "off: nothing draws");
+            // looked for, the block of before is replaced; a state that did not move leaves it alone
+            var before = new LayerRuntimeState(0, 2, 1f, 1f, 0f, 0f, 1f);
+            var moved = new LayerRuntimeState(0, 2, 6f, 6f, -900f, -780f, 0f);
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: true, moved, before), Is.True, "the stale block goes");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: true, appliedHas: true, before, before), Is.False, "the same state: no write");
+            Assert.That(MapLayers.BlockNeeded(blockApplied: true, has: false, appliedHas: true, default, before), Is.True, "its state is gone: the identity");
+        }
+
+        [Test]
+        public void TheLayerWindowOfAFrameWithoutACameraIsTheSnapshots()
+        {
+            // lane B214 (task #67): a room's first frames have no game camera; the layer block carries the window
+            Assert.That(MapLayers.WindowFrame(valid: false, squeezed: true, pan: 0.1f, shiftX: 0.02f, shiftY: -0.03f), Is.Null);
+            float aspect = 1861f / 1024f;
+            foreach (bool squeezed in new[] { false, true })
+            {
+                var frame = MapLayers.WindowFrame(valid: true, squeezed: squeezed, pan: 0.11f, shiftX: 0.02f, shiftY: -0.03f);
+                Assert.That(frame, Is.Not.Null);
+                var fromCamera = new GameStateView.CameraFrame(default, 1.1f, 5000f, 4f / 3, squeezed, new Vector2(0.02f, -0.03f), 0.11f, squeezed ? 0.1f : 0f);
+                Assert.That(MapLayers.LayerWindow(frame.Value, aspect), Is.EqualTo(MapLayers.LayerWindow(fromCamera, aspect)), $"squeezed {squeezed}");
+                Assert.That(MapLayers.NeedsFill(aspect, MapLayers.LayerWindow(frame.Value, aspect)), Is.EqualTo(MapLayers.NeedsFill(aspect, MapLayers.LayerWindow(fromCamera, aspect))));
+            }
+            // an unsqueezed room without pan or shift is the plain window
+            var plain = MapLayers.WindowFrame(valid: true, squeezed: false, pan: 0f, shiftX: 0f, shiftY: 0f)!.Value;
+            Assert.That(MapLayers.LayerWindow(plain, aspect), Is.EqualTo(new Vector4(0f, 1f, 0f, 0f)));
+            Assert.That(MapLayers.LayerWindow(default, aspect), Is.EqualTo(new Vector4(0f, 1f, 0f, 0f)), "the default frame (none kept before)");
+        }
+
+        [Test]
         public void TravelMapPlaceNamesAreBorderlessAndAlignedToPaintingRect()
         {
             // swin02 travel map: Window 1 ("Kilika Port", X=150, Y=165, Anchor=0, Kind=1)
