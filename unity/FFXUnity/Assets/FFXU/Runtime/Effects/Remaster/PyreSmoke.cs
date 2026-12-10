@@ -122,7 +122,8 @@ namespace FFXU.Runtime.Effects.Remaster
             NoiseTexId = Shader.PropertyToID("_PyreNoiseTex"), NoiseInvSizeId = Shader.PropertyToID("_PyreNoiseInvSize"),
             PalTexId = Shader.PropertyToID("_PyrePalTex"), PalScaleOffId = Shader.PropertyToID("_PyrePalScaleOff");
         private const int NoiseW = 128, NoiseH = 16, NoiseD = 128, NoiseWrapX = 108, NoiseWrapY = 10;
-        private const int PalWidth = 4096;
+        // 8192 texels over 68 palette units: the linear filter's error stays under ~0.1/255 before the strands' gain
+        private const int PalWidth = 8192;
         private const float PalMin = -2f, PalSpan = 68f;
         private static Shader s_shader;
         private static Texture3D s_noiseTex;
@@ -879,7 +880,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 _meshDirty = true;
         }
 
-        private static uint NoiseHash(int x, int y, int z)
+        internal static uint NoiseHash(int x, int y, int z)
         {
             uint h = ((uint)x * 1597334677u) ^ ((uint)y * 3812015801u) ^ ((uint)z * 2798796415u);
             h = (h ^ (h >> 15)) * 0x2c1b3c6du;
@@ -889,7 +890,7 @@ namespace FFXU.Runtime.Effects.Remaster
             return h;
         }
 
-        private static Color32 EvalPalette(float t)
+        internal static Vector3 EvalPalette(float t)
         {
             float s = 0.5f + 0.5f * Mathf.Sin(6.2832f * t);
             float u = 0.5f + 0.5f * Mathf.Sin(6.2832f * (t * 0.63f + 0.2f));
@@ -904,31 +905,28 @@ namespace FFXU.Runtime.Effects.Remaster
             var w0 = new Vector3(1.0f, 0.2f, 0.55f);
             var w1 = new Vector3(1.0f, 0.62f, 0.12f);
             Vector3 warm = Vector3.Lerp(w0, w1, 0.5f + 0.5f * Mathf.Sin(6.2832f * t * 1.3f));
-            Vector3 col = Vector3.Lerp(cool, warm, g);
-            return new Color32(
-                (byte)Mathf.Clamp(Mathf.RoundToInt(col.x * 255f), 0, 255),
-                (byte)Mathf.Clamp(Mathf.RoundToInt(col.y * 255f), 0, 255),
-                (byte)Mathf.Clamp(Mathf.RoundToInt(col.z * 255f), 0, 255),
-                255);
+            return Vector3.Lerp(cool, warm, g);
         }
 
-        // Lane B210: procedural 3D noise (R8G8_UNorm, 512 KB) and 2-row 1D LUT (row 0 palette, row 1 sqrt-encoded
-        // strand profile) baked once from the shader's exact hash/palette math, replacing ~32 integer hashes and
-        // ~30 trig/exp ops per ribbon fragment with cached hardware lookups.
+        // Lane B210: the shader's value noise and palette, baked once from the same maths (no per-pixel integer hash
+        // or 4-sin palette). Review fix: the noise holds the hash's exact 16-bit halves (R16G16, 1 MB) and the shader
+        // reads the 8 corners and blends in float, as before; the palette is half floats (8192x1, 64 KB). Indices wrap:
+        // x in [-20, 107], y in [-6, 9], z in [0, 127] are the hash's own; outside that the noise repeats (128 units of x
+        // is ~41 s of a fly's age, of z ~300 s of time), so a frame differs from ffxu-dev's only far along those axes.
         private static void EnsureLookupTextures()
         {
             if (s_noiseTex == null)
             {
-                var tex = new Texture3D(NoiseW, NoiseH, NoiseD, GraphicsFormat.R8G8_UNorm, TextureCreationFlags.None)
+                var tex = new Texture3D(NoiseW, NoiseH, NoiseD, GraphicsFormat.R16G16_UNorm, TextureCreationFlags.None)
                 {
                     name = "FFXU pyreflies (noise 3D)",
                     hideFlags = HideFlags.HideAndDontSave,
                     wrapMode = TextureWrapMode.Repeat,
-                    filterMode = FilterMode.Bilinear,
+                    filterMode = FilterMode.Point,
                     anisoLevel = 0
                 };
                 int count = NoiseW * NoiseH * NoiseD;
-                var data = new byte[count * 2];
+                var data = new ushort[count * 2];
                 int o = 0;
                 for (int z = 0; z < NoiseD; z++)
                 for (int y = 0; y < NoiseH; y++)
@@ -938,8 +936,8 @@ namespace FFXU.Runtime.Effects.Remaster
                     {
                         int ix = x >= NoiseWrapX ? x - NoiseW : x;
                         uint h = NoiseHash(ix, iy, z);
-                        data[o++] = (byte)((h & 65535u) >> 8);
-                        data[o++] = (byte)(h >> 24);
+                        data[o++] = (ushort)(h & 65535u);
+                        data[o++] = (ushort)(h >> 16);
                     }
                 }
                 tex.SetPixelData(data, 0);
@@ -948,7 +946,7 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             if (s_palTex == null)
             {
-                var pal = new Texture2D(PalWidth, 1, TextureFormat.RGBA32, false, linear: true)
+                var pal = new Texture2D(PalWidth, 1, TextureFormat.RGBAHalf, false, linear: true)
                 {
                     name = "FFXU pyreflies (palette LUT)",
                     hideFlags = HideFlags.HideAndDontSave,
@@ -956,9 +954,13 @@ namespace FFXU.Runtime.Effects.Remaster
                     filterMode = FilterMode.Bilinear,
                     anisoLevel = 0
                 };
-                var pixels = new Color32[PalWidth];
+                var pixels = new ushort[PalWidth * 4];
                 for (int i = 0; i < PalWidth; i++)
-                    pixels[i] = EvalPalette(PalMin + (i / (float)(PalWidth - 1)) * PalSpan);
+                {
+                    Vector3 c = EvalPalette(PalMin + (i / (float)(PalWidth - 1)) * PalSpan);
+                    pixels[4 * i] = Mathf.FloatToHalf(c.x); pixels[4 * i + 1] = Mathf.FloatToHalf(c.y);
+                    pixels[4 * i + 2] = Mathf.FloatToHalf(c.z); pixels[4 * i + 3] = Mathf.FloatToHalf(1f);
+                }
                 pal.SetPixelData(pixels, 0);
                 pal.Apply(false, true);
                 s_palTex = pal;

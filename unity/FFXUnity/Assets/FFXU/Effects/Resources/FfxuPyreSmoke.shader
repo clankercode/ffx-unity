@@ -5,9 +5,9 @@
 //   Pass 2 (PyreSmokeFlash):  the death's bloom at the body's centre.
 // Separating the passes keeps Light/Flash free of Smoke's VGPR footprint and branch divergence.
 // Colours are display values, as the classic target holds; _PyreGamma 0 (a linear target) converts them.
-// Procedural 3D value noise (_PyreNoiseTex, R8G8 baked from the exact integer hash on CPU once) and 1D palette LUT
-// (_PyrePalTex, 4096x1 linear RGBA32 — ~1 KB hot slice per frame in L1) replace ~32 integer hashes and 4-sin palette
-// evaluations per ribbon pixel with cached hardware lookups.
+// 3D value noise from _PyreNoiseTex (the integer hash's exact 16-bit values, baked once on the CPU; corners read
+// and blended in float) and the palette from _PyrePalTex (8192x1 half floats) replace the per-pixel integer hashes
+// and 4-sin palette evaluations.
 Shader "FFXU/Remaster/PyreSmoke"
 {
     SubShader
@@ -31,7 +31,7 @@ Shader "FFXU/Remaster/PyreSmoke"
 
         float Sqr(float x) { return x * x; }
 
-        // 1D thin-film palette on t in [-2, 66], ~1 KB active slice per frame (L1-resident).
+        // 1D thin-film palette on t in [-2, 66] (PyreSmoke.EvalPalette, baked)
         float3 Pal(float t)
         {
             float u = t * _PyrePalScaleOff.x + _PyrePalScaleOff.y;
@@ -81,23 +81,35 @@ Shader "FFXU/Remaster/PyreSmoke"
                 return o;
             }
 
-            // Hardware-trilinear C2 quintic 3D value noise from _PyreNoiseTex (R8G8_UNorm, baked from the exact hash).
+            // C2 quintic 3D value noise: the 8 corner values fetched exactly (R16G16_UNorm, the hash's own 16-bit halves)
+            // and blended here in float, as the old integer-hash ValNoise did. Review of B210: a hardware-filtered
+            // sample (8-bit filter weights, R8 values) stepped the thin caustic filaments, which sit on iso-lines of
+            // this noise, into visible stairs and grain.
+            float2 Corner2(int3 c) { return LOAD_TEXTURE3D(_PyreNoiseTex, int3(c.x & 127, c.y & 15, c.z & 127)).rg * 2.0 - 1.0; }
+            float Corner(int3 c) { return LOAD_TEXTURE3D(_PyreNoiseTex, int3(c.x & 127, c.y & 15, c.z & 127)).r * 2.0 - 1.0; }
+
             float2 ValNoise2(float3 p)
             {
-                float3 i = floor(p);
-                float3 f = p - i;
+                float3 i = floor(p), f = p - i;
+                int3 c = (int3)i;
                 float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-                float3 uvw = (i + u + 0.5) * _PyreNoiseInvSize.xyz;
-                return SAMPLE_TEXTURE3D_LOD(_PyreNoiseTex, sampler_PyreNoiseTex, uvw, 0).rg * 2.0 - 1.0;
+                float2 x0 = lerp(lerp(Corner2(c), Corner2(c + int3(1, 0, 0)), u.x),
+                                 lerp(Corner2(c + int3(0, 1, 0)), Corner2(c + int3(1, 1, 0)), u.x), u.y);
+                float2 x1 = lerp(lerp(Corner2(c + int3(0, 0, 1)), Corner2(c + int3(1, 0, 1)), u.x),
+                                 lerp(Corner2(c + int3(0, 1, 1)), Corner2(c + int3(1, 1, 1)), u.x), u.y);
+                return lerp(x0, x1, u.z);
             }
 
             float ValNoise(float3 p)
             {
-                float3 i = floor(p);
-                float3 f = p - i;
+                float3 i = floor(p), f = p - i;
+                int3 c = (int3)i;
                 float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-                float3 uvw = (i + u + 0.5) * _PyreNoiseInvSize.xyz;
-                return SAMPLE_TEXTURE3D_LOD(_PyreNoiseTex, sampler_PyreNoiseTex, uvw, 0).r * 2.0 - 1.0;
+                float x0 = lerp(lerp(Corner(c), Corner(c + int3(1, 0, 0)), u.x),
+                                lerp(Corner(c + int3(0, 1, 0)), Corner(c + int3(1, 1, 0)), u.x), u.y);
+                float x1 = lerp(lerp(Corner(c + int3(0, 0, 1)), Corner(c + int3(1, 0, 1)), u.x),
+                                lerp(Corner(c + int3(0, 1, 1)), Corner(c + int3(1, 1, 1)), u.x), u.y);
+                return lerp(x0, x1, u.z);
             }
 
             // 2-octave fbm band-limited by pixel footprint fp and visibility vis.
