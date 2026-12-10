@@ -1044,10 +1044,12 @@ fn run_game(
     crate::extra_menus::observe(s);
     // lane B162: Triangle › Status & Overdrive page state, stored before the snapshot is published
     crate::status_overdrive::observe(s);
+    // lane B164/B214: 2D layer alpha, offset/scale and UI prerender flags, kept (and counted) before the
+    // snapshot is published: a frontend drawing an update always finds that update's states
+    crate::layer_state::observe(s);
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
-    crate::layer_state::observe(s); // lane B164: 2D layer alpha, offset/scale and UI prerender flags
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     crate::parts::observe(s); // lane B22: the parts of each character the game hides

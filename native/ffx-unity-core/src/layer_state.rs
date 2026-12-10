@@ -13,8 +13,13 @@
 //! matrix floats `[1], [3], [8], [9]`).
 //!
 //! Like [`crate::texanim`], this observer reads at each update boundary only
-//! while a frontend asks ([`copy_into`]), keeping the last four updates so
-//! Unity reads the exact state of the snapshot it draws.
+//! while a frontend asks ([`copy_into`], [`watch`]), keeping the last four updates so
+//! Unity reads the exact state of the snapshot it draws. It also counts its
+//! changes ([`version`], lane B214): every read ends with the counter as of the
+//! update it holds (LE32), so a frontend that decoded the states of one value
+//! asks for [`version`] once a game update and copies and decodes again only
+//! after the number moved (an alpha fade, an offset, the UI prerender flag),
+//! not every frame.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -225,6 +230,8 @@ struct Slot {
     update: u32,
     filled: bool,
     bytes: Vec<u8>,
+    /// [`VERSION`] once this slot was recorded (its own change included).
+    version: u32,
 }
 
 #[derive(Default)]
@@ -232,6 +239,8 @@ struct Kept {
     slots: [Slot; KEPT],
     next: usize,
     last: Option<u32>,
+    /// The encoding read at the boundary before: the next one is compared with it.
+    previous: Vec<u8>,
 }
 
 impl Kept {
@@ -245,8 +254,17 @@ impl Kept {
         slot.update = update;
         slot.filled = true;
         read_into(read, update, &mut slot.bytes);
+        // The header's update number (bytes 4..8) is all that differs between two quiet updates.
+        if self.previous.get(8..) != slot.bytes.get(8..) {
+            VERSION.fetch_add(1, Ordering::Release);
+            self.previous.clone_from(&slot.bytes);
+        }
+        slot.version = VERSION.load(Ordering::Acquire);
     }
 
+    /// The encoding kept for `update` (the newest not after it, the oldest when every one is), then
+    /// LE32 [`Slot::version`]: the change counter as of that update, which a frontend keeps beside the
+    /// states it decoded.
     fn copy_into(&self, update: Option<u32>, out: &mut Vec<u8>) -> bool {
         out.clear();
         let filled = || self.slots.iter().filter(|s| s.filled);
@@ -259,6 +277,7 @@ impl Kept {
         };
         let Some(slot) = pick else { return false };
         out.extend_from_slice(&slot.bytes);
+        out.extend_from_slice(&slot.version.to_le_bytes());
         true
     }
 
@@ -268,7 +287,26 @@ impl Kept {
             slot.bytes.clear();
         }
         self.last = None;
+        // What a frontend kept is of an update it was not watched for: it reads again.
+        self.previous.clear();
+        VERSION.fetch_add(1, Ordering::Release);
     }
+}
+
+/// How often the states read at a boundary changed from the boundary before (and what is kept was
+/// dropped): a frontend's decoded states stay the game's while the number stays the same.
+static VERSION: AtomicU32 = AtomicU32::new(0);
+
+/// The change counter of the states ([`VERSION`]).
+#[must_use]
+pub fn version() -> u32 {
+    VERSION.load(Ordering::Acquire)
+}
+
+/// Asks the observer to keep reading (as [`copy_into`] does) without copying anything: a frontend
+/// watching [`version`] calls this once a game update while it shows 2D layers.
+pub fn watch() {
+    WANTED.store(WANTED_UPDATES, Ordering::Release);
 }
 
 fn kept() -> MutexGuard<'static, Kept> {
@@ -302,13 +340,18 @@ fn turn(wanted: &AtomicU32) -> Turn {
     }
 }
 
+/// What was read at `update`, then LE32 the change counter as of that read ([`Kept::copy_into`]).
+/// Nothing is kept, so the states are read where the game stands: the counter is taken first, so a
+/// change recorded between the two reads costs one more read, never a missed one.
 pub fn copy_into(update: Option<u32>, shared: Option<&Shared>, newest: u32, out: &mut Vec<u8>) {
-    WANTED.store(WANTED_UPDATES, Ordering::Release);
+    watch();
     if kept().copy_into(update, out) {
         return;
     }
     if let Some(shared) = shared {
+        let version = version();
         read_into(&reader(shared.arena()), newest, out);
+        out.extend_from_slice(&version.to_le_bytes());
     }
 }
 
@@ -322,9 +365,13 @@ fn reader(arena: &Arena) -> impl Fn(u32, &mut [u8]) -> bool + '_ {
     }
 }
 
+/// Registers the observer that reads the states at each update's boundary on the game `shared`
+/// (the boot's), while a frontend asks for them. It is registered before the snapshot observer
+/// (lane B214): the states of an update are kept, and counted, before that update's snapshot is
+/// published, so a frontend drawing it never misses the update's slot.
 pub fn observe(shared: &Arc<Shared>) {
     let weak = Arc::downgrade(shared);
-    shared.observers.add(Arc::new(move |_| {
+    shared.observers.add(Arc::new(move |snap| {
         match turn(&WANTED) {
             Turn::Idle => return,
             Turn::Drop => {
@@ -334,8 +381,7 @@ pub fn observe(shared: &Arc<Shared>) {
             Turn::Read => {}
         }
         let Some(s) = weak.upgrade() else { return };
-        let update = u32::try_from(crate::snapshots::global().update()).unwrap_or(0);
-        kept().record(&reader(s.arena()), update);
+        kept().record(&reader(s.arena()), snap.update);
     }));
 }
 
@@ -437,5 +483,140 @@ mod tests {
         assert!((tx - (-10.0)).abs() < 1e-4);
         assert!((ty - 20.0).abs() < 1e-4);
         assert!((alpha - 0.5).abs() < 1e-4);
+    }
+
+    /// One shown layer (`scene0layer0`, identity transform) over an opaque base, its runtime alpha byte
+    /// at `ALPHA`: the memory the version test fades.
+    struct OneLayer(HashMap<u32, u8>);
+    const ALPHA: u32 = 0x5000_0043;
+
+    impl OneLayer {
+        fn new(alpha: u8) -> Self {
+            let mut m: HashMap<u32, u8> = HashMap::new();
+            let write = |m: &mut HashMap<u32, u8>, at: u32, bytes: &[u8]| {
+                for (i, &b) in bytes.iter().enumerate() {
+                    m.insert(at + i as u32, b);
+                }
+            };
+            let (scene, table, layers) = (0x1000_0000u32, 0x1002_0000u32, 0x5000_0000u32);
+            write(&mut m, G_PHYRE_SCENE, &scene.to_le_bytes());
+            write(&mut m, scene + SCENE_2D_LOADED, &[1]);
+            write(&mut m, scene + SCENE_2D_LAYERS, &1u32.to_le_bytes());
+            write(&mut m, scene + SCENE_2D_COUNT, &1u32.to_le_bytes());
+            write(&mut m, scene + SCENE_2D_TABLE, &table.to_le_bytes());
+            // entry 0 (8 bytes): shown, scene 0, id 0, no object (the identity transform)
+            write(&mut m, table, &[1, 0, 0, 0, 0, 0, 0, 0]);
+            write(&mut m, YN_MAP_SYSTEM, &0x6000_0000u32.to_le_bytes());
+            write(&mut m, 0x6000_0000, &0x6000_0100u32.to_le_bytes());
+            write(&mut m, 0x6000_0100 + 8, &0x6000_0200u32.to_le_bytes());
+            write(&mut m, 0x6000_0200 + RCBG_LAYER_COUNT, &1i32.to_le_bytes());
+            write(&mut m, 0x6000_0200 + RCBG_LAYERS, &layers.to_le_bytes());
+            write(&mut m, ALPHA, &[alpha]);
+            Self(m)
+        }
+        fn read(&self, at: u32, out: &mut [u8]) -> bool {
+            for (i, slot) in (0u32..).zip(out.iter_mut()) {
+                let Some(&b) = self.0.get(&(at.wrapping_add(i))) else {
+                    return false;
+                };
+                *slot = b;
+            }
+            true
+        }
+    }
+
+    fn alpha_of(kept: &Kept, update: u32) -> f32 {
+        let mut out = Vec::new();
+        assert!(kept.copy_into(Some(update), &mut out));
+        assert_eq!(u32::from_le_bytes(out[4..8].try_into().unwrap()), update);
+        f32::from_le_bytes(out[36..40].try_into().unwrap())
+    }
+
+    /// The counter is the process's (tests run together): the tests that move it take turns.
+    fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tail_version(out: &[u8]) -> u32 {
+        u32::from_le_bytes(out[out.len() - 4..].try_into().unwrap())
+    }
+
+    /// Lane B214: the version counts changes, not updates, so a frontend with the states of one value
+    /// needs no other until it moves.
+    #[test]
+    fn the_version_moves_only_when_the_states_change() {
+        let _turn = turn();
+        let mut kept = Kept::default();
+        let before = version();
+        let mut mem = OneLayer::new(64);
+        kept.record(&|at, out| mem.read(at, out), 10);
+        assert_eq!(version(), before.wrapping_add(1), "the first read is a change");
+        kept.record(&|at, out| mem.read(at, out), 11);
+        kept.record(&|at, out| mem.read(at, out), 12);
+        assert_eq!(version(), before.wrapping_add(1), "a quiet update (the header's number alone) is none");
+        assert!((alpha_of(&kept, 12) - 0.5).abs() < 1e-6, "the update asked for is the one kept");
+
+        // the layer fades in three steps: one change each
+        for (i, step) in [40u8, 16, 0].into_iter().enumerate() {
+            mem.0.insert(ALPHA, step);
+            kept.record(&|at, out| mem.read(at, out), 13 + i as u32);
+            assert_eq!(version(), before.wrapping_add(2 + i as u32), "alpha {step} is a change");
+        }
+        assert_eq!(alpha_of(&kept, 15), 0.0);
+
+        // not asked for any more (what is kept is dropped), then again: what a frontend kept is not trusted
+        kept.clear();
+        assert_eq!(version(), before.wrapping_add(5), "dropping what is kept is a change");
+        kept.record(&|at, out| mem.read(at, out), 16);
+        assert_eq!(version(), before.wrapping_add(6));
+
+        // the game's updates going back (a load) drops what is kept too
+        kept.record(&|at, out| mem.read(at, out), 2);
+        assert_eq!(version(), before.wrapping_add(8), "the drop and the first read after it");
+        assert!((alpha_of(&kept, 2) - 0.0).abs() < 1e-6);
+
+        // layers unloaded and loaded again; nothing to nothing is no change
+        let none = |_: u32, _: &mut [u8]| false;
+        let mut unload = Kept::default();
+        unload.record(&none, 30);
+        assert_eq!(version(), before.wrapping_add(8), "nothing to nothing is none");
+        let mut out = Vec::new();
+        assert!(unload.copy_into(Some(30), &mut out));
+        assert_eq!(out.len(), 4, "no layers: the counter alone");
+        assert_eq!(tail_version(&out), version());
+        unload.record(&|at, out| mem.read(at, out), 31);
+        assert_eq!(version(), before.wrapping_add(9), "nothing to something is a change");
+        unload.record(&none, 32);
+        assert_eq!(version(), before.wrapping_add(10), "something to nothing is a change");
+    }
+
+    /// A read carries the counter of the update it holds, not the newest: the game may have changed
+    /// the states since (updates the snapshot drawn does not hold), and the frontend asks again for
+    /// those instead of keeping what it decoded of the older update.
+    #[test]
+    fn a_read_carries_the_counter_of_its_update() {
+        let _turn = turn();
+        let mut kept = Kept::default();
+        let mut out = Vec::new();
+        let mut mem = OneLayer::new(64);
+        kept.record(&|at, out| mem.read(at, out), 20);
+        let read_at = version();
+        kept.record(&|at, out| mem.read(at, out), 21);
+        assert_eq!(version(), read_at, "the same states over two updates are one change");
+        mem.0.insert(ALPHA, 16);
+        kept.record(&|at, out| mem.read(at, out), 22);
+        assert!(version() > read_at, "the game went on after the update asked for");
+
+        assert!(kept.copy_into(Some(20), &mut out));
+        assert_eq!(tail_version(&out), read_at, "the counter of what was read, not the newest");
+        assert!((alpha_of(&kept, 20) - 0.5).abs() < 1e-6);
+        assert_eq!(out.len(), 16 + 24 + 4, "the encoding, then the counter");
+        assert!(kept.copy_into(Some(19), &mut out), "before anything was kept: the oldest");
+        assert!(kept.copy_into(Some(21), &mut out));
+        assert_eq!(tail_version(&out), read_at, "21 holds no change either");
+        assert!(kept.copy_into(None, &mut out), "the newest");
+        assert_eq!(tail_version(&out), version(), "it holds every change");
+        assert!((alpha_of(&kept, 22) - 0.125).abs() < 1e-6, "16 / 128");
     }
 }
