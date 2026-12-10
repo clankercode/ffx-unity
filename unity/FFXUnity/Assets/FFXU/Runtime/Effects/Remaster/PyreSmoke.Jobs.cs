@@ -87,7 +87,7 @@ namespace FFXU.Runtime.Effects.Remaster
             _jHalf = new NativeArray<float>(MaxItems * TrailScratch, Allocator.Persistent, U);
             _jCounts = new NativeArray<int4>(MaxItems, Allocator.Persistent, U);
             _jOffsets = new NativeArray<int4>(MaxItems, Allocator.Persistent, U);
-            _jTotals = new NativeArray<int>(4, Allocator.Persistent);
+            _jTotals = new NativeArray<int>(6, Allocator.Persistent);
         }
 
         private void DisposeJobBuffers()
@@ -170,6 +170,9 @@ namespace FFXU.Runtime.Effects.Remaster
                 .Schedule(count, 16, layout).Complete();
             _vertexCount = _jTotals[0];
             _indexCount = _jTotals[1];
+            _smokeIndexCount = _jTotals[4];
+            _lightIndexCount = _jTotals[5];
+            _flashIndexCount = _indexCount - _smokeIndexCount - _lightIndexCount;
             MostLights = Math.Max(MostLights, _jTotals[2]);
             PlacedCulled = placed ? _jTotals[3] : 0;
         }
@@ -177,11 +180,12 @@ namespace FFXU.Runtime.Effects.Remaster
         // --pyre-smoke-verify: the managed build of the same frame into the managed buffers, compared with the jobs'
         private void VerifyJobs(Camera camera)
         {
-            int jv = _vertexCount, ji = _indexCount, lights = MostLights, culled = PlacedCulled;
-            _vertexCount = _indexCount = 0;
+            int jv = _vertexCount, ji = _indexCount, js = _smokeIndexCount, jl = _lightIndexCount, jf = _flashIndexCount;
+            int lights = MostLights, culled = PlacedCulled;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             BuildManaged(camera);
             VerifyBuilds++;
-            if (_vertexCount != jv || _indexCount != ji || PlacedCulled != culled) VerifyCountMismatches++;
+            if (_vertexCount != jv || _indexCount != ji || _smokeIndexCount != js || _lightIndexCount != jl || _flashIndexCount != jf || PlacedCulled != culled) VerifyCountMismatches++;
             else
             {
                 float most = 0;
@@ -194,7 +198,8 @@ namespace FFXU.Runtime.Effects.Remaster
                 for (int i = 0; i < ji; i++) if (_indices[i] != _jIndices[i]) { VerifyCountMismatches++; break; }
                 if (most > VerifyMaxDiff) VerifyMaxDiff = most;
             }
-            _vertexCount = jv; _indexCount = ji; MostLights = Math.Max(lights, MostLights); PlacedCulled = culled;
+            _vertexCount = jv; _indexCount = ji; _smokeIndexCount = js; _lightIndexCount = jl; _flashIndexCount = jf;
+            MostLights = Math.Max(lights, MostLights); PlacedCulled = culled;
             if (VerifyBuilds % 600 == 1)
                 Debug.Log($"ffxu pyre-smoke verify: {VerifyBuilds} build(s), {VerifyCountMismatches} count/index mismatch(es), "
                     + $"{VerifyFarVertices} vertex(es) off by more than 1e-3, largest difference {VerifyMaxDiff:G4} ({jv} vertices now)");
@@ -221,13 +226,13 @@ namespace FFXU.Runtime.Effects.Remaster
             vertices = 0; countsMatch = false; maxDiff = 0; maxPixels = 0; nearest = new Vector2(-1, -1);
             if (_builtCam == null || !HasAnyActive() || !Ready) return false;
             Hook();
-            _vertexCount = _indexCount = 0;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             BuildJobs(_builtCam);
-            int jv = _vertexCount, ji = _indexCount, culled = PlacedCulled;
-            _vertexCount = _indexCount = 0;
+            int jv = _vertexCount, ji = _indexCount, js = _smokeIndexCount, jl = _lightIndexCount, jf = _flashIndexCount, culled = PlacedCulled;
+            _vertexCount = _indexCount = _smokeIndexCount = _lightIndexCount = _flashIndexCount = 0;
             BuildManaged(_builtCam);
             vertices = jv;
-            countsMatch = jv == _vertexCount && ji == _indexCount && culled == PlacedCulled;
+            countsMatch = jv == _vertexCount && ji == _indexCount && js == _smokeIndexCount && jl == _lightIndexCount && jf == _flashIndexCount && culled == PlacedCulled;
             if (countsMatch)
             {
                 var cam = _builtCam;
@@ -349,7 +354,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 {
                     float k = it.Age / PyreFlight.Flash;
                     Quad(vb + ItemQuadAt, it.Centre, it.Radius * (1.4f + 0.6f * k), new float4(0, 0, it.Age, 2), new float4(it.Hue, it.Seed, 1, 0));
-                    c.y = 1;
+                    c.y = 2;
                 }
                 else if (it.Kind == KindFly)
                 {
@@ -410,9 +415,10 @@ namespace FFXU.Runtime.Effects.Remaster
 
             private void Quad(int v, float3 at, float half, float4 a, float4 b)
             {
+                float ys = LightQuadYScale(a.w, b.w);
                 for (int k = 0; k < 4; k++)
                 {
-                    float x = k == 0 || k == 3 ? -1 : 1, y = k < 2 ? -1 : 1;
+                    float x = k == 0 || k == 3 ? -1 : 1, y = (k < 2 ? -1 : 1) * ys;
                     Scratch[v + k] = new Vertex { Position = at + half * (x * Right + y * Up), A = new Vector4(x, y, a.z, a.w), B = b };
                 }
             }
@@ -674,23 +680,36 @@ namespace FFXU.Runtime.Effects.Remaster
 
             public void Execute()
             {
-                int v = 0, x = 0, lights = 0, culled = 0;
+                int v = 0, x = 0, sx = 0, lx = 0, fx = 0, lights = 0, culled = 0;
                 for (int i = 0; i < Count; i++)
                 {
                     int4 c = Counts[i], o = new int4(-1, -1, -1, -1);
                     int n = c.x;
                     if (n >= 2 && !(v + 2 * n > MaxVertices || x + 6 * (n - 1) > MaxIndices))
                     {
-                        o.x = v; o.y = x; v += 2 * n; x += 6 * (n - 1);
+                        o.x = v; o.y = sx; v += 2 * n; sx += 6 * (n - 1); x += 6 * (n - 1);
                     }
                     if (c.y != 0 && !(v + 4 > MaxVertices || x + 6 > MaxIndices))
                     {
-                        o.z = v; o.w = x; v += 4; x += 6;
+                        o.z = v;
+                        if (c.y == 2) { o.w = fx; fx += 6; }
+                        else { o.w = lx; lx += 6; }
+                        v += 4; x += 6;
                     }
                     lights += c.z; culled += c.w;
                     Offsets[i] = o;
                 }
-                Totals[0] = v; Totals[1] = x; Totals[2] = lights; Totals[3] = culled;
+                int flashBase = sx + lx;
+                for (int i = 0; i < Count; i++)
+                {
+                    int4 o = Offsets[i];
+                    if (o.z >= 0)
+                    {
+                        o.w += Counts[i].y == 2 ? flashBase : sx;
+                        Offsets[i] = o;
+                    }
+                }
+                Totals[0] = v; Totals[1] = x; Totals[2] = lights; Totals[3] = culled; Totals[4] = sx; Totals[5] = lx;
             }
         }
 
@@ -753,5 +772,15 @@ namespace FFXU.Runtime.Effects.Remaster
             float mag = math.length(v);
             return mag > 1E-05f ? v / mag : float3.zero;
         }
+        /// <summary>
+        /// Light quads (FragLight): past <see cref="LightQuadReach"/> px of 540 from the centre every term but the level
+        /// streak is under 0.25/255 (the corona, exp(-r/6) * 0.18 at r = 36 / 1.1, is 7.7e-4), so the quad's height stops
+        /// there. The streak runs along x and is still ~3/255 at 29 px, so the width stays (review fix: the lane's 29 px
+        /// square cap ended the streak with a hard edge and the corona at ~0.7/255).
+        /// </summary>
+        internal const float LightQuadReach = 36f;
+
+        internal static float LightQuadYScale(float kind, float extent)
+            => kind > 0.5f && kind < 1.5f && extent > LightQuadReach ? LightQuadReach / extent : 1f;
     }
 }
