@@ -1,10 +1,12 @@
 // FFXU (lane B42, resume-control): a movie's view never outlives the game's movie;
-// lane B223 (movie-black): and never stands black over one that plays.
+// lane B223 (movie-black): and never stands black over one that plays;
+// lane B226 (movie-watch): tells a slow read from a lost one, watches the picture move on, and shows a still.
 #nullable enable
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using UnityEngine;
@@ -39,6 +41,22 @@ namespace FFXU.Runtime
     /// neither sooner (a false ending) nor much later. A shorter one must be survived, with its picture within
     /// <see cref="PictureLimit"/>. <c>--movie-no-watch</c> turns the view's watch off (the A/B). The check fails too when
     /// the view closes while its own movie still plays in the game, fault or none.</para>
+    /// <para>Lane B226's faults and rules. A movie that plays on without its picture shows a still: a frame kept from its
+    /// picture at once when the picture goes or stands still, else the card with the movie's name from its first second
+    /// without one, and never a plain black screen (a run with none of these faults shows no still at all).
+    /// <c>--movie-import-delay=S</c> with S of 4 or more is a read that brings nothing: the view ends that read four seconds
+    /// after its last byte and asks for the file once more (<c>StockStops</c> 1), and ends the movie by the limit;
+    /// <c>--movie-slow-import=S</c> one that keeps bringing bytes for S seconds: it is left alone (one ask, no read ended,
+    /// the movie not given up) and the picture comes after it. <c>--movie-stall-frame=S</c> holds the decoder from S running
+    /// seconds into the movie to its end (<c>S:E</c>: to E, which must be survived): the picture that stands still for two
+    /// seconds is counted once (<c>Stalls</c> 1), a kept frame shows, the decoder is started again, and with no frame from
+    /// then on the movie ends ten seconds after S. <c>--movie-refuse-end</c> stands for a game that does not end the movie
+    /// when the view asks (with a lost read: the view stays with its card until Skip FMV ends it).
+    /// <c>--movie-fill-pool=S</c> (lane B226's experiment) fills the thread pool from the moment the save's room is up, before
+    /// its movie opens: with the picture due as in a run without it (the stock file is asked for on a thread of its own),
+    /// and with <c>--movie-import-on-pool</c> (the file asked for on that pool, as before lane B223) a read that brings
+    /// nothing, ended by the limit. <c>--movie-shots=DIR</c> keeps a picture of the window while the still shows and of the
+    /// picture that follows it.</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -54,6 +72,9 @@ namespace FFXU.Runtime
         private readonly SelfTestProgress _stall = new("MovieClose");
         private readonly List<(string Name, int Code, float Seconds)> _route = new();
         private float _tap = .45f, _skipAt = -1;
+        private string? _shots;
+        private readonly HashSet<string> _shotTaken = new();
+        private double _opened = -1; // when the movie's view opened (for <see cref="FillPool"/>'s line)
         private bool _fromTalk, _unfocused, _refocused, _talkAll;
         private Mouse? _mouse;
         private InputSettings.BackgroundBehavior _background;
@@ -134,14 +155,34 @@ namespace FFXU.Runtime
             if (why.Length > 0) { Finish(false, why); yield break; }
             _tap = GameSettings.Float("movie-tap", .45f);
             _skipAt = GameSettings.Arg("movie-skip") != null ? GameSettings.Float("movie-skip", 1f) : -1f;
-            // the check's faults (docs/dev-tools.md): the stock file's import held S seconds, or a decoder that gives no first
-            // frame for S. One that lasts past the limit must end the movie by it; a shorter one must be survived, with the
-            // picture (the watch starts the decoder again)
-            bool heldImport = GameSettings.Arg("movie-import-delay") != null;
+            // the check's faults (docs/dev-tools.md): the stock file's read lost (held S seconds) or slow (S), a decoder that
+            // gives no first frame for S or no frame any more from S, a game that refuses to end the movie, the thread pool
+            // filled, and the stock file asked for on that pool. One that keeps the picture away for good (`ends`) must end
+            // the movie by the limit, counted from where its fault began (`limitFrom`); every other must be survived, with its
+            // still and the picture it lets come
+            double heldImport = GameSettings.Arg("movie-import-delay") != null ? GameSettings.Float("movie-import-delay", 0) : 0;
             double heldFrame = GameSettings.Arg("movie-hold-first-frame") != null ? GameSettings.Float("movie-hold-first-frame", 0) : 0;
-            bool fault = heldImport || heldFrame >= MovieView.NoPictureLimit;
-            string faultName = heldImport ? $"the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s"
+            double slowImport = GameSettings.Arg("movie-slow-import") != null ? GameSettings.Float("movie-slow-import", 0) : 0;
+            var stallAt = MovieView.ParseSpan(GameSettings.Arg("movie-stall-frame"));
+            bool refuseEnd = GameSettings.Flag("movie-refuse-end"), onPool = GameSettings.Flag("movie-import-on-pool");
+            float fillPool = GameSettings.Arg("movie-fill-pool") != null ? GameSettings.Float("movie-fill-pool", 30) : 0;
+            _shots = GameSettings.Arg("movie-shots");
+            bool lost = heldImport >= MovieView.ImportLimit, stallDead = stallAt.From > 0 && stallAt.Until <= 0;
+            bool stallBack = stallAt.From > 0 && !stallDead, onPoolLost = onPool && fillPool > 0;
+            bool ends = lost || stallDead || onPoolLost || heldFrame >= MovieView.NoPictureLimit;
+            double limitFrom = stallDead ? stallAt.From : 0;
+            string faultName = lost ? $"the stock file's read was lost ({heldImport:F0} s of nothing)"
+                : stallDead ? $"the decoder gave no frame from {stallAt.From:F0} s on"
+                : onPoolLost ? "the stock file was asked for on the filled thread pool"
                 : $"the decoder gave no first frame for {heldFrame:F0} s";
+            // a fault that may keep the picture away a while is planted (the pool filled alone is none of those: as in a run
+            // without any, the picture must come and no still may show)
+            bool planted = heldImport > 0 || slowImport > 0 || heldFrame > 0 || stallAt.From > 0;
+            // a picture must come in every run but those that keep it away for good
+            bool pictureDue = !ends;
+            string survivedName = slowImport > 0 ? $"the stock file's read was slow ({slowImport:F0} s)"
+                : stallBack ? $"the decoder gave no frame from {stallAt.From:F0} s to {stallAt.Until:F0} s"
+                : refuseEnd ? "the game did not end the movie when asked" : "";
             float unfocus = GameSettings.Float("movie-unfocus", 0);
             _fromTalk = GameSettings.Arg("movie-unfocus-at") == "talk";
             float unfocusAt = _fromTalk ? 3f : GameSettings.Float("movie-unfocus-at", 3f);
@@ -160,6 +201,11 @@ namespace FFXU.Runtime
                 { Finish(false, _stall.Message); yield break; }
                 yield return null;
             }
+
+            // lane B226's experiment: from now (the save's room is up, its movie not open yet) the thread pool is filled for
+            // fillPool seconds, or until the check ends
+            double fillBegan = fillPool > 0 ? Time.realtimeSinceStartupAsDouble : -1;
+            if (fillPool > 0) StartCoroutine(FillPool(fillPool, fillBegan));
 
             if (_route.Count > 0)
             {
@@ -199,7 +245,9 @@ namespace FFXU.Runtime
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             }
             double opened = Time.realtimeSinceStartupAsDouble, goneAt = -1, nextLog = 0, clickedAt = -1;
-            bool skipped = _skipAt < 0;
+            bool skipped = _skipAt < 0, cardSeen = false, pictureSeen = false;
+            double stillWent = -1; // when the still gave way to the picture (-1: it has not yet)
+            _opened = opened;
             while (true)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
@@ -220,7 +268,8 @@ namespace FFXU.Runtime
                 if (now >= nextLog)
                 {
                     nextLog = now + 1;
-                    Say($"+{now - opened:F1} s: view active {view.IsActive} shown {view.PictureVisible}; decoder prepared {view.DecoderPrepared} frame {view.DecoderFrame} playing {view.DecoderPlaying}; {view.Stages()}; " +
+                    System.Threading.ThreadPool.GetAvailableThreads(out int freeWorkers, out int _);
+                    Say($"+{now - opened:F1} s: view active {view.IsActive} shown {view.PictureVisible} still {view.Still} asks {view.StockAsks} stops {view.StockStops} stalls {view.Stalls}; decoder prepared {view.DecoderPrepared} frame {view.DecoderFrame} playing {view.DecoderPlaying}; {view.Stages()}; {freeWorkers} pool workers free; " +
                         $"the game's movie player {state.player:x} open {state.seq} playing {state.playing} ended {state.ended} frame {state.frame}; " +
                         $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused}; " +
                         $"speed {game.RunningSpeed:G}× (asked {game.Speed:G}×) paused {state.paused} held {game.IsPaused}; heard {view.HeardForTest:F2} s at ×{view.HeardRateForTest:G}, picture target {view.TargetTime:F2} s; " +
@@ -232,10 +281,60 @@ namespace FFXU.Runtime
                     // the game's movie went with the view: ended, skipped, stopped, or another one took its place. A view that
                     // closes over its own movie still playing leaves that movie without its picture (lane B223's review)
                     bool movieWent = !state.playing || state.ended || state.skip_applied || state.player != player || state.seq != seq;
-                    // a fault that lasts past the limit: the view ends the movie by the limit, neither sooner (a false
-                    // ending) nor much later, unless the check's own Skip FMV click ended it
-                    bool byTheLimit = !fault || clickedAt >= 0
-                        || (after >= MovieView.NoPictureLimit - .5 && after <= MovieView.NoPictureLimit + 4);
+                    // a fault that keeps the picture away for good: the view ends the movie by the limit, neither sooner (a
+                    // false ending) nor much later, unless the check's own Skip FMV click ended it (it must, where the game
+                    // refuses to end the movie: the view then stays with its still until the click)
+                    bool byTheLimit = !ends || clickedAt >= 0
+                        || (after >= limitFrom + MovieView.NoPictureLimit - .5 && after <= limitFrom + MovieView.NoPictureLimit + 4);
+                    // lane B226: what the view did about its stock file, its picture and its still, and what each fault must lead to
+                    string did = $"the stock file asked for {MovieView.LastStockAsks} time(s), {MovieView.LastStockStops} read(s) ended, at most {view.StockReadsMost} at once; " +
+                        (MovieView.LastStillAfter >= 0 ? $"the still ({MovieView.LastStill}) from {MovieView.LastStillAfter:F1} s for {MovieView.LastStillFor:F1} s" : "no still shown") +
+                        (MovieView.LastStalls > 0 ? $"; the picture stood still {MovieView.LastStalls} time(s)" : "");
+                    Say($"{name}: {did}");
+                    if (slowImport > 0 && (MovieView.LastStockAsks != 1 || MovieView.LastStockStops != 0))
+                    {
+                        Finish(false, $"{name}: the stock file's read was slow, and the view asked for the file {MovieView.LastStockAsks} time(s) and ended {MovieView.LastStockStops} read(s): a read that keeps bringing bytes is left alone");
+                        yield break;
+                    }
+                    if (lost && MovieView.LastStockStops != 1)
+                    {
+                        Finish(false, $"{name}: the stock file's read was lost, and the view ended {MovieView.LastStockStops} read(s) (asked {MovieView.LastStockAsks} time(s)): one read that brings nothing for {MovieView.ImportLimit:F0} s is ended, and one more is asked for");
+                        yield break;
+                    }
+                    if (stallAt.From > 0 && MovieView.LastStalls != 1)
+                    {
+                        Finish(false, $"{name}: the decoder gave no frame from {stallAt.From:F0} s on, and the view counted {MovieView.LastStalls} stall(s): the picture is watched after its first frame");
+                        yield break;
+                    }
+                    // the still (lane B226): the card with the movie's name when none of its frames was decoded by its second
+                    // second, a frame kept from its picture when the picture stood still, and none in a run without a fault
+                    // on the picture's way
+                    if ((MovieView.LastPictureAfter < 0 || MovieView.LastPictureAfter > 1.5 + MovieView.StillShowsAfter)
+                        && MovieView.LastStill != MovieView.StillKind.Card)
+                    {
+                        Finish(false, $"{name}: the picture was missing past its second second (it came {MovieView.LastPictureAfter:F2} s after the open) and the still was {MovieView.LastStill}, not the card with the movie's name");
+                        yield break;
+                    }
+                    if (stallAt.From > 0 && MovieView.LastStill != MovieView.StillKind.Frame)
+                    {
+                        Finish(false, $"{name}: the decoder gave no frame from {stallAt.From:F0} s on, and the still was {MovieView.LastStill}, not a frame kept from the picture");
+                        yield break;
+                    }
+                    if (!planted && MovieView.LastStillAfter >= 0)
+                    {
+                        Finish(false, $"{name}: no fault was planted on the picture's way, and a still showed {MovieView.LastStillAfter:F1} s after the open ({MovieView.LastStill}): a movie whose picture comes at once shows none");
+                        yield break;
+                    }
+                    if (pictureDue && MovieView.LastPictureAfter < 0)
+                    {
+                        Finish(false, $"{name}: {survivedName}, and no picture ever came ({MovieView.LastPictureAfter:F2} s)");
+                        yield break;
+                    }
+                    if (onPoolLost && MovieView.LastStockStops != 1)
+                    {
+                        Finish(false, $"{name}: the stock file was asked for on the filled thread pool, and the view ended {MovieView.LastStockStops} read(s) (asked {MovieView.LastStockAsks} time(s)): a read the pool holds back brings no byte and is ended like a lost one");
+                        yield break;
+                    }
                     Say($"{name}: the view closed {(goneAt < 0 ? "with the game's movie still up" : $"{now - goneAt:F2} s after the game's movie went")}" +
                         $" (picture {MovieView.LastPictureAfter:F2} s after the open)");
                     if (!_refocused) { _refocused = true; host.ForceFocusForTest(true); }
@@ -261,24 +360,54 @@ namespace FFXU.Runtime
                     if (!byTheLimit)
                     {
                         Finish(false, $"{name}: {faultName}, and the view closed {after:F1} s after the open, not by the " +
-                            $"{MovieView.NoPictureLimit:F0} s limit: a movie that is merely slow must not be ended sooner, nor a black one much later");
+                            $"{MovieView.NoPictureLimit:F0} s limit from {(limitFrom > 0 ? $"{limitFrom:F0} s in" : "the open")}: a movie that is merely slow must not be ended sooner, nor one without a picture much later");
                         yield break;
                     }
-                    Finish(to >= from + 10, $"{name}: {(fault ? $"{faultName}, no picture came, and the view closed {after:F1} s after the open with the movie ended (skip applied {state.skip_applied})" : "the view closed and the game ran on")} (update {from} to {to}{(fault ? "" : $"; the picture {MovieView.LastPictureAfter:F2} s after the open")})");
+                    if (ends && refuseEnd && clickedAt < 0)
+                        Say($"{name}: the game did not end the movie when the view asked; it went by itself at {after:F1} s");
+                    string how = ends ? faultName : survivedName.Length > 0 ? $"{survivedName}, survived" : "no fault";
+                    Finish(to >= from + 10, $"{name}: {how}: the view closed {after:F1} s after the open with its movie gone, the game running on " +
+                        $"(update {from} to {to}; the picture {MovieView.LastPictureAfter:F2} s after the open{(ends ? $"; skip applied {state.skip_applied}" : "")}; {did})");
                     yield break;
                 }
                 bool held = state.paused || game.IsPaused || host.View.Current?.World.Paused == true;
-                if (fault && now - opened > MovieView.NoPictureLimit + 5)
+                if (ends && !refuseEnd && now - opened > limitFrom + MovieView.NoPictureLimit + 5)
                 {
                     Finish(false, $"{name}: {faultName}, and the view stood {now - opened:F1} s after the open over it ({view.Stages()}; " +
                         $"the game's movie playing {state.playing} ended {state.ended}; failed {view.Failed})");
                     yield break;
                 }
-                if (!fault && gameMovie && !view.PictureVisible && view.SkipPressFrame < 0 && !state.skip_applied && !held && now - opened > PictureLimit)
+                if (!planted && gameMovie && !view.PictureVisible && view.SkipPressFrame < 0 && !state.skip_applied && !held && now - opened > PictureLimit)
                 {
-                    Finish(false, $"{name}: the view stood black for {now - opened:F1} s over the playing movie ({view.Stages()}; " +
+                    Finish(false, $"{name}: the view showed no picture for {now - opened:F1} s over the playing movie (still {view.Still}; {view.Stages()}; " +
                         $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused})");
                     yield break;
+                }
+                // lane B226: a movie that plays on without its picture shows a still: never black
+                if (gameMovie && !view.PictureVisible && view.Still == MovieView.StillKind.None && view.SkipPressFrame < 0 && !state.skip_applied && !held
+                    && now - opened > 1.5 + MovieView.StillShowsAfter && (stillWent < 0 ? now - opened : now - stillWent) > 1.5 + MovieView.StillShowsAfter)
+                {
+                    Finish(false, $"{name}: the view stood black for {(stillWent < 0 ? now - opened : now - stillWent):F1} s over the playing movie with no still " +
+                        $"({view.Stages()}; the decoder {(view.DecoderPrepared ? "ready" : "not ready")}; focused {host.Focused})");
+                    yield break;
+                }
+                if (view.Still != MovieView.StillKind.None)
+                {
+                    cardSeen = true;
+                    if (!string.IsNullOrEmpty(_shots) && _shotTaken.Add($"still-{name}-{view.Still}"))
+                        StartCoroutine(Shot($"{_shots}/{name}-still-{view.Still}.png", .5f, opened));
+                }
+                if (view.PictureVisible)
+                {
+                    if (cardSeen && stillWent < 0)
+                    {
+                        stillWent = now - opened;
+                        Say($"{name}: the still gave way to the picture at +{stillWent:F1} s ({view.Stages()})");
+                        if (!string.IsNullOrEmpty(_shots) && _shotTaken.Add($"picture-{name}")) StartCoroutine(Shot($"{_shots}/{name}-picture-after-the-still.png", .5f, opened));
+                    }
+                    if (!pictureSeen && !string.IsNullOrEmpty(_shots) && now - opened > 1 && !cardSeen && _shotTaken.Add($"picture-{name}"))
+                        StartCoroutine(Shot($"{_shots}/{name}-picture.png", 0, opened));
+                    pictureSeen = true;
                 }
                 if (!skipped && now - opened >= _skipAt)
                 {
@@ -306,6 +435,56 @@ namespace FFXU.Runtime
                 yield return null;
             }
         }
+
+        /// <summary><c>--movie-shots</c>: a picture of the window as it is <paramref name="after"/> seconds from now, written
+        /// by Unity once that frame is drawn (the path is said in the log).</summary>
+        private IEnumerator Shot(string path, float after, double opened)
+        {
+            if (after > 0) yield return new WaitForSecondsRealtime(after);
+            else yield return new WaitForEndOfFrame();
+            ScreenCapture.CaptureScreenshot(path);
+            Say($"a picture of the window {Time.realtimeSinceStartupAsDouble - opened:F1} s after the movie's open is being written to {path}");
+        }
+
+        /// <summary><c>--movie-fill-pool=S</c> (lane B226's experiment): from <paramref name="began"/> for S seconds (or until the
+        /// check ends) the thread pool is kept busy the way other work keeps it: every free worker is given a blocking task
+        /// every 20 ms, and 40 more wait in the pool's queue all the time, so anything asked of the pool then waits until
+        /// the check lets them go.</summary>
+        private IEnumerator FillPool(float seconds, double began)
+        {
+            using var go = new ManualResetEventSlim(false);
+            int queued = 0, begunCount = 0, mostWaiting = 0;
+            bool filling = true;
+            var filler = new Thread(() =>
+            {
+                while (filling)
+                {
+                    int waiting = Volatile.Read(ref queued) - Volatile.Read(ref begunCount);
+                    mostWaiting = Math.Max(mostWaiting, waiting);
+                    ThreadPool.GetAvailableThreads(out int free, out int _);
+                    for (int i = waiting; i < Math.Max(FillBacklog, waiting + free); i++)
+                    {
+                        Interlocked.Increment(ref queued);
+                        System.Threading.Tasks.Task.Run(() => { Interlocked.Increment(ref begunCount); go.Wait(); });
+                    }
+                    Thread.Sleep(20);
+                }
+            }) { IsBackground = true, Name = "movie-close pool fill" };
+            filler.Start();
+            double now = began;
+            while ((now = Time.realtimeSinceStartupAsDouble) < began + seconds && !_finished) yield return null;
+            filling = false;
+            filler.Join();
+            // let go only once every task had begun: one that began after the event went would wait on a disposed one
+            go.Set();
+            for (int k = 0; k < 500 && Volatile.Read(ref begunCount) < queued; k++) Thread.Sleep(10);
+            string when = _opened < 0 ? "before the movie opened" : $"{_opened - began:F2} s before the movie's open";
+            Say($"the thread pool was filled for {now - began:F1} s, begun {when} and let go {(_opened < 0 ? "before it opened" : $"{now - _opened:F1} s after it")}: " +
+                $"{queued} blocking tasks, {begunCount} of them begun, at most {mostWaiting} waiting at once");
+        }
+
+        /// <summary><see cref="FillPool"/>: the blocking tasks kept waiting in the pool's queue.</summary>
+        private const int FillBacklog = 40;
 
         private void TakeFocus(GameHost host, ref float unfocus, string when)
         {
