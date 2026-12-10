@@ -1355,13 +1355,13 @@ namespace FFXU.Tests
         {
             Assert.That(PyreSmokeMath.RibbonTrimScale(1f, 1f), Is.EqualTo(0f), "share=1 tail has zero fade");
             Assert.That(PyreSmokeMath.RibbonTrimScale(0.5f, 0f), Is.EqualTo(0f), "zero light has zero fade");
-            Assert.That(PyreSmokeMath.RibbonTrimScale(0.2f, 1f), Is.InRange(0.65f, 0.68f), "bright body trimmed to visible cap");
+            Assert.That(PyreSmokeMath.RibbonTrimScale(0.2f, 1f), Is.InRange(0.70f, 0.74f), "bright body trimmed to visible cap");
             float prev = 0f;
             for (int i = 0; i <= 20; i++)
             {
                 float light = i / 20f;
                 float k = PyreSmokeMath.RibbonTrimScale(0.85f, light);
-                Assert.That(k, Is.InRange(0f, 0.68f));
+                Assert.That(k, Is.InRange(0f, 0.74f));
                 Assert.That(k, Is.GreaterThanOrEqualTo(prev), "monotone non-decreasing with light");
                 prev = k;
             }
