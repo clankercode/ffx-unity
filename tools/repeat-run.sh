@@ -80,7 +80,7 @@ for ((i = 1; i <= runs; i++)); do
         rm -f -- "${log%.log}.gpu-others.txt"
     fi
     [[ $build =~ \`([0-9a-fA-F]+)\` ]] && sha=${BASH_REMATCH[1]}
-    [[ -n $player && $sha != "$player"* ]] && wrong=1
+    [[ -n $player && ${sha,,} != "${player,,}"* ]] && wrong=1
     if [[ $verdict == *': PASS'* && -z $wrong ]]; then
         result=PASS; ((passed++)) || true
     else

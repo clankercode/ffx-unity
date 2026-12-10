@@ -136,6 +136,8 @@ lacks "$tmp/help.out" 'set -euo pipefail'
 play pinned pass --name pinned --player 9223 1 -- --selftest || fail 'the stub player is built from 9223792d: a pass must exit 0'
 has "$tmp/repo/.scratch/repeat/pinned.txt" 'on the player built from 9223 (--player)'
 has "$tmp/repo/.scratch/repeat/pinned.txt" "run-01  PASS  ${player}focus lost 0 gained 0  ffx selftest: PASS (selftest-movie: natural ok)"
+# 7a. The commit's case does not matter (a hex prefix typed in capitals is the same commit).
+play upper pass --name upper --player 9223792D 1 -- --selftest || fail 'an upper-case --player prefix must match the lower-case build line'
 # 7b. Another player on the box: failed and shown, the batch ends.
 REPEAT_SHA=deadbeef play other $'pass\npass\npass' --name other --player 9223792d 3 -- --selftest && fail 'a run on another player must fail the batch'
 list=$tmp/repo/.scratch/repeat/other.txt
