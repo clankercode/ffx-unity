@@ -386,6 +386,7 @@ namespace FFXU.Runtime
             Cloth.FallbackReentryPeakStretch = 0;
             Cloth.FallbackCutMs.Clear(); Cloth.FallbackReentryMs.Clear();
             Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+            CensusStart = Time.frameCount;
             for (int i = 0; i < 12 && !_finish; i++)
             {
                 modes.OrbitYaw = gameYaw + i * 30;
@@ -440,6 +441,7 @@ namespace FFXU.Runtime
         /// </summary>
         private static readonly HashSet<string> MissedLogged = new();
         private static readonly WaitForEndOfFrame EndOfFrame = new();
+        private static int CensusStart;
 
         private static (int Seen, int Driven, int Skinned, string Who) Census()
         {
@@ -462,7 +464,15 @@ namespace FFXU.Runtime
                     any = true;
                     item.Renderer.GetPropertyBlock(block, item.Submesh);
                     bool on = block.GetVector(baseId).y > .5f;
-                    if (!on) skinned++;
+                    if (!on)
+                    {
+                        skinned++;
+                        // lane B218: name each shown surface drawn in its bind pose (once per surface and state)
+                        string why = $"{f.Actor.Model}#{f.Actor.Slot} m{item.Surface.Model}p{item.Surface.Piece} drawn {f.Actor.Drawn} "
+                            + $"base {item.Base} fallback {(item.Fallback == null ? "none" : item.Fallback.Running ? "running" : item.Fallback.OffScreen ? "off screen" : "stopped")}";
+                        if (MissedLogged.Add("bind " + why))
+                            Debug.Log($"ffx selftest hd-sleeves: bind pose frame {Time.frameCount} (census frame {Time.frameCount - CensusStart}, cut {GameHost.Instance!.View.Cut}, alpha {GameHost.Instance!.View.Alpha:F2}): {why}");
+                    }
                     if (item.Fallback is not { Running: true })
                     {
                         all = false;
