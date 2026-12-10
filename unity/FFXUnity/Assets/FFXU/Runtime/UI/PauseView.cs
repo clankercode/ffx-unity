@@ -111,6 +111,9 @@ namespace FFXU.Runtime.UI
         private readonly MinigameSpeed _minigame = new MinigameSpeed();
         internal MinigameSpeed Minigame => _minigame;
         internal const string MinigameNotice = "Game speed ×1 for the mini-game";
+        /// <summary>The cutscene skip's notice, and the same while it waits for the window's focus (lane B215).</summary>
+        internal const string SkipNoticeText = "Skipping…";
+        internal const string SkipHeldNotice = "Skipping… waits while the window is unfocused";
         private const double SpeedNoticeSeconds = 1.5;
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private GameHost _host;
@@ -144,6 +147,12 @@ namespace FFXU.Runtime.UI
         internal bool SpeedNoticeShown => IsShown(_speedNotice);
         internal string SpeedNotice => _speedNotice.text;
         internal bool Skipping => _skip.Active;
+        internal bool SkipHeld => _skip.Held;
+        /// <summary>
+        /// Lane B215: a speed chosen by hand while a cutscene skip runs (the operations menu's Speed row, a mod's
+        /// speed request, the developer panel's field): the skip leaves it alone and it stays when the skip ends.
+        /// </summary>
+        internal void NoteHandPickedSpeed() => _skip.NoteHandSpeed();
         internal bool SkipNoticeShown => IsShown(_skipNotice);
         internal string SkipNotice => _skipNotice.text;
         internal CutsceneSkip.StopReason LastSkipStop => _skip.LastStop;
@@ -215,7 +224,7 @@ namespace FFXU.Runtime.UI
             if (style != null) _speedNotice.styleSheets.Add(style);
             _speedNotice.usageHints = UsageHints.DynamicTransform;
             Shown(_speedNotice, false);
-            _skipNotice = Ui.Label(Ui.Safe(root), "pc-speed-notice", "Skipping…");
+            _skipNotice = Ui.Label(Ui.Safe(root), "pc-speed-notice", SkipNoticeText);
             if (style != null) _skipNotice.styleSheets.Add(style);
             _skipNotice.usageHints = UsageHints.DynamicTransform;
             Shown(_skipNotice, false);
@@ -460,7 +469,10 @@ namespace FFXU.Runtime.UI
         /// [ / ] and Ctrl+Shift+Down / Up step the game speed through <see cref="UserSettings.Speeds"/>;
         /// Ctrl+Shift+Right skips a movie or fast-forwards an in-engine cutscene. Not while the
         /// PC menu is open (its Game page has the row), while another FFXU screen holds the input (the developer panel
-        /// and its text fields, the setup flow), on the game's name entry, or in self-ending runs.
+        /// and its text fields, the setup flow), on the game's name entry, or in self-ending runs. A step ends a
+        /// running skip first (Esc or the chord does too); the three places that change the speed under a running
+        /// skip (the operations menu's Speed row, a mod's request, the developer panel) tell it by
+        /// <see cref="NoteHandPickedSpeed"/>, so that speed stays.
         /// </summary>
         private void SpeedHotkeys(GameHost host, FfxGame game, Keyboard k)
         {
@@ -486,6 +498,7 @@ namespace FFXU.Runtime.UI
             {
                 _speedNoticeUntil = 0;
                 Shown(_speedNotice, false);
+                if (_skipNoticeHeld) { _skipNoticeHeld = false; Ui.Text(_skipNotice, SkipNoticeText); }
                 Shown(_skipNotice, true);
             }
             else if (result == CutsceneSkip.TriggerResult.Cancelled)
@@ -654,8 +667,12 @@ namespace FFXU.Runtime.UI
                 || Ui.Instance?.Cloister?.SkipActive == true;
             uint hiddenMessages = s != null && PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
             _skip.Tick(s, movieActive, uiBlocked, host.Focused, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed);
+            // lane B215: the notice says when the skip waits for the window's focus (its text changes only at the change)
+            bool held = _skip.Held;
+            if (held != _skipNoticeHeld) { _skipNoticeHeld = held; Ui.Text(_skipNotice, held ? SkipHeldNotice : SkipNoticeText); }
             Shown(_skipNotice, _skip.Active && !_open);
         }
+        private bool _skipNoticeHeld;
 
         internal void Tick(GameHost host, FfxGame game, Snapshot s, UiText text)
         {

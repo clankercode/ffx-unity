@@ -129,6 +129,37 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     pause-locking the game) until the first non-sky part becomes visible (1.5 s safety cap), tracks `MapParts`
     reference reloads, and monotonically rebuilds once if previously hidden flora-relevant parts turn visible later.
     Dev flags `--flora-legacy-biome` and `--flora-legacy-visibility` restore pre-B179 behaviour for A/B checks.
+- Lane B215 (`skip-nits`), the set-up's cost and where it goes:
+  - **The room's log line.** After "set up in N ms main-thread" the next line, `set-up time:`, splits those ms by
+    step (each without the parts it timed itself) with the process's bytes allocated meanwhile, and names
+    `unattributed`, what no step timed (in dev builds followed by the phases of the frames it fell in, the largest
+    first: `unattributed 8.5 (Wait 5.0, Extract 2.1)`); it says how long the main thread took to release the mesh
+    snapshots, what ran on the worker (its time, bytes, the mesh copies: their ms together, the first's and the
+    longest's), how much the process allocated meanwhile, after which steps a garbage collection was noticed, the
+    longest set-up frames (in dev builds with the ms of each that no step timed) and the last room's teardown. The
+    first room of a run pays the engine's first use of each material, render target and mesh copy (in `klyt00`
+    43.6 ms as the first room and 15.5 ms as the second on the player before this lane's change; 39.1 ms as the
+    first room after it). A run with `--foliage-gc-watch` is no measurement of the set-up either: the spinner costs
+    the main thread 3-8 ms of a set-up.
+  - **Mesh copies on the worker (`FoliageMeshCopy`).** The main thread no longer copies every part's mesh out with
+    `Mesh.vertices` and the like (1.4 to 12.1 ms of a room's set-up): it takes a read-only snapshot of the mesh's
+    buffers (`Mesh.AcquireReadOnlyMeshData`) and the set-up worker copies it, value for value (a position, a colour
+    and a texture coordinate stored as Float32, as the importer's room meshes store them, are each read as one
+    value; other layouts go component by component; an attribute with fewer components than the value read, a texture
+    coordinate of one or a colour without its alpha, gives 0 for the rest, as the Mesh API does). The snapshot is
+    released on the main thread the frame after its read (Unity refuses `MeshDataArray.Dispose` from any other
+    thread), and a set-up cancelled while its worker still reads has its snapshots released once that worker has
+    ended. A mesh with a submesh that is not triangles is still read on the main thread. A submesh's indices get
+    its `baseVertex`, as `Mesh.GetTriangles` gives them: the importer (glTFast) builds a room mesh's later submeshes
+    behind their own vertex block, and without it the rules read wrong triangles (the live check below counted 27-123k
+    index values in 10-24 of a room's meshes, and `bsil00` lost its underwater flora).
+  - Dev flags: `--foliage-mesh-read=main` reads every mesh on the main thread as before; `--foliage-verify-mesh-read`
+    reads every mesh the old way too and logs `mesh read check: N mesh(es) copied by the worker, D differ`, each
+    mesh that differs and where (`mesh differs: …`), and each layout the room's meshes use. Its cost lands in the
+    Worker:consume step, so a run with it is no measurement of the set-up. `--foliage-gc-watch` has a spinning
+    thread measure the garbage collector's stops (`GcPauseWatch`: a stop suspends every thread, so the spinner
+    stalls for its length) and adds to the log line how often and how long the collector stopped the process; the
+    spinner takes a core while a set-up runs.
 - Lane B199 (`flora-rooms`):
   - **Vegetation-only ground grass (`FoliageRules`, `FoliageGrass`, `FloraCover`, `FloraDetail`):** ground-grass
     classification requires true vegetation hue (`VegGreenShare >= 0.45` in `56-120°`, rejecting `45-56°` dry
