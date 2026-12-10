@@ -790,6 +790,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   (c) a decoder that stalls after its first frame is not watched;
   (d) the owner's cause (thread-pool starvation) was not reproduced: the owner's next PRO_us report is the proof;
   (e) the re-ask doubles a slow read; (f) StockParts is unused.
+  → **lane B226 `movie-watch`** (glm-5.4; brief `docs/lanes/briefs/B226-movie-watch.md`): (a)-(f).
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).
@@ -798,6 +799,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   into one fire: 6 torch fires for 18 cards. Now Candle (18), `FireRule.OneFirePerEntry` + `FireCatalogue.StacksWith`
   shared by the runtime and the census; census over 38 rooms: only guad06 changes; owner save 217: 18 drawn, 0
   doubled (lead checked the pictures). 76/76, sweep 3/3. Follow-up: a test that drives FireRuntime's merge loop.
+  → **lane B228 `test-gaps`** (Sonnet medium; brief `docs/lanes/briefs/B228-test-gaps.md`), with the B222 CRC.
 - **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). The lead's look: hard-edged strand
   cards with dark wedge gaps, the lower layer much darker; likely the `ALPHA_ENABLED` hair cards drawn opaque with
   the alpha cut (see "Character `ALPHA_ENABLED` materials blend as the game does"). → **lane B225 `hair-blend`**
@@ -2026,6 +2028,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   amplitude inflates to 1.0 through that cluster. To try with pictures: (a) a card may not swing more than what lies under it (damp the
   cap's edge to the strands there); (b) a card's swing follows its stand-off from the skull (this would also damp bangs hanging close to
   the face, which B198's fringe tests keep moving). Data: lane B225's scratch (`stack-census.txt`, `stack-back.txt`).
+  → **lane B227 `hair-sway-seam`** (glm-5.4; brief `docs/lanes/briefs/B227-hair-sway-seam.md`), with the dark
+  first frames and "Hair cards shadow the hair".
 - **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done by B225 for the field and battle: dev-tools "Character cards". Left: a sweep picture check in a room with
   characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
   materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),
