@@ -617,22 +617,30 @@ namespace FFXU.Tests
         [Test]
         public void TutorialStallStopsSafelyAndProgressRearmsIt()
         {
-            var skip = new CutsceneSkip();
+            // A tutorial line that waits while the event runs. The event's frame goes up every tick and is no
+            // progress: the key used to hash it unconditionally, so a line that never advanced always looked like
+            // progress and this stop never fired (lane B215, the fault lane B213 found in the self-test's key).
             double speed = 1.0, now = 0;
             int clears = 0;
-            var snap = TutorialGridSnapshot(100);
-            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++, () => now),
+            uint frame = 1000;
+            var snap = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
+            CutsceneSkip.StopReason Tick(CutsceneSkip skip)
+            {
+                snap.World.EventFrame = ++frame;
+                return skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++,
+                    currentSpeed: speed, clock: () => now);
+            }
+
+            var stuck = new CutsceneSkip();
+            Assert.That(stuck.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++, () => now),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.None));
+            Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.None));
 
             now = CutsceneSkip.StallSeconds - 0.1;
-            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.None));
+            Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.None));
             now = CutsceneSkip.StallSeconds;
-            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
-            Assert.That(skip.Active, Is.False);
+            Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+            Assert.That(stuck.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.0));
             Assert.That(clears, Is.GreaterThan(0));
 
@@ -643,52 +651,59 @@ namespace FFXU.Tests
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
             now = 4.0;
             snap.SphereGrid.Cursor = 1;
-            Assert.That(moving.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.None));
+            Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.None));
             now = 4.0 + CutsceneSkip.StallSeconds - 0.1;
-            Assert.That(moving.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.None));
+            Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.None));
             now = 4.0 + CutsceneSkip.StallSeconds;
-            Assert.That(moving.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+            Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.Stalled));
         }
 
         [Test]
-        public void ATutorialLineThatNeverAdvancesStallsThoughTheEventFrameRuns()
+        public void ProgressKeyIsTheTutorialStateNotAClock()
         {
-            // The fault (lane B215, after lane B213's review of the self-test): the key hashed World.EventFrame,
-            // which goes up every update an event runs, so a stuck tutorial line always looked like progress and
-            // the 10 s stop never fired.
-            var skip = new CutsceneSkip();
-            double speed = 1.0, now = 0;
-            var snap = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
-            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
-                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            uint frame = 1000;
-            for (now = 0.5; now < CutsceneSkip.StallSeconds; now += 0.5)
-            {
-                snap.World.EventFrame = ++frame;
-                Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
-                    Is.EqualTo(CutsceneSkip.StopReason.None), $"at {now:F1} s");
-            }
-            now = CutsceneSkip.StallSeconds;
-            snap.World.EventFrame = ++frame;
-            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
-            Assert.That(skip.Active, Is.False);
-            Assert.That(speed, Is.EqualTo(1.0));
+            var s = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
+            s.World.Event = "tk/tk_tuto_01";
+            ulong key = CutsceneSkip.ProgressKey(s);
+            s.World.EventFrame++;
+            Assert.That(CutsceneSkip.ProgressKey(s), Is.EqualTo(key), "with a window open the event's frame is no progress");
+
+            var otherLine = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
+            otherLine.World.Event = s.World.Event;
+            otherLine.Messages[0].Text = new byte[] { 0x50, 0x52 };
+            Assert.That(CutsceneSkip.ProgressKey(otherLine), Is.Not.EqualTo(key), "the text's bytes (the same length)");
+
+            var picked = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
+            picked.World.Event = s.World.Event;
+            picked.Messages[0].Picked = 1;
+            Assert.That(CutsceneSkip.ProgressKey(picked), Is.Not.EqualTo(key), "the pick");
+
+            var otherEvent = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
+            otherEvent.World.Event = "tk/tk_tuto_02";
+            Assert.That(CutsceneSkip.ProgressKey(otherEvent), Is.Not.EqualTo(key), "the event's name");
+
+            // A closed window is no state: whatever its bytes hold, the key is the same.
+            var closedA = TutorialGridSnapshot(100);
+            closedA.Messages.Add(new Message { State = 0, Text = new byte[] { 1, 2, 3 } });
+            var closedB = TutorialGridSnapshot(100);
+            closedB.Messages.Add(new Message { State = 0, Text = new byte[] { 9, 9, 9, 9, 9 }, Choice = 2 });
+            Assert.That(CutsceneSkip.ProgressKey(closedA), Is.EqualTo(CutsceneSkip.ProgressKey(closedB)));
+
+            // With no window open a demonstration may play on in silence: the running event's frame is its motion.
+            var silent = TutorialGridSnapshot(100);
+            ulong silentKey = CutsceneSkip.ProgressKey(silent);
+            silent.World.EventFrame++;
+            Assert.That(CutsceneSkip.ProgressKey(silent), Is.Not.EqualTo(silentKey));
         }
 
         [Test]
         public void ASilentTutorialDemoIsNotAStall()
         {
-            // No window open: the running event's frame is the only sign that a demonstration plays on.
-            var skip = new CutsceneSkip();
             double speed = 1.0, now = 0;
+            uint frame = 1000;
             var snap = TutorialGridSnapshot(100);
+            var skip = new CutsceneSkip();
             Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            uint frame = 1000;
             for (now = 0.5; now <= CutsceneSkip.StallSeconds * 3; now += 0.5)
             {
                 snap.World.EventFrame = ++frame;

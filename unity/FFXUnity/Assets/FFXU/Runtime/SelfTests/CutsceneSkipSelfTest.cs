@@ -174,14 +174,8 @@ namespace FFXU.Runtime
             return h;
         }
 
-        /// <summary>FNV-1a over a string's characters (0 for null or empty), allocating nothing.</summary>
-        internal static ulong TextHash(string? text)
-        {
-            if (string.IsNullOrEmpty(text)) return 0;
-            ulong h = 14695981039346656037UL;
-            for (int i = 0; i < text.Length; i++) h = (h ^ (ushort)text[i]) * 1099511628211UL;
-            return h;
-        }
+        /// <summary>FNV-1a over a string's characters (0 for null or empty), allocating nothing: the live skip's, so both keys share it.</summary>
+        internal static ulong TextHash(string? text) => CutsceneSkip.TextHash(text);
 
         /// <summary>
         /// The stall motion while the skip or the natural run waits for the scene to end: <see cref="ProgressKey"/>,
