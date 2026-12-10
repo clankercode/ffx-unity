@@ -106,6 +106,13 @@ namespace FFXU.Runtime
         internal static bool IsCharacterCard(MaterialExtras x) => IsCharacterBlended(x) || IsCharacterCoverage(x);
 
         /// <summary>
+        /// Lane B225 review: a card that takes a queue of its own (<see cref="CardQueue"/>). Not a lens
+        /// (<see cref="IsCharacterGlass"/>): the 86 lenses keep what lane B40 gave them, the game's blended queue (3100),
+        /// and no real-time shadow, as before this lane.
+        /// </summary>
+        internal static bool IsOrderedCard(MaterialExtras x) => IsCharacterCard(x) && !IsCharacterGlass(x);
+
+        /// <summary>
         /// The cut of a coverage card emulated by blending. Alpha-to-coverage with 4 samples covers no sample while the
         /// alpha is under 1/8 (2 samples: under 1/4), so texels under it draw nothing and write no depth; above it the
         /// resolved coverage is the alpha, which is what blending gives.
@@ -241,7 +248,7 @@ namespace FFXU.Runtime
                 // The reference shader's R24G8 channel read is not the camera depth test here.
             }
             ApplyState(m, s);
-            bool ordered = cardRank >= 0 && cardCount > 0 && (blended || coverage);
+            bool ordered = cardRank >= 0 && cardCount > 0 && (blended || coverage) && !IsCharacterGlass(x);
             m.renderQueue = ordered && !s.Post ? CardQueue(cardRank, cardCount) : RenderQueue(order, layer, s.Post, s.Blend);
             if (texture != null) m.SetTexture("_Tex", texture);
             m.SetVector("_MaterialColour", Vector(x.Floats("MaterialColour", One)));

@@ -338,14 +338,17 @@ namespace FFXU.Runtime
             internal Asset(GltfImport import, GltfExtras extras, string kind, string name, TextureFetcher fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
 
-            /// <summary>Lane B225: the model's cards ranked in model order, each after the one before it in the draw order.</summary>
+            /// <summary>
+            /// Lane B225: the model's cards ranked in model order, each after the one before it in the draw order
+            /// (<see cref="ClassicMaterials.IsOrderedCard"/>: lenses are not counted, they draw at 3100 as before).
+            /// </summary>
             private int CardRank(int index, out int count)
             {
                 if (_cardRanks == null)
                 {
                     _cardRanks = new int[_extras.Materials.Length];
                     for (int i = 0; i < _cardRanks.Length; i++)
-                        _cardRanks[i] = ClassicMaterials.IsCharacterCard(_extras.Materials[i]) ? _cardCount++ : -1;
+                        _cardRanks[i] = ClassicMaterials.IsOrderedCard(_extras.Materials[i]) ? _cardCount++ : -1;
                 }
                 count = _cardCount;
                 return index >= 0 && index < _cardRanks.Length ? _cardRanks[index] : -1;

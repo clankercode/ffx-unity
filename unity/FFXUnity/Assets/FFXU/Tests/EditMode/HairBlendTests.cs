@@ -80,11 +80,13 @@ namespace FFXU.Tests
             var x = Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\",\"SPECULAR_SUGIMOTO\":\"1\"", .521);
             Assert.That(ClassicMaterials.IsCharacterGlass(x), Is.True);
             Assert.That(ClassicMaterials.IsCharacterCard(x), Is.True);
-            var m = Card(x);
+            Assert.That(ClassicMaterials.IsOrderedCard(x), Is.False, "B225 review: a lens is no card for the queue or the shadow");
+            var m = Card(x, 13, 14);
             try
             {
                 Blended(m);
                 Assert.That(m.GetFloat("_AlphaThreshold"), Is.EqualTo(.521f).Within(1e-4));
+                Assert.That(m.renderQueue, Is.EqualTo(3100), "the game's blended queue, where the lens drew before lane B225: after every card");
             }
             finally { Object.DestroyImmediate(m); }
         }
@@ -198,7 +200,7 @@ namespace FFXU.Tests
             try
             {
                 Assert.That(hair.renderQueue, Is.EqualTo(3091));
-                Assert.That(lens.renderQueue, Is.EqualTo(3099), "the last card draws last");
+                Assert.That(lens.renderQueue, Is.EqualTo(3100), "B225 review: a lens keeps the game's blended queue whatever rank it is given");
                 Assert.That(coverage.renderQueue, Is.EqualTo(3086));
                 Assert.That(body.renderQueue, Is.EqualTo(2000), "a rank never moves an opaque part");
             }
@@ -238,6 +240,8 @@ namespace FFXU.Tests
             }
             finally { Object.DestroyImmediate(blended); Object.DestroyImmediate(covered); }
         }
+
+
 
         [Test]
         public void ACardTakesTheRealTimeShadowWithItsBodyAndCastsNone()
