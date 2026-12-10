@@ -896,6 +896,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   +0.18 ms; 0 B in spans; look 0.00003/255 at 3440×1440; EditMode 199/0/4; sweep 3/3 exact. Follow-ups:
   1. burst-only meshes still rebuild on paused frames (`PyreSmoke.TickInner`, about 0.18 ms now);
   2. the 64-fly death still fails B109's 0.5 ms/burst GPU draw gate (+1.25 ms GPU), as before B202.
+  Follow-up 2 → lane B210 `pyre-gpu` (agy, started 2026-12-10 12:5x).
 - **Offscreen passes ran with the main camera's globals** (B201 follow-ups 1, 2 and 6). **Lane B204
   `mirror-params`** (agy; brief `docs/lanes/briefs/B204-mirror-params.md`). **Landed 279df5a1** (owner check 198;
   Opus-high review: land with follow-ups, 1 docs fix 72e7e884, URP 6.3 parity checked line by line).
