@@ -375,6 +375,9 @@ namespace FFXU.Runtime.UI
             internal int Pad;
         }
 
+        /// <summary>The EditMode tests' stand-in for the frame's Esc (true when pressed; null in a player).</summary>
+        internal static Func<Keyboard, bool>? EscapePressedForTest;
+
         // GameHost calls before forwarding physical input. A native freeze never gates drawing the UI.
         internal void ReadOpenInput(GameHost host, FfxGame game)
         {
@@ -384,7 +387,7 @@ namespace FFXU.Runtime.UI
             if (!host.Focused) return;
             var k = Keyboard.current;
             var p = Gamepad.current;
-            bool escape = k?.escapeKey.wasPressedThisFrame == true;
+            bool escape = EscapePressedForTest?.Invoke(k) ?? (k?.escapeKey.wasPressedThisFrame == true);
             bool view = p?.selectButton.wasPressedThisFrame == true;
             bool settings = _open ? FfxuKeys.Pressed(k, FfxuAction.Settings) : FfxuKeys.PressedFree(host, k, FfxuAction.Settings);
             if (!_open)

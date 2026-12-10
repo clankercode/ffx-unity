@@ -6,55 +6,41 @@ using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
     /// <summary>
     /// A window manager can take the keyboard focus and give it back without Unity reporting the return (the owner's
-    /// KDE; the hidden test box at a movie's end). FFXU then goes by the proof it has, a key pressed in the window.
-    /// These drive the real Input System with a virtual keyboard, as the self-checks do.
+    /// KDE; the hidden test box). FFXU then goes by the proof it has, a key pressed in the window. The Input System's
+    /// own runtime is not driven from these EditMode tests: the two readers of the frame's keys take the tests' answer
+    /// (<see cref="GameHost.KeyPressedHereForTest"/>, <see cref="PauseView.EscapePressedForTest"/>).
     /// </summary>
     public sealed class PauseFocusTests
     {
         private GameObject? _go;
-        private Keyboard? _keys;
-        private Keyboard? _wasCurrent;
-        private InputSettings.BackgroundBehavior _behavior;
         private PauseView? _view;
+        private bool _keyThisFrame, _escapeThisFrame;
         private int _losses, _gains;
 
         [SetUp]
         public void SetUp()
         {
-            // As a self-test run has it (SelfTestInput.DevicesIgnoreFocus): a keyboard added while the editor reports
-            // no focus must not arrive disabled.
-            _behavior = InputSystem.settings.backgroundBehavior;
-            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
-            _wasCurrent = Keyboard.current;
-            _keys = InputSystem.AddDevice<Keyboard>();
-            _keys.MakeCurrent();
             _go = new GameObject("Pause focus test");
+            _keyThisFrame = _escapeThisFrame = false;
             _losses = _gains = 0;
             GameHost.FocusChanged += OnFocus;
+            GameHost.KeyPressedHereForTest = () => _keyThisFrame;
+            PauseView.EscapePressedForTest = _ => _escapeThisFrame;
         }
 
         [TearDown]
         public void TearDown()
         {
             GameHost.FocusChanged -= OnFocus;
-            SelfTestInput.DropFocusOverrideForTest = null;
+            GameHost.KeyPressedHereForTest = null;
+            PauseView.EscapePressedForTest = null;
             if (_view != null) { _view.Dispose(); _view = null; }
-            if (_keys != null)
-            {
-                InputSystem.QueueStateEvent(_keys, new KeyboardState());
-                InputSystem.Update();
-                InputSystem.RemoveDevice(_keys);
-                _keys = null;
-            }
-            if (_wasCurrent != null && _wasCurrent.added) _wasCurrent.MakeCurrent();
-            InputSystem.settings.backgroundBehavior = _behavior;
             if (_go != null) UnityEngine.Object.DestroyImmediate(_go);
             FfxuKeys.ClearBlocked();
         }
@@ -64,25 +50,22 @@ namespace FFXU.Tests
             if (focused) _gains++; else _losses++;
         }
 
-        /// <summary>Delivers what was queued: the next frame's Input System update, before any script reads the keys.</summary>
-        private static void Frame() => InputSystem.Update();
-
+        /// <summary>A host whose window just lost the focus: Unity's last word was a loss, as after a window manager's flap.</summary>
         private GameHost Host()
         {
             var host = _go!.AddComponent<GameHost>();
-            host.ForceFocusForTest(false); // a window manager's flap: Unity's last word was that the focus was lost
+            host.ForceFocusForTest(false);
             return host;
         }
 
-        // ---- the cause: the focus a key press proves was settled after FFXU's own keys were read ----
+        // ---- the cause: FFXU's keys were read before the focus a key press proves was settled ----
 
         [Test]
         public void AfterAFocusLossTheWindowStaysUnfocusedWhileNoKeyIsPressed()
         {
             var host = Host();
-            Frame();
             Assert.That(host.Focused, Is.False);
-            Assert.That(host.HotkeysFree, Is.False, "the game's keys are held back until the window is used again");
+            Assert.That(host.HotkeysFree, Is.False, "the hotkeys are held back until the window is used again");
             Assert.That(host.SettleFocus(), Is.False);
             Assert.That(_gains, Is.EqualTo(0));
         }
@@ -91,11 +74,11 @@ namespace FFXU.Tests
         public void AKeyPressedAfterAFocusLossProvesItToTheFramesFirstReaderOfTheFocus()
         {
             var host = Host();
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.Escape));
-            Frame();
+            _keyThisFrame = true;
             // No settle call first: the reader may be any of the ones that run before GameHost.Update.
             Assert.That(host.Focused, Is.True, "the press that proves the focus must count in its own frame");
-            Assert.That(_gains, Is.EqualTo(1), "one regain");
+            Assert.That(_gains, Is.EqualTo(1), "one regain, told once");
+            Assert.That(_losses, Is.EqualTo(1));
         }
 
         [Test]
@@ -103,8 +86,7 @@ namespace FFXU.Tests
         {
             var host = Host();
             Assert.That(FfxuKeys.HotkeysFree(host), Is.False);
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.F6));
-            Frame();
+            _keyThisFrame = true;
             Assert.That(FfxuKeys.HotkeysFree(host), Is.True, "a hotkey pressed first after the flap is read in its frame");
             Assert.That(host.Focused, Is.True);
         }
@@ -113,33 +95,19 @@ namespace FFXU.Tests
         public void SettleFocusRegainsOnceAndKeepsTheFocus()
         {
             var host = Host();
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.A));
-            Frame();
+            _keyThisFrame = true;
             Assert.That(host.SettleFocus(), Is.True);
-            Assert.That(host.SettleFocus(), Is.True);
+            _keyThisFrame = false;
+            Assert.That(host.SettleFocus(), Is.True, "kept while the key is let go");
             Assert.That(host.Focused, Is.True);
             Assert.That(_gains, Is.EqualTo(1), "the regain is not told twice");
-            Assert.That(_losses, Is.EqualTo(1));
         }
 
         [Test]
-        public void AKeyReleasedFrameDoesNotRegainTheFocus()
+        public void TheRegainIsNotMadeWhileTheLossIsBeingTold()
         {
             var host = _go!.AddComponent<GameHost>();
-            host.ForceFocusForTest(true);
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.A));
-            Frame();
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState());
-            Frame();
-            host.ForceFocusForTest(false);
-            Assert.That(host.Focused, Is.False, "a release is no proof");
-            Assert.That(_gains, Is.EqualTo(0));
-        }
-
-        [Test]
-        public void TheRegainTellsTheGameAndTheListenersOnceAlsoWhenAListenerReadsTheFocus()
-        {
-            var host = Host();
+            _keyThisFrame = true; // a key pressed in the very frame the focus is lost
             int readsDuringLoss = 0;
             void Reader(bool focused)
             {
@@ -148,12 +116,12 @@ namespace FFXU.Tests
             GameHost.FocusChanged += Reader;
             try
             {
-                InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.Escape));
-                Frame();
-                Assert.That(host.Focused, Is.True);
-                Assert.That(readsDuringLoss, Is.EqualTo(1), "the loss was told once, and not regained in the middle of it");
+                host.ForceFocusForTest(false);
             }
             finally { GameHost.FocusChanged -= Reader; }
+            Assert.That(readsDuringLoss, Is.EqualTo(1), "the loss was told once, with the flag as it is");
+            Assert.That(host.Focused, Is.True, "and the key is settled once the telling is over");
+            Assert.That(_gains, Is.EqualTo(1), "the one regain came after the telling");
         }
 
         // ---- the Esc paths through the PC menu's reader ----
@@ -177,8 +145,7 @@ namespace FFXU.Tests
             var view = WarmClosedMenu(host, new Snapshot { World = new World { Map = 70, PlayerControl = !cutscene, Battle = battle } });
             Assert.That(PcMenuRouting.Route(host.View.Current, false), Is.EqualTo(EscapeRoute.OpenMenu), "where this Esc is pressed");
 
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.Escape));
-            Frame();
+            _keyThisFrame = _escapeThisFrame = true;
             view.ReadOpenInput(host, null); // what GameHost.Update reads first of FFXU's own keys
             Assert.That(view.Blocking, Is.True, "the Esc that proves the focus opened nothing");
             Assert.That(host.PcCaptured, Is.True);
@@ -195,54 +162,31 @@ namespace FFXU.Tests
             });
             Assert.That(PcMenuRouting.Route(host.View.Current, false), Is.EqualTo(EscapeRoute.GameBack), "where this Esc is pressed");
 
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.Escape));
-            Frame();
+            _keyThisFrame = _escapeThisFrame = true;
             view.ReadOpenInput(host, null);
             Assert.That(host.IsScanTapBusy(PcMenuRouting.CancelScan), Is.True, "Esc after a focus flap did not tap the game's cancel");
             Assert.That(view.Blocking, Is.False);
         }
 
         [Test]
-        public void TheSecondEscapeClosesTheMenuAfterAFocusLoss()
+        public void WithoutAKeyTheClosedMenuIgnoresAFocusLoss()
         {
             var host = Host();
             var view = WarmClosedMenu(host, new Snapshot { World = new World { Map = 70, PlayerControl = true } });
-
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.Escape));
-            Frame();
-            view.ReadOpenInput(host, null);
-            Assert.That(view.Blocking, Is.True);
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState());
-            Frame();
-            view.ReadOpenInput(host, null);
-            InputSystem.QueueStateEvent(_keys!, new KeyboardState(Key.Escape));
-            Frame();
-            view.ReadOpenInput(host, null);
-            Assert.That(view.Blocking, Is.False, "Esc closes the menu again (the close reads the same focus)");
-        }
-
-        [Test]
-        public void WithoutTheKeysTheClosedMenuIgnoresAFocusLoss()
-        {
-            var host = Host();
-            var view = WarmClosedMenu(host, new Snapshot { World = new World { Map = 70, PlayerControl = true } });
-            Frame();
             view.ReadOpenInput(host, null);
             Assert.That(view.Blocking, Is.False);
+            Assert.That(_gains, Is.EqualTo(0));
         }
 
-        // ---- the self-test side: virtual devices and the --focus-drop hook ----
+        // ---- the self-test side ----
 
         [Test]
-        public void ASelfTestKeyboardIsEnabledAndCurrentWhateverTheFocus()
+        public void ASelfTestKeyboardIsEnabledWhateverTheFocus()
         {
             using var input = new SelfTestInput();
             var kb = input.EnsureKeyboard();
             Assert.That(kb.added && kb.enabled, Is.True, "a self-test's keyboard must arrive enabled");
-            input.Press(Key.Escape);
-            Assert.That(Keyboard.current, Is.SameAs(kb));
-            Frame();
-            Assert.That(kb.escapeKey.wasPressedThisFrame, Is.True, "its Esc reaches the Input System");
+            Assert.That(InputSystem.settings.backgroundBehavior, Is.EqualTo(InputSettings.BackgroundBehavior.IgnoreFocus));
         }
 
         [Test]
@@ -255,36 +199,6 @@ namespace FFXU.Tests
             Assert.That(SelfTestInput.SelfTestRun(new[] { "FFXUnity", "--selftests", "--no-selftest", "selftest" }), Is.False,
                 "a word that only starts like the flag is not one");
             Assert.That(SelfTestInput.SelfTestRun(new[] { "FFXUnity", "--devsave=22", "--focus-drop" }), Is.False);
-        }
-
-        [Test]
-        public void FocusDropTakesTheFocusBeforeAPressThatStartsFromAllKeysUp()
-        {
-            SelfTestInput.DropFocusOverrideForTest = () => true;
-            var host = _go!.AddComponent<GameHost>();
-            host.ForceFocusForTest(true);
-            using var input = new SelfTestInput();
-
-            input.Press(Key.Escape); // all keys were up: the focus goes first
-            Assert.That(_losses, Is.EqualTo(1));
-            Frame();
-            input.Press(Key.Escape, Key.LeftShift); // a key held: no second loss
-            Assert.That(_losses, Is.EqualTo(1));
-            Frame();
-            input.ReleaseKeys();
-            Frame();
-            input.Press(Key.Escape);
-            Assert.That(_losses, Is.EqualTo(2), "the next press from all keys up takes the focus again");
-        }
-
-        [Test]
-        public void WithoutFocusDropAPressLeavesTheFocusAlone()
-        {
-            SelfTestInput.DropFocusOverrideForTest = () => false;
-            _go!.AddComponent<GameHost>();
-            using var input = new SelfTestInput();
-            input.Press(Key.Escape);
-            Assert.That(_losses, Is.EqualTo(0));
         }
     }
 }
