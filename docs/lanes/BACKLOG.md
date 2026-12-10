@@ -1001,7 +1001,9 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. per-call allocations: `MEMSET_THUNK`'s Vec (use a static zero buffer) and zlib-rs `InflateState` per VBF block
      (reuse a `zlib_rs::Inflate` in `ZlibScratch`);
      → **lane B219 `load-allocs`** (glm-5.4, started 2026-12-10 15:3x; brief
-     `docs/lanes/briefs/B219-load-allocs.md`);
+     `docs/lanes/briefs/B219-load-allocs.md`). **Landed 040b1ea1** (no owner check: nothing new to see; Sonnet
+     review: land, no fixes): memset 3 → 0 allocations a call, inflate 1 → 0 a 64 KB block, same bytes over 10,000+
+     cases against the old path; native 522/0/4; loads not slower (3 runs a side: thin, but no speed claim);
   2. the remaining 604-1091 ms is cluster parsing (`PhyreMalloc`, `Cluster_ApplyPointerFixups`,
      `fixupDataPointers`, `PNamespaceMapping_build`) and loader-thread VBF reads.
 - **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
