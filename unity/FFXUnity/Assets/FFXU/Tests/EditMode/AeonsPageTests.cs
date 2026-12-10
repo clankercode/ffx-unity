@@ -275,6 +275,34 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AbilitiesIsGreyedAndUnclickableForAnAeonTheGameRefuses()
+        {
+            // the game refuses the growth row for an aeon past id 13 (Yojimbo 14, the Magus Sisters 15-17)
+            Assert.That(ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, 13), Is.False);
+            Assert.That(ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, 14), Is.True);
+            Assert.That(ExtraMenusState.CommandRefused(ExtraMenusState.CommandStats, 17), Is.False);
+            Assert.That(ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, 0xff), Is.False);
+
+            var st = AeonStats();
+            st.Aeon = 17; st.Roster[0] = 17;
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.Model.TabRefused[1], Is.True, "Abilities (kind 1) greyed for aeon 17");
+            Assert.That(page.Model.TabRefused[0] || page.Model.TabRefused[2], Is.False);
+            var tabs = root.Query<Button>(className: "xm-tab-refused").ToList();
+            Assert.That(tabs.Count, Is.EqualTo(1), "one tab drawn greyed");
+
+            var d = new ExtraMenusDriver();
+            var s = new ExtraSituation { Where = ExtraWhere.AeonList, Ready = true, TabCursor = 0, TabCount = 3, AeonCount = 2, Aeon = 17 };
+            Assert.That(d.ClickTab(1, s, 0), Is.False, "no Confirm the game would refuse");
+            Assert.That(d.Busy, Is.False);
+            Assert.That(d.ClickTab(2, s, 0), Is.True, "Attributes still opens");
+            s.Aeon = 8;
+            Assert.That(d.ClickTab(1, s, 0), Is.True, "Valefor can learn");
+        }
+
+        [Test]
         public void AnAeonClickFlipsWithTheShoulders()
         {
             var d = new ExtraMenusDriver();

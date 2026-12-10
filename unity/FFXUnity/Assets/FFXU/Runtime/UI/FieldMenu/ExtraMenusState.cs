@@ -153,6 +153,12 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// <summary>Aeon command kinds (<c>0x0186a5b0</c>).</summary>
         public const byte CommandStatus = 0, CommandGrowth = 1, CommandStats = 2;
 
+        /// <summary>
+        /// The game refuses the growth-items row (buzzer, no view) for an aeon past id 13 (Yojimbo and the Magus
+        /// Sisters), as <c>TkMenuCtrlSummon</c> state 13 does; its plates draw greyed on that row.
+        /// </summary>
+        public static bool CommandRefused(byte kind, byte aeon) => kind == CommandGrowth && aeon != 0xff && aeon > 13;
+
         public uint Update;
         public ushort Flags;
         public byte Slot;

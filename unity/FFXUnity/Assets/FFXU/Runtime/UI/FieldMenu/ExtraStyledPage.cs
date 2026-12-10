@@ -305,7 +305,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         // ---- input ----
 
-        protected ExtraSituation Situation => ExtraSituation.From(State);
+        internal ExtraSituation Situation => ExtraSituation.From(State);
         protected static double Now => Time.realtimeSinceStartupAsDouble;
 
         private void OnBack()

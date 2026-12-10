@@ -220,6 +220,26 @@ namespace FFXU.Runtime.SelfTests
                 if (_done) yield break;
             }
             else _notes.Add("no Attributes tab");
+            if (growth >= 0 && page.Model.TabRefused[growth])
+            {
+                // the game refuses Abilities for this aeon (Yojimbo, the Magus Sisters): greyed, and a click is nothing
+                byte focusBefore = page.State.Focus;
+                page.ClickTabForTest(growth);
+                yield return WaitUpdates(host, 20);
+                if (page.Driver.Busy || page.State.Focus != focusBefore)
+                { Finish(false, $"a click on the refused Abilities tab moved the game (focus {focusBefore} -> {page.State.Focus})"); yield break; }
+                Debug.Log(Tag + $"Abilities tab refused for '{page.Model.AeonName}': greyed, a click sends nothing");
+                int learner = -1;
+                for (int i = 0; i < page.State.AeonCount; i++)
+                    if (!ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, page.State.Roster[i])) { learner = i; break; }
+                if (learner < 0) { _notes.Add("no aeon here can learn abilities"); growth = -1; }
+                else
+                {
+                    page.ClickAeonForTest(learner);
+                    yield return WaitUntil(() => page.State.AeonPos == learner && !page.Driver.Busy, $"aeon click to {learner}");
+                    if (_done) yield break;
+                }
+            }
             if (growth >= 0)
             {
                 yield return OpenView(page, growth, ExtraMenusState.FocusAeonGrowth, "Abilities");
@@ -272,7 +292,16 @@ namespace FFXU.Runtime.SelfTests
         private IEnumerator OpenView(AeonsPage page, int tab, byte focus, string name)
         {
             page.ClickTabForTest(tab);
-            yield return WaitUntil(() => page.State.Focus == focus && !page.Driver.Busy, $"{name} tab click");
+            // a trace of the walk (the game's place, its tab cursor, the driver's taps), for a stalled click
+            string last = "";
+            yield return WaitUntil(() =>
+            {
+                var s = page.Situation;
+                string now = $"{s.Where}/tab {s.TabCursor}/{s.TabCount} ready={s.Ready} busy={page.Driver.Busy}";
+                if (page.Driver.LastScan != 0) now += $" tap 0x{page.Driver.LastScan:x2}";
+                if (now != last) { Debug.Log(Tag + $"{name} tab click: {now}"); last = now; }
+                return page.State.Focus == focus && !page.Driver.Busy;
+            }, $"{name} tab click");
             if (_done) yield break;
             yield return WaitSeconds(0.3);
             Debug.Log(Tag + $"{name} open rows={page.Model.Rows.Count} cursor={page.Model.ListCursor} | {page.Summary}");
