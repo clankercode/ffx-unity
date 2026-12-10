@@ -135,7 +135,8 @@
   lane B223 (a read that brings nothing, ended by the limit; take S well past that, 40 or more, so the pool is still
   filled when the movie ends); `--movie-shots=DIR` asks for pictures of the window
   while the still shows (`NAME-still-Card.png`, `NAME-still-Frame.png`), of the picture that follows it
-  (`NAME-picture-after-the-still.png`) and, without a still, of the picture a second in (`NAME-picture.png`); the
+  (`NAME-picture-after-the-still.png`), without a still, of the picture a second in (`NAME-picture.png`) and, with
+  `--movie-fill-pool`, of the window 2 s after the fill ended (`after-the-fill.png`); the
   check goes on meanwhile and fails if one of them is not on disk when it ends; `--movie-quit-after-picture=S` (0.1)
   asks the player to quit S seconds after the movie's picture first showed and says so if it is still running 5 s
   later (asked 0.1 s after a picture that came late, after a second without one, the player did not end in 5 of 6
