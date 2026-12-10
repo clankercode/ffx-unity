@@ -28,6 +28,10 @@ ffx-scene = { version = "0.1.0", registry = "ffx-rust" }
 ffx-dxbc = { version = "0.1.0", registry = "ffx-rust" }
 ffx-motion = { version = "0.1.0", registry = "ffx-rust" }
 ffx-sound = { version = "0.1.0", registry = "ffx-rust" }
+# lane B209: the cloth bind's InsideTriangle and its pure helpers, run straight over the arena
+ffx-chara = { version = "0.1.0", registry = "ffx-rust", default-features = false }
+ffx-sg = { version = "0.1.0", registry = "ffx-rust", default-features = false }
+ffx-ps2 = { version = "0.1.0", registry = "ffx-rust", default-features = false }
 serde_json = "1"
 
 [profile.dev]

@@ -306,6 +306,8 @@ pub fn register(table: &mut Table) {
         ] {
             assert!(table.chain(addr, Link::Rust(f)), "no port at {addr:#x}");
         }
+        // Lane B209: the cloth bind's InsideTriangle off the executor's call path.
+        crate::cloth_bind::register(table, true);
     }
 
     if trace {
@@ -330,6 +332,32 @@ pub fn register(table: &mut Table) {
             (ASYNC_REGIST_TASK, t_async_task),
         ] {
             assert!(table.chain(addr, Link::Rust(f)), "no port at {addr:#x}");
+        }
+        for &(addr, name, f, _) in ALLOC_PROBES {
+            if !table.chain(addr, Link::Rust(f)) {
+                eprintln!("ffxu load-trace: no port for probe {name} at {addr:#x}");
+            }
+        }
+    }
+}
+
+/// Whether the load fixes are on (`FFXU_FAST_LOAD` not `0`).
+pub fn fast_enabled() -> bool {
+    FAST_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Whether verify mode is on (`FFXU_FAST_LOAD_VERIFY=1`).
+pub fn verify_enabled() -> bool {
+    VERIFY_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Counts one verified call (`verify=N/M`); a mismatch is logged (the first 32 in full).
+pub fn verify_record(ok: bool, what: impl FnOnce() -> String) {
+    VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
+    if !ok {
+        let n = VERIFY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
+        if n < 32 {
+            eprintln!("ffxu load-stalls VERIFY MISMATCH {}", what());
         }
     }
 }
@@ -1231,6 +1259,13 @@ fn dump_trace(why: &str, took_ms: f64) {
     ] {
         s.push_str(&fmt(name, c));
     }
+    for &(_, name, _, c) in ALLOC_PROBES {
+        s.push_str(&fmt(name, c));
+    }
+    let (cloth_fast, cloth_direct, cloth_routed) = crate::cloth_bind::counts();
+    if cloth_fast > 0 {
+        s.push_str(&format!(" clothFast={cloth_fast}(direct={cloth_direct},routed={cloth_routed})"));
+    }
     if bytes > 0 {
         s.push_str(&format!(" vfileMB={:.2}", bytes as f64 / (1024.0 * 1024.0)));
     }
@@ -1362,9 +1397,60 @@ fn t_cache_chrs(e: &mut Exec, args: &Args, next: Next) -> Ret {
     r
 }
 
+
+// Trace-only probes for the callees of `Ch_Allocate` (`0x00824f90`), counted only while a
+// `Ch_Allocate2` is running on this thread (lane B209: where the actor-setup time goes).
+thread_local! {
+    static IN_ALLOC2: Cell<u32> = const { Cell::new(0) };
+}
+
+macro_rules! alloc_probes {
+    ($( $f:ident, $c:ident, $addr:expr, $name:expr; )*) => {
+        $( static $c: Counter = Counter::new(); )*
+        $(
+            fn $f(e: &mut Exec, args: &Args, next: Next) -> Ret {
+                if IN_ALLOC2.with(Cell::get) == 0 {
+                    return next.call(e, args);
+                }
+                let t = Instant::now();
+                let r = next.call(e, args);
+                $c.record(ns_since(t));
+                r
+            }
+        )*
+        const ALLOC_PROBES: &[(u32, &str, fn(&mut Exec, &Args, Next) -> Ret, &Counter)] =
+            &[$( ($addr, $name, $f, &$c), )*];
+    };
+}
+
+alloc_probes! {
+    p_blk_get_handle, C_P_BLK, 0x0082_5a40, "blkGetHandle";
+    p_init_bones, C_P_BONES, 0x0082_77f0, "initBones";
+    p_monster_init, C_P_MONSTER, 0x007f_c780, "monsterInit";
+    p_calc_element, C_P_ELEMENT, 0x0083_2760, "calcElement";
+    p_neck_init, C_P_NECK, 0x0083_4e60, "neckInit";
+    p_regist, C_P_REGIST, 0x0063_d370, "registInst";
+    p_render_data, C_P_RENDER, 0x0084_0890, "existRender";
+    p_shadow_data, C_P_SHADOW, 0x0084_08d0, "existShadow";
+    p_set_lock, C_P_LOCK, 0x0084_0ac0, "cacheLock";
+    p_mem_check, C_P_MEMCHK, 0x0083_c4d0, "memSetCheck";
+    p_read_mgrp, C_P_MGRP, 0x0083_6870, "readSysMgrp";
+    p_load_motion, C_P_LOADMOT, 0x0083_75f0, "loadMotionGrp";
+    p_read_sync, C_P_SYNC, 0x0082_a5e0, "chReadSync";
+    p_load_cluster, C_P_CLUSTER, 0x0057_bce0, "loadCluster";
+    p_on_loaded, C_P_ONLOADED, 0x0082_7d10, "onInstLoaded";
+    p_cloth_vb, C_P_CLOTHVB, 0x0063_a810, "clothVB";
+    p_cloth_precalc, C_P_PRECALC, 0x0082_7e90, "clothPreCalc";
+    p_cloth_mapping, C_P_MAPPING, 0x0082_6340, "clothMapping";
+    p_cloth_entry, C_P_CENTRY, 0x0084_05b0, "clothEntry";
+    p_cloth_exist, C_P_CEXIST, 0x0084_0850, "clothExist";
+}
+
 fn t_ch_alloc2(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let t = Instant::now();
+    IN_ALLOC2.with(|d| d.set(d.get() + 1));
     let r = next.call(e, args);
+    IN_ALLOC2.with(|d| d.set(d.get() - 1));
     let ns = ns_since(t);
     C_CH_ALLOC2.record(ns);
     if ns >= 20_000_000 {
