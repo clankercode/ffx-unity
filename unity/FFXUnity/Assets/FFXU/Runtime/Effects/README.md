@@ -6,21 +6,27 @@ FXDR reuses one ordered mesh and its staging buffers; CLTH reuses two capture fr
 
 Use the Linux player with `FFX_NO_STEAM=1`, an isolated display and `--documents` under `.scratch/`; see [the reference runner](../../../../../../docs/reference-oracle.md). `--selftest-effects --devsave=7` checks the owned save-sphere draw and moving, matched cloth. `--selftest-effects-battle --devsave=7 --shot=.scratch/battle-fx.png --shots=3` requests formation (3,0,0) and captures drawn effects during the fight. Use the usual `--shot ... --hold-shot --hold-update=...` for field pictures (use `--shot=PATH` syntax).
 
-## C# cloth (lane B194, `ClothFallback.cs`)
+## C# cloth (lanes B194, B208, `ClothFallback.cs` / `ClothFallbackJob.cs`)
 
 When a cloth surface has no segment in the game's CLTH frame, the C# cloth drives it. That happens to a character
 the game hid for its own camera (own camera modes draw it; `Ch_UpdateClothHideFlag` then skips its cloth), and to
 the eight high-detail parts with no `c00x` match. The C# cloth is a position-based cloth on the surface's own mesh:
-pins are vertices with COLOR_0.r ≤ 0.3 (the game's cloth weight; a piece with none is pinned where it meets its
-bone), edges keep their rest length, tethers stop a free slot from moving further from its pin than its rest path
-along the mesh, and capsules fitted to the body's vertices push it out. It steps on the drawn game clock (sub-steps
-≤ 1/60 s): paused holds, a cut or warp snaps, and ×2/×4 runs the same cloth faster. It writes the same atlas texels
-as the game's cloth (free: position, weight 1; pinned: the skinned position, weight 0), so the shader is unchanged.
-When the game's segment comes back, the surface blends into it over 6 game updates. `--no-cloth-fallback` turns it
-off (the old bind-pose look); `--cloth-fallback-force=c002,...` puts those models on it even while the game runs
-their cloth (for comparisons). Live check: `--selftest-hd-sleeves` (accuracy against the game's cloth at ×1/×2/×4,
-close-ups, Third-person census, live switches, cost). Its constants stay in C#: they are per-step physics inside
-the hot loop (IL2CPP), not looks an owner tunes.
+pins are vertices with COLOR_0.r ≤ 0.3 (the game's cloth weight; `StitchSeams` welds UV/normal seam splits within
+0.02 bind units and bridges disconnected unpinned components within 0.15 bind units into the pinned graph before any
+remaining pin-free piece is auto-pinned nearest its bone), edges enforce stretch and per-part compression stiffness,
+tethers stop a free slot from moving further from its pin than its rest path along the mesh, and capsules fitted to
+the body's vertices push it out. Per-part physics parameters (`FollowDamping`, `TerminalGravity`, `CompressStiffness`,
+`SkinRetention`) come from the character's PS2 `.chr` strand records via `ffxu_classic_cloth_params`
+(`ClothParams.FromStrand`), falling back to `ClothParams.Default` when no `.chr` entry exists. It steps on the drawn
+game clock (sub-steps ≤ 1/60 s): paused holds, a cut or warp settles inside the parallel Burst job
+(`ClothFallbackJob.SettleStart`, 4 steps from fresh game cloth or 36 steps from skin, off the main thread), and
+×2/×4 runs the same cloth faster. It writes the same atlas texels as the game's cloth (free: position, weight 1;
+pinned: the skinned position, weight 0), so the shader is unchanged. When the game's segment comes back, the surface
+blends into it over 6 game updates. `--no-cloth-fallback` turns it off (the old bind-pose look);
+`--cloth-fallback-force=c002,...` puts those models on it even while the game runs their cloth (for comparisons). Live
+check: `--selftest-hd-sleeves` (accuracy against the game's cloth at ×1/×2/×4, close-ups, Third-person census, live
+switches, cost). Its constants stay in C#: they are per-step physics inside the hot loop (IL2CPP), not looks an
+owner tunes.
 
 ## Recreated effects (the replacement seam)
 

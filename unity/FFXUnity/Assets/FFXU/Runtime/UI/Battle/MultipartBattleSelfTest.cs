@@ -23,7 +23,8 @@ namespace FFXU.Runtime.UI.Battle
     /// stays on its initial fallback), opens Attack › Target, checks that the UI target list matches the game's FXBV v5
     /// target list 1:1 in exact cursor order (with name and letter), aims at a listed minion/part from the list and
     /// verifies the game's cursor and confirmed attack hit that battler, and saves screenshots under <c>--multipart-shots=DIR</c>.
-    /// Fails within 5 s if game updates stop progressing.
+    /// Fails within 5 s if game updates stop progressing. A scripted battle whose dialogue keeps the command menu closed
+    /// (a tutorial, e.g. Garuda <c>8,0,4</c>) is skipped after 5 s with a clear <c>ffx selftest multipart: SKIP</c> line.
     /// </summary>
     [DefaultExecutionOrder(120)] // after Ui.LateUpdate (100) refreshes BattleData.Shared and BattleMenuView
     internal sealed class MultipartBattleSelfTest : MonoBehaviour
@@ -319,12 +320,12 @@ namespace FFXU.Runtime.UI.Battle
                     if (!WorldReady(s) || hud.Bar.Rows <= 0 || hud.Bar.Animating != 0
                         || (!alreadyTargeting && (!ui.Battle.PanelOpen || s.Menus.BattleDepth != 0)))
                     {
-                        if (WorldReady(s) && !alreadyTargeting && !ui.Battle.PanelOpen && SelfTestProgress.HasOpenMessage(s))
+                        if (!alreadyTargeting && ScriptedDialogueHoldsTheMenu(s, ui.Battle.PanelOpen, WorldReady(s)))
                         {
                             if (_scriptedMsgSince < 0) _scriptedMsgSince = now;
-                            else if (now - _scriptedMsgSince >= 5.0)
+                            else if (now - _scriptedMsgSince >= ScriptedDialogueSeconds)
                             {
-                                Finish(false, $"scripted tutorial battle in {s.World.Level} ({_label}): dialogue stayed open for 5 s with command menu closed; --selftest-multipart requires a non-tutorial battle");
+                                Skip($"scripted battle in {s.World.Level} ({_label}): message windows stayed open for {ScriptedDialogueSeconds:F0} s with the command menu closed (the script talks before or instead of a command turn), so there is no command menu for this check to use; pass a battle that gives one (e.g. --battle=9,1,0) ({Describe(s)})");
                                 break;
                             }
                         }
@@ -783,6 +784,36 @@ namespace FFXU.Runtime.UI.Battle
         private static bool WorldReady(Snapshot s) =>
             StateView3D.Instance is { } world && world.MapLevel == s.World.Level && world.Posed.Models > 0;
 
+        /// <summary>
+        /// A scripted battle's message windows hold the command menu closed (lane B213): the battle's world is drawn,
+        /// the command menu is not open and a message window is (with or without text), so the game's script runs
+        /// instead of a command turn (a tutorial, such as Yuna's summon tutorial in Garuda <c>8,0,4</c>). Nothing
+        /// here reads that script, and what follows it is the script's, not a command menu with a target list; such
+        /// a battle is <see cref="Skip">skipped</see>, not run to a timeout.
+        /// </summary>
+        internal static bool ScriptedDialogueHoldsTheMenu(Snapshot s, bool commandMenuOpen, bool worldReady) =>
+            worldReady && !commandMenuOpen && SelfTestProgress.HasOpenMessage(s);
+
+        /// <summary>How long a scripted battle's dialogue may hold the menu closed before the check skips (5 s).</summary>
+        internal const double ScriptedDialogueSeconds = 5.0;
+
+        /// <summary>The open message windows and the menu slots, for the skip line.</summary>
+        private static string Describe(Snapshot s)
+        {
+            var sb = new StringBuilder(96);
+            sb.Append($"depth={s.Menus.BattleDepth} mainMask={s.Menus.MainMask:x} battleWindow={s.Menus.BattleWindow:x} tutorial={CutsceneSkip.TutorialActive(s)} windows:");
+            bool any = false;
+            for (int i = 0; i < s.Messages.Count; i++)
+            {
+                var m = s.Messages[i];
+                if (m.State == 0) continue;
+                any = true;
+                sb.Append($" [{m.Window}: state {m.State}, mode {m.Mode:x}, cursor {m.Choice}, {m.Text.Length} bytes]");
+            }
+            if (!any) sb.Append(" none");
+            return sb.ToString();
+        }
+
         private void Finish(bool pass, string why)
         {
             if (_finish) return;
@@ -790,14 +821,28 @@ namespace FFXU.Runtime.UI.Battle
             _phase = Phase.Done;
             if (GameHost.Instance is { } host) SetFastForward(host, false);
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({why})");
-            StartCoroutine(QuitSoon(pass));
+            StartCoroutine(QuitSoon(pass ? 0 : 1));
         }
 
-        private IEnumerator QuitSoon(bool pass)
+        /// <summary>
+        /// Ends with <c>ffx selftest multipart: SKIP (...)</c> and exit status 0 (as <c>ffx selftest pose</c> does):
+        /// the check did not run, nothing passed. A release check that needs this run's PASS line still fails on it.
+        /// </summary>
+        private void Skip(string why)
+        {
+            if (_finish) return;
+            _finish = true;
+            _phase = Phase.Done;
+            if (GameHost.Instance is { } host) SetFastForward(host, false);
+            Debug.Log($"ffx selftest multipart: SKIP ({why})");
+            StartCoroutine(QuitSoon(0));
+        }
+
+        private IEnumerator QuitSoon(int exitCode)
         {
             yield return new WaitForEndOfFrame();
             yield return null;
-            Application.Quit(pass ? 0 : 1);
+            Application.Quit(exitCode);
         }
     }
 }

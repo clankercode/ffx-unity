@@ -603,6 +603,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   animated sprite sheet or a small stylised 3D model, made by us, with nothing from the game. It should be short
   and unobtrusive, and play while the save is written. Goes to a UI-polish lane after B7, B8 and B10, or to the
   remaster art pass.
+  **Lane B217 `autosave-chocobo`** (agy, brief `docs/lanes/briefs/B217-autosave-chocobo.md`). **Landed a9ef42da**
+  (owner check 205; Opus-high review: land with follow-ups, 2 fixes: one-frame full-opacity flash on re-show, and
+  the ~81 ms start-up sheet build moved to a worker thread (main 0.34-0.58 ms, texture on first show 0.5-0.9 ms)
+  with 3 mip levels; dead `--autosave-label` removed; 53/53, sweep 3/3). Follow-ups: cache the drawn pixels so
+  later boots skip the 90-100 ms worker build; move the art into its own file.
 - **The full import shows its files too** (B8 part 2's review, 2026-12-04). The welcome's "Preparing your game."
   screen, during the optional full import (`ffxu_setup_import_all`: hundreds of maps and characters over minutes),
   still shows only a progress bar. Have `ffx_import::setup::import_all` report each job's name into the classic
@@ -729,6 +734,22 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   `SetPaused(false)` directly, instead of `GameHost.HoldPause(owner, false)`, so they release every hold: the free
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
+
+## Owner bug reports 2026-12-10 afternoon (builds 119/121)
+
+Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) and `farplane/Player.log`.
+- **The Farplane entrance stops the game** (ikai01, story 1132): unported `0x00638f50`, a `mov ecx,[g_PhyreScene];
+  jmp` thunk to the ported `PhyreScene_resetMapObjects_0065f0e0`, called from `YnMapChain_clearBit0_0091a200`
+  (native 0x802d). Its twin `0x00638f80` (link) is missing too. After the stop, Insert/F10/Room graph/save/pause are
+  dead or stuck. → **lane B220 `farplane-stop`** (agy Neon; brief `docs/lanes/briefs/B220-farplane-stop.md`):
+  the thunks, a census of every unregistered call target, and a "the game stopped" screen that always recovers.
+- **Cutscene parts in guad06 run at ~3 fps in First-person camera mode** (1405, 1405_2, 1406): opening the bug
+  report (which pauses) fixes it; leaving First person fixes it. → **lane B221 `fp-cutscene-lag`** (glm-5.4;
+  brief `docs/lanes/briefs/B221-fp-cutscene-lag.md`).
+- **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. Not
+  started.
+- **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). Not started.
+- **The back of Yuna's hair looks wrong** (guad06, 1402; after B198 hair-roots). Not started.
 
 ## Owner bug reports 2026-12-10 (builds 105/109)
 
@@ -924,6 +945,22 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   3. run `Start`'s 36-step settle in the Burst job (cut/re-entry main-thread spikes);
   4. the game's own load stalls → lane B206 `load-stalls`.
   Follow-ups 1 and 3 → lane B208 `cloth-drape` (agy, started 2026-12-10 11:4x).
+- **B194 follow-ups 1 and 3: cloth drape** (lane B208 `cloth-drape`, agy; brief
+  `docs/lanes/briefs/B208-cloth-drape.md`). **Landed 9b5860db** (owner check 203; Opus-high review: land with
+  follow-ups, 2 fixes: cloth-params C header gained the game handle + smoke test c01b6a7e, census names each part
+  still pinned 2bc2a627). A `.chr` cloth-strand reader (`chars.rs`, ver ≥ 0x1314) through the C ABI; per-part
+  damping, gravity, anchors and compress stiffness from `(model, piece % 100)`; `StitchSeams` welds UV/normal seam
+  splits (auto-pinned parts 40 → 9); the start settle runs in the Burst job (cut/re-entry spikes 250-330 → 4-12 ms).
+  Review: reader 276k fuzz cases 0 panics, 147/147 surfaces mapped, Burst = managed 1e-6; kino07 ×1 0.66 vs bind
+  3.55, bvyt09 PASS, kami01 (Wakka) 0.58 vs 0.62; x-left main +0.46 ms, render +0.01, GPU +0.31, 0 B GC; EditMode
+  84/84; sweep 3/3 exact. Follow-ups:
+  1. the Free-camera census at 3440×1440 fails at random (3/7 runs with B208, 0/3 on 119): `w012#17 m1p0 off
+     screen`, the cull's saved `entry.Root` disagrees with the census's root; diagnostic patch in
+     `.scratch/landed/cloth-drape/review/census-miss-diagnostic.patch`;
+     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x);
+  2. 9 parts stay pinned at their bone (c104, c107); c007 barely beats bind (3.30 vs 3.56);
+  3. `native.sh install` is really `install-unity`, and `native.sh test` skips ffx-import;
+  4. the ModelParams cache is never cleared; `StitchSeams` is O(n²).
 - **Stage clip globals and paused pyrefly rebuilds** (B204 follow-up 1, B202 follow-up 1). **Lane B207
   `small-leftovers`** (Opus medium; brief `docs/lanes/briefs/B207-small-leftovers.md`). **Landed 935ef8be** (owner
   check 200; agy Neon review: land, 2 fixes: `_ffxu_see_from` restored from the live value at submit, paused-skip
@@ -957,6 +994,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   sweep 3/3 exact. Follow-ups:
   1. per-call allocations: `MEMSET_THUNK`'s Vec (use a static zero buffer) and zlib-rs `InflateState` per VBF block
      (reuse a `zlib_rs::Inflate` in `ZlibScratch`);
+     → **lane B219 `load-allocs`** (glm-5.4, started 2026-12-10 15:3x; brief
+     `docs/lanes/briefs/B219-load-allocs.md`);
   2. the remaining 604-1091 ms is cluster parsing (`PhyreMalloc`, `Cluster_ApplyPointerFixups`,
      `fixupDataPointers`, `PNamespaceMapping_build`) and loader-thread VBF reads.
 - **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
@@ -1461,7 +1500,9 @@ and room). Grouped by cause; started lanes first.
 - **Classic subtitles the same as Remastered** (owner, 2026-12-10 13:5x: "the subtitles for classic view should be the
   same as those for remastered view"). **Lane B216 `classic-subtitles`** (glm-5.4; brief
   `docs/lanes/briefs/B216-classic-subtitles.md`): B200's heavy style, B154's band and B167's name gap apply in both
-  looks.
+  looks. **Landed 5582c41a** (e3458813; agy Neon review: land, no fixes; 13/13 style lines equal, 126/126 tests,
+  cost flat, sweep 3/3); owner check 204. Nits: the `MessageView.cs:1645` comment still says "(Remastered bare
+  lines)"; `BlitzSelfTest.cs:918-920` samples `gcLast` before its warm-up frame.
 
 ## Effects
 
@@ -1579,7 +1620,13 @@ and room). Grouped by cause; started lanes first.
 - **B98 msg-skip** (20f994da): `MessageSkip.DecidePress` / `EffectiveLock*` / `WindowKind` are used only by
   `MsgSkipTests`, so the tests check copies of the rule, not the live path: route the live code through them.
   `--selftest-ux --devsave=7` stalls at the save-sphere choice on hidden x-boss (Fast and Classic alike).
-  **→ lane B213 `selftest-fixes`** (glm-5.4, with B92's multipart skip and the cutscene stall key).
+  **→ lane B213 `selftest-fixes`** (glm-5.4, with B92's multipart skip and the cutscene stall key). **Landed
+  a2c10c3d** (d424dd1a; agy Neon review: land with follow-ups, no fixes; no owner check). The cutscene-skip
+  self-test's progress key is state only (a planted stall fails in 18 s, was 189 s); `--selftest-multipart` on a
+  scripted battle ends `SKIP`, exit 0; `--selftest-ux --devsave=7` already passed since B135; the unused C# copy of
+  the message-skip rule removed (the native `msg_skip.rs` tests carry the same vectors). Full EditMode 2755/0/17,
+  review 86/86, sweep 3/3. Follow-ups: live `CutsceneSkip.cs:338` mixes `EventFrame` into its stall key, so the
+  10 s tutorial stall stop never fires (sent to B215); reset `GameInput.DroppedTapScan` in `RealDataIsolation`.
 - **B100 kilika-flora** (37ac64f7), from its review (`.scratch/landed/kilika-flora/REVIEW.md`):
   1. genk00 #91 (axis share .637, band share .136) still counts as a made floor: one real ground part gets no grass.
   2. The town gate `IsNaturalRoom` now calls bika03, guad06, mcfr13, ptkl06, ptkl16, nagi00 (Calm Lands) and mcfr00
