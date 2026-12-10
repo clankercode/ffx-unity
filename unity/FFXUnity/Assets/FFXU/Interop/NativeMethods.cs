@@ -271,6 +271,10 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_classic_character_points(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] buf, uint cap);
 
+        /// <summary>Lane B208: a model's per-strand PS2 cloth parameters as JSON.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_classic_cloth_params(IntPtr g, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] buf, uint cap);
+
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_classic_dev_saves(IntPtr g, out Buffer result);
 

@@ -330,16 +330,16 @@ namespace FFXU.Tests.EditMode
         }
 
         /// <summary>One frame through the Burst job, as ClothView steps it.</summary>
-        private static void JobStep(ClothFallback.State st, float dt, bool snap = false, bool reentry = false, uint update = 0)
+        private static void JobStep(ClothFallback.State st, float dt, bool snap = false, bool reentry = false, uint update = 0, int room = 0)
         {
             var results = new List<ClothFallbackJob.Result>();
-            ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear();
+            ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
             Assert.IsTrue(ClothFallback.PoseNow(st));
             bool start = snap || !st.Running || !st.HasSkinPrev;
-            ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(dt); ClothFallbackJob.BatchStart.Add(start);
-            ClothFallbackJob.Run(results);
+            ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(dt); ClothFallbackJob.BatchStart.Add(start); ClothFallbackJob.BatchFresh.Add(reentry);
+            ClothFallbackJob.Run(results, update, room);
             Assert.AreEqual(0, results[0].Status & ClothFallbackJob.SkinBad);
-            ClothFallback.AfterJob(st, results[0], start, update, reentry);
+            ClothFallback.AfterJob(st, results[0], start, update, reentry, room);
         }
 
         /// <summary>
@@ -651,13 +651,14 @@ namespace FFXU.Tests.EditMode
             var results = new List<ClothFallbackJob.Result>();
             void Frame(int f)
             {
-                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear();
+                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
                 for (int k = 0; k < states.Count; k++)
                 {
                     bones[k].position = new Vector3(k * 10f + Mathf.Sin(f * 0.1f), 0f, 0f);
                     ClothFallback.PoseNow(states[k]);
                     ClothFallbackJob.Batch.Add(states[k]); ClothFallbackJob.BatchDt.Add(1f / 60f);
                     ClothFallbackJob.BatchStart.Add(!states[k].Running);
+                    ClothFallbackJob.BatchFresh.Add(false);
                 }
                 ClothFallbackJob.Run(results);
                 for (int k = 0; k < states.Count; k++) ClothFallback.AfterJob(states[k], results[k], ClothFallbackJob.BatchStart[k], 0);
@@ -788,7 +789,9 @@ namespace FFXU.Tests.EditMode
                         fallbacks++;
                         free += topo.Free;
                         // edge lengths in bind units: welded pairs (left out of the stretch measure) and the shortest real edge
-                        for (int e = 0; e < topo.EdgeLen.Length; e++)
+                        // (skip StitchEdges appended at the tail: those are deliberate seam welds across UV/normal splits)
+                        int meshEdges = topo.EdgeLen.Length - topo.StitchEdges;
+                        for (int e = 0; e < meshEdges; e++)
                         {
                             if (topo.Pinned[topo.EdgeA[e]] && topo.Pinned[topo.EdgeB[e]]) continue;
                             edges++;
@@ -921,10 +924,10 @@ namespace FFXU.Tests.EditMode
 
                 // restart in a new room (room 2) ignores HasGame from room 1 even within the 3-update grace
                 var results = new List<ClothFallbackJob.Result>();
-                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear();
+                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
                 Assert.IsTrue(ClothFallback.PoseNow(st));
-                ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(1f / 60f); ClothFallbackJob.BatchStart.Add(true);
-                ClothFallbackJob.Run(results);
+                ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(1f / 60f); ClothFallbackJob.BatchStart.Add(true); ClothFallbackJob.BatchFresh.Add(false);
+                ClothFallbackJob.Run(results, update: 11, room: 2);
                 ClothFallback.AfterJob(st, results[0], true, update: 11, fresh: false, room: 2);
                 Assert.IsFalse(st.StartedFromGame, "texels recorded in room 1 must not seed room 2");
             }
@@ -957,6 +960,196 @@ namespace FFXU.Tests.EditMode
                 prevCur = c;
             }
             Assert.That(Vector3.Distance(prevCur, gamePos), Is.LessThan(1e-4f), "final handoff update ends at exact game cloth position (k=0)");
+        }
+
+        /// <summary>
+        /// B208 Root Cause A: a strip split across UV/normal seams (coincident 0-gap and narrow 0.04-gap boundaries)
+        /// stitches back to the pinned root instead of auto-pinning each sub-component in mid-air.
+        /// </summary>
+        [Test]
+        public void SeamStitchingEliminatesMidAirAutoPins()
+        {
+            // Three disconnected 2x2 quads along z:
+            //   quad 0: z = 0..1 (row 0 pinned)
+            //   quad 1: z = 1..2 (coincident seam at z=1, unpinned)
+            //   quad 2: z = 2.04..3.04 (0.04 bind-unit gap at z=2, unpinned)
+            var verts = new List<Vector3>
+            {
+                new(0, 0, 0), new(1, 0, 0), new(0, 0, 1), new(1, 0, 1),
+                new(0, 0, 1), new(1, 0, 1), new(0, 0, 2), new(1, 0, 2),
+                new(0, 0, 2.04f), new(1, 0, 2.04f), new(0, 0, 3.04f), new(1, 0, 3.04f),
+            };
+            var u = new List<float>();
+            var red = new List<float>();
+            var weights = new BoneWeight[verts.Count];
+            for (int i = 0; i < verts.Count; i++)
+            {
+                u.Add(10 + i);
+                red.Add(i < 2 ? 0.2f : 1f);
+                weights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int>
+            {
+                0, 2, 1, 1, 2, 3,
+                4, 6, 5, 5, 6, 7,
+                8, 10, 9, 9, 10, 11,
+            };
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, verts.Count, null);
+            Assert.IsNotNull(t);
+            Assert.AreEqual(0, t!.AutoPins, "stitched seams should leave zero auto-pinned sub-components");
+            Assert.That(t.StitchEdges, Is.GreaterThanOrEqualTo(3), "both coincident and narrow-gap seams stitched");
+            var st = Rig(t, out _);
+            for (int f = 0; f < 120; f++) Step(st, 1f / 60f);
+            // The far tip (z=3.04 in bind) must hang down below y = -2 instead of staying frozen at y = 0.
+            Assert.That(st.X[10].y, Is.LessThan(-2f), $"far seam-stitched tip hangs: {st.X[10]}");
+            Assert.That(st.X[11].y, Is.LessThan(-2f), $"far seam-stitched tip hangs: {st.X[11]}");
+        }
+
+        /// <summary>
+        /// B208 Root Cause B: a cloth part with only Max-distance rods (CompressStiffness = 0, like Yuna's sleeves)
+        /// collapses/folds downward when its pinned edge hangs vertically, instead of locking as a rigid fin.
+        /// </summary>
+        [Test]
+        public void ZeroCompressionStiffnessLetsVerticalSleeveFold()
+        {
+            // Sheet with pinned edge along a vertical arm (x = 0, y = 0..-3) and fabric sticking out along +z (0..3).
+            int w = 4, h = 4;
+            var verts = new List<Vector3>();
+            var u = new List<float>();
+            var red = new List<float>();
+            var weights = new BoneWeight[w * h];
+            for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+            {
+                verts.Add(new Vector3(0f, -c, r));
+                u.Add(10 + r * w + c);
+                red.Add(r == 0 ? 0.2f : 1f);
+                weights[r * w + c] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+            }
+            var tris = new List<int>();
+            for (int r = 0; r + 1 < h; r++)
+            for (int c = 0; c + 1 < w; c++)
+            {
+                int a = r * w + c, b = a + 1, d = a + w, e = d + 1;
+                tris.Add(a); tris.Add(d); tris.Add(b);
+                tris.Add(b); tris.Add(d); tris.Add(e);
+            }
+            var t = ClothFallback.Build(verts, u, red, tris, weights, 10, w * h, null);
+            Assert.IsNotNull(t);
+
+            var rigid = Rig(t!, out _);
+            rigid.Params = ClothFallback.ClothParams.Default;
+            var maxOnly = Rig(t!, out _);
+            var maxP = ClothFallback.ClothParams.Default;
+            maxP.CompressStiffness = 0f;
+            maxOnly.Params = maxP;
+            for (int f = 0; f < 120; f++) { Step(rigid, 1f / 60f); Step(maxOnly, 1f / 60f); }
+            // Look at the top-outer corner (r=3, c=0): with CompressStiffness=0 it drops significantly lower and closer to the arm (smaller z).
+            int tip = 3 * w;
+            TestContext.WriteLine($"rigid tip={rigid.X[tip]} vs maxOnly tip={maxOnly.X[tip]}");
+            Assert.That(maxOnly.X[tip].y, Is.LessThan(rigid.X[tip].y - 0.5f), "Max-only sleeve hangs lower than rigid-compression sleeve");
+            Assert.That(maxOnly.X[tip].z, Is.LessThan(rigid.X[tip].z - 0.3f), "Max-only sleeve folds closer to the arm");
+        }
+
+        /// <summary>
+        /// B208 Root Cause C: per-part .chr strand parameters (damping, gravity, max/min/fix rods, anchors, fixed ratio)
+        /// map into distinct ClothParams and produce visibly different drape (free sleeve vs anchored skirt).
+        /// </summary>
+        [Test]
+        public void PerPartStrandParamsControlDampingGravityAndSkinRetention()
+        {
+            var sleeveStrand = new FFXU.Interop.ClothStrandParam
+            {
+                model = 0, strand = 0, gravity = 1000f, damping = 0.25f,
+                fixedPts = 14, totalPts = 41, anchors = 0, collisions = 0,
+                maxRods = 66, minRods = 0, fixRods = 0,
+            };
+            var skirtStrand = new FFXU.Interop.ClothStrandParam
+            {
+                model = 2, strand = 14, gravity = 1000f, damping = 0.20f,
+                fixedPts = 17, totalPts = 36, anchors = 17, collisions = 0,
+                maxRods = 52, minRods = 0, fixRods = 0,
+            };
+            var sleeveP = ClothFallback.ClothParams.FromStrand(sleeveStrand);
+            var skirtP = ClothFallback.ClothParams.FromStrand(skirtStrand);
+            Assert.AreEqual(0f, sleeveP.CompressStiffness, 1e-5f, "Max-only sleeve has zero compression stiffness");
+            Assert.AreEqual(0f, sleeveP.SkinRetention, 1e-5f, "unanchored sleeve has zero skin retention");
+            Assert.That(skirtP.SkinRetention, Is.GreaterThan(0.5f), "anchored skirt keeps strong skin retention");
+            Assert.That(sleeveP.FollowDamping, Is.GreaterThan(30f), "damping=0.25 at 30 Hz produces high follow damping");
+
+            var t = Sheet(4, 5);
+            var stSleeve = Rig(t, out _); stSleeve.Params = sleeveP;
+            var stSkirt = Rig(t, out _); stSkirt.Params = skirtP;
+            for (int f = 0; f < 120; f++) { Step(stSleeve, 1f / 60f); Step(stSkirt, 1f / 60f); }
+            float sleeveDist = Vector3.Distance(stSleeve.X[t.Count - 1], stSleeve.Skin[t.Count - 1]);
+            float skirtDist = Vector3.Distance(stSkirt.X[t.Count - 1], stSkirt.Skin[t.Count - 1]);
+            TestContext.WriteLine($"sleeve tip drift={sleeveDist:F2}, skirt tip drift={skirtDist:F2}");
+            Assert.That(skirtDist, Is.LessThan(sleeveDist * 0.6f), "anchored skirt stays closer to skinned pose than free sleeve");
+        }
+
+        /// <summary>
+        /// B208 Deliverable 3: the 36-step Start settle runs inside Burst StepJob (both from-skin and from-game),
+        /// matches managed ClothFallback.Start within 1e-3, allocates 0 B when warm, and settles 40 surfaces quickly.
+        /// </summary>
+        [Test]
+        public void BurstStartSettleMatchesManagedStartAndRunsFast()
+        {
+            var t = Sheet(6, 7);
+            var cap = new ClothFallback.Capsule(0, new Vector3(-2f, -4f, 1.5f), new Vector3(8f, -4f, 1.5f), 1.1f);
+            var ps = new ClothFallback.ClothParams { FollowDamping = 40f, TerminalGravity = 80f, AirDamping = 0.6f, CompressStiffness = 0f, SkinRetention = 0.25f };
+            var managed = Rig(t, out var boneA, new[] { cap }); managed.Params = ps;
+            var burst = Rig(t, out var boneB, new[] { cap }); burst.Params = ps;
+            boneA.position = boneB.position = new Vector3(3f, 2f, -1f);
+            boneA.rotation = boneB.rotation = Quaternion.Euler(10f, 35f, -5f);
+
+            // 1) 36-step from-skin settle
+            Step(managed, 1f / 60f, snap: true);
+            JobStep(burst, 1f / 60f, snap: true);
+            float diffSkin = 0f;
+            for (int i = 0; i < t.Count; i++) diffSkin = Mathf.Max(diffSkin, Vector3.Distance(managed.X[i], burst.X[i]));
+            TestContext.WriteLine($"Start from-skin max diff: {diffSkin:E2}");
+            Assert.That(diffSkin, Is.LessThan(1e-3f), "Burst 36-step settle matches managed Start");
+
+            // 2) 4-step from-game settle
+            var gCur = new Vector4[t.Count];
+            for (int i = 0; i < t.Count; i++) gCur[i] = new Vector4(managed.X[i].x + 0.3f, managed.X[i].y - 0.2f, managed.X[i].z, 1f);
+            managed.GameCur = (Vector4[])gCur.Clone(); managed.HasGame = true; managed.GameUpdate = 50; managed.GameRoom = 1;
+            burst.GameCur = (Vector4[])gCur.Clone(); burst.HasGame = true; burst.GameUpdate = 50; burst.GameRoom = 1;
+            Assert.IsTrue(ClothFallback.SkinNow(managed));
+            ClothFallback.Advance(managed, 1f / 60f, snap: true, update: 51, gameGap: 3, room: 1);
+            JobStep(burst, 1f / 60f, snap: true, reentry: false, update: 51, room: 1);
+            Assert.IsTrue(managed.StartedFromGame && burst.StartedFromGame);
+            float diffGame = 0f;
+            for (int i = 0; i < t.Count; i++) diffGame = Mathf.Max(diffGame, Vector3.Distance(managed.X[i], burst.X[i]));
+            TestContext.WriteLine($"Start from-game max diff: {diffGame:E2}");
+            Assert.That(diffGame, Is.LessThan(1e-3f), "Burst 4-step from-game settle matches managed Start");
+
+            // 3) 40-surface cut settle timing & 0 B GC when warm
+            var states = new List<ClothFallback.State>();
+            for (int k = 0; k < 40; k++) { var s = Rig(Sheet(8, 9), out _); s.Params = ps; states.Add(s); }
+            var results = new List<ClothFallbackJob.Result>();
+            void CutFrame()
+            {
+                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
+                for (int k = 0; k < states.Count; k++)
+                {
+                    ClothFallback.PoseNow(states[k]);
+                    ClothFallbackJob.Batch.Add(states[k]); ClothFallbackJob.BatchDt.Add(0f);
+                    ClothFallbackJob.BatchStart.Add(true); ClothFallbackJob.BatchFresh.Add(true);
+                }
+                ClothFallbackJob.Run(results, 0, 0);
+                for (int k = 0; k < states.Count; k++) ClothFallback.AfterJob(states[k], results[k], true, 0, true, 0);
+            }
+            for (int w = 0; w < 3; w++) CutFrame();
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            const int Runs = 10;
+            for (int r = 0; r < Runs; r++) CutFrame();
+            double avgMs = sw.Elapsed.TotalMilliseconds / Runs;
+            long alloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            TestContext.WriteLine($"40 surfaces 36-step Burst Start settle: {avgMs:F3} ms/cut, {alloc} B allocated over {Runs} cuts");
+            Assert.AreEqual(0, alloc, "0 B GC during Burst cut settles");
+            Assert.That(avgMs, Is.LessThan(25.0), "40-surface Burst cut settle runs fast");
         }
     }
 }
