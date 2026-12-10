@@ -24,6 +24,41 @@ namespace FFXU.Runtime.Media
         /// <summary>True while a movie is open (playing or waiting for a skip to finish).</summary>
         public bool IsActive => _active != null;
         public bool PictureVisible => _visible;
+        /// <summary>Lane B223, for the checks and the trace: the open movie's decoder, its stock file's import and
+        /// the moments of its picture, in seconds from the movie's begin (-1: not yet).</summary>
+        internal bool DecoderPrepared => _video != null && _video.isPrepared;
+        internal long DecoderFrame => _video != null ? _video.frame : -1;
+        internal bool DecoderPlaying => _video != null && _video.isPlaying;
+        internal bool Failed => _failed;
+        internal bool Skipping => _skipping;
+        internal double OpenFor => _active != null ? Math.Max(0, Time.realtimeSinceStartupAsDouble - _openedAt) : 0;
+        /// <summary>Seconds the stock movie's import took (-1: not asked, still running, or none was needed).</summary>
+        internal double StockTook => _stockTook;
+        /// <summary>Seconds the stock movie's import has been running for (0 when none does).</summary>
+        internal double StockRunningFor => _stock != null && !_stock.IsCompleted
+            ? Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt) : 0;
+        internal double PreparedAfter => _preparedAfter;
+        internal double PictureAfter => _pictureAfter;
+        /// <summary>How long a movie may stay without its picture before the view says so in the log.</summary>
+        internal const double LatePictureSeconds = 1;
+
+        /// <summary>The way to the picture so far, each stage in seconds from the movie's begin.</summary>
+        internal string Stages() =>
+            FormattableString.Invariant($"the stock file {(_stockTook >= 0 ? $"came after {_stockTook:F2} s" : StockRunningFor > 0 ? $"still importing after {StockRunningFor:F2} s" : "not asked for")}, ")
+            + FormattableString.Invariant($"the decoder {(DecoderPrepared ? $"ready at {_preparedAfter:F2} s" : _prepareDeadline > 0 ? "preparing" : "not asked to prepare")}, ")
+            + FormattableString.Invariant($"decoder frame {DecoderFrame}");
+
+        /// <summary>The thread pool's free workers and its size, for the log.</summary>
+        internal static string ThreadPoolWorkers()
+        {
+            System.Threading.ThreadPool.GetAvailableThreads(out int workers, out _);
+            System.Threading.ThreadPool.GetMaxThreads(out int max, out _);
+            return $"thread pool {workers} of {max} workers free";
+        }
+
+        /// <summary>The stock file's import in two parts, in seconds: the wait for a thread-pool worker and the read
+        /// (-1 while either is not over).</summary>
+        internal (double Waited, double Read) StockParts => (_stockWait, _stockRead);
         /// <summary>A game movie is open (playing, skipped or ending, until the game closes its player): lane B148's load
         /// skips it and waits for it to close first.</summary>
         internal bool Playing => _active != null;
@@ -78,6 +113,11 @@ namespace FFXU.Runtime.Media
         private int _revision = -1;
         private readonly SeekGate _seek = new();
         private double _prepareDeadline;
+        // lane B223 (movie-black): when the open movie began, when its stock file was asked for and came, and when
+        // the decoder was ready and the picture first showed (seconds from the begin): the trace and the checks
+        // name the slow stage, where the owner's log of a movie that stayed black named none
+        private double _openedAt, _stockAt, _stockTook = -1, _preparedAfter = -1, _pictureAfter = -1;
+        private double _stockWait, _stockRead;
         private double _traceAt;
         private double _endedAt;
         private readonly FadeRing _fades = new();
@@ -277,6 +317,7 @@ namespace FFXU.Runtime.Media
                     Close();
                     _active = e;
                     _revision = -1;
+                    _openedAt = Time.realtimeSinceStartupAsDouble;
                     Debug.Log($"ffx: movies: opened {e.name} (open {e.seq})");
                 }
                 else if (!e.opened && e.player == _active?.player) Close();
@@ -286,8 +327,8 @@ namespace FFXU.Runtime.Media
             var state = Playback;
             if ((GameSettings.Flag("selftest-movie") || GameSettings.Flag("movie-trace")) && Time.realtimeSinceStartupAsDouble > _traceAt)
             {
-                _traceAt = Time.realtimeSinceStartupAsDouble + 2;
-                Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} open={state.seq}/{_active.seq} id={state.id} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} skip pending={state.skip_pending} applied={state.skip_applied} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible} behind={HeardBehind * 1000:F0}ms");
+                _traceAt = Time.realtimeSinceStartupAsDouble + 1;
+                Debug.Log($"ffx: movie trace: native player={state.player:x}/{_active.player:x} open={state.seq}/{_active.seq} id={state.id} frame={state.frame} playing={state.playing} paused={state.paused} ended={state.ended} skip pending={state.skip_pending} applied={state.skip_applied} unity prepared={_video.isPrepared} frame={_video.frame} playing={_video.isPlaying} visible={_visible} behind={HeardBehind * 1000:F0}ms; open {OpenFor:F1} s ago; {Stages()}; {ThreadPoolWorkers()}");
             }
             double clock = Time.realtimeSinceStartupAsDouble;
             if (GoneFromGame(_active.player, _active.seq, state.player, state.seq, ref _goneSince, clock))
@@ -370,6 +411,9 @@ namespace FFXU.Runtime.Media
                 string? path = _stock.IsCompletedSuccessfully ? _stock.Result : null;
                 string why = _stock.Exception?.GetBaseException().Message ?? "the cache has no file";
                 _stock = null;
+                _stockTook = Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt);
+            if (_stockTook >= LatePictureSeconds)
+                Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: its stock file came after {_stockTook:F1} s ({(_stockWait >= 0 ? $"{_stockWait:F1} s waiting for a worker" : "?")}, {(_stockRead >= 0 ? $"{_stockRead:F1} s reading" : "?")}; {ThreadPoolWorkers()})"));
                 if (_replacement == null)
                 {
                     if (path != null && File.Exists(path)) Prepare(null, path, false);
@@ -383,6 +427,7 @@ namespace FFXU.Runtime.Media
             if (!_video.isPrepared && _prepareDeadline > 0 && Time.realtimeSinceStartupAsDouble >= _prepareDeadline)
                 OnError(_video, "decoder did not prepare within 10 seconds");
             if (_failed || !_video.isPrepared || !state.playing) return;
+            if (_preparedAfter < 0) _preparedAfter = clock - _openedAt;
             bool paused = state.paused || host?.View.Current?.World.Paused == true || game.IsPaused;
             // The stock movie's sound comes through the game's mix (the native queue, the time-stretch, Unity's DSP
             // buffer): the heard sound is the picture's clock (B18), so lip-sync holds by construction whatever the
@@ -557,6 +602,7 @@ namespace FFXU.Runtime.Media
                     _clipRecorder.Capture(_image.image, shownTime, sourceFrame, generated, false, now);
                 }
                 _back.style.display = DisplayStyle.Flex;
+                if (!_visible) FirstPicture(clock);
                 _visible = true;
                 // the game's fade follows its frame; shown at the picture's moment (behind it, the heard sound's clock), so a
                 // fade-out never darkens before its frames
@@ -807,10 +853,34 @@ namespace FFXU.Runtime.Media
             }
         }
 
+        /// <summary>The movie's first picture, <paramref name="clock"/> now (lane B223): said in the log when it came late,
+        /// with the stage that took the time; with <c>--movie-trace</c> always.</summary>
+        private void FirstPicture(double clock)
+        {
+            _pictureAfter = clock - _openedAt;
+            bool trace = GameSettings.Flag("movie-trace") || GameSettings.Flag("selftest-movie");
+            if (_pictureAfter >= LatePictureSeconds)
+                Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: the picture came {_pictureAfter:F1} s after the movie began ({Stages()})"));
+            else if (trace)
+                Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName}: the picture came {_pictureAfter:F2} s after the movie began ({Stages()})"));
+        }
+
         private void ImportStock()
         {
             if (_stock != null || _game == null || _active == null) return;
-            _stock = _game.ImportMovie(_active.name);
+            _stockAt = Time.realtimeSinceStartupAsDouble;
+            _stockTook = _stockWait = _stockRead = -1;
+            var game = _game;
+            string name = _active.name;
+            _stock = Task.Run(() =>
+            {
+                // lane B223: how long the work waited for a thread-pool worker, and how long the read itself took
+                _stockWait = Time.realtimeSinceStartupAsDouble - _stockAt;
+                double began = Time.realtimeSinceStartupAsDouble;
+                string path = game.ImportMovieNow(name);
+                _stockRead = Time.realtimeSinceStartupAsDouble - began;
+                return path;
+            });
         }
 
         private void Prepare(VideoClip? clip, string? path, bool sound)
@@ -907,6 +977,7 @@ namespace FFXU.Runtime.Media
             _failed = _requested = _skipping = false;
             _endedAt = _tailUntil = 0;
             _goneSince = _stoppedSince = -1;
+            _stockTook = _preparedAfter = _pictureAfter = -1;
             _fades.Clear();
             Playback = new MoviePlayback();
         }

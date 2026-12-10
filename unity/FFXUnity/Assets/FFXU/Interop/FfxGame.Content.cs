@@ -175,7 +175,10 @@ namespace FFXU.Interop
         /// <summary>Extracts a stock movie to the classic cache on a worker; the task faults with the native
         /// reason (library not open, invalid name, not in the archive, cache not writable).</summary>
         public System.Threading.Tasks.Task<string> ImportMovie(string name) => System.Threading.Tasks.Task.Run(
-            () => ReadText((b, n) => ffxu_import_movie(name, b, n)));
+            () => ImportMovieNow(name));
+        /// <summary><see cref="ImportMovie"/>'s work on the calling thread (lane B223: the movie view times the wait for
+        /// a worker apart from the read).</summary>
+        public string ImportMovieNow(string name) => ReadText((b, n) => ffxu_import_movie(name, b, n));
         public MoviePlayback MovieState() => Parse<MoviePlayback>(ReadText((b, n) => ffxu_movie_state(_game, b, n)));
         public double AudioMixLevel() => ffxu_audio_mix_level(_game);
         public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
