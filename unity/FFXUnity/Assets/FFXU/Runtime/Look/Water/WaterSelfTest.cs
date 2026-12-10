@@ -264,6 +264,9 @@ namespace FFXU.Runtime.Looks.Water
                 why = Mirrored(runtime);
                 if (why != null) { Finish(false, "Clear with reflections: " + why); yield break; }
                 Log(FormattableString.Invariant($"reflections: mirror {runtime.MirrorSize.x}x{runtime.MirrorSize.y}, the game's mirrored parts {runtime.MirroredParts} (hidden {runtime.MirroredHidden})"));
+                string? globalsFail = null;
+                yield return ProbeMirrorGlobals(runtime, e => globalsFail = e);
+                if (globalsFail != null) { Finish(false, "mirror globals: " + globalsFail); yield break; }
             }
             // F7: the live look (the setting stays on reflections)
             runtime.Override = null;
@@ -322,6 +325,12 @@ namespace FFXU.Runtime.Looks.Water
             int clip = GameSettings.Int("water-clip", 0);
             if (_dir != null)
             {
+                bool holdShots = GameSettings.Flag("water-shots-hold");
+                if (holdShots)
+                {
+                    host.View.HoldAtCurrent();
+                    yield return Frames(3, "hold-shots");
+                }
                 for (int ci = 0; ci < Math.Max(1, cams.Count); ci++)
                 {
                     if (ci > 0) world.CloseUp = cams[ci];
@@ -330,7 +339,7 @@ namespace FFXU.Runtime.Looks.Water
                         bool main = o.Name == Options[0].Name || o.Name == Options[3].Name;
                         if (ci > 0 && !main) continue;
                         Use(runtime, o);
-                        yield return Seconds(ci > 0 ? .3 : .6, "shot-" + o.Name);
+                        yield return holdShots ? Frames(4, "shot-" + o.Name) : Seconds(ci > 0 ? .3 : .6, "shot-" + o.Name);
                         yield return Shot(ci == 0 ? o.Name : $"{o.Name}-cam{ci + 1}");
                         if (clip > 0 && ci == 0) yield return Record(o.Name, clip);
                     }
@@ -339,9 +348,10 @@ namespace FFXU.Runtime.Looks.Water
                 foreach (var o in Views)
                 {
                     Use(runtime, o);
-                    yield return Seconds(.3, "shot-" + o.Name);
+                    yield return holdShots ? Frames(3, "shot-" + o.Name) : Seconds(.3, "shot-" + o.Name);
                     yield return Shot(o.Name);
                 }
+                if (holdShots) GameStateView.Frozen = false;
                 runtime.DebugView = 0;
             }
 
@@ -350,6 +360,51 @@ namespace FFXU.Runtime.Looks.Water
             if (cost > 0) yield return Cost(runtime, cost);
             Finish(true, "water: switch" + (f7Checked ? ", F7" : "") + ", x1/x2/x4" + (visChecked ? ", visibility" : "")
                 + (_dir != null ? ", pictures" : "") + (cost > 0 ? ", cost" : ""));
+        }
+
+        // ---- lane B204: live GPU verification of MirrorPass per-camera globals ---------------------------------------
+
+        private IEnumerator ProbeMirrorGlobals(WaterRuntime r, Action<string> fail)
+        {
+            var cam = StateView3D.ClassicCamera;
+            if (cam == null) yield break;
+            Vector4[]? sample = null;
+            if (!r.RequestMirrorGlobalsProbe(v => sample = v)) yield break;
+            for (int f = 0; f < 30 && sample == null; f++)
+            {
+                Progress("mirror-globals");
+                yield return null;
+            }
+            if (sample == null || sample.Length < 4)
+            {
+                fail("mirror globals probe readback timed out");
+                yield break;
+            }
+            var scaled = sample[0];
+            var screen = sample[1];
+            var p2 = sample[2]; // (projSign, near, mipBiasX, orthoW)
+            var p3 = sample[3]; // (timeY, zbZ, zbW, mipBiasY)
+            var expectedSize = r.MirrorSize;
+            float expectedSign = SystemInfo.graphicsUVStartsAtTop ? -1f : 1f;
+            var expectedZb = OffscreenCameraGlobals.ZBufferParamsOf(cam.nearClipPlane, cam.farClipPlane, SystemInfo.usesReversedZBuffer);
+            Log(FormattableString.Invariant(
+                $"mirror globals: scaled={scaled.x:F0}x{scaled.y:F0} screen={screen.x:F0}x{screen.y:F0} expected={expectedSize.x}x{expectedSize.y} projSign={p2.x:F1} near={p2.y:F3} mipBias=({p2.z:F2},{p3.w:F2}) ortho={p2.w:F1} zb=({p3.y:F4},{p3.z:F4}) time={p3.x:F2}"));
+            var errs = new List<string>();
+            if (Mathf.Abs(scaled.x - expectedSize.x) > 0.5f || Mathf.Abs(scaled.y - expectedSize.y) > 0.5f)
+                errs.Add(FormattableString.Invariant($"_ScaledScreenParams {scaled.x:F0}x{scaled.y:F0} != {expectedSize.x}x{expectedSize.y}"));
+            if (Mathf.Abs(screen.x - expectedSize.x) > 0.5f || Mathf.Abs(screen.y - expectedSize.y) > 0.5f)
+                errs.Add(FormattableString.Invariant($"_ScreenParams {screen.x:F0}x{screen.y:F0} != {expectedSize.x}x{expectedSize.y}"));
+            if (Mathf.Abs(p2.x - expectedSign) > 0.1f)
+                errs.Add(FormattableString.Invariant($"_ProjectionParams.x {p2.x:F1} != {expectedSign:F1}"));
+            if (Mathf.Abs(p2.y - cam.nearClipPlane) > 0.05f)
+                errs.Add(FormattableString.Invariant($"_ProjectionParams.y {p2.y:F3} != {cam.nearClipPlane:F3}"));
+            if (Mathf.Abs(p2.z) > 0.01f || Mathf.Abs(p3.w - 1f) > 0.01f)
+                errs.Add(FormattableString.Invariant($"_GlobalMipBias ({p2.z:F2},{p3.w:F2}) != (0,1)"));
+            if (Mathf.Abs(p2.w) > 0.01f)
+                errs.Add(FormattableString.Invariant($"unity_OrthoParams.w {p2.w:F2} != 0"));
+            if (Mathf.Abs(p3.y - expectedZb.z) > 0.01f || Mathf.Abs(p3.z - expectedZb.w) > 0.01f)
+                errs.Add(FormattableString.Invariant($"_ZBufferParams.zw ({p3.y:F4},{p3.z:F4}) != ({expectedZb.z:F4},{expectedZb.w:F4})"));
+            if (errs.Count > 0) fail(string.Join("; ", errs));
         }
 
         // ---- lane B127: the visibility test, live --------------------------------------------------------------------
