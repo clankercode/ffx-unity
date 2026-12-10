@@ -42,6 +42,15 @@ case "$command" in
         FFX_RUST_DIR="$("$repo/tools/ffx-rust-source.sh" --write-config)"
         export FFX_RUST_DIR
         take_build_lock
+        # Cargo locks the shared target only while it compiles; a test run then executes (and re-executes) the
+        # built files for minutes. A second checkout's build in that window replaced a test binary and an rlib
+        # under release 123 twice (2026-12-10). Hold the target for the whole build/clippy/test run.
+        mkdir -p "$CARGO_TARGET_DIR"
+        exec 8> "$CARGO_TARGET_DIR/.ffxu-target.lock"
+        if ! flock -n 8; then
+            printf 'native: waiting for the shared Cargo target (another checkout is building or testing)\n' >&2
+            flock 8
+        fi
         own_crates_newest
         ;;
 esac
