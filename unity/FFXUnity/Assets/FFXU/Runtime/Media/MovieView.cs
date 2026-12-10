@@ -148,6 +148,12 @@ namespace FFXU.Runtime.Media
         /// file cannot be decoded is: the game goes on, nobody looks at a black screen.</summary>
         internal const double NoPictureLimit = 10;
         private const double SayAfter = 3, SayEvery = 5;
+        /// <summary>The self-check's faults (<c>--movie-import-delay</c>, <c>--movie-no-watch</c>,
+        /// <c>--movie-hold-first-frame</c>; <c>docs/dev-tools.md</c>, <c>--selftest-movie-close</c>) act only in a run of
+        /// that check: never in a player's own run, whatever its command line says (lane B223's review).</summary>
+        private static readonly bool CloseCheck = GameSettings.Flag("selftest-movie-close");
+        private static readonly double ImportDelay = CloseCheck ? GameSettings.Float("movie-import-delay", 0) : 0;
+        private static readonly double FirstFrameFault = CloseCheck ? GameSettings.Float("movie-hold-first-frame", 0) : 0;
         private string? _stockPath;
         /// <summary>Lane B223: the present source's picture has come (set in <see cref="FirstPicture"/>, cleared with the
         /// picture in <see cref="ClearPicture"/>): until then the movie is watched (<see cref="NoPictureWatch"/>).</summary>
@@ -467,8 +473,8 @@ namespace FFXU.Runtime.Media
             // without one is watched (NoPictureWatch); a hidden window is left alone (its picture is not wanted now)
             if (!_skipping && !_failed && state.playing && !_everPicture && BackgroundPower.State != WindowState.Hidden)
             {
-                var step = GameSettings.Flag("movie-no-watch") ? NoPictureStep.None
-                    : _watch.Tick(_stock != null || _retry != null, _video.isPrepared, _video.frame, clock);
+                var step = CloseCheck && GameSettings.Flag("movie-no-watch") ? NoPictureStep.None
+                    : _watch.Tick(_stock != null || _retry != null, _video.isPrepared, HoldsFirstFrame ? -1 : _video.frame, clock);
                 double into = _watch.Into;
                 if ((step & NoPictureStep.Say) != 0)
                     Debug.LogWarning($"ffx: movies: {MovieName}: no picture {into:F0} s into the movie ({Stages()}; the decoder {(DecoderPlaying ? "playing" : "stopped")})");
@@ -488,6 +494,14 @@ namespace FFXU.Runtime.Media
                 OnError(_video, "decoder did not prepare within 10 seconds");
             if (_failed || !_video.isPrepared || !state.playing) return;
             if (_preparedAfter < 0) _preparedAfter = clock - _openedAt;
+            // the self-check's stand-in for a decoder that is started and gives no first frame (--movie-hold-first-frame):
+            // started, as the watch counts it, and no frame (lane B223's review: the restart had never run live)
+            if (HoldsFirstFrame)
+            {
+                if (_video.isPlaying) _video.Pause();
+                if (_watch.StartedAt < 0) _watch.Started();
+                return;
+            }
             bool paused = state.paused || host?.View.Current?.World.Paused == true || game.IsPaused;
             // The stock movie's sound comes through the game's mix (the native queue, the time-stretch, Unity's DSP
             // buffer): the heard sound is the picture's clock (B18), so lip-sync holds by construction whatever the
@@ -1072,7 +1086,7 @@ namespace FFXU.Runtime.Media
         {
             var game = _game;
             string name = _active!.name;
-            double delay = GameSettings.Float("movie-import-delay", 0);
+            double delay = ImportDelay;
             return Task.Factory.StartNew(() =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -1081,6 +1095,11 @@ namespace FFXU.Runtime.Media
                 return new StockImport(path, Math.Max(0, clock.Elapsed.TotalSeconds - delay));
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
+
+        /// <summary>The self-check's stand-in for a decoder that gives no first frame (<c>--movie-hold-first-frame=S</c>):
+        /// from the decoder's start to S running seconds into the movie the view acts as if the decoder were started and
+        /// had no frame (the watch starts it again), then the decoder's frames show.</summary>
+        private bool HoldsFirstFrame => FirstFrameFault > 0 && !_everPicture && _watch.Into < FirstFrameFault;
 
         /// <summary>Stops the decoder and starts it again with what the open movie plays (<see cref="NoPictureWatch.SourceToStart"/>):
         /// the replacement (its clip or file, its own soundtrack as before), else the stock file. Lane B223's review: the
