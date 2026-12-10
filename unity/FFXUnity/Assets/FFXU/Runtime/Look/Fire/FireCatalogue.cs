@@ -221,6 +221,13 @@ namespace FFXU.Runtime.Looks.Fire
             HideOnly = hideOnly;
             ExpectedCount = expectedCount;
         }
+
+        /// <summary>
+        /// Lane B224: a candle is one flame on one wick, so every active entry is its own fire. The stacked-entry merge
+        /// (<see cref="FireCatalogue.StacksWith"/>) is for mirrored halves of one big fire (guad03's fireplace) and would
+        /// chain the 2.4 u apart wicks of a candelabra into one flame (guad06: 18 wicks, 6 fires).
+        /// </summary>
+        public bool OneFirePerEntry => Type == FireType.Candle;
     }
 
     /// <summary>
@@ -349,7 +356,8 @@ namespace FFXU.Runtime.Looks.Fire
             new FireRule("guad00", 1, FireType.Torch, expectedCount: 6),
             new FireRule("guad02", 0, FireType.Torch, expectedCount: 2),
             new FireRule("guad03", 3, FireType.TempleBrazier, expectedCount: 2),
-            new FireRule("guad06", 0, FireType.Torch, expectedCount: 18),
+            // guad06's Great Hall: six three-wick candelabra (18 entries 2.4 u apart); the game draws a small flame on each wick
+            new FireRule("guad06", 0, FireType.Candle, expectedCount: 18),
             new FireRule("guad07", 3, FireType.Torch, expectedCount: 2),
             new FireRule("guad07", 4, FireType.Torch, expectedCount: 2),
             new FireRule("guad07", 5, FireType.Torch, expectedCount: 4),
@@ -421,6 +429,18 @@ namespace FFXU.Runtime.Looks.Fire
             int idx = (int)type;
             return (uint)idx < (uint)Recipes.Length ? Recipes[idx] : default;
         }
+
+        /// <summary>Entries of one program closer than this (units) are halves of one fire, unless the rule says otherwise.</summary>
+        internal const float StackRadius = 3.0f;
+
+        /// <summary>
+        /// Lane B224: whether <paramref name="e"/> is a stacked/mirrored half of the earlier entry <paramref name="prev"/>
+        /// (same program, both active, within <see cref="StackRadius"/>), so the two share one Remastered fire. Never for
+        /// a rule that keeps one fire per entry (<see cref="FireRule.OneFirePerEntry"/>). One rule for the runtime and the census.
+        /// </summary>
+        internal static bool StacksWith(in FpEntry prev, in FpEntry e, in FireRule rule)
+            => !rule.OneFirePerEntry && prev.ProgIndex == e.ProgIndex && prev.IsActive && e.IsActive
+               && (prev.Pos - e.Pos).sqrMagnitude < StackRadius * StackRadius;
 
         internal static bool HasRoom(string levelKey) => !string.IsNullOrEmpty(levelKey) && ByLevel.ContainsKey(levelKey);
 
