@@ -1445,6 +1445,11 @@ and room). Grouped by cause; started lanes first.
 - **Carry the host heap fix** (the owner, 2026-12-04: "yes"): landed 37c7a0c (lane `heap-fix`, agy1), with the
   review's follow-ups in e1abb79.
 
+- **Classic subtitles the same as Remastered** (owner, 2026-12-10 13:5x: "the subtitles for classic view should be the
+  same as those for remastered view"). **Lane B216 `classic-subtitles`** (glm-5.4; brief
+  `docs/lanes/briefs/B216-classic-subtitles.md`): B200's heavy style, B154's band and B167's name gap apply in both
+  looks.
+
 ## Effects
 
 - **The opening's fire (lane B59 `intro-fire`): landed 1f23496** (owner check 58; Opus-high review fixed 1: the
