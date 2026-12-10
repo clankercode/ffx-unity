@@ -168,10 +168,10 @@ namespace FFXU.Runtime.SelfTests
             float pxH = wb.height * panelScale;
             Say($"size panel={wb.width:F1}x{wb.height:F1} px={pxW:F1}x{pxH:F1} scale={panelScale:F3} screen={Screen.width}x{Screen.height} look={look} map={s.World.Map} level={s.World.Level}");
 
-            if (Screen.height == 1080 && Mathf.Approximately(UserSettings.Current.UiScale, 1f))
+            if (Screen.width == 1920 && Screen.height == 1080 && Mathf.Approximately(UserSettings.Current.UiScale, 1f))
             {
-                if (pxH < 46f || pxH > 68f)
-                { Finish(false, $"chocobo height {pxH:F1} px at 1080p outside expected 48-64 px range"); yield break; }
+                if (pxH < 48f || pxH > 64f)
+                { Finish(false, $"chocobo height {pxH:F1} px at 1920x1080 outside expected 48-64 px range"); yield break; }
             }
 
             if (_shotDir.Length > 0) yield return CapturePng($"{_tag}-chocobo.png");
