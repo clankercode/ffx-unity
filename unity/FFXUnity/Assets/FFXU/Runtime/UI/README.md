@@ -66,6 +66,10 @@ is unfocused the skip holds (lane B215): nothing reaches the game then (B34
 and B61 keep it running), so the player's speed stands in, the notice says
 the skip waits, and the skip's speed and its Confirm taps return with the
 focus.
+The tutorial stall stop (10 s without a change in the tutorial's state) counts
+the running event's frame only while no window is open: the frame goes up every
+update an event runs, so with a window open only the state counts, and a
+tutorial line that never advances stops the skip (lane B215).
 
 ### The PC menu (lane B7)
 

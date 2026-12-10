@@ -654,6 +654,51 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ATutorialLineThatNeverAdvancesStallsThoughTheEventFrameRuns()
+        {
+            // The fault (lane B215, after lane B213's review of the self-test): the key hashed World.EventFrame,
+            // which goes up every update an event runs, so a stuck tutorial line always looked like progress and
+            // the 10 s stop never fired.
+            var skip = new CutsceneSkip();
+            double speed = 1.0, now = 0;
+            var snap = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
+            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            uint frame = 1000;
+            for (now = 0.5; now < CutsceneSkip.StallSeconds; now += 0.5)
+            {
+                snap.World.EventFrame = ++frame;
+                Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                    Is.EqualTo(CutsceneSkip.StopReason.None), $"at {now:F1} s");
+            }
+            now = CutsceneSkip.StallSeconds;
+            snap.World.EventFrame = ++frame;
+            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+            Assert.That(skip.Active, Is.False);
+            Assert.That(speed, Is.EqualTo(1.0));
+        }
+
+        [Test]
+        public void ASilentTutorialDemoIsNotAStall()
+        {
+            // No window open: the running event's frame is the only sign that a demonstration plays on.
+            var skip = new CutsceneSkip();
+            double speed = 1.0, now = 0;
+            var snap = TutorialGridSnapshot(100);
+            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            uint frame = 1000;
+            for (now = 0.5; now <= CutsceneSkip.StallSeconds * 3; now += 0.5)
+            {
+                snap.World.EventFrame = ++frame;
+                Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                    Is.EqualTo(CutsceneSkip.StopReason.None), $"at {now:F1} s");
+            }
+            Assert.That(skip.Active, Is.True);
+        }
+
+        [Test]
         public void TutorialGridCloseReturnsControlAndRestoresSpeed()
         {
             var skip = new CutsceneSkip();
