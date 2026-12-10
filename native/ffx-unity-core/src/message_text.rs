@@ -931,4 +931,4 @@ fn status_trace() -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests; // lane B219: its counting allocator is the crate's one #[global_allocator]

@@ -1492,6 +1492,28 @@ filters) across cutscene plans:
 - **`--selftest-petrify=party|monster|probe`** (`Runtime/SelfTests/PetrifySelfTest.cs`): enters a battle (`--battle=30,0,4` on `--devsave=45` for Djose Highroad's two Basilisks, or `--battle=6,0,0` on `--devsave=105` with Rikku/Lulu for monster petrify/shatter), verifies `ActorStoneLook` reads the game's HSV pass and Petrify status, captures wide and close-up Remastered and Classic pictures (`--petrify-shots=DIR`), checks Soft/Esuna cure clearing (`--petrify-cure`), checks `--petrify-speed=N` (e.g. `2` or `4`), and verifies Remastered `StoneCrumble` chunks + zero ragdolls on shatter (`--petrify-shatter`). `--no-petrify-look` disables B193 for before pictures. `BenchTest` also accepts `--bench-wait-petrify` with `--bench=battle --devsave=45 --battle=30,0,4` to start its 10 s VSync-off window once a party member is petrified.
 - Tests: `tools/unity.sh test EditMode "Battle|Status|Petrif|Material"`.
 
+## Repeat runs and the focus flap (`tools/repeat-run.sh`, `--focus-drop`; lane B212)
+
+`--media-menu-pause` failed now and then with "the Esc menu did not open (route OpenMenu)". Every failing run had
+`ffx: focus lost at frame N (Application.isFocused False)` one to three seconds before the Esc: the hidden window lost
+the desktop's focus at the movie's end. Two faults chained, both fixed. FFXU read its own keys before the focus a key
+press proves was settled, so the first Esc after the flap opened nothing (`GameHost.Focused` now settles it on the
+frame's first read, whoever reads first). And a self-test's virtual device added while Unity reported no focus arrived
+disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run with a `--selftest` flag).
+
+- `tools/repeat-run.sh [--windowed] [--name NAME] [--player SHA] [--timeout S] N -- <player args>` runs one self-check
+  N times on a test box and counts the verdicts from the logs (`.scratch/repeat/<name>.txt`; each run's line names the
+  player the box ran and says how often the focus was lost and regained). With `--player SHA` (the commit the player
+  was built from) a run on another player is failed and ends the batch: a run plays whatever player the lane's folder
+  on the box has, and this lane's first batches ran an old one after a sync that had failed unnoticed. A headless run
+  is muted, so a check that measures sound takes `--windowed` and `--audio`.
+- `--focus-drop` (a self-check that presses its keys through `SelfTestInput`): every press from all keys up first
+  takes the focus away, so each key is the first after a focus flap. That is the reproduction of this failure, on
+  demand where the real flap is not: `--selftest-movie --movie-natural --media-menu-pause --devsave=22 --audio
+  --focus-drop` failed 2 of 2 runs on a player without the fix ("the Esc menu did not open (route OpenMenu)") and
+  passed 3 of 3 with it; `--movie-speed-pause` and `--movie-owner-steps` failed the same way without it and pass
+  with it.
+
 ## Autosave chocobo indicator check (lane B217)
 
 - **Settings › Interface › Autosave indicator**: `Chocobo` (default, original procedural 10-frame chibi running chocobo sprite sheet), `Text` (`"Autosaving…"`), or `Off`. Command-line override for one run: `--autosave-indicator=chocobo|text|off` (pins the row; an unknown value is ignored). The sheet's pixels are drawn on a worker thread from start-up (~80 ms off the main thread) and the texture (mipmapped, trilinear) is made the first time the chocobo shows.
