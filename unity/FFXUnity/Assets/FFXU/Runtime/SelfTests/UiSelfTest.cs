@@ -95,7 +95,7 @@ namespace FFXU.Runtime.UI
             if (_shotDir == null) return;
             if (s.SphereGrid.Open) Shot("sphere-grid");
             if (s.Menus.BattleEnd.Open) Shot("battle-end");
-            if (now < ui.Flash.AutosaveUntil) Shot("autosave");
+            if (now < ui.Flash.AutosaveUntil && (ui.Autosave == null || ui.Autosave.FullyVisible)) Shot("autosave");
             if (s.Menus.SaveState is 0 or 0xa || ui.Flash.Shown == 0) return;
             bool load = s.Menus.SaveState is >= 0xb and <= 0x11;
             string root = load ? "load" : "save";

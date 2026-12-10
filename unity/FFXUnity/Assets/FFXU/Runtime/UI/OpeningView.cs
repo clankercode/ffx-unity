@@ -8,10 +8,13 @@ namespace FFXU.Runtime.UI
     {
         internal const int ProjectLogoMap = 0x15c;
         private const int NoticeLine = 0x1f9;
-        private readonly VisualElement _curtain, _notice, _autosave;
+        private readonly VisualElement _curtain, _notice;
+        private readonly AutosaveChocobo _autosave;
         private readonly Label _noticeText;
         private bool _finished, _revealed, _passedLogo;
         private double _noticeSince = -1, _nextNotice, _nextStart;
+
+        internal AutosaveChocobo Autosave => _autosave;
 
         internal OpeningView(VisualElement root)
         {
@@ -21,16 +24,16 @@ namespace FFXU.Runtime.UI
             root.Add(UiOrder.MarkFront(_curtain));
             _notice = Ui.Panel(_curtain, "opening-notice", 560); Ui.Center(_notice); _notice.style.top = Length.Percent(42);
             _noticeText = Ui.Label(_notice, "ui-copy");
-            _autosave = Ui.Panel(Ui.Safe(root), "autosave"); // lane B11
-            _autosave.style.right = 32; _autosave.style.bottom = 28;
-            Ui.Label(_autosave, "ui-copy", "Autosaving…");
+            _autosave = new AutosaveChocobo(root); // lane B11 / B217
             Ui.Show(_curtain, Paths.Game != null && !GameSettings.Flag("no-game"));
-            Ui.Show(_notice, false); Ui.Show(_autosave, false);
+            Ui.Show(_notice, false);
         }
+
+        internal void Dispose() => _autosave.Dispose();
 
         internal void Tick(GameHost host, FfxGame game, FlashScreens flash, double now)
         {
-            Ui.Show(_autosave, now < flash.AutosaveUntil);
+            _autosave.Tick(now, flash.AutosaveUntil);
             if (_revealed) return;
             var s = host.View.Current;
             if (s?.World.Map == ProjectLogoMap)
