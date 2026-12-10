@@ -59,6 +59,13 @@ and show it for about 1.5 s. Ctrl+Shift+Right skips a playing movie (via
 (×8) with a "Skipping…" notice until control returns, restoring the player's
 previous speed without overwriting saved settings; it stops before choices,
 name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
+A speed chosen by hand while it runs (the operations menu's Speed row, a
+mod's speed request, the developer panel's field) stays when the skip ends:
+those three tell the skip (`PauseView.NoteHandPickedSpeed`). While the window
+is unfocused the skip holds (lane B215): nothing reaches the game then (B34
+and B61 keep it running), so the player's speed stands in, the notice says
+the skip waits, and the skip's speed and its Confirm taps return with the
+focus.
 
 ### The PC menu (lane B7)
 
