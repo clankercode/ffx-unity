@@ -5,6 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **`fast_paths_battle_ab` fails on a loaded machine** (lead, 2026-12-10 17:1x, B219 post-land) → **lane B222
+  `battle-ab-load`** (Sonnet medium, started 17:1x). At load 85-87 on 32 cores it failed twice in a row. In run 1 the
+  control (fast paths on, twice) differed from event 0, so the battle did not repeat itself at all; in run 2 the control
+  matched but the off run differed at event 20. The lane and its reviewer passed it on a quieter machine. `release.sh`
+  runs `native.sh test`, so this can fail a build. Fix: make the A/B immune to host load (step the game on a fixed
+  clock, or skip, not fail, when the control run differs), or prove the off-run difference is a real fast-path bug.
+  Small; Sonnet or glm54.
 - **EditMode tests that read the live look or the saved settings must pin them** (lead, 2026-12-07, after B114
   landed): `ShadowRuleTests.ParseEffectiveLabelAndUserSettingsOverride` failed on the main tree because
   `ShadowSettings.ChangesPipeline` reads `LiveLook.Classic`, which loads the editor's saved `ClassicLook` (true on
@@ -918,7 +925,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   +0.18 ms; 0 B in spans; look 0.00003/255 at 3440×1440; EditMode 199/0/4; sweep 3/3 exact. Follow-ups:
   1. burst-only meshes still rebuild on paused frames (`PyreSmoke.TickInner`, about 0.18 ms now);
   2. the 64-fly death still fails B109's 0.5 ms/burst GPU draw gate (+1.25 ms GPU), as before B202.
-  Follow-up 2 → lane B210 `pyre-gpu` (agy, started 2026-12-10 12:5x).
+  Follow-up 2 → lane B210 `pyre-gpu` (agy). **Landed 4c465406** (owner check 206; Opus-high review: land with
+  follow-ups, 6 fixes: the lane's look was 0.34-0.41/255 off, now within 1-2/255 with 0 px over 4/255: 16-bit
+  noise + half-float palette, per-pixel fade, ffxu-dev's draw gates, full-width ribbons, light-quad height, bake
+  textures freed on reload). 64-fly death GPU 1.138 → 0.707 ms; zkrn03 Rem−Cla GPU +0.342 → −0.010 ms; EditMode
+  145/0/4, sweep 3/3, OpenGL run PASS. Follow-ups: 1. the death is still 0.71 ms against the 0.5 ms gate; 2. judge
+  savings by pixels over 4/255, not mean diff; 3. bake at boot or on a worker (3-8 ms in the first death's frame);
+  4. fx self-test on an IL2CPP player.
 - **Offscreen passes ran with the main camera's globals** (B201 follow-ups 1, 2 and 6). **Lane B204
   `mirror-params`** (agy; brief `docs/lanes/briefs/B204-mirror-params.md`). **Landed 279df5a1** (owner check 198;
   Opus-high review: land with follow-ups, 1 docs fix 72e7e884, URP 6.3 parity checked line by line).
@@ -957,7 +970,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. the Free-camera census at 3440×1440 fails at random (3/7 runs with B208, 0/3 on 119): `w012#17 m1p0 off
      screen`, the cull's saved `entry.Root` disagrees with the census's root; diagnostic patch in
      `.scratch/landed/cloth-drape/review/census-miss-diagnostic.patch`;
-     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x);
+     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x). **Landed fc9ef384** (no owner check: a
+     self-test fix; Sonnet review: land with follow-ups, 1 fix 673626ea: the census also tests each culled
+     character against the camera's own frustum, so a wrong cull fails). Cause: in Free the game is held and the cull
+     kept the first drawn frame's root; now one off-screen decision a frame, from the root drawn that frame. Free
+     census 54/54 + 3/3 after review, ClothCull 87/87, sweep 3/3 exact, cost flat. Left: the Third census failed
+     "no shown character's cloth in its bind pose" in 2 of ~55 runs (both slow runs, not since); a committed
+     diagnostic names the surface next time;
   2. 9 parts stay pinned at their bone (c104, c107); c007 barely beats bind (3.30 vs 3.56);
   3. `native.sh install` is really `install-unity`, and `native.sh test` skips ffx-import;
   4. the ModelParams cache is never cleared; `StitchSeams` is O(n²).
@@ -995,7 +1014,9 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. per-call allocations: `MEMSET_THUNK`'s Vec (use a static zero buffer) and zlib-rs `InflateState` per VBF block
      (reuse a `zlib_rs::Inflate` in `ZlibScratch`);
      → **lane B219 `load-allocs`** (glm-5.4, started 2026-12-10 15:3x; brief
-     `docs/lanes/briefs/B219-load-allocs.md`);
+     `docs/lanes/briefs/B219-load-allocs.md`). **Landed 040b1ea1** (no owner check: nothing new to see; Sonnet
+     review: land, no fixes): memset 3 → 0 allocations a call, inflate 1 → 0 a 64 KB block, same bytes over 10,000+
+     cases against the old path; native 522/0/4; loads not slower (3 runs a side: thin, but no speed claim);
   2. the remaining 604-1091 ms is cluster parsing (`PhyreMalloc`, `Cluster_ApplyPointerFixups`,
      `fixupDataPointers`, `PNamespaceMapping_build`) and loader-thread VBF reads.
 - **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;

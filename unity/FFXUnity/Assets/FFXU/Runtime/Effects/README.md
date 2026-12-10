@@ -28,6 +28,16 @@ check: `--selftest-hd-sleeves` (accuracy against the game's cloth at ×1/×2/×4
 switches, cost). Its constants stay in C#: they are per-step physics inside the hot loop (IL2CPP), not looks an
 owner tunes.
 
+Off screen (B194, B218): a character whose padded box (B35's, round its root) is outside the drawing camera's view is
+neither posed nor stepped, and starts again like a cut when it comes back. `ClothView` decides that once a frame, per
+character slot, from the root drawn that frame (`GameStateView.Actors()`, interpolated, settled while the Free camera
+holds the game) and that frame's frustum; the cull, `FallbackOffScreen` and the census (`SkipsOffScreen(slot,
+frame)`, read at the end of the frame) all read that one decision. B194 tested a root saved at the game update, so
+in Free the cull kept the update's first-frame root (alpha 0.09) while the census read the settled one, and the two
+disagreed near the box's edge (the B208 review's flaky Free census). `--no-cloth-cull` turns the cull off. The
+C# cloth list is built on a game update, and again when `ClothFallback.Enabled` changes: while Free holds the game no
+update comes, so a list built with the fallback off would stay empty (`--sleeves-cost-camera=free` measures Free).
+
 ## Recreated effects (the replacement seam)
 
 `Remaster/` holds FFXU's own versions of some of the game's effects, and the seam a mod uses to add more. The game
@@ -84,17 +94,23 @@ overrides it for a run (`PyreflyLook`).
 actor 0x14 on): a flash, then twelve lights leave points of the fiend's body (`BodySampler`) one after another and
 spiral up and away, each trailing smoke that stays where it was left. The smoke is a slice through swirling smoke
 lit by a laser: braided strands of light that meet at the light and unwind as the smoke ages, faint caustic lines
-and twinkling motes, all in thin-film colours; everything is computed in the shader, no texture. Every place is a
-function of game time alone (trail points are made at exact multiples of `PyreFlight.Step`), so the picture is the
-same at any frame rate and still while the game is paused. All of it is one mesh rebuilt on the CPU each frame
-(ribbons facing the camera, a quad per light and per flash; nothing allocated) and drawn by `PyreSmoke`'s own pass
-just after the Main effects. Sizes come from the camera's projection matrix, not its field of view (the game sets the
-projection by hand), and a far fiend's lights fly at least a share of the view's height. Two things the ribbons
-need: the half-width is capped by the turn as seen on the screen (wider, the inner edge folds into a fan), and
-"across" reaches the shader times the half-width, divided there (a ribbon piece is a trapezoid; "across"
-interpolated alone kinks at the triangles' diagonal, a saw-tooth at every trail point). The developer's sandbox,
-`--no-game --fx-sandbox --fx-sandbox-smoke` (`FxSandbox`), replays a death with no game, with
-`--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and `--fx-sandbox-follow=K`.
+and twinkling motes, all in thin-film colours. Every place is a function of game time alone (trail points are made at
+exact multiples of `PyreFlight.Step`), so the picture is the same at any frame rate and still while the game is paused.
+All of it is one mesh rebuilt on the CPU each frame via Burst jobs (`PyreSmoke.Jobs.cs`, lane B202; `--pyre-smoke-managed`
+keeps the managed reference) and drawn in `PyreSmoke`'s own pass just after the Main effects as three submeshes /
+specialised shader passes (`PyreSmokeRibbon`, `PyreSmokeLight`, `PyreSmokeFlash`, lane B210) so light and flash quads
+stay free of the ribbon shader's register footprint. The integer-hash value noise is baked once into a `128×16×128`
+`R16G16_UNorm` point texture (the exact 16-bit corners; the shader loads 8 and blends them in float as before) and the
+palette into an `8192×1` half-float LUT, and large light quads lose only their dark height (`LightQuadYScale`, 36 px of
+540). Ribbons keep their full width: a trim moved the strands and saved nothing measurable (B210 review). Together they
+cut a 64-fly death's GPU cost on x-left from 1.14 to ~0.8 ms without changing the look or adding per-frame allocations.
+Sizes come from the camera's projection matrix, not its field of view (the game sets the projection by hand), and a far
+fiend's lights fly at least a share of the view's height. Two things the ribbons need: the half-width is capped by the
+turn as seen on the screen (wider, the inner edge folds into a fan), and "across" reaches the shader times the
+half-width, divided there (a ribbon piece is a trapezoid; "across" interpolated alone kinks at the triangles' diagonal,
+a saw-tooth at every trail point). The developer's sandbox, `--no-game --fx-sandbox --fx-sandbox-smoke` (`FxSandbox`),
+replays a death with no game, with `--fx-sandbox-clip=N`, `--fx-sandbox-bursts=K`, `--fx-sandbox-depth=D` and
+`--fx-sandbox-follow=K`.
 
 **Placed pyreflies & other scenes (lane B79).** Beside the age-driven death bursts, `PyreSmoke` exposes a lazily
 allocated, zero-GC placed-fly pool (`MaxPlaced = 256` since B197, generational `PlacedFlyHandle`: `SpawnPlaced`, `SeedPlacedTrail`,
