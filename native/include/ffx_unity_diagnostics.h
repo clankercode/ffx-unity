@@ -25,7 +25,9 @@ int32_t ffxu_host_memory(ffxu_game *g, char *buf, uint32_t cap);
  * checked N mismatches M bytes B fallbacks F, the branch counts, then the fast
  * and fallback call counts. Verify (each fast call compared byte for byte with
  * the game's own function) runs only with FFXU_FAST_VERIFY=1 set before
- * ffxu_start (the player's --fast-paths-verify). Returns the text's length. */
+ * ffxu_start (the player's --fast-paths-verify). With FFXU_FAST_VERIFY=plant
+ * (tests) a last line "calc_element_planted ..." counts the rare branches
+ * planted onto live characters. Returns the text's length. */
 int32_t ffxu_fast_paths_verify(char *buf, uint32_t cap);
 
 /* Lane N3 (host-cost). Only with FFXU_HOST_COST=1 in the environment before
