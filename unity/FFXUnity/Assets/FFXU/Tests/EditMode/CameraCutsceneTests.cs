@@ -80,6 +80,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheFrustumCullsOnlyOnceAnOwnCameraHasDrawnAFrameWithoutACut()
+        {
+            Assert.That(GameStateView.OwnCullApplies(true, true, false, true), Is.True);
+            Assert.That(GameStateView.OwnCullApplies(true, true, true, true), Is.False, "a cut: the planes are the old view's");
+            Assert.That(GameStateView.OwnCullApplies(true, true, false, false), Is.False, "first frame of an own camera");
+            Assert.That(GameStateView.OwnCullApplies(true, false, false, true), Is.False, "no camera");
+            Assert.That(GameStateView.OwnCullApplies(false, true, false, true), Is.False, "the game's camera");
+        }
+
+        [Test]
         public void TheOldOwnCameraRuleIsTheShowsAllOne()
         {
             // the diagnostic A/B --own-camera-shows-all keeps the rule of before the lane
