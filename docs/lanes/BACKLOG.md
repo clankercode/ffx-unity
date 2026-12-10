@@ -946,6 +946,19 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   4. `UpdateMenu` calls the hooked `SetUpAll` every frame: latch once per load;
   5. the remaining 640-1580 ms loads are real `.chr`/`.mgrp` reads and `Ch_Allocate2`: prefetch or move off thread.
   All five → lane B209 `load-prefetch` (Opus, started 2026-12-10 12:2x).
+- **B206 follow-ups 2-5: load prefetch** (lane B209 `load-prefetch`, Opus; brief
+  `docs/lanes/briefs/B209-load-prefetch.md`). **Landed ea34f292** (owner check 202; agy Neon review: land with
+  follow-ups, 3 fixes: cloth_bind guards + upstream constants + `frame_alloc` check 1209b8d2, quit report per
+  session + Fix 1 poll guard ecce95b8, `verify_zlib` alloc guard + inflate edge tests 0db62c35). The game's
+  `InsideTriangle` cloth bind runs natively from the ffx-rust crates (`cloth_bind.rs`; save 90 cloth setup 279 → 91
+  ms), inflate through zlib-rs from the arena (−25-30%), `verify=N/M` once at quit, `UpdateMenu` latch, Fix 1
+  verified. Review: 234,587 verified calls / 0 mismatches over 60 cloth models; x-left cold loads bvyt09 1091 ms,
+  kino07 604 ms, mtgz00 625 ms (1910 ms with `--no-fast-load`); frame cost flat; native 519/0/4; EditMode 67/0/2;
+  sweep 3/3 exact. Follow-ups:
+  1. per-call allocations: `MEMSET_THUNK`'s Vec (use a static zero buffer) and zlib-rs `InflateState` per VBF block
+     (reuse a `zlib_rs::Inflate` in `ZlibScratch`);
+  2. the remaining 604-1091 ms is cluster parsing (`PhyreMalloc`, `Cluster_ApplyPointerFixups`,
+     `fixupDataPointers`, `PNamespaceMapping_build`) and loader-thread VBF reads.
 - **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
   brief `docs/lanes/briefs/B205-fast-paths-verify.md`). **Landed 4d52acde** (no owner check: nothing new to see;
   lane's own Opus sub-review: 3 fixes b2337068; agy Neon review: land, 3 fixes: census exit kept across host stops
