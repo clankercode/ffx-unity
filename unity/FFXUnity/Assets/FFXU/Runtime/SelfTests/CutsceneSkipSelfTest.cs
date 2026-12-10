@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Api;
@@ -26,6 +27,12 @@ namespace FFXU.Runtime
     /// <item><c>--selftest-cutscene-skip=choice</c>: talks to an NPC / save sphere that displays a plain waiting line
     /// followed by a choice, starts skip on the plain line at 8×, and verifies skip stops with
     /// <see cref="CutsceneSkip.StopReason.Choice"/> with <c>Picked == -1</c> and <c>Choice == InitialChoice</c>.</item>
+    /// <item>With <c>--devsave=N</c> the scene is the one the developer save opens in (<c>--devsave=6</c>, Besaid's
+    /// arrival): the check waits for the save to leave the title's map and skips a movie that plays before the scene.
+    /// While the skip or the natural run waits for the scene to end, a plain line that stays open for Confirm fails
+    /// in 5 s (<c>--selftest-stall=S</c>), whatever the event's frame counter does. <c>--skip-plant-stall</c> drops
+    /// every Confirm tap, so the check must fail that way (its live proof); <c>--skip-trace[=S]</c> logs the scene's
+    /// state every S seconds (0.25).</item>
     /// </list>
     /// </summary>
     [DefaultExecutionOrder(200)]
@@ -48,15 +55,18 @@ namespace FFXU.Runtime
         private string? _walkError;
         private int _phase;
         private double _started, _sceneStarted, _nextTap, _movieSince = -1, _movieSkipAt = -1;
+        private double _nextTrace = double.MaxValue, _nextMovieSkip;
         private bool _hasControlSince;
         private uint _controlSinceUpdate;
         private uint _lastTapUpdate;
         private int _naturalTaps;
-        private ulong _lastProgressKey;
-        private double _progressAt = -1;
         private double _waitSceneAt = -1;
         private double _choiceTalkAt = -1;
         private double _choiceVerifyAt = -1;
+        private bool _plant;
+        // The stall rule's input of the frame: set by CheckProgressStall, read by HeldLegitimately in the same check.
+        private bool _untappable;
+        private Func<bool> _roomLoading = static () => false;
         private readonly bool[] _arrows = new bool[4];
         private readonly SelfTestProgress _stall = new("CutsceneSkip");
 
@@ -78,8 +88,15 @@ namespace FFXU.Runtime
             _choiceWorker = GameSettings.Int("choice-worker", -1);
             _shotPath = GameSettings.Arg("skip-shot");
             if (_shotPath != null) _shotPath = Path.GetFullPath(_shotPath);
+            if (GameSettings.Flag("skip-trace") || GameSettings.Arg("skip-trace") != null) _nextTrace = 0;
+            _plant = GameSettings.Flag("skip-plant-stall");
+            // The shared rule's own hold (a room loading) stays; a window the taps cannot end is added to it.
+            _roomLoading = _stall.Held;
+            _stall.Held = HeldLegitimately;
             _started = Time.realtimeSinceStartupAsDouble;
         }
+
+        private void OnDestroy() => GameInput.DroppedTapScan = -1;
 
         private void LateUpdate()
         {
@@ -95,6 +112,13 @@ namespace FFXU.Runtime
             if (host.StartupPackPending || host.Game is not { } game || s == null) return;
             if (_walkError != null) { Finish(false, _walkError); return; }
             if (_walking) return;
+            if (_plant) GameInput.DroppedTapScan = Confirm;
+            if (_phase > 0 && now >= _nextTrace)
+            {
+                _nextTrace = now + TraceSeconds();
+                uint hidden = HiddenMessages(s);
+                Debug.Log($"ffx selftest cutscene-skip: trace t={now - _started:F2} phase={_phase} speed={game.Speed:0.##} skipping={ui.Pause.Skipping} taps={ui.Pause.SkipTaps} naturalTaps={_naturalTaps} key={ProgressKey(s):x16} motion={StallMotion(s, hidden):x16} untappable={WaitsWithoutATap(s, hidden)} {Describe(s)}");
+            }
 
             if (_mode == Mode.Movie) { TickMovie(host, game, ui, s, now); return; }
 
@@ -107,19 +131,32 @@ namespace FFXU.Runtime
             }
 
             if (_mode == Mode.Choice) { TickChoice(host, game, ui, s, now); return; }
-            if (_mode == Mode.Natural) { TickNatural(host, game, s, now); return; }
+            if (_mode == Mode.Natural) { TickNatural(host, game, ui, s, now); return; }
             TickSkip(host, game, ui, s, now);
         }
 
-        private static ulong ProgressKey(Snapshot s)
+        /// <summary><c>--skip-trace=S</c>: the seconds between trace lines (0.25 for a bare <c>--skip-trace</c>).</summary>
+        private static double TraceSeconds() =>
+            double.TryParse(GameSettings.Arg("skip-trace"), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && seconds > 0
+                ? seconds : 0.25;
+
+        /// <summary>
+        /// The scene's state while the skip or the natural run waits for it to end: the map, the story, the running
+        /// event's name, who has control, and every open window's state (its kind of wait, its text, its choice and
+        /// cursor). Never a clock: the event's frame (<see cref="World.EventFrame"/>) goes up every update an event
+        /// runs, so a line that never advances would always look like progress (lane B213).
+        /// </summary>
+        internal static ulong ProgressKey(Snapshot s)
         {
             ulong h = 14695981039346656037UL;
             h = (h ^ s.World.Map) * 1099511628211UL;
             h = (h ^ s.World.Story) * 1099511628211UL;
-            h = (h ^ s.World.EventFrame) * 1099511628211UL;
+            h = (h ^ TextHash(s.World.Event)) * 1099511628211UL; // the event's id
             h = (h ^ (s.World.PlayerControl ? 1UL : 0UL)) * 1099511628211UL;
             h = (h ^ (s.World.MapChange ? 2UL : 0UL)) * 1099511628211UL;
             h = (h ^ (s.World.SceneLoading ? 4UL : 0UL)) * 1099511628211UL;
+            h = (h ^ (s.World.Battle ? 8UL : 0UL)) * 1099511628211UL;
+            h = (h ^ (s.World.Paused ? 16UL : 0UL)) * 1099511628211UL;
             h = (h ^ s.Menus.MainMask) * 1099511628211UL;
             var msgs = s.Messages;
             for (int i = 0; i < msgs.Count; i++)
@@ -129,22 +166,103 @@ namespace FFXU.Runtime
                 h = (h ^ m.Window) * 1099511628211UL;
                 h = (h ^ m.State) * 1099511628211UL;
                 h = (h ^ m.Mode) * 1099511628211UL;
+                h = (h ^ m.Flags) * 1099511628211UL;
                 h = (h ^ (ulong)(ushort)m.Choice) * 1099511628211UL;
                 h = (h ^ (ulong)(ushort)m.Picked) * 1099511628211UL;
-                h = (h ^ (ulong)m.Text.Length) * 1099511628211UL;
-                if (m.Text.Length > 0)
-                {
-                    h = (h ^ m.Text[0]) * 1099511628211UL;
-                    h = (h ^ m.Text[m.Text.Length - 1]) * 1099511628211UL;
-                }
+                for (int k = 0; k < m.Text.Length; k++) h = (h ^ m.Text[k]) * 1099511628211UL; // every byte
             }
             return h;
         }
 
+        /// <summary>FNV-1a over a string's characters (0 for null or empty), allocating nothing.</summary>
+        internal static ulong TextHash(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            ulong h = 14695981039346656037UL;
+            for (int i = 0; i < text.Length; i++) h = (h ^ (ushort)text[i]) * 1099511628211UL;
+            return h;
+        }
+
+        /// <summary>
+        /// The stall motion while the skip or the natural run waits for the scene to end: <see cref="ProgressKey"/>,
+        /// and with no window open also the event's frame, because a scene may play on in silence for long (a camera
+        /// move, a walk) and its frame is the only sign that it does. With a window open only the state counts.
+        /// </summary>
+        internal static long StallMotion(Snapshot s, uint hiddenMessages)
+        {
+            long key = unchecked((long)ProgressKey(s));
+            return SelfTestProgress.HasOpenMessage(s) ? key : SelfTestProgress.Combine(key, s.World.EventFrame);
+        }
+
+        /// <summary>
+        /// True while windows are open and none of them is a plain line waiting for Confirm
+        /// (<see cref="CutsceneSkip.FindWaitingPlainWindow"/>): nothing the check taps can end them (a voiced line, a
+        /// timed caption, a choice, a closing window), so standing there is the game's own wait, held like a room load
+        /// for at most <see cref="SelfTestProgress.MaxHeldSeconds"/> of one still stretch.
+        /// </summary>
+        internal static bool WaitsWithoutATap(Snapshot s, uint hiddenMessages) =>
+            SelfTestProgress.HasOpenMessage(s) && CutsceneSkip.FindWaitingPlainWindow(s, hiddenMessages) < 0;
+
+        /// <summary>The windows a pickup toast hides: the skip's own rule for what it may tap.</summary>
+        private static uint HiddenMessages(Snapshot s) =>
+            PickupToasts.Active && GameHost.Instance?.Game is { } game ? game.PickupHidden(s.Update) : 0u;
+
+        /// <summary>
+        /// True once the developer save's scene has arrived: past the title's and the opening logo's maps, with no map
+        /// change or scene load under way. Until then there is nothing to skip: the skip's rule refuses those maps, and
+        /// a check that starts on them only gets <c>Ignored</c>.
+        /// </summary>
+        internal static bool SceneArrived(Snapshot s) =>
+            !s.World.MapChange && !s.World.SceneLoading && !SelfTestProgress.IsTitleOrOpeningMap(s.World.Map);
+
+        /// <summary><see cref="SceneArrived"/> with the PC menu warm (the skip starts through it).</summary>
+        internal static bool InTheScene(Ui ui, Snapshot s) => SceneArrived(s) && ui.Pause.Warm;
+
+        /// <summary>The scene's state for a trace or a failure line: what is open and how it waits.</summary>
+        internal static string Describe(Snapshot s)
+        {
+            var sb = new StringBuilder(160);
+            sb.Append($"map={s.World.Map} level={s.World.Level} event={s.World.Event} control={s.World.PlayerControl} update={s.Update} windows:");
+            bool any = false;
+            for (int i = 0; i < s.Messages.Count; i++)
+            {
+                var m = s.Messages[i];
+                if (m.State == 0) continue;
+                any = true;
+                sb.Append($" [{m.Window}: state {m.State}, mode {m.Mode:x}, flags {m.Flags:x}, cursor {m.Choice}, picked {m.Picked}, {m.Text.Length} bytes]");
+            }
+            if (!any) sb.Append(" none");
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Why the scene may stand still without a stall: a room loading (the shared rule's own hold), a window none of
+        /// the check's taps can end, or a movie playing (the game waits for it).
+        /// </summary>
+        private bool HeldLegitimately() => _roomLoading() || _untappable || MovieView.Instance is { IsActive: true };
+
         private bool CheckProgressStall(Snapshot s, double now, string where)
         {
-            if (!_stall.Check(now, where, unchecked((long)ProgressKey(s)), $"{where} to advance")) return false;
-            Finish(false, _stall.Message);
+            uint hidden = HiddenMessages(s);
+            _untappable = WaitsWithoutATap(s, hidden);
+            if (!_stall.Check(now, where, StallMotion(s, hidden), $"{where} to advance")) return false;
+            Finish(false, $"{_stall.Message} ({Describe(s)})");
+            return true;
+        }
+
+        /// <summary>
+        /// A movie before the scene (a developer save that opens on one): the chord skips movies, so the skip and the
+        /// natural run both skip it and start on the in-engine scene. True while one is active.
+        /// </summary>
+        private bool SkipMovieBeforeScene(double now)
+        {
+            if (MovieView.Instance is not { IsActive: true } movie) return false;
+            if (now >= _nextMovieSkip)
+            {
+                _nextMovieSkip = now + 1.0;
+                if (movie.Skip())
+                    Debug.Log($"ffx selftest cutscene-skip: skipped the movie before the scene ({movie.MovieName})");
+            }
             return true;
         }
 
@@ -187,7 +305,6 @@ namespace FFXU.Runtime
                         if (CheckProgressStall(s, now, "choice wait field")) return;
                         return;
                     }
-                    _progressAt = -1;
                     game.SetSpeed(TestBaseSpeed);
                     if (_choiceWorker >= 0)
                     {
@@ -209,7 +326,6 @@ namespace FFXU.Runtime
                     }
                     if (!s.World.PlayerControl && CutsceneSkip.FindWaitingPlainWindow(s, 0) >= 0)
                     {
-                        _progressAt = -1;
                         var start = ui.Pause.TriggerCutsceneSkipForTest(host, game);
                         if (start != CutsceneSkip.TriggerResult.Started || !ui.Pause.Skipping
                             || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
@@ -273,30 +389,38 @@ namespace FFXU.Runtime
             switch (_phase)
             {
                 case 0:
-                    if (s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading || !ui.Pause.Warm)
+                    // The scene the developer save opens in: a movie before it is skipped, the title's map is not a scene,
+                    // and the skip starts when its own rule lets it (nothing it refuses lies over the scene).
+                    if (SkipMovieBeforeScene(now)) return;
+                    bool inScene = InTheScene(ui, s);
+                    if (inScene && !s.World.PlayerControl && CutsceneSkip.CanStartInEngine(s, false, false))
                     {
-                        if (s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading && ui.Pause.Warm)
+                        game.SetSpeed(TestBaseSpeed);
+                        _sceneStarted = now;
+                        var start = ui.Pause.TriggerCutsceneSkipForTest(host, game);
+                        if (start != CutsceneSkip.TriggerResult.Started || !ui.Pause.Skipping
+                            || !ui.Pause.SkipNoticeShown || ui.Pause.SkipNotice != "Skipping…"
+                            || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
                         {
-                            if (_waitSceneAt < 0) _waitSceneAt = now;
-                            else if (now - _waitSceneAt > StallSeconds)
-                                Finish(false, $"no cutscene started within {StallSeconds:F0}s (map={s.World.Map}, level={s.World.Level})");
+                            Finish(false, $"start failed: result={start} skipping={ui.Pause.Skipping} notice={ui.Pause.SkipNoticeShown}/'{ui.Pause.SkipNotice}' speed={game.Speed} captured={host.Captured} claimed={PcMenuRouting.Claimed} saveScreen={game.SaveScreen} ({Describe(s)})");
+                            return;
                         }
+                        _phase = 1;
                         return;
                     }
-                    _waitSceneAt = -1;
-                    _progressAt = -1;
-                    game.SetSpeed(TestBaseSpeed);
-                    _sceneStarted = now;
-                    var start = ui.Pause.TriggerCutsceneSkipForTest(host, game);
-                    if (start != CutsceneSkip.TriggerResult.Started || !ui.Pause.Skipping
-                        || !ui.Pause.SkipNoticeShown || ui.Pause.SkipNotice != "Skipping…"
-                        || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
+                    // Not there yet: the title's map or a load; or in play with nothing the skip may start on (control
+                    // back, a choice, a menu), which is this check's fault when it lasts.
+                    if (inScene)
                     {
-                        Finish(false, $"start failed: result={start} skipping={ui.Pause.Skipping} notice={ui.Pause.SkipNoticeShown}/'{ui.Pause.SkipNotice}' speed={game.Speed}");
-                        return;
+                        if (_waitSceneAt < 0) _waitSceneAt = now;
+                        else if (now - _waitSceneAt > StallSeconds)
+                        {
+                            Finish(false, s.World.PlayerControl
+                                ? $"no cutscene started within {StallSeconds:F0}s (map={s.World.Map}, level={s.World.Level})"
+                                : $"cutscene not startable within {StallSeconds:F0}s (choice={CutsceneSkip.HasChoice(s)} mainMask={s.Menus.MainMask:x} captured={host.Captured} claimed={PcMenuRouting.Claimed}; {Describe(s)})");
+                        }
                     }
-                    _phase = 1;
-                    break;
+                    return;
                 case 1:
                     // Verify cancel + speed restoration, then restart skip.
                     if (!ui.Pause.CancelCutsceneSkipForTest(game))
@@ -307,7 +431,6 @@ namespace FFXU.Runtime
                     if (restart != CutsceneSkip.TriggerResult.Started || !ui.Pause.Skipping
                         || !ui.Pause.SkipNoticeShown || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
                     { Finish(false, $"restart failed: result={restart} skipping={ui.Pause.Skipping} speed={game.Speed}"); return; }
-                    _progressAt = -1;
                     _phase = 2;
                     break;
                 case 2:
@@ -333,13 +456,15 @@ namespace FFXU.Runtime
             }
         }
 
-        private void TickNatural(GameHost host, Interop.FfxGame game, Snapshot s, double now)
+        private void TickNatural(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
         {
             if (_phase == 0)
             {
-                if (s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
+                if (SkipMovieBeforeScene(now)) return;
+                bool inScene = InTheScene(ui, s);
+                if (s.World.PlayerControl || !inScene)
                 {
-                    if (s.World.PlayerControl && !s.World.MapChange && !s.World.SceneLoading)
+                    if (s.World.PlayerControl && inScene)
                     {
                         if (_waitSceneAt < 0) _waitSceneAt = now;
                         else if (now - _waitSceneAt > StallSeconds)
@@ -348,7 +473,6 @@ namespace FFXU.Runtime
                     return;
                 }
                 _waitSceneAt = -1;
-                _progressAt = -1;
                 game.SetSpeed(1.0);
                 _sceneStarted = now;
                 _phase = 1;
@@ -573,6 +697,7 @@ namespace FFXU.Runtime
         private void Finish(bool pass, string why)
         {
             _finish = true;
+            GameInput.DroppedTapScan = -1;
             Debug.Log($"ffx selftest cutscene-skip: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
         }
