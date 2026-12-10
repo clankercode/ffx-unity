@@ -361,13 +361,7 @@ namespace FFXU.Runtime
         }
 
         /// <summary>The newest native extra-menus record as the open page read it (null when none of those is open).</summary>
-        private static ExtraMenusState? Extra(Ui ui)
-        {
-            foreach (var p in ui.Field.Pages)
-                if (p is ExtraMenuPage e && e.Open) return e.State;
-                else if (p is ExtraStyledPage x && x.Open) return x.State;
-            return null;
-        }
+        private static ExtraMenusState? Extra(Ui ui) => ui.Field.OpenExtraMenus;
 
         private void LogLine(Snapshot s, Ui ui, bool tutorial)
         {

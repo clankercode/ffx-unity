@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (5) |
+| `ffxu.api` | 1 | the API version this FFXU runs (8) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -484,6 +484,43 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 8
+
+`api = 8` in `mod.toml` (lane B211). Everything in API 1 to 7 stays; `ffxu.menus.extra()` reads Triangle › Aeons,
+Triangle › Customize and the story tutorial that opens them, as FFXU's pages read them (the "FXXM" record,
+`docs/dev-tools.md`), read-only. A mod can draw its own aeon card or an "enough spheres?" panel from it; it can't
+choose a row or change an aeon or a piece of gear.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.menus.extra()` | `nil` unless the Aeons, Customize or tutorial page is open, else a read-only table built for this call |
+
+Fields (numbers are the game's own ids: kernel command and ability ids, item ids, party slots):
+
+- every time: `slot` (`"aeons"`, `"customize"`, `"tutorial"`), `tutorial` (the story tutorial runs it), `focus`
+  (`"aeon_commands"`, `"aeon_list"`, `"aeon_status"`, `"aeon_abilities"`, `"aeon_attributes"`, `"customize_gear"`,
+  `"customize_abilities"` or `"other"`), `cursor` (the game's cursor row in the focused list, when there is one),
+  `update`, and `rows` (the open list, the game's order);
+- an ability row: `{ index, id, kind, usable, item, need, owned }` (`index` is the game's row; `item`, `need` and
+  `owned` when the row costs an item); a gear row: `{ index, id, abilities, slots, worn_by }`;
+- on Aeons: `aeon` `{ id, model, stats, commands, overdrives }` and `roster` (the aeons' party slots in the list's
+  order); `stats` has `hp`, `mp`, `strength`, `defense`, `magic`, `magic_defense`, `agility`, `luck`, `evasion` and
+  `accuracy`, each `{ value, limit, grows, item, need, rise, owned, enough }` (`grows` is the game's own mark that the
+  aeon can raise it; the price fields when the game priced it);
+- on Customize: `piece` `{ id, kind, abilities, slots, worn_by }` (`kind` `"weapon"` or `"armor"`), the piece the
+  ability list is for;
+- while the game's yes/no is up: `dialog` `{ choices, yes }` (`yes` when its cursor is on Yes).
+
+```lua
+ffxu.on("update", function()
+  local m = ffxu.menus.extra()
+  if m and m.aeon and m.focus == "aeon_attributes" then
+    local s = m.aeon.stats.strength
+    ffxu.ui.panel("Strength", { string.format("%d, %s", s.value, s.enough and "can raise" or "short") })
+  end
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -524,7 +561,8 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests`: API 7's `ffxu.blitz` (the match and team-menu fields, read-only, nil outside, absent
+- EditMode `ModdingTests`: API 8's `ffxu.menus.extra()` (the Aeons and Customize fields, read-only, nil while
+  shut, absent from API 7 mods); API 7's `ffxu.blitz` (the match and team-menu fields, read-only, nil outside, absent
   from API 6 mods); API 6's `ffxu.anim` (registration and clearing, every refusal with its overlay error, a
   link out of the folder, another mod's motion, a reload that clears first and swaps the clip, rig and socket reads,
   the motion fields and event, absence from API 5 mods); `ClipOverrideTests`: the registry, the sampler's stretch

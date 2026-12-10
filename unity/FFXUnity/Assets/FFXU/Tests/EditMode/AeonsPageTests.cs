@@ -1,0 +1,364 @@
+#nullable enable
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.UI.FieldMenu;
+using NUnit.Framework;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B211 (aeon-pages): the styled Aeons and Customize pages draw a fixed record (rows, greyed stats, cost, the
+    /// fallback tile, the compare pane, the yes/no), and the driver's taps walk the game's cursor to a clicked row, tab,
+    /// aeon or answer, as the game's own input.
+    /// </summary>
+    public sealed class AeonsPageTests
+    {
+        private sealed class Text : IExtraMenusText
+        {
+            public string Kernel(int id) => $"k{id:x4}";
+            public string GearName(long record) => $"gear{record & 0xffff:x}";
+            public string Member(int index) => index switch { 8 => "Valefor", 9 => "Ifrit", 1 => "Yuna", _ => $"#{index}" };
+            public string Raw(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+        }
+
+        private static Snapshot Snap(uint mask)
+        {
+            var s = new Snapshot();
+            s.Save.Valid = true;
+            for (int i = 0; i < 10; i++)
+                s.Save.Members.Add(new PartyMember
+                {
+                    Index = (byte)i, Hp = 300, MaxHp = 400, Mp = 20, MaxMp = 30,
+                    Stats = new byte[] { 11, 12, 13, 14, 15, 16, 17, 18 }, Commands = new byte[12],
+                });
+            s.Menus.MainMask = mask;
+            return s;
+        }
+
+        private static ExtraMenusState AeonStats()
+        {
+            var st = new ExtraMenusState();
+            st.Flags = ExtraMenusState.FlagOpen;
+            st.Slot = ExtraMenusState.SlotAeons;
+            st.Focus = ExtraMenusState.FocusAeonStats;
+            st.Aeon = 8; st.AeonCount = 2; st.AeonPos = 0; st.Roster[0] = 8; st.Roster[1] = 9;
+            st.CommandCount = 3; st.CommandKinds[0] = 0; st.CommandKinds[1] = 1; st.CommandKinds[2] = 2;
+            st.Window[0] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 2 };
+            st.Window[3] = new ExtraMenusWindow { Present = true, Rows = 10, Cursor = 2, State = 2 };
+            st.GrowMask = (1u << 2) | (1u << 3);
+            for (int k = 0; k < ExtraMenusState.Stats; k++)
+                st.StatInfo[k] = new ExtraMenusStat { Value = (uint)(10 + k), Limit = 255 };
+            st.StatInfo[2] = new ExtraMenusStat
+            {
+                Value = 12, Limit = 255, Item = 0x2001, Need = 3, Rise = 1, Owned = 1,
+                Flags = ExtraMenusStat.FlagGrows | ExtraMenusStat.FlagKnown,
+            };
+            st.AeonModel = 0; // no export: the tile falls back to the initial
+            return st;
+        }
+
+        private static ExtraMenusState CustomizeList()
+        {
+            var st = new ExtraMenusState();
+            st.Flags = ExtraMenusState.FlagOpen;
+            st.Slot = ExtraMenusState.SlotCustomize;
+            st.Focus = ExtraMenusState.FocusCustomizeList;
+            st.KaizouState = 7;
+            st.Window[2] = new ExtraMenusWindow { Present = true, Rows = 3, Cursor = 0 };
+            st.RowCount = 3;
+            st.Rows[0] = new ExtraMenusRow { Id = 0x8000, Kind = ExtraMenusRow.KaizouUsable, Item = 0x2010, Need = 4, Flags = ExtraMenusRow.FlagItem };
+            st.Rows[1] = new ExtraMenusRow { Id = 0x8001, Kind = ExtraMenusRow.KaizouShort, Item = 0x2011, Need = 99, Flags = ExtraMenusRow.FlagItem };
+            st.Rows[2] = new ExtraMenusRow { Id = 0x8002, Kind = ExtraMenusRow.KaizouUsable, Item = 0x2012, Need = 2, Flags = ExtraMenusRow.FlagItem };
+            for (int i = 0; i < 3; i++) { var e = ExtraMenusRowExt.Empty; e.Owned = (byte)(i == 1 ? 5 : 9); st.RowExt[i] = e; }
+            st.GearValid = true; st.GearKind = 0; st.GearId = 3; st.GearName = 0x41; st.GearCharacter = 1;
+            var g = ExtraMenusRowExt.Empty; g.A0 = 0x8003; g.Slots = 2; g.EquippedBy = 1; st.GearExt = g;
+            return st;
+        }
+
+        [Test]
+        public void AeonsPageDrawsTheStatsViewWithGreyedStatsCostAndTheInitialWhenNoModel()
+        {
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(AeonStats(), Snap(1u << 7), new Text(), classic: false);
+            Assert.That(page.Open, Is.True);
+            Assert.That(page.Model.AeonName, Is.EqualTo("Valefor"));
+            Assert.That(page.TileKind, Is.EqualTo("initial"), "no model id: the aeon's initial");
+            Assert.That(page.Preview, Is.Null, "no 3D preview made without a model");
+            // the open view's ten rows with the game's cursor on Strength
+            Assert.That(page.List.VisibleCount, Is.EqualTo(10));
+            Assert.That(page.List.RowGameIndex(2), Is.EqualTo(2));
+            Assert.That(page.List.RowElement(2).ClassListContains("equip-row-selected"), Is.True);
+            // stats the GrowMask leaves off are greyed (HP bit 0 off, Strength bit 2 on)
+            var values = page.Model.StatValues;
+            Assert.That(values[2], Is.Not.Empty);
+            var grid = root.Q(className: "equip-stats-grid");
+            var cells = grid.Query<Label>(className: "equip-stat-value").ToList();
+            Assert.That(cells[0].ClassListContains("xm-stat-fixed"), Is.True);
+            Assert.That(cells[2].ClassListContains("xm-stat-fixed"), Is.False);
+            // the highlighted stat's sphere, count and the party's stock (1 of 3: short)
+            Assert.That(page.Model.CostLine, Does.Contain("k2001"));
+            Assert.That(page.Model.CostShort, Is.True);
+            // the tabs: three, the third (Attributes) active
+            Assert.That(page.TabButton(2).ClassListContains("equip-member-pill-active"), Is.True);
+            Assert.That(page.ClassicClassActive, Is.False);
+            page.RenderStaged(AeonStats(), Snap(1u << 7), new Text(), classic: true);
+            Assert.That(page.ClassicClassActive, Is.True, "both looks");
+            Assert.That(page.Summary, Does.StartWith("Aeons / Valefor"));
+        }
+
+        [Test]
+        public void AeonsRosterRowsAreTheGameOrderAndHoverOnlyHighlights()
+        {
+            var st = AeonStats();
+            st.Focus = ExtraMenusState.FocusAeonList;
+            st.AeonPos = 1;
+            var root = new VisualElement();
+            using var page = new AeonsPage(root, null);
+            page.RenderStaged(st, Snap(1u << 7), new Text(), classic: false, hover: 0);
+            Assert.That(page.List.VisibleCount, Is.EqualTo(2));
+            Assert.That(page.List.RowGameIndex(0), Is.EqualTo(0));
+            Assert.That(page.List.RowElement(0).ClassListContains("equip-row-hovered"), Is.True);
+            Assert.That(page.List.RowElement(1).ClassListContains("equip-row-selected"), Is.True);
+            Assert.That(page.Driver.Busy, Is.False, "hover never taps");
+        }
+
+        [Test]
+        public void CustomizePageShowsTheAbilitiesCostAndComparePane()
+        {
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(CustomizeList(), Snap(1u << 9), new Text(), classic: false);
+            Assert.That(page.GearList.Root.style.display.value, Is.EqualTo(DisplayStyle.None), "the piece alone while its abilities are open");
+            Assert.That(page.AbilityList.VisibleCount, Is.EqualTo(3));
+            Assert.That(page.AbilityList.RowElement(1).ClassListContains("xm-row-disabled"), Is.True, "Short is greyed");
+            Assert.That(page.AbilityList.RowElement(1).ClassListContains("xm-row-short"), Is.True);
+            Assert.That(page.Model.CostHave, Does.Contain("enough"));
+            Assert.That(page.Model.CostShort, Is.False);
+            Assert.That(page.CompareShown, Is.True, "lane B80's compare pane");
+            Assert.That(page.Model.CompareSelectedName, Does.Contain("k8000"));
+            // the piece's cells: one ability, one empty slot
+            Assert.That(page.Model.PieceCells[0], Is.EqualTo("k8003"));
+            Assert.That(page.Model.PieceCells[1], Is.EqualTo("—"));
+            Assert.That(page.Model.PieceWearer, Is.EqualTo("Yuna"));
+        }
+
+        [Test]
+        public void TheGamesYesNoIsAModalWithYesOverNo()
+        {
+            var st = CustomizeList();
+            st.SetDialog(Encoding.UTF8.GetBytes("Add it?"), Encoding.UTF8.GetBytes("Yes"), Encoding.UTF8.GetBytes("No"), 1);
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(st, Snap(1u << 9), new Text(), classic: false);
+            Assert.That(page.DialogButton(true).text, Is.EqualTo("Yes"));
+            Assert.That(page.DialogButton(false).ClassListContains("equip-dialog-btn-selected"), Is.True, "the game opens on No");
+            Assert.That(page.DialogButton(true).ClassListContains("equip-dialog-btn-selected"), Is.False);
+        }
+
+        // ---- the driver: taps from a cursor to a clicked row ----
+
+        /// <summary>Plays the driver against a cursor that moves as the game's would, until it stops tapping.</summary>
+        private static string Walk(ExtraMenusDriver d, ExtraSituation s, System.Func<ExtraSituation, int, ExtraSituation> game, int max = 40)
+        {
+            var taps = new StringBuilder();
+            for (int i = 0; i < max && d.Busy; i++)
+            {
+                int scan = d.Plan(s);
+                if (scan == 0) break;
+                taps.Append(Name(scan)).Append(' ');
+                s = game(s, scan);
+            }
+            return taps.ToString().TrimEnd();
+        }
+
+        private static string Name(int scan) => scan switch
+        {
+            ExtraMenusDriver.ScanUp => "Up", ExtraMenusDriver.ScanDown => "Down",
+            ExtraMenusDriver.ScanLeft => "Left", ExtraMenusDriver.ScanRight => "Right",
+            ExtraMenusDriver.ScanL1 => "L1", ExtraMenusDriver.ScanR1 => "R1",
+            ExtraMenusDriver.ScanConfirm => "Confirm", ExtraMenusDriver.ScanCancel => "Cancel", _ => scan.ToString(),
+        };
+
+        private static ExtraSituation List(ExtraWhere where, int cursor, int count) =>
+            new ExtraSituation { Where = where, Ready = true, ListCursor = cursor, ListCount = count };
+
+        private static ExtraSituation MoveList(ExtraSituation s, int scan)
+        {
+            if (scan == ExtraMenusDriver.ScanDown) s.ListCursor++;
+            else if (scan == ExtraMenusDriver.ScanUp) s.ListCursor--;
+            return s;
+        }
+
+        [Test]
+        public void ARowClickWalksTheGamesCursorThenConfirms()
+        {
+            var d = new ExtraMenusDriver();
+            var s = List(ExtraWhere.Abilities, 1, 12);
+            Assert.That(d.ClickRow(4, s, 0), Is.True);
+            Assert.That(Walk(d, s, MoveList), Is.EqualTo("Down Down Down Confirm"));
+            Assert.That(d.Busy, Is.False);
+            Assert.That(d.ClickRow(0, List(ExtraWhere.Growth, 3, 8), 0), Is.True);
+            Assert.That(Walk(d, List(ExtraWhere.Growth, 3, 8), MoveList), Is.EqualTo("Up Up Up Confirm"));
+            Assert.That(d.ClickRow(2, List(ExtraWhere.Stats, 2, 10), 0), Is.True);
+            Assert.That(Walk(d, List(ExtraWhere.Stats, 2, 10), MoveList), Is.EqualTo("Confirm"), "on the row: confirm only");
+            Assert.That(d.ClickRow(12, List(ExtraWhere.Gear, 0, 12), 0), Is.False, "outside the list");
+            Assert.That(d.ClickRow(1, new ExtraSituation { Where = ExtraWhere.Tabs, Ready = true }, 0), Is.False);
+        }
+
+        [Test]
+        public void ARowWalkStopsWhenTheGameGoesTheWrongWay()
+        {
+            var d = new ExtraMenusDriver();
+            var s = List(ExtraWhere.Gear, 2, 10);
+            d.ClickRow(6, s, 0);
+            // a game that moves the other way: the driver gives up instead of tapping on
+            string taps = Walk(d, s, (x, scan) => { x.ListCursor -= scan == ExtraMenusDriver.ScanDown ? 1 : 0; return x; });
+            Assert.That(taps, Is.EqualTo("Down"));
+            Assert.That(d.Busy, Is.False);
+            Assert.That(d.WrongWays, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ATabClickBacksOutWalksTheTabsAndOpensTheView()
+        {
+            var d = new ExtraMenusDriver();
+            var s = new ExtraSituation { Where = ExtraWhere.Status, Ready = true, TabCursor = 0, TabCount = 3, AeonCount = 2 };
+            Assert.That(d.ClickTab(2, s, 0), Is.True);
+            ExtraSituation Game(ExtraSituation x, int scan)
+            {
+                switch (scan)
+                {
+                    case ExtraMenusDriver.ScanCancel: x.Where = ExtraWhere.Tabs; break;
+                    case ExtraMenusDriver.ScanRight: x.TabCursor = (x.TabCursor + 1) % x.TabCount; break;
+                    case ExtraMenusDriver.ScanLeft: x.TabCursor = (x.TabCursor + x.TabCount - 1) % x.TabCount; break;
+                    case ExtraMenusDriver.ScanConfirm:
+                        x.Where = x.Where == ExtraWhere.Tabs ? ExtraWhere.AeonList : ExtraWhere.Stats;
+                        break;
+                }
+                return x;
+            }
+            // Status → Cancel to the tabs → Left (0 → 2 wraps) → Confirm (aeon list) → Confirm (Attributes)
+            Assert.That(Walk(d, s, Game), Is.EqualTo("Cancel Left Confirm Confirm"));
+        }
+
+        [Test]
+        public void AnAeonClickFlipsWithTheShoulders()
+        {
+            var d = new ExtraMenusDriver();
+            var s = new ExtraSituation { Where = ExtraWhere.Tabs, Ready = true, AeonPos = 0, AeonCount = 5, TabCount = 3 };
+            Assert.That(d.ClickAeon(4, s, 0), Is.True);
+            ExtraSituation Game(ExtraSituation x, int scan)
+            {
+                if (scan == ExtraMenusDriver.ScanR1) x.AeonPos = (x.AeonPos + 1) % x.AeonCount;
+                if (scan == ExtraMenusDriver.ScanL1) x.AeonPos = (x.AeonPos + x.AeonCount - 1) % x.AeonCount;
+                return x;
+            }
+            Assert.That(Walk(d, s, Game), Is.EqualTo("L1"), "the short way round");
+            Assert.That(d.ClickAeon(0, new ExtraSituation { Where = ExtraWhere.Tabs, AeonPos = 0, AeonCount = 5 }, 0), Is.False,
+                "already shown");
+        }
+
+        [Test]
+        public void TheYesNoAnswersAsTheGameAndBackIsOneCancel()
+        {
+            var d = new ExtraMenusDriver();
+            var s = new ExtraSituation { Where = ExtraWhere.Dialog, Ready = true, DialogChoices = true, DialogCursor = 1 };
+            d.Answer(true, s, 0);
+            Assert.That(Walk(d, s, (x, scan) => { if (scan == ExtraMenusDriver.ScanUp) x.DialogCursor = 0; return x; }),
+                Is.EqualTo("Up Confirm"), "opens on No: Up, then Confirm");
+            d.Answer(false, s, 0);
+            Assert.That(Walk(d, s, (x, _) => x), Is.EqualTo("Cancel"));
+            d.Back(List(ExtraWhere.Abilities, 0, 3), 0);
+            Assert.That(Walk(d, List(ExtraWhere.Abilities, 0, 3), (x, _) => x), Is.EqualTo("Cancel"));
+        }
+
+        [Test]
+        public void TheDriverWaitsForTheGameAndDropsItsGoalWhenThePlayerActs()
+        {
+            var d = new ExtraMenusDriver();
+            var s = List(ExtraWhere.Abilities, 0, 5);
+            s.Update = 100;
+            d.ClickRow(3, s, 0);
+            Assert.That(d.NextScan(s, open: true, blocked: false, playerActed: false, now: 0), Is.EqualTo(ExtraMenusDriver.ScanDown));
+            s.Update = 101; s.ListCursor = 1;
+            Assert.That(d.NextScan(s, true, false, false, 0.01), Is.EqualTo(0), "settles a few updates between taps");
+            s.Update = 100 + ExtraMenusDriver.SettleUpdates;
+            Assert.That(d.NextScan(s, true, false, false, 0.1), Is.EqualTo(ExtraMenusDriver.ScanDown));
+            s.Update += ExtraMenusDriver.SettleUpdates; s.ListCursor = 2;
+            Assert.That(d.NextScan(s, true, false, playerActed: true, now: 0.2), Is.EqualTo(0));
+            Assert.That(d.Busy, Is.False, "the player's own key wins");
+            var notReady = List(ExtraWhere.Abilities, 0, 5); notReady.Ready = false;
+            d.ClickRow(2, notReady, 0);
+            Assert.That(d.NextScan(notReady, true, false, false, 0), Is.EqualTo(0), "waits while the game takes no input");
+            Assert.That(d.Busy, Is.True);
+        }
+
+        [Test]
+        public void TheSituationComesFromTheRecord()
+        {
+            var st = CustomizeList();
+            var s = ExtraSituation.From(st);
+            Assert.That(s.Where, Is.EqualTo(ExtraWhere.Abilities));
+            Assert.That(s.Ready, Is.True);
+            Assert.That(s.ListCount, Is.EqualTo(3));
+            st.KaizouState = 0xc;
+            Assert.That(ExtraSituation.From(st).Ready, Is.False);
+            st.SetDialog(new byte[] { 0x41 }, new byte[] { 0x42 }, new byte[] { 0x43 }, 1);
+            st.DialogState = 1;
+            s = ExtraSituation.From(st);
+            Assert.That(s.Where, Is.EqualTo(ExtraWhere.Dialog));
+            Assert.That(s.Ready, Is.True, "choices ready at state 1");
+            var a = AeonStats();
+            s = ExtraSituation.From(a);
+            Assert.That(s.Where, Is.EqualTo(ExtraWhere.Stats));
+            Assert.That(s.ListCursor, Is.EqualTo(2));
+            Assert.That(s.TabCount, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void TheV2RecordRoundTripsTheAeonAndGearExtensions()
+        {
+            var st = AeonStats();
+            st.AeonModel = 0x1234; st.CommandIdCount = 2; st.CommandIds[1] = 0x3002; st.OverdriveIdCount = 1; st.OverdriveIds[0] = 0x3100;
+            st.GearValid = true; st.GearKind = 1; st.GearId = 9;
+            var g = ExtraMenusRowExt.Empty; g.A2 = 0x8005; g.Slots = 4; g.EquippedBy = 3; st.GearExt = g;
+            var b = new byte[ExtraMenusState.WireBytes];
+            st.Encode(b);
+            var back = new ExtraMenusState();
+            Assert.That(back.Parse(b, b.Length), Is.True);
+            Assert.That(back.AeonModel, Is.EqualTo(0x1234));
+            Assert.That(back.Roster[1], Is.EqualTo(9));
+            Assert.That(back.StatInfo[2].Need, Is.EqualTo(3));
+            Assert.That(back.StatInfo[2].Enough, Is.False);
+            Assert.That(back.GrowMask, Is.EqualTo(st.GrowMask));
+            Assert.That(back.CommandIds[1], Is.EqualTo(0x3002));
+            Assert.That(back.OverdriveIds[0], Is.EqualTo(0x3100));
+            Assert.That(back.GearExt.A2, Is.EqualTo(0x8005));
+            Assert.That(back.GearExt.Slots, Is.EqualTo(4));
+            Assert.That(back.GearExt.EquippedBy, Is.EqualTo(3));
+            Assert.That(back.Parse(b, b.Length - 1), Is.False, "a short record clears");
+            Assert.That(back.Open, Is.False);
+        }
+
+        [Test]
+        public void TheRebuildKeyIgnoresTheUpdateCounterButNotTheRecord()
+        {
+            var st = AeonStats();
+            var b = new byte[ExtraMenusState.WireBytes];
+            st.Encode(b);
+            ulong k1 = ExtraStyledPage.Key(b, b.Length, null, -1, 0, false, "en");
+            st.Update = 999;
+            st.Encode(b);
+            Assert.That(ExtraStyledPage.Key(b, b.Length, null, -1, 0, false, "en"), Is.EqualTo(k1));
+            Assert.That(ExtraStyledPage.Key(b, b.Length, null, 2, 0, false, "en"), Is.Not.EqualTo(k1), "hover redraws");
+            Assert.That(ExtraStyledPage.Key(b, b.Length, null, -1, 0, true, "en"), Is.Not.EqualTo(k1), "look redraws");
+            Assert.That(ExtraStyledPage.Key(b, b.Length, null, -1, 0, false, "jp"), Is.Not.EqualTo(k1), "language redraws");
+            st.Window[3] = new ExtraMenusWindow { Present = true, Rows = 10, Cursor = 3, State = 2 };
+            st.Encode(b);
+            Assert.That(ExtraStyledPage.Key(b, b.Length, null, -1, 0, false, "en"), Is.Not.EqualTo(k1), "the game's cursor redraws");
+        }
+    }
+}
