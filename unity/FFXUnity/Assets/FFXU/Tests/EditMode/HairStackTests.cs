@@ -197,6 +197,9 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [TearDown]
+        public void TearDown() => PartyHairMeshPrep.StackRuleForced = null;
+
         [Test]
         public void StackLedgeAndItsAllowanceFollowTheGap()
         {
@@ -218,6 +221,7 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void PartyHairStackRuleDampsACapOverAnotherCardsRootedTopAndLeavesTheRest()
         {
+            PartyHairMeshPrep.StackRuleForced = true;
             // Lane B227: HD Yuna's cap cards swing from the crown while the nape strands under them are rooted 0.26-0.44
             // lower; the cap's free end left them and opened a seam. The cap over such a rooted top now swings as a whole
             // no more than hair of the gap's length; the card under it, a fringe and every root are untouched; a rooted
@@ -300,6 +304,7 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void StackRuleCensusOnTheRealPartyModelsBindsOnlyFreeEndsOverARootedTop()
         {
+            PartyHairMeshPrep.StackRuleForced = true;
             // Lane B227: every HD and standard party model from the import cache (game data, never into git). The
             // census: which cards the rule binds, that each bound free end keeps no more than its allowance, and B198's
             // invariants (roots 0, tips and Rikku's fringe still sway).
