@@ -1,0 +1,37 @@
+/* Lane B217 (autosave-chocobo): bottom-right autosave indicator. */
+.autosave-host {
+    position: absolute;
+    right: 32px;
+    bottom: 28px;
+    flex-direction: row;
+    align-items: flex-end;
+}
+
+.autosave-chocobo {
+    flex-direction: row;
+    align-items: flex-end;
+}
+
+/* 50x40 panel units at 1280x720 reference = 75x60 physical px at 1080p (scaled by UI scale). */
+.autosave-chocobo-sprite {
+    width: 50px;
+    height: 40px;
+    flex-shrink: 0;
+}
+
+.autosave-saving-label {
+    margin: 0 4px 5px 0;
+    padding: 0;
+    font-size: 16px;
+    color: #fff6dc;
+    -unity-font-style: bold;
+    -unity-text-outline-width: 1.4px;
+    -unity-text-outline-color: #26160b;
+    text-shadow: 0 1px 3px rgba(15, 9, 4, 0.85);
+    white-space: nowrap;
+}
+
+.autosave-text-panel {
+    position: relative;
+    max-width: none;
+}
