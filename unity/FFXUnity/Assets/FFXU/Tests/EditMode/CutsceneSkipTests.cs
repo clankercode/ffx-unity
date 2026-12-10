@@ -113,9 +113,9 @@ namespace FFXU.Tests
 
             // Unfocused window does not queue confirm taps.
             talking.Update = 120;
-            skip.Tick(talking, false, false, canTap: false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, focused: false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
             talking.Update = 121;
-            skip.Tick(talking, false, false, canTap: false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, focused: false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(2), "must not queue confirm taps while unfocused");
 
             // Brief control blip (< ControlHoldUpdates) does not stop skipping.
@@ -233,7 +233,7 @@ namespace FFXU.Tests
             Assert.That(skip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
 
-            var stop = skip.Tick(CutsceneSnapshot(101), movieActive: false, uiBlocked: true, canTap: true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
+            var stop = skip.Tick(CutsceneSnapshot(101), movieActive: false, uiBlocked: true, focused: true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
             Assert.That(stop, Is.EqualTo(CutsceneSkip.StopReason.Ui));
             Assert.That(skip.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.5));
@@ -264,6 +264,162 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AHandPickedTopSpeedStaysWhenTheSkipEnds()
+        {
+            // The operations menu's Speed row, a mod or the developer panel chose the top speed while the skip ran.
+            // It is the skip's own value, so a value compare alone could not tell them apart.
+            var skip = new CutsceneSkip();
+            double speed = 1.0;
+            Assert.That(skip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            skip.NoteHandSpeed();
+            var control = CutsceneSnapshot(130, playerControl: true);
+            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            control.Update = 144;
+            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            control.Update = 145;
+            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.Control));
+            Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed), "the hand-picked speed stays");
+
+            // A cancel (Esc, the chord, the host going away) leaves it too.
+            Assert.That(skip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            skip.NoteHandSpeed();
+            Assert.That(skip.Cancel(v => speed = v, CutsceneSkip.StopReason.UserCancel, currentSpeed: CutsceneSkip.SkipSpeed), Is.True);
+            Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed), "the hand-picked speed stays");
+
+            // The note was for those skips: the next one restores as before.
+            speed = 2.0;
+            Assert.That(skip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(skip.Cancel(v => speed = v, CutsceneSkip.StopReason.UserCancel, currentSpeed: CutsceneSkip.SkipSpeed), Is.True);
+            Assert.That(speed, Is.EqualTo(2.0), "a skip without a hand-picked speed restores the player's");
+        }
+
+        [Test]
+        public void AnUnfocusedWindowHoldsTheSkipAndTheFocusTakesItBack()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 2.0;
+            int taps = 0;
+            var talking = WithMessage(CutsceneSnapshot(100), PlainDialog());
+            Assert.That(skip.OnChord(talking, false, null, false, speed, v => speed = v, _ => { }),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
+            Assert.That(skip.Held, Is.False);
+
+            // Focus lost: nothing reaches the game then, so the skip must not run its speed blind. It waits at the
+            // player's speed.
+            talking.Update = 101;
+            Assert.That(skip.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            Assert.That(skip.Active, Is.True);
+            Assert.That(skip.Held, Is.True);
+            Assert.That(speed, Is.EqualTo(2.0), "unfocused, the player's speed stands in");
+            talking.Update = 102;
+            skip.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed);
+            Assert.That(taps, Is.Zero, "must not queue confirm taps while unfocused");
+            Assert.That(speed, Is.EqualTo(2.0), "the speed is set when the focus changes, not every tick");
+
+            // Focus back: the skip's speed and its taps return.
+            talking.Update = 103;
+            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed);
+            Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
+            Assert.That(skip.Held, Is.False);
+            talking.Update = 104;
+            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(1), "the waiting dialogue is tapped again once the window is focused");
+
+            // The end still gives the player their speed.
+            var control = CutsceneSnapshot(130, playerControl: true);
+            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            control.Update = 144;
+            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            control.Update = 145;
+            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.Control));
+            Assert.That(speed, Is.EqualTo(2.0));
+        }
+
+        [Test]
+        public void ASkipThatEndsWhileUnfocusedLeavesThePlayersSpeed()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1.5;
+            Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v, _ => { }),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            var control = CutsceneSnapshot(110, playerControl: true);
+            skip.Tick(control, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            Assert.That(speed, Is.EqualTo(1.5));
+            control.Update = 120;
+            skip.Tick(control, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            control.Update = 125;
+            Assert.That(skip.Tick(control, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.Control));
+            Assert.That(skip.Active, Is.False);
+            Assert.That(skip.Held, Is.False);
+            Assert.That(speed, Is.EqualTo(1.5));
+        }
+
+        [Test]
+        public void AHandPickedSpeedStaysThroughTheHoldAndBack()
+        {
+            // Picked while focused, then the window loses focus.
+            var skip = new CutsceneSkip();
+            double speed = 1.0;
+            Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v, _ => { }),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            skip.NoteHandSpeed();
+            speed = 4.0;
+            var talking = WithMessage(CutsceneSnapshot(101), PlainDialog());
+            skip.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            Assert.That(skip.Held, Is.True);
+            Assert.That(speed, Is.EqualTo(4.0), "unfocused, a hand-picked speed is left alone");
+            talking.Update = 102;
+            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            Assert.That(speed, Is.EqualTo(4.0), "focused again, a hand-picked speed is left alone");
+
+            // Picked during the hold (a mod's request while the player is in another window).
+            var picked = new CutsceneSkip();
+            speed = 1.0;
+            Assert.That(picked.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v, _ => { }),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            talking.Update = 103;
+            picked.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            Assert.That(speed, Is.EqualTo(1.0));
+            picked.NoteHandSpeed();
+            speed = 4.0;
+            talking.Update = 104;
+            picked.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            Assert.That(speed, Is.EqualTo(4.0), "the focus returning must not override the hand-picked speed");
+            Assert.That(picked.Cancel(v => speed = v, CutsceneSkip.StopReason.UserCancel, currentSpeed: speed), Is.True);
+            Assert.That(speed, Is.EqualTo(4.0), "nor the skip's end");
+        }
+
+        [Test]
+        public void AnUnfocusedTutorialSkipDoesNotStall()
+        {
+            // Unfocused nothing taps, so the state cannot change: the stall clock waits for the focus.
+            var skip = new CutsceneSkip();
+            double speed = 1.0, now = 0;
+            var snap = TutorialGridSnapshot(100);
+            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            now = CutsceneSkip.StallSeconds * 3;
+            Assert.That(skip.Tick(snap, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            Assert.That(skip.Active, Is.True);
+            now += CutsceneSkip.StallSeconds - 0.1;
+            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+            now += 0.1;
+            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+            Assert.That(speed, Is.EqualTo(1.0));
+        }
+
+        [Test]
         public void HiddenPickupWindowIsNotTappedAndClosingChoiceDoesNotBlockStart()
         {
             var skip = new CutsceneSkip();
@@ -289,7 +445,7 @@ namespace FFXU.Tests
             double speed = 1.0;
             Assert.That(stopSkip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            var stop = stopSkip.Tick(CutsceneSnapshot(110), movieActive: true, uiBlocked: false, canTap: true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
+            var stop = stopSkip.Tick(CutsceneSnapshot(110), movieActive: true, uiBlocked: false, focused: true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
             Assert.That(stop, Is.EqualTo(CutsceneSkip.StopReason.Movie));
             Assert.That(stopSkip.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.0));

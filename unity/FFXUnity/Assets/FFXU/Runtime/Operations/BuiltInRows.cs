@@ -45,8 +45,9 @@ namespace FFXU.Runtime.Operations
             int index = UserSettings.StepSpeed(game.Speed, direction);
             double speed = UserSettings.Speeds[index];
             game.SetSpeed(speed);
-            // saved as the PC menu's Game page saves it
+            // saved as the PC menu's Game page saves it; a running cutscene skip leaves this speed alone (lane B215)
             Ui.Instance?.Pause?.Options?.SetSpeed(speed);
+            Ui.Instance?.Pause?.NoteHandPickedSpeed();
             OperationRows.Say(UserSettings.SpeedNotices[index] + ".");
         }
 

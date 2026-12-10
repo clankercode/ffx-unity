@@ -1038,8 +1038,9 @@ namespace FFXU.Modding
             int index = UserSettings.SpeedIndex(speed);
             double chosen = UserSettings.Speeds[index];
             game.SetSpeed(chosen);
-            // as the speed keys do: the Game page shows it and it is saved
+            // as the speed keys do: the Game page shows it and it is saved; a running cutscene skip leaves it (lane B215)
             if (Ui.Instance?.Pause?.Options is { } options) options.SetSpeed(chosen);
+            Ui.Instance?.Pause?.NoteHandPickedSpeed();
             return null;
         }
 

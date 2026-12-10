@@ -9,6 +9,9 @@ namespace FFXU.Runtime.UI
     /// Ctrl+Shift+Right cutscene skip controller: skips movies through <see cref="Media.MovieView.Skip"/> and
     /// fast-forwards in-engine cutscenes at top game speed until control returns (or a choice, name entry, menu,
     /// battle, pause or cancel stops it), then restores the player's previous speed without modifying saved settings.
+    /// <para>Lane B215: a speed picked by hand while the skip runs stays when it ends (<see cref="NoteHandSpeed"/>),
+    /// and while the window is unfocused the skip holds: no tap reaches the game then, so the player's speed stands
+    /// in for the skip's and the skip's speed returns with the focus.</para>
     /// </summary>
     internal sealed class CutsceneSkip
     {
@@ -150,8 +153,12 @@ namespace FFXU.Runtime.UI
         private uint _tutorialWaitingUpdate;
         private int _tutorialWaitingCount;
         private bool _tutorialOnly;
+        private bool _handPicked;
+        private bool _unfocused;
 
         internal bool Active { get; private set; }
+        /// <summary>True while the skip runs with the window unfocused: no taps, the player's speed (<see cref="SetFocused"/>).</summary>
+        internal bool Held => Active && _unfocused;
         internal double SavedSpeed { get; private set; } = 1.0;
         internal StopReason LastStop { get; private set; }
         internal int Taps { get; private set; }
@@ -284,6 +291,8 @@ namespace FFXU.Runtime.UI
             _progressAt = (_clock ?? Now)();
             _tutorialHasTapped = false;
             _tutorialLastTapUpdate = 0;
+            _handPicked = false;
+            _unfocused = false;
             ResetWaitingWindow();
             if (s != null)
             {
@@ -311,10 +320,35 @@ namespace FFXU.Runtime.UI
             ResetWaitingWindow();
             clearTap?.Invoke(ConfirmScan);
             clearTap?.Invoke(PcMenuRouting.CancelScan); // lane B196: a tutorial section's Cancel tap
-            // If the user/dev panel explicitly changed speed away from SkipSpeed while skipping, keep their choice.
-            if (currentSpeed == null || Math.Abs(currentSpeed.Value - SkipSpeed) <= 1e-6)
+            // The skip's own speed goes back to the player's. A speed picked by hand while it ran stays: told so by
+            // NoteHandSpeed, or (paths that predate it) seen as a speed that is no longer the skip's.
+            if (!_handPicked && (currentSpeed == null || Math.Abs(currentSpeed.Value - SkipSpeed) <= 1e-6))
                 setSpeed?.Invoke(SavedSpeed);
+            _handPicked = false;
+            _unfocused = false;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B215: a speed chosen by hand while the skip runs (the operations menu's Speed row, a mod's speed
+        /// request, the developer panel). The skip leaves it alone from here and it stays when the skip ends. Before
+        /// this the skip knew a hand-picked speed only by its value, which cannot tell a hand-picked top speed from
+        /// the skip's own.
+        /// </summary>
+        internal void NoteHandSpeed() => _handPicked = true;
+
+        /// <summary>
+        /// Lane B215: the window's focus changed during the skip. Nothing reaches the game while it is unfocused
+        /// (B34 and B61 keep the game running, at less power, with its sound in the background), so the skip cannot
+        /// tap then and must not run its speed blind either: while unfocused the player's speed stands in, and the
+        /// skip's speed returns with the focus. A speed picked by hand is left alone either way.
+        /// </summary>
+        private void SetFocused(bool focused, Action<double>? setSpeed)
+        {
+            if (focused != _unfocused) return;
+            _unfocused = !focused;
+            if (_handPicked) return;
+            setSpeed?.Invoke(focused ? SkipSpeed : SavedSpeed);
         }
 
         private void ResetWaitingWindow()
@@ -413,13 +447,14 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Advances an active fast-forward. Runs in <c>GameHost.Update()</c> after <c>View.Refresh</c> and before
         /// <c>GameInput.Poll</c>, so any stop condition clears queued Confirm taps in the same frame before native
-        /// input is dispatched.
+        /// input is dispatched. <paramref name="focused"/> is the window's focus: unfocused, no Confirm is tapped and
+        /// the skip's speed is held (<see cref="SetFocused"/>).
         /// </summary>
         internal StopReason Tick(
             Snapshot? s,
             bool movieActive,
             bool uiBlocked,
-            bool canTap,
+            bool focused,
             uint hiddenMessages,
             Action<double>? setSpeed,
             Action<int, int>? tapConfirm,
@@ -434,6 +469,7 @@ namespace FFXU.Runtime.UI
                 Cancel(setSpeed, StopReason.Ui, clearTap, currentSpeed);
                 return StopReason.Ui;
             }
+            SetFocused(focused, setSpeed);
             if (s == null) return StopReason.None;
 
             if (movieActive)
@@ -477,7 +513,8 @@ namespace FFXU.Runtime.UI
             {
                 ulong key = ProgressKey(s);
                 double now = (clock ?? _clock ?? Now)();
-                if (!_hasProgress || key != _progressKey)
+                // unfocused, nothing taps, so the state cannot change: the stall clock waits for the focus too
+                if (!_hasProgress || key != _progressKey || _unfocused)
                 {
                     _hasProgress = true;
                     _progressKey = key;
@@ -509,7 +546,7 @@ namespace FFXU.Runtime.UI
             }
             _hasControlSince = false;
 
-            if (!canTap || s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
+            if (!focused || s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
             {
                 ResetWaitingWindow();
                 return StopReason.None;
