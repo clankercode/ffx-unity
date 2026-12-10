@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Allocation;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -62,10 +63,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool DialogShown => _scrim.resolvedStyle.display != DisplayStyle.None && _scrim.style.display != DisplayStyle.None;
         internal bool ClassicClassActive => Layer.ClassListContains("equip-classic");
         internal Rect PanelBounds => Panel.worldBound;
-        internal int Rebuilds { get; private set; }
 
-        /// <summary>Main-thread cost hooks for the checks (stopwatch ticks per Render / Pump call).</summary>
-        internal static Action<long>? RenderCost, PumpCost;
+        /// <summary>
+        /// Main-thread cost hooks for the checks (stopwatch ticks per Render / Pump call). The render hook also
+        /// gets the managed bytes its call allocated.
+        /// </summary>
+        internal static Action<long, long>? RenderCost;
+        internal static Action<long>? PumpCost;
 
         protected ExtraStyledPage(VisualElement safe, string name)
         {
@@ -174,13 +178,16 @@ namespace FFXU.Runtime.UI.FieldMenu
         public void Render(Snapshot s, FfxGame? game, UiText text)
         {
             if (!_open) return;
+            var hook = RenderCost;
+            // the bytes are counted only while a check listens (lane B133's counter; -1 where a build can't count)
+            long b0 = hook != null ? AllocCounter.TotalBytes() : 0;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             RenderCore(s, game, text);
             long dt = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
             // lane B196's tutorial check reads the extra pages' render cost from these
             ExtraMenuPage.RenderTicks += dt;
             ExtraMenuPage.Renders++;
-            RenderCost?.Invoke(dt);
+            hook?.Invoke(dt, b0 < 0 ? AllocCounter.Unavailable : AllocCounter.Since(b0));
         }
 
         private void RenderCore(Snapshot s, FfxGame? game, UiText text)
@@ -216,7 +223,6 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void Rebuild(Snapshot s, IExtraMenusText text, string help, bool log)
         {
-            Rebuilds++;
             Apply(s, text, help);
             DrawDialog(text);
             Summary = Describe();
