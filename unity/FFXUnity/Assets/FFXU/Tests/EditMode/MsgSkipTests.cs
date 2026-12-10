@@ -1,4 +1,5 @@
-// FFXU (lane B98, msg-skip): EditMode tests for the unvoiced message lock rule, exclusions, setting, and OptionsPanel row.
+// FFXU (lane B98, msg-skip): EditMode tests for the message-skip setting and its OptionsPanel row. The lock rule
+// itself is tested where it lives, once: native/ffx-unity-core/src/msg_skip.rs (lane B213 removed the C# copy).
 using System;
 using System.IO;
 using FFXU.Runtime;
@@ -11,96 +12,6 @@ namespace FFXU.Tests
 {
     public sealed class MsgSkipTests
     {
-        [Test]
-        public void FastLockCutsUnvoicedLockToOneTenthWithFloorAndSpeedScaling()
-        {
-            // Lock of N ticks -> ceil(N / 10) ticks in Fast mode.
-            Assert.That(MessageSkip.EffectiveLockTicks(100, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true), Is.EqualTo(10));
-            Assert.That(MessageSkip.EffectiveLockTicks(85, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true), Is.EqualTo(9));
-            Assert.That(MessageSkip.EffectiveLockTicks(30, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true), Is.EqualTo(3));
-            Assert.That(MessageSkip.EffectiveLockTicks(10, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true), Is.EqualTo(1));
-            Assert.That(MessageSkip.EffectiveLockTicks(0, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true), Is.EqualTo(0));
-
-            // Kilika map 46 line (85 ticks -> 9 ticks): scales with game speed (0.30 s at 1x, 0.15 s at 2x),
-            // then clamped by the 0.15 s real-time floor at 4x.
-            Assert.That(MessageSkip.EffectiveLockSeconds(85, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true, gameSpeed: 1.0),
-                Is.EqualTo(0.30).Within(1e-6));
-            Assert.That(MessageSkip.EffectiveLockSeconds(85, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true, gameSpeed: 2.0),
-                Is.EqualTo(0.15).Within(1e-6));
-            Assert.That(MessageSkip.EffectiveLockSeconds(85, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true, gameSpeed: 4.0),
-                Is.EqualTo(MessageSkip.FloorSeconds).Within(1e-6));
-
-            // Short line (30 ticks -> 3 ticks = 0.10 s at 1x) is held by the 0.15 s real-time floor.
-            Assert.That(MessageSkip.EffectiveLockSeconds(30, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true, gameSpeed: 1.0),
-                Is.EqualTo(MessageSkip.FloorSeconds).Within(1e-6));
-        }
-
-        [Test]
-        public void PressInsideLockFinishesCrawlAndDoublePressClosesOnlyOneLine()
-        {
-            // Kilika line (85 ticks -> 9 ticks, 0.15 s floor): press before 9 ticks OR before 0.15 s holds.
-            Assert.That(
-                MessageSkip.DecidePress(85, elapsedTicks: 3, elapsedSeconds: 0.08, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true),
-                Is.EqualTo(MessageSkip.PressOutcome.FinishCrawlAndHold));
-            Assert.That(
-                MessageSkip.DecidePress(85, elapsedTicks: 6, elapsedSeconds: 0.20, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true),
-                Is.EqualTo(MessageSkip.PressOutcome.FinishCrawlAndHold),
-                "still inside 9-tick lock at 1x");
-            Assert.That(
-                MessageSkip.DecidePress(85, elapsedTicks: 9, elapsedSeconds: 0.075, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true),
-                Is.EqualTo(MessageSkip.PressOutcome.FinishCrawlAndHold),
-                "still inside 0.15 s real-time floor at 4x");
-            Assert.That(
-                MessageSkip.DecidePress(85, elapsedTicks: 9, elapsedSeconds: 0.15, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true),
-                Is.EqualTo(MessageSkip.PressOutcome.Dismiss));
-
-            // Two consecutive unvoiced lines; double press 50 ms apart once Line 1 is unlocked.
-            // Press 1 at t=0.30 s (9 ticks) dismisses Line 1; Line 2 opens ~17 ms later;
-            // Press 2 at t=0.35 s lands only ~33 ms after Line 2 opened (< 0.15 s floor) -> held!
-            Assert.That(
-                MessageSkip.DecidePress(30, elapsedTicks: 9, elapsedSeconds: 0.30, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true),
-                Is.EqualTo(MessageSkip.PressOutcome.Dismiss),
-                "first press closes Line 1");
-            Assert.That(
-                MessageSkip.DecidePress(24, elapsedTicks: 3, elapsedSeconds: 0.033, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true),
-                Is.EqualTo(MessageSkip.PressOutcome.FinishCrawlAndHold),
-                "second press 50 ms later cannot close Line 2");
-        }
-
-        [Test]
-        public void VoicedTimedCaptionChoiceNumberTutorialBattleAndClassicKeepOriginalLock()
-        {
-            const int n = 90;
-
-            // Classic mode gives N unchanged.
-            Assert.That(MessageSkip.EffectiveLockTicks(n, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: false), Is.EqualTo(n));
-            Assert.That(MessageSkip.DecidePress(n, elapsedTicks: 20, elapsedSeconds: 0.50, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: false),
-                Is.EqualTo(MessageSkip.PressOutcome.Untouched));
-
-            // Voiced lines (whether flagged as VoicedDialogue or runtime voicePlaying) wait for the voice.
-            Assert.That(MessageSkip.EffectiveLockTicks(n, MessageSkip.WindowKind.VoicedDialogue, fastMode: true), Is.EqualTo(n));
-            Assert.That(MessageSkip.EffectiveLockTicks(n, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true, voicePlaying: true), Is.EqualTo(n));
-            Assert.That(MessageSkip.DecidePress(n, elapsedTicks: 20, elapsedSeconds: 0.50, MessageSkip.WindowKind.VoicedDialogue, fastMode: true),
-                Is.EqualTo(MessageSkip.PressOutcome.Untouched));
-            Assert.That(MessageSkip.DecidePress(n, elapsedTicks: 20, elapsedSeconds: 0.50, MessageSkip.WindowKind.UnvoicedDialogue, fastMode: true, voicePlaying: true),
-                Is.EqualTo(MessageSkip.PressOutcome.Untouched));
-
-            // Timed auto-close captions, choice windows, number entry, tutorials, and battle messages stay untouched.
-            foreach (var excluded in new[]
-            {
-                MessageSkip.WindowKind.TimedCaption,
-                MessageSkip.WindowKind.Choice,
-                MessageSkip.WindowKind.NumberEntry,
-                MessageSkip.WindowKind.Tutorial,
-                MessageSkip.WindowKind.Battle,
-            })
-            {
-                Assert.That(MessageSkip.EffectiveLockTicks(n, excluded, fastMode: true), Is.EqualTo(n), excluded + " keeps N");
-                Assert.That(MessageSkip.DecidePress(n, elapsedTicks: 20, elapsedSeconds: 0.50, excluded, fastMode: true),
-                    Is.EqualTo(MessageSkip.PressOutcome.Untouched), excluded + " is untouched");
-            }
-        }
-
         [Test]
         public void SettingDefaultsFastPersistsAndRespectsCommandLineOverride()
         {
