@@ -34,7 +34,9 @@ character slot, from the root drawn that frame (`GameStateView.Actors()`, interp
 holds the game) and that frame's frustum; the cull, `FallbackOffScreen` and the census (`SkipsOffScreen(slot,
 frame)`, read at the end of the frame) all read that one decision. B194 tested a root saved at the game update, so
 in Free the cull kept the update's first-frame root (alpha 0.09) while the census read the settled one, and the two
-disagreed near the box's edge (the B208 review's flaky Free census). `--no-cloth-cull` turns the cull off.
+disagreed near the box's edge (the B208 review's flaky Free census). `--no-cloth-cull` turns the cull off. The
+C# cloth list is built on a game update, and again when `ClothFallback.Enabled` changes: while Free holds the game no
+update comes, so a list built with the fallback off would stay empty (`--sleeves-cost-camera=free` measures Free).
 
 ## Recreated effects (the replacement seam)
 
