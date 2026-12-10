@@ -32,10 +32,13 @@ namespace FFXU.Runtime
     /// the nearest first, with Confirm tapped on the way and for <c>--movie-stand</c> (4) seconds by it, two rounds: a
     /// scene whose movie comes after a talk with each of several characters (the hall of guad06: five) is walked through
     /// them.</para>
-    /// <para><c>--movie-import-delay=S</c> holds the stock file's import S seconds (a fault): the rule is then that the view
-    /// ends the movie by <see cref="MovieView.NoPictureLimit"/> of the movie's own time and closes; <c>--movie-no-watch</c>
-    /// turns the view's watch off (the A/B). The check fails too when the view closes while its own movie still plays in
-    /// the game (lane B223's review).</para>
+    /// <para>The check's faults (lane B223's review: they act only in a run of this check): <c>--movie-import-delay=S</c>
+    /// holds the stock file's import S seconds, and <c>--movie-hold-first-frame=S</c> makes the view act as a decoder that
+    /// is started and gives no first frame until S running seconds into the movie. One that lasts past
+    /// <see cref="MovieView.NoPictureLimit"/> must end the movie by it: the view then closes with the movie ended at 10 s,
+    /// neither sooner (a false ending) nor much later. A shorter one must be survived, with its picture within
+    /// <see cref="PictureLimit"/>. <c>--movie-no-watch</c> turns the view's watch off (the A/B). The check fails too when
+    /// the view closes while its own movie still plays in the game, fault or none.</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -131,7 +134,14 @@ namespace FFXU.Runtime
             if (why.Length > 0) { Finish(false, why); yield break; }
             _tap = GameSettings.Float("movie-tap", .45f);
             _skipAt = GameSettings.Arg("movie-skip") != null ? GameSettings.Float("movie-skip", 1f) : -1f;
-            bool fault = GameSettings.Arg("movie-import-delay") != null; // the stock file held: the view must end the movie itself
+            // the check's faults (docs/dev-tools.md): the stock file's import held S seconds, or a decoder that gives no first
+            // frame for S. One that lasts past the limit must end the movie by it; a shorter one must be survived, with the
+            // picture (the watch starts the decoder again)
+            bool heldImport = GameSettings.Arg("movie-import-delay") != null;
+            double heldFrame = GameSettings.Arg("movie-hold-first-frame") != null ? GameSettings.Float("movie-hold-first-frame", 0) : 0;
+            bool fault = heldImport || heldFrame >= MovieView.NoPictureLimit;
+            string faultName = heldImport ? $"the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s"
+                : $"the decoder gave no first frame for {heldFrame:F0} s";
             float unfocus = GameSettings.Float("movie-unfocus", 0);
             _fromTalk = GameSettings.Arg("movie-unfocus-at") == "talk";
             float unfocusAt = _fromTalk ? 3f : GameSettings.Float("movie-unfocus-at", 3f);
@@ -250,17 +260,17 @@ namespace FFXU.Runtime
                     }
                     if (!byTheLimit)
                     {
-                        Finish(false, $"{name}: the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s, and the view closed {after:F1} s after the " +
-                            $"open, not by the {MovieView.NoPictureLimit:F0} s limit: a movie that is merely slow must not be ended sooner, nor a black one much later");
+                        Finish(false, $"{name}: {faultName}, and the view closed {after:F1} s after the open, not by the " +
+                            $"{MovieView.NoPictureLimit:F0} s limit: a movie that is merely slow must not be ended sooner, nor a black one much later");
                         yield break;
                     }
-                    Finish(to >= from + 10, $"{name}: {(fault ? $"the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s, no picture came, and the view closed {after:F1} s after the open with the movie ended (skip applied {state.skip_applied})" : "the view closed and the game ran on")} (update {from} to {to}{(fault ? "" : $"; the picture {MovieView.LastPictureAfter:F2} s after the open")})");
+                    Finish(to >= from + 10, $"{name}: {(fault ? $"{faultName}, no picture came, and the view closed {after:F1} s after the open with the movie ended (skip applied {state.skip_applied})" : "the view closed and the game ran on")} (update {from} to {to}{(fault ? "" : $"; the picture {MovieView.LastPictureAfter:F2} s after the open")})");
                     yield break;
                 }
                 bool held = state.paused || game.IsPaused || host.View.Current?.World.Paused == true;
                 if (fault && now - opened > MovieView.NoPictureLimit + 5)
                 {
-                    Finish(false, $"{name}: the stock import is held, and the view stood {now - opened:F1} s after the open over it ({view.Stages()}; " +
+                    Finish(false, $"{name}: {faultName}, and the view stood {now - opened:F1} s after the open over it ({view.Stages()}; " +
                         $"the game's movie playing {state.playing} ended {state.ended}; failed {view.Failed})");
                     yield break;
                 }
