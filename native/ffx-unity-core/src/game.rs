@@ -436,6 +436,7 @@ impl Game {
                 asked = true;
             }
             if elapsed >= limit {
+                crate::load_stalls::report_at_quit();
                 return false;
             }
             thread::sleep(Duration::from_millis(5).min(limit.saturating_sub(elapsed)));
