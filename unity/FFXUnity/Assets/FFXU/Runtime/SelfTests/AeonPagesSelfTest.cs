@@ -418,6 +418,13 @@ namespace FFXU.Runtime.SelfTests
 
             // a piece the game won't customise: greyed, and its click brings the game's own notice, answered No
             int refused = -1, pick = -1;
+            var flagsLine = new System.Text.StringBuilder();
+            for (int i = 0; i < Math.Min(8, (int)page.State.RowCount); i++)
+            {
+                var e = page.State.RowExt[i];
+                flagsLine.Append($" {page.State.RowBase + i}:f{e.GearFlags:x}/s{e.Slots}{(e.CustomizeRefused ? "R" : "")}");
+            }
+            Debug.Log(Tag + "gear flags/slots:" + flagsLine);
             foreach (var r in m.Gear)
             {
                 if (!r.Enabled && refused < 0) refused = r.GameIndex;
