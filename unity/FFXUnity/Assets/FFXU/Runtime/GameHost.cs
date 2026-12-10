@@ -20,6 +20,10 @@ namespace FFXU.Runtime
         public string? GameDirectory { get; private set; }
         public bool Started { get; private set; }
         public string Error { get; private set; } = "";
+        /// <summary>Lane B220: true once a running native game thread has stopped unexpectedly.</summary>
+        public bool GameStopped { get; private set; }
+        public string StoppedReason { get; private set; } = "";
+        public string StoppedReport { get; private set; } = "";
         /// <summary>Whether the game's start-up opening runs for FFXU's UI to draw (set at the boot; false on a reattach).</summary>
         public bool NativeOpening { get; private set; }
         internal bool BootsToDevSave { get; private set; }
@@ -207,6 +211,9 @@ namespace FFXU.Runtime
                     foreach (var (name, value) in GameSettings.FastLoadEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
+                    // --stop-game-at=SECONDS (dev/test hook, lane B220): stops the native game thread on purpose after SECONDS
+                    if (GameSettings.Arg("stop-game-at") is { Length: > 0 } stopAt)
+                        Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", stopAt);
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
                     // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
                     // Always write Quality=VQ_CUSTOM and TextureQuality=TQ_HIGH on every boot (lane B112) so the game
@@ -269,29 +276,60 @@ namespace FFXU.Runtime
         /// stopped", 2026-12-04): the core's outcome (what <c>run_game</c> returned, or a panic), the run's stop
         /// reason (<c>Stop</c>: a failed thread with its address, a hang, a milestone), the last error, and where the
         /// game was. Returns the most specific of them for the failure message.</summary>
-        private static string StopReason(FfxGame game)
+        private static string StopReason(FfxGame game, out string details)
         {
             string error = game.LastError;
+            details = "";
             try
             {
                 var state = game.State;
+                details = $"outcome: {state.Outcome}\nstop: {state.Stopped}\nerror: {state.Error}\n" +
+                    $"map: {state.Map} (previous {state.PreviousMap}), entrance: {state.Entrance}, story: {state.Story}";
                 Debug.LogError($"ffx: native game stopped: outcome '{state.Outcome}', stop '{state.Stopped}', error '{state.Error}', " +
                     $"map {state.Map} (previous {state.PreviousMap}), entrance {state.Entrance}, story {state.Story}");
                 foreach (var why in new[] { error, state.Stopped, state.Outcome })
                     if (!string.IsNullOrEmpty(why)) return $"native game stopped: {why}";
             }
-            catch (Exception e) { Debug.LogError($"ffx: native game stopped; its state is unreadable ({e.Message})"); }
+            catch (Exception e)
+            {
+                details = $"state unreadable: {e.Message}";
+                Debug.LogError($"ffx: native game stopped; its state is unreadable ({e.Message})");
+            }
             return error.Length > 0 ? error : "native game stopped (no reason given)";
+        }
+
+        private void OnGameStopped(FfxGame game)
+        {
+            string why = StopReason(game, out string details);
+            GameStopped = true;
+            StoppedReason = UI.GameStoppedRules.CleanReason(why);
+            StoppedReport = UI.GameStoppedRules.BuildReport(StoppedReason, details, View.Current, BuildInfo.Line());
+            _audio?.Detach();
+            _input.ReleaseHeld(game);
+            Fail(why);
         }
 
         private void Update()
         {
-            if (!Started || Game is not { } game || Error.Length != 0) return;
+            if (!Started || Game is not { } game) return;
+            if (GameStopped)
+            {
+                try
+                {
+                    SendWindow(game);
+                    FfxuKeys.TickBlocked();
+                    if (!_focused && KeyPressedHere()) SetFocused(true, "a key was pressed in the window");
+                    UI.Ui.Instance?.TickStoppedInput(this, game);
+                }
+                catch (Exception e) { Debug.LogException(e); }
+                return;
+            }
+            if (Error.Length != 0) return;
             try
             {
                 SendWindow(game);
                 View.Refresh(game);
-                if (!game.IsRunning) { Fail(StopReason(game)); return; }
+                if (!game.IsRunning) { OnGameStopped(game); return; }
                 if (View.Error.Length != 0) { Fail(View.Error); return; }
                 if (StartupPackPending && !TickStartupPack(game)) return;
                 if (_devsave > 0 && View.Current is { Update: > 30 } s && s.World.Event.Length > 0)

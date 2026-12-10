@@ -29,6 +29,12 @@ namespace FFXU.Runtime.UI
         internal BattleMenuView Battle { get; private set; }
         internal FlashScreens Flash { get; private set; }
         internal PauseView Pause { get; private set; }
+        /// <summary>Lane B220 (farplane-stop): recovery screen shown whenever the native game thread stops.</summary>
+        internal GameStoppedView Stopped { get; private set; }
+        /// <summary>Test seam (lane B220): intercepts standalone player relaunches in self-tests and EditMode tests.</summary>
+        internal Func<string, string[], (bool Ok, string Message)>? RelaunchOverride { get; set; }
+        internal bool StoppedSavesOpen => _stoppedSaves;
+        private bool _stoppedSaves;
         internal Cloister.CloisterView Cloister { get; private set; }
         internal NameEntryView NameEntry { get; private set; }
         internal Shop.ShopView Shop { get; private set; }
@@ -274,6 +280,11 @@ namespace FFXU.Runtime.UI
             _pickups.Received += Cloister.OnPickup;
             _opening = new OpeningView(root);
             NameEntry = new NameEntryView(root);
+            root.Add(UiOrder.MarkFront(Stopped = new GameStoppedView()));
+            Stopped.LoadSaveRequested += OpenStoppedSaves;
+            Stopped.ReturnToTitleRequested += RelaunchToTitle;
+            Stopped.CopyReportRequested += CopyStoppedReport;
+            Stopped.QuitRequested += QuitFromStopped;
             Pause = new PauseView(root, this);
             // lane B123 (menu-open): the front tier of the root starts at the menu's layer; nothing in it is moved for
             // order's sake again (see UiOrder): later additions are placed behind it
@@ -331,9 +342,15 @@ namespace FFXU.Runtime.UI
             _saveController.Repair();
             _saveController.LoadQueued += CloseOwnedSave;
             _saveController.NumberedSaved += CloseOwnedSave;
-            _saves.Closed += () => { if (_menuSaves) Pause.CloseSaves(); else CloseOwnedSave(); };
+            _saves.Closed += () =>
+            {
+                if (_stoppedSaves) CloseStoppedSaves();
+                else if (_menuSaves) Pause.CloseSaves();
+                else CloseOwnedSave();
+            };
             _saves.Load += entry =>
             {
+                if (_stoppedSaves || GameHost.Instance?.GameStopped == true) { RelaunchWithSave(entry); return; }
                 if (_menuSaves) { LoadFromMenu(entry); return; }
                 _saves.Operation(true, "Loading save…"); _saveController.Load(entry);
             };
@@ -458,9 +475,9 @@ namespace FFXU.Runtime.UI
         }
         private bool MenuUp()
         {
-            if (Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true }
+            if ((Stopped is { Open: true }) || Pause is { Blocking: true } || NameEntry is { Open: true } || Shop is { Open: true }
                 || _field is { FormationOpen: true } or { PickerOpen: true } or { AnyPageOpen: true }
-                || _saveScreen != 0 || _menuSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
+                || _saveScreen != 0 || _menuSaves || _stoppedSaves || RoomMap.MapView.Active || StateOverlay.FullOpen) return true;
             if (GameHost.Instance is not { Started: true } host || host.Captured) return true;
             if (host.View.Current is { SphereGrid: { Open: true } }) return true;
             if (Battle?.End is { Open: true } || Battle is { ReserveOpen: true }) return true;
@@ -485,7 +502,18 @@ namespace FFXU.Runtime.UI
                 Show(_saveNoticeBox, false);
                 ClearNoticePicture();
             }
-            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.Error.Length != 0)
+            if (GameHost.Instance is not { Started: true, Game: { } game } host)
+            {
+                _fieldBackdrop?.Tick(false);
+                Battle?.End?.TickBackdrop(null, false, Looks.LiveLook.Classic, true);
+                return;
+            }
+            if (host.GameStopped)
+            {
+                TickGameStopped(host, game);
+                return;
+            }
+            if (host.Error.Length != 0)
             {
                 _fieldBackdrop?.Tick(false);
                 Battle?.End?.TickBackdrop(null, false, Looks.LiveLook.Classic, true);
@@ -802,7 +830,7 @@ namespace FFXU.Runtime.UI
                 if (i.Back) _saves.GoBack();
                 else if (i.Up || i.Down || i.Left || i.Right || i.Confirm) _saves.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm);
             };
-            Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { } game && game.SaveAvailability == 1;
+            Pause.CanQuickSave = () => UserSettings.Current.AnywhereSaves && GameHost.Instance?.Game is { IsRunning: true } game && game.SaveAvailability == 1;
             Pause.QuickSaveAndQuit = () =>
             {
                 if (GameHost.Instance?.Game is not { } game || !StartQuickSave(game)) return false;
@@ -1023,6 +1051,11 @@ namespace FFXU.Runtime.UI
                 _lastSavedMinutes = minutes; _lastSavedChanges = _progress.Changes;
                 _lastSavedText = SaveRules.LastSaved(_progress.Play, _progress.SavedAtPlay, _progress.Kind);
             }
+            if (!game.IsRunning)
+            {
+                _saves.SetPlace("", GameStoppedRules.StoppedLabel, UserSettings.Current.AnywhereSaves, _lastSavedText);
+                return;
+            }
             _saves.SetPlace(SaveRules.LoadReason(game.LoadAvailability), SaveRules.SaveReason(game.SaveAvailability),
                 UserSettings.Current.AnywhereSaves, _lastSavedText);
         }
@@ -1047,6 +1080,7 @@ namespace FFXU.Runtime.UI
         /// at once.</summary>
         internal string SaveNow(FfxGame game)
         {
+            if (game == null || !game.IsRunning) return GameStoppedRules.SaveRefusalMessage;
             if (!_ownSaves) return "Saving needs FFXU's own save screen, which this run doesn't use.";
             if (_saveController.Busy) return "A save or load is already in progress.";
             _saveController.SaveNumbered(game, null, _lastFieldThumbnail ?? SaveCapture.Freeze());
@@ -1070,6 +1104,153 @@ namespace FFXU.Runtime.UI
 
         /// <summary>The menu-over check: the save toast up, so its place in the draw order can be pictured.</summary>
         internal void ShowNoticeForTest(string message) => ShowSaveNotice(message, 30);
+
+        // ---- lane B220 (farplane-stop): recovery when the native game thread stops ----
+
+        private void TickGameStopped(GameHost host, FfxGame game)
+        {
+            _fieldBackdrop?.Tick(false);
+            Battle?.End?.TickBackdrop(null, false, Looks.LiveLook.Classic, true);
+            if (!Stopped.Open)
+            {
+                if (_saveScreen != 0) { _saves.Hide(); host.Capture(_saves, false); _saveScreen = 0; _closingSave = false; }
+                if (Pause.Blocking) Pause.Resume();
+                Pause.CancelSkip(game, CutsceneSkip.StopReason.GameStopped);
+                _lookRevision = Looks.LiveLook.Revision;
+                Stopped.ShowStopped(host.StoppedReason, host.StoppedReport, Looks.LiveLook.Classic);
+                host.Capture(Stopped, true);
+            }
+            else if (_lookRevision != Looks.LiveLook.Revision)
+            {
+                _lookRevision = Looks.LiveLook.Revision;
+                Stopped.SyncLook(Looks.LiveLook.Classic);
+            }
+            if (_stoppedSaves) UpdateSavesPage(game);
+            if (Pause.Blocking)
+            {
+                if (_menuSaves) UpdateSavesPage(game);
+                Pause.Tick(host, game, host.View.Current, _text);
+            }
+            if (Pause.Blocking || _stoppedSaves || _menuSaves)
+                KeepMenuAbove(Pause.Layer.parent, Pause.Layer, _saves, _noticeLayer);
+        }
+
+        internal void TickStoppedInput(GameHost host, FfxGame game)
+        {
+            if (!host.GameStopped) return;
+            if (BugReports.Active) return;
+            if (!host.Focused) return;
+            if (_stoppedSaves)
+            {
+                var keys = ReadStoppedKeys(out bool ps);
+                if (_saves.Renaming)
+                {
+                    var k = Keyboard.current;
+                    if (keys.Escape || keys.Pad == 8192) _saves.Cancel();
+                    else if (keys.Pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true) _saves.Accept();
+                    return;
+                }
+                if (keys.Pad != 0) _saves.SetPad(true); else if (keys.AnyKey) _saves.SetPad(false);
+                if (keys.Back) _saves.GoBack();
+                else if (keys.Up || keys.Down || keys.Left || keys.Right || keys.Confirm)
+                    _saves.Navigate(keys.Up, keys.Down, keys.Left, keys.Right, keys.Confirm);
+                return;
+            }
+            // Esc / F10 / View continue to open and close PauseView cleanly so it never gets stuck.
+            Pause.ReadOpenInput(host, game);
+            if (Pause.Blocking || !Stopped.Open) return;
+            var stoppedKeys = ReadStoppedKeys(out bool playStation);
+            // Esc / View / Settings already went to Pause.ReadOpenInput; only directional/confirm act on Stopped.
+            if (!stoppedKeys.Escape && !stoppedKeys.View && !stoppedKeys.Settings)
+                Stopped.HandleInput(stoppedKeys, playStation);
+        }
+
+        private static PauseView.MenuKeys ReadStoppedKeys(out bool playStation)
+        {
+            var k = Keyboard.current;
+            var p = Gamepad.current;
+            int pad = GameInput.PressedPad(p);
+            playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            bool escape = k?.escapeKey.wasPressedThisFrame == true;
+            bool view = p?.selectButton.wasPressedThisFrame == true;
+            bool settings = FfxuKeys.Pressed(k, FfxuAction.Settings);
+            return new PauseView.MenuKeys
+            {
+                Escape = escape,
+                View = view,
+                Settings = settings,
+                Pad = pad,
+                Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true || PcMenuRouting.MouseBack,
+                Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true || k?.wKey.wasPressedThisFrame == true,
+                Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true || k?.sKey.wasPressedThisFrame == true,
+                Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
+                Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
+                Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
+                Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
+                AnyKey = k?.anyKey.wasPressedThisFrame == true,
+            };
+        }
+
+        internal void OpenStoppedSaves()
+        {
+            if (_stoppedSaves) return;
+            if (Pause.Blocking) Pause.Resume();
+            _stoppedSaves = true;
+            _savePlaces.Clear();
+            _placeNames.Clear();
+            bool classicBook = GameHost.Instance?.Game is { } g && !g.AnywhereActive;
+            _saves.OpenMenu(_saveController.Library, classicBook, PlaceName, MemberName, _text.Language == "jp");
+            _saves.SetPlace("", GameStoppedRules.StoppedLabel, UserSettings.Current.AnywhereSaves, _lastSavedText);
+            UiOrder.Forward(_saves);
+        }
+
+        internal void CloseStoppedSaves()
+        {
+            if (!_stoppedSaves) return;
+            _stoppedSaves = false;
+            _saves.Hide();
+        }
+
+        internal void RelaunchWithSave(SaveEntry entry)
+        {
+            if (entry == null) return;
+            if (entry.Damaged || string.IsNullOrEmpty(entry.File) || !System.IO.File.Exists(entry.File))
+            {
+                const string missing = "Cannot load this save: its file is missing or damaged.";
+                _saves.Operation(false, missing);
+                Stopped.SetStatus(missing);
+                return;
+            }
+            var args = GameStoppedRules.BuildRelaunchArgs(Environment.GetCommandLineArgs(), entry.File, entry.Classic);
+            var (ok, message) = GameStoppedRules.TryRelaunch(args, RelaunchOverride);
+            _saves.Operation(false, message);
+            Stopped.SetStatus(message);
+            if (ok && _stoppedSaves) CloseStoppedSaves();
+        }
+
+        internal void RelaunchToTitle()
+        {
+            var args = GameStoppedRules.BuildRelaunchArgs(Environment.GetCommandLineArgs(), null, false);
+            var (ok, message) = GameStoppedRules.TryRelaunch(args, RelaunchOverride);
+            Stopped.SetStatus(message);
+            if (!ok) Debug.LogWarning($"ffx: return to title: {message}");
+        }
+
+        internal void CopyStoppedReport()
+        {
+            string report = GameHost.Instance is { StoppedReport: { Length: > 0 } r } ? r : Stopped.HeadlineText;
+            GUIUtility.systemCopyBuffer = report;
+            Stopped.SetStatus("Report copied to clipboard.");
+        }
+
+        private static void QuitFromStopped()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit(0);
+#endif
+        }
 
         private void ShowSaveNotice(string message, double seconds)
         {
