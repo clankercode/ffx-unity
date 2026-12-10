@@ -58,7 +58,7 @@ namespace FFXU.Runtime
     /// and with <c>--movie-import-on-pool</c> (the file asked for on that pool, as before lane B223) a read that brings
     /// nothing, ended by the limit. <c>--movie-shots=DIR</c> keeps a picture of the window while the still shows and of the
     /// picture that follows it. <c>--movie-quit-after-picture=S</c> asks the player to quit S seconds after the movie's picture
-    /// first showed (a player that did not end, met in this check's first thread-pool fill, is looked for where it was met).</para>
+    /// first showed (asked 0.1 s after a picture that came late, the player did not end in 5 of 6 runs).</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -499,9 +499,9 @@ namespace FFXU.Runtime
         }
 
         /// <summary><c>--movie-quit-after-picture=S</c>: <paramref name="after"/> seconds after the movie's picture first
-        /// showed (lane B226: a run of this check's first thread-pool fill asked the player to quit 0.1 s after the picture
-        /// came, and the player never ended) the player is asked to quit as it is at the check's end, and said so when it
-        /// is still running 5 s later.</summary>
+        /// showed the player is asked to quit as it is at the check's end, and said so when it is still running 5 s
+        /// later (lane B226: met where the picture came late, after a second without one, and the quit followed
+        /// within 0.1 s: 5 of 6 such runs never ended).</summary>
         private IEnumerator QuitNow(float after)
         {
             yield return new WaitForSecondsRealtime(after);
