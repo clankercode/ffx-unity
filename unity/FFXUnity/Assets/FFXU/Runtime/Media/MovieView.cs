@@ -239,7 +239,6 @@ namespace FFXU.Runtime.Media
         private Image _stillImage = null!;
         private VisualElement _stillCard = null!;
         private Label _stillLabel = null!;
-        private UnityEngine.TextCore.Text.FontAsset? _stillFont;
         private RenderTexture? _stillRt;
         private double _stillKeptAt = double.NegativeInfinity, _stillAfter = -1, _stillFor, _stillInto;
         private bool _stillShown;
@@ -1626,11 +1625,9 @@ namespace FFXU.Runtime.Media
                 _stillInto = into;
                 if (kind == StillKind.Card)
                 {
-                    // the game's own font for the name (as Skip FMV has it), made the first time the card shows
+                    // the name in the panel's own font (as Skip FMV has it): no font asset is made for it (one asset
+                    // fewer per view; the card's picture is the same)
                     _stillLabel.text = MovieName;
-                    if (_stillFont == null && Resources.Load<Font>("Lato-Regular") is { } lato
-                        && (_stillFont = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(lato)) != null)
-                        _stillLabel.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_stillFont));
                 }
                 if (_stillAfter < 0) _stillAfter = into;
                 if (kind == StillKind.Frame || _stillEver == StillKind.None) _stillEver = kind;
@@ -1827,7 +1824,6 @@ namespace FFXU.Runtime.Media
             _sideFill?.Dispose();
             _sideFill = null;
             ReleaseStill();
-            if (_stillFont != null) { Destroy(_stillFont); _stillFont = null; }
             Destroy(_settings);
         }
     }
