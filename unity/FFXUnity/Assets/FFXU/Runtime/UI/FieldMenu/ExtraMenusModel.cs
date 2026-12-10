@@ -86,7 +86,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             AeonModel = st.AeonModel;
             AeonName = st.Aeon == 0xff ? "" : t.Member(st.Aeon);
             BuildTabs(st, t);
-            BuildRoster(st, s, t);
+            BuildRoster(st, s, t, hover);
             BuildStats(st, s, t);
             BuildCommands(st, t);
             if (st.Aeon < s.Save.Members.Count)
@@ -149,7 +149,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             TabFocused = st.Focus == ExtraMenusState.FocusAeonCommands;
         }
 
-        private void BuildRoster(ExtraMenusState st, Snapshot s, IExtraMenusText t)
+        private void BuildRoster(ExtraMenusState st, Snapshot s, IExtraMenusText t, int hover)
         {
             int n = Math.Min((int)st.AeonCount, st.Roster.Length);
             for (int i = 0; i < n; i++)
@@ -165,7 +165,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Roster.Add(new ExtraRow
                 {
                     GameIndex = i, Name = t.Member(id), Detail = detail, Badge = "", Enabled = true,
-                    Cursor = i == st.AeonPos,
+                    Cursor = i == st.AeonPos, Hovered = i == hover,
                 });
             }
         }

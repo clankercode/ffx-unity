@@ -970,6 +970,10 @@ namespace FFXU.Modding
 
         public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => Ui.Instance?.Blitz?.State;
 
+        // ---- API 8 (lane B211): Triangle › Aeons, Customize and their tutorial ------------------------------------
+
+        public FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState() => Ui.Instance?.Field?.OpenExtraMenus;
+
         public ModFireState ReadFireState() => new ModFireState(
             Runtime.Looks.Fire.FireLook.On,
             Runtime.Looks.Fire.FireLook.WeaponFireOn,

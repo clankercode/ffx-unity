@@ -77,6 +77,23 @@ namespace FFXU.Runtime.UI
         internal StatusPage StatusPage => (StatusPage)_pages[3];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
+        /// <summary>Lane B211: the native extra-menus record (Aeons, Customize, the story tutorial) as the open page read
+        /// it last, or null when none of those pages is open. Read-only to callers (the self-tests, Lua API 8).</summary>
+        internal ExtraMenusState OpenExtraMenus
+        {
+            get
+            {
+                for (int i = 0; i < _pages.Length; i++)
+                {
+                    var p = _pages[i];
+                    if (!p.Open) continue;
+                    if (p is ExtraStyledPage x) return x.State;
+                    if (p is ExtraMenuPage e) return e.State;
+                }
+                return null;
+            }
+        }
+
         internal FieldMenuView(VisualElement root, Ui ui)
         {
             var safe = Ui.Safe(root); // lane B11
