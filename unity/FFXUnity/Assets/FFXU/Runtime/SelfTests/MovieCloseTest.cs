@@ -27,7 +27,9 @@ namespace FFXU.Runtime
     /// <para><c>--movie-walk=STEPS</c> (lane B223) walks a save that starts in the field into its scene first, as
     /// <c>--camera-cutscene-route</c> is: steps <c>u</c>, <c>r</c>, <c>d</c>, <c>l</c> with seconds (<c>u2.5,r1.5,u8</c>),
     /// each while the player has the control, until the game takes it; then <c>--movie-tap=S</c> (0.45; 0 for none) taps
-    /// Confirm through the talking until the movie opens (<c>--movie-walks</c>, 12, walks at most when the scene gives the
+    /// <c>--movie-import-delay=S</c> holds the stock file's import S seconds (a fault): the rule is then that the view
+    /// ends the movie by <see cref="MovieView.NoPictureLimit"/> of the movie's own time and closes; <c>--movie-no-watch</c>
+    /// turns the view's watch off (the A/B). Confirm through the talking until the movie opens (<c>--movie-walks</c>, 12, walks at most when the scene gives the
     /// control back). <c>--movie-talk-all</c> walks a route of its own instead: up to every character drawn in the room,
     /// the nearest first, with Confirm tapped on the way and for <c>--movie-stand</c> (4) seconds by it, two rounds: a
     /// scene whose movie comes after a talk with each of several characters (the hall of guad06: five) is walked through
@@ -127,6 +129,7 @@ namespace FFXU.Runtime
             if (why.Length > 0) { Finish(false, why); yield break; }
             _tap = GameSettings.Float("movie-tap", .45f);
             _skipAt = GameSettings.Arg("movie-skip") != null ? GameSettings.Float("movie-skip", 1f) : -1f;
+            bool fault = GameSettings.Arg("movie-import-delay") != null; // the stock file held: the view must end the movie itself
             float unfocus = GameSettings.Float("movie-unfocus", 0);
             _fromTalk = GameSettings.Arg("movie-unfocus-at") == "talk";
             float unfocusAt = _fromTalk ? 3f : GameSettings.Float("movie-unfocus-at", 3f);
@@ -203,6 +206,7 @@ namespace FFXU.Runtime
                     Say($"+{now - opened:F1} s: view active {view.IsActive} shown {view.PictureVisible}; decoder prepared {view.DecoderPrepared} frame {view.DecoderFrame} playing {view.DecoderPlaying}; {view.Stages()}; " +
                         $"the game's movie player {state.player:x} open {state.seq} playing {state.playing} ended {state.ended} frame {state.frame}; " +
                         $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused}; " +
+                        $"speed {game.RunningSpeed:G}× (asked {game.Speed:G}×) paused {state.paused} held {game.IsPaused}; heard {view.HeardForTest:F2} s at ×{view.HeardRateForTest:G}, picture target {view.TargetTime:F2} s; " +
                         $"update {host.View.Current?.Update} {host.View.Current?.World.Level}");
                 }
                 if (!view.IsActive)
@@ -222,11 +226,17 @@ namespace FFXU.Runtime
                         yield return null;
                     }
                     long to = host.View.Current?.Update ?? 0;
-                    Finish(to >= from + 10, $"{name}: the view closed and the game ran on (update {from} to {to}; the picture {view.PictureAfter:F2} s after the open)");
+                    Finish(to >= from + 10, $"{name}: {(fault ? $"the stock file was held {GameSettings.Float("movie-import-delay", 0):F0} s, no picture came, and the view closed {now - opened:F1} s after the open with the movie ended (skip applied {state.skip_applied})" : "the view closed and the game ran on")} (update {from} to {to}{(fault ? "" : $"; the picture {MovieView.LastPictureAfter:F2} s after the open")})");
                     yield break;
                 }
                 bool held = state.paused || game.IsPaused || host.View.Current?.World.Paused == true;
-                if (gameMovie && !view.PictureVisible && view.SkipPressFrame < 0 && !state.skip_applied && !held && now - opened > PictureLimit)
+                if (fault && now - opened > MovieView.NoPictureLimit + 5)
+                {
+                    Finish(false, $"{name}: the stock import is held, and the view stood {now - opened:F1} s after the open over it ({view.Stages()}; " +
+                        $"the game's movie playing {state.playing} ended {state.ended}; failed {view.Failed})");
+                    yield break;
+                }
+                if (!fault && gameMovie && !view.PictureVisible && view.SkipPressFrame < 0 && !state.skip_applied && !held && now - opened > PictureLimit)
                 {
                     Finish(false, $"{name}: the view stood black for {now - opened:F1} s over the playing movie ({view.Stages()}; " +
                         $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused})");
@@ -348,7 +358,7 @@ namespace FFXU.Runtime
         private static readonly Vector2[] KeyDirections = { new(0, 1), new(1, 0), new(0, -1), new(-1, 0) };
 
         /// <summary>Field units from a character within which Confirm talks to it.</summary>
-        private const float TalkRange = 24;
+        private const float TalkRange = 16;
 
         /// <summary>The characters drawn other than the leader, the nearest first.</summary>
         private static List<(string Model, Vector2 Place)> Characters(GameHost host, out Vector2 me, out bool found)
@@ -368,33 +378,46 @@ namespace FFXU.Runtime
             return list;
         }
 
+        /// <summary>Taps Confirm where the player stands for up to <paramref name="seconds"/>, until the game takes the
+        /// control or the movie's view opens: whether one of the two happened.</summary>
+        private IEnumerator TapStanding(GameHost host, double seconds)
+        {
+            double began = Time.realtimeSinceStartupAsDouble, lastTap = began;
+            while (Time.realtimeSinceStartupAsDouble - began < seconds && HasControl(host) && MovieView.Instance is not { IsActive: true })
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (_tap > 0 && now - lastTap >= _tap) { lastTap = now; host.TapUpdates(Confirm, 2); }
+                yield return null;
+            }
+        }
+
         /// <summary><c>--movie-talk-all</c>: walks up to each character in the room in turn (the nearest first) and taps
-        /// Confirm by it: a scene that takes a talk with several characters before its movie (the hall of guad06 takes
-        /// five) is walked through them. Each character is tried again in a second round.</summary>
+        /// Confirm by it, once each: a scene whose movie comes after a first talk with each of several characters (the hall
+        /// of guad06 takes five) is walked through them. Every character is tried again in a second round.</summary>
         private IEnumerator TalkToAll(GameHost host, double deadline)
         {
+            int talks = 0;
             for (int round = 1; round <= 2 && MovieView.Instance is not { IsActive: true }; round++)
             {
                 var characters = Characters(host, out Vector2 me, out bool found);
                 Say($"round {round}: {characters.Count} character(s) to talk to" + (found ? $" from ({me.x:F0}, {me.y:F0})" : ""));
                 foreach (var (model, place) in characters)
                 {
-                    if (MovieView.Instance is { IsActive: true } || Time.realtimeSinceStartupAsDouble > deadline) break;
+                    if (MovieView.Instance is { IsActive: true }) yield break;
+                    if (Time.realtimeSinceStartupAsDouble > deadline) { Finish(false, "no movie opened"); yield break; }
+                    if (!HasControl(host)) { yield return TalkOnce(host, deadline, ++talks); if (_finished) yield break; continue; }
                     yield return Approach(host, model, deadline);
                     if (_finished || MovieView.Instance is { IsActive: true }) yield break;
-                    if (!HasControl(host)) { yield return Talk(host, deadline); if (_finished) yield break; continue; }
-                    double began = Time.realtimeSinceStartupAsDouble, lastTap = began;
-                    while (Time.realtimeSinceStartupAsDouble - began < GameSettings.Float("movie-stand", 4) && HasControl(host)
-                        && MovieView.Instance is not { IsActive: true })
+                    if (HasControl(host))
                     {
-                        double now = Time.realtimeSinceStartupAsDouble;
-                        if (now > deadline) { Finish(false, "no movie opened"); yield break; }
-                        if (_tap > 0 && now - lastTap >= _tap) { lastTap = now; host.TapUpdates(Confirm, 2); }
-                        yield return null;
+                        yield return TapStanding(host, GameSettings.Float("movie-stand", 4));
+                        if (MovieView.Instance is { IsActive: true }) yield break;
+                        if (!HasControl(host)) Say($"a talk began standing by {model}, at {At(host)}");
                     }
-                    if (!HasControl(host)) { yield return Talk(host, deadline); if (_finished) yield break; }
+                    if (!HasControl(host)) { yield return TalkOnce(host, deadline, ++talks); if (_finished) yield break; }
                 }
             }
+            if (MovieView.Instance is not { IsActive: true }) Say($"no movie after {talks} talk(s) with every character twice");
         }
 
         /// <summary>Walks up to the character <paramref name="model"/> with Confirm tapped, choosing the key that points at
