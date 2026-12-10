@@ -5,12 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
-- **`fast_paths_battle_ab` fails on a loaded machine** (lead, 2026-12-10 17:1x, B219 post-land): at load 85-87 on
-  32 cores it failed twice in a row. In run 1 the control (fast paths on, twice) differed from event 0, so the
-  battle did not repeat itself at all; in run 2 the control matched but the off run differed at event 20. The lane
-  and its reviewer passed it on a quieter machine. `release.sh` runs `native.sh test`, so this can fail a build.
-  Fix: make the A/B immune to host load (step the game on a fixed clock, or skip, not fail, when the control run
-  differs), or prove the off-run difference is a real fast-path bug. Small; Sonnet or glm54.
+- **`fast_paths_battle_ab` fails on a loaded machine** (lead, 2026-12-10 17:1x, B219 post-land) → **lane B222
+  `battle-ab-load`** (Sonnet medium, started 17:1x). At load 85-87 on 32 cores it failed twice in a row. In run 1 the
+  control (fast paths on, twice) differed from event 0, so the battle did not repeat itself at all; in run 2 the control
+  matched but the off run differed at event 20. The lane and its reviewer passed it on a quieter machine. `release.sh`
+  runs `native.sh test`, so this can fail a build. Fix: make the A/B immune to host load (step the game on a fixed
+  clock, or skip, not fail, when the control run differs), or prove the off-run difference is a real fast-path bug.
+  Small; Sonnet or glm54.
 - **EditMode tests that read the live look or the saved settings must pin them** (lead, 2026-12-07, after B114
   landed): `ShadowRuleTests.ParseEffectiveLabelAndUserSettingsOverride` failed on the main tree because
   `ShadowSettings.ChangesPipeline` reads `LiveLook.Classic`, which loads the editor's saved `ClassicLook` (true on
@@ -1607,7 +1608,12 @@ and room). Grouped by cause; started lanes first.
   movie self-test `--media-menu-pause` (save 22) failed with "the Esc menu did not open (route OpenMenu)". Esc was
   sent, the route said OpenMenu just before and 2 s after, and the game didn't pause. On the same player (lane
   audio-buses at d83ce6d) the run with the new buses passed and the run with `--media-whole-mix` failed, so it
-  doesn't depend on the mix. **→ lane B212 `esc-movie`** (glm-5.4, started 2026-12-10 13:5x). Leads to check in
+  doesn't depend on the mix. **→ lane B212 `esc-movie`** (glm-5.4, started 2026-12-10 13:5x). **Landed f3ff5ea9**
+  (owner check 207; Sonnet review: land with follow-ups, 1 fix 28097a42 `repeat-run.sh --player` case). Cause: FFXU
+  read its keys before the focus regain, so the first Esc after a focus flap was lost; the self-test's keyboard was
+  added while unfocused. Fix: `GameHost.Focused` settles on first read; `--focus-drop` 6/6 fail → 9/9 pass, 20
+  natural pass; EditMode 178/178. Follow-ups: per-frame cost unmeasured on a player; `--selftest-cloister-manual
+  --devsave=7` fails before any key on 119 ("hidden focusable controls present at field-ready (4)"). Leads were, in
   `PauseView`'s input code:
   - since cutscene-skip (0a38773), `if (escape && _skip.Active) { CancelSkip(...); return; }` eats an Esc while a
     skip is active;

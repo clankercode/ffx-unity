@@ -85,6 +85,45 @@ namespace FFXU.Runtime
             return hasSelfTest;
         }
 
+        /// <summary>
+        /// A run asked for a self-test: an argument <c>--selftest</c>, <c>--selftest-...</c> or <c>--selftest=...</c>.
+        /// </summary>
+        internal static bool SelfTestRun(string[] args)
+        {
+            const string prefix = "--selftest";
+            for (int i = 1; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a.StartsWith(prefix, StringComparison.Ordinal)
+                    && (a.Length == prefix.Length || a[prefix.Length] == '-' || a[prefix.Length] == '=')) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// A self-test's virtual devices ignore the window's focus, whichever helper adds them. The Input System's
+        /// default (<c>ResetAndDisableNonBackgroundDevices</c>) disables a device that is added while Unity reports the
+        /// window unfocused and drops its events until a focus event that may never come: on the hidden test box the
+        /// window lost the focus at a movie's end, the movie checks' keyboard was added after that, and its Esc never
+        /// arrived (lane B212). Applied once at the start of such a run.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void DevicesIgnoreFocus()
+        {
+            if (SelfTestRun(Environment.GetCommandLineArgs()))
+                InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+        }
+
+        /// <summary>
+        /// <c>--focus-drop</c> (lane B212): every press that starts from all keys up first takes the window's focus
+        /// away, as a window manager can just before a key (<see cref="GameHost.ForceFocusForTest"/>). The pressed key
+        /// is then the first after a focus flap and must still act: a key pressed in the window proves the focus again
+        /// (<see cref="GameHost.Focused"/>). It makes the owner's "Esc sometimes doesn't open the PC menu during a
+        /// movie" happen on every run instead of some, so a fix is shown by <c>--focus-drop</c> passing:
+        /// <c>--selftest-movie --movie-natural --media-menu-pause --devsave=22 --focus-drop</c>.
+        /// </summary>
+        private static bool DropFocus => GameSettings.Flag("focus-drop");
+
         private readonly string? _keyboardName;
         private readonly string? _padName;
         private readonly Func<double> _clock;
@@ -93,6 +132,7 @@ namespace FFXU.Runtime
 
         private Keyboard? _keys;
         private Gamepad? _pad;
+        private bool _down;
 
         /// <summary>Creates a virtual-input helper backed by Unity InputSystem devices.</summary>
         public SelfTestInput(string? keyboardName = null, string? padName = null)
@@ -177,9 +217,11 @@ namespace FFXU.Runtime
                 _sendKeysOverride(keys);
                 return;
             }
+            if (keys.Length > 0 && !_down && DropFocus) GameHost.Instance?.ForceFocusForTest(false);
             var kb = EnsureKeyboard();
             kb.MakeCurrent();
             InputSystem.QueueStateEvent(kb, new KeyboardState(keys));
+            _down = keys.Length > 0;
         }
 
         /// <summary>Releases all keys on the virtual keyboard if one has been created (or when using a test sink).</summary>
@@ -193,6 +235,7 @@ namespace FFXU.Runtime
             if (_keys == null || !_keys.added) return;
             _keys.MakeCurrent();
             InputSystem.QueueStateEvent(_keys, new KeyboardState());
+            _down = false;
         }
 
         /// <summary>Queues a virtual gamepad state.</summary>
