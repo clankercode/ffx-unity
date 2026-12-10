@@ -142,6 +142,16 @@ namespace FFXU.Runtime.Looks.Foliage
         private static readonly bool LegacyVisibility = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-visibility");
         /// <summary>Lane B179, dev builds: <c>--flora-legacy-biome</c> forces Forest biome everywhere for before/after checks.</summary>
         private static readonly bool LegacyBiome = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-biome");
+        /// <summary>Lane B215, dev builds: <c>--foliage-mesh-read=main</c> copies every part's mesh on the main thread, as before the worker did.</summary>
+        private static readonly bool MainThreadMeshRead = BuildFlavor.IsDev && GameSettings.Arg("foliage-mesh-read") == "main";
+        /// <summary>Lane B215, dev builds: <c>--foliage-verify-mesh-read</c> copies every mesh the old way too and logs whether the worker's differs.</summary>
+        private static readonly bool VerifyMeshRead = BuildFlavor.IsDev && GameSettings.Flag("foliage-verify-mesh-read");
+        /// <summary>
+        /// Lane B215: set-ups cancelled while their worker still read mesh snapshots. Unity releases a snapshot only
+        /// on the main thread (<see cref="FoliageMeshCopy.Release"/>), so the next <see cref="Tick"/> after each of
+        /// those workers has ended releases them (<see cref="ReleasePendingSnapshots"/>).
+        /// </summary>
+        private static readonly List<RoomSetup> PendingSnapshotRelease = new List<RoomSetup>();
 
         /// <summary>What the rules found in the room shown (the checks and the log).</summary>
         public int Plants { get; private set; }
@@ -683,6 +693,7 @@ namespace FFXU.Runtime.Looks.Foliage
 
         private void Tick(GameHost? host)
         {
+            if (PendingSnapshotRelease.Count > 0) ReleasePendingSnapshots();
             // Off and Classic: nothing of the foliage, vines or path detail is drawn, so nothing to set
             if (_applied == FoliageQuality.Off && !_appliedPathBuilt && !_appliedVinesBuilt) return;
             if (_setup != null) StepSetup();
@@ -813,15 +824,8 @@ namespace FFXU.Runtime.Looks.Foliage
             Reveal,
         }
 
-        private sealed class ExtractedMesh
-        {
-            public Vector3[] Vertices = Array.Empty<Vector3>();
-            public Vector3[] Normals = Array.Empty<Vector3>();
-            public Vector2[] Uv0 = Array.Empty<Vector2>();
-            public Vector2[] Uv1 = Array.Empty<Vector2>();
-            public Color[] Colours = Array.Empty<Color>();
-            public int[][] SubmeshTris = Array.Empty<int[]>();
-        }
+        /// <summary>A part's mesh as the worker reads it: <see cref="FoliageMeshCopy"/> (lane B215).</summary>
+        private sealed class ExtractedMesh : FoliageMeshCopy { }
 
         private struct MaterialInfo
         {
@@ -1000,14 +1004,31 @@ namespace FFXU.Runtime.Looks.Foliage
             public long WorkerBytes = Allocation.AllocCounter.Unavailable;
             public long AllocStart = Allocation.AllocCounter.Unavailable, AllocEnd = Allocation.AllocCounter.Unavailable;
             public int Collections, CollectionsEnd;
-            public ulong GcTimeStart, GcTimeEnd;
 
-            /// <summary>Adds the time since <paramref name="fromTicks"/> to <paramref name="step"/>.</summary>
+            // Lane B215: the worker's mesh copies, and the steps during which the garbage collector began a
+            // collection (GC.CollectionCount; the Mono player counts every collection).
+            public double WorkerMeshReadMs;
+            public int Snapshots;
+            public int CollectionsAtStep, GcSteps;
+            public double GcStepMs;
+            public readonly List<string> GcStepTags = new List<string>();
+            public const int MaxGcStepTags = 8;
+
+            /// <summary>
+            /// Adds the time since <paramref name="fromTicks"/> to <paramref name="step"/>. A step may time its parts
+            /// as "<c>step:part</c>": the room's log gives each step its own time (its time less its parts').
+            /// </summary>
             public void AddMs(string step, long fromTicks)
             {
                 double ms = (Stopwatch.GetTimestamp() - fromTicks) * 1000.0 / Stopwatch.Frequency;
                 if (StepMs.TryGetValue(step, out double sum)) StepMs[step] = sum + ms;
                 else { StepMs[step] = ms; StepOrder.Add(step); }
+                int collections = GC.CollectionCount(0);
+                if (collections == CollectionsAtStep) return;
+                GcSteps++;
+                GcStepMs += ms;
+                if (GcStepTags.Count < MaxGcStepTags) GcStepTags.Add(step + " " + FormattableString.Invariant($"{ms:F1}"));
+                CollectionsAtStep = collections;
             }
 
             /// <summary>Keeps the <see cref="MaxSlowFrames"/> longest set-up frames above <see cref="SlowFrameMs"/>.</summary>
@@ -1056,6 +1077,10 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     if (Strips[i].Rt != null) { Strips[i].Rt!.Release(); Destroy(Strips[i].Rt); Strips[i].Rt = null; }
                 }
+                // Mesh snapshots are released on the main thread only (MeshDataArray.Dispose is refused elsewhere):
+                // now when no worker is running, else by a later tick once the worker has ended.
+                if (WorkerTask == null || WorkerTask.IsCompleted) DisposeSnapshots();
+                else if (!PendingSnapshotRelease.Contains(this)) PendingSnapshotRelease.Add(this);
                 if (!keepCommitted)
                 {
                     for (int i = 0; i < OwnedMaterials.Count; i++) if (OwnedMaterials[i] != null) Destroy(OwnedMaterials[i]);
@@ -1064,6 +1089,42 @@ namespace FFXU.Runtime.Looks.Foliage
                 OwnedMaterials.Clear();
                 OwnedMeshes.Clear();
                 StagedSwaps.Clear();
+            }
+
+            /// <summary>Main thread. Releases every mesh snapshot still held, read or not (the worker has ended, or never ran).</summary>
+            public void DisposeSnapshots()
+            {
+                foreach (var kv in MeshCache)
+                {
+                    kv.Value.Release();
+                }
+            }
+
+            /// <summary>
+            /// Main thread, while the worker runs. Releases the snapshots it has read (each released the frame after
+            /// its read, not when the whole worker ends).
+            /// </summary>
+            public void ReleaseReadSnapshots()
+            {
+                foreach (var kv in MeshCache)
+                {
+                    if (kv.Value.ByWorker) kv.Value.Release();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lane B215. Main thread. Releases the mesh snapshots of every cancelled set-up whose worker has ended; the
+        /// others stay for a later tick (a worker still reading needs its buffers).
+        /// </summary>
+        private static void ReleasePendingSnapshots()
+        {
+            for (int i = PendingSnapshotRelease.Count - 1; i >= 0; i--)
+            {
+                var setup = PendingSnapshotRelease[i];
+                if (setup.WorkerTask != null && !setup.WorkerTask.IsCompleted) continue;
+                setup.DisposeSnapshots();
+                PendingSnapshotRelease.RemoveAt(i);
             }
         }
 
@@ -1158,7 +1219,7 @@ namespace FFXU.Runtime.Looks.Foliage
             setup.AddMs("Begin", frameStart);
             setup.AllocStart = Allocation.AllocCounter.TotalBytes();
             setup.Collections = GcCollections();
-            setup.GcTimeStart = FullGcTime();
+            setup.CollectionsAtStep = setup.Collections;
             if (setup.RawParts.Count > 0) TryStartFloor(setup);
         }
 
@@ -1257,6 +1318,7 @@ namespace FFXU.Runtime.Looks.Foliage
 
                     case SetupPhase.WorkerCompute:
                         phaseTag = "Worker";
+                        setup.ReleaseReadSnapshots();
                         if (setup.WorkerTask == null || !setup.WorkerTask.IsCompleted) goto DoneFrame;
                         long consumeBegan = Stopwatch.GetTimestamp();
                         if (!ConsumeWorkerResult(setup)) { CompleteEmptySetup(setup); goto DoneFrame; }
@@ -1285,6 +1347,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private static void RecordFrameTime(RoomSetup setup, double frameMs, string phaseTag)
         {
             setup.Frames++;
+            // a collection that began outside the timed steps of this frame belongs to none of them
+            setup.CollectionsAtStep = GC.CollectionCount(0);
             setup.MainThreadMs += frameMs;
             if (frameMs > setup.MaxFrameMs) { setup.MaxFrameMs = frameMs; setup.MaxFramePhase = phaseTag; }
             setup.NoteFrame(frameMs, phaseTag);
@@ -1306,23 +1370,16 @@ namespace FFXU.Runtime.Looks.Foliage
             if (!setup.MeshCache.TryGetValue(p.Mesh, out var meshData))
             {
                 long readBegan = Stopwatch.GetTimestamp();
-                int subCount = p.Mesh.subMeshCount;
-                var subTris = new int[subCount][];
-                for (int s = 0; s < subCount; s++) subTris[s] = p.Mesh.GetTriangles(s);
-                meshData = new ExtractedMesh
-                {
-                    Vertices = p.Mesh.vertices,
-                    Normals = p.Mesh.normals,
-                    Uv0 = p.Mesh.uv,
-                    Uv1 = p.Mesh.uv2,
-                    Colours = p.Mesh.colors,
-                    SubmeshTris = subTris,
-                };
+                meshData = new ExtractedMesh();
+                // Lane B215: the main thread only takes the snapshot; the worker copies the data (FoliageMeshCopy.Read).
+                if (MainThreadMeshRead || !meshData.Take(p.Mesh)) FoliageMeshCopy.ReadOnMainThread(p.Mesh, meshData);
                 setup.MeshCache[p.Mesh] = meshData;
                 setup.AddMs("Extract:meshRead", readBegan);
             }
 
+            long sharedBegan = Stopwatch.GetTimestamp();
             var shared = r.sharedMaterials;
+            setup.AddMs("Extract:shared", sharedBegan);
             var matIndices = new int[shared.Length];
             for (int i = 0; i < shared.Length; i++)
             {
@@ -1330,6 +1387,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (m == null) { matIndices[i] = -1; continue; }
                 if (!setup.MatIndexByRef.TryGetValue(m, out int mi))
                 {
+                    long materialBegan = Stopwatch.GetTimestamp();
                     mi = setup.Materials.Count;
                     setup.MatIndexByRef[m] = mi;
                     setup.Materials.Add(m);
@@ -1365,10 +1423,12 @@ namespace FFXU.Runtime.Looks.Foliage
                         info.ZWrite = m.HasProperty("_ZWrite") ? m.GetFloat("_ZWrite") : 1f;
                     }
                     setup.MatInfos.Add(info);
+                    setup.AddMs("Extract:material", materialBegan);
                 }
                 matIndices[i] = mi;
             }
 
+            long rendererBegan = Stopwatch.GetTimestamp();
             var bounds = r.bounds;
             bool visibleNow = r.enabled && r.gameObject.activeInHierarchy;
             if (!visibleNow && setup.SeenVisible != null && index < setup.SeenVisible.Length && setup.SeenVisible[index])
@@ -1392,6 +1452,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 IsSky = setup.SkyRenderers.Contains(r),
                 RawIndex = index,
             });
+            setup.AddMs("Extract:renderer", rendererBegan);
         }
 
         private void BeginTextureProbe(RoomSetup setup)
@@ -1577,7 +1638,12 @@ namespace FFXU.Runtime.Looks.Foliage
             {
                 long began = Stopwatch.GetTimestamp();
                 long bytes = Allocation.AllocCounter.TotalBytes();
-                try { return RunWorker(setup, ct); }
+                try
+                {
+                    // Lane B215: the mesh copies first, on this thread (the main thread releases each snapshot once read)
+                    ReadMeshSnapshots(setup, ct);
+                    return RunWorker(setup, ct);
+                }
                 finally
                 {
                     setup.WorkerMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
@@ -1585,6 +1651,23 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
             }, ct);
             setup.Phase = SetupPhase.WorkerCompute;
+        }
+
+        /// <summary>Lane B215. Worker thread. Copies every mesh snapshot the main thread took (none is released here).</summary>
+        private static void ReadMeshSnapshots(RoomSetup setup, CancellationToken ct)
+        {
+            double ms = 0;
+            int count = 0;
+            foreach (var kv in setup.MeshCache)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!kv.Value.HasSnapshot) continue;
+                kv.Value.Read();
+                ms += kv.Value.ReadMs;
+                count++;
+            }
+            setup.WorkerMeshReadMs = ms;
+            setup.Snapshots = count;
         }
 
         private static WorkerOutput RunWorker(RoomSetup setup, CancellationToken ct)
@@ -2232,6 +2315,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private bool ConsumeWorkerResult(RoomSetup setup)
         {
             var task = setup.WorkerTask!;
+            // Lane B215: the worker has ended, so the snapshots it read and any it did not can go (main thread only)
+            setup.DisposeSnapshots();
             if (task.IsCanceled || !task.IsCompletedSuccessfully)
             {
                 if (task.IsFaulted)
@@ -2240,6 +2325,7 @@ namespace FFXU.Runtime.Looks.Foliage
             }
             var output = task.Result;
             setup.Output = output;
+            if (VerifyMeshRead) VerifyWorkerMeshRead(setup);
 
             int matCount = setup.Materials.Count;
             setup.CreatedPlantMats = new Material?[matCount];
@@ -2550,7 +2636,6 @@ namespace FFXU.Runtime.Looks.Foliage
             ArrivalMs = (Stopwatch.GetTimestamp() - setup.WallStart) * 1000.0 / Stopwatch.Frequency;
             setup.AllocEnd = Allocation.AllocCounter.TotalBytes();
             setup.CollectionsEnd = GcCollections();
-            setup.GcTimeEnd = FullGcTime();
 
             setup.DisposeStaged(keepCommitted: true);
             _setup = null;
@@ -2573,10 +2658,11 @@ namespace FFXU.Runtime.Looks.Foliage
         }
 
         /// <summary>
-        /// Lane B215: the set-up's main-thread ms by step (0.05 ms and up; "unattributed" is what no step timed: the
-        /// splitter's polling and any pause the thread took between steps), then what ran elsewhere: the worker's
-        /// wall time and bytes, the process's bytes and collections from the begin to the reveal, the longest
-        /// set-up frames, and the last room's teardown.
+        /// Lane B215: the set-up's main-thread ms by step, each without the parts it timed itself (0.05 ms and up;
+        /// "unattributed" is what no step timed: the splitter's polling and any pause the thread took between steps),
+        /// then what ran elsewhere: the worker's wall time, bytes and mesh copies, the process's bytes and
+        /// collections from the begin to the reveal and the steps a collection began in, the longest set-up frames,
+        /// and the last room's teardown.
         /// </summary>
         private string SetupBreakdown(RoomSetup setup)
         {
@@ -2584,21 +2670,27 @@ namespace FFXU.Runtime.Looks.Foliage
             double known = 0;
             for (int i = 0; i < setup.StepOrder.Count; i++)
             {
-                double ms = setup.StepMs[setup.StepOrder[i]];
-                known += ms;
-                AppendStep(text, setup.StepOrder[i], ms);
+                string step = setup.StepOrder[i];
+                double own = setup.StepMs[step] - PartsMs(setup, step);
+                known += own;
+                AppendStep(text, step, own);
             }
             AppendStep(text, "unattributed", Math.Max(0.0, setup.MainThreadMs - known));
             text.Append("; worker ").Append(FormattableString.Invariant($"{setup.WorkerMs:F1} ms"))
                 .Append(" and ").Append(Allocation.AllocCounter.FormatBytes(setup.WorkerBytes))
-                .Append(" on its thread, walk mesh ").Append(FormattableString.Invariant($"{setup.FloorMs:F1} ms"));
+                .Append(" on its thread");
+            if (setup.Snapshots > 0)
+                text.Append(" (").Append(setup.Snapshots).Append(" mesh snapshot(s) copied there in ")
+                    .Append(FormattableString.Invariant($"{setup.WorkerMeshReadMs:F1} ms")).Append(')');
+            text.Append(", walk mesh ").Append(FormattableString.Invariant($"{setup.FloorMs:F1} ms"));
             long allocated = Allocation.AllocCounter.Since(setup.AllocStart);
             if (allocated >= 0)
                 text.Append("; the process allocated ").Append(Allocation.AllocCounter.FormatBytes(allocated))
                     .Append(" and collected ").Append(setup.CollectionsEnd - setup.Collections).Append(" time(s) meanwhile");
-            // B215 diagnostic: Boehm's running time in full collections, the collector's unit
-            double gc = setup.GcTimeEnd - setup.GcTimeStart;
-            if (gc > 0) text.Append(" (full GC time ").Append(FormattableString.Invariant($"{gc:F0}")).Append(')');
+            if (setup.GcSteps > 0)
+                text.Append("; a collection began in ").Append(setup.GcSteps).Append(" step(s), ")
+                    .Append(FormattableString.Invariant($"{setup.GcStepMs:F1}")).Append(" ms of them: ")
+                    .Append(string.Join("; ", setup.GcStepTags));
             if (setup.SlowFrames.Count > 0)
             {
                 text.Append("; longest frames:");
@@ -2618,6 +2710,43 @@ namespace FFXU.Runtime.Looks.Foliage
             text.Append(name).Append(' ').Append(FormattableString.Invariant($"{ms:F1}"));
         }
 
+        /// <summary>The ms timed as "<c>step:part</c>" under <paramref name="step"/> (any depth).</summary>
+        private static double PartsMs(RoomSetup setup, string step)
+        {
+            double sum = 0;
+            string prefix = step + ":";
+            foreach (var kv in setup.StepMs)
+                if (kv.Key.Length > prefix.Length && kv.Key.StartsWith(prefix, StringComparison.Ordinal)) sum += kv.Value;
+            return sum;
+        }
+
+        /// <summary>
+        /// Lane B215, dev builds (<c>--foliage-verify-mesh-read</c>): copies every mesh the worker copied again on
+        /// the main thread and logs whether the two differ, with the layouts the room's meshes use.
+        /// </summary>
+        private static void VerifyWorkerMeshRead(RoomSetup setup)
+        {
+            int meshes = 0, differing = 0, values = 0;
+            string? first = null;
+            var layouts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var kv in setup.MeshCache)
+            {
+                if (!kv.Value.ByWorker) continue;
+                layouts.Add(kv.Value.Describe());
+                var reference = new ExtractedMesh();
+                FoliageMeshCopy.ReadOnMainThread(kv.Key, reference);
+                int diff = kv.Value.CountDifferences(reference);
+                meshes++;
+                if (diff <= 0) continue;
+                differing++;
+                values += diff;
+                first ??= kv.Key.name;
+            }
+            Debug.Log($"ffx foliage: {setup.Room}: mesh read check: {meshes} mesh(es) copied by the worker, {differing} differ"
+                + (differing > 0 ? $" ({values} value(s), first {first})" : "") + $"; {layouts.Count} layout(s)");
+            foreach (var layout in layouts) Debug.Log($"ffx foliage: {setup.Room}: mesh layout: {layout}");
+        }
+
         /// <summary>Sorts the kept slow frames longest first (at most <see cref="RoomSetup.MaxSlowFrames"/>).</summary>
         private static void SortSlowFrames(RoomSetup setup)
         {
@@ -2631,25 +2760,6 @@ namespace FFXU.Runtime.Looks.Foliage
             }
         }
 
-        // B215 diagnostic (the Linux Mono player only): Boehm's running time in its full collections, read where the
-        // set-up begins and ends. 0 where the build has no such counter.
-#if !UNITY_EDITOR && !ENABLE_IL2CPP
-        private static int _gcTimeUsable = -1;
-        private static ulong FullGcTime()
-        {
-            if (_gcTimeUsable < 0)
-            {
-                try { _gcTimeUsable = 1; BoehmFullGcTotalTime(); }
-                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException) { _gcTimeUsable = 0; }
-            }
-            return _gcTimeUsable == 1 ? BoehmFullGcTotalTime() : 0;
-        }
-
-        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_full_gc_total_time")]
-        private static extern ulong BoehmFullGcTotalTime();
-#else
-        private static ulong FullGcTime() => 0;
-#endif
 
         /// <summary>
         /// Where the room's upgraded plants stand (world space): every <paramref name="every"/>th vertex of each foliage

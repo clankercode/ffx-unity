@@ -129,6 +129,21 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     pause-locking the game) until the first non-sky part becomes visible (1.5 s safety cap), tracks `MapParts`
     reference reloads, and monotonically rebuilds once if previously hidden flora-relevant parts turn visible later.
     Dev flags `--flora-legacy-biome` and `--flora-legacy-visibility` restore pre-B179 behaviour for A/B checks.
+- Lane B215 (`skip-nits`), the set-up's cost and where it goes:
+  - **The room's log line.** After "set up in N ms main-thread" the next line, `set-up time:`, splits those ms by
+    step (each without the parts it timed itself), says what ran on the worker (its time, bytes, the mesh copies),
+    how much the process allocated meanwhile, in which steps a garbage collection began, the longest set-up frames
+    and the last room's teardown. The first room of a run pays the engine's first use of each material, render
+    target and mesh copy (in `klyt00` 43.6 ms as the first room, 15.5 ms as the second).
+  - **Mesh copies on the worker (`FoliageMeshCopy`).** The main thread no longer copies every part's mesh out with
+    `Mesh.vertices` and the like (1.4 to 12.1 ms of a room's set-up): it takes a read-only snapshot of the mesh's
+    buffers (`Mesh.AcquireReadOnlyMeshData`) and the set-up worker copies it, value for value. The snapshot is
+    released on the main thread the frame after its read (Unity refuses `MeshDataArray.Dispose` from any other
+    thread), and a set-up cancelled while its worker still reads has its snapshots released once that worker has
+    ended. A mesh with a submesh that is not triangles is still read on the main thread.
+  - Dev flags: `--foliage-mesh-read=main` reads every mesh on the main thread as before; `--foliage-verify-mesh-read`
+    reads every mesh the old way too and logs `mesh read check: N mesh(es) copied by the worker, D differ` and
+    each layout the room's meshes use.
 - Lane B199 (`flora-rooms`):
   - **Vegetation-only ground grass (`FoliageRules`, `FoliageGrass`, `FloraCover`, `FloraDetail`):** ground-grass
     classification requires true vegetation hue (`VegGreenShare >= 0.45` in `56-120°`, rejecting `45-56°` dry
