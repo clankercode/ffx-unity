@@ -227,6 +227,78 @@ fn texture_pool() -> Option<&'static std::sync::mpsc::Sender<TextureJob>> {
 #[derive(Default)]
 pub struct Classic {
     open: Mutex<Option<Arc<Open>>>,
+    /// The stock movie reads ([`Classic::import_movie_watched`]).
+    movies: Mutex<MovieReads>,
+}
+
+/// A stock movie read the player watches (lane B226): the player's own number for
+/// the ask, the movie as the archive names it (a second watched ask for the same
+/// movie is refused while this one runs: never two reads of one file at a time),
+/// how far it is, and whether it has ended.
+struct WatchedMovie {
+    ask: u64,
+    movie: String,
+    read: Arc<ffx_import::MovieRead>,
+    ended: bool,
+}
+
+/// The stock movie reads of the process: the watched ones by the player's
+/// numbers ([`Classic::import_movie_watched`]; the ones that ended stay, a few,
+/// so that their last count can still be read) and, of every read, how many run
+/// and the most that ever ran at once (the player asks for a movie once at a
+/// time; this tells whether it kept its word).
+#[derive(Default)]
+struct MovieReads {
+    watched: Vec<WatchedMovie>,
+    running: usize,
+    most: usize,
+}
+
+/// The watched asks kept once ended (their last count stays readable).
+const WATCHED_KEPT: usize = 16;
+
+impl MovieReads {
+    /// A movie's name as the watched asks are told apart by: lower case, without
+    /// `.webm`.
+    fn key(name: &str) -> String {
+        let lower = name.to_ascii_lowercase();
+        lower.strip_suffix(".webm").unwrap_or(&lower).to_string()
+    }
+}
+
+/// How far a watched stock movie read has got ([`Classic::movie_read`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MovieProgress {
+    /// The bytes of the movie read from the archive so far.
+    pub done: u64,
+    /// The movie's size in bytes (0 until the archive has found it).
+    pub total: u64,
+    /// The read is going on.
+    pub going: bool,
+    /// The stock movie reads running now.
+    pub running: usize,
+    /// The most stock movie reads that ran at once.
+    pub most: usize,
+}
+
+/// Counts a stock movie read as running until dropped, and marks a watched one
+/// ended: also when the read panics, so that one is never taken for going on.
+struct MovieReading<'a>(&'a Mutex<MovieReads>, Option<(u64, Arc<ffx_import::MovieRead>)>);
+
+impl Drop for MovieReading<'_> {
+    fn drop(&mut self) {
+        let mut movies = lock(self.0);
+        if let Some((ask, read)) = &self.1 {
+            let ended = movies
+                .watched
+                .iter_mut()
+                .find(|w| w.ask == *ask && Arc::ptr_eq(&w.read, read));
+            if let Some(w) = ended {
+                w.ended = true;
+            }
+        }
+        movies.running = movies.running.saturating_sub(1);
+    }
 }
 
 /// A map's level and where its script jumps to ([`Classic::map_exits`]).
@@ -470,12 +542,116 @@ impl Classic {
     /// Why not: the library is not open, the name is invalid, the archive
     /// has no such movie, or the cache cannot be written.
     pub fn import_movie(&self, name: &str) -> Result<PathBuf, String> {
-        let open = lock(&self.open)
+        self.read_movie(0, name, None)
+    }
+
+    /// An original movie copied to the local classic cache, its read watched
+    /// (lane B226): the player gives the ask its own number `ask` and, while it
+    /// runs, asks how far it has got ([`Classic::movie_read`]: a read that is
+    /// slow keeps growing its bytes, one that is lost does not) and may end it
+    /// ([`Classic::cancel_movie_read`]). Never two reads of one file at a time:
+    /// a watched ask for a movie another watched ask is still reading fails at
+    /// once with "already being read".
+    ///
+    /// # Errors
+    /// As [`Classic::import_movie`], when the movie is already being read, and
+    /// when the read was cancelled.
+    pub fn import_movie_watched(&self, ask: u64, name: &str) -> Result<PathBuf, String> {
+        if ask == 0 {
+            return Err("a watched read needs a number other than 0".to_string());
+        }
+        self.read_movie(ask, name, Some(Arc::new(ffx_import::MovieRead::default())))
+    }
+
+    /// How far the watched stock movie read `ask` has got: the bytes read and
+    /// of how many, whether it is going on, and how many stock movie reads run
+    /// now and ever ran at once (lane B226). An ask that was not made, or whose
+    /// count is no longer kept, reads as not going on with no bytes.
+    #[must_use]
+    pub fn movie_read(&self, ask: u64) -> MovieProgress {
+        use std::sync::atomic::Ordering::Relaxed;
+        let movies = lock(&self.movies);
+        let (done, total, going) = movies
+            .watched
+            .iter()
+            .rev()
+            .find(|w| w.ask == ask)
+            .map_or((0, 0, false), |w| {
+                (
+                    w.read.done.load(Relaxed),
+                    w.read.total.load(Relaxed),
+                    !w.ended,
+                )
+            });
+        MovieProgress {
+            done,
+            total,
+            going,
+            running: movies.running,
+            most: movies.most,
+        }
+    }
+
+    /// Tells the watched stock movie read `ask` to end at its next block. False
+    /// when no such read is going on (ended, cancelled already, or never made).
+    pub fn cancel_movie_read(&self, ask: u64) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let movies = lock(&self.movies);
+        match movies.watched.iter().rev().find(|w| w.ask == ask) {
+            Some(w) if !w.ended => {
+                w.read.cancel.store(true, Relaxed);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// [`Classic::import_movie`] and [`Classic::import_movie_watched`]: the read is counted, and a
+    /// watched one (`watched`: its ask's number and what it tells) kept by its number.
+    fn read_movie(
+        &self,
+        ask: u64,
+        name: &str,
+        watched: Option<Arc<ffx_import::MovieRead>>,
+    ) -> Result<PathBuf, String> {
+        let counting = {
+            let mut movies = lock(&self.movies);
+            if let Some(read) = &watched {
+                let movie = MovieReads::key(name);
+                if movies.watched.iter().any(|w| !w.ended && w.movie == movie) {
+                    return Err(format!("already being read: {movie}"));
+                }
+                // the number is the player's own: an earlier read with it is gone
+                movies.watched.retain(|w| w.ask != ask);
+                movies.watched.push(WatchedMovie {
+                    ask,
+                    movie,
+                    read: read.clone(),
+                    ended: false,
+                });
+                while movies.watched.len() > WATCHED_KEPT {
+                    // the oldest one that ended goes
+                    match movies.watched.iter().position(|w| w.ended) {
+                        Some(oldest) => drop(movies.watched.remove(oldest)),
+                        None => break,
+                    }
+                }
+            }
+            movies.running += 1;
+            movies.most = movies.most.max(movies.running);
+            MovieReading(&self.movies, watched.as_ref().map(|read| (ask, read.clone())))
+        };
+        let unwatched = ffx_import::MovieRead::default();
+        let result = lock(&self.open)
             .clone()
-            .ok_or("the classic library is not open")?;
-        open.importer
-            .import_movie(name, &open.cache)
-            .map_err(|e| e.to_string())
+            .ok_or_else(|| "the classic library is not open".to_string())
+            .and_then(|open| {
+                open.importer
+                    .import_movie_watched(name, &open.cache, watched.as_deref().unwrap_or(&unwatched))
+                    .map_err(|e| e.to_string())
+            });
+        drop(counting);
+        result
     }
 
     /// The game's sounds of kind `kind` (`music`, `sfx`, `voice`) by id, with
@@ -1023,3 +1199,107 @@ mod recent_tests {
         assert!(rows.windows(2).all(|w| w[0].seq < w[1].seq));
     }
 }
+
+#[cfg(test)]
+mod movie_read_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// On the player's game: a watched stock movie read tells its bytes while it goes on, a second ask for
+    /// the same movie is refused while the first runs (never two reads of one file at a time), a read told to
+    /// end fails with "cancelled" and leaves no file, and once ended it is no longer going on. Its own
+    /// `Classic`, so the counts are this test's alone.
+    #[test]
+    fn a_watched_movie_read_is_told_apart_from_a_second_and_can_be_stopped() {
+        let Some(game) = crate::test_support::game_dir(
+            "classic::movie_read_tests::a_watched_movie_read_is_told_apart_from_a_second_and_can_be_stopped",
+        ) else {
+            return;
+        };
+        // the longest stock movie: still being read a moment after its first block
+        let archive = ffx_vbf::Archive::open(game.join("data/FFX_Data.vbf")).unwrap();
+        let video = archive
+            .entries()
+            .iter()
+            .filter(|e| e.path.starts_with("ffx_data/gamedata/ps3data/video/") && e.path.ends_with(".webm"))
+            .max_by_key(|e| e.size)
+            .expect("the archive holds stock movies");
+        assert!(video.size > 64 << 20, "a movie of more than a block or two: {}", video.path);
+        let name = video.path.rsplit('/').next().unwrap().to_string();
+        let stem = name.strip_suffix(".webm").unwrap();
+        let cache = std::env::temp_dir().join(format!("ffxu-movie-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let classic = Arc::new(Classic::default());
+        classic.open(&game, cache.clone()).unwrap();
+        assert_eq!(classic.movie_read(1), MovieProgress::default(), "nothing is asked for yet");
+
+        let first = std::thread::spawn({
+            let classic = classic.clone();
+            let name = name.clone();
+            move || classic.import_movie_watched(1, &name)
+        });
+        // the first block is read: the read goes on and counts
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let seen = loop {
+            let p = classic.movie_read(1);
+            if p.done > 0 || Instant::now() > deadline {
+                break p;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        assert!(seen.going && seen.done > 0 && seen.total == video.size, "{seen:?}");
+        assert_eq!((seen.running, seen.most), (1, 1));
+        // a second ask for the same movie, by its stem and in upper case: refused, and nothing counted
+        let again = classic.import_movie_watched(2, &stem.to_uppercase());
+        assert_eq!(again.unwrap_err(), format!("already being read: {stem}"));
+        let during = classic.movie_read(1);
+        assert!(during.going && during.done >= seen.done, "{during:?}");
+        assert_eq!((during.running, during.most), (1, 1), "never two reads of one file");
+        assert!(!classic.movie_read(2).going, "the refused ask does not go on");
+        // told to end: its ask fails with "cancelled", and no file is left
+        assert!(classic.cancel_movie_read(1));
+        assert!(!classic.cancel_movie_read(2));
+        let why = first.join().unwrap().unwrap_err();
+        assert_eq!(why, format!("cancelled: the read of ffx_data/gamedata/ps3data/video/{name} was stopped"));
+        assert!(!cache.join("movies").join(&name).exists(), "a stopped read leaves no file");
+        let after = classic.movie_read(1);
+        assert!(!after.going && after.done < video.size, "{after:?}");
+        assert_eq!((after.running, after.most), (0, 1));
+        assert!(!classic.cancel_movie_read(1), "ended already");
+        // the movie may be asked for again once the first read is over (stopped here at once: the whole
+        // movie is not read for it)
+        let third = std::thread::spawn({
+            let classic = classic.clone();
+            let name = name.clone();
+            move || classic.import_movie_watched(3, &name)
+        });
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !classic.cancel_movie_read(3) {
+            assert!(Instant::now() < deadline, "the third ask never went on");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(third.join().unwrap().unwrap_err().starts_with("cancelled: "));
+        assert!(!classic.cancel_movie_read(3));
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_watched_ask_needs_its_number_even_without_the_library() {
+        let classic = Classic::default();
+        assert_eq!(
+            classic.import_movie_watched(0, "pro_us"),
+            Err("a watched read needs a number other than 0".to_string())
+        );
+        assert_eq!(
+            classic.import_movie_watched(7, "pro_us"),
+            Err("the classic library is not open".to_string())
+        );
+        // the ask was made and counted (once, at most one at a time), and is over with no byte
+        assert_eq!(
+            classic.movie_read(7),
+            MovieProgress { done: 0, total: 0, going: false, running: 0, most: 1 }
+        );
+        assert!(!classic.cancel_movie_read(7));
+    }
+}
+
