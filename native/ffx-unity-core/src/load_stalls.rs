@@ -35,10 +35,11 @@
 //!    local-box / 418–476 ms on test-box. Leaving `+0x5b9c` and `+0x5b9d` at 0 is already
 //!    handled by every `MenuManager` accessor and destructor, while `graphicDrawUIElement`
 //!    (`dream.rs`) and Iggy menus are untouched.
-//! 5. **SIMD zlib inflate with reusable buffers (`zlib_uncompress`, `0x00405e20`)**:
+//! 5. **Reusable-buffer zlib inflate (`zlib_uncompress`, `0x00405e20`)**:
 //!    replaces the per-64 KB-block `miniz_oxide` inflate (which allocates `input`, `out`,
 //!    and `Box<InflateState>` on every VBF block) with thread-local reusable buffers and
-//!    `flate2::Decompress` (`zlib-rs`), matching `ffx_core::zlib::uncompress` error codes.
+//!    `flate2::Decompress` (`miniz_oxide` + `simd-adler32`), matching `ffx_core::zlib::uncompress`
+//!    error codes.
 //! 6. **Fast nested-class search in `PParameterBuffer_VisitChildren` (`0x004d6c00`)**:
 //!    when called with `PFindNestedClassVisitor` (`0x00b13bb8`) during cluster pointer
 //!    fixups, skips primitive parameter types (whose `vtable[1]()` returns 0, immediately
@@ -46,9 +47,10 @@
 //!    directly for `OBJECT_KINDS`, and stops as soon as the target is found.
 //! 7. **Multi-entry member cache for `Fixup_FindMember` (`0x0057a280`)**:
 //!    during `Cluster_ApplyPointerFixups` / `fixupDataPointers` / `Cluster_ApplyPointerArrayFixups`,
-//!    caches `(cache, view, class_entry, offset)` lookups for non-nested classes
-//!    (`cls + 0x1c & 4 == 0`), avoiding repeated cache thrashing across multi-member
-//!    object arrays.
+//!    caches `(gen, cache, view, class_entry, offset)` lookups for direct non-nested leaf
+//!    members (owned by `class_entry`'s chain before any out-of-range nested visitor, with
+//!    `sub == 0` and no `PSharray` count-check flag), avoiding repeated 1-entry cache
+//!    thrashing across multi-member object arrays.
 //!
 //! Set `FFXU_FAST_LOAD=0` to disable all fixes (reverts to unmodified ports).
 //! Set `FFXU_FAST_LOAD_VERIFY=1` to verify bit-exact fast paths (`applyDefaultBuffer`,
@@ -58,7 +60,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ffx_bridge::Mem as _;
 use ffx_host::arena::Arena;
@@ -99,9 +101,10 @@ const ASYNC_LOAD_CLUSTER: u32 = 0x0069_1660;
 const ASYNC_REGIST_TASK: u32 = 0x0069_18b0;
 
 // Helpers invoked by Fix 1 (`graphicRenderLoadingScreen_00642c00`).
-const PHYRE_SCENE_GLOBAL: u32 = 0x00cc_b9b8;
+const PHYRE_SCENE_GLOBAL: u32 = 0x00cc_b9d8;
 const GET_APPLICATION: u32 = 0x0062_3b90;
 const DELETE_MESH_INSTANCES: u32 = 0x0065_a620;
+const SLEEP_MS: u32 = 0x006f_2d20;
 
 /// `ffx_pload::error::SHORT_IO`.
 const SHORT_IO: u32 = 9;
@@ -181,19 +184,21 @@ impl ZlibScratch {
     }
 }
 
-type FixupCacheKey = (u32, u32, u32, u32);
+type FixupCacheKey = (u64, u32, u32, u32, u32);
 type FixupCacheVal = (u32, u32, u32);
 
 struct FixupCacheState {
-    depth: u32,
-    /// Key: `(cache_this, view, class_entry, offset)` -> `(member, elem, cursor_step)`.
+    next_gen: u64,
+    gen_stack: Vec<u64>,
+    /// Key: `(gen, cache_this, view, class_entry, offset)` -> `(member, elem, cursor_step)`.
     map: HashMap<FixupCacheKey, FixupCacheVal>,
 }
 
 impl FixupCacheState {
     fn new() -> Self {
         Self {
-            depth: 0,
+            next_gen: 1,
+            gen_stack: Vec::with_capacity(4),
             map: HashMap::with_capacity(256),
         }
     }
@@ -288,8 +293,8 @@ pub fn register(table: &mut Table) {
             (PHYRE_MALLOC, fast_phyre_malloc_in_tex_skip),
             (GET_TEXTURE_QUALITY, fast_get_texture_quality),
             (READ_EXACT, fast_read_exact),
-            (CREATE_DEVICE_TEX2D, fast_create_tex2d),
-            (CREATE_DEVICE_TEX3D, fast_create_tex_nodata),
+            (CREATE_DEVICE_TEX2D, fast_create_tex_default_usage),
+            (CREATE_DEVICE_TEX3D, fast_create_tex_default_usage),
             (CREATE_DEVICE_TEXCUBE, fast_create_tex_nodata),
             (MENU_SETUP_ALL, fast_menu_setup_all),
             (ZLIB_UNCOMPRESS, fast_zlib_uncompress),
@@ -299,9 +304,7 @@ pub fn register(table: &mut Table) {
             (APPLY_PTR_ARRAY_FIXUPS, scoped_fixup_cache),
             (FIXUP_FIND_MEMBER, fast_fixup_find_member),
         ] {
-            if !table.chain(addr, Link::Rust(f)) {
-                eprintln!("ffxu load-stalls: no port at {addr:#x}");
-            }
+            assert!(table.chain(addr, Link::Rust(f)), "no port at {addr:#x}");
         }
     }
 
@@ -337,12 +340,6 @@ fn read_u32(arena: &Arena, addr: u32) -> u32 {
     u32::from_le_bytes(b)
 }
 
-fn read_u8(arena: &Arena, addr: u32) -> u8 {
-    let mut b = [0u8; 1];
-    arena.read_bytes(addr, &mut b);
-    b[0]
-}
-
 // ============================================================================
 // Fix 1: graphicRenderLoadingScreen_00642c00 (0x0064_2c00)
 // ============================================================================
@@ -375,7 +372,13 @@ fn fast_render_loading_screen(e: &mut Exec, args: &Args, next: Next) -> Ret {
             }
         }
     }
-    std::thread::sleep(Duration::from_millis(1));
+    // Route the 1 ms poll yield through SleepThreadInMillisecond (0x006f_2d20) so
+    // ffx-host's clock wait accounting and clean shutdown interruption remain intact.
+    let sleep_args = Args {
+        stack: vec![1],
+        ..Args::default()
+    };
+    let _ = e.call(SLEEP_MS, Conv::Cdecl, &sleep_args);
     Ret::eax(0)
 }
 
@@ -591,10 +594,17 @@ fn fast_reload_cluster_textures(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return next.call(e, args);
     }
     let stream = args.stack.first().copied().unwrap_or(0);
+    let info = args.stack.get(1).copied().unwrap_or(0);
     if stream == 0 {
         return next.call(e, args);
     }
-    let _guard = TexSkipGuard::enter(stream, 0, 0);
+    let scratch_bytes = if info != 0 && e.arena().is_mapped(info.wrapping_add(0x24), 4) {
+        let count: u32 = e.mem().read(info.wrapping_add(0x24));
+        count.wrapping_add(count)
+    } else {
+        0
+    };
+    let _guard = TexSkipGuard::enter(stream, 0, scratch_bytes);
     next.call(e, args)
 }
 
@@ -673,7 +683,12 @@ fn fast_read_exact(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
 }
 
-fn fast_create_tex2d(e: &mut Exec, args: &Args, next: Next) -> Ret {
+/// Runs `PTexture2DD3D11_CreateDeviceTexture` (`0x0058fc20`) or `PTexture3DD3D11_create`
+/// (`0x005903a0`) with `data = 0` and bit 8 (`0x100`, render-target) temporarily set on
+/// `this + 0x14` so 1-mip textures stay `Usage = DEFAULT` (avoiding a CPU shadow copy in
+/// `ffx-host/src/gfx.rs`). Under `gfx::Null`, the extra `BindFlags` bit stored by `GetDesc`
+/// is ignored; `PTexture2DD3D11_createViews` inspects only bit 3 (`SRV`).
+fn fast_create_tex_default_usage(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let in_tex = TEX_SKIP.with(|c| c.get().in_textures);
     if !in_tex {
         return next.call(e, args);
@@ -694,7 +709,8 @@ fn fast_create_tex2d(e: &mut Exec, args: &Args, next: Next) -> Ret {
     mod_args.stack[0] = 0;
     let ret = next.call(e, &mod_args);
     if toggled {
-        e.mem().write(flags_addr, orig_flags);
+        let cur: u32 = e.mem().read(flags_addr);
+        e.mem().write(flags_addr, cur & !0x100);
     }
     ret
 }
@@ -730,7 +746,7 @@ fn fast_menu_setup_all(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 // ============================================================================
-// Fix 5: zlib_uncompress (0x0040_5e20) via flate2::Decompress (zlib-rs SIMD)
+// Fix 5: zlib_uncompress (0x0040_5e20) via flate2::Decompress with reusable buffers
 // ============================================================================
 
 /// Pure zlib inflate matching `ffx_core::zlib::uncompress` error codes (`Z_OK`, `Z_DATA_ERROR`, `Z_BUF_ERROR`).
@@ -822,6 +838,7 @@ fn fast_param_buf_visit_children(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let nested_vt = e.mem().rebase(NESTED_VISITOR_VFTABLE);
     if !e.arena().is_mapped(visitor, 0x20)
         || read_u32(e.arena(), visitor) != nested_vt
+        || !e.arena().is_mapped(nested_vt.wrapping_add(12), 4)
         || !e.arena().is_mapped(buffer, 0x10)
     {
         return next.call(e, args);
@@ -873,6 +890,7 @@ fn fast_param_buf_visit_children(e: &mut Exec, args: &Args, next: Next) -> Ret {
     }
 
     // Verify no unknown element type would need PhyrePrintf, and collect OBJECT_KINDS indices.
+    let buf_size = read_u32(e.arena(), buffer);
     let mut obj_entries: Vec<(u32, u32)> = Vec::new();
     let valid = PARAM_SCRATCH.with(|cell| {
         let mut entries = cell.borrow_mut();
@@ -886,7 +904,6 @@ fn fast_param_buf_visit_children(e: &mut Exec, args: &Args, next: Next) -> Ret {
                 let sz_word =
                     u32::from(u16::from_le_bytes([entries[base + 10], entries[base + 11]]));
                 let end = (sz_word & 0x1fff) + offset;
-                let buf_size = read_u32(e.arena(), buffer);
                 let p = if table != 0 {
                     buffer.wrapping_add(offset)
                 } else if end > buf_size || offset < 4 {
@@ -960,10 +977,12 @@ impl FixupCacheGuard {
     fn enter() -> Self {
         FIXUP_CACHE.with(|cell| {
             let mut st = cell.borrow_mut();
-            if st.depth == 0 {
+            if st.gen_stack.is_empty() {
                 st.map.clear();
             }
-            st.depth += 1;
+            let g = st.next_gen;
+            st.next_gen = st.next_gen.wrapping_add(1);
+            st.gen_stack.push(g);
         });
         Self
     }
@@ -973,8 +992,8 @@ impl Drop for FixupCacheGuard {
     fn drop(&mut self) {
         FIXUP_CACHE.with(|cell| {
             let mut st = cell.borrow_mut();
-            st.depth = st.depth.saturating_sub(1);
-            if st.depth == 0 {
+            st.gen_stack.pop();
+            if st.gen_stack.is_empty() {
                 st.map.clear();
             }
         });
@@ -989,25 +1008,59 @@ fn scoped_fixup_cache(e: &mut Exec, args: &Args, next: Next) -> Ret {
     next.call(e, args)
 }
 
-/// Returns `true` if `class_entry` (`b`) has no nested-class visitor (`cls + 0x1c & 4 == 0`)
-/// anywhere along its parent chain (`v = [v]`), so `(view, b, offset)` is a pure function.
-fn is_plain_member_lookup(arena: &Arena, class_entry: u32) -> bool {
+/// Returns `true` iff `m` (the member returned by `Class_FindMemberByOffset` for `(b, offset)`)
+/// is a direct, instance-independent leaf member of `b`'s class-view chain:
+/// 1. `m`'s owning view (`d = [m + 0]`) appears in `b`'s parent chain (`v = [v]`) strictly before
+///    any view whose range ends at or before `offset` (`start + offset >= end`, which would enter
+///    instance-dependent `nested()` / `VisitChildren`).
+/// 2. `m` has no nested sub-view (`[m + 0x14] == 0`), so `member_step` unconditionally returns 0
+///    regardless of instance memory (e.g. `PSharray` inline-vs-heap count).
+/// 3. `m`'s underlying data member (`[m + 4]`) does not set `flags & 0x40` (`PSharray` check).
+///
+/// Under (1)–(3), `Phyre_PClassView_findMember_0047d3e0` never reads `*object` or recurses into any
+/// nested class, so `(m, element, step = 0)` is a pure function of immutable cluster metadata.
+fn is_cacheable_direct_member(arena: &Arena, class_entry: u32, offset: u32, member: u32) -> bool {
+    if member == 0 || !arena.is_mapped(member, 0x18) {
+        return false;
+    }
+    // No nested sub-view => member_step always returns 0 without recursing.
+    if read_u32(arena, member.wrapping_add(0x14)) != 0 {
+        return false;
+    }
+    // Underlying PClassDataMember must not carry the PSharray count-check bit (0x40).
+    let data_member = read_u32(arena, member.wrapping_add(4));
+    if data_member == 0
+        || !arena.is_mapped(data_member.wrapping_add(0x10), 4)
+        || (read_u32(arena, data_member.wrapping_add(0x10)) & 0x40) != 0
+    {
+        return false;
+    }
+    let owner_view = read_u32(arena, member);
+    if owner_view == 0 {
+        return false;
+    }
     let mut v = class_entry;
     for _ in 0..32 {
         if v == 0 {
-            return true;
+            return false;
         }
         if !arena.is_mapped(v, 12) {
             return false;
         }
         let cls = read_u32(arena, v.wrapping_add(4));
-        if cls != 0 {
+        let members = read_u32(arena, v.wrapping_add(8));
+        if members != 0 && cls != 0 {
             if !arena.is_mapped(cls, 0x20) {
                 return false;
             }
-            if (read_u8(arena, cls.wrapping_add(0x1c)) & 4) != 0 {
+            let start = read_u32(arena, cls.wrapping_add(0x18));
+            let end = read_u32(arena, cls.wrapping_add(4)) & 0x0fff_ffff;
+            if start.wrapping_add(offset) >= end {
                 return false;
             }
+        }
+        if v == owner_view {
+            return true;
         }
         v = read_u32(arena, v);
     }
@@ -1018,10 +1071,9 @@ fn fast_fixup_find_member(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if !FAST_ENABLED.load(Ordering::Relaxed) {
         return next.call(e, args);
     }
-    let active = FIXUP_CACHE.with(|c| c.borrow().depth > 0);
-    if !active {
+    let Some(cur_gen) = FIXUP_CACHE.with(|c| c.borrow().gen_stack.last().copied()) else {
         return next.call(e, args);
-    }
+    };
     let this = args.ecx;
     let index = args.stack.first().copied().unwrap_or(0);
     let cursor = args.stack.get(1).copied().unwrap_or(0);
@@ -1029,7 +1081,13 @@ fn fast_fixup_find_member(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let element = args.stack.get(3).copied().unwrap_or(0);
     let b = args.stack.get(4).copied().unwrap_or(0);
     let arena = e.arena();
-    if this == 0 || cursor == 0 || element == 0 || !arena.is_mapped(this, 0x24) {
+    if this == 0
+        || cursor == 0
+        || element == 0
+        || !arena.is_mapped(this, 0x24)
+        || !arena.is_mapped(cursor, 4)
+        || !arena.is_mapped(element, 4)
+    {
         return next.call(e, args);
     }
     let view = read_u32(arena, this);
@@ -1059,53 +1117,53 @@ fn fast_fixup_find_member(e: &mut Exec, args: &Args, next: Next) -> Ret {
         e.mem().write(this.wrapping_add(0x1c), hits.wrapping_add(1));
         return Ret::eax(m);
     }
-    // Check multi-entry cache for non-nested classes.
-    if is_plain_member_lookup(arena, b) {
-        let cached = FIXUP_CACHE.with(|c| c.borrow().map.get(&(this, view, b, a)).copied());
-        if let Some((m, elem, step)) = cached {
-            let old_p = read_u32(arena, cursor);
-            let old_elem = read_u32(arena, element);
-            if VERIFY_ENABLED.load(Ordering::Relaxed) {
-                let orig = next.call(e, args);
-                let orig_p = read_u32(e.arena(), cursor);
-                let orig_elem = read_u32(e.arena(), element);
-                VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
-                if orig.eax != m || orig_p != old_p.wrapping_add(step) || orig_elem != elem {
-                    VERIFY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
-                    eprintln!(
-                        "ffxu load-stalls VERIFY MISMATCH fixupFindMember b={b:#x} a={a:#x} m={m:#x}/{:#x} p={:#x}/{orig_p:#x} elem={elem:#x}/{orig_elem:#x} (old_elem={old_elem:#x})",
-                        orig.eax,
-                        old_p.wrapping_add(step),
-                    );
-                }
-                return orig;
-            }
-            let _ = old_elem;
-            e.mem().write(element, elem);
-            e.mem().write(cursor, old_p.wrapping_add(step));
-            e.mem().write(this.wrapping_add(0x10), m);
-            e.mem().write(this.wrapping_add(4), b);
-            e.mem().write(this.wrapping_add(0x18), elem);
-            e.mem().write(this.wrapping_add(8), a);
-            e.mem().write(this.wrapping_add(0x14), step);
-            let hits = read_u32(e.arena(), this.wrapping_add(0x1c));
-            e.mem().write(this.wrapping_add(0x1c), hits.wrapping_add(1));
-            return Ret::eax(m);
-        }
+    // Check multi-entry cache (only direct instance-independent leaf members are inserted).
+    let cached = FIXUP_CACHE.with(|c| c.borrow().map.get(&(cur_gen, this, view, b, a)).copied());
+    if let Some((m, elem, step)) = cached {
         let old_p = read_u32(arena, cursor);
-        let ret = next.call(e, args);
-        if ret.eax != 0 {
-            let new_p = read_u32(e.arena(), cursor);
+        let old_elem = read_u32(arena, element);
+        if VERIFY_ENABLED.load(Ordering::Relaxed) {
+            let orig = next.call(e, args);
+            let orig_p = read_u32(e.arena(), cursor);
+            let orig_elem = read_u32(e.arena(), element);
+            VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
+            if orig.eax != m || orig_p != old_p.wrapping_add(step) || orig_elem != elem {
+                VERIFY_MISMATCHES.fetch_add(1, Ordering::Relaxed);
+                eprintln!(
+                    "ffxu load-stalls VERIFY MISMATCH fixupFindMember b={b:#x} a={a:#x} m={m:#x}/{:#x} p={:#x}/{orig_p:#x} elem={elem:#x}/{orig_elem:#x} (old_elem={old_elem:#x})",
+                    orig.eax,
+                    old_p.wrapping_add(step),
+                );
+            }
+            return orig;
+        }
+        let _ = old_elem;
+        e.mem().write(element, elem);
+        e.mem().write(cursor, old_p.wrapping_add(step));
+        e.mem().write(this.wrapping_add(0x10), m);
+        e.mem().write(this.wrapping_add(4), b);
+        e.mem().write(this.wrapping_add(0x18), elem);
+        e.mem().write(this.wrapping_add(8), a);
+        e.mem().write(this.wrapping_add(0x14), step);
+        let hits = read_u32(e.arena(), this.wrapping_add(0x1c));
+        e.mem().write(this.wrapping_add(0x1c), hits.wrapping_add(1));
+        return Ret::eax(m);
+    }
+    let old_p = read_u32(arena, cursor);
+    let ret = next.call(e, args);
+    if ret.eax != 0 {
+        let new_p = read_u32(e.arena(), cursor);
+        let step = new_p.wrapping_sub(old_p);
+        if step == 0 && is_cacheable_direct_member(e.arena(), b, a, ret.eax) {
             let elem = read_u32(e.arena(), element);
-            let step = new_p.wrapping_sub(old_p);
             FIXUP_CACHE.with(|c| {
-                c.borrow_mut().map.insert((this, view, b, a), (ret.eax, elem, step));
+                c.borrow_mut()
+                    .map
+                    .insert((cur_gen, this, view, b, a), (ret.eax, elem, step));
             });
         }
-        return ret;
     }
-
-    next.call(e, args)
+    ret
 }
 
 // ============================================================================
@@ -1234,8 +1292,8 @@ fn t_load_scr(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 fn t_load_cluster(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let stream = args.stack.first().copied().unwrap_or(0);
-    let name = if stream != 0 && e.arena().is_mapped(stream + 8, 4) {
-        let word: u32 = e.mem().read(stream + 8);
+    let name = if stream != 0 && e.arena().is_mapped(stream.wrapping_add(8), 4) {
+        let word: u32 = e.mem().read(stream.wrapping_add(8));
         read_cstr(e, word & !1)
     } else {
         String::new()
@@ -1456,27 +1514,57 @@ mod tests {
     }
 
     #[test]
-    fn is_plain_member_lookup_detects_nested_flag() {
+    fn is_cacheable_direct_member_enforces_direct_leaf_invariants() {
         let arena = Arena::new().expect("arena");
         let base = 0x2100_0000u32;
-        arena.map(base, 0x1000, "load_stalls_plain").expect("map");
+        arena.map(base, 0x1000, "load_stalls_direct").expect("map");
         let w32 = |addr: u32, v: u32| arena.write_bytes(addr, &v.to_le_bytes());
 
-        let entry_child = base;
-        let entry_parent = base + 0x40;
+        let view_child = base;
+        let view_parent = base + 0x40;
         let cls_child = base + 0x100;
         let cls_parent = base + 0x200;
+        let members_desc = base + 0x300;
+        let member = base + 0x400;
+        let data_member = base + 0x500;
+        let foreign_view = base + 0x600;
 
-        w32(entry_child, entry_parent);
-        w32(entry_child + 4, cls_child);
-        w32(entry_parent, 0);
-        w32(entry_parent + 4, cls_parent);
-        w32(cls_child + 0x1c, 0);
-        w32(cls_parent + 0x1c, 0);
-        assert!(is_plain_member_lookup(&arena, entry_child));
+        // Parent chain: view_child -> view_parent -> 0
+        w32(view_child, view_parent);
+        w32(view_child + 4, cls_child);
+        w32(view_child + 8, members_desc);
+        w32(view_parent, 0);
+        w32(view_parent + 4, cls_parent);
+        w32(view_parent + 8, members_desc);
 
-        // Setting bit 2 (0x4) on parent disqualifies plain caching.
-        w32(cls_parent + 0x1c, 4);
-        assert!(!is_plain_member_lookup(&arena, entry_child));
+        // Ranges: [start=0, end=0x100) for both views.
+        w32(cls_child + 0x04, 0x100);
+        w32(cls_child + 0x18, 0);
+        w32(cls_parent + 0x04, 0x100);
+        w32(cls_parent + 0x18, 0);
+
+        // Direct leaf member owned by view_parent, no sub-view, no PSharray flag.
+        w32(member, view_parent);
+        w32(member + 4, data_member);
+        w32(member + 0x14, 0);
+        w32(data_member + 0x10, 0);
+        assert!(is_cacheable_direct_member(&arena, view_child, 0x20, member));
+
+        // 1. Out-of-range offset (start + offset >= end) could enter nested() -> rejected.
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x100, member));
+
+        // 2. Non-null nested sub-view (+0x14 != 0) -> rejected (PSharray or embedded sub-object).
+        w32(member + 0x14, foreign_view);
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
+        w32(member + 0x14, 0);
+
+        // 3. PSharray count-check flag (bit 6 = 0x40) on data_member -> rejected.
+        w32(data_member + 0x10, 0x40);
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
+        w32(data_member + 0x10, 0);
+
+        // 4. Member owned by a nested sub-view not in view_child's chain -> rejected.
+        w32(member, foreign_view);
+        assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
     }
 }
