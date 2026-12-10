@@ -963,7 +963,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. the Free-camera census at 3440×1440 fails at random (3/7 runs with B208, 0/3 on 119): `w012#17 m1p0 off
      screen`, the cull's saved `entry.Root` disagrees with the census's root; diagnostic patch in
      `.scratch/landed/cloth-drape/review/census-miss-diagnostic.patch`;
-     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x);
+     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x). **Landed fc9ef384** (no owner check: a
+     self-test fix; Sonnet review: land with follow-ups, 1 fix 673626ea: the census also tests each culled
+     character against the camera's own frustum, so a wrong cull fails). Cause: in Free the game is held and the cull
+     kept the first drawn frame's root; now one off-screen decision a frame, from the root drawn that frame. Free
+     census 54/54 + 3/3 after review, ClothCull 87/87, sweep 3/3 exact, cost flat. Left: the Third census failed
+     "no shown character's cloth in its bind pose" in 2 of ~55 runs (both slow runs, not since); a committed
+     diagnostic names the surface next time;
   2. 9 parts stay pinned at their bone (c104, c107); c007 barely beats bind (3.30 vs 3.56);
   3. `native.sh install` is really `install-unity`, and `native.sh test` skips ffx-import;
   4. the ModelParams cache is never cleared; `StitchSeams` is O(n²).
@@ -1001,7 +1007,9 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. per-call allocations: `MEMSET_THUNK`'s Vec (use a static zero buffer) and zlib-rs `InflateState` per VBF block
      (reuse a `zlib_rs::Inflate` in `ZlibScratch`);
      → **lane B219 `load-allocs`** (glm-5.4, started 2026-12-10 15:3x; brief
-     `docs/lanes/briefs/B219-load-allocs.md`);
+     `docs/lanes/briefs/B219-load-allocs.md`). **Landed 040b1ea1** (no owner check: nothing new to see; Sonnet
+     review: land, no fixes): memset 3 → 0 allocations a call, inflate 1 → 0 a 64 KB block, same bytes over 10,000+
+     cases against the old path; native 522/0/4; loads not slower (3 runs a side: thin, but no speed claim);
   2. the remaining 604-1091 ms is cluster parsing (`PhyreMalloc`, `Cluster_ApplyPointerFixups`,
      `fixupDataPointers`, `PNamespaceMapping_build`) and loader-thread VBF reads.
 - **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
