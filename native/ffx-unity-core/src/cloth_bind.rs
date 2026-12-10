@@ -57,6 +57,55 @@ const SCRATCH_BYTES: u32 = upstream::INSIDE_TRIANGLE_SCRATCH;
 /// Largest memset the direct path does itself (the port's are 0x3000 and 0xc00).
 const MAX_FILL: u32 = 0x4000;
 
+/// Zeros for the direct memset, as long as [`MAX_FILL`] (lane B219). Every memset the port makes
+/// clears a candidate table, so the common `fill == 0` is written straight from here and nothing
+/// is built per call.
+static ZEROS: [u8; MAX_FILL as usize] = [0; MAX_FILL as usize];
+
+/// The stack block a memset with another fill byte is written through, in chunks.
+const FILL_BLOCK: usize = 0x1000;
+
+// Memsets this thread took from [`ZEROS`] and from a block (tests only: the port's are all clears).
+#[cfg(test)]
+thread_local! {
+    static FILLS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+fn note_fill(zero: bool) {
+    FILLS.with(|f| {
+        let (zeros, bytes) = f.get();
+        f.set(if zero { (zeros + 1, bytes) } else { (zeros, bytes + 1) });
+    });
+}
+
+/// `memset(dst, fill, n)` over the arena without a heap buffer (lane B219): from [`ZEROS`] when
+/// `fill` is 0, else through a stack block in chunks. `dst..dst + n` is mapped (the caller
+/// checks), so `at` cannot wrap; the bytes are those of `write_bytes` over a filled buffer.
+fn fill(mem: &Arena, dst: u32, fill: u8, n: usize) {
+    if fill == 0 {
+        #[cfg(test)]
+        note_fill(true);
+        mem.write_bytes(dst, &ZEROS[..n]);
+        return;
+    }
+    #[cfg(test)]
+    note_fill(false);
+    let block = [fill; FILL_BLOCK];
+    let mut at = dst;
+    let mut left = n;
+    while left > 0 {
+        let take = left.min(FILL_BLOCK);
+        mem.write_bytes(at, &block[..take]);
+        // at most FILL_BLOCK, and the whole range lies below 4 GB
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            at += take as u32;
+        }
+        left -= take;
+    }
+}
+
 /// Expected plain `Port::Routed` table entries (address, symbol name, cdecl stack words).
 const EXPECTED_TARGET: (u32, &str, usize) = (INSIDE_TRIANGLE, "InsideTriangle", 8);
 const EXPECTED_HELPERS: [(u32, &str, usize); 5] = [
@@ -165,8 +214,8 @@ fn direct(mem: &mut ArenaMem<'_>, f: u32, a: &[u32]) -> Option<u32> {
                 return None;
             }
             #[allow(clippy::cast_possible_truncation)] // memset stores the low byte
-            let fill = vec![arg(1) as u8; n as usize];
-            mem.0.write_bytes(dst, &fill);
+            let fill_byte = arg(1) as u8;
+            fill(mem.0, dst, fill_byte, n as usize);
             return Some(dst);
         }
         _ => return None,
@@ -301,6 +350,71 @@ mod tests {
         assert_eq!(direct(&mut mem, MEMSET_THUNK, &[0x1000, 0, MAX_FILL + 1]), None);
     }
 
+    /// The memset without its heap buffer (lane B219): the bytes of a filled `Vec` written through
+    /// `write_bytes` (the path before), nothing else touched, and no allocation per call.
+    #[test]
+    fn memset_fills_the_old_bytes_without_a_heap_buffer() {
+        use crate::message_text::tests::allocations_in;
+        let arena = Arena::new().expect("arena");
+        // TRI_BARY + MAX_FILL + 32 must be mapped too (the dirty bytes past the memset)
+        arena.map(0x023c_4000, 0x6000, "tri_tables").expect("map tri tables");
+        arena.map(0x2200_0000, 0x6000, "memset_old").expect("map old path");
+        let mut mem = ArenaMem(&arena);
+        let (new_at, old_at) = (upstream::TRI_BARY, 0x2200_0000u32);
+        // the port's three clears, then every other shape: empty, one byte, around a block, and
+        // the largest
+        let sizes = [
+            0x3000usize,
+            0xc00,
+            0,
+            1,
+            7,
+            8,
+            9,
+            FILL_BLOCK - 1,
+            FILL_BLOCK,
+            FILL_BLOCK + 1,
+            2 * FILL_BLOCK + 3,
+            MAX_FILL as usize,
+        ];
+        let mut room = vec![0u8; MAX_FILL as usize + 32];
+        let mut old = vec![0u8; MAX_FILL as usize + 32];
+        let fills_before = FILLS.get();
+        let mut old_allocations = 0usize;
+        for &n in &sizes {
+            for fill in [0u32, 0x5a, 0xff_00_00_5a] {
+                let args = [new_at, fill, u32::try_from(n).expect("below MAX_FILL")];
+                room.fill(0xa5);
+                old.fill(0xa5);
+                arena.write_bytes(new_at, &room);
+                arena.write_bytes(old_at, &old);
+                // the path before: a filled Vec per call
+                let (allocs, ()) = allocations_in(|| {
+                    let buffer = vec![fill as u8; n];
+                    arena.write_bytes(old_at, &buffer);
+                });
+                old_allocations += allocs;
+                // the path now, called twice: warm, then counted
+                let _ = direct(&mut mem, MEMSET_THUNK, &args);
+                let (allocs, r) = allocations_in(|| direct(&mut mem, MEMSET_THUNK, &args));
+                assert_eq!(r, Some(new_at), "memset taken for n={n} fill={fill:#x}");
+                assert_eq!(allocs, 0, "memset n={n} fill={fill:#x} allocated");
+                arena.read_bytes(new_at, &mut room);
+                arena.read_bytes(old_at, &mut old);
+                let first = (0..room.len()).find(|&i| room[i] != old[i]);
+                assert!(
+                    first.is_none(),
+                    "memset n={n} fill={fill:#x}: byte {first:?} differs from a filled Vec's"
+                );
+            }
+        }
+        // before: one buffer per non-empty memset; now: none
+        assert_eq!(old_allocations, sizes.iter().filter(|&&n| n > 0).count() * 3);
+        // every memset with fill 0 came from the zero block, every other through a block
+        let calls = sizes.len() as u64;
+        assert_eq!(FILLS.get(), (fills_before.0 + 2 * calls, fills_before.1 + 4 * calls));
+    }
+
     #[test]
     fn guard_accepts_real_table_and_rejects_chained_wrapped_or_exec_ports() {
         let base = ffx_host::ports::table();
@@ -368,6 +482,8 @@ mod tests {
         let base = 0x2200_0000u32;
         arena.map(base, 0x10000, "scene").expect("map scene");
 
+        // Lane B219: the memsets of the runs below, by kind, and their allocations
+        let fills_before = FILLS.get();
         let mut mem = ArenaMem(&arena);
         upstream::K_DET_EPS.set(&mut mem, f64::from(1e-5_f32));
         upstream::K_LO.set(&mut mem, -0.1_f32);
@@ -444,22 +560,24 @@ mod tests {
             };
 
             let mut routed_direct = 0u32;
-            let r_fast = upstream::inside_triangle(
-                mem,
-                chr,
-                pos,
-                0,
-                0,
-                out,
-                scratch,
-                &mut |m, f, a| {
-                    if let Some(v) = direct(m, f, a) {
-                        return v;
-                    }
-                    routed_direct += 1;
-                    0
-                },
-            );
+            let (allocated, r_fast) = crate::message_text::tests::allocations_in(|| {
+                upstream::inside_triangle(
+                    mem,
+                    chr,
+                    pos,
+                    0,
+                    0,
+                    out,
+                    scratch,
+                    &mut |m, f, a| {
+                        if let Some(v) = direct(m, f, a) {
+                            return v;
+                        }
+                        routed_direct += 1;
+                        0
+                    },
+                )
+            });
             let mut fast_snap = Vec::new();
             let s = spans(
                 mem.0,
@@ -469,50 +587,56 @@ mod tests {
 
             // Reference run calling the exact upstream helper ports directly without `direct()`.
             let mut routed_ref = 0u32;
-            let r_ref = upstream::inside_triangle(
-                mem,
-                chr,
-                pos,
-                0,
-                0,
-                out,
-                scratch,
-                &mut |m, f, a| match f {
-                    VEC_SUB => {
-                        ffx_sg::vec::bridge::sub(m, a[0], a[1], a[2]);
-                        0
-                    }
-                    VEC_CROSS => {
-                        ffx_sg::vec::bridge::cross(m, a[0], a[1], a[2]);
-                        0
-                    }
-                    VEC_DOT => {
-                        ffx_sg::vec::bridge::dot(m, a[0], a[1], a[2]);
-                        0
-                    }
-                    VU0_APPLY_MATRIX => ffx_ps2::vu0::bridge::apply_matrix(m, a[0], a[1], a[2]),
-                    PASS_THIS_TRIANGLE => ffx_sg::triangle::pass_this_triangle(
-                        ffx_sg::lo16(a[0]),
-                        ffx_sg::lo16(a[1]),
-                        ffx_sg::lo16(a[2]),
-                        ffx_sg::lo16(a[3]),
-                        ffx_sg::lo16(a[4]),
-                    ),
-                    MEMSET_THUNK => {
-                        m.write_bytes(a[0], &vec![a[1] as u8; a[2] as usize]);
-                        a[0]
-                    }
-                    _ => {
-                        routed_ref += 1;
-                        0
-                    }
-                },
-            );
+            let (allocated_ref, r_ref) = crate::message_text::tests::allocations_in(|| {
+                upstream::inside_triangle(
+                    mem,
+                    chr,
+                    pos,
+                    0,
+                    0,
+                    out,
+                    scratch,
+                    &mut |m, f, a| match f {
+                        VEC_SUB => {
+                            ffx_sg::vec::bridge::sub(m, a[0], a[1], a[2]);
+                            0
+                        }
+                        VEC_CROSS => {
+                            ffx_sg::vec::bridge::cross(m, a[0], a[1], a[2]);
+                            0
+                        }
+                        VEC_DOT => {
+                            ffx_sg::vec::bridge::dot(m, a[0], a[1], a[2]);
+                            0
+                        }
+                        VU0_APPLY_MATRIX => ffx_ps2::vu0::bridge::apply_matrix(m, a[0], a[1], a[2]),
+                        PASS_THIS_TRIANGLE => ffx_sg::triangle::pass_this_triangle(
+                            ffx_sg::lo16(a[0]),
+                            ffx_sg::lo16(a[1]),
+                            ffx_sg::lo16(a[2]),
+                            ffx_sg::lo16(a[3]),
+                            ffx_sg::lo16(a[4]),
+                        ),
+                        MEMSET_THUNK => {
+                            m.write_bytes(a[0], &vec![a[1] as u8; a[2] as usize]);
+                            a[0]
+                        }
+                        _ => {
+                            routed_ref += 1;
+                            0
+                        }
+                    },
+                )
+            });
             let mut ref_snap = Vec::new();
             s.read(mem.0, &mut ref_snap);
             assert_eq!(r_fast, r_ref);
             assert_eq!(routed_direct, routed_ref);
             assert_eq!(s.diff(&fast_snap, &ref_snap), None);
+            // lane B219: the direct run allocates nothing; the reference's three memset buffers are
+            // all it allocates
+            assert_eq!(allocated, 0, "the direct InsideTriangle run allocated");
+            assert_eq!(allocated_ref, 3, "the reference run's memset buffers");
             (r_fast, routed_direct)
         };
 
@@ -540,5 +664,9 @@ mod tests {
         let many = vec![[0i16, 1, 2]; TRI_MAX + 32];
         let (r, routed) = run_both(&mut mem, (TRI_MAX + 32) as i16, &many, [2.0, 2.0, 12.0], true);
         assert_eq!((r & 0xffff, routed), (0, 0));
+
+        // Lane B219: the eight runs above memset three tables each, all with fill 0: every one came
+        // from the zero block, none needed a block of another byte.
+        assert_eq!(FILLS.get(), (fills_before.0 + 8 * 3, fills_before.1));
     }
 }

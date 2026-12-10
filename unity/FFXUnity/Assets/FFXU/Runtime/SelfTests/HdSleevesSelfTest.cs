@@ -20,7 +20,8 @@ namespace FFXU.Runtime
 {
     /// <summary>
     /// <c>--selftest-hd-sleeves --devsave=N --assume-focus --high-detail-field-models=on [--sleeves-dir=DIR]
-    /// [--sleeves-models=c002,c006] [--sleeves-cost=S] [--sleeves-warp=MAP,ENTRANCE] [--sleeves-census]</c>:
+    /// [--sleeves-models=c002,c006] [--sleeves-cost=S] [--sleeves-cost-only=S [--sleeves-cost-camera=free]]
+    /// [--sleeves-warp=MAP,ENTRANCE] [--sleeves-census]</c>:
     /// <list type="number">
     /// <item>Accuracy: every party member's cloth is given to the C# cloth (<see cref="ClothFallback.Forced"/>) while the
     /// game still simulates it, and each free slot is compared with the game's cloth (×1, ×2, ×4): the C# cloth must be
@@ -385,6 +386,8 @@ namespace FFXU.Runtime
             Cloth.FallbackReentryPeakStretch = 0;
             Cloth.FallbackCutMs.Clear(); Cloth.FallbackReentryMs.Clear();
             Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+            CensusStart = Time.frameCount;
+            WrongCulls = 0;
             for (int i = 0; i < 12 && !_finish; i++)
             {
                 modes.OrbitYaw = gameYaw + i * 30;
@@ -392,7 +395,8 @@ namespace FFXU.Runtime
                 while (Time.realtimeSinceStartupAsDouble < end)
                 {
                     Progress($"{tag}: turning ({i * 30}°)");
-                    yield return null;
+                    // lane B218: count at the end of the frame, after the cloth stepped with this frame's camera and roots
+                    yield return EndOfFrame;
                     frames++;
                     var (seen, driven, skinned, who) = Census();
                     culledSeen += seen; culledDriven += driven; bindPose += skinned;
@@ -427,6 +431,7 @@ namespace FFXU.Runtime
                     $"{tag}: no edge over {MaxOrbitStretch}× while orbiting ({Cloth.FallbackPeakStretch:F2})");
                 Check(culledDriven == culledSeen, $"{tag}: every camera-culled character's cloth is driven ({culledDriven} of {culledSeen})");
                 Check(bindPose == 0, $"{tag}: no shown character's cloth in its bind pose ({bindPose})");
+                Check(WrongCulls == 0, $"{tag}: no character culled while clearly in the camera's view ({WrongCulls} character-frames)");
             }
             modes.Ask(CameraMode.Game);
             yield return Seconds(1, "back to the game's camera");
@@ -436,6 +441,33 @@ namespace FFXU.Runtime
         /// This frame: shown characters the game did not draw (hidden for its camera) that have cloth, how many of those
         /// have every surface on the C# cloth, and surfaces of shown characters with neither cloth (drawn skinned).
         /// </summary>
+        private static readonly HashSet<string> MissedLogged = new();
+        private static readonly WaitForEndOfFrame EndOfFrame = new();
+        private static int CensusStart;
+        /// <summary>Review B218: census frames in which a character was culled with its root clearly inside the view.</summary>
+        private static int WrongCulls;
+        private static readonly Plane[] CensusPlanes = new Plane[6];
+        private static int _censusPlanesFrame = -1;
+
+        /// <summary>
+        /// Review B218: true when <paramref name="root"/> (raised as the cull's box is) lies more than 3 units inside every
+        /// plane of the drawing camera, computed here and not by the cull. Always false with no camera.
+        /// </summary>
+        internal static bool CensusClearlyInView(Vector3 root)
+        {
+            var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
+            if (cam == null) return false;
+            if (_censusPlanesFrame != Time.frameCount) { GeometryUtility.CalculateFrustumPlanes(cam, CensusPlanes); _censusPlanesFrame = Time.frameCount; }
+            return ClearlyInside(CensusPlanes, root);
+        }
+
+        internal static bool ClearlyInside(Plane[] planes, Vector3 root, float margin = 3f)
+        {
+            var p = root + Vector3.up * 12f;
+            for (int i = 0; i < planes.Length; i++) if (planes[i].GetDistanceToPoint(p) <= margin) return false;
+            return true;
+        }
+
         private static (int Seen, int Driven, int Skinned, string Who) Census()
         {
             int seen = 0, driven = 0, skinned = 0;
@@ -450,20 +482,45 @@ namespace FFXU.Runtime
                 if (model == null || model.Cloth.Count == 0 || world.RigView(f.Actor.Slot) is { IsReplacement: true }) continue;
                 if (world.OverrideOf(f.Actor.Slot) is { OwnsRoot: true }) continue;
                 bool all = true, any = false;
+                string? missed = null;
                 foreach (var item in model.Cloth)
                 {
                     if (item.DisplacementGroup != null || item.Renderer == null || !item.Renderer.enabled) continue;
                     any = true;
                     item.Renderer.GetPropertyBlock(block, item.Submesh);
                     bool on = block.GetVector(baseId).y > .5f;
-                    if (!on) skinned++;
-                    if (item.Fallback is not { Running: true }) all = false;
+                    if (!on)
+                    {
+                        skinned++;
+                        // lane B218: name each shown surface drawn in its bind pose (once per surface and state)
+                        string why = $"{f.Actor.Model}#{f.Actor.Slot} m{item.Surface.Model}p{item.Surface.Piece} drawn {f.Actor.Drawn} "
+                            + $"base {item.Base} fallback {(item.Fallback == null ? "none" : item.Fallback.Running ? "running" : item.Fallback.OffScreen ? "off screen" : "stopped")}";
+                        if (MissedLogged.Add("bind " + why))
+                            Debug.Log($"ffx selftest hd-sleeves: bind pose frame {Time.frameCount} (census frame {Time.frameCount - CensusStart}, cut {GameHost.Instance!.View.Cut}, alpha {GameHost.Instance!.View.Alpha:F2}): {why}");
+                    }
+                    if (item.Fallback is not { Running: true })
+                    {
+                        all = false;
+                        missed ??= $"m{item.Surface.Model}p{item.Surface.Piece} " + (item.Fallback == null ? "no state"
+                            : item.Fallback.Topo == null ? "no topology" : item.Fallback.OffScreen ? "off screen" : "not running");
+                    }
                 }
                 if (!any || f.Actor.Drawn) continue;
-                // off the drawing camera (B35's padded box): the C# cloth is skipped and nobody sees it
-                if (Cloth.SkipsOffScreen(f.Root.Origin)) continue;
+                // off the drawing camera (B35's padded box): the C# cloth is skipped and nobody sees it. Lane B218: the cull's
+                // own decision for this frame (same root, same frustum), not a second test that can disagree with it
+                if (Cloth.SkipsOffScreen(f.Actor.Slot, Time.frameCount))
+                {
+                    // review B218: the census reads the cull's own decision, so it needs a check that is not that decision: a
+                    // character culled while its root is clearly inside the camera's view (further in than camera movement
+                    // between the cloth step and here can account for) is a wrong cull, however consistent
+                    if (CensusClearlyInView(f.Root.Origin)) { WrongCulls++; if (MissedLogged.Add($"wrong cull {f.Actor.Model}#{f.Actor.Slot}")) Debug.Log($"ffx selftest hd-sleeves: culled while in view {f.Actor.Model}#{f.Actor.Slot} frame {Time.frameCount} root {f.Root.Origin}"); }
+                    continue;
+                }
                 seen++;
                 if (all) { driven++; who = $"{f.Actor.Model}#{f.Actor.Slot}"; }
+                // review B208: name each character counted but not driven (once per character and reason; B218 kept it)
+                else if (missed != null && MissedLogged.Add($"{f.Actor.Model}#{f.Actor.Slot} {missed}"))
+                    Debug.Log($"ffx selftest hd-sleeves: census miss {f.Actor.Model}#{f.Actor.Slot}: {missed}");
             }
             return (seen, driven, skinned, who);
         }
@@ -508,12 +565,29 @@ namespace FFXU.Runtime
             var timings = new FrameTiming[1];
             var party = Party();
             // The real case: the Third camera, where the game culls characters for its own camera and only those run on
-            // the C# cloth (nothing forced); "off" is the bug (their cloth in its bind pose).
+            // the C# cloth (nothing forced); "off" is the bug (their cloth in its bind pose). Lane B218:
+            // --sleeves-cost-camera=free measures the Free camera instead (the game held, the cull on settled roots).
             var modes = CameraModes.Instance;
-            modes?.Ask(CameraMode.Third);
+            var want = string.Equals(GameSettings.Arg("sleeves-cost-camera"), "free", StringComparison.OrdinalIgnoreCase)
+                ? CameraMode.Free : CameraMode.Third;
+            if (want == CameraMode.Free && modes != null)
+            {
+                // as the census: Third first, so the game's camera is behind the leader and hides characters for itself
+                // (Free holds the game with whatever it hid; from the Game camera nobody is hidden and no C# cloth runs)
+                modes.Ask(CameraMode.Third);
+                double third = Time.realtimeSinceStartupAsDouble + 10;
+                while (modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < third) { Progress("cost: waiting for Third"); yield return null; }
+                yield return Seconds(2, "cost: Third settling");
+            }
+            modes?.Ask(want);
             double by = Time.realtimeSinceStartupAsDouble + 10;
-            while (modes != null && modes.Drawn != CameraMode.Third && Time.realtimeSinceStartupAsDouble < by) { Progress("cost: waiting for Third"); yield return null; }
+            while (modes != null && modes.Drawn != want && Time.realtimeSinceStartupAsDouble < by) { Progress($"cost: waiting for {want}"); yield return null; }
             string camera = modes?.Drawn.ToString() ?? "none";
+            // Free: the census's turn (30° each .6 s from the game's yaw), so characters leave and re-enter the game's view
+            // and the cull and its re-entries are part of what is measured; Third keeps its fixed boom (B208's numbers)
+            bool orbit = want == CameraMode.Free && modes != null && modes.Drawn == CameraMode.Free;
+            float baseYaw = 0;
+            if (orbit) { var gf = modes!.GameForward; baseYaw = Mathf.Atan2(gf.x, gf.y) * Mathf.Rad2Deg; camera += " turning"; }
             try
             {
                 foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
@@ -524,8 +598,10 @@ namespace FFXU.Runtime
                     var main = new List<double>(4096); var render = new List<double>(4096); var gpu = new List<double>(4096);
                     var cloth = new List<double>(4096); var gc = new List<double>(4096); var fxGc = new List<double>(4096); var clothGc = new List<double>(4096);
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
+                    double start = Time.realtimeSinceStartupAsDouble;
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
+                        if (orbit) modes!.OrbitYaw = baseYaw + 30 * (int)((Time.realtimeSinceStartupAsDouble - start) / .6);
                         yield return null;
                         double m = mainRec.Valid && mainRec.Count > 0 && mainRec.LastValue > 0 ? mainRec.LastValue * 1e-6 : -1;
                         double w = Math.Max(waitRec.Valid && waitRec.Count > 0 ? waitRec.LastValue * 1e-6 : 0,
