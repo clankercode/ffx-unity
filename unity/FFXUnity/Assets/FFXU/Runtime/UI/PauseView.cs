@@ -386,7 +386,9 @@ namespace FFXU.Runtime.UI
             var p = Gamepad.current;
             bool escape = k?.escapeKey.wasPressedThisFrame == true;
             bool view = p?.selectButton.wasPressedThisFrame == true;
-            bool settings = _open ? FfxuKeys.Pressed(k, FfxuAction.Settings) : FfxuKeys.PressedFree(host, k, FfxuAction.Settings);
+            bool settings = (_open || host.GameStopped)
+                ? !FfxuKeys.TextFieldFocused() && FfxuKeys.Pressed(k, FfxuAction.Settings)
+                : FfxuKeys.PressedFree(host, k, FfxuAction.Settings);
             if (!_open)
             {
                 if (Ui.Instance?.Cloister is { } cloister && cloister.ReadInput(host, game)) return;
