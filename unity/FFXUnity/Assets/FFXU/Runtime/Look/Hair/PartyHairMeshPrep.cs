@@ -112,6 +112,8 @@ namespace FFXU.Runtime.Looks.Hair
         private const float StackGapMin = 0.15f, StackGapMax = 0.50f;
         /// <summary>... and within this distance of it across (x and z), bind units.</summary>
         private const float StackReach = 0.30f;
+        /// <summary>Dev builds: <c>--hair-no-stack</c> leaves every card the sway B225 gave it (before pictures).</summary>
+        private static readonly bool StackRuleOff = BuildFlavor.IsDev && GameSettings.Flag("hair-no-stack");
 
         /// <summary>
         /// Clones <paramref name="source"/> (unless <paramref name="mutateInPlace"/> is true) and writes smooth
@@ -846,6 +848,7 @@ namespace FFXU.Runtime.Looks.Hair
             int[] vertexOwner)
         {
             int scaled = 0;
+            if (StackRuleOff) return scaled;
             for (int ci = 0; ci < cards.Count; ci++)
             {
                 var c = cards[ci];
