@@ -1627,6 +1627,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        welcome screen (not the command line) found your game folder.
      Result:
 
+209. **2D room layers, cheaper** (B214 maplayers-cost, 9a31107b).
+     - In a 2D room with moving layers (Besaid, Luca): layers move and fade as before.
+     - Walk through a door that hides a layer and come back: the layer shows where it is now at once, not where it
+       was when it was hidden.
+     - On the S.S. Winno / S.S. Liki travel map: the map's layers and labels show as before.
+     - Press F7 in a 2D room, twice: the layers look right in both looks and after a room change.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

@@ -1295,6 +1295,13 @@ and room). Grouped by cause; started lanes first.
   shared materials and never restores it (safe today); (d) bsil00 sets `+0x93d` so counts as an overlay room (owner
   check 158); (e) low-alpha seas lose reflection as Rbase·a² (`Water.hlsl:296`); the travel map was checked in the
   lane's pictures, not a fresh review run. (a)-(c) + task #67 **→ lane B214 `maplayers-cost`** (glm-5.4).
+  **Landed 9a31107b** (B214, owner check 209; glm-5.4 review stalled on rate limits, finished by Sonnet medium:
+  land with follow-ups, 3 fixes: layer-state golden bytes Rust 2399976d + C# 965af828; e92ad399 a layer turning
+  back on gets its state looked for, not the block from before it was hidden). Layer states read only when the
+  native counter moves; overlay rooms need states and the game's prerender flag; ZWrite restored; #67 done (Tick
+  takes the snapshot's window). Native 514/0/2, filtered EditMode 316/0/4, sweep 6/6 exact (worst 9.262/255).
+  Follow-ups: swin02/slik00 travel map and the ZWrite restore after F7 not seen live (owner check 209); no GC
+  bench re-run.
 - Already with lanes: blitzball (lchb08 ×2) → B154; Buer's HP label at 30 Hz (kami00) → B146 follow-smooth.
 
 ## World and movies
