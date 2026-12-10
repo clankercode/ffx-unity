@@ -104,3 +104,4 @@ After applying in a separate ffx-rust checkout, run
   bringing all six Cloisters of Trials and their Destruction Sphere chests live in FFXU relative to
   `runtime/web/games/ffx.js` at `6488439` (Kilika/Djose/Macalania chests, dual-flag write ordering,
   Macalania's `y < 75` height guard, and Baaj Temple Anima bit verification).
+- [Missing `g_PhyreScene` thunks `0x00638f50` / `0x00638f80` stop the Farplane entrance](ffx-prender-scene-thunks.md)

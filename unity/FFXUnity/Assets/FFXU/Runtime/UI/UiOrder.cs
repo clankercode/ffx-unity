@@ -34,6 +34,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static readonly HashSet<string> FrontNames = new HashSet<string>
         {
+            "game-stopped-layer", // GameStoppedView (lane B220: stopped-game recovery screen)
             "pause-layer",       // PauseView (Esc menu)
             "saves-layer",       // AnywhereLoadView (Saves page and confirm prompts)
             "char-rename-layer", // CharacterRenameView (Rename characters page)

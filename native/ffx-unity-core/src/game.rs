@@ -594,19 +594,29 @@ impl Game {
         speed
     }
 
+    fn not_running_reason(&self) -> &'static str {
+        if self.shared().is_some() {
+            "the game stopped"
+        } else {
+            "the game has not booted"
+        }
+    }
+
     pub(crate) fn set_fast(&mut self, enabled: bool) -> bool {
         let Some(shared) = self.shared().filter(|_| self.running()) else {
-            return self.fail("game is not running or has not booted");
+            return self.fail(self.not_running_reason());
         };
         self.bridge.audio.set_muted(enabled);
-        shared.clock.set_frame_interval(enabled.then_some(0.0));
+        // an interval of 0 is one millisecond a frame on the virtual clock (lane B222): there the game's own interval
+        // (one vsync, 1/59.94 s) stays, so each update still moves game time by a frame
+        shared.clock.set_frame_interval((enabled && shared.clock.is_real()).then_some(0.0));
         shared.clock.set_vsync(enabled.then_some(false));
         true
     }
 
     pub(crate) fn set_paused(&mut self, on: bool) -> bool {
         if !self.running() {
-            return self.fail("game is not running");
+            return self.fail(self.not_running_reason());
         }
         let mut state = self.boundary.state();
         state.requested = on;
@@ -644,7 +654,7 @@ impl Game {
 
     pub(crate) fn step(&mut self, n: u32) -> bool {
         if !self.running() {
-            return self.fail("game is not running");
+            return self.fail(self.not_running_reason());
         }
         {
             let mut state = self.boundary.state();
@@ -669,7 +679,7 @@ impl Game {
         job: impl FnOnce(&mut Exec) -> Result<String, String> + Send + 'static,
     ) -> bool {
         if self.shared().is_none() || !self.running() {
-            return self.fail("game is not running or has not booted");
+            return self.fail(self.not_running_reason());
         }
         let mut state = self.boundary.state();
         state.pending.push(Box::new(job));
@@ -680,7 +690,7 @@ impl Game {
 
     fn enqueue(&mut self, job: Job) -> bool {
         if self.shared().is_none() || !self.running() {
-            return self.fail("game is not running or has not booted");
+            return self.fail(self.not_running_reason());
         }
         self.inbox
             .lock()
@@ -705,7 +715,7 @@ impl Game {
             return Some(err);
         }
         if self.shared().is_none() || !self.running() {
-            return Some("game is not running or has not booted".into());
+            return Some(self.not_running_reason().into());
         }
         if self.is_paused() {
             return Some("cannot warp while the game is paused".into());
@@ -950,6 +960,11 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
     }));
 }
 
+/// Lane B222: `FFXU_VIRTUAL_CLOCK=1` runs the game on ffx-host's virtual clock (a test seam; the player never sets it).
+fn virtual_clock_requested() -> bool {
+    std::env::var("FFXU_VIRTUAL_CLOCK").is_ok_and(|v| v == "1")
+}
+
 fn run_game(
     exe: PathBuf,
     documents: PathBuf,
@@ -965,8 +980,9 @@ fn run_game(
             no_record: true,
             ..Default::default()
         },
-        // lane N3: the audit's runs step game time by the updates alone
-        real_clock: !crate::world_audit::enabled(),
+        // lane N3: the audit's runs step game time by the updates alone; lane B222: so do the tests that set
+        // `FFXU_VIRTUAL_CLOCK=1` (the fast-paths battle A/B), whose runs must not depend on the host's load
+        real_clock: !crate::world_audit::enabled() && !virtual_clock_requested(),
         skip_opening: !native_opening,
         ..Default::default()
     };
@@ -976,6 +992,7 @@ fn run_game(
     crate::flash::register(&mut table);
     crate::media::register(&mut table);
     crate::movie_eof::register(&mut table);
+    crate::scene_thunks::register(&mut table); // lane B220 (farplane-stop): g_PhyreScene map-object thunks
     crate::fmod_trace::register(&mut table);
     crate::cloth_note::register(&mut table);
     let atel_stall = crate::abi::diagnostics::atel_stall_enabled();
@@ -1065,6 +1082,26 @@ fn run_game(
         s.cloth.set_enabled(true);
     }
     let weak = Arc::downgrade(s);
+    if let Some(stop_at) = std::env::var("FFXU_STOP_GAME_AT")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+    {
+        let stop_weak = Arc::downgrade(s);
+        let stop_started = Instant::now();
+        let triggered = std::sync::atomic::AtomicBool::new(false);
+        s.observers.add(Arc::new(move |_| {
+            if stop_started.elapsed().as_secs_f64() >= stop_at
+                && !triggered.swap(true, std::sync::atomic::Ordering::AcqRel)
+                && let Some(s) = stop_weak.upgrade()
+            {
+                s.stop_all(Stop::Failed(
+                    format!("stopped on purpose (--stop-game-at={stop_at})"),
+                    0,
+                ));
+            }
+        }));
+    }
     s.observers.add(Arc::new(move |_| {
         if let Some(s) = weak.upgrade() {
             boundary.wait_at_frame(&s);

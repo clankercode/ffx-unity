@@ -151,6 +151,7 @@ namespace FFXU.Runtime.Saves
         internal void Save(FfxGame game, Task<byte[]?>? thumbnail, string? label = null)
         {
             if (Busy) return;
+            if (!game.IsRunning) { Notice?.Invoke(UI.GameStoppedRules.SaveRefusalMessage); return; }
             if (!game.RequestSavePack()) { Notice?.Invoke(game.LastError); return; }
             _packed = new byte[SaveLibrary.SaveSize];
             _thumbnail = thumbnail;
