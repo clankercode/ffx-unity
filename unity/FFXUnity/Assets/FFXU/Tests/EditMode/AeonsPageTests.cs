@@ -337,6 +337,8 @@ namespace FFXU.Tests
             e = ExtraMenusRowExt.Empty; // one of four taken
             e.A0 = 0x8003; e.Slots = 4;
             st.RowExt[2] = e;
+            // the game's piece is the cursor row's (the native reader reads the cursor row's record into it)
+            st.GearValid = true; st.GearKind = 0; st.GearId = 12; st.GearName = 0x42; st.GearExt = e;
             return st;
         }
 
@@ -362,6 +364,45 @@ namespace FFXU.Tests
             var rows = abilities.Model.Abilities;
             Assert.That(new[] { rows[0].Greyed, rows[1].Greyed, rows[2].Greyed }, Is.EqualTo(new[] { false, true, false }));
             Assert.That(new[] { rows[0].Enabled, rows[1].Enabled, rows[2].Enabled }, Is.EqualTo(new[] { true, false, true }));
+        }
+
+        [Test]
+        public void TheGearListPageFillsItsOtherColumnWithTheSelectedPieceSlots()
+        {
+            var st = CustomizeGear();
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(st, Snap(1u << 9), new Text(), classic: false);
+            // the game's cursor is on the third piece: the gear list on the left, its slots on the right
+            Assert.That(page.GearList.Root.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+            Assert.That(page.Board.parent, Is.Not.EqualTo(page.GearList.Root.parent), "the slots are in the other column");
+            Assert.That(page.Model.PieceName, Is.EqualTo("gear42"));
+            Assert.That(page.Model.PieceKind, Is.EqualTo("WEAPON"));
+            Assert.That(page.Model.PieceCells, Is.EqualTo(new[] { "k8003", "—", "—", "—" }));
+            Assert.That(page.SlotRowsShown, Is.EqualTo(4));
+            Assert.That(page.Model.PieceStatus, Is.EqualTo("3 of 4 slots empty"));
+
+            // hover previews the hovered row's piece and says why the game refuses it; it never taps
+            page.RenderStaged(st, Snap(1u << 9), new Text(), classic: false, hover: 0);
+            Assert.That(page.Model.PieceName, Is.EqualTo("gear40"));
+            Assert.That(page.Model.PieceKind, Is.EqualTo("PREVIEW"));
+            Assert.That(page.Model.PieceStatus, Does.Contain("celestial"));
+            page.RenderStaged(st, Snap(1u << 9), new Text(), classic: false, hover: 1);
+            Assert.That(page.Model.PieceName, Is.EqualTo("gear41"));
+            Assert.That(page.SlotRowsShown, Is.EqualTo(2), "a piece with two slots shows two lines");
+            Assert.That(page.Model.PieceStatus, Does.Contain("Every slot is taken"));
+            Assert.That(page.Driver.Busy, Is.False);
+            page.RenderStaged(st, Snap(1u << 9), new Text(), classic: false, hover: 2);
+            Assert.That(page.Model.PieceKind, Is.EqualTo("WEAPON"), "the cursor's own row is the game's piece");
+
+            // the abilities open: the slots sit beside them, for the piece the list is for
+            using var open = new CustomizePage(new VisualElement(), null);
+            open.RenderStaged(CustomizeList(), Snap(1u << 9), new Text(), classic: false);
+            Assert.That(open.GearList.Root.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(open.Board.parent, Is.SameAs(open.GearList.Root.parent), "the slots took the gear list's column");
+            Assert.That(open.Model.PieceName, Is.EqualTo("gear41"));
+            Assert.That(open.SlotRowsShown, Is.EqualTo(2));
+            Assert.That(open.Model.PieceStatus, Is.EqualTo("1 of 2 slots empty"));
         }
 
         [Test]
