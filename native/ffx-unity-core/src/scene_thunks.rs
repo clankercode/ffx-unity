@@ -506,14 +506,53 @@ mod tests {
             false
         }
 
-        /// Detects `mov ecx, [imm32]; jmp rel32` (`8b 0d <global> e9 <rel32>`).
-        fn is_mov_ecx_global_jmp(&self, va: u32) -> Option<(u32, u32)> {
-            let b = self.slice(va, 11)?;
-            if b[0] == 0x8b && b[1] == 0x0d && b[6] == 0xe9 {
-                let global = u32::from_le_bytes([b[2], b[3], b[4], b[5]]);
-                let rel = i32::from_le_bytes([b[7], b[8], b[9], b[10]]);
-                let dst = va.wrapping_add(11).wrapping_add_signed(rel);
-                return Some((global, dst));
+        /// A stub that loads a global into a register and jumps straight on: `mov reg, [imm32]` (`8b` with the
+        /// absolute form of the modrm) or `mov eax, [imm32]` (`a1`), then `jmp rel32` (target `Some`) or
+        /// `jmp [imm32]` (target `None`). Returns the global's address and the jump target.
+        ///
+        /// The Farplane's `0x00638f50` / `0x00638f80` are `mov ecx, [g_PhyreScene]; jmp`, but every register
+        /// counts: a sibling that loads another register must not slip past the census.
+        fn global_load_jmp(&self, va: u32) -> Option<(u32, Option<u32>)> {
+            let b = self.slice(va, 6)?;
+            let (global, next) = match b[0] {
+                0xa1 => (u32::from_le_bytes([b[1], b[2], b[3], b[4]]), 5),
+                // `8b /r`: mod = 00 and r/m = 101 is `[imm32]`, whatever the reg field says.
+                0x8b if b[1] & 0xC7 == 0x05 => (u32::from_le_bytes([b[2], b[3], b[4], b[5]]), 6),
+                _ => return None,
+            };
+            let rest = self.slice(va.wrapping_add(next), 6)?;
+            match (rest[0], rest[1]) {
+                (0xe9, _) => {
+                    let rel = i32::from_le_bytes([rest[1], rest[2], rest[3], rest[4]]);
+                    Some((
+                        global,
+                        Some(va.wrapping_add(next + 5).wrapping_add_signed(rel)),
+                    ))
+                }
+                (0xff, 0x25) => Some((global, None)),
+                _ => None,
+            }
+        }
+
+        /// The unregistered stub behind a call target, if there is one: a `global_load_jmp` stub with a fixed
+        /// (`jmp rel32`) target, at the call target itself or at a hop of the `jmp rel32` chain it leads to. It
+        /// must be in the table whatever the chain ends in (a ported function, a leaf, an import): without the
+        /// entry the chain runs on to the target with no `this` loaded. Returns (stub, global, target).
+        fn unported_thunk(&self, table: &Table, va: u32) -> Option<(u32, u32, u32)> {
+            let mut at = va;
+            for _ in 0..8 {
+                if table.get(at).is_some() {
+                    return None;
+                }
+                if let Some((global, Some(target))) = self.global_load_jmp(at) {
+                    return Some((at, global, target));
+                }
+                let b = self.slice(at, 5)?;
+                if b[0] != 0xe9 {
+                    return None;
+                }
+                let rel = i32::from_le_bytes([b[1], b[2], b[3], b[4]]);
+                at = at.wrapping_add(5).wrapping_add_signed(rel);
             }
             None
         }
@@ -587,47 +626,96 @@ mod tests {
         let mut leaf_hits = 0usize;
         let mut import_hits = 0usize;
         let mut missing_all: BTreeSet<u32> = BTreeSet::new();
-        let mut missing_mov_ecx_thunks: Vec<(u32, u32, u32)> = Vec::new();
+        let mut unported_thunks: BTreeSet<(u32, u32, u32)> = BTreeSet::new();
 
         for &addr in targets.keys() {
             if !exe.is_code(addr) {
                 continue;
             }
-            let (dst, status) = exe.resolve(&table, addr);
+            let (_dst, status) = exe.resolve(&table, addr);
             match status {
                 "table" => table_hits += 1,
                 "leaf" => leaf_hits += 1,
                 "import_thunk" => import_hits += 1,
                 _ => {
                     missing_all.insert(addr);
-                    if let Some((global, target)) = exe.is_mov_ecx_global_jmp(dst) {
-                        missing_mov_ecx_thunks.push((addr, global, target));
-                    }
                 }
+            }
+            if let Some(thunk) = exe.unported_thunk(&table, addr) {
+                unported_thunks.insert(thunk);
             }
         }
 
         eprintln!(
-            "ffxu call-target census: {} code targets -> {} table, {} leaf, {} import_thunk, {} missing ({} mov-ecx-jmp thunks)",
+            "ffxu call-target census: {} code targets -> {} table, {} leaf, {} import_thunk, {} missing ({} unported global-load stubs)",
             table_hits + leaf_hits + import_hits + missing_all.len(),
             table_hits,
             leaf_hits,
             import_hits,
             missing_all.len(),
-            missing_mov_ecx_thunks.len(),
+            unported_thunks.len(),
         );
+        // The missing targets are listed, not counted: a pinned ffx-rust that ports one, or calls a new
+        // address, changes this list and must not fail the test. What must hold is the line after it.
+        for addr in &missing_all {
+            let sites = targets.get(addr).map_or(&[][..], Vec::as_slice);
+            eprintln!(
+                "ffxu call-target census: unported {addr:#010x}, {} call site(s), first {}",
+                sites.len(),
+                sites.first().map_or("", String::as_str),
+            );
+        }
         assert!(
-            missing_mov_ecx_thunks.is_empty(),
-            "unregistered `mov ecx, [global]; jmp` thunks found: {missing_mov_ecx_thunks:#x?}"
+            unported_thunks.is_empty(),
+            "global-load stubs that are not in the table (the callee runs with no `this` loaded): {unported_thunks:#x?}"
         );
-        // After registering 0x00638f50 and 0x00638f80, the remaining missing targets are 60
-        // (43 Lua 5.2 API functions for unused Phyre scripting + 17 non-Lua edge/debug/physics/
-        // CRT functions; 0x00949162 _onexit is in ffx_host::crt).
-        assert_eq!(
-            missing_all.len(),
-            60,
-            "missing target count changed (got {}: {missing_all:#x?})",
-            missing_all.len()
+    }
+
+    #[test]
+    fn global_load_stub_shape_and_registration() {
+        // 0x1000 mov ecx,[0x00cc0000]; jmp +1      (a stub, any register)
+        // 0x100b mov eax,[0x00cc0004]; jmp [0]     (an indirect tail: an import, not a stub to port)
+        // 0x1017 mov eax,[0x00cc0008]; jmp +0      (the `a1` form)
+        // 0x1021 mov ecx,[ebp+8]; jmp +0           (a plain method: the load is not from a global)
+        // 0x1029 mov eax,[0x00cc0008]; test eax,eax (no jump: a plain function)
+        // 0x1030 jmp 0x1000
+        let exe = ExeText {
+            va_start: 0x1000,
+            bytes: vec![
+                0x8b, 0x0d, 0x00, 0x00, 0xcc, 0x00, 0xe9, 0x01, 0x00, 0x00, 0x00, //
+                0x8b, 0x05, 0x04, 0x00, 0xcc, 0x00, 0xff, 0x25, 0x00, 0x00, 0x00, 0x00, //
+                0xa1, 0x08, 0x00, 0xcc, 0x00, 0xe9, 0x00, 0x00, 0x00, 0x00, //
+                0x8b, 0x4d, 0x08, 0xe9, 0x00, 0x00, 0x00, 0x00, //
+                0xa1, 0x08, 0x00, 0xcc, 0x00, 0x85, 0xc0, //
+                0xe9, 0xcb, 0xff, 0xff, 0xff,
+            ],
+        };
+        assert_eq!(exe.global_load_jmp(0x1000), Some((0x00cc_0000, Some(0x100c))));
+        assert_eq!(exe.global_load_jmp(0x100b), Some((0x00cc_0004, None)));
+        assert_eq!(exe.global_load_jmp(0x1017), Some((0x00cc_0008, Some(0x1021))));
+        assert_eq!(exe.global_load_jmp(0x1021), None);
+        assert_eq!(exe.global_load_jmp(0x1029), None);
+
+        // Unregistered: the stub itself, and a `jmp` that leads to it.
+        let empty = ffx_host::ports::table();
+        let stub = Some((0x1000, 0x00cc_0000, 0x100c));
+        assert_eq!(exe.unported_thunk(&empty, 0x1000), stub);
+        assert_eq!(exe.unported_thunk(&empty, 0x1030), stub);
+        assert_eq!(exe.unported_thunk(&empty, 0x1017), Some((0x1017, 0x00cc_0008, 0x1021)));
+        assert_eq!(exe.unported_thunk(&empty, 0x100b), None);
+
+        // Registered: neither is reported any more.
+        let mut table = ffx_host::ports::table();
+        table.register(
+            0x1000,
+            Entry {
+                name: "stub",
+                conv: Conv::Cdecl,
+                words: 0,
+                port: Port::Exec(scene_call_clear),
+            },
         );
+        assert_eq!(exe.unported_thunk(&table, 0x1000), None);
+        assert_eq!(exe.unported_thunk(&table, 0x1030), None);
     }
 }
