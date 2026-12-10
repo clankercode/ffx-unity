@@ -921,6 +921,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   2. no developer save rides a chocobo, the Shoopuf or the airship: log the fastest pin there against 600;
   3. run `Start`'s 36-step settle in the Burst job (cut/re-entry main-thread spikes);
   4. the game's own load stalls → lane B206 `load-stalls`.
+  Follow-ups 1 and 3 → lane B208 `cloth-drape` (agy, started 2026-12-10 11:4x).
 - **Stage clip globals and paused pyrefly rebuilds** (B204 follow-up 1, B202 follow-up 1). **Lane B207
   `small-leftovers`** (Opus medium; brief `docs/lanes/briefs/B207-small-leftovers.md`). **Landed 935ef8be** (owner
   check 200; agy Neon review: land, 2 fixes: `_ffxu_see_from` restored from the live value at submit, paused-skip
