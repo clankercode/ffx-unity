@@ -1597,6 +1597,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Settings › Interface › "Subtitle background" adds the soft band in Classic too.
      Result:
 
+205. **The autosave chocobo** (B217 autosave-chocobo, a9ef42da). Your request 2026-12-03.
+     - Walk into a new room so the game autosaves: a small chibi chocobo runs in the corner where "Autosaving…"
+       was, fades in and out, and is gone when the save ends. Try both looks (F7) and a wide window (21:9).
+     - Settings › Interface › Autosave indicator: Chocobo (default), Text (the old "Autosaving…") or Off.
+     - No hitch at start-up and none on the first autosave.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
