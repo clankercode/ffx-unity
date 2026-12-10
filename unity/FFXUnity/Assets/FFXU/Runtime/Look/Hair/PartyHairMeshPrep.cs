@@ -832,7 +832,7 @@ namespace FFXU.Runtime.Looks.Hair
         /// widened and narrowed, a horizontal seam that is gone with sway off. The upper card now swings as a whole no
         /// more than hair of that gap's length hanging from the lower card's root would: every weight of the card is
         /// scaled by the least of (drop / <see cref="RefStrandGeoLen"/>)^2 over the ledges under its free end, divided by
-        /// the weight there. Roots are never touched and nothing grows (B225's other way round, a root under a card
+        /// the card's greatest weight at its free end. Roots are never touched and nothing grows (B225's other way round, a root under a card
         /// following that card, inflated through the dense crown cluster); a fringe tip has no rooted top end under it
         /// and keeps its sway. Only the weights the card itself gives a vertex are scaled: a vertex used by two
         /// submeshes lies in two cards and swings with whichever gives it more. Returns the number of cards scaled.
@@ -850,18 +850,23 @@ namespace FFXU.Runtime.Looks.Hair
             {
                 var c = cards[ci];
                 if (!c.Hanging) continue;
+                // the card swings as a whole: its heaviest free vertex sets the factor, so no vertex of it ends above
+                // the allowance (a free end is wider on one side than on the other)
+                float heaviest = 0f;
+                for (int fi = 0; fi < c.Free.Count; fi++)
+                {
+                    var orig = w2v[c.Free[fi]];
+                    for (int oi = 0; oi < orig.Count; oi++)
+                    {
+                        int vi = orig[oi];
+                        if (vertexOwner[vi] == ci && !vertexPinned[vi] && vertexCantilever[vi] > heaviest) heaviest = vertexCantilever[vi];
+                    }
+                }
                 float scale = 1f, limit = 1f;
                 for (int fi = 0; fi < c.Free.Count; fi++)
                 {
                     int u = c.Free[fi];
-                    float w = 0f;
-                    var orig = w2v[u];
-                    for (int oi = 0; oi < orig.Count; oi++)
-                    {
-                        int vi = orig[oi];
-                        if (vertexOwner[vi] == ci && !vertexPinned[vi] && vertexCantilever[vi] > w) w = vertexCantilever[vi];
-                    }
-                    if (w <= 1e-6f) continue;
+                    if (heaviest <= 1e-6f) break;
                     Vector3 p = wPos[u];
                     for (int di = 0; di < cards.Count; di++)
                     {
@@ -874,7 +879,7 @@ namespace FFXU.Runtime.Looks.Hair
                             if (!StackLedge(q.y - p.y, q.x - p.x, q.z - p.z)) continue;
                             float allow = StackAllow(q.y - p.y);
                             if (allow < limit) limit = allow;
-                            float s = allow / w;
+                            float s = allow / heaviest;
                             if (s < scale) scale = s;
                         }
                     }
