@@ -62,6 +62,9 @@ namespace FFXU.Modding
         /// <summary>Lane B180 (API 7): the blitzball record FFXU read last (the radar's), or null when there is none.
         /// The caller only reads it.</summary>
         FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState();
+        /// <summary>Lane B211 (API 8): the extra-menus record (Aeons, Customize, the story tutorial) the open page read
+        /// last, or null when none of those pages is open. The caller only reads it.</summary>
+        FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState();
         /// <summary>Lane B161 (API 5): applies bounded Remastered fire tuning for <paramref name="modId"/>. Null on success.</summary>
         string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null);
         /// <summary>Lane B161 (API 5): clears any Remastered fire tuning owned by <paramref name="modId"/>.</summary>
@@ -532,6 +535,7 @@ end";
             if (m.Manifest.Api >= 5) Api5(m, ffxu); // lane B161
             if (m.Manifest.Api >= 6) Api6(m, ffxu); // lane B172
             if (m.Manifest.Api >= 7) Api7(m, ffxu); // lane B180
+            if (m.Manifest.Api >= 8) Api8(m, ffxu); // lane B211
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);

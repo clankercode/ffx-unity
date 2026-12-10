@@ -95,6 +95,9 @@ namespace FFXU.Tests
             public FFXU.Runtime.UI.Blitz.BlitzState Blitz;
             public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => Blitz;
 
+            public FFXU.Runtime.UI.FieldMenu.ExtraMenusState Extra;
+            public FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState() => Extra;
+
             public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null)
             {
                 FireTunings[modId] = (brightness, warmth, weaponFire);
@@ -257,7 +260,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 8\n", "API 8")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 9\n", "API 9")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -828,7 +831,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 8));
+            Write("b-api2", "", Toml("b-api2", 9));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -839,7 +842,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 8"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 9"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -954,7 +957,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(7));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(8));
         }
 
         [Test]
@@ -1941,6 +1944,80 @@ ffxu.on('update', function() show('upd') end)");
             File.WriteAllText(Path.Combine(_dir, "blitz-read", "main.lua"), "ffxu.log('n:' .. tostring(ffxu.blitz.state()))");
             host.Reload("blitz-read");
             Assert.That(_services.Logs("blitz-read"), Does.Contain("n:nil"));
+        }
+
+        // ---- API version 8: ffxu.menus (lane B211) --------------------------------------------------------------
+
+        [Test]
+        public void Api8ReadsTheAeonsAndCustomizeRecordReadOnlyAndAnApi7ModHasNoMenus()
+        {
+            var st = new FFXU.Runtime.UI.FieldMenu.ExtraMenusState();
+            st.Flags = FFXU.Runtime.UI.FieldMenu.ExtraMenusState.FlagOpen;
+            st.Slot = FFXU.Runtime.UI.FieldMenu.ExtraMenusState.SlotAeons;
+            st.Focus = FFXU.Runtime.UI.FieldMenu.ExtraMenusState.FocusAeonStats;
+            st.Update = 77; st.Aeon = 8; st.AeonModel = 0x1234; st.AeonCount = 2; st.Roster[0] = 8; st.Roster[1] = 9;
+            st.GrowMask = 1u << 2; // strength grows, hp does not
+            st.Window[3] = new FFXU.Runtime.UI.FieldMenu.ExtraMenusWindow { Present = true, Cursor = 2, Rows = 10 };
+            st.StatInfo[0] = new FFXU.Runtime.UI.FieldMenu.ExtraMenusStat { Value = 300, Limit = 400 };
+            st.StatInfo[2] = new FFXU.Runtime.UI.FieldMenu.ExtraMenusStat
+            {
+                Value = 11, Item = 0x2001, Need = 3, Rise = 1, Owned = 2,
+                Flags = FFXU.Runtime.UI.FieldMenu.ExtraMenusStat.FlagKnown | FFXU.Runtime.UI.FieldMenu.ExtraMenusStat.FlagGrows,
+            };
+            st.CommandIdCount = 2; st.CommandIds[0] = 0x3001; st.CommandIds[1] = 0x3002;
+            st.OverdriveIdCount = 1; st.OverdriveIds[0] = 0x3100;
+            st.RowCount = 1; st.RowBase = 4;
+            st.Rows[0] = new FFXU.Runtime.UI.FieldMenu.ExtraMenusRow
+            {
+                Id = 0x3010, Kind = FFXU.Runtime.UI.FieldMenu.ExtraMenusRow.GrowLearnable, Item = 0x2002, Need = 5,
+                Flags = FFXU.Runtime.UI.FieldMenu.ExtraMenusRow.FlagItem,
+            };
+            var ext = FFXU.Runtime.UI.FieldMenu.ExtraMenusRowExt.Empty; ext.Owned = 7; st.RowExt[0] = ext;
+            _services.Extra = st;
+            Write("menus-read",
+                "local s = ffxu.menus.extra()\n" +
+                "ffxu.log('a:' .. s.slot .. ':' .. s.focus .. ':' .. s.cursor .. ':' .. s.update .. ':' .. tostring(s.tutorial) .. ':' .. s.aeon.id .. ':' .. s.aeon.model .. ':' .. #s.roster .. ':' .. s.roster[2] .. ':' .. tostring(s.aeon.can_learn))\n" +
+                "local hp, str = s.aeon.stats.hp, s.aeon.stats.strength\n" +
+                "ffxu.log('s:' .. hp.value .. '/' .. hp.limit .. ':' .. tostring(hp.grows) .. ':' .. tostring(hp.item) .. ':' .. str.value .. ':' .. tostring(str.grows) .. ':' .. str.item .. 'x' .. str.need .. ':' .. str.owned .. ':' .. tostring(str.enough))\n" +
+                "ffxu.log('c:' .. #s.aeon.commands .. ':' .. s.aeon.commands[2] .. ':' .. s.aeon.overdrives[1])\n" +
+                "local r = s.rows[1]\n" +
+                "ffxu.log('r:' .. #s.rows .. ':' .. r.index .. ':' .. r.id .. ':' .. tostring(r.usable) .. ':' .. r.item .. 'x' .. r.need .. ':' .. r.owned .. ':' .. tostring(s.piece) .. ':' .. tostring(s.dialog))\n" +
+                "ffxu.log('ro:' .. tostring(pcall(function() s.slot = 'x' end)) .. ':' .. tostring(pcall(function() s.aeon.stats.hp.value = 1 end)) .. ':' .. tostring(pcall(function() s.rows[1] = 1 end)))",
+                Toml("menus-read", api: 8));
+            Write("api7-check", "ffxu.log('m7:' .. tostring(ffxu.menus))", Toml("api7-check", api: 7));
+            var host = Load();
+            Assert.That(host.Find("menus-read").Running, Is.True, host.Find("menus-read").Error);
+            var logs = _services.Logs("menus-read");
+            Assert.That(logs, Does.Contain("a:aeons:aeon_attributes:2:77:false:8:4660:2:9:true"));
+            Assert.That(logs, Does.Contain("s:300/400:false:nil:11:true:8193x3:2:false"), "GrowMask and the sphere price");
+            Assert.That(logs, Does.Contain("c:2:12290:12544"));
+            Assert.That(logs, Does.Contain("r:1:4:12304:true:8194x5:7:nil:nil"), "game index = RowBase + i");
+            Assert.That(logs, Does.Contain("ro:false:false:false"));
+            Assert.That(_services.Logs("api7-check"), Does.Contain("m7:nil"), "API 1-7 mods see no ffxu.menus");
+
+            // Customize: gear rows, the chosen piece and the game's yes/no
+            var cz = new FFXU.Runtime.UI.FieldMenu.ExtraMenusState();
+            cz.Flags = FFXU.Runtime.UI.FieldMenu.ExtraMenusState.FlagOpen | FFXU.Runtime.UI.FieldMenu.ExtraMenusState.FlagTutorial;
+            cz.Slot = FFXU.Runtime.UI.FieldMenu.ExtraMenusState.SlotCustomize;
+            cz.Focus = FFXU.Runtime.UI.FieldMenu.ExtraMenusState.FocusCustomizeGear;
+            cz.RowCount = 1;
+            cz.Rows[0] = new FFXU.Runtime.UI.FieldMenu.ExtraMenusRow { Id = 12, Flags = FFXU.Runtime.UI.FieldMenu.ExtraMenusRow.FlagGear };
+            var g = FFXU.Runtime.UI.FieldMenu.ExtraMenusRowExt.Empty; g.A0 = 0x8001; g.Slots = 2; g.EquippedBy = 1; cz.RowExt[0] = g;
+            cz.GearValid = true; cz.GearKind = 1; cz.GearId = 12; cz.GearExt = g;
+            cz.SetDialog(new byte[] { 1 }, new byte[] { 2 }, new byte[] { 3 }, 0);
+            _services.Extra = cz;
+            File.WriteAllText(Path.Combine(_dir, "menus-read", "main.lua"),
+                "local s = ffxu.menus.extra()\n" +
+                "local r, p = s.rows[1], s.piece\n" +
+                "ffxu.log('g:' .. s.slot .. ':' .. tostring(s.tutorial) .. ':' .. s.focus .. ':' .. tostring(s.aeon) .. ':' .. r.id .. ':' .. #r.abilities .. ':' .. r.abilities[1] .. ':' .. r.slots .. ':' .. r.worn_by .. ':' .. p.kind .. ':' .. p.id .. ':' .. tostring(s.dialog.choices) .. ':' .. tostring(s.dialog.yes) .. ':' .. tostring(r.customizable))");
+            host.Reload("menus-read");
+            Assert.That(_services.Logs("menus-read"), Does.Contain("g:customize:true:customize_gear:nil:12:1:32769:2:1:armor:12:true:true:true"));
+
+            // shut (or no record): nil
+            _services.Extra = null;
+            File.WriteAllText(Path.Combine(_dir, "menus-read", "main.lua"), "ffxu.log('n:' .. tostring(ffxu.menus.extra()))");
+            host.Reload("menus-read");
+            Assert.That(_services.Logs("menus-read"), Does.Contain("n:nil"));
         }
 
         [Test]

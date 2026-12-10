@@ -36,12 +36,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ffx_battle::menu::bridge::ms_menu_get_text;
-use ffx_battle::save::bridge::ms_get_save_weapon;
+use ffx_battle::save::ability_slots;
+use ffx_battle::save::bridge::{ms_get_save_item_num, ms_get_save_weapon};
 use ffx_bridge::Mem;
 use ffx_host::arena::Arena;
 use ffx_host::exec::Shared;
 use ffx_kernel::bridge::excel_data;
 
+use crate::aeon_preview::Cache;
 use crate::battle::{Overlay, Source};
 use crate::formation::{read_help_bytes, read_u32_arena};
 
@@ -96,9 +98,37 @@ const KAIZOU_WEAPON_COUNT: u32 = 0x0186_aa3c;
 /// `g_TkMenuItemList` (4-byte entries: `u16` id, kind, value).
 const MENU_ITEM_LIST: u32 = 0x0159_7770;
 
+/// Lane B211 (aeon-pages): what the styled pages need besides v1's rows.
+/// `MsGetChrID`'s model table (`u32` a character), the kernel's summon-growth
+/// table `MenuSummon_GrowEntry` reads past its learnable records, the customise
+/// state, the yes/no window (`TkMn2GetListMax2`) and the save's characters.
+const PLAYER_MODELS: u32 = 0x00c4_23a0;
+const SUMMON_GROW_MAX: u32 = 0x0186_a23c;
+const KAIZOU_STATE: u32 = 0x0186_aa68;
+const YES_NO_WINDOW: u32 = 0x023c_c120;
+const PLY_SAVE: u32 = 0x0113_205c;
+const PLY_SAVE_SIZE: u32 = 0x94;
+/// The stat gains (`desc +0x18`): HP and MP (`NkzAeonGainHp`/`Mp`); the eight
+/// others halve (`nkz_aeon_gain_half`).
+const GAIN_HP: u32 = 0x00a5_c7b0;
+const GAIN_MP: u32 = 0x00a5_c8d0;
+const GAIN_HALF: [u32; 8] = [
+    0x00a5_c660,
+    0x00a5_c740,
+    0x00a5_c910,
+    0x00a5_c980,
+    0x00a5_c9f0,
+    0x00a5_c860,
+    0x00a5_c6d0,
+    0x00a5_c7f0,
+];
+/// The most dialog text bytes kept.
+const DIALOG_TEXT: usize = 128;
+const DIALOG_LABEL: usize = 32;
+
 /// Wire format (`native/include/ffx_unity_extra_menus.h`).
 pub const MAGIC: [u8; 4] = *b"FXXM";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const HEADER_BYTES: usize = 104;
 pub const HELP_BYTES: usize = crate::formation::HELP_BYTES;
 pub const LABELS: usize = 16;
@@ -106,7 +136,25 @@ pub const LABEL_BYTES: usize = 32;
 pub const ROW_BYTES: usize = 12;
 pub const MAX_ROWS: usize = 64;
 pub const WINDOWS: usize = 4;
-pub const BYTES: usize = HEADER_BYTES + HELP_BYTES + LABELS * LABEL_BYTES + ROW_BYTES * MAX_ROWS;
+/// Version 1's part (1512 bytes), unchanged.
+pub const V1_BYTES: usize = HEADER_BYTES + HELP_BYTES + LABELS * LABEL_BYTES + ROW_BYTES * MAX_ROWS;
+/// Lane B211's extension: the aeon (24), its stats (10 x 16), its command
+/// lists (32 + 16 `u16`), one 12-byte extra per row, the gear the customise
+/// lists are for (24) and the yes/no window (200).
+pub const EXT_AEON: usize = V1_BYTES;
+pub const AEON_BYTES: usize = 24;
+pub const EXT_STATS: usize = EXT_AEON + AEON_BYTES;
+pub const STAT_BYTES: usize = 16;
+pub const EXT_COMMANDS: usize = EXT_STATS + STATS * STAT_BYTES;
+pub const MAX_COMMANDS: usize = 32;
+pub const MAX_OVERDRIVES: usize = 16;
+pub const EXT_ROWS: usize = EXT_COMMANDS + 2 * (MAX_COMMANDS + MAX_OVERDRIVES);
+pub const ROW_EXT_BYTES: usize = 12;
+pub const EXT_GEAR: usize = EXT_ROWS + ROW_EXT_BYTES * MAX_ROWS;
+pub const GEAR_BYTES: usize = 24;
+pub const EXT_DIALOG: usize = EXT_GEAR + GEAR_BYTES;
+pub const DIALOG_BYTES: usize = 8 + DIALOG_TEXT + 2 * DIALOG_LABEL;
+pub const BYTES: usize = EXT_DIALOG + DIALOG_BYTES;
 
 pub const FLAG_OPEN: u16 = 0x01;
 pub const FLAG_TUTORIAL: u16 = 0x02;
@@ -122,9 +170,17 @@ pub const FOCUS_CUSTOMIZE_GEAR: u8 = 5;
 pub const FOCUS_CUSTOMIZE_LIST: u8 = 6;
 pub const FOCUS_AEON_LIST: u8 = 7;
 
-/// Labels: 0..3 the aeon command rows, 3..13 the stat names.
+/// Labels: 0..3 the aeon command rows, 3..13 the stat names, 13 and 14 the
+/// captions of an aeon's two command lists (menu text 11, `0x15`/`0x16`).
 pub const LABEL_COMMANDS: usize = 0;
 pub const LABEL_STATS: usize = 3;
+pub const LABEL_COMMAND_LIST: usize = 13;
+pub const LABEL_OVERDRIVE_LIST: usize = 14;
+
+/// Stat flags: the aeon can still grow it (below its limit), its growth
+/// record was read.
+pub const STAT_GROWS: u8 = 0x01;
+pub const STAT_KNOWN: u8 = 0x02;
 
 /// Row flags.
 pub const ROW_ITEM: u8 = 0x01;
@@ -155,6 +211,74 @@ pub struct Row {
     pub gear_kana: u8,
 }
 
+/// Lane B211: one stat of the aeon shown, as `MenuSummon_GrowInfo` and the
+/// stat window see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Stat {
+    /// The value drawn (`MenuSummon_GetStat(.., 1)`) and the most it can be (`desc +0x14`).
+    pub value: u32,
+    pub limit: u32,
+    /// The sphere it takes (`u16 +4` of its growth record), how many
+    /// (the gain function of the value, 1..=99), the rise (`u8 +6`) and how
+    /// many the party has (`MsGetSaveItemNum`, at most 255).
+    pub item: u16,
+    pub need: u8,
+    pub rise: u8,
+    pub owned: u8,
+    pub flags: u8,
+}
+
+/// Lane B211: a row's extra: a gear row's four abilities, slots, wearer and
+/// record flags; an ability row's item count owned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowExt {
+    pub abilities: [u16; 4],
+    pub slots: u8,
+    pub equipped_by: u8,
+    pub gear_flags: u8,
+    pub owned: u8,
+}
+
+impl Default for RowExt {
+    fn default() -> Self {
+        Self {
+            abilities: [0xff; 4],
+            slots: 0,
+            equipped_by: 0xff,
+            gear_flags: 0,
+            owned: 0,
+        }
+    }
+}
+
+/// Lane B211: the piece the customise lists are for (the gear list's row).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Gear {
+    pub valid: bool,
+    pub id: u16,
+    pub row: RowExt,
+    pub name: u16,
+    pub character: u8,
+    pub kana: u8,
+    /// 0 weapon, else armour.
+    pub kind: u8,
+}
+
+/// Lane B211: the game's yes/no or notice window over the menu
+/// (`TkMn2GetListMax2`, `0x023cc120`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Dialog {
+    pub present: bool,
+    /// Yes and No rows (`+0x58` set), else a notice Confirm closes.
+    pub choices: bool,
+    pub state: u8,
+    /// 0 Yes, 1 No (`+0x48`).
+    pub cursor: i16,
+    pub text: Vec<u8>,
+    pub yes: Vec<u8>,
+    pub no: Vec<u8>,
+}
+
 /// Read-only snapshot (fixed size, no allocation for the record itself).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtraMenusState {
@@ -181,6 +305,20 @@ pub struct ExtraMenusState {
     pub help: [u8; HELP_BYTES],
     pub labels: [[u8; LABEL_BYTES]; LABELS],
     pub rows: [Row; MAX_ROWS],
+    /// Lane B211 (version 2).
+    pub aeon_model: u16,
+    /// The customise state (`0x0186aa68`).
+    pub kaizou_state: u8,
+    pub command_ids: u8,
+    pub overdrive_ids: u8,
+    /// The aeons listed (`g_TkMenuSummons`), `aeon_count` of them.
+    pub roster: [u8; 16],
+    pub stats: [Stat; STATS],
+    pub commands: [u16; MAX_COMMANDS],
+    pub overdrives: [u16; MAX_OVERDRIVES],
+    pub row_ext: [RowExt; MAX_ROWS],
+    pub gear: Gear,
+    pub dialog: Dialog,
 }
 
 impl Default for ExtraMenusState {
@@ -209,6 +347,17 @@ impl Default for ExtraMenusState {
             help: [0; HELP_BYTES],
             labels: [[0; LABEL_BYTES]; LABELS],
             rows: [Row::default(); MAX_ROWS],
+            aeon_model: 0,
+            kaizou_state: 0,
+            command_ids: 0,
+            overdrive_ids: 0,
+            roster: [0xff; 16],
+            stats: [Stat::default(); STATS],
+            commands: [0; MAX_COMMANDS],
+            overdrives: [0; MAX_OVERDRIVES],
+            row_ext: [RowExt::default(); MAX_ROWS],
+            gear: Gear::default(),
+            dialog: Dialog::default(),
         }
     }
 }
@@ -259,9 +408,9 @@ fn put_label(s: &mut ExtraMenusState, i: usize, text: &[u8]) {
 }
 
 /// The record `index` of a kernel table (8-byte summon-growth / customise records); 0 when out of range.
-fn table_record<S: Source>(mem: &Overlay<'_, S>, table: u32, index: u8) -> u32 {
+fn table_record<S: Source>(mem: &Overlay<'_, S>, table: u32, index: u32) -> u32 {
     let t = mem.read::<u32>(table);
-    if t == 0 || index == 0xff {
+    if t == 0 {
         return 0;
     }
     let seg_count = mem.read::<i16>(t);
@@ -276,14 +425,14 @@ fn table_record<S: Source>(mem: &Overlay<'_, S>, table: u32, index: u8) -> u32 {
         return 0;
     }
     let count = u32::from(last_id - first_id) + 1;
-    if u32::from(index) >= count {
+    if index >= count {
         return 0;
     }
     let first = excel_data(mem, 0, t).0;
     if first == 0 {
         return 0;
     }
-    first.wrapping_add(8 * u32::from(index))
+    first.wrapping_add(8 * index)
 }
 
 fn row_window_base(count: usize, first: i16, cursor: i16) -> usize {
@@ -302,7 +451,7 @@ fn row_window_base(count: usize, first: i16, cursor: i16) -> usize {
     base
 }
 
-fn item_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, win: Window, table: u32) {
+fn item_rows<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, win: Window, table: u32) {
     let limit = usize::from(win.rows).min(0x200);
     let mut valid = 0usize;
     while valid < limit {
@@ -324,11 +473,17 @@ fn item_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, win: Wind
         r.id = mem.read::<u16>(at);
         r.kind = mem.read::<u8>(at + 2);
         r.value = mem.read::<u8>(at + 3);
-        let rec = table_record(mem, table, r.value);
+        let rec = if r.value == 0xff { 0 } else { table_record(mem, table, u32::from(r.value)) };
         if rec != 0 {
             r.item = mem.read::<u16>(rec.wrapping_add(4));
             r.need = mem.read::<u8>(rec.wrapping_add(6));
             r.flags |= ROW_ITEM;
+        }
+    }
+    // lane B211: how many of each row's item the party has ("enough?")
+    for i in 0..n {
+        if s.rows[i].flags & ROW_ITEM != 0 {
+            s.row_ext[i].owned = owned(mem, s.rows[i].item);
         }
     }
     #[allow(clippy::cast_possible_truncation)] // at most 512 / 64
@@ -338,7 +493,116 @@ fn item_rows<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, win: Wind
     }
 }
 
-fn read_aeons<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, kana: u32) {
+/// `MsGetSaveItemNum(item)`, at most 255.
+fn owned<S: Source>(mem: &mut Overlay<'_, S>, item: u16) -> u8 {
+    u8::try_from(ms_get_save_item_num(mem, u32::from(item)).min(255)).unwrap_or(u8::MAX)
+}
+
+/// The spheres `MenuSummon_GrowInfo` asks for: the stat's gain function
+/// (`desc +0x18`) of its value, clamped to 1..=99; `None` for a function
+/// this reader does not know.
+fn grow_need<S: Source>(mem: &Overlay<'_, S>, f: u32, chr: u32, value: u32) -> Option<u8> {
+    let v = value.cast_signed();
+    let g: i32 = if f == mem.rebase(GAIN_HP) {
+        // sqrt(v) * 0.25 + 16, truncated, at least 1
+        let x = f64::from(v).sqrt() * 0.25 + 16.0;
+        #[allow(clippy::cast_possible_truncation)] // small, checked by the clamp
+        let r = x.trunc() as i32;
+        r.max(1)
+    } else if f == mem.rebase(GAIN_MP) {
+        let r = f64::from(v).sqrt();
+        #[allow(clippy::cast_possible_truncation)]
+        let r = ((r + r) / 3.0 + 10.0).trunc() as i32;
+        r.max(1)
+    } else if GAIN_HALF.iter().any(|&h| f == mem.rebase(h)) {
+        if chr.wrapping_sub(8) > 9 {
+            100
+        } else {
+            let h = v / 2;
+            if h == 0 { 1 } else { h }
+        }
+    } else {
+        return None;
+    };
+    u8::try_from(g.clamp(1, 99)).ok()
+}
+
+/// Lane B211: the aeon's ten stats as the stat window draws them and as
+/// `MenuSummon_GrowInfo` prices them (`MenuSummon_GrowEntry(k)` is record
+/// `k + MENU_SUMMON_GROW_MAX` of the summon-growth table).
+fn read_stats<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState) {
+    let chr = u32::from(s.aeon);
+    if s.aeon == 0xff || chr >= 18 {
+        return;
+    }
+    let ply = PLY_SAVE + chr * PLY_SAVE_SIZE;
+    let grow_max = mem.read::<u32>(SUMMON_GROW_MAX);
+    #[allow(clippy::needless_range_loop)] // k also indexes the game's tables
+    for k in 0..STATS {
+        #[allow(clippy::cast_possible_truncation)] // below 10
+        let desc = STAT_TABLE + STAT_ROW * k as u32;
+        let off = u32::from(mem.read::<u16>(desc + 0xc));
+        let value = if mem.read::<u32>(desc + 0x10) == 4 {
+            mem.read::<u32>(ply + off)
+        } else {
+            u32::from(mem.read::<u8>(ply + off))
+        };
+        let limit = mem.read::<u32>(desc + 0x14);
+        let mut st = Stat {
+            value,
+            limit,
+            ..Stat::default()
+        };
+        if value.cast_signed() < limit.cast_signed() {
+            st.flags |= STAT_GROWS;
+        }
+        #[allow(clippy::cast_possible_truncation)] // below 10
+        let rec = table_record(mem, SUMMON_GROW_TABLE, (k as u32).wrapping_add(grow_max));
+        if rec != 0 {
+            st.item = mem.read::<u16>(rec.wrapping_add(4));
+            st.rise = mem.read::<u8>(rec.wrapping_add(6));
+            st.owned = owned(mem, st.item);
+            let f = mem.read::<u32>(desc + 0x18);
+            if let Some(n) = grow_need(mem, f, chr, value) {
+                st.need = n;
+                st.flags |= STAT_KNOWN;
+            }
+        }
+        s.stats[k] = st;
+    }
+}
+
+/// Lane B211: the aeon's two command lists (`MenuSummon_BuildCommandList`),
+/// its model (`MsGetChrID`'s table) and the lists' captions.
+fn read_aeon_extras<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, kana: u32, cache: &mut Cache) {
+    for (i, r) in s.roster.iter_mut().enumerate().take(usize::from(s.aeon_count)) {
+        #[allow(clippy::cast_possible_truncation)] // at most 16
+        {
+            *r = mem.read::<u8>(SUMMONS + i as u32);
+        }
+    }
+    if s.aeon == 0xff || s.aeon >= 18 {
+        return;
+    }
+    s.aeon_model = u16::try_from(mem.read::<u32>(PLAYER_MODELS + 4 * u32::from(s.aeon)) & 0xffff).unwrap_or(0);
+    let records = crate::aeon_preview::records_cached(mem, cache).to_vec();
+    let (first, second) = crate::aeon_preview::command_lists(mem, &records, s.aeon);
+    let n = first.len().min(MAX_COMMANDS);
+    s.commands[..n].copy_from_slice(&first[..n]);
+    let m = second.len().min(MAX_OVERDRIVES);
+    s.overdrives[..m].copy_from_slice(&second[..m]);
+    #[allow(clippy::cast_possible_truncation)] // at most 32 / 16
+    {
+        s.command_ids = n as u8;
+        s.overdrive_ids = m as u8;
+    }
+    for (label, id) in [(LABEL_COMMAND_LIST, 0x15u32), (LABEL_OVERDRIVE_LIST, 0x16)] {
+        let text = crate::status_overdrive::plain_text(mem, ms_menu_get_text(mem, 11, id, kana));
+        put_label(s, label, &text);
+    }
+}
+
+fn read_aeons<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, kana: u32, cache: &mut Cache) {
     let count = mem.read::<i32>(SUMMON_COUNT).clamp(0, 16);
     let pos = mem.read::<i32>(SUMMON_POS).clamp(0, 15);
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)] // clamped
@@ -386,6 +650,8 @@ fn read_aeons<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, kana: u3
     } else {
         FOCUS_AEON_COMMANDS
     };
+    read_aeon_extras(mem, s, kana, cache);
+    read_stats(mem, s);
     if s.focus == FOCUS_AEON_GROWTH {
         item_rows(mem, s, s.windows[2], SUMMON_GROW_TABLE);
     } else if s.focus == FOCUS_AEON_LIST {
@@ -403,9 +669,50 @@ fn read_aeons<S: Source>(mem: &Overlay<'_, S>, s: &mut ExtraMenusState, kana: u3
     }
 }
 
+/// A gear record's abilities, slots, wearer and flags (`MsGetSaveWeapon`'s 22 bytes).
+fn gear_ext<S: Source>(mem: &Overlay<'_, S>, rec: u32) -> RowExt {
+    let r = mem.read::<[u8; 22]>(rec);
+    let abilities = [
+        u16::from_le_bytes([r[0xe], r[0xf]]),
+        u16::from_le_bytes([r[0x10], r[0x11]]),
+        u16::from_le_bytes([r[0x12], r[0x13]]),
+        u16::from_le_bytes([r[0x14], r[0x15]]),
+    ];
+    RowExt {
+        abilities,
+        slots: ability_slots(abilities, r[0xb]).min(4),
+        equipped_by: r[6],
+        gear_flags: r[3],
+        owned: 0,
+    }
+}
+
 fn read_customize<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, kana: u8) {
     s.windows[0] = window(mem, KAIZOU_WINDOW, Some(CTRL_KAIZOU));
     s.windows[2] = window(mem, KAIZOU_LIST_WINDOW, Some(CTRL_KAIZOU_LIST));
+    s.kaizou_state = u8::try_from(mem.read::<u32>(KAIZOU_STATE).min(0xff)).unwrap_or(0xff);
+    // lane B211: the piece under the gear list's cursor (the one the ability list is for)
+    let list = mem.read::<u32>(KAIZOU_WEAPONS);
+    let total = usize::from(mem.read::<u16>(KAIZOU_WEAPON_COUNT)).min(0x200);
+    if let Ok(cur) = usize::try_from(s.windows[0].cursor)
+        && list != 0
+        && cur < total
+    {
+        #[allow(clippy::cast_possible_truncation)] // at most 512
+        let id = mem.read::<u16>(list.wrapping_add(2 * cur as u32));
+        let rec = ms_get_save_weapon(mem, u32::from(id), 0);
+        if rec != 0 && mem.read::<u8>(rec.wrapping_add(2)) != 0 {
+            s.gear = Gear {
+                valid: true,
+                id,
+                row: gear_ext(mem, rec),
+                name: mem.read::<u16>(rec),
+                character: mem.read::<u8>(rec.wrapping_add(4)),
+                kana,
+                kind: mem.read::<u8>(rec.wrapping_add(5)),
+            };
+        }
+    }
     if s.windows[2].present {
         s.focus = FOCUS_CUSTOMIZE_LIST;
         item_rows(mem, s, s.windows[2], KAIZOU_TABLE);
@@ -419,9 +726,10 @@ fn read_customize<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, 
     let total = usize::from(mem.read::<u16>(KAIZOU_WEAPON_COUNT)).min(0x200);
     let base = row_window_base(total, s.windows[0].first, s.windows[0].cursor);
     let n = (total - base).min(MAX_ROWS);
-    for (i, r) in s.rows.iter_mut().take(n).enumerate() {
+    for i in 0..n {
         #[allow(clippy::cast_possible_truncation)] // at most 512
         let id = mem.read::<u16>(list.wrapping_add(2 * (base + i) as u32));
+        let r = &mut s.rows[i];
         r.id = id;
         let rec = ms_get_save_weapon(mem, u32::from(id), 0);
         if rec != 0 && mem.read::<u8>(rec.wrapping_add(2)) != 0 {
@@ -430,6 +738,7 @@ fn read_customize<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, 
             r.gear_kana = kana;
             r.kind = mem.read::<u8>(rec.wrapping_add(5)); // 0 weapon, else armour
             r.flags |= ROW_GEAR;
+            s.row_ext[i] = gear_ext(mem, rec);
         }
     }
     #[allow(clippy::cast_possible_truncation)] // at most 512 / 64
@@ -439,9 +748,79 @@ fn read_customize<S: Source>(mem: &mut Overlay<'_, S>, s: &mut ExtraMenusState, 
     }
 }
 
-/// Reads the state (read-only through the overlay).
+/// Lane B211: the states in which each menu waits on the yes/no or notice
+/// window (`TkMenuCtrlSummon` 0x13..=0x17 for an ability, 0x1b..=0x1f for a
+/// stat; `UpdateGearCustomizationMenuState` 3, 4 and 9..=13).
+fn dialog_state(slot: u8, ctrl: u32, kaizou: u8) -> bool {
+    match slot {
+        SLOT_AEONS => matches!(ctrl, 0x13..=0x17 | 0x1b..=0x1f),
+        SLOT_CUSTOMIZE => matches!(kaizou, 3 | 4 | 9..=13),
+        _ => false,
+    }
+}
+
+struct SourceReader<'a, S>(&'a S);
+
+impl<S: Source> ffx_state::Reader for SourceReader<'_, S> {
+    fn read_bytes(&self, addr: u32, out: &mut [u8]) -> bool {
+        self.0.read(addr, out)
+    }
+}
+
+/// Game text at `addr` without its codes, at most `limit` bytes.
+fn plain<S: Source>(mem: &Overlay<'_, S>, addr: u32, limit: usize) -> Vec<u8> {
+    let mut t = crate::status_overdrive::plain_text(mem, addr);
+    t.truncate(limit);
+    t
+}
+
+/// Lane B211: the game's yes/no or notice window while the open menu waits
+/// on it (the text with its macros, e.g. the aeon's and the sphere's names).
+fn read_dialog<S: Source>(source: &S, mem: &Overlay<'_, S>, s: &mut ExtraMenusState, language: u8) {
+    if !dialog_state(s.slot, s.ctrl, s.kaizou_state) {
+        return;
+    }
+    let w = mem.read::<u32>(YES_NO_WINDOW);
+    if w == 0 || mem.read::<u8>(w.wrapping_add(0x41)) != 0 || mem.read::<i8>(w.wrapping_add(0x45)) != 0 {
+        return;
+    }
+    let state = mem.read::<u32>(w.wrapping_add(0x28));
+    if !matches!(state, 1..=3) {
+        return;
+    }
+    let text = mem.read::<u32>(w.wrapping_add(0x24));
+    let yes = mem.read::<u32>(w.wrapping_add(0x58));
+    let no = mem.read::<u32>(w.wrapping_add(0x5c));
+    let mut t = if text == 0 {
+        Vec::new()
+    } else {
+        crate::message_text::expand_game_text(&SourceReader(source), language, text, 256)
+    };
+    t.truncate(DIALOG_TEXT);
+    s.dialog = Dialog {
+        present: true,
+        choices: yes != 0,
+        #[allow(clippy::cast_possible_truncation)] // 1..=3
+        state: state as u8,
+        cursor: mem.read::<i16>(w.wrapping_add(0x48)),
+        text: t,
+        yes: if yes == 0 { Vec::new() } else { plain(mem, yes, DIALOG_LABEL) },
+        no: if no == 0 { Vec::new() } else { plain(mem, no, DIALOG_LABEL) },
+    };
+}
+
+/// Reads the state (read-only through the overlay) with language 0 and no
+/// cache, for the checks.
+#[cfg(test)]
 #[must_use]
 pub fn read<S: Source>(source: &S, update: u32) -> ExtraMenusState {
+    read_with(source, update, 0, &mut Cache::default())
+}
+
+/// Reads the state (read-only through the overlay); `cache` keeps the
+/// aeon command records across updates.
+#[must_use]
+pub fn read_with<S: Source>(source: &S, update: u32, language: u8, cache: &mut Cache) -> ExtraMenusState {
     let mut mem = Overlay::new(source);
     let mut s = ExtraMenusState {
         update,
@@ -470,7 +849,7 @@ pub fn read<S: Source>(source: &S, update: u32) -> ExtraMenusState {
         s.flags |= FLAG_KANA;
     }
     match slot {
-        SLOT_AEONS => read_aeons(&mem, &mut s, kana),
+        SLOT_AEONS => read_aeons(&mut mem, &mut s, kana, cache),
         #[allow(clippy::cast_possible_truncation)] // 0 or 1
         SLOT_CUSTOMIZE => read_customize(&mut mem, &mut s, kana as u8),
         _ => {}
@@ -479,16 +858,17 @@ pub fn read<S: Source>(source: &S, update: u32) -> ExtraMenusState {
     if help != 0 {
         s.help_len = read_help_bytes(&mem, help, &mut s.help);
     }
+    read_dialog(source, &mem, &mut s, language);
     s
 }
 
-/// Encodes `s` into the fixed `"FXXM"` v1 record.
+/// Encodes `s` into the fixed `"FXXM"` record (version 2: v1's part, then lane B211's blocks).
 #[must_use]
 pub fn encode(s: &ExtraMenusState) -> [u8; BYTES] {
     let mut b = [0u8; BYTES];
     b[0..4].copy_from_slice(&MAGIC);
     b[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    #[allow(clippy::cast_possible_truncation)] // 1512
+    #[allow(clippy::cast_possible_truncation)] // below 4096
     b[6..8].copy_from_slice(&(BYTES as u16).to_le_bytes());
     b[8..12].copy_from_slice(&s.update.to_le_bytes());
     b[12..14].copy_from_slice(&s.flags.to_le_bytes());
@@ -545,7 +925,73 @@ pub fn encode(s: &ExtraMenusState) -> [u8; BYTES] {
         b[at + 10] = r.gear_character;
         b[at + 11] = r.gear_kana;
     }
+    encode_v2(s, &mut b);
     b
+}
+
+fn encode_row_ext(r: &RowExt, b: &mut [u8]) {
+    for (k, a) in r.abilities.iter().enumerate() {
+        b[2 * k..2 * k + 2].copy_from_slice(&a.to_le_bytes());
+    }
+    b[8] = r.slots;
+    b[9] = r.equipped_by;
+    b[10] = r.gear_flags;
+    b[11] = r.owned;
+}
+
+fn put_bytes(b: &mut [u8], text: &[u8], limit: usize) -> u8 {
+    let n = text.len().min(limit);
+    b[..n].copy_from_slice(&text[..n]);
+    u8::try_from(n).unwrap_or(u8::MAX)
+}
+
+/// Lane B211: version 2's blocks after the v1 part.
+fn encode_v2(s: &ExtraMenusState, b: &mut [u8; BYTES]) {
+    let a = EXT_AEON;
+    b[a..a + 2].copy_from_slice(&s.aeon_model.to_le_bytes());
+    b[a + 2] = s.kaizou_state;
+    b[a + 3] = s.command_ids.min(32);
+    b[a + 4] = s.overdrive_ids.min(16);
+    b[a + 8..a + 24].copy_from_slice(&s.roster);
+    for (k, st) in s.stats.iter().enumerate() {
+        let at = EXT_STATS + k * STAT_BYTES;
+        b[at..at + 4].copy_from_slice(&st.value.to_le_bytes());
+        b[at + 4..at + 8].copy_from_slice(&st.limit.to_le_bytes());
+        b[at + 8..at + 10].copy_from_slice(&st.item.to_le_bytes());
+        b[at + 10] = st.need;
+        b[at + 11] = st.rise;
+        b[at + 12] = st.owned;
+        b[at + 13] = st.flags;
+    }
+    for (k, c) in s.commands.iter().enumerate() {
+        let at = EXT_COMMANDS + 2 * k;
+        b[at..at + 2].copy_from_slice(&c.to_le_bytes());
+    }
+    for (k, c) in s.overdrives.iter().enumerate() {
+        let at = EXT_COMMANDS + 2 * (MAX_COMMANDS + k);
+        b[at..at + 2].copy_from_slice(&c.to_le_bytes());
+    }
+    for (i, r) in s.row_ext.iter().enumerate() {
+        let at = EXT_ROWS + i * ROW_EXT_BYTES;
+        encode_row_ext(r, &mut b[at..at + ROW_EXT_BYTES]);
+    }
+    let g = EXT_GEAR;
+    b[g] = u8::from(s.gear.valid);
+    b[g + 1] = s.gear.kind;
+    b[g + 2..g + 4].copy_from_slice(&s.gear.id.to_le_bytes());
+    b[g + 4..g + 6].copy_from_slice(&s.gear.name.to_le_bytes());
+    b[g + 6] = s.gear.character;
+    b[g + 7] = s.gear.kana;
+    encode_row_ext(&s.gear.row, &mut b[g + 8..g + 8 + ROW_EXT_BYTES]);
+    let d = EXT_DIALOG;
+    b[d] = u8::from(s.dialog.present);
+    b[d + 1] = u8::from(s.dialog.choices);
+    b[d + 2] = s.dialog.state;
+    b[d + 4..d + 6].copy_from_slice(&s.dialog.cursor.to_le_bytes());
+    b[d + 3] = put_bytes(&mut b[d + 8..d + 8 + DIALOG_TEXT], &s.dialog.text, DIALOG_TEXT);
+    let y = d + 8 + DIALOG_TEXT;
+    b[d + 6] = put_bytes(&mut b[y..y + DIALOG_LABEL], &s.dialog.yes, DIALOG_LABEL);
+    b[d + 7] = put_bytes(&mut b[y + DIALOG_LABEL..y + 2 * DIALOG_LABEL], &s.dialog.no, DIALOG_LABEL);
 }
 
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -576,6 +1022,7 @@ pub fn encoded() -> [u8; BYTES] {
 /// Registers the update-boundary observer (reads only while a watched slot is active).
 pub fn observe(shared: &Arc<Shared>) {
     let weak: Weak<Arena> = Arc::downgrade(shared.arena());
+    let cache = Mutex::new(Cache::default());
     shared.observers.add(Arc::new(move |snap| {
         let Some(arena) = weak.upgrade() else { return };
         if read_u32_arena(&arena, MENU_MAIN_MASK) & WATCHED == 0 {
@@ -587,7 +1034,10 @@ pub fn observe(shared: &Arc<Shared>) {
             }
             return;
         }
-        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&arena, snap.update)))
+        let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            read_with(&arena, snap.update, snap.world.language, &mut cache)
+        }))
             .unwrap_or_else(|_| ExtraMenusState {
                 update: snap.update,
                 ..ExtraMenusState::default()
@@ -855,5 +1305,117 @@ mod tests {
         assert_eq!(s.rows[75 - 16].id, 0x3000 + 75);
         let b = encode(&s);
         assert_eq!(u16::from_le_bytes([b[100], b[101]]), 16);
+    }
+
+    #[test]
+    fn gain_functions_match_the_game() {
+        let mem = Fake::default();
+        let o = Overlay::new(&mem);
+        // HP: trunc(sqrt(v) / 4 + 16); MP: trunc(2 sqrt(v) / 3 + 10); the rest half, at least 1
+        assert_eq!(grow_need(&o, GAIN_HP, 8, 400), Some(21));
+        assert_eq!(grow_need(&o, GAIN_MP, 8, 36), Some(14));
+        assert_eq!(grow_need(&o, GAIN_HALF[0], 8, 31), Some(15));
+        assert_eq!(grow_need(&o, GAIN_HALF[3], 9, 1), Some(1));
+        assert_eq!(grow_need(&o, GAIN_HALF[3], 9, 250), Some(99), "clamped to 99");
+        assert_eq!(grow_need(&o, GAIN_HALF[1], 3, 10), Some(99), "a non-aeon pays 100, clamped");
+        assert_eq!(grow_need(&o, 0x0040_0000, 8, 10), None);
+    }
+
+    #[test]
+    fn stats_carry_value_limit_sphere_and_price() {
+        let mem = Fake::default();
+        mem.aeon_menu(0x80); // aeon 9 shown
+        mem.grow_table();
+        mem.u32(SUMMON_GROW_MAX, 2);
+        let ply = PLY_SAVE + 9 * PLY_SAVE_SIZE;
+        // stat 0: HP, u32 at +0x14 of the save, limit 99999, gain HP
+        mem.u16(STAT_TABLE + 0xc, 0x14);
+        mem.u32(STAT_TABLE + 0x10, 4);
+        mem.u32(STAT_TABLE + 0x14, 99_999);
+        mem.u32(STAT_TABLE + 0x18, GAIN_HP);
+        mem.u32(ply + 0x14, 400);
+        // stat 2: strength, u8 at +0x40, at its limit 255
+        let d2 = STAT_TABLE + 2 * STAT_ROW;
+        mem.u16(d2 + 0xc, 0x40);
+        mem.u32(d2 + 0x10, 1);
+        mem.u32(d2 + 0x14, 255);
+        mem.u32(d2 + 0x18, GAIN_HALF[0]);
+        mem.u8(ply + 0x40, 255);
+        // growth records 2 (HP) and 4 (strength): sphere and rise
+        let rec = |k: u32| TABLE + 0x100 + 8 * k;
+        mem.u16(rec(2) + 4, 0x2046);
+        mem.u8(rec(2) + 6, 20);
+        mem.u16(rec(4) + 4, 0x2047);
+        mem.u8(rec(4) + 6, 1);
+        let s = read(&mem, 1);
+        let hp = s.stats[0];
+        assert_eq!((hp.value, hp.limit, hp.item, hp.rise, hp.need), (400, 99_999, 0x2046, 20, 21));
+        assert_eq!(hp.flags, STAT_GROWS | STAT_KNOWN);
+        let st = s.stats[2];
+        assert_eq!((st.value, st.item, st.need), (255, 0x2047, 99));
+        assert_eq!(st.flags, STAT_KNOWN, "at its limit: does not grow");
+        assert_eq!(&s.roster[..4], &[8, 9, 10, 0xff]);
+        let b = encode(&s);
+        let at = EXT_STATS;
+        assert_eq!(u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]), 400);
+        assert_eq!((u16::from_le_bytes([b[at + 8], b[at + 9]]), b[at + 10], b[at + 11]), (0x2046, 21, 20));
+        assert_eq!(b[at + 13], STAT_GROWS | STAT_KNOWN);
+        assert_eq!(&b[EXT_AEON + 8..EXT_AEON + 12], &[8, 9, 10, 0xff]);
+    }
+
+    #[test]
+    fn the_yes_no_window_only_while_the_menu_waits_on_it() {
+        const W: u32 = 0x0190_0400;
+        const YES: u32 = 0x0190_0500;
+        let mem = Fake::default();
+        mem.aeon_menu(0x80);
+        mem.u32(YES_NO_WINDOW, W);
+        mem.u32(W + 0x28, 2);
+        mem.u16(W + 0x48, 1);
+        mem.u32(W + 0x58, YES);
+        mem.u32(W + 0x5c, YES);
+        mem.put(YES, &[0x50, 0x51, 0]);
+        assert!(!read(&mem, 1).dialog.present, "state 0xd does not ask");
+        mem.u32(REC + 0x1c, 0x1d); // TkMenuCtrlSummon waits on a stat's yes/no
+        let s = read(&mem, 2);
+        assert!(s.dialog.present && s.dialog.choices);
+        assert_eq!((s.dialog.state, s.dialog.cursor), (2, 1));
+        assert_eq!(s.dialog.yes, vec![0x50, 0x51]);
+        let b = encode(&s);
+        let d = EXT_DIALOG;
+        assert_eq!((b[d], b[d + 1], b[d + 2], b[d + 6]), (1, 1, 2, 2));
+        assert_eq!(i16::from_le_bytes([b[d + 4], b[d + 5]]), 1);
+        assert_eq!(&b[d + 8 + DIALOG_TEXT..d + 10 + DIALOG_TEXT], &[0x50, 0x51]);
+        mem.u8(W + 0x41, 1); // closing
+        assert!(!read(&mem, 3).dialog.present);
+        mem.u8(W + 0x41, 0);
+        mem.u32(W + 0x28, 0); // idle
+        assert!(!read(&mem, 4).dialog.present);
+    }
+
+    #[test]
+    fn encode_v2_gear_and_row_extras() {
+        let mut s = ExtraMenusState { aeon_model: 0x1234, kaizou_state: 7, command_ids: 2, ..ExtraMenusState::default() };
+        s.commands[1] = 0x3021;
+        s.overdrives[0] = 0x3080;
+        s.row_ext[3] = RowExt { abilities: [0x8000, 0xff, 0xff, 0xff], slots: 2, equipped_by: 1, gear_flags: 4, owned: 9 };
+        s.gear = Gear { valid: true, id: 0x40, row: s.row_ext[3], name: 0x21, character: 1, kana: 0, kind: 1 };
+        let b = encode(&s);
+        assert_eq!(BYTES, 2784);
+        assert_eq!(u16::from_le_bytes([b[EXT_AEON], b[EXT_AEON + 1]]), 0x1234);
+        assert_eq!((b[EXT_AEON + 2], b[EXT_AEON + 3]), (7, 2));
+        assert_eq!(u16::from_le_bytes([b[EXT_COMMANDS + 2], b[EXT_COMMANDS + 3]]), 0x3021);
+        let od = EXT_COMMANDS + 2 * MAX_COMMANDS;
+        assert_eq!(u16::from_le_bytes([b[od], b[od + 1]]), 0x3080);
+        let r = EXT_ROWS + 3 * ROW_EXT_BYTES;
+        assert_eq!(u16::from_le_bytes([b[r], b[r + 1]]), 0x8000);
+        assert_eq!((b[r + 8], b[r + 9], b[r + 10], b[r + 11]), (2, 1, 4, 9));
+        let g = EXT_GEAR;
+        assert_eq!((b[g], b[g + 1], u16::from_le_bytes([b[g + 2], b[g + 3]])), (1, 1, 0x40));
+        assert_eq!((u16::from_le_bytes([b[g + 4], b[g + 5]]), b[g + 6]), (0x21, 1));
+        assert_eq!(b[g + 8 + 8], 2);
+        // an empty row extra: abilities 0xff, no wearer
+        let e = EXT_ROWS;
+        assert_eq!((b[e], b[e + 9]), (0xff, 0xff));
     }
 }

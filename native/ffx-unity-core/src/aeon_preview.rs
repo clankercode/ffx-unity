@@ -138,7 +138,7 @@ pub struct Cache {
 
 /// `MsMenuStatusNum(0)`'s aeon records `(a, b, id)` until the `0xff` one, cached
 /// per `(STATUS_ROM, list)` pointer pair.
-fn records_cached<'a, M: Mem>(mem: &M, cache: &'a mut Cache) -> &'a [(u8, u8, u16)] {
+pub(crate) fn records_cached<'a, M: Mem>(mem: &M, cache: &'a mut Cache) -> &'a [(u8, u8, u16)] {
     let rom = STATUS_ROM.get(mem);
     if rom == 0 {
         cache.rom = 0;
@@ -185,7 +185,7 @@ fn group(records: &[(u8, u8, u16)], chr: u8, group: u8) -> &[(u8, u8, u16)] {
 }
 
 /// `MenuSummon_BuildCommandList(chr)`'s two lists.
-fn command_lists<M: Mem>(mem: &mut M, records: &[(u8, u8, u16)], chr: u8) -> (Vec<u16>, Vec<u16>) {
+pub(crate) fn command_lists<M: Mem>(mem: &mut M, records: &[(u8, u8, u16)], chr: u8) -> (Vec<u16>, Vec<u16>) {
     let (mut first, mut second) = (Vec::new(), Vec::new());
     for g in [1u8, 3, 4, 5, 2] {
         let run = group(records, chr, g);

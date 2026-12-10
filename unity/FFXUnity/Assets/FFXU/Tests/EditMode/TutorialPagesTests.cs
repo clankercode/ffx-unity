@@ -25,6 +25,15 @@ namespace FFXU.Tests
             public string Gear(GearSpoil gear) => $"gear{gear.NameId:x}";
         }
 
+        /// <summary>Lane B211: the styled pages' models read text through <see cref="IExtraMenusText"/>.</summary>
+        private sealed class FakeExtraText : IExtraMenusText
+        {
+            public string Kernel(int id) => $"k{id:x4}";
+            public string GearName(long record) => $"gear{record & 0xffff:x}";
+            public string Member(int index) => index == 8 ? "Valefor" : $"#{index}";
+            public string Raw(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+        }
+
         private static readonly VisualElement Root = new();
 
         private static Snapshot Snap(uint mask)
@@ -48,6 +57,26 @@ namespace FFXU.Tests
             page.Build(s, new FakeText(), rows);
             return rows;
         }
+
+        private static AeonsModel Aeons(ExtraMenusState st, Snapshot s, int hover = -1)
+        {
+            var back = new ExtraMenusState();
+            CopyInto(st, back);
+            var m = new AeonsModel();
+            m.Build(back, s, new FakeExtraText(), hover, "Teach the aeon", back.Tutorial);
+            return m;
+        }
+
+        private static CustomizeModel Customize(ExtraMenusState st, Snapshot s, int hover = -1)
+        {
+            var back = new ExtraMenusState();
+            CopyInto(st, back);
+            var m = new CustomizeModel();
+            m.Build(back, s, new FakeExtraText(), hover, "", back.Tutorial);
+            return m;
+        }
+
+        private static string[] Names(System.Collections.Generic.List<ExtraRow> rows) => rows.Select(r => r.Name).ToArray();
 
         private static ExtraMenusState AeonCommands()
         {
@@ -116,51 +145,52 @@ namespace FFXU.Tests
         public void TheAeonTutorialDrawsTheAeonsCommandsAndTheSkipHint()
         {
             // the owner's report: MainMask 0x400080 (Aeons under the tutorial) was a black screen
-            var page = new AeonsPage(Root, null);
-            CopyInto(AeonCommands(), page.State);
-            var rows = Build(page, Snap((1u << 7) | (1u << 0x16)));
-            Assert.That(rows.Title, Is.EqualTo("Aeons / Valefor"));
-            Assert.That(rows.Values, Is.EqualTo(new[] { "Status", "Abilities", "Stats" }));
-            Assert.That(rows.Active, Is.EqualTo(1));
-            Assert.That(rows.Text, Does.StartWith("Teach the aeon"));
-            Assert.That(rows.Text, Does.Contain(TutorialPage.Hint));
+            var m = Aeons(AeonCommands(), Snap((1u << 7) | (1u << 0x16)));
+            Assert.That(m.Visible, Is.True);
+            Assert.That(m.AeonName, Is.EqualTo("Valefor"));
+            Assert.That(m.TabLabels, Is.EqualTo(new[] { "Status", "Abilities", "Attributes" }));
+            Assert.That(m.TabCursor, Is.EqualTo(1));
+            Assert.That(m.TabFocused, Is.True);
+            Assert.That(m.Help, Does.StartWith("Teach the aeon"));
+            Assert.That(m.Help, Does.Contain(TutorialPage.Hint));
         }
 
         [Test]
         public void TheAeonGrowthListShowsEachAbilityAndItsCost()
         {
-            var page = new AeonsPage(Root, null);
             var st = AeonCommands();
             st.Focus = ExtraMenusState.FocusAeonGrowth;
             st.Window[2] = new ExtraMenusWindow { Present = true, Rows = 2, Cursor = 0 };
             st.RowCount = 2;
             st.Rows[0] = new ExtraMenusRow { Id = 0x3010, Kind = ExtraMenusRow.GrowLearnable, Item = 0x2001, Need = 3, Flags = ExtraMenusRow.FlagItem };
             st.Rows[1] = new ExtraMenusRow { Id = 0x3011, Kind = ExtraMenusRow.GrowLearnt };
-            CopyInto(st, page.State);
-            var rows = Build(page, Snap((1u << 7) | (1u << 0x16)));
-            Assert.That(rows.Values, Is.EqualTo(new[] { "k3010    k2001 ×3", "k3011  (learnt)" }));
-            Assert.That(rows.Enabled, Is.EqualTo(new[] { true, false }));
-            Assert.That(rows.Active, Is.EqualTo(0));
+            st.RowExt[0].Owned = 5;
+            var m = Aeons(st, Snap((1u << 7) | (1u << 0x16)));
+            Assert.That(Names(m.Rows), Is.EqualTo(new[] { "k3010", "k3011" }));
+            Assert.That(m.Rows[0].Detail, Is.EqualTo("k2001 ×3"));
+            Assert.That(m.Rows[1].Badge, Is.EqualTo("Learnt"));
+            Assert.That(m.Rows.Select(r => r.Enabled), Is.EqualTo(new[] { true, false }));
+            Assert.That(m.Rows[0].Cursor, Is.True);
+            Assert.That(m.CostLine, Is.EqualTo("k2001 ×3"));
+            Assert.That(m.CostHave, Is.EqualTo("Have 5"));
+            Assert.That(m.CostShort, Is.False);
         }
 
         [Test]
         public void TheAeonStatsShowTenValues()
         {
-            var page = new AeonsPage(Root, null);
             var st = AeonCommands();
-            st.Focus = ExtraMenusState.FocusAeonStats;
-            CopyInto(st, page.State);
-            var rows = Build(page, Snap((1u << 7) | (1u << 0x16)));
-            Assert.That(rows.Values.Count, Is.EqualTo(ExtraMenusState.Stats));
-            Assert.That(rows.Values[0], Is.EqualTo("HP    300/400"));
-            Assert.That(rows.Values[2], Is.EqualTo("Strength    11"));
-            Assert.That(rows.Values[9], Is.EqualTo("Accuracy    18"));
+            st.Focus = ExtraMenusState.FocusAeonStatus;
+            var m = Aeons(st, Snap((1u << 7) | (1u << 0x16)));
+            Assert.That(m.StatValues.Length, Is.EqualTo(ExtraMenusState.Stats));
+            Assert.That(m.StatNames[0] + " " + m.StatValues[0], Is.EqualTo("HP 300/400"));
+            Assert.That(m.StatNames[2] + " " + m.StatValues[2], Is.EqualTo("Strength 11"));
+            Assert.That(m.StatNames[9] + " " + m.StatValues[9], Is.EqualTo("Accuracy 18"));
         }
 
         [Test]
         public void CustomizeListsGearThenAbilitiesWithTheirCost()
         {
-            var page = new CustomizePage(Root, null);
             var st = new ExtraMenusState();
             st.Clear();
             st.Flags = ExtraMenusState.FlagOpen | ExtraMenusState.FlagTutorial;
@@ -170,31 +200,36 @@ namespace FFXU.Tests
             st.RowCount = 2;
             st.Rows[0] = new ExtraMenusRow { GearName = 0x21, Flags = ExtraMenusRow.FlagGear };
             st.Rows[1] = new ExtraMenusRow { GearName = 0x22, Flags = ExtraMenusRow.FlagGear };
-            CopyInto(st, page.State);
-            var rows = Build(page, Snap((1u << 9) | (1u << 0x16)));
-            Assert.That(rows.Values, Is.EqualTo(new[] { "gear21", "gear22" }));
-            Assert.That(rows.Active, Is.EqualTo(1));
-            Assert.That(rows.Text, Does.Contain(TutorialPage.Hint));
+            var m = Customize(st, Snap((1u << 9) | (1u << 0x16)));
+            Assert.That(Names(m.Gear), Is.EqualTo(new[] { "gear21", "gear22" }));
+            Assert.That(m.Gear[1].Cursor, Is.True);
+            Assert.That(m.Help, Does.Contain(TutorialPage.Hint));
 
             st.Focus = ExtraMenusState.FocusCustomizeList;
             st.Window[2] = new ExtraMenusWindow { Present = true, Rows = 2, Cursor = 0 };
             st.Rows[0] = new ExtraMenusRow { Id = 0x8000, Kind = ExtraMenusRow.KaizouUsable, Item = 0x2010, Need = 4, Flags = ExtraMenusRow.FlagItem };
             st.Rows[1] = new ExtraMenusRow { Id = 0x8001, Kind = ExtraMenusRow.KaizouShort, Item = 0x2011, Need = 99, Flags = ExtraMenusRow.FlagItem };
-            CopyInto(st, page.State);
-            rows = Build(page, Snap((1u << 9) | (1u << 0x16)));
-            Assert.That(rows.Values, Is.EqualTo(new[] { "k8000    k2010 ×4", "k8001    k2011 ×99" }));
-            Assert.That(rows.Enabled, Is.EqualTo(new[] { true, false }));
+            st.RowExt[0].Owned = 4;
+            st.RowExt[1].Owned = 7;
+            m = Customize(st, Snap((1u << 9) | (1u << 0x16)));
+            Assert.That(Names(m.Abilities), Is.EqualTo(new[] { "k8000", "k8001" }));
+            Assert.That(m.Abilities[0].Detail, Is.EqualTo("k2010 ×4  (4)"));
+            Assert.That(m.Abilities.Select(r => r.Enabled), Is.EqualTo(new[] { true, false }));
+            Assert.That(m.Abilities[1].Short, Is.True);
+            Assert.That(m.CostHave, Is.EqualTo("Have 4 · enough"));
         }
 
         [Test]
-        public void APageWithoutItsRecordShowsAPlaceholderNotNothing()
+        public void APageWithoutItsRecordShowsNothingStale()
         {
-            var aeons = new AeonsPage(Root, null);
-            aeons.State.Clear();
-            Assert.That(Build(aeons, Snap(1u << 7)).Values, Is.EqualTo(new[] { "…" }));
-            var kaizou = new CustomizePage(Root, null);
-            kaizou.State.Clear();
-            Assert.That(Build(kaizou, Snap(1u << 9)).Values, Is.EqualTo(new[] { "…" }));
+            var st = new ExtraMenusState();
+            st.Clear();
+            var a = Aeons(st, Snap(1u << 7));
+            Assert.That(a.Visible, Is.False);
+            Assert.That(a.Roster, Is.Empty);
+            var k = Customize(st, Snap(1u << 9));
+            Assert.That(k.Visible, Is.False);
+            Assert.That(k.Gear, Is.Empty);
         }
 
         [Test]
@@ -326,34 +361,30 @@ namespace FFXU.Tests
         [Test]
         public void AeonsListShowsOwnedAeonsAndStatsRespectGrowMask()
         {
-            var page = new AeonsPage(Root, null);
             var st = AeonCommands();
             st.Focus = ExtraMenusState.FocusAeonList;
             st.AeonCount = 2;
             st.AeonPos = 0;
-            st.RowCount = 2;
-            st.Rows[0] = new ExtraMenusRow { Id = 8 };
-            st.Rows[1] = new ExtraMenusRow { Id = 9 };
-            CopyInto(st, page.State);
-            var rows = Build(page, Snap((1u << 7) | (1u << 0x16)));
-            Assert.That(rows.Title, Is.EqualTo("Aeons / Abilities"));
-            Assert.That(rows.Values, Is.EqualTo(new[] { "Valefor    HP 300/400    MP 20/30", "#9    HP 300/400    MP 20/30" }));
-            Assert.That(rows.Active, Is.EqualTo(0));
+            st.Roster[0] = 8;
+            st.Roster[1] = 9;
+            var m = Aeons(st, Snap((1u << 7) | (1u << 0x16)));
+            Assert.That(Names(m.Roster), Is.EqualTo(new[] { "Valefor", "#9" }));
+            Assert.That(m.Roster[0].Detail, Is.EqualTo("HP 300/400  MP 20/30"));
+            Assert.That(m.Roster[0].Cursor, Is.True);
 
             st.Focus = ExtraMenusState.FocusAeonStats;
+            st.Window[3] = new ExtraMenusWindow { Present = true, Rows = 10, Cursor = 0 };
             st.GrowMask = 0b0000_000101u; // HP and Strength growable
-            CopyInto(st, page.State);
-            rows = Build(page, Snap((1u << 7) | (1u << 0x16)));
-            Assert.That(rows.Enabled.Count, Is.EqualTo(ExtraMenusState.Stats));
-            Assert.That(rows.Enabled[0], Is.True);
-            Assert.That(rows.Enabled[1], Is.False);
-            Assert.That(rows.Enabled[2], Is.True);
+            m = Aeons(st, Snap((1u << 7) | (1u << 0x16)));
+            Assert.That(m.Rows.Count, Is.EqualTo(ExtraMenusState.Stats));
+            Assert.That(m.Rows[0].Enabled, Is.True);
+            Assert.That(m.Rows[1].Enabled, Is.False);
+            Assert.That(m.Rows[2].Enabled, Is.True);
         }
 
         [Test]
         public void CustomizeSkipsMissingSentinelsAndAppliesRowBaseOffset()
         {
-            var page = new CustomizePage(Root, null);
             var st = new ExtraMenusState();
             st.Clear();
             st.Flags = ExtraMenusState.FlagOpen | ExtraMenusState.FlagTutorial;
@@ -365,12 +396,10 @@ namespace FFXU.Tests
             st.Rows[0] = new ExtraMenusRow { Id = 0x8000, Kind = ExtraMenusRow.KaizouUsable, Item = 0x2010, Need = 4, Flags = ExtraMenusRow.FlagItem };
             st.Rows[1] = new ExtraMenusRow { Id = 0x8001, Kind = ExtraMenusRow.KaizouShort, Item = 0x2011, Need = 99, Flags = ExtraMenusRow.FlagItem };
             st.Rows[2] = new ExtraMenusRow { Id = 0, Kind = 0x11, Value = 0xff }; // missing-item sentinel
-            CopyInto(st, page.State);
-            Assert.That(page.State.RowBase, Is.EqualTo(16));
-            var rows = Build(page, Snap((1u << 9) | (1u << 0x16)));
-            Assert.That(rows.Values, Is.EqualTo(new[] { "k8000    k2010 ×4", "k8001    k2011 ×99" }));
-            Assert.That(rows.First, Is.EqualTo(16));
-            Assert.That(rows.Active, Is.EqualTo(1));
+            var m = Customize(st, Snap((1u << 9) | (1u << 0x16)));
+            Assert.That(Names(m.Abilities), Is.EqualTo(new[] { "k8000", "k8001" }));
+            Assert.That(m.Abilities.Select(r => r.GameIndex), Is.EqualTo(new[] { 16, 17 }));
+            Assert.That(m.Abilities[1].Cursor, Is.True);
         }
 
         [Test]
