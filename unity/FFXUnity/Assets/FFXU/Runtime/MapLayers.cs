@@ -272,6 +272,9 @@ namespace FFXU.Runtime
         internal void Show(string level)
         {
             if (level == _shown && (_readyModel == null || _readyModel == _model)) return;
+            // task #67: a room left before its camera came still says how many of its frames had none
+            if (_noCameraFrames > 0)
+                Debug.Log($"ffx: 2D layers: {_noCameraFrames} frames without a game camera at {_shown} (room left)");
             _rebuilt?.Dispose(); _rebuilt = null; _rebuiltOrdered = false; _hasRoomPainting = false;
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
             // the materials are the import's and outlive the model: they get their own textures back
