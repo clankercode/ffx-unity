@@ -882,7 +882,9 @@ namespace FFXU.Runtime.UI
                 if (_appliedVisible)
                 {
                     _appliedVisible = false;
-                    _appliedAlpha = 0f;
+                    // review: the element keeps this show's last opacity (1 after Off or an Esc-held end), so the next
+                    // show must write its first one (0) or it draws one frame at full opacity before fading in
+                    _appliedAlpha = -1f;
                     Ui.Show(_host, false);
                 }
                 return;
