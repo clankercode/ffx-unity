@@ -33,8 +33,31 @@
 .xm-cost { flex-shrink: 0; min-width: 220px; }
 .xm-cost-line { margin: 2px 0 0 0; padding: 0; font-size: 15px; color: #f0f4ee; }
 .xm-cost-have { margin: 2px 0 0 0; padding: 0; font-size: 14px; color: #b1dccc; }
-.xm-piece { flex-shrink: 0; }
 .xm-customize .equip-lower .xm-cost { flex-grow: 0; margin-right: 8px; }
+
+/* Customize: the piece's slots, one card the height of its column. It is the right column beside the gear list (the
+   hovered row's piece, else the game's cursor's) and the left column while the piece's abilities are open. */
+.xm-board { flex-grow: 1; flex-shrink: 0; margin-bottom: 0; }
+.xm-slots { margin-top: 8px; }
+.xm-slot {
+    height: 44px; flex-direction: row; align-items: center;
+    border-top-width: 1px; border-top-color: rgba(66, 106, 112, 0.55);
+}
+.xm-slot-mark { width: 28px; margin: 0; padding: 0; font-size: 14px; color: #f3c787; -unity-font-style: bold; }
+.xm-slot-text {
+    flex-grow: 1; min-width: 0; margin: 0; padding: 0; font-size: 17px; color: #e6f2ee;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.xm-board-space { flex-grow: 1; }
+.xm-board-status {
+    margin: 10px 0 0 0; padding: 8px 0 0 0; font-size: 14px; color: #b1dccc; white-space: normal;
+    border-top-width: 1px; border-top-color: rgba(66, 106, 112, 0.55);
+}
+
+/* Customize's compare: "After" names the piece and the ability added to it ("Serum Ring + Fire Strike"), too long
+   for one line. The two names share a row and each is as tall as the longer, wrapped, so the rows below stay level. */
+.xm-cmp-names { align-items: stretch; margin-bottom: 3px; }
+.xm-cmp-names .equip-cmp-name { flex-grow: 1; height: auto; margin: 0; white-space: normal; }
 
 Button.xm-tab-focused { border-color: #ffe1aa; }
 Button.xm-tab-refused { color: #7d8f8c; }
@@ -48,5 +71,9 @@ Button.xm-tab-refused { color: #7d8f8c; }
 .equip-classic .xm-stat-fixed { color: #6a6f99; }
 .equip-classic .xm-cost-line { color: #ffffff; }
 .equip-classic .xm-cost-have { color: #c9cde8; }
+.equip-classic .xm-slot { border-top-color: #3a3f6b; }
+.equip-classic .xm-slot-mark { color: #fff27a; }
+.equip-classic .xm-slot-text { color: #ffffff; }
+.equip-classic .xm-board-status { color: #c9cde8; border-top-color: #3a3f6b; }
 .equip-classic Button.xm-tab-focused { border-color: #fff27a; }
 .equip-classic Button.xm-tab-refused { color: #6a6f99; }

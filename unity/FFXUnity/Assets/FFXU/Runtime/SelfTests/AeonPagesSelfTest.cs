@@ -483,6 +483,8 @@ namespace FFXU.Runtime.SelfTests
                 if (page.Model.ListCursor != was) { Finish(false, "customize: hover moved the ability cursor"); yield break; }
                 Debug.Log(Tag + $"ability hover {hoverAb}: cost='{page.Model.CostLine}' have='{page.Model.CostHave}' "
                     + $"compare={page.CompareShown} '{page.Model.CompareWornName}' -> '{page.Model.CompareSelectedName}'");
+                CheckCompareNames(page);
+                if (_done) yield break;
                 yield return Looks(page, "customize-abilities");
                 if (_done) yield break;
                 page.ClearHover(hoverAb);
@@ -532,6 +534,21 @@ namespace FFXU.Runtime.SelfTests
         }
 
         private bool _drawnCostOpen;
+
+        /// <summary>The compare's two names, once laid out: as tall as each other and neither cut short.</summary>
+        private void CheckCompareNames(CustomizePage page)
+        {
+            var names = page.CompareNames.Query<Label>(className: "equip-cmp-name").ToList();
+            if (!page.CompareShown || names.Count != 2) { _notes.Add("customize: no compare names drawn to measure"); return; }
+            float[] height = { names[0].resolvedStyle.height, names[1].resolvedStyle.height };
+            Debug.Log(Tag + $"compare names: '{names[0].text}' {names[0].worldBound.width:F0}x{height[0]:F0} px, "
+                + $"'{names[1].text}' {names[1].worldBound.width:F0}x{height[1]:F0} px, "
+                + $"cut short {names[0].isElided}/{names[1].isElided}");
+            if (names[0].isElided || names[1].isElided)
+                Finish(false, $"the compare name is cut short: '{(names[1].isElided ? names[1].text : names[0].text)}'");
+            else if (Math.Abs(height[0] - height[1]) > 0.5f)
+                Finish(false, $"the compare names are not level: {height[0]:F1} and {height[1]:F1} px");
+        }
 
         /// <summary>
         /// A tap on a row the list shows, through the row's own pointer handlers (the mouse's click goes through the same
