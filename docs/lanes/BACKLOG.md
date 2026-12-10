@@ -943,6 +943,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   3. print `verify=N/M` at quit whenever verify is on, not only under trace;
   4. `UpdateMenu` calls the hooked `SetUpAll` every frame: latch once per load;
   5. the remaining 640-1580 ms loads are real `.chr`/`.mgrp` reads and `Ch_Allocate2`: prefetch or move off thread.
+  All five → lane B209 `load-prefetch` (Opus, started 2026-12-10 12:2x).
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
