@@ -750,6 +750,11 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   (native 0x802d). Its twin `0x00638f80` (link) is missing too. After the stop, Insert/F10/Room graph/save/pause are
   dead or stuck. → **lane B220 `farplane-stop`** (agy Neon; brief `docs/lanes/briefs/B220-farplane-stop.md`):
   the thunks, a census of every unregistered call target, and a "the game stopped" screen that always recovers.
+  **Landed 71da58cb** (owner check 208; glm-5.4 high review: land with follow-ups, 4 fixes: a relaunch no longer
+  inherits `--stop-game-at`, Return to title names the game folder, census asserts 0 stubs and lists the 60
+  missing, docs; farplane self-test on save 210 PASS, sweep 3/3 exact, EditMode 104/104). Follow-ups: a host reset
+  seam in ffx-rust instead of a relaunch, a latch against two relaunches in one frame, the census helper list, F7
+  in the stop self-test.
 - **Cutscene parts in guad06 run at ~3 fps in First-person camera mode** (1405, 1405_2, 1406): opening the bug
   report (which pauses) fixes it; leaving First person fixes it. → **lane B221 `fp-cutscene-lag`** (glm-5.4;
   brief `docs/lanes/briefs/B221-fp-cutscene-lag.md`).
