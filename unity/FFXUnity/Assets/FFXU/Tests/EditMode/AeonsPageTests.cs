@@ -303,6 +303,17 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void APieceTheGameWontCustomiseIsGreyed()
+        {
+            var e = ExtraMenusRowExt.Empty;
+            Assert.That(e.CustomizeRefused, Is.False);
+            e.GearFlags = 2;
+            Assert.That(e.CustomizeRefused, Is.True, "record flag 2: MenuEquip_IsSelectable(id, 1) refuses it");
+            e.GearFlags = 4;
+            Assert.That(e.CustomizeRefused, Is.False, "flags 4/8 only matter to the equip list");
+        }
+
+        [Test]
         public void AnAeonClickFlipsWithTheShoulders()
         {
             var d = new ExtraMenusDriver();

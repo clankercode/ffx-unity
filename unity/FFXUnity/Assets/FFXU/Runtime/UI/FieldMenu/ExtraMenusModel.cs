@@ -370,7 +370,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Gear.Add(new ExtraRow
                 {
                     GameIndex = game, Name = t.GearName(r.GearRecord), Detail = Dots(e),
-                    Badge = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "", Enabled = true,
+                    // greyed: a piece the game won't customise (a click still goes to the game, which says why)
+                    Badge = e.EquippedBy != 0xff ? t.Member(e.EquippedBy) : "", Enabled = !e.CustomizeRefused,
                     Cursor = game == GearCursor, Hovered = game == hover,
                 });
             }
