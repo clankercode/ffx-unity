@@ -326,6 +326,17 @@ namespace FFXU.Runtime.Looks
             return false;
         }
 
+        /// <summary>Dev builds: <c>--shadows-hair-casts</c> lets hair cards cast as before lane B227 (before pictures).</summary>
+        private static readonly bool HairCasts = BuildFlavor.IsDev && GameSettings.Flag("shadows-hair-casts");
+
+        /// <summary>
+        /// Lane B227: whether a character material may cast. A card casts (B225 review), but the cards of a submesh that
+        /// is all hair do not: a hair card's shadow fell on the hair under it (HD Yuna's cap on her nape strands, a
+        /// horizontal shade across the back of the head). Hair keeps taking shadows, and the opaque head under it still
+        /// casts, so the character's shadow on the ground keeps its head and body. Classic: nothing casts.
+        /// </summary>
+        internal static bool CastsCard(bool card, bool hair) => card && !(hair && !HairCasts);
+
         internal static bool IsMapShader(string name) =>
             name == "FFXU/Classic/Map"
             || (!ClassicMapOnly && (name == "FFXU/Foliage/Map" || name == "FFXU/Flora/MossMap" || name == "FFXU/Flora/PathMap"));
