@@ -72,6 +72,9 @@ namespace FFXU.Runtime
 
         public static int Int(string name, int fallback) => int.TryParse(Arg(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
+        /// <summary>A command line's <c>--name=value</c> as a number with a decimal point (invariant; the fallback when absent or not a number).</summary>
+        public static float Float(string name, float fallback) => float.TryParse(Arg(name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : fallback;
+
         /// <summary>The languages <c>GameSetting.ini</c>'s <c>Language=</c> takes (the game's key table).</summary>
         public static readonly string[] GameLanguages = { "jp", "en", "fr", "de", "it", "es", "kr", "ch" };
 
