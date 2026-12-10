@@ -71,6 +71,9 @@ namespace FFXU.Runtime
         private string? _closeUp, _watchActor;
         private int _clipFrames, _clipPending;
         private bool _watchClipping;
+        private double _closeUpWait = -1;
+        private bool _closeUpUnderCover;
+        private int _closeUpFrame = -1;
         private uint _lastTracedUpdate = uint.MaxValue;
         private StreamWriter? _actorTrace;
         private string _watchLevel = "";
@@ -137,6 +140,7 @@ namespace FFXU.Runtime
             _tap = GameSettings.Flag("pose-tap");
             _fight = GameSettings.Flag("pose-fight");
             _closeUp = GameSettings.Arg("pose-closeup");
+            _closeUpUnderCover = GameSettings.Flag("pose-closeup-under-cover");
             _watchActor = GameSettings.Arg("pose-watch-actor");
             _clipFrames = Math.Max(0, GameSettings.Int("pose-clip", 0));
             if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
@@ -482,6 +486,8 @@ namespace FFXU.Runtime
             if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
             else if (_tap && now >= _nextTap && !s.World.PlayerControl) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 3); }
             if (!Ready(world, s)) { _watchSettle = -1; return; }
+            // lane B227: a close-up held back by a screen fade goes as soon as the screen is clear
+            if (_closeUpWait >= 0 && !_closing) TryCloseUp(world, s, now);
             int unmatched = EffectsRuntime.Instance?.Cloth.Shown.Unmatched ?? 0;
             string tag = s.World.Level != _watchLevel ? "watch-map" : unmatched != _watchUnmatched ? "watch-cloth" : now >= _nextReport ? "watch" : "";
             if (tag.Length == 0) { _watchSettle = -1; return; }
@@ -490,7 +496,57 @@ namespace FFXU.Runtime
             if (now - _watchSettle < (tag == "watch" ? 0 : 1.0)) return;
             _watchSettle = -1; _watchLevel = s.World.Level; _watchUnmatched = unmatched; _nextReport = now + 10;
             Report(host, s, tag);
-            if (_closeUp != null && _shotDir != null && !_closing) CloseUp(world, s);
+            TryCloseUp(world, s, now);
+        }
+
+        /// <summary>
+        /// Lane B227: the close-up goes once nothing covers the screen, and at most 20 s after it was first asked. The
+        /// guad06 opening scene's clips caught the game's own fade-in from black (its screen filter's fade slot): a
+        /// clip begun at game update 168 started at x 0.77 of its brightness and needed 18 frames to clear it, one
+        /// begun at 170 at x 0.89, one at 173 with nothing, the hair sway on or off alike. The update a clip began at
+        /// was a matter of when the HD models had finished loading. <c>--pose-closeup-under-cover</c> keeps the old
+        /// way for a "before" picture.
+        /// </summary>
+        private void TryCloseUp(StateView3D world, Snapshot s, double now)
+        {
+            if (_closeUp == null || _shotDir == null || _closing || _closeUpFrame == Time.frameCount) return;
+            string cover = _closeUpUnderCover ? "" : CoverText(s);
+            if (cover.Length > 0 && now - _closeUpWait < 20)
+            {
+                if (_closeUpWait < 0)
+                {
+                    _closeUpWait = now;
+                    Debug.Log($"ffx pose: close-up of {_closeUp} waits for the screen: {cover}");
+                }
+                return;
+            }
+            if (cover.Length > 0) Debug.LogError($"ffx pose: close-up under a cover still up after 20 s: {cover}");
+            else if (_closeUpWait >= 0) Debug.Log($"ffx pose: close-up: the screen cleared after {now - _closeUpWait:F2} s");
+            _closeUpWait = -1;
+            _closeUpFrame = Time.frameCount;
+            CloseUp(world, s);
+        }
+
+        /// <summary>
+        /// What covers the screen, each 0..1: the game's own fade (the screen filter's fade slot in the update shown),
+        /// the effects' screen fade and full-screen black cover, FFXU's loading screen.
+        /// </summary>
+        private static (float Game, float Fade, float Black, float Loading) Cover(Snapshot? s)
+        {
+            var f = EffectsRuntime.Instance?.Fade;
+            return (global::FFXU.Runtime.Looks.Foliage.FoliageRuntime.FadeFilterAlpha(s), f?.Colour.a ?? 0f, f?.OverlayBlackAlpha ?? 0f,
+                global::FFXU.Runtime.Setup.LoadingScreen.Instance is { Shown: true } load ? load.Alpha : 0f);
+        }
+
+        /// <summary>What covers the screen (empty when nothing does).</summary>
+        private static string CoverText(Snapshot? s)
+        {
+            var c = Cover(s);
+            bool held = ScreenFilterView.HoldBlack;
+            float most = Mathf.Max(Mathf.Max(c.Game, c.Fade), Mathf.Max(c.Black, c.Loading));
+            if (most <= 0.02f && !held) return "";
+            return $"cover {most:F2} (game fade {c.Game:F2}, effects fade {c.Fade:F2}, black cover {c.Black:F2}, "
+              + $"loading screen {c.Loading:F2}{(held ? ", black held" : "")})";
         }
 
         /// <summary>
@@ -633,7 +689,8 @@ namespace FFXU.Runtime
                 string file = Path.Combine(Path.GetFullPath(_shotDir!), $"{name}-{side}.png");
                 ScreenCapture.CaptureScreenshot(file);
                 yield return null;
-                Debug.Log($"ffx pose: close-up {file} at update {update}");
+                string cover = CoverText(GameHost.Instance?.View.Current);
+                Debug.Log($"ffx pose: close-up {file} at update {update}, screen {(cover.Length > 0 ? cover : "clear")}");
                 LogShot($"{name}-{side}", eye, head, facing, turn, lift);
             }
             if (_clipFrames > 0)
@@ -644,7 +701,7 @@ namespace FFXU.Runtime
                 string dir = Path.Combine(Path.GetFullPath(_shotDir!), $"clip-{name}");
                 Directory.CreateDirectory(dir);
                 using var csv = new StreamWriter(Path.Combine(dir, "clip.csv"));
-                csv.WriteLine("frame,update,real_time_s");
+                csv.WriteLine("frame,update,real_time_s,gamefade,fade,black,loading");
                 for (int k = 0; k < frames; k++)
                 {
                     float turn = start + (_clipStill ? 0f : _closeSweep * k / Math.Max(1, frames - 1));
@@ -674,7 +731,8 @@ namespace FFXU.Runtime
                             finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _clipPending); }
                         });
                     });
-                    csv.WriteLine($"{k},{GameHost.Instance?.View.Current?.Update ?? 0},{Time.realtimeSinceStartupAsDouble:F4}");
+                    var cover = Cover(GameHost.Instance?.View.Current);
+                    csv.WriteLine($"{k},{GameHost.Instance?.View.Current?.Update ?? 0},{Time.realtimeSinceStartupAsDouble:F4},{cover.Game:F3},{cover.Fade:F3},{cover.Black:F3},{cover.Loading:F3}");
                 }
                 for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
                 csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}");
