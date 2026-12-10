@@ -52,17 +52,17 @@ while [[ -n "$left" ]]; do
     fi
     if [[ -s "$tsv" ]]; then tail -n +2 "$part" >>"$tsv"; else cat "$part" >>"$tsv"; fi
     done_n=$(( $(wc -l <"$part") - 1 ))
+    [[ "$run" -eq 0 ]] || status=$run
     if [[ "$(tail -n 1 "$part" | cut -f4)" == stopped ]]; then
         stops=$((stops + 1))
         left="$(printf '%s' "$left" | tr ',' '\n' | tail -n +"$((done_n + 1))" | paste -sd, -)"
     else
-        [[ "$run" -eq 0 ]] || status=$run
         left=""
     fi
 done
 rm -f -- "$out/part.tsv"
 # The Markdown table: one row per area, then the totals.
-python3 -I - "$tsv" >"$out/census.md" <<'EOF'
+python3 -I - "$tsv" >"$out/census.md" <<'EOF' || status=1
 import csv, sys
 rows = list(csv.DictReader(open(sys.argv[1]), delimiter="\t"))
 branches = ["parent", "given_world", "own_world", "pitch", "elements", "given", "angles", "quat",
@@ -84,6 +84,8 @@ print("%d areas, %d calc_element calls, %d updateBoundsFromSkeleton calls, %d mi
       % (len(rows), total["calc_checked"], total["bounds_checked"], bad))
 if stopped:
     print("the host stopped (not a fast-path mismatch; see census.log) on saves " + ", ".join(stopped))
+if bad > 0:
+    sys.exit(3)
 EOF
 cat "$out/census.md"
 if grep -q MISMATCH "$log"; then status=1; fi
