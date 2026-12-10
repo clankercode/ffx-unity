@@ -1,5 +1,6 @@
 // FFXU (lane B225, hair-blend): the character card rule: which character materials blend, their pass state, their order.
 using FFXU.Runtime;
+using FFXU.Runtime.Effects;
 using FFXU.Runtime.Looks;
 using NUnit.Framework;
 using UnityEngine;
@@ -289,5 +290,57 @@ namespace FFXU.Tests
             Assert.That(ClassicMaterials.IsOrderedCard(Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\",\"SPECULAR_SUGIMOTO\":\"1\"")), Is.False);
         }
 
+        [Test]
+        public void AClothBoundCardKeepsTheCardState()
+        {
+            // B225 review (battle): ClassicLibrary swaps a cloth surface's material to ClassicCloth through a copy, after
+            // the card rule ran. The copy must still be the card: blend, depth write, its queue, the cut, the cull, the
+            // card variant and the caster.
+            var hairX = Extras(HairPass(), "\"ALPHA_ENABLED\":\"1\"", .35);
+            var hair = Card(hairX, 5, 14);
+            var body = Card(Extras(Pass("Opaque")));
+            var covered = Card(Extras(CoveragePass()), 0, 14);
+            ShadowSettings.Material(hair, "chr", ClassicMaterials.IsOrderedCard(hairX));
+            ShadowSettings.Material(covered, "chr", true);
+            ShadowSettings.Material(body, "chr");
+            var go = new GameObject("cloth test");
+            var model = new ClassicLibrary.Instance(go);
+            var materials = new Material[] { hair, body, covered };
+            Material copy = null, coveredCopy = null;
+            try
+            {
+                // submesh 0: hair over a cloth surface (UV set 2); submesh 1: the body over none; submesh 2: the coverage part
+                var surfaces = new[]
+                {
+                    new ClothView.Surface(0, 1, 0, 12, 2), new ClothView.Surface(0, 0, 0, 0, 0), new ClothView.Surface(0, 2, 0, 12, 2)
+                };
+                ClothView.Bind(model, go.AddComponent<MeshRenderer>(), default, materials, surfaces, new[] { 0, 1, 2 });
+                Assert.That(model.Cloth.Count, Is.EqualTo(2), "the two cloth surfaces bind");
+                Assert.That(materials[1], Is.SameAs(body), "a part that is no cloth keeps its material");
+                copy = materials[0]; coveredCopy = materials[2];
+                Assert.That(copy, Is.Not.SameAs(hair));
+                Assert.That(copy.shader.name, Is.EqualTo("FFXU/Classic/Cloth"));
+                Blended(copy);
+                Assert.That(copy.renderQueue, Is.EqualTo(hair.renderQueue), "its own queue in model order");
+                Assert.That(copy.renderQueue, Is.EqualTo(ClassicMaterials.CardQueue(5, 14)));
+                Assert.That(copy.GetFloat("_AlphaThreshold"), Is.EqualTo(.35f).Within(1e-5), "the pass's cut");
+                Assert.That(copy.GetFloat("_Cull"), Is.EqualTo(hair.GetFloat("_Cull")));
+                Assert.That(copy.GetFloat("_ShadowReceive"), Is.EqualTo(1));
+                Assert.That(copy.GetShaderPassEnabled("ShadowCaster"), Is.True);
+                Assert.That(copy.GetFloat("_ClothUV"), Is.EqualTo(2));
+                Assert.That(coveredCopy.shader.name, Is.EqualTo("FFXU/Classic/Cloth"));
+                Blended(coveredCopy);
+                Assert.That(coveredCopy.renderQueue, Is.EqualTo(ClassicMaterials.CardQueue(0, 14)));
+                Assert.That(coveredCopy.GetFloat("_AlphaThreshold"), Is.EqualTo(ClassicMaterials.CoverageFloor), "no hard cut");
+                Assert.That(coveredCopy.GetShaderPassEnabled("ShadowCaster"), Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(hair); Object.DestroyImmediate(body); Object.DestroyImmediate(covered);
+                if (copy != null && copy != hair) Object.DestroyImmediate(copy);
+                if (coveredCopy != null && coveredCopy != covered) Object.DestroyImmediate(coveredCopy);
+                Object.DestroyImmediate(go);
+            }
+        }
     }
 }
