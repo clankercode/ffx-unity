@@ -255,10 +255,15 @@ namespace FFXU.Runtime
         public bool VanillaSphereGridBackground;
 
         // lane B184 (subtitle-look): Settings › Interface › "Subtitle background". False (the default): subtitles and the
-        // game's other plateless lines are clear semibold text with an outline and a shadow, nothing behind them (the
-        // owner, 2026-12-09). True: Remastered draws B154's soft dark band behind them again. Classic never has it.
+        // game's other plateless lines are bold text with the stroke outside the glyph (lane B200), nothing behind them
+        // (the owner, 2026-12-09). True: B154's soft dark band is drawn behind them again. The same in both looks
+        // (lane B216; before it, Classic had neither the band nor the bold face).
         // Command line: --subtitle-background=on|off (MessageView.SubtitleBackgroundArg).
         public bool SubtitleBackground;
+
+        // lane B217 (autosave-chocobo): Settings › Interface › "Autosave indicator" (0 Chocobo, 1 Text, 2 Off; default 0).
+        // Command line: --autosave-indicator=chocobo|text|off.
+        public int AutosaveIndicator;
 
         // lane B119 (movie-fsr3): Settings › Graphics › Movies › "60 fps movies". On by default (the owner,
         // 2026-12-07: "fsr3 should be on by default for movies (60fps + upscaling)"); Remastered only (Classic always
@@ -393,6 +398,7 @@ namespace FFXU.Runtime
             run.Upscale = (Upscale ?? new Looks.Upscale.UpscaleSettings()).WithOverrides(arg, flag);
             if (Viewport.ParseCutsceneWidth(arg("cutscene-width")) is { } cap) run.CutsceneWidth = (int)cap;
             if (UI.SafeArea.ParseLayout(arg("ui-layout") ?? arg("ui-width")) is { } uiLayout) run.UiLayout = (int)uiLayout;
+            if (UI.AutosaveChocobo.ParseMode(arg("autosave-indicator")) is { } autosaveMode) run.AutosaveIndicator = (int)autosaveMode;
             if (DevPanelScale.ParseMultiplier(arg("dev-panel-scale")) is { } devScale) run.DeveloperPanelScale = devScale;
             run.Clamp();
             return run;
@@ -444,6 +450,7 @@ namespace FFXU.Runtime
                 Water = Looks.Water.WaterLook.ClearReflections;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
             UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
+            AutosaveIndicator = (int)UI.AutosaveChocobo.ClampMode(AutosaveIndicator);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
             Keys ??= Array.Empty<int>();

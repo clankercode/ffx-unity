@@ -284,6 +284,8 @@ text_call!(ffxu_classic_open_error(); ; OPEN_ERROR.with_borrow(Clone::clone));
 text_call!(ffxu_classic_character_skeleton(); name; classic().character_skeleton(name).unwrap_or_default());
 // lane B28: a model's attachment points (point 1: the head the game aims at, on its bone)
 text_call!(ffxu_classic_character_points(); name; classic().character_points(name).unwrap_or_default());
+// lane B208: a model's per-strand PS2 cloth parameters (gravity, damping, rod profile, anchors)
+text_call!(ffxu_classic_cloth_params(); name; classic().character_cloth_params(name).unwrap_or_default());
 text_call!(ffxu_classic_texture_uses(); level; classic().texture_uses(level).unwrap_or_default());
 text_call!(ffxu_classic_map_game_data(); level; classic().map_game_data(level).unwrap_or_default());
 // lane B64: every catalogue room's script exits in one pass ({"maps":{"70":[...],...}})

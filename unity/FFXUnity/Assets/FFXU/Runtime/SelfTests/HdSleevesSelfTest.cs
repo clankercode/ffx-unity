@@ -196,7 +196,56 @@ namespace FFXU.Runtime
             yield return ThirdPerson(CameraMode.Free);
             if (_finish) yield break;
 
-            // ---- 2. pictures and clips (before any long walk: kino07 starts a scene after a while) ----
+            // ---- 2. accuracy against the game's own cloth, ×1 ×2 ×4 (before Pictures's long walks, which trigger kino07's scene event) ----
+            foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
+            foreach (double speed in new[] { 1.0, 2.0, 4.0 })
+            {
+                GameHost.Instance!.Game!.SetSpeed(speed);
+                yield return Seconds(1.2, $"accuracy ×{speed}: settling");
+                Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear(); Cloth.DeviationByModel.Clear(); Cloth.DeviationBySurface.Clear();
+                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
+                // short symmetric walk (0.5 s game time right then back left) so the party stays clear of kino07's left-side scene trigger at every speed
+                _input.Press(Key.RightArrow);
+                yield return Seconds(0.5 / speed, $"accuracy ×{speed}: walking");
+                _input.Press(Key.LeftArrow);
+                yield return Seconds(0.5 / speed, $"accuracy ×{speed}: walking back");
+                _input.Press();
+                yield return Seconds(1.2, $"accuracy ×{speed}: standing");
+                float after = Median(Cloth.DeviationAfter), before = Median(Cloth.DeviationBefore);
+                float after95 = P(Cloth.DeviationAfter, .95f), before95 = P(Cloth.DeviationBefore, .95f);
+                float afterMean = Mean(Cloth.DeviationAfter), beforeMean = Mean(Cloth.DeviationBefore);
+                Log(string.Format(CultureInfo.InvariantCulture,
+                    "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth mean {9:F2} median {2:F2} (p95 {3:F2}) bind units, " +
+                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s (against its pin {13:F0}); {8} surfaces; " +
+                    "fastest pin {11:F0} units/s of game time (warp rule {12:F0})",
+                    speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
+                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean, Cloth.FallbackPeakPinSpeed,
+                    ClothFallback.MaxPinSpeedBind, Cloth.FallbackPeakSlip));
+                foreach (var kv in Cloth.DeviationByModel)
+                    Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} {1}: C# cloth mean {2:F2}, bind pose mean {3:F2} ({4} samples)",
+                        speed, kv.Key, kv.Value.After / kv.Value.Count, kv.Value.Before / kv.Value.Count, kv.Value.Count));
+                foreach (var kv in Cloth.DeviationBySurface)
+                    Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} surf {1} m{2}p{3}({4}): after mean {5:F2} (max {6:F2}), bind mean {7:F2} (max {8:F2}) ({9} samples)",
+                        speed, kv.Key.Model, kv.Key.Ps2Model, kv.Key.Ps2Piece, kv.Key.Count,
+                        kv.Value.After / kv.Value.Count, kv.Value.MaxAfter, kv.Value.Before / kv.Value.Count, kv.Value.MaxBefore, kv.Value.Count));
+                Check(Cloth.DeviationAfter.Count > 100, $"×{speed}: the C# cloth was compared with the game's ({Cloth.DeviationAfter.Count})");
+                // Slots near the pins barely move in either pose, so the median says little; the swinging tails
+                // (mean, p95) are where the bind pose sticks out and the C# cloth must be nearer the game's.
+                // The C# solver is not the game's, so the mean is close; the swinging tails are where it must win.
+                Check(afterMean < 1.1f * beforeMean && after95 < 0.8f * before95,
+                    $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose (mean {afterMean:F2} vs {beforeMean:F2}, p95 {after95:F2} vs {before95:F2})");
+                Check(StretchedShare() < MaxStretchedShare, $"×{speed}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps (peak {Cloth.FallbackPeakStretch:F2})");
+                Check(Cloth.FallbackPeakSlip < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSlip:F0} units/s against its pin)");
+            }
+            GameHost.Instance!.Game!.SetSpeed(1);
+            ClothFallback.Forced.Clear();
+            yield return Seconds(1, "back to the game's cloth");
+
+            // ---- 3. live switches (before Pictures's long walks) ----
+            yield return Switches();
+            if (_finish) yield break;
+
+            // ---- 4. pictures and clips ----
             var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var m in (GameSettings.Arg("sleeves-models") ?? "").Split(',')) if (m.Trim().Length > 0) wanted.Add(m.Trim());
             // In the game's camera kino07 culls Yuna (the bug's own case): shoot in the Third camera, which shows her and
@@ -220,51 +269,6 @@ namespace FFXU.Runtime
             Check(pictured > 0, $"pictures: a wanted party member was on screen ({pictured})");
             modesP?.Ask(CameraMode.Game);
             yield return Seconds(.5, "pictures: back to the game camera");
-
-            // ---- 3. accuracy against the game's own cloth, ×1 ×2 ×4 ----
-            foreach (var p in party) ClothFallback.Forced.Add(p.Actor.Model);
-            foreach (double speed in new[] { 1.0, 2.0, 4.0 })
-            {
-                GameHost.Instance!.Game!.SetSpeed(speed);
-                yield return Seconds(1.5, $"accuracy ×{speed}: settling");
-                Cloth.DeviationAfter.Clear(); Cloth.DeviationBefore.Clear(); Cloth.DeviationByModel.Clear();
-                Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
-                // the same path at every speed: a longer walk at ×2/×4 runs into the room's events (kino07 ×4: 0 samples)
-                _input.Press(Key.LeftArrow);
-                yield return Seconds(1.2 / speed, $"accuracy ×{speed}: walking");
-                _input.Press(Key.RightArrow);
-                yield return Seconds(1.2 / speed, $"accuracy ×{speed}: walking back");
-                _input.Press();
-                yield return Seconds(1.5, $"accuracy ×{speed}: standing");
-                float after = Median(Cloth.DeviationAfter), before = Median(Cloth.DeviationBefore);
-                float after95 = P(Cloth.DeviationAfter, .95f), before95 = P(Cloth.DeviationBefore, .95f);
-                float afterMean = Mean(Cloth.DeviationAfter), beforeMean = Mean(Cloth.DeviationBefore);
-                Log(string.Format(CultureInfo.InvariantCulture,
-                    "accuracy ×{0}: {1} slot samples; C# cloth from the game's cloth mean {9:F2} median {2:F2} (p95 {3:F2}) bind units, " +
-                    "bind pose (the bug) mean {10:F2} median {4:F2} (p95 {5:F2}); peak stretch {6:F2}, peak speed {7:F0} units/s (against its pin {13:F0}); {8} surfaces; " +
-                    "fastest pin {11:F0} units/s of game time (warp rule {12:F0})",
-                    speed, Cloth.DeviationAfter.Count, after, after95, before, before95, Cloth.FallbackPeakStretch,
-                    Cloth.FallbackPeakSpeed, Cloth.FallbackShown.Surfaces, afterMean, beforeMean, Cloth.FallbackPeakPinSpeed,
-                    ClothFallback.MaxPinSpeedBind, Cloth.FallbackPeakSlip));
-                foreach (var kv in Cloth.DeviationByModel)
-                    Log(string.Format(CultureInfo.InvariantCulture, "accuracy ×{0} {1}: C# cloth mean {2:F2}, bind pose mean {3:F2} ({4} samples)",
-                        speed, kv.Key, kv.Value.After / kv.Value.Count, kv.Value.Before / kv.Value.Count, kv.Value.Count));
-                Check(Cloth.DeviationAfter.Count > 100, $"×{speed}: the C# cloth was compared with the game's ({Cloth.DeviationAfter.Count})");
-                // Slots near the pins barely move in either pose, so the median says little; the swinging tails
-                // (mean, p95) are where the bind pose sticks out and the C# cloth must be nearer the game's.
-                // The C# solver is not the game's, so the mean is close; the swinging tails are where it must win.
-                Check(afterMean < 1.1f * beforeMean && after95 < 0.8f * before95,
-                    $"×{speed}: the C# cloth is nearer the game's cloth than the bind pose (mean {afterMean:F2} vs {beforeMean:F2}, p95 {after95:F2} vs {before95:F2})");
-                Check(StretchedShare() < MaxStretchedShare, $"×{speed}: edges stretched over 1.3× in {StretchedShare():P2} of edge-steps (peak {Cloth.FallbackPeakStretch:F2})");
-                Check(Cloth.FallbackPeakSlip < 400f, $"×{speed}: no wild slot ({Cloth.FallbackPeakSlip:F0} units/s against its pin)");
-            }
-            GameHost.Instance!.Game!.SetSpeed(1);
-            ClothFallback.Forced.Clear();
-            yield return Seconds(1, "back to the game's cloth");
-
-            // ---- 4. live switches ----
-            yield return Switches();
-            if (_finish) yield break;
 
             // ---- 5. cost ----
             int costSeconds = GameSettings.Int("sleeves-cost", 0);
@@ -339,8 +343,8 @@ namespace FFXU.Runtime
                     if (ph != phase)
                     {
                         phase = ph;
-                        // a walk one way, a turn and a walk back (no forward walk: it reaches the room's scene trigger)
-                        _input.Press(ph switch { 0 => new[] { Key.LeftArrow }, 1 => new[] { Key.RightArrow }, _ => Array.Empty<Key>() });
+                        // walk right first then back left (walking left first reaches kino07's scene trigger)
+                        _input.Press(ph switch { 0 => new[] { Key.RightArrow }, 1 => new[] { Key.LeftArrow }, _ => Array.Empty<Key>() });
                     }
                     world.CloseUp = (Chest() + eyeOffset, Chest());
                     Progress($"{tag}: clip {name}");
@@ -379,6 +383,7 @@ namespace FFXU.Runtime
             var names = new HashSet<string>();
             int reentries = Cloth.FallbackReentries;
             Cloth.FallbackReentryPeakStretch = 0;
+            Cloth.FallbackCutMs.Clear(); Cloth.FallbackReentryMs.Clear();
             Cloth.FallbackPeakStretch = 0; Cloth.FallbackPeakSpeed = 0; Cloth.FallbackPeakSlip = 0; Cloth.FallbackPeakPinSpeed = 0; Cloth.FallbackEdges = 0; Cloth.FallbackStretched = 0;
             for (int i = 0; i < 12 && !_finish; i++)
             {
@@ -397,9 +402,18 @@ namespace FFXU.Runtime
             Log($"{tag}: census {StateView3D.Instance!.MapLevel}: {frames} frames; {culledSeen} character-frames hidden by the game's camera with cloth, {culledDriven} of them " +
                 $"driven by the C# cloth; {bindPose} cloth surface-frames of shown characters in their bind pose; C# cloth {(ClothFallback.Enabled ? "on" : "off")}; {string.Join(", ", names)}");
             reentries = Cloth.FallbackReentries - reentries;
+            // lane B208: measure cut-frame settle cost on 10 forced cuts with current on-screen fallback surfaces
+            for (int ci = 0; ci < 10 && !_finish; ci++)
+            {
+                Cloth.ForceFallbackCutOnce = true;
+                yield return null;
+                yield return null;
+                Progress($"{tag}: cut settle {ci + 1}/10");
+            }
             Log($"{tag}: orbit {StateView3D.Instance!.MapLevel}: {reentries} C# cloth surfaces came back on screen and started again; " +
                 $"peak stretch {Cloth.FallbackPeakStretch:F2} (in the frame back on screen {Cloth.FallbackReentryPeakStretch:F2}), " +
-                $"peak speed {Cloth.FallbackPeakSpeed:F0} units/s");
+                $"peak speed {Cloth.FallbackPeakSpeed:F0} units/s; " +
+                $"settle main-thread ms: cut {MeanMax(Cloth.FallbackCutMs)}, reentry {MeanMax(Cloth.FallbackReentryMs)}");
             // With --no-cloth-fallback the census only counts (the "before" numbers).
             if (ClothFallback.Enabled)
             {
@@ -567,6 +581,14 @@ namespace FFXU.Runtime
             foreach (double x in v) sum += x;
             v.Sort();
             return FormattableString.Invariant($"{sum / v.Count:F0} (p95 {v[Math.Min(v.Count - 1, (int)Math.Ceiling(.95 * v.Count) - 1)]:F0})");
+        }
+
+        private static string MeanMax(List<double> v)
+        {
+            if (v.Count == 0) return "n/a (0 frames)";
+            double sum = 0, mx = 0;
+            foreach (double x in v) { sum += x; if (x > mx) mx = x; }
+            return FormattableString.Invariant($"{sum / v.Count:F3} ms mean, {mx:F3} ms max ({v.Count} frames)");
         }
 
         private static string Stat(List<double> v)

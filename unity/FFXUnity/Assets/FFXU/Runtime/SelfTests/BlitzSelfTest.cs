@@ -9,6 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Field.ClickToMove;
 using FFXU.Runtime.UI;
 using UnityEngine;
@@ -337,6 +338,8 @@ namespace FFXU.Runtime.SelfTests
                     Log($"test line drawn bare at 256,448 in room {s.World.Map}");
                     yield return null;
                     yield return null;
+                    // lane B216: how it is drawn in the run's look (font, stroke, fill, band, name gap)
+                    Log($"bare-style {tm.BareStyleForTest()}");
                     // lane B184: --blitz-cost with a test line measures the frame with the bare line up (main-thread work,
                     // render thread, GPU); run once with --subtitle-background=on and once off for the band's cost
                     if (_costSeconds > 0)
@@ -361,6 +364,8 @@ namespace FFXU.Runtime.SelfTests
                     _bareKey = key;
                     _bareShots++;
                     yield return Capture("bare");
+                    // lane B216: the same line again in the other look, as F7 shows it while a line is up
+                    yield return OtherLook("bare");
                 }
                 // the match's cost, measured once beside the play (the radar up, choices still answered); in the match
                 // room itself (62), not the tutorial (355), whose event is a bltz one too
@@ -708,6 +713,8 @@ namespace FFXU.Runtime.SelfTests
                 string bare = mv != null && mv.BareShownForTest() ? mv.BareBoxesForTest() : "";
                 if (!Shoot(path)) yield break;
                 Log($"picture {path}" + (bare.Length > 0 ? $" bare {bare}" : ""));
+                // lane B216: how the line is drawn in the look of the picture (font, stroke, fill, band, name gap)
+                if (bare.Length > 0 && mv != null) Log($"bare-style {mv.BareStyleForTest()}");
                 if (bare.Length == 0 || mv == null) yield break;
                 // the same frame without the glyphs (band kept): the contrast measure's true background
                 string under = Path.ChangeExtension(path, null) + "-under.png";
@@ -730,6 +737,52 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (held) host!.HoldPause(this, false);
             }
+        }
+
+        /// <summary>
+        /// Lane B216: the line just pictured, held still, in the other look (what F7 shows while a line is up): its style
+        /// line, a picture <c>NNN-TAG-LOOK.png</c> and its glyph-free twin, then the look as it was. Nothing with a
+        /// pinned look, without a picture folder, or when the line has closed since.
+        /// </summary>
+        private IEnumerator OtherLook(string tag)
+        {
+            if (_shots == null || !FFXU.Runtime.Looks.LiveLook.Switchable) yield break;
+            var mv = Ui.Instance?.Messages;
+            var host = GameHost.Instance;
+            if (mv == null || host == null || !mv.BareShownForTest()) yield break;
+            bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
+            bool held = host.HoldPause(this, true);
+            try
+            {
+                if (held) { yield return null; yield return null; }
+                FFXU.Runtime.Looks.LiveLook.Set(!classic0, "blitz self-test");
+                for (int i = 0; i < 20; i++) yield return null;
+                yield return new WaitForSeconds(0.5f);
+                string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
+                if (!mv.BareShownForTest()) { Log($"other-look {look}: the line closed before its picture"); yield break; }
+                Log($"bare-style {mv.BareStyleForTest()}");
+                yield return new WaitForEndOfFrame();
+                string path = Path.Combine(_shots, $"{_shot++:D3}-{tag}-{look}.png");
+                if (!Shoot(path)) yield break;
+                Log($"picture {path} (F7: the same line in the other look)");
+                // and the same frame without the glyphs (as Capture keeps for the run's own look), so the two looks'
+                // glyph masks can be counted against each other without a picture being opened
+                string under = Path.ChangeExtension(path, null) + "-under.png";
+                mv.HideBareTextForTest(true);
+                try
+                {
+                    yield return null;
+                    yield return new WaitForEndOfFrame();
+                    if (Shoot(under)) Log($"backdrop {under}");
+                }
+                finally { mv.HideBareTextForTest(false); }
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz self-test");
+                if (held) host!.HoldPause(this, false);
+            }
+            yield return null;
         }
 
         private static bool Shoot(string path)
@@ -860,6 +913,9 @@ namespace FFXU.Runtime.SelfTests
             var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
             var gp = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "GPU Frame Time", 4);
             int frames = 0, shown = 0;
+            // lane B216: the managed bytes a frame allocates, from the shared counter, beside the times
+            bool gcKnown = AllocCounter.Available;
+            long gcLast = AllocCounter.TotalBytes(), gcBytes = 0;
             double until = Time.realtimeSinceStartupAsDouble + seconds;
             yield return null;
             radarTicks = 0;
@@ -871,6 +927,11 @@ namespace FFXU.Runtime.SelfTests
                 if (main.Valid && main.Count > 0) work.Add(Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6);
                 if (rt.Valid && rt.Count > 0 && rt.LastValue > 0) render.Add(rt.LastValue * 1e-6);
                 if (gp.Valid && gp.Count > 0 && gp.LastValue > 0) gpu.Add(gp.LastValue * 1e-6);
+                if (gcKnown)
+                {
+                    long allocated = AllocCounter.TotalBytes();
+                    if (allocated >= gcLast) { gcBytes += allocated - gcLast; gcLast = allocated; } else gcKnown = false;
+                }
                 radar.Add(radarTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 radarTicks = 0;
             }
@@ -878,7 +939,8 @@ namespace FFXU.Runtime.SelfTests
             main.Dispose(); wait.Dispose(); rt.Dispose(); gp.Dispose();
             Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
             Log($"cost {label} frames={frames} radar-shown={shown} map {host.View.Current?.World.Map} "
-                + $"main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} radar {Dist(radar)}");
+                + $"main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} radar {Dist(radar)}"
+                + (gcKnown ? $" gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcBytes} B)" : " " + AllocCounter.NotMeasurable));
             _costing = false;
         }
 
