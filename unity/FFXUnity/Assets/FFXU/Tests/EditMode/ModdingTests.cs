@@ -1976,7 +1976,7 @@ ffxu.on('update', function() show('upd') end)");
             _services.Extra = st;
             Write("menus-read",
                 "local s = ffxu.menus.extra()\n" +
-                "ffxu.log('a:' .. s.slot .. ':' .. s.focus .. ':' .. s.cursor .. ':' .. s.update .. ':' .. tostring(s.tutorial) .. ':' .. s.aeon.id .. ':' .. s.aeon.model .. ':' .. #s.roster .. ':' .. s.roster[2])\n" +
+                "ffxu.log('a:' .. s.slot .. ':' .. s.focus .. ':' .. s.cursor .. ':' .. s.update .. ':' .. tostring(s.tutorial) .. ':' .. s.aeon.id .. ':' .. s.aeon.model .. ':' .. #s.roster .. ':' .. s.roster[2] .. ':' .. tostring(s.aeon.can_learn))\n" +
                 "local hp, str = s.aeon.stats.hp, s.aeon.stats.strength\n" +
                 "ffxu.log('s:' .. hp.value .. '/' .. hp.limit .. ':' .. tostring(hp.grows) .. ':' .. tostring(hp.item) .. ':' .. str.value .. ':' .. tostring(str.grows) .. ':' .. str.item .. 'x' .. str.need .. ':' .. str.owned .. ':' .. tostring(str.enough))\n" +
                 "ffxu.log('c:' .. #s.aeon.commands .. ':' .. s.aeon.commands[2] .. ':' .. s.aeon.overdrives[1])\n" +
@@ -1988,7 +1988,7 @@ ffxu.on('update', function() show('upd') end)");
             var host = Load();
             Assert.That(host.Find("menus-read").Running, Is.True, host.Find("menus-read").Error);
             var logs = _services.Logs("menus-read");
-            Assert.That(logs, Does.Contain("a:aeons:aeon_attributes:2:77:false:8:4660:2:9"));
+            Assert.That(logs, Does.Contain("a:aeons:aeon_attributes:2:77:false:8:4660:2:9:true"));
             Assert.That(logs, Does.Contain("s:300/400:false:nil:11:true:8193x3:2:false"), "GrowMask and the sphere price");
             Assert.That(logs, Does.Contain("c:2:12290:12544"));
             Assert.That(logs, Does.Contain("r:1:4:12304:true:8194x5:7:nil:nil"), "game index = RowBase + i");
@@ -2009,9 +2009,9 @@ ffxu.on('update', function() show('upd') end)");
             File.WriteAllText(Path.Combine(_dir, "menus-read", "main.lua"),
                 "local s = ffxu.menus.extra()\n" +
                 "local r, p = s.rows[1], s.piece\n" +
-                "ffxu.log('g:' .. s.slot .. ':' .. tostring(s.tutorial) .. ':' .. s.focus .. ':' .. tostring(s.aeon) .. ':' .. r.id .. ':' .. #r.abilities .. ':' .. r.abilities[1] .. ':' .. r.slots .. ':' .. r.worn_by .. ':' .. p.kind .. ':' .. p.id .. ':' .. tostring(s.dialog.choices) .. ':' .. tostring(s.dialog.yes))");
+                "ffxu.log('g:' .. s.slot .. ':' .. tostring(s.tutorial) .. ':' .. s.focus .. ':' .. tostring(s.aeon) .. ':' .. r.id .. ':' .. #r.abilities .. ':' .. r.abilities[1] .. ':' .. r.slots .. ':' .. r.worn_by .. ':' .. p.kind .. ':' .. p.id .. ':' .. tostring(s.dialog.choices) .. ':' .. tostring(s.dialog.yes) .. ':' .. tostring(r.customizable))");
             host.Reload("menus-read");
-            Assert.That(_services.Logs("menus-read"), Does.Contain("g:customize:true:customize_gear:nil:12:1:32769:2:1:armor:12:true:true"));
+            Assert.That(_services.Logs("menus-read"), Does.Contain("g:customize:true:customize_gear:nil:12:1:32769:2:1:armor:12:true:true:true"));
 
             // shut (or no record): nil
             _services.Extra = null;

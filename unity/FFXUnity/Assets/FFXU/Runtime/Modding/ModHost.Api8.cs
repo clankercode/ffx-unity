@@ -58,6 +58,8 @@ namespace FFXU.Modding
                 var a = new Table(m.Script);
                 a.Set("id", DynValue.NewNumber(s.Aeon));
                 if (s.AeonModel != 0) a.Set("model", DynValue.NewNumber(s.AeonModel));
+                // the game refuses Abilities for Yojimbo and the Magus Sisters (their tab is greyed)
+                a.Set("can_learn", DynValue.NewBoolean(!ExtraMenusState.CommandRefused(ExtraMenusState.CommandGrowth, s.Aeon)));
                 a.Set("stats", ReadOnly(m, ExtraStats(m, s), what + ".aeon.stats"));
                 a.Set("commands", ReadOnly(m, Ids(m, s.CommandIds, s.CommandIdCount), what + ".aeon.commands"));
                 a.Set("overdrives", ReadOnly(m, Ids(m, s.OverdriveIds, s.OverdriveIdCount), what + ".aeon.overdrives"));
@@ -132,6 +134,7 @@ namespace FFXU.Modding
                     var g = Gear(m, s.RowExt[i], "ffxu.menus.extra().rows[" + (n + 1) + "]");
                     g.Set("index", DynValue.NewNumber(s.RowBase + i));
                     g.Set("id", DynValue.NewNumber(r.Id));
+                    g.Set("customizable", DynValue.NewBoolean(!s.RowExt[i].CustomizeRefused));
                     list.Set(++n, ReadOnly(m, g, "ffxu.menus.extra().rows[" + n + "]"));
                     continue;
                 }
