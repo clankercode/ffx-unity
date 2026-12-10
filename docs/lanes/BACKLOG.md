@@ -929,6 +929,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   stage draw zeroes `_FfxuSceneryBounds`/`_ffxu_see_from` (`OffscreenRoomClip`) and restores them; burst-only
   pyrefly meshes keep their mesh on unchanged paused frames: paused 8 bursts +0.37 → +0.03 ms main, 0 B GC;
   EditMode 222/222; sweep 3/3 exact. No follow-ups.
+- **The game's own load stalls** (B194 follow-up 4). **Lane B206 `load-stalls`** (agy; brief
+  `docs/lanes/briefs/B206-load-stalls.md`). **Landed 90e4d43e** (owner check 201; Opus-high review: land with
+  follow-ups, 1 fix 7602c4c7: player flags `--no-fast-load`/`--fast-load-verify`, + 5 tests). Seven native hooks on
+  the game's load path (`load_stalls.rs`): no unseen Phyre loading-screen render + 60-100 ms sleep per poll, cluster
+  textures skip pixel decompression/upload (Unity draws from FFXU's import), bulk default-buffer merge, no unseen
+  Phyre 2D menu meshes, reused zlib buffers, primitive-skipping visitor, scoped fixup-member cache. 31 rooms 2-3×
+  faster (x-left: bvyt09 2597 → 1576 ms, kino07 1275 → 638 ms, boot update 1 450 → <50 ms), steady state flat;
+  verify 23,705/0; live A/B identical (look switch 108, battle, Esc menu); native 504/0/4; sweep 3/3 exact.
+  Follow-ups:
+  1. cube maps: give `fast_create_tex_nodata` the same 0x100 toggle as 2D/3D (load_stalls.rs:718);
+  2. Fix 1 (loading-screen poll) has no bit-exact check: count skipped polls and compare sound/callback state;
+  3. print `verify=N/M` at quit whenever verify is on, not only under trace;
+  4. `UpdateMenu` calls the hooked `SetUpAll` every frame: latch once per load;
+  5. the remaining 640-1580 ms loads are real `.chr`/`.mgrp` reads and `Ch_Allocate2`: prefetch or move off thread.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
