@@ -1497,9 +1497,9 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 - `tools/repeat-run.sh [--windowed] [--name NAME] [--player SHA] [--timeout S] N -- <player args>` runs one self-check
   N times on a test box and counts the verdicts from the logs (`.scratch/repeat/<name>.txt`; each run's line names the
   player the box ran and says how often the focus was lost and regained). With `--player SHA` (the commit the player
-  was built from) a run on another player is failed and ends the batch: every lane shares the box's one player, and
-  this lane's first batches ran the old one after a sync that had failed unnoticed. A headless run is muted, so a
-  check that measures sound takes `--windowed` and `--audio`.
+  was built from) a run on another player is failed and ends the batch: a run plays whatever player the lane's folder
+  on the box has, and this lane's first batches ran an old one after a sync that had failed unnoticed. A headless run
+  is muted, so a check that measures sound takes `--windowed` and `--audio`.
 - `--focus-drop` (a self-check that presses its keys through `SelfTestInput`): every press from all keys up first
   takes the focus away, so each key is the first after a focus flap. That is the reproduction of this failure, on
   demand where the real flap is not: `--selftest-movie --movie-natural --media-menu-pause --devsave=22 --audio
