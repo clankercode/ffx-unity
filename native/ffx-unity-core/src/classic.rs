@@ -755,6 +755,34 @@ impl Classic {
         Some(serde_json::Value::Array(list).to_string())
     }
 
+    /// Lane B208: model `name`'s per-strand PS2 cloth parameters as JSON
+    /// (`ffx_import::Importer::character_cloth_params`). `None` without the archive.
+    #[must_use]
+    pub fn character_cloth_params(&self, name: &str) -> Option<String> {
+        let o = lock(&self.open).clone()?;
+        let list: Vec<serde_json::Value> = o
+            .importer
+            .character_cloth_params(name)
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "model": s.model,
+                    "strand": s.strand,
+                    "gravity": s.gravity,
+                    "damping": s.damping,
+                    "fixedPts": s.fixed_pts,
+                    "totalPts": s.total_pts,
+                    "anchors": s.anchors,
+                    "collisions": s.collisions,
+                    "maxRods": s.max_rods,
+                    "minRods": s.min_rods,
+                    "fixRods": s.fix_rods,
+                })
+            })
+            .collect();
+        Some(serde_json::Value::Array(list).to_string())
+    }
+
     /// The developers' saves (`ffx_import::Importer::dev_saves`); empty
     /// without the archive.
     #[must_use]
