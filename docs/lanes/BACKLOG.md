@@ -944,6 +944,15 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   4. `UpdateMenu` calls the hooked `SetUpAll` every frame: latch once per load;
   5. the remaining 640-1580 ms loads are real `.chr`/`.mgrp` reads and `Ch_Allocate2`: prefetch or move off thread.
   All five → lane B209 `load-prefetch` (Opus, started 2026-12-10 12:2x).
+- **B195's untested cutscene fast-path branches** (B195 follow-ups 1-3). **Lane B205 `fast-paths-verify`** (Opus;
+  brief `docs/lanes/briefs/B205-fast-paths-verify.md`). **Landed 4d52acde** (no owner check: nothing new to see;
+  lane's own Opus sub-review: 3 fixes b2337068; agy Neon review: land, 3 fixes: census exit kept across host stops
+  c60904f3, plant checks the bone array is mapped 38d29f5d, planted test asserts the rare branches ran 9b669e01).
+  The five rare `calc_element` branches proven by planted live inputs (3,670 calls, 0 mismatches) and a 25-area
+  census (`tools/fast-paths-census.sh`: 74,943 + 55,707 calls, 0 mismatches; a planted wrong byte fails it); a call
+  that fails part way restores every byte and falls back to the game's function (`Fast::{Done,Refused}` + `Spans`);
+  self-test boot wait 120 s. kino02 ×2: 60.1 updates/s vs 48.9 with `--no-fast-paths`, frame work/render/GPU flat.
+  Native 510/0/4, EditMode 68/68, sweep 3/3 exact. No follow-ups.
 
 ## Owner bug reports 2026-12-09/10 late (builds 104/105, 9 reports)
 
