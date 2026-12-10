@@ -365,6 +365,32 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheCompareNamesShareARowSoTheAfterNameWrapsInsteadOfTruncating()
+        {
+            var sheet = UnityEngine.Resources.Load<StyleSheet>("ffxu-aeon-pages");
+            Assert.That(sheet, Is.Not.Null);
+            Assert.That(sheet.importedWithErrors, Is.False, "ffxu-aeon-pages.uss has import errors");
+            var root = new VisualElement();
+            using var page = new CustomizePage(root, null);
+            page.RenderStaged(CustomizeList(), Snap(1u << 9), new Text(), classic: false);
+            Assert.That(page.Model.CompareSelectedName, Is.EqualTo("gear41 + k8000"), "the piece and the ability added to it");
+            var names = page.CompareNames.Query<Label>(className: "equip-cmp-name").ToList();
+            Assert.That(names.Count, Is.EqualTo(2));
+            Assert.That(names[0].text, Is.EqualTo("gear41"));
+            Assert.That(names[1].text, Is.EqualTo("gear41 + k8000"));
+            Assert.That(names[0].parent, Is.Not.SameAs(names[1].parent), "one name in each column");
+            Assert.That(names[0].parent.parent, Is.SameAs(names[1].parent.parent), "the columns share one row");
+            Assert.That(page.CompareNames.ClassListContains("xm-cmp-names"), Is.True);
+            // the lane's sheet lets the names wrap and grow, where the equipment page's fixes them to one line
+            string uss = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                UnityEngine.Application.dataPath, "FFXU/Runtime/UI/Resources/ffxu-aeon-pages.uss"));
+            var rule = System.Text.RegularExpressions.Regex.Match(uss, @"\.xm-cmp-names \.equip-cmp-name \{([^}]*)\}");
+            Assert.That(rule.Success, Is.True, ".xm-cmp-names .equip-cmp-name");
+            Assert.That(rule.Groups[1].Value, Does.Contain("white-space: normal"));
+            Assert.That(rule.Groups[1].Value, Does.Contain("height: auto"));
+        }
+
+        [Test]
         public void AnAeonClickFlipsWithTheShoulders()
         {
             var d = new ExtraMenusDriver();

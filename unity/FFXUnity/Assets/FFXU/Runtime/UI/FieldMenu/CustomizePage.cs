@@ -26,7 +26,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly VisualElement _costCard;
         private readonly Label _costTitle, _costLine, _costHave;
         private readonly ExtraRowList _gear, _abilities;
-        private readonly VisualElement _compare;
+        private readonly VisualElement _compare, _compareNames;
         private readonly Label _compareWornName, _compareSelName;
         private readonly Label[] _compareWorn = new Label[GearCompareModel.Rows], _compareSel = new Label[GearCompareModel.Rows];
         private readonly StringBuilder _sb = new();
@@ -35,6 +35,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal ExtraRowList GearList => _gear;
         internal ExtraRowList AbilityList => _abilities;
         internal bool CompareShown => _compare.style.display != DisplayStyle.None;
+        /// <summary>The compare's row of the two names (for the checks).</summary>
+        internal VisualElement CompareNames => _compareNames;
 
         internal CustomizePage(VisualElement safe, Ui? ui) : base(safe, "customize")
         {
@@ -63,21 +65,34 @@ namespace FFXU.Runtime.UI.FieldMenu
             _compare.AddToClassList("equip-compare");
             var cmpHead = Box(_compare, "equip-compare-head");
             Ui.Label(cmpHead, "equip-compare-title", "COMPARE");
-            var cols = Box(_compare, "equip-compare-cols");
-            _compareWornName = Column(cols, "equip-cmp-col-worn", "Now", _compareWorn);
-            _compareSelName = Column(cols, "equip-cmp-col-sel", "After", _compareSel);
+            // three rows of two columns: the heads, the names, the ability cells. The names share a row, so each is as
+            // tall as the longer one wrapped ("Serum Ring + Fire Strike") and the cells below stay level
+            const string worn = "equip-cmp-col-worn", selected = "equip-cmp-col-sel";
+            var heads = Box(_compare, "equip-compare-cols");
+            Ui.Label(CmpCell(heads, worn), "equip-cmp-head", "Now");
+            Ui.Label(CmpCell(heads, selected), "equip-cmp-head", "After");
+            _compareNames = Box(_compare, "equip-compare-cols");
+            _compareNames.AddToClassList("xm-cmp-names");
+            _compareWornName = Ui.Label(CmpCell(_compareNames, worn), "equip-cmp-name", "");
+            _compareSelName = Ui.Label(CmpCell(_compareNames, selected), "equip-cmp-name", "");
+            var cellRows = Box(_compare, "equip-compare-cols");
+            var wornCells = CmpCell(cellRows, worn);
+            var selectedCells = CmpCell(cellRows, selected);
+            for (int i = 0; i < GearCompareModel.Rows; i++)
+            {
+                _compareWorn[i] = Ui.Label(wornCells, "equip-cmp-row", "");
+                _compareSel[i] = Ui.Label(selectedCells, "equip-cmp-row", "");
+            }
             Ui.Show(_compare, false);
             Ui.Show(_costCard, false);
         }
 
-        private static Label Column(VisualElement parent, string side, string head, Label[] rows)
+        /// <summary>One of the compare's two columns (half the width; the left one has the divider on its right).</summary>
+        private static VisualElement CmpCell(VisualElement row, string side)
         {
-            var col = Box(parent, "equip-cmp-col");
+            var col = Box(row, "equip-cmp-col");
             col.AddToClassList(side);
-            Ui.Label(col, "equip-cmp-head", head);
-            var name = Ui.Label(col, "equip-cmp-name", "");
-            for (int i = 0; i < rows.Length; i++) rows[i] = Ui.Label(col, "equip-cmp-row", "");
-            return name;
+            return col;
         }
 
         protected override int ScrollKey => _gear.Scroll * 1024 + _abilities.Scroll;
