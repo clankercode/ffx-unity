@@ -710,7 +710,13 @@ namespace FFXU.Runtime.Media
                 lead -= Math.Round(lead / _video.length) * _video.length;
             TargetTime = time;
             (HeardForTest, HeardRateForTest) = (heard, heardRate);
-            if (_seek.Decide(_video.frame >= 0, _video.canSetTime, decoderTarget, lead, now, follow, paused, rate, _active.looping,
+            // the check's stand-in for a decoder that brings no new frame mid-movie (--movie-stall-frame=S[:E]): from S to E
+            // the decoder is held as a stalled one is, giving no frame and completing no seek (the view asks a decoder whose
+            // time fell behind to seek, and one that does shows a new frame each time); started again, it brings no first
+            // frame while the fault lasts
+            bool stallFault = FrameStallFault.From > 0 && _watch.Into >= FrameStallFault.From
+                && (FrameStallFault.Until <= 0 || _watch.Into < FrameStallFault.Until);
+            if (!stallFault && _seek.Decide(_video.frame >= 0, _video.canSetTime, decoderTarget, lead, now, follow, paused, rate, _active.looping,
                     _video.length, last) is double to)
             {
                 if (follow)
@@ -733,20 +739,15 @@ namespace FFXU.Runtime.Media
             bool wasAhead = _ahead;
             _ahead = onSound ? HoldOnSound(_ahead, lead, _video.frameRate, rate) : HoldAhead(follow, _ahead, lead);
             if (_ahead && !wasAhead) HoldsForTest++;
-            if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
+            if (paused || atEnd || _ahead || stallFault) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_watch.StartedAt < 0) _watch.Started();
-            // the check's stand-in for a decoder that brings no frame mid-movie (--movie-stall-frame=S[:E]): from S the decoder
-            // is held, so no new frame shows (its last one stays), as a stalled one shows none; started again, it brings no
-            // first frame while the fault lasts
-            bool stallFault = FrameStallFault.From > 0 && _watch.Into >= FrameStallFault.From
-                && (FrameStallFault.Until <= 0 || _watch.Into < FrameStallFault.Until);
-            if (stallFault && _video.isPlaying) _video.Pause();
             // lane B226: the picture, once up, must move on. A decoder that brings no new frame for FrameStallLimit s while
-            // the movie plays and nothing of the view holds it (a pause, its last frame, a picture ahead of its sound, a seek
-            // in flight) is started again, and the movie ended when no picture comes: as one that gave no first frame is
+            // the movie plays and nothing of the view holds it (a pause, its last frame, a picture ahead of its sound) is
+            // started again, and the movie ended when no picture comes: as one that gave no first frame is. A seek in flight
+            // holds the watch for one seek's time at most (the gate's own), taken before this frame's own seek was decided
             if (_everPicture && BackgroundPower.State != WindowState.Hidden
-                && _stall.Stalled(_video.frame, paused || atEnd || _ahead || now - _seekAt < SeekGate.InFlight, _watch.Into))
+                && _stall.Stalled(_video.frame, paused || atEnd || _ahead, seekInFlight, _watch.Into))
             {
                 Stalled(_watch.Into);
                 PresentStill(); // the kept frame takes the picture's place this frame
@@ -1092,30 +1093,48 @@ namespace FFXU.Runtime.Media
         internal sealed class StallWatch
         {
             private long _frame = long.MinValue;
+            /// <summary>The seconds seeks in flight held the watch since the decoder's frame last changed.</summary>
+            private double _seekHeld, _lastInto = -1;
             /// <summary>The movie's running seconds at which the decoder's frame last changed (-1: it never did).</summary>
             internal double FrameAt { get; private set; } = -1;
 
             /// <summary>A look at the decoder's frame: true when no new frame came for <see cref="FrameStallLimit"/> running
-            /// seconds and <paramref name="held"/> is false (a pause, the movie's last frame, a picture ahead of its sound
-            /// and a seek in flight hold it: then no time is lost, the stall is only not counted while they last).</summary>
-            internal bool Stalled(long decoderFrame, bool held, double into)
+            /// seconds and nothing holds the picture. <paramref name="held"/> (a pause, the movie's last frame, a picture
+            /// ahead of its sound): no time is lost, the frame counts as new from when it ends. <paramref name="seekHeld"/> (a
+            /// seek in flight): the frame may stand for one seek's time (<see cref="SeekGate.InFlight"/>) since it last
+            /// changed, and no longer. The view asks a decoder whose time fell behind to seek, again and again, and a decoder
+            /// that answers none of them must not be hidden by that.</summary>
+            internal bool Stalled(long decoderFrame, bool held, bool seekHeld, double into)
             {
-                if (decoderFrame != _frame)
+                double step = _lastInto < 0 ? 0 : Math.Max(0, into - _lastInto);
+                _lastInto = into;
+                bool changed = decoderFrame != _frame;
+                if (changed)
                 {
                     _frame = decoderFrame;
                     FrameAt = into;
+                    _seekHeld = 0;
                 }
                 if (held)
                 {
                     // the hold's seconds are not the decoder's: the frame counts as new from when it ends
                     if (FrameAt >= 0) FrameAt = into;
+                    _seekHeld = 0;
                     return false;
+                }
+                // the look this call is: when the frame changed in it, the time since the last look was the old frame's
+                if (seekHeld && !changed && FrameAt >= 0 && _seekHeld < SeekGate.InFlight)
+                {
+                    // the seek's time is the seek's, as far as one seek goes
+                    double spare = Math.Min(step, SeekGate.InFlight - _seekHeld);
+                    _seekHeld += spare;
+                    FrameAt += spare;
                 }
                 return FrameAt >= 0 && into - FrameAt >= FrameStallLimit;
             }
 
             /// <summary>Another decoder (the picture's source changed): its first frame is not a change of this one's.</summary>
-            internal void Reset() => (_frame, FrameAt) = (long.MinValue, -1);
+            internal void Reset() => (_frame, FrameAt, _seekHeld, _lastInto) = (long.MinValue, -1, 0, -1);
         }
 
         /// <summary>The game's fade colours by the movie time they came at (a short ring): what the fade was at an earlier

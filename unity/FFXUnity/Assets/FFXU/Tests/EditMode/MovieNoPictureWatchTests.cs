@@ -460,7 +460,7 @@ namespace FFXU.Tests.EditMode
         {
             var stall = new MovieView.StallWatch();
             for (int k = 1; k <= 60 * 60; k++)
-                Assert.That(stall.Stalled(k, false, k / 60.0 * 2), Is.False, $"frame {k}"); // ×2: a frame every 60 ms of the movie
+                Assert.That(stall.Stalled(k, false, false, k / 60.0 * 2), Is.False, $"frame {k}"); // ×2: a frame every 60 ms of the movie
             Assert.That(stall.FrameAt, Is.EqualTo(120).Within(1e-9));
         }
 
@@ -468,36 +468,68 @@ namespace FFXU.Tests.EditMode
         public void ADecoderWithNoNewFrameForTwoSecondsOfTheMovieIsAStall()
         {
             var stall = new MovieView.StallWatch();
-            Assert.That(stall.Stalled(600, false, 20), Is.False, "a first frame is no stall");
+            Assert.That(stall.Stalled(600, false, false, 20), Is.False, "a first frame is no stall");
             for (int k = 1; k < 120; k++)
-                Assert.That(stall.Stalled(600, false, 20 + k * (1 / 60.0) - 1e-9), Is.False, "not before two seconds");
-            Assert.That(stall.Stalled(600, false, 22), Is.True, "two running seconds after its last frame");
-            Assert.That(stall.Stalled(601, false, 22.5), Is.False, "a new frame ends it");
-            Assert.That(stall.Stalled(601, false, 24.5), Is.True, "and the next two seconds without one are a stall again");
+                Assert.That(stall.Stalled(600, false, false, 20 + k * (1 / 60.0) - 1e-9), Is.False, "not before two seconds");
+            Assert.That(stall.Stalled(600, false, false, 22), Is.True, "two running seconds after its last frame");
+            Assert.That(stall.Stalled(601, false, false, 22.5), Is.False, "a new frame ends it");
+            Assert.That(stall.Stalled(601, false, false, 24.5), Is.True, "and the next two seconds without one are a stall again");
         }
 
         [Test]
         public void AHeldPictureIsNotAStallWhileItIsHeldAndCountsAsNewFromWhenTheHoldEnds()
         {
             var stall = new MovieView.StallWatch();
-            stall.Stalled(300, false, 10);
+            stall.Stalled(300, false, false, 10);
             // a pause (the Esc menu) of a minute: the frame does not move, and that is not the decoder's doing
-            Assert.That(stall.Stalled(300, true, 70), Is.False, "the hold's seconds are not the decoder's");
+            Assert.That(stall.Stalled(300, true, false, 70), Is.False, "the hold's seconds are not the decoder's");
             // resumed: the decoder needs a moment for its next frame, and gets the limit's two seconds for it
-            Assert.That(stall.Stalled(300, false, 70.5), Is.False, "not at once after the hold");
-            Assert.That(stall.Stalled(300, false, 72 - 1e-9), Is.False);
-            Assert.That(stall.Stalled(300, false, 72), Is.True, "two seconds after the hold, with no frame: a stall");
+            Assert.That(stall.Stalled(300, false, false, 70.5), Is.False, "not at once after the hold");
+            Assert.That(stall.Stalled(300, false, false, 72 - 1e-9), Is.False);
+            Assert.That(stall.Stalled(300, false, false, 72), Is.True, "two seconds after the hold, with no frame: a stall");
         }
 
         [Test]
         public void ANewDecoderStartsItsStallClockWithItsFirstFrame()
         {
             var stall = new MovieView.StallWatch();
-            stall.Stalled(900, false, 30);
+            stall.Stalled(900, false, false, 30);
             stall.Reset(); // the view starts the decoder again: its first frame is not this one's
             Assert.That(stall.FrameAt, Is.EqualTo(-1));
-            Assert.That(stall.Stalled(0, false, 32), Is.False, "the restarted decoder's frame 0 is a new frame");
+            Assert.That(stall.Stalled(0, false, false, 32), Is.False, "the restarted decoder's frame 0 is a new frame");
             Assert.That(stall.FrameAt, Is.EqualTo(32).Within(1e-9));
+        }
+
+        [Test]
+        public void ASeekInFlightHoldsTheStallClockForOneSeekSTimeInAllAndNoLonger()
+        {
+            var stall = new MovieView.StallWatch();
+            stall.Stalled(600, false, false, 20);
+            // the view keeps asking for seeks and the decoder answers none with a frame: the frame number the seek leaves
+            // is no decoded frame, so the seeks may hold the clock for one seek's time in all, not for as long as they come
+            double t = 20;
+            for (int k = 0; k < 179; k++) // 2.98 s, a call a frame
+            {
+                t += 1 / 60.0;
+                Assert.That(stall.Stalled(600, false, true, t), Is.False, $"at {t:F2} s");
+            }
+            Assert.That(stall.Stalled(600, false, true, 22.99), Is.False, "not before two seconds and the one a seek may hold");
+            Assert.That(stall.Stalled(600, false, true, 23.01), Is.True, "two seconds after the one a seek may hold");
+        }
+
+        [Test]
+        public void ASeekThatEndsHeldTheStallClockForTheTimeItWasInFlight()
+        {
+            var stall = new MovieView.StallWatch();
+            stall.Stalled(600, false, false, 20);
+            double t = 20;
+            for (int k = 0; k < 30; k++) { t += 1 / 60.0; stall.Stalled(600, false, false, t); } // 0.5 s, no seek
+            for (int k = 0; k < 12; k++) { t += 1 / 60.0; stall.Stalled(600, false, true, t); } // a seek 0.2 s in flight
+            Assert.That(stall.Stalled(600, false, false, 22.19), Is.False, "held for the seek's 0.2 s");
+            Assert.That(stall.Stalled(600, false, false, 22.21), Is.True, "then two seconds without a frame are a stall");
+            double fresh = 22.21 + 1 / 60.0;
+            Assert.That(stall.Stalled(601, false, true, fresh), Is.False, "a new frame ends it");
+            Assert.That(stall.FrameAt, Is.EqualTo(fresh).Within(1e-9));
         }
 
         [Test]

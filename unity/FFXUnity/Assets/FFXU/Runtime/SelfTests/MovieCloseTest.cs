@@ -57,7 +57,8 @@ namespace FFXU.Runtime
     /// its movie opens: with the picture due as in a run without it (the stock file is asked for on a thread of its own),
     /// and with <c>--movie-import-on-pool</c> (the file asked for on that pool, as before lane B223) a read that brings
     /// nothing, ended by the limit. <c>--movie-shots=DIR</c> keeps a picture of the window while the still shows and of the
-    /// picture that follows it.</para>
+    /// picture that follows it. <c>--movie-quit-after-picture=S</c> asks the player to quit S seconds after the movie's picture
+    /// first showed (a player that did not end, met in this check's first thread-pool fill, is looked for where it was met).</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -77,6 +78,7 @@ namespace FFXU.Runtime
         private readonly HashSet<string> _shotTaken = new();
         private int _shotsWanted, _shotsWritten, _shotsDone; // the pictures asked for, on disk, and settled either way
         private double _opened = -1; // when the movie's view opened (for <see cref="FillPool"/>'s line)
+        private int _poolHeld; // the thread pool's workers <see cref="FillPool"/> has busy, for the line each second
         private bool _fromTalk, _unfocused, _refocused, _talkAll;
         private Mouse? _mouse;
         private InputSettings.BackgroundBehavior _background;
@@ -179,13 +181,14 @@ namespace FFXU.Runtime
                 : $"the decoder gave no first frame for {heldFrame:F0} s";
             // a fault that may keep the picture away a while is planted (the pool filled alone is none of those: as in a run
             // without any, the picture must come and no still may show)
-            bool planted = heldImport > 0 || slowImport > 0 || heldFrame > 0 || stallAt.From > 0;
+            bool planted = heldImport > 0 || slowImport > 0 || heldFrame > 0 || stallAt.From > 0 || onPoolLost;
             // a picture must come in every run but those that keep it away for good
             bool pictureDue = !ends;
             string survivedName = slowImport > 0 ? $"the stock file's read was slow ({slowImport:F0} s)"
                 : stallBack ? $"the decoder gave no frame from {stallAt.From:F0} s to {stallAt.Until:F0} s"
                 : refuseEnd ? "the game did not end the movie when asked" : "";
             float unfocus = GameSettings.Float("movie-unfocus", 0);
+            float quitAfter = GameSettings.Arg("movie-quit-after-picture") != null ? GameSettings.Float("movie-quit-after-picture", .1f) : -1;
             _fromTalk = GameSettings.Arg("movie-unfocus-at") == "talk";
             float unfocusAt = _fromTalk ? 3f : GameSettings.Float("movie-unfocus-at", 3f);
             _refocused = unfocus <= 0;
@@ -249,6 +252,7 @@ namespace FFXU.Runtime
             double opened = Time.realtimeSinceStartupAsDouble, goneAt = -1, nextLog = 0, clickedAt = -1;
             bool skipped = _skipAt < 0, cardSeen = false, pictureSeen = false;
             double stillWent = -1; // when the still gave way to the picture (-1: it has not yet)
+            double quitAsked = -1; // when the player was asked to quit after the picture (--movie-quit-after-picture)
             _opened = opened;
             while (true)
             {
@@ -270,8 +274,8 @@ namespace FFXU.Runtime
                 if (now >= nextLog)
                 {
                     nextLog = now + 1;
-                    System.Threading.ThreadPool.GetAvailableThreads(out int freeWorkers, out int _);
-                    Say($"+{now - opened:F1} s: view active {view.IsActive} shown {view.PictureVisible} still {view.Still} asks {view.StockAsks} stops {view.StockStops} stalls {view.Stalls}; decoder prepared {view.DecoderPrepared} frame {view.DecoderFrame} playing {view.DecoderPlaying}; {view.Stages()}; {freeWorkers} pool workers free; " +
+                    string pool = fillPool > 0 ? $"{Volatile.Read(ref _poolHeld)} pool workers held by the fill; " : "";
+                    Say($"+{now - opened:F1} s: view active {view.IsActive} shown {view.PictureVisible} still {view.Still} asks {view.StockAsks} stops {view.StockStops} stalls {view.Stalls}; decoder prepared {view.DecoderPrepared} frame {view.DecoderFrame} playing {view.DecoderPlaying}; {view.Stages()}; {pool}" +
                         $"the game's movie player {state.player:x} open {state.seq} playing {state.playing} ended {state.ended} frame {state.frame}; " +
                         $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused}; " +
                         $"speed {game.RunningSpeed:G}× (asked {game.Speed:G}×) paused {state.paused} held {game.IsPaused}; heard {view.HeardForTest:F2} s at ×{view.HeardRateForTest:G}, picture target {view.TargetTime:F2} s; " +
@@ -414,15 +418,25 @@ namespace FFXU.Runtime
                 }
                 if (view.PictureVisible)
                 {
+                    if (quitAfter >= 0 && quitAsked < 0)
+                    {
+                        quitAsked = now - opened;
+                        Say($"{name}: the picture is up: the player is asked to quit {quitAfter:0.##} s from now");
+                        StartCoroutine(QuitNow(quitAfter));
+                    }
                     if (cardSeen && stillWent < 0)
                     {
                         stillWent = now - opened;
                         Say($"{name}: the still gave way to the picture at +{stillWent:F1} s ({view.Stages()})");
                         if (!string.IsNullOrEmpty(_shots) && _shotTaken.Add($"picture-{name}")) StartCoroutine(Shot($"{_shots}/{name}-picture-after-the-still.png", .5f, opened));
                     }
-                    if (!pictureSeen && !string.IsNullOrEmpty(_shots) && now - opened > 1 && !cardSeen && _shotTaken.Add($"picture-{name}"))
-                        StartCoroutine(Shot($"{_shots}/{name}-picture.png", 0, opened));
-                    pictureSeen = true;
+                    if (!pictureSeen && now - opened > 1)
+                    {
+                        // a picture of the movie itself, in the runs whose picture came without a still
+                        if (!cardSeen && !string.IsNullOrEmpty(_shots) && _shotTaken.Add($"picture-{name}"))
+                            StartCoroutine(Shot($"{_shots}/{name}-picture.png", 0, opened));
+                        pictureSeen = true;
+                    }
                 }
                 if (!skipped && now - opened >= _skipAt)
                 {
@@ -484,26 +498,45 @@ namespace FFXU.Runtime
             else Say($"picture {Path.GetFileName(path)}: the window {asked:F1} s after the movie's open was NOT written ({path})");
         }
 
-        /// <summary><c>--movie-fill-pool=S</c> (lane B226's experiment): from <paramref name="began"/> for S seconds (or until the
-        /// check ends) the thread pool is kept busy the way other work keeps it: every free worker is given a blocking task
-        /// every 20 ms, and 40 more wait in the pool's queue all the time, so anything asked of the pool then waits until
-        /// the check lets them go.</summary>
+        /// <summary><c>--movie-quit-after-picture=S</c>: <paramref name="after"/> seconds after the movie's picture first
+        /// showed (lane B226: a run of this check's first thread-pool fill asked the player to quit 0.1 s after the picture
+        /// came, and the player never ended) the player is asked to quit as it is at the check's end, and said so when it
+        /// is still running 5 s later.</summary>
+        private IEnumerator QuitNow(float after)
+        {
+            yield return new WaitForSecondsRealtime(after);
+            Say("Application.Quit now");
+            Application.Quit(0);
+            yield return new WaitForSecondsRealtime(5f);
+            Say("the player is still running 5 s after it was asked to quit");
+        }
+
+        /// <summary><c>--movie-fill-pool=S</c> (lane B226's experiment): from <paramref name="began"/> for S seconds (or until
+        /// the check ends) the thread pool is kept busy the way other blocking work keeps it: blocking tasks are queued until
+        /// <see cref="FillBusy"/> run at once, more than the pool has threads (each worker it has, and each it adds while it
+        /// is filled, takes one and stands on it), and <see cref="FillBacklog"/> more wait in its queue, so anything asked of
+        /// the pool then waits until the check lets them go. The pool's own count of free workers does not size it: that is
+        /// the most it may have less its busy threads, some 1550 with the fill on, where it had some 50 (the first fill
+        /// queued a task for each of them, a million and a half in 20 s).</summary>
         private IEnumerator FillPool(float seconds, double began)
         {
-            using var go = new ManualResetEventSlim(false);
-            int queued = 0, begunCount = 0, mostWaiting = 0;
+            // never disposed: a task that begins after this ended stands on the event until it is set, and a disposed one throws
+            var go = new ManualResetEventSlim(false);
+            int queued = 0, begunCount = 0, endedCount = 0, mostRunning = 0, mostWaiting = 0;
             bool filling = true;
             var filler = new Thread(() =>
             {
                 while (filling)
                 {
                     int waiting = Volatile.Read(ref queued) - Volatile.Read(ref begunCount);
+                    int running = Volatile.Read(ref begunCount) - Volatile.Read(ref endedCount);
                     mostWaiting = Math.Max(mostWaiting, waiting);
-                    ThreadPool.GetAvailableThreads(out int free, out int _);
-                    for (int i = waiting; i < Math.Max(FillBacklog, waiting + free); i++)
+                    mostRunning = Math.Max(mostRunning, running);
+                    Volatile.Write(ref _poolHeld, running);
+                    for (int i = waiting; i < FillBusy + FillBacklog; i++)
                     {
                         Interlocked.Increment(ref queued);
-                        System.Threading.Tasks.Task.Run(() => { Interlocked.Increment(ref begunCount); go.Wait(); });
+                        System.Threading.Tasks.Task.Run(() => { Interlocked.Increment(ref begunCount); go.Wait(); Interlocked.Increment(ref endedCount); });
                     }
                     Thread.Sleep(20);
                 }
@@ -513,15 +546,17 @@ namespace FFXU.Runtime
             while ((now = Time.realtimeSinceStartupAsDouble) < began + seconds && !_finished) yield return null;
             filling = false;
             filler.Join();
-            // let go only once every task had begun: one that began after the event went would wait on a disposed one
             go.Set();
-            for (int k = 0; k < 500 && Volatile.Read(ref begunCount) < queued; k++) Thread.Sleep(10);
+            Volatile.Write(ref _poolHeld, 0);
             string when = _opened < 0 ? "before the movie opened" : $"{_opened - began:F2} s before the movie's open";
             Say($"the thread pool was filled for {now - began:F1} s, begun {when} and let go {(_opened < 0 ? "before it opened" : $"{now - _opened:F1} s after it")}: " +
-                $"{queued} blocking tasks, {begunCount} of them begun, at most {mostWaiting} waiting at once");
+                $"at most {mostRunning} of the pool's workers busy with it, at most {mostWaiting} of its tasks waiting at once");
         }
 
-        /// <summary><see cref="FillPool"/>: the blocking tasks kept waiting in the pool's queue.</summary>
+        /// <summary><see cref="FillPool"/>: the blocking tasks it keeps running at once (more than the pool has threads).</summary>
+        private const int FillBusy = 64;
+
+        /// <summary><see cref="FillPool"/>: the blocking tasks kept waiting in the pool's queue on top of those.</summary>
         private const int FillBacklog = 40;
 
         private void TakeFocus(GameHost host, ref float unfocus, string when)

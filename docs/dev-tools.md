@@ -121,17 +121,24 @@
   movie's name from its first second without one), a stock read is told slow from lost by its bytes (one that brought
   none for `MovieView.ImportLimit` s, 4, is ended and asked for once more; one that keeps bringing them is waited for),
   and the picture is watched after its first frame (no new frame for `MovieView.FrameStallLimit` s, 2, while nothing
-  holds it: the decoder is started again, and the movie ends 10 s after the frame stood). The faults, as the others
-  only in a run of this check: `--movie-import-delay=S` with S of 4 or more is the lost read; `--movie-slow-import=S`
+  holds it: the decoder is started again, and the movie ends 10 s after the frame stood; a pause, the movie's last frame
+  and a picture ahead of its sound do not count, and a seek in flight holds the watch for one seek's time, 1 s, since
+  the frame last stood and no longer: a decoder that answers none of the view's seeks is a stall too). The faults, as the
+  others only in a run of this check: `--movie-import-delay=S` with S of 4 or more is the lost read; `--movie-slow-import=S`
   one that brings its bytes slowly for S seconds; `--movie-stall-frame=S[:E]` makes the decoder give no new frame from
   S running seconds into the movie to E (to its end without E); `--movie-refuse-end` stands for a game that does not
   end the movie when the view asks (use it with a lost read); `--movie-fill-pool=S` (30) fills the thread pool from
-  the moment the save's room is up, before its movie opens (the stock file is asked for on a thread of its own: the
+  the moment the save's room is up, before its movie opens (every worker the pool has, and each it adds while filled,
+  stands on a blocking task, 40 more wait in its queue; the line at the end says how many workers that was: some 50,
+  where the pool's own count of free workers says some 1550; the stock file is asked for on a thread of its own: the
   picture must still come within 5 s), and `--movie-import-on-pool` with it asks for the file on that pool, as before
-  lane B223 (a read that brings nothing, ended by the limit); `--movie-shots=DIR` asks for pictures of the window
+  lane B223 (a read that brings nothing, ended by the limit; take S well past that, 40 or more, so the pool is still
+  filled when the movie ends); `--movie-shots=DIR` asks for pictures of the window
   while the still shows (`NAME-still-Card.png`, `NAME-still-Frame.png`), of the picture that follows it
   (`NAME-picture-after-the-still.png`) and, without a still, of the picture a second in (`NAME-picture.png`); the
-  check goes on meanwhile and fails if one of them is not on disk when it ends. With `--devsave=22` (its movie
+  check goes on meanwhile and fails if one of them is not on disk when it ends; `--movie-quit-after-picture=S` (0.1)
+  asks the player to quit S seconds after the movie's picture first showed and says so if it is still running 5 s
+  later (the first thread-pool fill of this check met a player that did not end there). With `--devsave=22` (its movie
   `LCI_us`) no route is needed; `--movie-skip=S` ends the runs that must be survived.
 - **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `DoubleTapAndWait`, `WaitUntil`) with real-time timeouts. A double tap of `\` therefore lands inside `DoubleTap.DefaultWindow` (0.35 s) across both slow 15 fps boxes (~267 ms) and fast 300 fps boxes (~97 ms). Lane B135 adds `SelfTestInput.ScanTapRetry` (update- and real-time-paced retries for DirectInput `TapUpdates` presses that may land during a menu fade-in, bounded by `SelfTestProgress`) and `SelfTestInput.SendPointer` (mouse hover via `PointerMoveEvent` matching `MenuList`, plus touch/mouse clicks), and makes `GameInput.TapUpdates` hitch-safe so an unpaused game-thread stall does not drop a held press or merge two queued presses. `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).
