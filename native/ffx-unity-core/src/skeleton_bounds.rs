@@ -112,7 +112,7 @@ fn hook(e: &mut Exec, args: &Args, next: Next) -> Ret {
 pub static VERIFY: crate::fast_verify::Stats = crate::fast_verify::Stats::new(
     "skeleton_bounds",
     [
-        "early_out", "full", "joints", "boxes", "nonfinite_out", "", "", "", "", "", "", "",
+        "early_out", "full", "joints", "boxes", "nonfinite_out", "", "", "", "", "", "", "", "", "", "", "",
     ],
 );
 

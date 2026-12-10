@@ -230,10 +230,11 @@ pub unsafe extern "C" fn ffxu_host_memory(g: *mut Game, buf: *mut c_char, cap: u
 /// Review of B195 (`cutscene-smooth`): the fast paths' verify counts, one line per fast path
 /// (`crate::fast_verify::Stats::line`), plus their fast and fallback call counts. Verify only runs
 /// with `FFXU_FAST_VERIFY=1` set before `ffxu_start` (the player's `--fast-paths-verify`); without
-/// it the checked counts stay 0. Needs no running game.
+/// it the checked counts stay 0. With `FFXU_FAST_VERIFY=plant` (B205, tests) a last line
+/// `calc_element_planted ...` counts the planted rare branches. Needs no running game.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_fast_paths_verify(buf: *mut c_char, cap: u32) -> i32 {
-    let text = format!(
+    let mut text = format!(
         "verify {}\n{} fast {} fallback {}\n{} fast {} fallback {}",
         u8::from(crate::fast_verify::enabled()),
         crate::skeleton_bounds::VERIFY.line(),
@@ -243,6 +244,11 @@ pub unsafe extern "C" fn ffxu_fast_paths_verify(buf: *mut c_char, cap: u32) -> i
         crate::calc_element::fast_calls(),
         crate::calc_element::fallback_calls(),
     );
+    // B205: with FFXU_FAST_VERIFY=plant, the planted rare branches' own line
+    if crate::fast_verify::plant() {
+        text.push('\n');
+        text.push_str(&crate::calc_element::plant::PLANTED.line());
+    }
     unsafe { write_text(buf, cap, &text) }
 }
 
