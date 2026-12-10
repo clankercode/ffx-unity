@@ -15,6 +15,14 @@
 //! game's per-update time step follows the wall clock, and under load (85-140 on 32 cores) the control run
 //! differed from the first event, or off differed from on at event 20 with on == control.
 //! `FFXU_BATTLE_AB_REAL_CLOCK=1` gives the real-clock runs back.
+//!
+//! Lane B228 (what this test does not prove): the recorded events never read the bytes the fast paths write
+//! (bone matrices, bounds), so planted faults in those bytes still pass here (checked in B222's review: calc_element
+//! bone translation +50, skeleton bounds zeroed, calc_element skipped). This test proves the fast paths leave the
+//! battle's logic alone. Byte-equality is the B205 census's job (`tools/fast-paths-census.sh`,
+//! `fast_paths_census.rs`: every fast call run twice, bytes compared with the game's own function). The three faults
+//! above, planted and run through the census on save 7 + battle 6 (300 updates): 5658, 3863 and 5539 mismatches
+//! (unplanted: 0). A per-update CRC here would need a new native export for little more than the census gives.
 
 use std::ffi::{CStr, CString, c_char};
 use std::fmt::Write as _;
