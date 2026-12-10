@@ -1645,6 +1645,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Try F7, a 4:3 and an ultrawide window, and Japanese (known: some labels stay English there).
      Result:
 
+211. **Own cameras in cutscenes** (B221 fp-cutscene-lag, aaa55d2c).
+     - In a cutscene with many people (the Bevelle wedding hall, guad06), try First, Third and Free person: the
+       scene runs as smoothly as with the game's camera.
+     - Turn the view fast with the mouse in First person and in Free: nobody pops in late at the edge of the view.
+     - If a scene is slow again, send a bug report while it is slow and say which camera was on screen.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
