@@ -1578,6 +1578,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        filter look and work as in 117 in both looks. If anything differs, try it with `--no-fast-load` and note
        which one is wrong.
 
+202. **Faster room loads with cloth characters** (B209 load-prefetch, ea34f292).
+     - Walk into or load Bevelle bvyt09, Mushroom Rock Road kino07 and Mt. Gagazet mtgz00: each room change
+       freezes about a third shorter than in 119.
+     - Go through several room changes, open the Esc and Triangle menus and fight a battle: cloth, menus and music
+       are unchanged. If anything differs, try `--no-fast-load` (turns every load fix off) and note which is wrong.
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
