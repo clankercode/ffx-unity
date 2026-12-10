@@ -963,7 +963,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/`. Lanes B191-B201.
   1. the Free-camera census at 3440×1440 fails at random (3/7 runs with B208, 0/3 on 119): `w012#17 m1p0 off
      screen`, the cull's saved `entry.Root` disagrees with the census's root; diagnostic patch in
      `.scratch/landed/cloth-drape/review/census-miss-diagnostic.patch`;
-     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x);
+     → lane B218 `cloth-cull-root` (Opus, started 2026-12-10 14:5x). **Landed fc9ef384** (no owner check: a
+     self-test fix; Sonnet review: land with follow-ups, 1 fix 673626ea: the census also tests each culled
+     character against the camera's own frustum, so a wrong cull fails). Cause: in Free the game is held and the cull
+     kept the first drawn frame's root; now one off-screen decision a frame, from the root drawn that frame. Free
+     census 54/54 + 3/3 after review, ClothCull 87/87, sweep 3/3 exact, cost flat. Left: the Third census failed
+     "no shown character's cloth in its bind pose" in 2 of ~55 runs (both slow runs, not since); a committed
+     diagnostic names the surface next time;
   2. 9 parts stay pinned at their bone (c104, c107); c007 barely beats bind (3.30 vs 3.56);
   3. `native.sh install` is really `install-unity`, and `native.sh test` skips ffx-import;
   4. the ModelParams cache is never cleared; `StitchSeams` is O(n²).
