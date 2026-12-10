@@ -146,6 +146,8 @@ namespace FFXU.Runtime.Looks.Foliage
         private static readonly bool MainThreadMeshRead = BuildFlavor.IsDev && GameSettings.Arg("foliage-mesh-read") == "main";
         /// <summary>Lane B215, dev builds: <c>--foliage-verify-mesh-read</c> copies every mesh the old way too and logs whether the worker's differs.</summary>
         private static readonly bool VerifyMeshRead = BuildFlavor.IsDev && GameSettings.Flag("foliage-verify-mesh-read");
+        // Lane B215, dev builds (--foliage-gc-watch): a spinning thread measures the collector's stops during a set-up
+        private static readonly bool GcWatch = BuildFlavor.IsDev && GameSettings.Flag("foliage-gc-watch");
         /// <summary>
         /// Lane B215: set-ups cancelled while their worker still read mesh snapshots. Unity releases a snapshot only
         /// on the main thread (<see cref="FoliageMeshCopy.Release"/>), so the next <see cref="Tick"/> after each of
@@ -1009,10 +1011,43 @@ namespace FFXU.Runtime.Looks.Foliage
             // collection (GC.CollectionCount; the Mono player counts every collection).
             public double WorkerMeshReadMs;
             public int Snapshots;
+            // The process's bytes allocated while each step ran (AllocCounter is process-wide: a step that ends while the
+            // worker runs carries the worker's too, and StepBytesWithWorker names those), the main thread's ms releasing
+            // the snapshots, and (with --foliage-gc-watch) the collector's stops from the begin to the reveal.
+            public const long MinStepBytes = 64 * 1024;
+            public readonly Dictionary<string, long> StepBytes = new Dictionary<string, long>(StringComparer.Ordinal);
+            public readonly HashSet<string> StepBytesWithWorker = new HashSet<string>(StringComparer.Ordinal);
+            public long AllocMark = Allocation.AllocCounter.Unavailable;
+            public volatile bool WorkerRunning;
+            public double ReleaseMs;
+            public bool GcWatchEnd;
+            public int GcPauses, GcOtherStalls;
+            public double GcPauseMs, GcLongestMs;
             public int CollectionsAtStep, GcSteps;
-            public double GcStepMs;
             public readonly List<string> GcStepTags = new List<string>();
             public const int MaxGcStepTags = 8;
+
+            /// <summary>Main thread. Starts the collector watch (dev builds with <c>--foliage-gc-watch</c> only).</summary>
+            public void BeginGcWatch()
+            {
+                if (GcWatch) Allocation.GcPauseWatch.Start();
+            }
+
+            /// <summary>
+            /// Main thread. Ends the collector watch and keeps its stops: every set-up that began one ends it here,
+            /// revealed or cancelled, so no spinner outlives its set-up.
+            /// </summary>
+            public void EndGcWatch()
+            {
+                if (!GcWatch) return;
+                var stops = Allocation.GcPauseWatch.Read();
+                GcPauses = stops.Pauses;
+                GcPauseMs = stops.TotalMs;
+                GcLongestMs = stops.LongestMs;
+                GcOtherStalls = stops.OtherStalls;
+                GcWatchEnd = true;
+                Allocation.GcPauseWatch.Stop();
+            }
 
             /// <summary>
             /// Adds the time since <paramref name="fromTicks"/> to <paramref name="step"/>. A step may time its parts
@@ -1023,10 +1058,17 @@ namespace FFXU.Runtime.Looks.Foliage
                 double ms = (Stopwatch.GetTimestamp() - fromTicks) * 1000.0 / Stopwatch.Frequency;
                 if (StepMs.TryGetValue(step, out double sum)) StepMs[step] = sum + ms;
                 else { StepMs[step] = ms; StepOrder.Add(step); }
+                long allocated = Allocation.AllocCounter.TotalBytes();
+                if (allocated >= AllocMark)
+                {
+                    StepBytes.TryGetValue(step, out long sumBytes);
+                    StepBytes[step] = sumBytes + (allocated - AllocMark);
+                    if (WorkerRunning) StepBytesWithWorker.Add(step);
+                }
+                AllocMark = allocated;
                 int collections = GC.CollectionCount(0);
                 if (collections == CollectionsAtStep) return;
                 GcSteps++;
-                GcStepMs += ms;
                 if (GcStepTags.Count < MaxGcStepTags) GcStepTags.Add(step + " " + FormattableString.Invariant($"{ms:F1}"));
                 CollectionsAtStep = collections;
             }
@@ -1094,10 +1136,12 @@ namespace FFXU.Runtime.Looks.Foliage
             /// <summary>Main thread. Releases every mesh snapshot still held, read or not (the worker has ended, or never ran).</summary>
             public void DisposeSnapshots()
             {
+                long began = Stopwatch.GetTimestamp();
                 foreach (var kv in MeshCache)
                 {
                     kv.Value.Release();
                 }
+                ReleaseMs += (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
             }
 
             /// <summary>
@@ -1106,10 +1150,12 @@ namespace FFXU.Runtime.Looks.Foliage
             /// </summary>
             public void ReleaseReadSnapshots()
             {
+                long began = Stopwatch.GetTimestamp();
                 foreach (var kv in MeshCache)
                 {
                     if (kv.Value.ByWorker) kv.Value.Release();
                 }
+                ReleaseMs += (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
             }
         }
 
@@ -1133,6 +1179,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _setupGen++;
             if (_setup != null)
             {
+                _setup.EndGcWatch();
                 _setup.DisposeStaged(keepCommitted: false);
                 _setup = null;
             }
@@ -1216,6 +1263,8 @@ namespace FFXU.Runtime.Looks.Foliage
 
             // Fold BeginRoom's header cost into Frame 0's budget and max-frame accounting.
             setup.PendingFrameMs = (Stopwatch.GetTimestamp() - frameStart) * 1000.0 / Stopwatch.Frequency;
+            setup.AllocMark = Allocation.AllocCounter.TotalBytes();
+            setup.BeginGcWatch();
             setup.AddMs("Begin", frameStart);
             setup.AllocStart = Allocation.AllocCounter.TotalBytes();
             setup.Collections = GcCollections();
@@ -1256,6 +1305,7 @@ namespace FFXU.Runtime.Looks.Foliage
             long frameStart = Stopwatch.GetTimestamp();
             double baseMs = setup.PendingFrameMs;
             setup.PendingFrameMs = 0;
+            setup.AllocMark = Allocation.AllocCounter.TotalBytes();
             // lane B141: under a reveal hold nothing of the room is seen, so a frame may take a little more (still spread)
             double budget = _revealHold.Holding ? CoveredBudgetMs : FoliageBudgetSplitter.DefaultBudgetMs;
             double ElapsedMs() => baseMs + (Stopwatch.GetTimestamp() - frameStart) * 1000.0 / Stopwatch.Frequency;
@@ -1638,6 +1688,7 @@ namespace FFXU.Runtime.Looks.Foliage
             {
                 long began = Stopwatch.GetTimestamp();
                 long bytes = Allocation.AllocCounter.TotalBytes();
+                setup.WorkerRunning = true;
                 try
                 {
                     // Lane B215: the mesh copies first, on this thread (the main thread releases each snapshot once read)
@@ -1648,6 +1699,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     setup.WorkerMs = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
                     setup.WorkerBytes = Allocation.AllocCounter.Since(bytes);
+                    setup.WorkerRunning = false;
                 }
             }, ct);
             setup.Phase = SetupPhase.WorkerCompute;
@@ -2567,6 +2619,7 @@ namespace FFXU.Runtime.Looks.Foliage
 
         private void CompleteEmptySetup(RoomSetup setup)
         {
+            setup.EndGcWatch();
             setup.DisposeStaged(keepCommitted: false);
             _setup = null;
             Ready = true;
@@ -2641,6 +2694,7 @@ namespace FFXU.Runtime.Looks.Foliage
             _setup = null;
 
             double walkMs = _moss?.WalkFieldUploadMs ?? 0;
+            setup.EndGcWatch();
             Debug.Log($"ffx foliage: {_room} ({_applied}, {RoomBiome}): {Plants} plant part(s), {PlantTriangles} triangles [{Census}]; "
                 + $"{_ground.Count} grassy ground part(s), {Blades} blade(s), "
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.TallTufts ?? 0)} tall-tuft(s) + {(_cover?.Clovers ?? 0)} clover(s), "
@@ -2658,11 +2712,12 @@ namespace FFXU.Runtime.Looks.Foliage
         }
 
         /// <summary>
-        /// Lane B215: the set-up's main-thread ms by step, each without the parts it timed itself (0.05 ms and up;
-        /// "unattributed" is what no step timed: the splitter's polling and any pause the thread took between steps),
-        /// then what ran elsewhere: the worker's wall time, bytes and mesh copies, the process's bytes and
-        /// collections from the begin to the reveal and the steps a collection began in, the longest set-up frames,
-        /// and the last room's teardown.
+        /// Lane B215: the set-up's main-thread ms by step, each without the parts it timed itself (0.05 ms and up),
+        /// with the process's bytes allocated meanwhile (64 KB and up), then "unattributed", what no step timed (the
+        /// splitter's polling and any pause the thread took between steps); the snapshots' release; what ran
+        /// elsewhere: the worker's wall time, bytes and mesh copies, the process's bytes and collections from the
+        /// begin to the reveal, the collector's stops (with <c>--foliage-gc-watch</c>) and the steps after which a
+        /// collection was noticed, the longest set-up frames, and the last room's teardown. Stopwatch reads only.
         /// </summary>
         private string SetupBreakdown(RoomSetup setup)
         {
@@ -2674,8 +2729,16 @@ namespace FFXU.Runtime.Looks.Foliage
                 double own = setup.StepMs[step] - PartsMs(setup, step);
                 known += own;
                 AppendStep(text, step, own);
+                if (setup.StepBytes.TryGetValue(step, out long bytes) && bytes >= RoomSetup.MinStepBytes)
+                {
+                    text.Append(" (").Append(Allocation.AllocCounter.FormatBytes(bytes).Replace(" B", ""));
+                    if (setup.StepBytesWithWorker.Contains(step)) text.Append(" with the worker's");
+                    text.Append(')');
+                }
             }
             AppendStep(text, "unattributed", Math.Max(0.0, setup.MainThreadMs - known));
+            if (setup.Snapshots > 0)
+                text.Append("; the snapshots were released in ").Append(FormattableString.Invariant($"{setup.ReleaseMs:F1} ms"));
             text.Append("; worker ").Append(FormattableString.Invariant($"{setup.WorkerMs:F1} ms"))
                 .Append(" and ").Append(Allocation.AllocCounter.FormatBytes(setup.WorkerBytes))
                 .Append(" on its thread");
@@ -2687,9 +2750,15 @@ namespace FFXU.Runtime.Looks.Foliage
             if (allocated >= 0)
                 text.Append("; the process allocated ").Append(Allocation.AllocCounter.FormatBytes(allocated))
                     .Append(" and collected ").Append(setup.CollectionsEnd - setup.Collections).Append(" time(s) meanwhile");
+            if (setup.GcWatchEnd)
+            {
+                text.Append("; the collector stopped the process ").Append(setup.GcPauses).Append(" time(s) for ")
+                    .Append(FormattableString.Invariant($"{setup.GcPauseMs:F1} ms (longest {setup.GcLongestMs:F1} ms)"));
+                if (setup.GcOtherStalls > 0)
+                    text.Append(" and ").Append(setup.GcOtherStalls).Append(" stall(s) had another cause");
+            }
             if (setup.GcSteps > 0)
-                text.Append("; a collection began in ").Append(setup.GcSteps).Append(" step(s), ")
-                    .Append(FormattableString.Invariant($"{setup.GcStepMs:F1}")).Append(" ms of them: ")
+                text.Append("; a collection was noticed after ").Append(setup.GcSteps).Append(" step(s): ")
                     .Append(string.Join("; ", setup.GcStepTags));
             if (setup.SlowFrames.Count > 0)
             {
