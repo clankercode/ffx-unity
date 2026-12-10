@@ -63,5 +63,7 @@ int ffxu_c_smoke(void) {
     if (ffxu_char_rename_catalog(NULL, &rcat) != 0 || rcat.ptr != NULL || rcat.len != 0) return 29;
     if (ffxu_char_rename_catalog(NULL, NULL) != 0) return 30;
     if (ffxu_char_rename_apply(NULL, 0, "Tidus", buf, sizeof buf) >= 0 || !*buf) return 31;
+    /* review B208: cloth params take the game handle first (as the header says); a NULL name is refused */
+    if (ffxu_classic_cloth_params(NULL, NULL, buf, sizeof buf) >= 0 || !*buf) return 32;
     return 0;
 }
