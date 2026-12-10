@@ -47,16 +47,21 @@ namespace FFXU.Runtime.UI
         private FontAsset _textFont;
         private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
-        // lane B184 (subtitle-look): the semibold face of the game's subtitles and other bare lines (MessageView), with its
-        // own CJK fallbacks (bold faces first, then the regular ones), so a Japanese line keeps its glyphs and its weight
+        // lane B184 (subtitle-look): the semibold face with its own CJK fallbacks (bold faces first, then the regular
+        // ones), so a Japanese line keeps its glyphs and its weight. Since lane B200 bare lines are drawn in Lato Bold
+        // (in both looks, lane B216): this is what they fall back to when the bold face is missing.
         private FontAsset _subtitleFont;
         private readonly List<FontAsset> _subtitleFallbacks = new();
-        /// <summary>Lane B184: the subtitle face (Lato Semibold) for bare lines; Null (inherit Lato Regular) when missing.</summary>
+        /// <summary>
+        /// Lane B184: the fallback of the subtitle face (Lato Semibold, for bare lines when Lato Bold is missing);
+        /// Null (inherit Lato Regular) when missing.
+        /// </summary>
         internal StyleFontDefinition SubtitleFont { get; private set; } = new StyleFontDefinition(StyleKeyword.Null);
-        // lane B200 (subtitle-weight): the heavier face of the Remastered bare lines (Lato Bold), on the same CJK fallbacks
+        // lane B200 (subtitle-weight): the face of every bare line (Lato Bold), on the same CJK fallbacks
         private FontAsset _subtitleBoldFont;
         /// <summary>
-        /// Lane B200: the Remastered subtitle face (Lato Bold) for bare lines; <see cref="SubtitleFont"/> when it is missing.
+        /// Lane B200: the subtitle face (Lato Bold) for bare lines, in both looks (lane B216); <see cref="SubtitleFont"/>
+        /// when it is missing.
         /// </summary>
         internal StyleFontDefinition SubtitleBoldFont { get; private set; } = new StyleFontDefinition(StyleKeyword.Null);
         /// <summary>Tests (review of B200): pins subtitle font definitions without running Awake.</summary>
@@ -1120,7 +1125,7 @@ namespace FFXU.Runtime.UI
                 RoomMap.MapView.StillSize = null;
                 RoomMap.MapView.StillScale = null;
             }
-            Messages?.Dispose(); // lane B154: the band's look listener
+            // (the message view has nothing to release since lane B216: it no longer follows the look)
             Cloister?.Dispose();
             _fieldBackdrop?.Dispose();
             Pause?.Dispose();
