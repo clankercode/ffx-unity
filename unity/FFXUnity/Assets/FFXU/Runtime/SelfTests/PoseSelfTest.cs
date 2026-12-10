@@ -101,6 +101,8 @@ namespace FFXU.Runtime
         private bool _sizeCheck;
         private readonly HashSet<string> _sized = new();
         private readonly List<string> _sizeFails = new();
+        /// <summary>Lane B227: hair submeshes of the close-up model that still cast (0 unless the hair's cast state is wrong).</summary>
+        private int _hairStillCasting;
         private double _nextSize;
         // lane B160: --pose-spikes=S, the census of monsters' bones that jump out and back for a frame
         private float _spikes;
@@ -581,15 +583,25 @@ namespace FFXU.Runtime
                 {
                     if (part.Renderer == null || !part.Renderer.enabled || part.Renderer.sharedMaterials.Length == 0) continue;
                     var sb = new System.Text.StringBuilder(160);
-                    foreach (var m in part.Renderer.sharedMaterials)
+                    // lane B227: the hair submeshes say so and print their real cast state (the material's caster pass and
+                    // the renderer's mode); the run fails when a hair submesh still casts
+                    bool rendererCasts = part.Renderer.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.On;
+                    int[]? hairSubs = ReferenceEquals(model.HairRenderer, part.Renderer) && model.HairInfo != null ? model.HairInfo.HairSubmeshes : null;
+                    var materials = part.Renderer.sharedMaterials;
+                    for (int i = 0; i < materials.Length; i++)
                     {
+                        var m = materials[i];
                         if (m == null) { sb.Append(" [null]"); continue; }
                         float src = m.HasProperty(srcId) ? m.GetFloat(srcId) : -1, dst = m.HasProperty(dstId) ? m.GetFloat(dstId) : -1;
                         float cut = m.HasProperty(cutId) ? m.GetFloat(cutId) : -1;
+                        bool hair = hairSubs != null && Array.IndexOf(hairSubs, i) >= 0;
+                        bool casts = rendererCasts && m.GetShaderPassEnabled("ShadowCaster");
+                        if (hair && casts) _hairStillCasting++;
                         sb.Append($" [{m.shader.name} b={src:0}/{dst:0} cut={cut:F2} q{m.renderQueue}")
-                          .Append(m.IsKeywordEnabled("FFX_CHAR_GLASS") ? " GLASS" : "").Append(m.GetShaderPassEnabled("ShadowCaster") ? " casts" : "").Append(']');
+                          .Append(m.IsKeywordEnabled("FFX_CHAR_GLASS") ? " GLASS" : "")
+                          .Append(hair ? (casts ? " HAIR casts" : " HAIR no cast") : casts ? " casts" : "").Append(']');
                     }
-                    Debug.Log($"ffx pose: close-up materials {a.Model}: {sb}");
+                    Debug.Log($"ffx pose: close-up materials {a.Model}: {sb} (renderer {(rendererCasts ? "casts" : "does not cast")})");
                 }
                 StartCoroutine(CloseUpShots(world, head, facing, distance, $"closeup-{a.Model}-{++_shots:00}", s.Update));
                 return;
@@ -1185,6 +1197,8 @@ namespace FFXU.Runtime
                 else if (_sized.Count == 0) { pass = false; why += "; no monster or aeon was measured"; }
                 else why += $"; sizes match for {string.Join(", ", _sized)}";
             }
+            if (pass && _hairStillCasting > 0 && !Looks.ShadowSettings.CastsCard(true, true))
+            { pass = false; why += $"; hair submeshes still cast shadows: {_hairStillCasting}"; }
             _finish = true;
             _actorTrace?.Dispose(); _actorTrace = null;
             Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");

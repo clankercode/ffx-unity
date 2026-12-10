@@ -403,5 +403,18 @@ namespace FFXU.Tests.EditMode
             Assert.That(stacked, Is.GreaterThan(0), "the census sees stacked cards");
             Assert.That(stackedById["c102"], Is.GreaterThan(0), "HD Yuna, the reported model, has cards on a ledge");
         }
+        [Test]
+        public void HairMaterialsAreFoundBySubmeshNotByIndex()
+        {
+            // Lane B227: hair is known per submesh, materials are cached per glTF material index, and on HD Yuna submesh i
+            // draws material i - 1 from submesh 1 on (submeshes 0 and 1 share material 0): a submesh index read as a
+            // material index turned casting off on the wrong submeshes.
+            int[] yuna = { 0, 0, 1, 2, 3, 4, 5 };
+            Assert.That(FFXU.Runtime.ClassicLibrary.Asset.HairMaterialsOf(new[] { 0, 1 }, yuna), Is.EqualTo(new[] { 0 }));
+            Assert.That(FFXU.Runtime.ClassicLibrary.Asset.HairMaterialsOf(new[] { 3, 5, 2 }, yuna), Is.EqualTo(new[] { 2, 4, 1 }));
+            Assert.That(FFXU.Runtime.ClassicLibrary.Asset.HairMaterialsOf(new[] { 3, 7 }, yuna), Is.EqualTo(new[] { 2 }), "a submesh with no slot is skipped");
+            Assert.That(FFXU.Runtime.ClassicLibrary.Asset.HairMaterialsOf(new[] { 2 }, new[] { -1, -1, -1 }), Is.Empty, "no material: none");
+        }
+
     }
 }
