@@ -69,7 +69,14 @@ already mirrored and must not be converted again.
 
 `ImportMovie` extracts a named stock WebM to the classic cache on a worker,
 without using the live game handle; its task faults with the native reason
-(library not open, invalid name, not in the archive). `RequestMovieSkip`
+(library not open, invalid name, not in the archive). `ImportMovieWatched`
+(lane B226) is the same read under a number of `NextMovieAsk`: `MovieRead`
+tells how it goes on (bytes read and of how many, block by block, 64 KiB at a
+time; whole at once for a file already in the cache) and `CancelMovieRead`
+ends it, after which its ask fails with "cancelled". A watched ask for a movie
+another watched ask is still reading fails at once ("already being read").
+`MovieRead` also tells how many stock movie reads are going on and the most
+there have been at once. `RequestMovieSkip`
 takes the movie's player and open (`MovieEvent.seq`): from the call the
 movie's sound is silenced and its queued mix dropped, and the game thread
 runs the game's own armed-skip writes once the movie has shown frame 2 (the
