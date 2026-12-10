@@ -59,6 +59,20 @@ and show it for about 1.5 s. Ctrl+Shift+Right skips a playing movie (via
 (×8) with a "Skipping…" notice until control returns, restoring the player's
 previous speed without overwriting saved settings; it stops before choices,
 name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
+A speed chosen by hand while it runs (the operations menu's Speed row, a
+mod's speed request, the developer panel's field) stays when the skip ends:
+those three tell the skip (`PauseView.NoteHandPickedSpeed`). While the window
+is unfocused the skip holds (lane B215): nothing reaches the game then (B34
+and B61 keep it running), so the player's speed stands in, the notice says
+the skip waits, and the skip's speed and its Confirm taps return with the
+focus.
+The tutorial stall stop (10 s without a change in the tutorial's state) counts
+the running event's frame only while no window is open: the frame goes up every
+update an event runs, so with a window open only the state counts, and a
+tutorial line that never advances stops the skip (lane B215). The state is the
+map, the story, the running event's name, the menus, the grid, and every open
+window's state, mode, flags, choice, pick and text bytes; a closed window is no
+state. It is the same key the self-test's stall check uses (lane B213).
 
 ### The PC menu (lane B7)
 
