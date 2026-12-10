@@ -49,6 +49,27 @@ namespace FFXU.Runtime
         /// </summary>
         [Obsolete("Read Looks.LiveLook.Classic (the live look) or Looks.LiveLook.ClassicOnly (pinned Classic) - lane B67")]
         public static bool ForceClassic => Looks.LiveLook.Classic;
+        /// <summary>
+        /// Lane B206's native load-stall hooks (<c>load_stalls.rs</c>) read <c>FFXU_FAST_LOAD</c> and
+        /// <c>FFXU_FAST_LOAD_VERIFY</c> once when the game starts. A player can't be given environment variables
+        /// through <c>tools/xleft.sh</c> or a desktop launcher, so <c>--no-fast-load</c> turns the hooks off (the
+        /// game's own load path, as before B206) and <c>--fast-load-verify</c> runs each covered fast path and then
+        /// the game's, compares and keeps the game's ("ffxu load-stalls VERIFY" lines). The pairs to set; empty
+        /// when neither flag is given (the hooks' default: on, no verify).
+        /// </summary>
+        internal static (string Name, string Value)[] FastLoadEnv(string[] args)
+        {
+            bool off = HasFlag(args, "no-fast-load");
+            bool verify = HasFlag(args, "fast-load-verify");
+            if (off && verify) return new[] { ("FFXU_FAST_LOAD", "0"), ("FFXU_FAST_LOAD_VERIFY", "1") };
+            if (off) return new[] { ("FFXU_FAST_LOAD", "0") };
+            if (verify) return new[] { ("FFXU_FAST_LOAD_VERIFY", "1") };
+            return Array.Empty<(string, string)>();
+        }
+
+        /// <summary><see cref="FastLoadEnv(string[])"/> for this process's command line.</summary>
+        internal static (string Name, string Value)[] FastLoadEnv() => FastLoadEnv(Args);
+
         public static int Int(string name, int fallback) => int.TryParse(Arg(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
         /// <summary>The languages <c>GameSetting.ini</c>'s <c>Language=</c> takes (the game's key table).</summary>
