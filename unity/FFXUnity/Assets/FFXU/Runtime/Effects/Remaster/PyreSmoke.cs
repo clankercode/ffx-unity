@@ -915,6 +915,8 @@ namespace FFXU.Runtime.Effects.Remaster
         // is ~41 s of a fly's age, of z ~300 s of time), so a frame differs from ffxu-dev's only far along those axes.
         private static void EnsureLookupTextures()
         {
+            if (s_noiseTex != null && s_palTex != null) return;
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             if (s_noiseTex == null)
             {
                 var tex = new Texture3D(NoiseW, NoiseH, NoiseD, GraphicsFormat.R16G16_UNorm, TextureCreationFlags.None)
@@ -965,7 +967,21 @@ namespace FFXU.Runtime.Effects.Remaster
                 pal.Apply(false, true);
                 s_palTex = pal;
             }
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Debug.Log($"ffxu pyre-smoke: noise and palette baked in {ms:F1} ms (once a run)");
         }
+
+#if UNITY_EDITOR
+        // Review of B210: the textures are HideAndDontSave statics, so a domain reload in the editor (each test run,
+        // each script change) dropped the reference and left 1.1 MB behind. A player frees them at quit.
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void FreeLookupTexturesOnReload() => UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += () =>
+        {
+            if (s_noiseTex != null) UnityEngine.Object.DestroyImmediate(s_noiseTex);
+            if (s_palTex != null) UnityEngine.Object.DestroyImmediate(s_palTex);
+            s_noiseTex = null; s_palTex = null;
+        };
+#endif
 
         private void Hook()
         {
