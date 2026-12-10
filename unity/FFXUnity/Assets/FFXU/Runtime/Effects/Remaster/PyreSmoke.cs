@@ -1418,27 +1418,20 @@ namespace FFXU.Runtime.Effects.Remaster
                 _side[i] = mSqr > 1e-8f ? mean * (1f / Mathf.Sqrt(mSqr)) : here;
                 before = here;
             }
-            float kPrev = 0f, kCur = PyreSmokeMath.RibbonTrimScale(Mathf.Clamp01((age - _ages[0]) * invHistory), _lights[0]);
             for (int i = 0; i < n; i++)
             {
-                float kNext = i + 1 < n
-                    ? PyreSmokeMath.RibbonTrimScale(Mathf.Clamp01((age - _ages[i + 1]) * invHistory), _lights[i + 1])
-                    : 0f;
-                float kSafe = PyreSmokeMath.MaxF(kPrev, PyreSmokeMath.MaxF(kCur, kNext));
-                kPrev = kCur; kCur = kNext;
-
                 var p = _trail[i];
                 var view = p - eyeAt;
                 float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
                 // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
                 float half = Mathf.Max(_half[i], (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist);
-                float trimHalf = half * kSafe;
                 var side = _side[i];
                 float light = _lights[i];
-                // across given times the full half-width (trimmed to trimHalf where fade*edges >= 0.004; the shader
-                // divides by b.w = full half, preserving exact across everywhere inside the visible support)
-                var a = new Vector4(-trimHalf, share, _ages[i], 0);
+                // across given times the half-width (the shader divides by the interpolated half-width): each piece
+                // of ribbon is a trapezoid, and across interpolated alone kinks at its triangles' diagonal, a saw-tooth
+                // at every trail point
+                var a = new Vector4(-half, share, _ages[i], 0);
                 var bb = new Vector4(hue, seed, light, half);
                 // the age the trail spans per world unit here, as the camera sees it (from the neighbouring points,
                 // across the view: a trail running toward the camera packs much more age into a pixel, and its
@@ -1451,9 +1444,9 @@ namespace FFXU.Runtime.Effects.Remaster
                     : delta.magnitude;
                 float ageSpan = Mathf.Abs(_ages[i0] - _ages[i1]);
                 var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), 0f);
-                _vertices[_vertexCount++] = new Vertex { Position = p - side * trimHalf, A = a, B = bb, C = cc };
-                a.x = trimHalf;
-                _vertices[_vertexCount++] = new Vertex { Position = p + side * trimHalf, A = a, B = bb, C = cc };
+                _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
+                a.x = half;
+                _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
             }
             for (int i = 0; i < n - 1; i++)
             {

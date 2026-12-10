@@ -644,24 +644,15 @@ namespace FFXU.Runtime.Effects.Remaster
                     Side[sb + i] = mSqr > 1e-8f ? mean * (1f / math.sqrt(mSqr)) : here;
                     before = here;
                 }
-                // the trim at each point covers both pieces it bounds (review fix: its neighbours on both sides)
-                float kPrev = 0f, kCur = RibbonTrimScale(Clamp01((age - Ages[sb]) * invHistory), Lights[sb]);
                 for (int i = 0; i < n; i++)
                 {
-                    float kNext = i + 1 < n
-                        ? RibbonTrimScale(Clamp01((age - Ages[sb + i + 1]) * invHistory), Lights[sb + i + 1])
-                        : 0f;
-                    float kSafe = MaxF(kPrev, MaxF(kCur, kNext));
-                    kPrev = kCur; kCur = kNext;
-
                     float3 p = Trail[sb + i];
                     float3 view = p - EyeAt;
                     float share = Clamp01((age - Ages[sb + i]) * invHistory);
                     float dist = MaxF(0.5f, math.dot(view, Forward));
                     float half = MaxF(Half[sb + i], (minPxHead + minPxTail * math.sqrt(share)) * dist * PxPerDist);
-                    float trimHalf = half * kSafe;
                     float3 side = Side[sb + i];
-                    var a = new Vector4(-trimHalf, share, Ages[sb + i], 0);
+                    var a = new Vector4(-half, share, Ages[sb + i], 0);
                     var bb = new Vector4(hue, seed, Lights[sb + i], half);
                     int i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
                     float3 delta = Trail[sb + i0] - Trail[sb + i1];
@@ -671,9 +662,9 @@ namespace FFXU.Runtime.Effects.Remaster
                         : math.length(delta);
                     float ageSpan = math.abs(Ages[sb + i0] - Ages[sb + i1]);
                     var cc = new Vector2(ageSpan / MaxF(span, 1e-4f * (1f + ageSpan)), 0f);
-                    Scratch[vb + 2 * i] = new Vertex { Position = p - side * trimHalf, A = a, B = bb, C = cc };
-                    a.x = trimHalf;
-                    Scratch[vb + 2 * i + 1] = new Vertex { Position = p + side * trimHalf, A = a, B = bb, C = cc };
+                    Scratch[vb + 2 * i] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
+                    a.x = half;
+                    Scratch[vb + 2 * i + 1] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
                 }
             }
         }
@@ -781,30 +772,6 @@ namespace FFXU.Runtime.Effects.Remaster
             float mag = math.length(v);
             return mag > 1E-05f ? v / mag : float3.zero;
         }
-        /// <summary>The ribbon's shader cut-off: FfxuPyreSmoke.shader FragSmoke returns nothing where fade * edges is below it.</summary>
-        internal const float RibbonCutoff = 0.004f;
-
-        /// <summary>
-        /// Lane B210 (review fix): the share of a ribbon's half-width the shader can light, so the quad can stop there.
-        /// FragSmoke returns 0 where fade * edges &lt; <see cref="RibbonCutoff"/>, edges = smoothstep(1, 0.25, |across|)^2,
-        /// and every term it draws is behind that test, so trimming to where edges = cutoff / fade changes no pixel.
-        /// Conservative: fade from an upper bound (x^0.95 &lt;= x + 0.019 on [0, 1]) and smoothstep's t from 3t^2 &gt;= it,
-        /// so the edge returned is never inside the true one. 0 when no part of the ribbon passes (fade &lt;= cutoff).
-        /// The review replaced the lane's 0.012 cut-off and 0.74 cap: filaments reach ~15 before the fe multiply, so
-        /// those cut light of up to ~15/255 at the ribbon's sides.
-        /// </summary>
-        internal static float RibbonTrimScale(float share, float light)
-        {
-            float oneMinus = Clamp01(1f - share);
-            float fade = (oneMinus > 0f ? oneMinus + 0.019f : 0f) * Clamp01(share * 40f + 0.25f) * light;
-            if (!(fade > RibbonCutoff)) return 0f;
-            float s = math.sqrt(RibbonCutoff / fade);   // the smoothstep value at the edge
-            if (s >= 1f) return 0f;
-            float t = math.sqrt(s * (1f / 3f));           // <= the true t: 3t^2 - 2t^3 <= 3t^2
-            float k = 1f - 0.75f * t;
-            return k > 1f ? 1f : k < 0f ? 0f : k;
-        }
-
         /// <summary>
         /// Light quads (FragLight): past <see cref="LightQuadReach"/> px of 540 from the centre every term but the level
         /// streak is under 0.25/255 (the corona, exp(-r/6) * 0.18 at r = 36 / 1.1, is 7.7e-4), so the quad's height stops
