@@ -299,6 +299,17 @@ static VERIFY_MISMATCHES: AtomicU64 = AtomicU64::new(0);
 static POLL_SKIPPED: AtomicU64 = AtomicU64::new(0);
 static POLL_SOUND_DIFFERS: AtomicU64 = AtomicU64::new(0);
 static POLL_CALLBACK_DIFFERS: AtomicU64 = AtomicU64::new(0);
+static QUIT_REPORTED: AtomicBool = AtomicBool::new(false);
+
+fn reset_session_counters() {
+    C_MENU_LATCHED.store(0, Ordering::Relaxed);
+    VERIFY_CALLS.store(0, Ordering::Relaxed);
+    VERIFY_MISMATCHES.store(0, Ordering::Relaxed);
+    POLL_SKIPPED.store(0, Ordering::Relaxed);
+    POLL_SOUND_DIFFERS.store(0, Ordering::Relaxed);
+    POLL_CALLBACK_DIFFERS.store(0, Ordering::Relaxed);
+    QUIT_REPORTED.store(false, Ordering::Relaxed);
+}
 
 /// Registers the load-stall optimizations (and optional trace hooks) on `table`.
 pub fn register(table: &mut Table) {
@@ -308,6 +319,7 @@ pub fn register(table: &mut Table) {
     FAST_ENABLED.store(fast, Ordering::Relaxed);
     VERIFY_ENABLED.store(verify, Ordering::Relaxed);
     TRACE_ON.store(trace, Ordering::Relaxed);
+    reset_session_counters();
 
     if fast {
         for (addr, f) in [
@@ -418,13 +430,18 @@ pub fn verify_summary() -> Option<String> {
     ))
 }
 
+fn take_quit_summary() -> Option<String> {
+    let line = verify_summary()?;
+    if QUIT_REPORTED.swap(true, Ordering::Relaxed) {
+        return None;
+    }
+    Some(line)
+}
+
 /// Prints the verify summary once at quit whenever verify is on (lane B209; before only under
 /// `FFXU_LOAD_STALLS_TRACE=1`).
 pub fn report_at_quit() {
-    static DONE: AtomicBool = AtomicBool::new(false);
-    if let Some(line) = verify_summary()
-        && !DONE.swap(true, Ordering::Relaxed)
-    {
+    if let Some(line) = take_quit_summary() {
         eprintln!("{line}");
     }
 }
@@ -452,25 +469,57 @@ thread_local! {
     static POLL_STEP_CALLS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
 }
 
-/// Verify-only probe on `FfxFmod_soundLoop`: counts calls made inside the game's loading-screen step.
-fn probe_sound_loop(e: &mut Exec, args: &Args, next: Next) -> Ret {
+struct PollStepGuard {
+    prev_in: bool,
+    prev_calls: (u32, u32),
+}
+
+impl PollStepGuard {
+    fn enter() -> Self {
+        let prev_in = IN_POLL_STEP.with(|f| f.replace(true));
+        let prev_calls = POLL_STEP_CALLS.with(|c| c.replace((0, 0)));
+        Self { prev_in, prev_calls }
+    }
+
+    fn finish(self) -> (u32, u32) {
+        POLL_STEP_CALLS.with(Cell::get)
+    }
+}
+
+impl Drop for PollStepGuard {
+    fn drop(&mut self) {
+        IN_POLL_STEP.with(|f| f.set(self.prev_in));
+        POLL_STEP_CALLS.with(|c| c.set(self.prev_calls));
+    }
+}
+
+fn note_sound_loop_call() {
     if IN_POLL_STEP.with(Cell::get) {
         POLL_STEP_CALLS.with(|c| {
             let (s, l) = c.get();
             c.set((s + 1, l));
         });
     }
-    next.call(e, args)
 }
 
-/// Verify-only probe on the loading callback: counts calls made inside the game's loading-screen step.
-fn probe_loading_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
+fn note_loading_callback_call() {
     if IN_POLL_STEP.with(Cell::get) {
         POLL_STEP_CALLS.with(|c| {
             let (s, l) = c.get();
             c.set((s, l + 1));
         });
     }
+}
+
+/// Verify-only probe on `FfxFmod_soundLoop`: counts calls made inside the game's loading-screen step.
+fn probe_sound_loop(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    note_sound_loop_call();
+    next.call(e, args)
+}
+
+/// Verify-only probe on the loading callback: counts calls made inside the game's loading-screen step.
+fn probe_loading_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    note_loading_callback_call();
     next.call(e, args)
 }
 
@@ -485,11 +534,9 @@ fn probe_loading_callback(e: &mut Exec, args: &Args, next: Next) -> Ret {
 ///   gate, and the read loop's `iSoundLoop` calls it at least as often.
 fn verify_loading_screen_poll(e: &mut Exec, args: &Args, next: Next) -> Ret {
     POLL_SKIPPED.fetch_add(1, Ordering::Relaxed);
-    POLL_STEP_CALLS.with(|c| c.set((0, 0)));
-    IN_POLL_STEP.with(|f| f.set(true));
+    let guard = PollStepGuard::enter();
     let ret = next.call(e, args);
-    IN_POLL_STEP.with(|f| f.set(false));
-    let (sound, callbacks) = POLL_STEP_CALLS.with(Cell::get);
+    let (sound, callbacks) = guard.finish();
     if sound != 0 {
         POLL_SOUND_DIFFERS.fetch_add(1, Ordering::Relaxed);
     }
@@ -879,7 +926,7 @@ fn fast_create_tex_default_usage(e: &mut Exec, args: &Args, next: Next) -> Ret {
 /// Cube maps (`PTextureCubeMapD3D11_create`, `0x00590800`): `data = 0` only. The B206 review asked
 /// for the 2D/3D `0x100` toggle here too; it has no counterpart. The 2D/3D creates read the flag word
 /// `+0x14` bit `0x100` to choose their D3D usage, so the toggle keeps them on `Usage = DEFAULT` when
-/// no data comes. The cube-map create always writes `Usage = DEFAULT` (`desc + 0x18 = 0`, `CPUAccess`
+/// no data comes. The cube-map create always writes `Usage = DEFAULT` (`desc + 0x1c = 0`, `CPUAccess`
 /// 0) and reads `+0x14` only for its sRGB bind and mip rule, and `ffx_host::gfx` keeps a CPU shadow
 /// copy only for `Usage >= 2`. A cube map made without data therefore keeps no copy already (lane
 /// B209).
@@ -1930,5 +1977,48 @@ mod tests {
         // 4. Member owned by a nested sub-view not in view_child's chain -> rejected.
         w32(member, foreign_view);
         assert!(!is_cacheable_direct_member(&arena, view_child, 0x20, member));
+    }
+
+    #[test]
+    fn quit_summary_prints_once_per_session_and_resets() {
+        let prev = VERIFY_ENABLED.swap(false, Ordering::Relaxed);
+        reset_session_counters();
+        assert_eq!(take_quit_summary(), None);
+
+        VERIFY_ENABLED.store(true, Ordering::Relaxed);
+        let first = take_quit_summary().expect("first quit summary");
+        assert!(first.contains("verify=0/0"));
+        assert_eq!(take_quit_summary(), None, "second call in same session must not repeat");
+
+        // Starting a new session resets the latch so the next quit reports once again.
+        reset_session_counters();
+        assert!(take_quit_summary().is_some());
+        assert_eq!(take_quit_summary(), None);
+        VERIFY_ENABLED.store(prev, Ordering::Relaxed);
+        reset_session_counters();
+    }
+
+    #[test]
+    fn poll_step_guard_counts_only_polling_thread_and_restores_on_nested_or_drop() {
+        let outer = PollStepGuard::enter();
+        note_sound_loop_call();
+
+        // A concurrent thread calling both probes must not affect this thread's poll counts.
+        let other = std::thread::spawn(|| {
+            note_sound_loop_call();
+            note_loading_callback_call();
+            POLL_STEP_CALLS.with(Cell::get)
+        });
+        assert_eq!(other.join().expect("thread"), (0, 0));
+
+        // Nested poll step starts clean and restores the outer state on drop.
+        {
+            let inner = PollStepGuard::enter();
+            note_loading_callback_call();
+            assert_eq!(inner.finish(), (0, 1));
+        }
+        note_sound_loop_call();
+        assert_eq!(outer.finish(), (2, 0));
+        assert!(!IN_POLL_STEP.with(Cell::get));
     }
 }
