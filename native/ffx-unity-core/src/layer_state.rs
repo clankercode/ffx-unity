@@ -542,6 +542,39 @@ mod tests {
         u32::from_le_bytes(out[out.len() - 4..].try_into().unwrap())
     }
 
+    fn hex(b: &[u8]) -> String {
+        use std::fmt::Write;
+        let mut s = String::with_capacity(2 * b.len());
+        for x in b {
+            let _ = write!(s, "{x:02x}");
+        }
+        s
+    }
+
+    /// One layer (`OneLayer`, alpha 64) at update 10 as the frontend decodes it, the counter left out: "LYRS",
+    /// update 10, no flags, one entry (scene 0, id 0, the identity transform, alpha 1/2). The same bytes are in
+    /// `MapLayersTests.TheLayerStateBufferIsTheOneBothSidesShare`, so an encoding changed here without the
+    /// frontend fails one of the two (lane B214 review).
+    const GOLDEN: &str = "4c5952530a0000000000000001000000\
+                          000000000000803f0000803f00000000000000000000003f";
+
+    /// The layout of the C ABI (native/include/ffx_unity_classic.h): the encoding, then LE32 the counter.
+    #[test]
+    fn the_encoding_is_the_one_the_frontend_decodes() {
+        let _turn = turn();
+        let mut kept = Kept::default();
+        let mem = OneLayer::new(64);
+        kept.record(&|at, out| mem.read(at, out), 10);
+        let mut out = Vec::new();
+        assert!(kept.copy_into(Some(10), &mut out));
+        assert_eq!(hex(&out[..out.len() - 4]), GOLDEN);
+        assert_eq!(out.len(), GOLDEN.len() / 2 + 4);
+        assert_eq!(&out[out.len() - 4..], &version().to_le_bytes(), "then the counter, least significant byte first");
+        assert_eq!(tail_version(&out), version());
+        // the counter of a frontend's example (0x0102_0304) is the four bytes it puts there
+        assert_eq!(0x0102_0304u32.to_le_bytes(), [0x04, 0x03, 0x02, 0x01]);
+    }
+
     /// Lane B214: the version counts changes, not updates, so a frontend with the states of one value
     /// needs no other until it moves.
     #[test]
