@@ -124,6 +124,8 @@ namespace FFXU.Runtime.Effects
         private static int _count;
         private static long _scheduledAt;
         private static double _runMs;
+        /// <summary><c>--cloth-job=noflush</c> (an A/B run): the scheduled job is left in the batch until the main thread syncs.</summary>
+        private static readonly bool Flush = GameSettings.Arg("cloth-job") != "noflush";
         private static Unity.Jobs.JobHandle _pending;
         /// <summary>True while a scheduled step is in flight (<see cref="Schedule"/> ran, <see cref="Complete"/> not yet).</summary>
         internal static bool Pending => _count != 0 && !_pending.IsCompleted;
@@ -251,7 +253,14 @@ namespace FFXU.Runtime.Effects
             };
             LastScheduled = TakeScheduled();
             long s0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (LastScheduled) _pending = job.Schedule(_count, 1);
+            if (LastScheduled)
+            {
+                _pending = job.Schedule(_count, 1);
+                // a scheduled job waits in the job system's batch until the main thread flushes it or syncs: without this
+                // call the workers began the step only when the main thread came back for it, which then stood still for
+                // its whole run (0.39 ms a frame in the hall)
+                if (Flush) Unity.Jobs.JobHandle.ScheduleBatchedJobs();
+            }
             else { job.Run(_count); _pending = default; _runMs = MsSince(s0); }
             _scheduledAt = System.Diagnostics.Stopwatch.GetTimestamp();
         }
