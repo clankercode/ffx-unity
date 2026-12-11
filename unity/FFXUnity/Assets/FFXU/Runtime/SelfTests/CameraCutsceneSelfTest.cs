@@ -497,10 +497,25 @@ namespace FFXU.Runtime
         /// walked to again (lane B240): the same walk from the same place ends the same way.</summary>
         internal const float RetryFromElsewhere = 15f;
 
-        /// <summary>The least a walk must have gone on for its character to count as one that could not be reached from
-        /// where it began. A shorter one was over before it began: the Great Hall gives the control back for three
-        /// frames between two parts of its event, and the walker stops at once.</summary>
+        /// <summary>The least a walk the game or the player ended may go on for and still not count as a failure of its
+        /// character's (lane B240, <see cref="TalkFailed"/>): the Great Hall gives the control back for three frames
+        /// between two parts of its event, and the walker stops at once.</summary>
         internal const float TriedSeconds = 1f;
+
+        /// <summary>Whether a talk-all walk that did not arrive is a failure of the character's from where it began (lane
+        /// B240): the character is then left un-talked and walked to again only over a clear path, from further than
+        /// <see cref="RetryFromElsewhere"/> from where the walk ended. A walk that went on for <see cref="TriedSeconds"/>
+        /// is one, whatever ended it. A shorter one is one only when the walker took it and ended it itself (it refused
+        /// the talk, arrived short, gave up stuck): from the same place it would end the same way, and walking there
+        /// again and again would keep the room from being finished. A short walk the game or the player ended (the control
+        /// taken, a key, a menu) is not one. A stick walk's is one by its time alone.</summary>
+        internal static bool TalkFailed(double ranSeconds, bool walkerStarted, WalkCancelReason stop) =>
+            ranSeconds >= TriedSeconds || (walkerStarted && EndedByWalker(stop));
+
+        /// <summary>The stop reasons that are the walker's own (the walk came to its end), against those of the game, the
+        /// player and the room.</summary>
+        private static bool EndedByWalker(WalkCancelReason stop) => stop == WalkCancelReason.Arrived
+            || stop == WalkCancelReason.Stuck || stop == WalkCancelReason.TalkRefused || stop == WalkCancelReason.None;
 
         /// <summary>
         /// talk-all's next talk target: the index into the room's talk targets, or -1 when nobody is offered (lane B240).
@@ -853,7 +868,7 @@ namespace FFXU.Runtime
                     // no talk (lane B240): the character is not counted, and nothing is tapped at the stand. A walk that
                     // went on for a while could not reach the character from where it began: it is walked to again over a
                     // clear path, from further than RetryFromElsewhere from where this one ended.
-                    bool tried = ran >= TriedSeconds;
+                    bool tried = TalkFailed(ran, started, ctrl.LastStopReason);
                     string left;
                     if (again)
                     {
