@@ -237,7 +237,7 @@ namespace FFXU.Runtime
                             int kind = k == 0 && BattleIdle(model) == motion ? 0 : 1;
                             int gen = _generation;
                             var reader = AsyncReadOverride ?? Interop.FfxGame.ClassicMotionClip;
-                            Task.Run(() => LoadAsync(model, motion, kind, gen, reader));
+                            FrameWorkers.Run(() => LoadAsync(model, motion, kind, gen, reader));
                         }
                         clip = null;
                         return false;

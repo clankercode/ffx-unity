@@ -4,9 +4,13 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using FFXU.Interop;
+using FFXU.Runtime;
 using FFXU.Runtime.Media;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
 
 namespace FFXU.Tests.EditMode
@@ -739,7 +743,7 @@ namespace FFXU.Tests.EditMode
         {
             var reading = MovieView.CardPicture.Read(Window(new Color32(255, 255, 255, 255)), Wide, High, CardBox);
             Assert.That((reading.Mean, reading.Own, reading.Ink, reading.Black), Is.EqualTo((255f, 255f, 0, false)));
-            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Does.Contain("light"));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading), Does.Contain("light"));
         }
 
         [Test]
@@ -748,7 +752,7 @@ namespace FFXU.Tests.EditMode
             var reading = MovieView.CardPicture.Read(Window(CardFill), Wide, High, CardBox);
             Assert.That(reading.Mean, Is.LessThan(MovieView.CardPicture.MeanMost));
             Assert.That(reading.Ink, Is.EqualTo(0));
-            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Does.Contain("no writing"));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading), Does.Contain("no writing"));
         }
 
         [Test]
@@ -761,7 +765,7 @@ namespace FFXU.Tests.EditMode
             var reading = MovieView.CardPicture.Read(pixels, Wide, High, CardBox);
             Assert.That(reading.Ink, Is.EqualTo(11 * 6 * 16));
             Assert.That(reading.Black, Is.False);
-            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Is.EqualTo(""));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading), Is.EqualTo(""));
         }
 
         [Test]
@@ -796,16 +800,15 @@ namespace FFXU.Tests.EditMode
         public void AnEmptyNameIsNoCard()
         {
             var reading = MovieView.CardPicture.Read(Window(CardFill), Wide, High, CardBox);
-            Assert.That(MovieView.CardPicture.Fault("", reading, false), Does.Contain("no name"));
+            Assert.That(MovieView.CardPicture.Fault("", reading), Does.Contain("no name"));
         }
 
         [Test]
-        public void ABlackPictureIsNotJudgedWhileThePoolIsFilled()
+        public void ABlackPictureIsAlwaysAFault()
         {
             var black = MovieView.CardPicture.Read(Window(new Color32(0, 0, 0, 255)), Wide, High, CardBox);
             Assert.That(black.Black, Is.True);
-            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, true), Is.EqualTo(""));
-            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, false), Does.Contain("black"));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black), Does.Contain("black"));
         }
 
         [Test]
@@ -1133,6 +1136,73 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.OutsideQuit(decoderBusy, none, none, 0, true, hookOff: true, now), Does.Contain("let through as it is"));
             // and with no busy decoder it is let through at once, on its own code
             Assert.That(MovieView.OutsideQuit(false, none, none, 0, true, false, now), Does.StartWith("let through at once"));
+        }
+
+        [Test]
+        public void BootCurtainYieldsToAShowingMovie()
+        {
+            Assert.That(OpeningView.ShouldShowCurtain(revealed: false, movieShowing: false), Is.True, "unrevealed room without a movie stays covered");
+            Assert.That(OpeningView.ShouldShowCurtain(revealed: false, movieShowing: true), Is.False, "a showing movie or still card must not be hidden behind the boot curtain");
+            Assert.That(OpeningView.ShouldShowCurtain(revealed: true, movieShowing: false), Is.False, "revealed room stays uncovered");
+            Assert.That(OpeningView.ShouldShowCurtain(revealed: true, movieShowing: true), Is.False);
+        }
+
+        [Test]
+        public void FrameWorkersDefaultCountIsBounded()
+        {
+            Assert.That(FrameWorkers.DefaultWorkerCount(1), Is.EqualTo(2));
+            Assert.That(FrameWorkers.DefaultWorkerCount(2), Is.EqualTo(2));
+            Assert.That(FrameWorkers.DefaultWorkerCount(4), Is.EqualTo(2));
+            Assert.That(FrameWorkers.DefaultWorkerCount(6), Is.EqualTo(3));
+            Assert.That(FrameWorkers.DefaultWorkerCount(8), Is.EqualTo(4));
+            Assert.That(FrameWorkers.DefaultWorkerCount(32), Is.EqualTo(4));
+        }
+
+        [Test]
+        public void FrameWorkersRunOffTheDotNetThreadPoolEvenWhenItIsStarved()
+        {
+            using var pool = new FrameWorkerPool(2, "test frame worker");
+            // Saturate the .NET ThreadPool with blocking tasks; never dispose the gate in case a queued task wakes late.
+            var release = new ManualResetEventSlim(false);
+            try
+            {
+                for (int i = 0; i < 64; i++)
+                    Task.Run(() => release.Wait());
+
+                bool ranOnThreadPool = true;
+                var work = pool.Run(() =>
+                {
+                    ranOnThreadPool = Thread.CurrentThread.IsThreadPoolThread;
+                    return 42;
+                });
+                Assert.That(work.Wait(2000), Is.True, "FrameWorkerPool must finish promptly even while the .NET ThreadPool is saturated");
+                Assert.That(work.Result, Is.EqualTo(42));
+                Assert.That(ranOnThreadPool, Is.False, "FrameWorkerPool work must run on a dedicated thread, not a ThreadPool thread");
+            }
+            finally
+            {
+                release.Set();
+            }
+        }
+
+        [Test]
+        public void FrameWorkersRunInParallelAndPropagateExceptionsAndCancellation()
+        {
+            using var pool = new FrameWorkerPool(2, "test frame worker");
+            using var barrier = new Barrier(2);
+            var a = pool.Run(() => { barrier.SignalAndWait(2000); return 1; });
+            var b = pool.Run(() => { barrier.SignalAndWait(2000); return 2; });
+            Assert.That(Task.WaitAll(new Task[] { a, b }, 3000), Is.True, "two workers must run concurrently");
+            Assert.That(a.Result + b.Result, Is.EqualTo(3));
+
+            var faulted = pool.Run<int>(() => throw new InvalidOperationException("boom"));
+            var ex = Assert.Throws<AggregateException>(() => faulted.Wait(2000));
+            Assert.That(ex!.InnerException, Is.TypeOf<InvalidOperationException>());
+
+            using var preCancelled = new CancellationTokenSource();
+            preCancelled.Cancel();
+            var cancelled = pool.Run(() => 99, preCancelled.Token);
+            Assert.That(cancelled.IsCanceled, Is.True);
         }
     }
 }

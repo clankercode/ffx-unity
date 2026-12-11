@@ -810,7 +810,7 @@ namespace FFXU.Runtime.UI
         internal AutosaveChocobo(VisualElement root)
         {
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            _pixels = Task.Run(() =>
+            _pixels = FrameWorkers.Run(() =>
             {
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 var built = AutosaveChocoboSprite.BuildPixels();

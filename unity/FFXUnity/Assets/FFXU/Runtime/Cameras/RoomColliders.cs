@@ -54,7 +54,7 @@ namespace FFXU.Runtime.Cameras
                 Triangles = triangles;
                 // MeshCollider's default cooking options are Physics.BakeMesh's: the colliders then take the baked data
                 var bake = ids.ToArray();
-                _baking = Task.Run(() => { foreach (int id in bake) Physics.BakeMesh(id, false); });
+                _baking = FrameWorkers.Run(() => { foreach (int id in bake) Physics.BakeMesh(id, false); });
                 return;
             }
             if (!_baking.IsCompleted) return;

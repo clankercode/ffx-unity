@@ -1412,7 +1412,7 @@ namespace FFXU.Runtime.UI
             if (!_savePlaces.TryGetValue(index, out var name))
             {
                 if (!_placeNames.TryGetValue(index, out var task))
-                    _placeNames[index] = task = System.Threading.Tasks.Task.Run(() => game.PlaceName(index, language));
+                    _placeNames[index] = task = FrameWorkers.Run(() => game.PlaceName(index, language));
                 if (!task.IsCompleted) { pending = true; return ""; }
                 _placeNames.Remove(index);
                 _savePlaces[index] = name = task.IsCompletedSuccessfully ? MessageView.Clean(task.Result).Trim() : "";

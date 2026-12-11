@@ -31,6 +31,12 @@ namespace FFXU.Runtime.UI
 
         internal void Dispose() => _autosave.Dispose();
 
+        /// <summary>Lane B235: whether the boot curtain should cover the window. The curtain lives on Ui's panel
+        /// (sort order 10), above MovieView (5) and SkipFmvButton (7): while a movie is showing its picture or still
+        /// (<see cref="Media.MovieView.Showing"/>), the curtain yields so a slow or loading room behind the movie never
+        /// hides the movie or its still card behind solid black.</summary>
+        internal static bool ShouldShowCurtain(bool revealed, bool movieShowing) => !revealed && !movieShowing;
+
         internal void Tick(GameHost host, FfxGame game, FlashScreens flash, double now)
         {
             _autosave.Tick(now, flash.AutosaveUntil);
@@ -51,6 +57,11 @@ namespace FFXU.Runtime.UI
                 && s.World.Level != "/map/titl/titl02/" && StateView3D.Instance?.MapLevel == s.World.Level)
             {
                 _revealed = true;
+                Ui.Show(_curtain, false);
+                return;
+            }
+            if (!ShouldShowCurtain(_revealed, Media.MovieView.Instance is { Showing: true }))
+            {
                 Ui.Show(_curtain, false);
                 return;
             }

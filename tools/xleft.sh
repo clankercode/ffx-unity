@@ -26,6 +26,8 @@
 #   tools/xleft.sh sweep all|N...              the developer-save sweep (tools/sweep.py) on the box; results back in
 #                                              .scratch/sweep/ (sync the player first)
 #   tools/xleft.sh fetch PATH...               copy files a run wrote back (PATH is STAMP/..., e.g. STAMP/data/x.png)
+#   tools/xleft.sh shot STAMP OUT.png          grab the X11 window of a running STAMP from outside the player (by its
+#                                              recorded PID only; X11/XWayland runs such as --headless or --api glcore)
 #   tools/xleft.sh dir                         print the lane's folder on the box (for scripts that rsync themselves)
 #   tools/xleft.sh check                       which build the box's player was synced from; warns if a newer one is
 #                                              built here (run prints the same before it starts)
@@ -143,6 +145,7 @@ case ${1:-} in
         if [[ $gpu == 0 && $headless == 0 ]]; then printf '%s has no GPU or desktop: add --headless, or use x-left.\n' "$host" >&2; exit 2; fi
         stamp=$(date +%Y%m%d-%H%M%S)-$$
         mkdir -p "$local_out"
+        printf '%s\n' "$stamp" > "$local_out/latest.stamp"
         quoted=$(printf '%q ' "$@")
         # the same arguments as tmc --exe-arg=... options (a hidden run on a GPU box goes through tmc)
         tmc_args=$(for a in -screen-width "${size%x*}" -screen-height "${size#*x}" -screen-fullscreen 0 --mute "$@"; do
@@ -288,7 +291,14 @@ else
     export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0} DISPLAY=\${DISPLAY:-:0}
     # the desktop's XWayland (display :0) takes mutter's auth file; Vulkan runs don't need it
     for auth in /run/user/\$(id -u)/.mutter-Xwaylandauth.*; do [[ -f \$auth ]] && export XAUTHORITY=\$auth; done
-    timeout --kill-after=10 "\$timeout" nice -n 15 player/FFXUnity.x86_64 $gpu_flags $win_size_flags \
+    timeout --kill-after=10 "\$timeout" bash -c '
+        run=\$1; shift
+        nice -n 15 "\$@" &
+        pid=\$!
+        printf "%s %s %s\n" "\$pid" "\${DISPLAY:-}" "\${XAUTHORITY:-}" > "\$run/window.pid"
+        trap "kill -TERM \$pid 2>/dev/null || true" TERM INT
+        wait "\$pid"
+    ' _ "\$run" "\$PWD/player/FFXUnity.x86_64" $gpu_flags $win_size_flags \
         -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
     if [[ -n \$watcher ]]; then
         kill \$watcher 2>/dev/null || true; wait \$watcher 2>/dev/null || true
@@ -353,6 +363,52 @@ EOF
         shift; [[ $# -gt 0 ]] || usage
         mkdir -p "$local_out"
         for path; do rsync -a "$host:$remote/.scratch/$path" "$local_out/"; done ;;
+    shot)
+        # Grab the X11 window of a running STAMP from outside the player, touching only the PID recorded for STAMP.
+        shift; [[ $# -eq 2 ]] || usage
+        stamp=$1 out=$2
+        [[ $stamp =~ ^[0-9]{8}-[0-9]{6}-[0-9]+$ ]] || { printf 'Bad stamp: %s\n' "$stamp" >&2; exit 2; }
+        rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/x11-grab.py" "$host:$remote/tools/"
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$stamp" <<'EOF'
+set -euo pipefail
+remote=$1 stamp=$2
+run="$remote/.scratch/$stamp"
+exe="$remote/player/FFXUnity.x86_64"
+pid="" display="" xauth=""
+if [[ -f $run/window.pid ]]; then
+    read -r pid display xauth < "$run/window.pid" || true
+fi
+if [[ -z $pid ]]; then
+    info=$(python3 -I - "$run/data" "$exe" <<'PY'
+import glob, json, os, sys
+data_arg = "--data-dir=" + sys.argv[1]
+exe = sys.argv[2]
+for f in sorted(glob.glob(os.path.expanduser("~/.local/share/ffxu-multibox/state-*.json"))):
+    try:
+        d = json.load(open(f))
+    except (OSError, ValueError):
+        continue
+    if d.get("phase") != "running":
+        continue
+    argv = d.get("argv") or []
+    pid = d.get("game_pid")
+    display = d.get("display") or ""
+    if pid and display and argv and argv[0] == exe and data_arg in argv:
+        print(pid, display)
+        break
+PY
+    )
+    if [[ -n $info ]]; then
+        pid=${info%% *}
+        display=${info#* }
+    fi
+fi
+[[ -n $pid && -n $display ]] || { echo "shot: no running X11 player recorded for stamp $stamp" >&2; exit 3; }
+[[ -n $xauth ]] && export XAUTHORITY=$xauth
+python3 -I "$remote/tools/x11-grab.py" "$display" "$pid" "$run/x11-shot.png" "$exe"
+EOF
+        mkdir -p "$(dirname -- "$out")"
+        rsync -a "$host:$remote/.scratch/$stamp/x11-shot.png" "$out" ;;
     clean)
         # The lane's own run folders on the box (logs, data folders, sweep results); --all also removes its player and
         # import cache, i.e. the lane's whole folder (when the lane is finished). Refuses while one of its players runs.
