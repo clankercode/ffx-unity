@@ -1,7 +1,11 @@
-// FFXU (lane B223, movie-black): MovieView's watch over a movie whose picture has not come (its rules, no Unity objects).
+// FFXU (lane B223, movie-black; lane B226, movie-watch): MovieView's watch over a movie whose picture has not come or
+// stood still, its one ask at a time and its still (their rules, no Unity objects).
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+using FFXU.Interop;
 using FFXU.Runtime.Media;
 using NUnit.Framework;
 
@@ -9,48 +13,77 @@ namespace FFXU.Tests.EditMode
 {
     /// <summary>
     /// The rule of lane B223: while the game's movie runs and FFXU's picture has not come, the missing picture is said
-    /// from 3 s, a stock file still not in at 4 s is asked for again, a decoder that gives no first frame within 3 s is
-    /// started again (at most twice), and 10 s in the movie is ended. Time is the movie's running wall seconds, the same
-    /// at every game speed; a pause, a hold and a hidden window take none.
+    /// from 3 s, a decoder that gives no first frame within 3 s is started again (at most twice), and 10 s in the movie is
+    /// ended. Time is the movie's running wall seconds, the same at every game speed; a pause, a hold and a hidden window
+    /// take none. Lane B226: the stock file's read is told slow from lost by its bytes (one that brought none for 4 s is
+    /// ended and asked for again, once; one that keeps bringing them is waited for, its seconds not counting), a picture
+    /// that stands still for 2 s is lost and its decoder started again, and a still shows (a kept frame at once, else the
+    /// card from the first second without one).
     /// </summary>
     public class MovieNoPictureWatchTests
     {
         private const MovieView.NoPictureStep None = MovieView.NoPictureStep.None;
         private const MovieView.NoPictureStep Say = MovieView.NoPictureStep.Say;
-        private const MovieView.NoPictureStep Retry = MovieView.NoPictureStep.RetryImport;
+        private const MovieView.NoPictureStep Stop = MovieView.NoPictureStep.StopRead;
         private const MovieView.NoPictureStep Restart = MovieView.NoPictureStep.RestartDecoder;
         private const MovieView.NoPictureStep GiveUp = MovieView.NoPictureStep.GiveUp;
         private const double Step = 1 / 60.0; // the simulation's Unity frames
         private const double At = .06; // nearer than this to a limit counts as on it
 
         /// <summary>The game's movie as LateUpdate sees it: a frame that moves so many frames a wall second (0: the movie
-        /// is paused or held), looked at 60 times a second.</summary>
+        /// is paused or held), looked at 60 times a second, with the stock file's ask (<see cref="Importing"/>, its read's
+        /// bytes growing <see cref="BytesPerSecond"/>).</summary>
         private sealed class Sim
         {
             internal readonly MovieView.NoPictureWatch Watch = new();
-            /// <summary>Wall times at which the watch said the picture missing, and started the decoder again.</summary>
-            internal readonly List<double> Said = new(), Restarted = new();
+            /// <summary>Wall times at which the watch said the picture missing, told the read ended, and started the decoder again.</summary>
+            internal readonly List<double> Said = new(), Stopped = new(), Restarted = new();
             /// <summary>The whole step at the tick that gave the movie up (null: it has not).</summary>
             internal MovieView.NoPictureStep? GaveUp { get; private set; }
+            /// <summary>An ask for the stock file goes on: begun, it gives its read its time (<see cref="MovieView.NoPictureWatch.Asked"/>).
+            /// <see cref="BytesPerSecond"/>: the bytes its read brings a running second.</summary>
+            internal bool Importing
+            {
+                get => _importing;
+                set
+                {
+                    if (value && !_importing) Watch.Asked();
+                    _importing = value;
+                    if (!value) _bytes = 0;
+                }
+            }
+            internal double BytesPerSecond;
+            /// <summary>The picture is up (the view then runs no watch: <see cref="NoPictureWatch.Tick"/> is not called).</summary>
+            internal bool PictureUp;
             internal double Into => Watch.Into;
             /// <summary>The wall time reached so far.</summary>
             internal double Time => _time;
             private double _time, _frames;
+            private bool _importing;
+            private ulong _bytes;
 
-            /// <summary>LateUpdate until wall time <paramref name="to"/>. The decoder never gives a frame. As MovieView
-            /// does after a restart, the decoder is stopped, prepared and told to play again at once.</summary>
+            /// <summary>As MovieView asks for the stock file (<see cref="MovieView.ImportStock"/>): the ask before is over.</summary>
+            internal void Ask() { Importing = false; Importing = true; }
+
+            /// <summary>LateUpdate until wall time <paramref name="to"/>. The decoder never gives a frame unless
+            /// <see cref="PictureUp"/>. As MovieView does after a restart, the decoder is stopped, prepared and told to play
+            /// again at once.</summary>
             internal MovieView.NoPictureStep Run(double to, double framesPerSecond = 30, bool importing = false,
-                bool prepared = false, bool wanted = true)
+                bool prepared = false, bool wanted = true, double bytesPerSecond = 0)
             {
                 var all = None;
+                Importing |= importing;
+                BytesPerSecond = bytesPerSecond;
                 while (_time + Step < to - 1e-9)
                 {
                     _time += Step;
                     _frames += Step * framesPerSecond;
                     Watch.Look((long)Math.Floor(_frames + 1e-9), _time, wanted);
-                    if (!wanted) continue; // as MovieView: a hidden window's movie is not watched
-                    var step = Watch.Tick(importing, prepared, -1, _time);
+                    if (!wanted || PictureUp) continue; // as MovieView: a hidden window's movie is not watched, nor a picture that is up
+                    _bytes += (ulong)(Step * BytesPerSecond);
+                    var step = Watch.Tick(Importing, _bytes, prepared, _time);
                     if ((step & Say) != 0) Said.Add(_time);
+                    if ((step & Stop) != 0) Stopped.Add(_time);
                     if ((step & Restart) != 0)
                     {
                         Restarted.Add(_time);
@@ -69,7 +102,9 @@ namespace FFXU.Tests.EditMode
                 Watch.Reset();
                 Said.Clear();
                 Restarted.Clear();
+                Stopped.Clear();
                 GaveUp = null;
+                Importing = false;
             }
 
             /// <summary>The picture's source changes while the movie plays (the view's ClearPicture): what was said and
@@ -78,6 +113,7 @@ namespace FFXU.Tests.EditMode
             {
                 Said.Clear();
                 Restarted.Clear();
+                Stopped.Clear();
                 GaveUp = null;
             }
         }
@@ -93,6 +129,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.ImportLimit + MovieView.FirstFrameLimit, Is.LessThanOrEqualTo(MovieView.NoPictureLimit));
             // ... and every start of the decoder gets its full time before the movie is given up
             Assert.That((MovieView.MaxRestarts + 1) * MovieView.FirstFrameLimit, Is.LessThanOrEqualTo(MovieView.NoPictureLimit));
+            // a picture that stood for the stall's limit leaves the restarted decoder its full time too
+            Assert.That(MovieView.FrameStallLimit, Is.InRange(1, MovieView.FirstFrameLimit));
+            Assert.That(MovieView.NoPictureLimit - MovieView.FrameStallLimit, Is.GreaterThanOrEqualTo(MovieView.MaxRestarts * MovieView.FirstFrameLimit));
         }
 
         [Test]
@@ -100,11 +139,14 @@ namespace FFXU.Tests.EditMode
         {
             var watch = new MovieView.NoPictureWatch();
             watch.Started();
+            watch.Picture(0); // the view's FirstPicture
             for (int k = 1; k <= 1200; k++)
             {
                 watch.Look(k / 2, k * Step, true);
-                Assert.That(watch.Tick(importing: true, prepared: true, decoderFrame: 0, now: k * Step), Is.EqualTo(None));
+                Assert.That(watch.Tick(true, 0, true, k * Step), Is.EqualTo(None), $"twenty seconds of picture, tick {k}");
             }
+            Assert.That(watch.Restarts, Is.Zero, "a decoder that shows its picture is never started again by the watch");
+            Assert.That(watch.Retried, Is.False, "nor is the stock file's read ended while the picture is up");
         }
 
         [Test]
@@ -192,21 +234,71 @@ namespace FFXU.Tests.EditMode
                 Assert.That(sim.Said[k] - sim.Said[k - 1], Is.EqualTo(5).Within(At));
         }
 
+        // lane B226: slow from lost
+
         [Test]
-        public void AStockFileNotInAfterFourSecondsIsAskedForAgainOnce()
+        public void AReadThatBringsNoByteForFourSecondsIsEndedAndAskedForAgainOnce()
         {
             var sim = new Sim();
-            Assert.That(sim.Run(MovieView.ImportLimit - At, importing: true) & Retry, Is.EqualTo(None));
-            Assert.That(sim.Run(MovieView.ImportLimit + At, importing: true) & Retry, Is.EqualTo(Retry));
-            Assert.That(sim.Watch.Retried, Is.True);
-            Assert.That(sim.Run(MovieView.NoPictureLimit - At, importing: true) & Retry, Is.EqualTo(None), "once");
+            Assert.That(sim.Run(MovieView.ImportLimit - At, importing: true) & Stop, Is.EqualTo(None));
+            Assert.That(sim.Run(MovieView.ImportLimit + At) & Stop, Is.EqualTo(Stop), "a lost read: nothing for four seconds");
+            Assert.That(sim.Watch.Retried, Is.True, "the file is asked for again");
+            Assert.That(sim.Stopped.Count, Is.EqualTo(1));
+            // asked again at once: the second read has its own four seconds for a first byte
+            sim.Ask();
+            Assert.That(sim.Run(8 - At) & (Stop | GiveUp), Is.EqualTo(None));
+            // ... and no third ask: the movie is ended at ten seconds, as one whose file never came
+            Assert.That(sim.Run(MovieView.NoPictureLimit - At) & (Stop | GiveUp), Is.EqualTo(None));
+            Assert.That(sim.Run(MovieView.NoPictureLimit + At) & GiveUp, Is.EqualTo(GiveUp));
+            Assert.That(sim.Stopped.Count, Is.EqualTo(1), "ended once");
+        }
+
+        [Test]
+        public void ASlowReadThatKeepsBringingBytesIsWaitedForAndItsSecondsDoNotCount()
+        {
+            var sim = new Sim();
+            // the owner's read of 2026-12-10: 74 MB in 24 s, a block many times a second; here thirty seconds of it
+            Assert.That(sim.Run(30, importing: true, bytesPerSecond: 1000) & (Stop | GiveUp), Is.EqualTo(None),
+                "not ended, not asked for again, and the movie not given up while its bytes grow");
+            Assert.That(sim.Watch.Retried, Is.False);
+            Assert.That(sim.Watch.Tried, Is.LessThanOrEqualTo(MovieView.ImportLimit), "only the time before its first byte counts");
+            Assert.That(sim.Watch.Spared, Is.GreaterThan(25), "the rest of the movie's running seconds are the read's");
+            Assert.That(sim.Said.Count, Is.EqualTo(6), "the missing picture is still said at 3 s and every five: 3, 8, 13, 18, 23, 28");
+        }
+
+        [Test]
+        public void AReadThatStopsBringingBytesIsEndedFourSecondsLater()
+        {
+            var sim = new Sim();
+            sim.Run(6, importing: true, bytesPerSecond: 1000);
+            Assert.That(sim.Watch.Retried, Is.False, "a read that brings bytes is left alone past four seconds");
+            sim.BytesPerSecond = 0; // the disk stands still from here
+            Assert.That(sim.Run(10 - At) & Stop, Is.EqualTo(None));
+            Assert.That(sim.Run(10 + At) & Stop, Is.EqualTo(Stop), "four running seconds after its last byte");
+            Assert.That(sim.Stopped[0], Is.EqualTo(10).Within(.1));
+            // the four seconds waited for a byte count again (they were no progress), so the movie is given up at the six
+            // seconds of real progress and ten more: the second read brings nothing
+            sim.Ask();
+            Assert.That(sim.Watch.Spared, Is.EqualTo(6).Within(.2));
+            Assert.That(sim.Run(15.5) & GiveUp, Is.EqualTo(None), "not at the ten seconds of the movie: four of them were progress");
+            Assert.That(sim.Run(16.5) & GiveUp, Is.EqualTo(GiveUp), "ten seconds after the read stopped bringing bytes");
+        }
+
+        [Test]
+        public void AFailedReadIsAskedForAgainOnceOnly()
+        {
+            var watch = new MovieView.NoPictureWatch();
+            Assert.That(watch.AskAgain(), Is.True, "the first failure: once more");
+            Assert.That(watch.AskAgain(), Is.False, "the second: the movie is ended");
+            watch.Again();
+            Assert.That(watch.AskAgain(), Is.True, "another source: its file may be asked for twice too");
         }
 
         [Test]
         public void AStockFileAlreadyInIsNotAskedForAgain()
         {
             var sim = new Sim();
-            Assert.That(sim.Run(MovieView.NoPictureLimit - At) & Retry, Is.EqualTo(None));
+            Assert.That(sim.Run(MovieView.NoPictureLimit + At) & Stop, Is.EqualTo(None));
             Assert.That(sim.Watch.Retried, Is.False);
         }
 
@@ -247,19 +339,20 @@ namespace FFXU.Tests.EditMode
             var watch = new MovieView.NoPictureWatch();
             for (int k = 0; k <= 14; k++) watch.Look(k, k * .5, true);
             watch.Started();
-            Assert.That(watch.Tick(importing: false, prepared: true, decoderFrame: -1, now: 7), Is.EqualTo(Say), "the first line came at 7 s");
+            Assert.That(watch.Tick(false, 0, true, 7), Is.EqualTo(Say), "the first line came at 7 s");
             for (int k = 15; k <= MovieView.NoPictureLimit * 2 - 1; k++)
             {
                 watch.Look(k, k * .5, true);
-                Assert.That(watch.Tick(importing: false, prepared: true, decoderFrame: -1, now: k * .5) & GiveUp, Is.EqualTo(None));
+                Assert.That(watch.Tick(false, 0, true, k * .5) & GiveUp, Is.EqualTo(None));
             }
             watch.Look(1000, MovieView.NoPictureLimit, true);
             // the stock file counts as being read from now: its ask and the decoder's restart both fall due on this tick
-            var step = watch.Tick(importing: true, prepared: true, decoderFrame: -1, now: MovieView.NoPictureLimit);
+            watch.Asked();
+            var step = watch.Tick(true, 0, true, MovieView.NoPictureLimit);
             Assert.That(step, Is.EqualTo(GiveUp), "the give-up alone: nothing else is tried any more");
             Assert.That(watch.Retried, Is.False);
             Assert.That(watch.Restarts, Is.Zero);
-            Assert.That(watch.Tick(importing: true, prepared: true, decoderFrame: -1, now: 40), Is.EqualTo(GiveUp), "and only that from then on");
+            Assert.That(watch.Tick(true, 0, true, 40), Is.EqualTo(GiveUp), "and only that from then on");
         }
 
         [Test]
@@ -272,11 +365,11 @@ namespace FFXU.Tests.EditMode
             sim.NewMovie();
             sim.Watch.Started();
             Assert.That(sim.Into, Is.Zero);
-            Assert.That(sim.Watch.Tick(importing: true, prepared: true, decoderFrame: -1, now: sim.Time), Is.EqualTo(None));
+            Assert.That(sim.Watch.Tick(false, 0, true, sim.Time), Is.EqualTo(None));
             sim.Run(sim.Time + 3 + At, importing: true, prepared: true);
             Assert.That(sim.Said.Count, Is.EqualTo(1));
-            Assert.That(sim.Watch.Retried, Is.False, "the stock file is asked for again at four seconds, not at three");
-            sim.Run(sim.Time + 1 + At, importing: true, prepared: true);
+            Assert.That(sim.Watch.Retried, Is.False, "the stock file's read is ended at four seconds, not at three");
+            sim.Run(sim.Time + 1 + At, prepared: true);
             Assert.That(sim.Watch.Retried, Is.True);
             Assert.That(sim.Restarted.Count, Is.EqualTo(1), "and the decoder is started again at three seconds");
             Assert.That(sim.GaveUp, Is.Null, "until ten seconds");
@@ -311,20 +404,22 @@ namespace FFXU.Tests.EditMode
             Assert.That(sim.Restarted.Count, Is.EqualTo(MovieView.MaxRestarts));
             double into = sim.Into, at = sim.Time;
             sim.OtherSource();
-            // the stock movie takes a replacement's place (the view's ClearPicture): every stage is watched again
+            // the stock movie takes a replacement's place (the view's ClearPicture) and is asked for at once: every stage is
+            // watched again
             sim.Watch.Again();
+            sim.Ask();
             Assert.That(sim.Into, Is.EqualTo(into).Within(1e-9), "the movie's own time goes on");
             Assert.That(sim.Watch.Tried, Is.Zero, "the new source's time starts here");
             Assert.That(sim.Watch.StartedAt, Is.EqualTo(-1), "its decoder is not started yet");
             Assert.That(sim.Watch.Restarts, Is.Zero);
             Assert.That(sim.Watch.Retried, Is.False, "its stock file may be asked for again");
             sim.Watch.Started();
-            Assert.That(sim.Run(at + MovieView.FirstFrameLimit - At, importing: true, prepared: true) & (Restart | Retry | GiveUp), Is.EqualTo(None),
+            Assert.That(sim.Run(at + MovieView.FirstFrameLimit - At, importing: true, prepared: true) & (Restart | Stop | GiveUp), Is.EqualTo(None),
                 "nothing at once: the time the first source took counts for nothing");
-            Assert.That(sim.Run(at + MovieView.FirstFrameLimit + At, importing: true, prepared: true) & (Restart | Retry | GiveUp), Is.EqualTo(Restart),
+            Assert.That(sim.Run(at + MovieView.FirstFrameLimit + At, importing: true, prepared: true) & (Restart | Stop | GiveUp), Is.EqualTo(Restart),
                 "its decoder is started again three seconds after its start");
-            Assert.That(sim.Watch.Retried, Is.False, "its stock file is not asked for again before four seconds");
-            Assert.That(sim.Run(at + MovieView.ImportLimit + At, importing: true, prepared: true) & (Restart | Retry | GiveUp), Is.EqualTo(Retry),
+            Assert.That(sim.Watch.Retried, Is.False, "its stock file's read is not ended before four seconds");
+            Assert.That(sim.Run(at + MovieView.ImportLimit + At, importing: true, prepared: true) & (Restart | Stop | GiveUp), Is.EqualTo(Stop),
                 "and is at four");
             Assert.That(sim.Restarted.Count, Is.EqualTo(1));
             Assert.That(sim.GaveUp, Is.Null, "not given up with what is left of the first source's time");
@@ -357,6 +452,475 @@ namespace FFXU.Tests.EditMode
             Assert.That(watch.EndDue(MovieView.NoPictureLimit + 3), Is.False, "and not before its own ten seconds");
             watch.Reset();
             Assert.That(watch.Refused, Is.False, "nor in the next movie");
+        }
+
+        // lane B226 (c): a picture that stands still
+
+        [Test]
+        public void AMovingPictureIsNeverAStall()
+        {
+            var stall = new MovieView.StallWatch();
+            for (int k = 1; k <= 60 * 60; k++)
+                Assert.That(stall.Stalled(k, false, false, k / 60.0 * 2), Is.False, $"frame {k}"); // ×2: a frame every 60 ms of the movie
+            Assert.That(stall.FrameAt, Is.EqualTo(120).Within(1e-9));
+        }
+
+        [Test]
+        public void ADecoderWithNoNewFrameForTwoSecondsOfTheMovieIsAStall()
+        {
+            var stall = new MovieView.StallWatch();
+            Assert.That(stall.Stalled(600, false, false, 20), Is.False, "a first frame is no stall");
+            for (int k = 1; k < 120; k++)
+                Assert.That(stall.Stalled(600, false, false, 20 + k * (1 / 60.0) - 1e-9), Is.False, "not before two seconds");
+            Assert.That(stall.Stalled(600, false, false, 22), Is.True, "two running seconds after its last frame");
+            Assert.That(stall.Stalled(601, false, false, 22.5), Is.False, "a new frame ends it");
+            Assert.That(stall.Stalled(601, false, false, 24.5), Is.True, "and the next two seconds without one are a stall again");
+        }
+
+        [Test]
+        public void AHeldPictureIsNotAStallWhileItIsHeldAndCountsAsNewFromWhenTheHoldEnds()
+        {
+            var stall = new MovieView.StallWatch();
+            stall.Stalled(300, false, false, 10);
+            // a pause (the Esc menu) of a minute: the frame does not move, and that is not the decoder's doing
+            Assert.That(stall.Stalled(300, true, false, 70), Is.False, "the hold's seconds are not the decoder's");
+            // resumed: the decoder needs a moment for its next frame, and gets the limit's two seconds for it
+            Assert.That(stall.Stalled(300, false, false, 70.5), Is.False, "not at once after the hold");
+            Assert.That(stall.Stalled(300, false, false, 72 - 1e-9), Is.False);
+            Assert.That(stall.Stalled(300, false, false, 72), Is.True, "two seconds after the hold, with no frame: a stall");
+        }
+
+        [Test]
+        public void ANewDecoderStartsItsStallClockWithItsFirstFrame()
+        {
+            var stall = new MovieView.StallWatch();
+            stall.Stalled(900, false, false, 30);
+            stall.Reset(); // the view starts the decoder again: its first frame is not this one's
+            Assert.That(stall.FrameAt, Is.EqualTo(-1));
+            Assert.That(stall.Stalled(0, false, false, 32), Is.False, "the restarted decoder's frame 0 is a new frame");
+            Assert.That(stall.FrameAt, Is.EqualTo(32).Within(1e-9));
+        }
+
+        [Test]
+        public void ASeekInFlightHoldsTheStallClockForOneSeekSTimeInAllAndNoLonger()
+        {
+            var stall = new MovieView.StallWatch();
+            stall.Stalled(600, false, false, 20);
+            // the view keeps asking for seeks and the decoder answers none with a frame: the frame number the seek leaves
+            // is no decoded frame, so the seeks may hold the clock for one seek's time in all, not for as long as they come
+            double t = 20;
+            for (int k = 0; k < 179; k++) // 2.98 s, a call a frame
+            {
+                t += 1 / 60.0;
+                Assert.That(stall.Stalled(600, false, true, t), Is.False, $"at {t:F2} s");
+            }
+            Assert.That(stall.Stalled(600, false, true, 22.99), Is.False, "not before two seconds and the one a seek may hold");
+            Assert.That(stall.Stalled(600, false, true, 23.01), Is.True, "two seconds after the one a seek may hold");
+        }
+
+        [Test]
+        public void ASeekThatEndsHeldTheStallClockForTheTimeItWasInFlight()
+        {
+            var stall = new MovieView.StallWatch();
+            stall.Stalled(600, false, false, 20);
+            double t = 20;
+            for (int k = 0; k < 30; k++) { t += 1 / 60.0; stall.Stalled(600, false, false, t); } // 0.5 s, no seek
+            for (int k = 0; k < 12; k++) { t += 1 / 60.0; stall.Stalled(600, false, true, t); } // a seek 0.2 s in flight
+            Assert.That(stall.Stalled(600, false, false, 22.19), Is.False, "held for the seek's 0.2 s");
+            Assert.That(stall.Stalled(600, false, false, 22.21), Is.True, "then two seconds without a frame are a stall");
+            double fresh = 22.21 + 1 / 60.0;
+            Assert.That(stall.Stalled(601, false, true, fresh), Is.False, "a new frame ends it");
+            Assert.That(stall.FrameAt, Is.EqualTo(fresh).Within(1e-9));
+        }
+
+        [Test]
+        public void AStillPictureIsLostAndTheMovieEndsTenSecondsAfterTheFrameStood()
+        {
+            var sim = new Sim();
+            sim.Watch.Started();
+            sim.Run(1, prepared: true);
+            sim.Watch.Picture(sim.Into); // the picture came at one second and plays
+            sim.PictureUp = true;
+            sim.Run(20);
+            sim.PictureUp = false;
+            Assert.That(sim.Watch.Restarts, Is.Zero);
+            Assert.That(sim.Watch.Stalled(sim.Into), Is.True, "the decoder is started again");
+            Assert.That(sim.Watch.Restarts, Is.EqualTo(1), "which counts as its first start again");
+            Assert.That(sim.Watch.Without, Is.EqualTo(MovieView.FrameStallLimit).Within(1e-9), "the limit's clock starts at the still frame");
+            Assert.That(sim.Watch.StartedAt, Is.EqualTo(-1), "and the decoder is not started until told to play");
+            // the restarted decoder gives no first frame: started again at three and six seconds, then the movie is ended
+            sim.Watch.Started();
+            Assert.That(sim.Run(22.5, prepared: true) & (Restart | GiveUp), Is.EqualTo(None));
+            Assert.That(sim.Run(23.5, prepared: true) & Restart, Is.EqualTo(Restart), "the second start again, three seconds after the first");
+            Assert.That(sim.Run(26.5, prepared: true) & (Restart | GiveUp), Is.EqualTo(None), "no third: twice is the most");
+            Assert.That(sim.Run(27.5, prepared: true) & GiveUp, Is.EqualTo(None));
+            Assert.That(sim.Run(28.5, prepared: true) & GiveUp, Is.EqualTo(GiveUp), "ten seconds after the frame stood");
+            Assert.That(sim.Said.Count, Is.EqualTo(2), "the missing picture is said at 20 s and 25 s, not more often");
+        }
+
+        [Test]
+        public void AStillPictureIsStartedAgainTwiceSinceItsPictureCameAndNoMore()
+        {
+            var sim = new Sim();
+            sim.Watch.Started();
+            sim.Run(1, prepared: true);
+            sim.Watch.Picture(sim.Into);
+            sim.PictureUp = true;
+            sim.Run(20);
+            sim.PictureUp = false;
+            Assert.That(sim.Watch.Stalled(sim.Into), Is.True);
+            Assert.That(sim.Watch.Restarts, Is.EqualTo(1));
+            sim.PictureUp = true; // back, but for four seconds only
+            sim.Run(22);
+            sim.Watch.Picture(sim.Into);
+            sim.Run(26);
+            sim.PictureUp = false;
+            Assert.That(sim.Watch.Stalled(sim.Into), Is.True, "the second");
+            Assert.That(sim.Watch.Restarts, Is.EqualTo(2));
+            sim.PictureUp = true;
+            sim.Run(28);
+            sim.Watch.Picture(sim.Into);
+            sim.Run(31);
+            sim.PictureUp = false;
+            Assert.That(sim.Watch.Stalled(sim.Into), Is.False, "the third within ten seconds of the picture's coming: no start again");
+            Assert.That(sim.Watch.Restarts, Is.EqualTo(2));
+            Assert.That(sim.Watch.Without, Is.EqualTo(MovieView.FrameStallLimit).Within(1e-9), "but the movie is still ended ten seconds after the frame stood");
+        }
+
+        [Test]
+        public void APictureThatRanTenSecondsStartsTheCountOver()
+        {
+            var watch = new MovieView.NoPictureWatch();
+            watch.Picture(1);
+            Assert.That(watch.Stalled(20), Is.True);
+            Assert.That(watch.Restarts, Is.EqualTo(1));
+            watch.Picture(22);
+            Assert.That(watch.Stalled(31.9), Is.True, "the second, ten seconds short of a fresh count");
+            Assert.That(watch.Restarts, Is.EqualTo(2));
+            watch.Picture(33);
+            Assert.That(watch.Stalled(43), Is.True, "ten seconds of picture later: the count starts over");
+            Assert.That(watch.Restarts, Is.EqualTo(1));
+        }
+
+        // lane B226 (a): the still
+
+        [Test]
+        public void TheStillIsAKeptFrameAtOnceElseTheCardFromTheFirstSecond()
+        {
+            Assert.That(MovieView.StillShowsAfter, Is.EqualTo(1).Within(1e-9));
+            Assert.That(MovieView.StillFor(without: .99, picture: false, skipping: false, hasFrame: false), Is.EqualTo(MovieView.StillKind.None),
+                "a movie whose picture comes at once never shows it");
+            Assert.That(MovieView.StillFor(0, false, false, true), Is.EqualTo(MovieView.StillKind.Frame),
+                "a frame kept from the picture shows at once: a decoder started again never flashes black");
+            Assert.That(MovieView.StillFor(30, false, false, true), Is.EqualTo(MovieView.StillKind.Frame), "and for as long as the picture is missing");
+            Assert.That(MovieView.StillFor(.99, false, false, false), Is.EqualTo(MovieView.StillKind.None), "no frame decoded: nothing for the first second");
+            Assert.That(MovieView.StillFor(1, false, false, false), Is.EqualTo(MovieView.StillKind.Card), "then the card with the movie's name");
+            Assert.That(MovieView.StillFor(30, true, false, true), Is.EqualTo(MovieView.StillKind.None), "the picture is up");
+            Assert.That(MovieView.StillFor(30, true, false, false), Is.EqualTo(MovieView.StillKind.None));
+            Assert.That(MovieView.StillFor(30, false, true, true), Is.EqualTo(MovieView.StillKind.None), "skipped: black until the game ends it");
+            Assert.That(MovieView.StillFor(30, false, true, false), Is.EqualTo(MovieView.StillKind.None));
+        }
+
+        [Test]
+        public void TheReadsBytesAreSaidInMB()
+        {
+            const double mb = 1048576.0;
+            Assert.That(MovieView.ReadText(default), Is.EqualTo("no byte yet"));
+            Assert.That(MovieView.ReadText(new MovieReadProgress { Done = (ulong)(12.3 * mb), Total = (ulong)(73.8 * mb) }), Is.EqualTo("12.3 of 73.8 MB"));
+            Assert.That(MovieView.ReadText(new MovieReadProgress { Done = (ulong)(73.8 * mb), Total = (ulong)(73.8 * mb) }), Is.EqualTo("the whole 73.8 MB"));
+        }
+
+        [Test]
+        public void ASpanIsFromAndUntilSecondsOrFromAlone()
+        {
+            Assert.That(MovieView.ParseSpan(null), Is.EqualTo((0d, 0d)));
+            Assert.That(MovieView.ParseSpan(""), Is.EqualTo((0d, 0d)));
+            Assert.That(MovieView.ParseSpan("x"), Is.EqualTo((0d, 0d)));
+            Assert.That(MovieView.ParseSpan("8"), Is.EqualTo((8d, 0d)));
+            Assert.That(MovieView.ParseSpan("8:12.5"), Is.EqualTo((8d, 12.5)));
+            Assert.That(MovieView.ParseSpan("8:x"), Is.EqualTo((8d, 0d)));
+        }
+
+        // lane B226 (b, e): never two reads of one file at a time
+
+        [Test]
+        public void TheStockFileIsAskedForOnceAtATime()
+        {
+            var asks = new MovieView.OneAsk();
+            Assert.That(asks.TakeTurn(), Is.False, "nobody asked for the file");
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True, "the first ask begins now");
+            Assert.That(asks.Live, Is.True);
+            asks.Want(); // the read is told to end: the file is wanted again
+            Assert.That(asks.TakeTurn(), Is.False, "but not while that ask's thread has not ended");
+            Assert.That(asks.TakeTurn(), Is.False);
+            asks.Ended(again: false); // its thread ended (the want stays: the file is still wanted)
+            Assert.That(asks.Live, Is.False);
+            Assert.That(asks.TakeTurn(), Is.True, "the next ask begins once the first has ended");
+            Assert.That(asks.Count, Is.EqualTo(2));
+            asks.Ended(again: true); // a failed read
+            Assert.That(asks.TakeTurn(), Is.True, "asked for again");
+            Assert.That(asks.Count, Is.EqualTo(3));
+            asks.Ended(again: false);
+            Assert.That(asks.TakeTurn(), Is.False, "and no more than wanted");
+        }
+
+        [Test]
+        public void AMovieThatEndsWhileItsFileIsReadLeavesNoSecondReadToTheNext()
+        {
+            var asks = new MovieView.OneAsk();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.NewMovie(); // the view closed over a movie whose read still goes on
+            Assert.That(asks.Live, Is.True, "the read is live until its thread ends, whatever the view wants");
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.False, "so the next movie's file is not read beside it");
+            asks.Ended(again: false);
+            Assert.That(asks.TakeTurn(), Is.True, "but right after");
+            Assert.That(asks.Count, Is.EqualTo(1), "counted in the next movie");
+        }
+
+        // lane B226: what the native side tells of a read
+
+        [Test]
+        public void TheReadsTextIsParsed()
+        {
+            byte[] Text(string s) => Encoding.ASCII.GetBytes(s);
+            var read = MovieReadProgress.Parse(Text("1234567,89101112,1,1,2"), "1234567,89101112,1,1,2".Length);
+            Assert.That(read.Done, Is.EqualTo(1234567UL));
+            Assert.That(read.Total, Is.EqualTo(89101112UL));
+            Assert.That(read.Going, Is.True);
+            Assert.That((read.Running, read.Most), Is.EqualTo((1, 2)));
+            var over = MovieReadProgress.Parse(Text("99,100,0,0,1"), "99,100,0,0,1".Length);
+            Assert.That((over.Done, over.Total, over.Going, over.Running, over.Most), Is.EqualTo((99UL, 100UL, false, 0, 1)));
+            Assert.That(over.Empty, Is.False);
+            Assert.That(MovieReadProgress.Parse(Text("0,0,0,0,0"), 9), Is.EqualTo(default(MovieReadProgress)));
+            Assert.That(default(MovieReadProgress).Empty, Is.True);
+            foreach (string bad in new[] { "", "1,2,3", "1,2,3,4,5,6", "a,2,3,4,5", "1;2,3,4,5", "1,2,3,4,x" })
+                Assert.That(MovieReadProgress.Parse(Text(bad), bad.Length), Is.EqualTo(default(MovieReadProgress)), $"'{bad}' reads as no read");
+            Assert.That(read.ToString(), Is.EqualTo("1234567,89101112,1,1,2"));
+        }
+
+        // lane B226: the still card's colours (bytes through Color32) and the reading of the card off the window
+
+        private const int Wide = 1280, High = 720;
+        private static readonly Rect CardBox = new Rect(540, 330, 200, 60); // a card's box as the panel gives it
+        private static readonly Color32 CardFill = new Color32(13, 36, 45, 242), CardStroke = new Color32(0xf4, 0xf5, 0xec, 255);
+
+        private static Color32[] Window(Color32 fill)
+        {
+            var pixels = new Color32[Wide * High];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = fill;
+            return pixels;
+        }
+
+        private static void Put(Color32[] pixels, int x, int y, Color32 colour) => pixels[y * Wide + x] = colour;
+
+        private static void RectOf(Color32[] pixels, int x0, int y0, int x1, int y1, Color32 colour)
+        {
+            for (int y = y0; y < y1; y++)
+                for (int x = x0; x < x1; x++) Put(pixels, x, y, colour);
+        }
+
+        [Test]
+        public void TheCardsColoursAreADarkCardLightWritingAndEdgesBetween()
+        {
+            // in the float colour constructor every byte clamps to 1: a white card with white writing (the lane's first)
+            Assert.That(MovieView.CardBack.maxColorComponent, Is.LessThan(.5f));
+            Assert.That(MovieView.CardBack.a, Is.GreaterThan(.9f));
+            Assert.That(Mathf.Min(MovieView.CardText.r, Mathf.Min(MovieView.CardText.g, MovieView.CardText.b)), Is.GreaterThan(.8f));
+            Assert.That(MovieView.CardText.grayscale - MovieView.CardBack.grayscale, Is.GreaterThan(.5f));
+            Assert.That(MovieView.CardSide.grayscale, Is.GreaterThan(MovieView.CardBack.grayscale));
+            Assert.That(MovieView.CardTop.grayscale, Is.GreaterThan(MovieView.CardSide.grayscale));
+        }
+
+        [Test]
+        public void AWhiteCardIsReadAsLight()
+        {
+            var reading = MovieView.CardPicture.Read(Window(new Color32(255, 255, 255, 255)), Wide, High, CardBox);
+            Assert.That((reading.Mean, reading.Own, reading.Ink, reading.Black), Is.EqualTo((255f, 255f, 0, false)));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Does.Contain("light"));
+        }
+
+        [Test]
+        public void ADarkCardWithoutWritingIsReadAsUnwritten()
+        {
+            var reading = MovieView.CardPicture.Read(Window(CardFill), Wide, High, CardBox);
+            Assert.That(reading.Mean, Is.LessThan(MovieView.CardPicture.MeanMost));
+            Assert.That(reading.Ink, Is.EqualTo(0));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Does.Contain("no writing"));
+        }
+
+        [Test]
+        public void ADarkCardWithItsNameIsReadAsAFineCard()
+        {
+            var pixels = Window(new Color32(0, 0, 0, 255));
+            // the card, and on it eleven standing strokes for the name's letters
+            RectOf(pixels, 540, 330, 740, 390, CardFill);
+            for (int letter = 0; letter < 11; letter++) RectOf(pixels, 560 + letter * 14, 352, 566 + letter * 14, 368, CardStroke);
+            var reading = MovieView.CardPicture.Read(pixels, Wide, High, CardBox);
+            Assert.That(reading.Ink, Is.EqualTo(11 * 6 * 16));
+            Assert.That(reading.Black, Is.False);
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", reading, false), Is.EqualTo(""));
+        }
+
+        [Test]
+        public void TheCardsBoxIsReadTheRightWayUp()
+        {
+            // a box near the top of the window: the panel counts from the top, the picture from the bottom
+            var box = new Rect(540, 100, 200, 60);
+            var pixels = Window(new Color32(0, 0, 0, 255));
+            RectOf(pixels, 540, 560, 740, 620, CardFill); // the card: picture rows 720 - 160 to 720 - 100
+            RectOf(pixels, 600, 570, 610, 586, CardStroke);
+            RectOf(pixels, 540, 100, 740, 160, CardStroke); // a light patch where the box would be read the wrong way up
+            var reading = MovieView.CardPicture.Read(pixels, Wide, High, box);
+            Assert.That(reading.Ink, Is.EqualTo(10 * 16));
+            Assert.That(reading.Mean, Is.LessThan(MovieView.CardPicture.MeanMost), "the dark card was read, not the light patch");
+        }
+
+        [Test]
+        public void TheWritingIsCountedInsideTheCardOnlyAndNotOnItsEdge()
+        {
+            var pixels = Window(new Color32(0, 0, 0, 255));
+            // the card with a light top edge 3 px wide, as its own edge is, and light pixels all round it outside the box
+            RectOf(pixels, 540, 330, 740, 390, CardFill);
+            RectOf(pixels, 540, 330, 740, 333, CardStroke);
+            RectOf(pixels, 530, 320, 750, 330, CardStroke);
+            RectOf(pixels, 530, 390, 750, 400, CardStroke);
+            var reading = MovieView.CardPicture.Read(pixels, Wide, High, CardBox);
+            Assert.That(reading.Ink, Is.EqualTo(0), "the edge and what lies outside the box are not writing");
+            Assert.That(reading.Own, Is.EqualTo((13f + 36 + 45) / 3).Within(.01f));
+        }
+
+        [Test]
+        public void AnEmptyNameIsNoCard()
+        {
+            var reading = MovieView.CardPicture.Read(Window(CardFill), Wide, High, CardBox);
+            Assert.That(MovieView.CardPicture.Fault("", reading, false), Does.Contain("no name"));
+        }
+
+        [Test]
+        public void ABlackPictureIsNotJudgedWhileThePoolIsFilled()
+        {
+            var black = MovieView.CardPicture.Read(Window(new Color32(0, 0, 0, 255)), Wide, High, CardBox);
+            Assert.That(black.Black, Is.True);
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, true), Is.EqualTo(""));
+            Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, false), Does.Contain("black"));
+        }
+
+        [Test]
+        public void ASeekIsInFlightFromWhenItWasAskedForUntilItsOwnTimeIsOver()
+        {
+            double gate = MovieView.SeekGate.InFlight;
+            Assert.That(MovieView.SeekInFlight(10, 10), Is.True, "asked for this very moment");
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate / 2), Is.True);
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate - .001), Is.True);
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate), Is.False, "its own time is over, landed or not");
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate * 2), Is.False);
+        }
+
+        [Test]
+        public void NoSeekAskedForIsNeverInFlight()
+        {
+            double none = double.NegativeInfinity;
+            Assert.That(MovieView.SeekInFlight(none, 0), Is.False);
+            Assert.That(MovieView.SeekInFlight(none, 1e9), Is.False);
+            Assert.That(MovieView.SeekInFlight(none, double.NaN), Is.False, "no wall time is no seek");
+        }
+
+        [Test]
+        public void ASeekThatLandedIsNotInFlightHoweverSoonThePlayerQuits()
+        {
+            // the view forgets the time of a seek once the decoder reports it landed
+            double issued = 10;
+            Assert.That(MovieView.SeekInFlight(issued, 10.05), Is.True);
+            issued = double.NegativeInfinity;
+            Assert.That(MovieView.SeekInFlight(issued, 10.05), Is.False);
+            // a later seek asked for is in flight by its own time
+            issued = 10.06;
+            Assert.That(MovieView.SeekInFlight(issued, 10.10), Is.True);
+        }
+
+        /// <summary>A quit over a movie as <c>MovieView.QuitOverMovie</c> goes it, frame by frame, on the view's own
+        /// <see cref="MovieView.QuitWait"/>: asked at <paramref name="asked"/> while the seek asked for at
+        /// <paramref name="issued"/> is in flight (negative infinity: none), which the decoder reports landed at
+        /// <paramref name="landed"/> (infinity: never, as when it takes longer than its own time, or the movie went
+        /// meanwhile and stopped the decoder with it). Says when the decoder is stopped, how long the player runs on
+        /// after that stop, and whether a seek was asked for when the quit was.</summary>
+        private static (double StoppedAt, double Settle, bool Sought) QuitOver(double asked, double issued, double landed)
+        {
+            long lands = 0;
+            var wait = new MovieView.QuitWait(issued, lands);
+            double now = asked;
+            while (wait.Waiting(now, lands))
+            {
+                now += Step;
+                if (now >= landed) lands++; // the decoder reports that the seek landed
+            }
+            return (now, wait.Settle(lands), wait.Sought);
+        }
+
+        [Test]
+        public void ASeekInFlightWhenThePlayerQuitsIsWaitedForAndTheQuitFollowsTheNextFrame()
+        {
+            // the lane's runs: the seek waited for, the decoder stopped, the quit on the next frame, 5 of 5 ended
+            foreach (double landsIn in new[] { .05, .4, .8 })
+            {
+                var (stoppedAt, settle, sought) = QuitOver(asked: 100, issued: 99.9, landed: 100 + landsIn);
+                Assert.That(sought, Is.True);
+                Assert.That(stoppedAt, Is.EqualTo(100 + landsIn).Within(Step + 1e-9), $"a seek landing after {landsIn} s");
+                Assert.That(settle, Is.Zero, "the stop every movie's end makes: nothing waits after it");
+            }
+        }
+
+        [Test]
+        public void ASeekTheDecoderNeverReportsLandedEndsTheWaitAndThePlayerSettlesAfterTheStop()
+        {
+            double gate = MovieView.SeekGate.InFlight, settle = MovieView.QuitSettle;
+            Assert.That(settle, Is.InRange(.2, .5), "the wait the lane measured: stopped and quit on the next frame 0 of 4 ended, this much later 10 of 10");
+            foreach (double before in new[] { .05, .3, .9 })
+            {
+                // asked for `before` seconds before the quit; it never lands (or lands once its own time is over)
+                foreach (double landsAt in new[] { double.PositiveInfinity, 100 - before + gate + .5 })
+                {
+                    var (stoppedAt, settleFor, _) = QuitOver(asked: 100, issued: 100 - before, landed: landsAt);
+                    Assert.That(stoppedAt, Is.EqualTo(100 - before + gate).Within(Step + 1e-9), "the wait is the seek's own time, none longer");
+                    Assert.That(settleFor, Is.EqualTo(settle), "the decoder is stopped with the seek never reported landed");
+                }
+            }
+            // a seek of more than its own time ago that was never reported landed is not waited for, only settled
+            var (atOnce, settleStale, soughtStale) = QuitOver(asked: 100, issued: 98, landed: double.PositiveInfinity);
+            Assert.That(soughtStale, Is.True);
+            Assert.That(atOnce, Is.EqualTo(100));
+            Assert.That(settleStale, Is.EqualTo(settle));
+        }
+
+        [Test]
+        public void WithNoSeekAskedForTheDecoderIsStoppedAtOnce()
+        {
+            double none = double.NegativeInfinity;
+            var (stoppedAt, settle, sought) = QuitOver(asked: 100, issued: none, landed: none);
+            Assert.That(sought, Is.False);
+            Assert.That(stoppedAt, Is.EqualTo(100), "no frame is waited");
+            Assert.That(settle, Is.Zero);
+            Assert.That(new MovieView.QuitWait(double.NaN, 0).Settle(0), Is.Zero, "no wall time is no seek");
+        }
+
+        [Test]
+        public void ASecondQuitIsLeftToTheFirstForAsLongAsItsWaitCanLastAndNoLonger()
+        {
+            double asked = 100;
+            double gate = MovieView.SeekGate.InFlight, settle = MovieView.QuitSettle;
+            double limit = gate + settle + .1;
+            // a second coroutine would find the seek forgotten and quit on the next frame, inside the first one's settle
+            Assert.That(MovieView.QuitUnderWay(asked, asked), Is.True);
+            Assert.That(MovieView.QuitUnderWay(asked, asked + limit - .001), Is.True);
+            Assert.That(MovieView.QuitUnderWay(asked, asked + limit + .001), Is.False, "no wait of the first lasts this long");
+            Assert.That(MovieView.QuitUnderWay(double.NegativeInfinity, asked), Is.False, "never asked");
+            // so the limit covers the whole wait of a quit whose seek never lands
+            var (stoppedAt, settleFor, _) = QuitOver(asked, asked - .001, double.PositiveInfinity);
+            Assert.That(stoppedAt + settleFor, Is.LessThanOrEqualTo(asked + gate + settle + 1e-9));
+            Assert.That(asked + gate + settle + 2 * Step, Is.LessThan(asked + limit), "frames of margin");
         }
     }
 }
