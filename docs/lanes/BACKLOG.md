@@ -795,6 +795,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   Follow-ups: B231's same dead fallback (`BugReports.cs:1198-1204`); B221's per-frame `CaptureFrameTimings()`
   (`CameraCutsceneSelfTest.cs:1013`); hall not rerun with the fixed talk-all (Third p95 +0.86, near the 1 ms
   limit); Free has no like-for-like check; 3440×1440 needs a bigger desktop than x-left's.
+  Dead fallbacks + hall rerun → **lane B239 `timing-leftovers`** (glm-5.4; brief
+  `docs/lanes/briefs/B239-timing-leftovers.md`).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
@@ -828,6 +830,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   the player quits within 3.35 s; close over a movie 3/3 gone in 0.87-0.99 s; native 542/0/4, EditMode 256/256,
   sweep 3/3. Follow-ups: the unwatched native read wait has no timeout or cancel; IL2CPP player and a minimized
   window close not run; a raw `Quit(1)` with no verdict line and the stall watchdog's exit still lose the code.
+  IL2CPP player + minimized-window close → **lane B238 `il2cpp-quit`** (glm-5.4; brief
+  `docs/lanes/briefs/B238-il2cpp-quit.md`).
   Unwatched wait + B226 (j) → **lane B234 `movie-read-wait`** (agy Gemini 4 Neon; brief
   `docs/lanes/briefs/B234-movie-read-wait.md`).
   **Landed 329276df4 (B234; agy Neon lane + agy Neon review: land, no fixes).** An unwatched movie read asking for a file
