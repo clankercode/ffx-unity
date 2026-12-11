@@ -282,7 +282,7 @@ namespace FFXU.Runtime
             if (!_progress.Check(now, "planted", 0, "the planted stall to clear")) return;
             _done = true;
             Debug.LogError($"ffx selftest: FAIL ({_progress.Message})");
-            Application.Quit(1);
+            SelfTestExit.Quit(1);
         }
     }
 }

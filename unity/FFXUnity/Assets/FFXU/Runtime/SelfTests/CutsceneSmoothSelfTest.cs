@@ -723,7 +723,7 @@ namespace FFXU.Runtime
         {
             _finished = true;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (cutscene-smooth: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private sealed class ClipEncoder : IDisposable
