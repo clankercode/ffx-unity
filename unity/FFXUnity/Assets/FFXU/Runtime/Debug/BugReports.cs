@@ -202,7 +202,8 @@ namespace FFXU.Runtime
             /// frames over 20 ms of work and where the report's stages fell, counted in frames after the key.</summary>
             internal readonly double Begin;
             internal readonly string Heavy, Stages, Detail;
-            internal readonly int Frames;
+            internal readonly int Frames, RenderFrames, GpuFrames;
+            internal readonly string GraphicsApi;
             /// <summary>
             /// Lane B140: the largest hold the box put on one frame of the report and which frame (counted from the key), with
             /// how many frames were held; and the profiler's figures before the holds were taken out: its longest frame, and the
@@ -213,12 +214,15 @@ namespace FFXU.Runtime
 
             internal Costs(double gather, double dump, double keyFrame, double box, double submit, double done,
                 List<double> work, List<double> render, List<double> gpu, double wall, double begin, string heavy, string stages, string detail,
-                double held, int heldAt, int heldFrames, double rawLongest, double doneRaw)
+                double held, int heldAt, int heldFrames, double rawLongest, double doneRaw, string graphicsApi = "")
             {
                 Gather = gather; Dump = dump; KeyFrame = keyFrame; Box = box; Submit = submit; Done = done; Wall = wall;
                 Begin = begin; Heavy = heavy; Stages = stages; Detail = detail;
                 Held = held; HeldAt = heldAt; HeldFrames = heldFrames; RawLongest = rawLongest; DoneRaw = doneRaw;
                 Frames = work.Count;
+                RenderFrames = render?.Count ?? 0;
+                GpuFrames = gpu?.Count ?? 0;
+                GraphicsApi = graphicsApi ?? "";
                 Percentiles(work, out Mean, out P95, out P99, out Longest);
                 Percentiles(render, out RenderMean, out RenderP95, out RenderP99, out RenderLongest);
                 Percentiles(gpu, out GpuMean, out GpuP95, out GpuP99, out GpuLongest);
@@ -239,11 +243,16 @@ namespace FFXU.Runtime
 
             internal string Line() => string.Format(CultureInfo.InvariantCulture,
                 "main-thread work: the key's frame {0:F2} ms (gathering {1:F2}, the snapshot dump {2:F2}), the box's first frame {3:F2} ms, " +
-                "the submit frame {4:F2} ms, the toast's frame {5:F2} ms; over the {6} frames from the key to the toast: longest {7:F2} ms{20}, " +
-                "mean {8:F3}, p95 {9:F3}, p99 {10:F3}; render thread mean {11:F3}, p95 {12:F3}, p99 {13:F3}, longest {14:F2} ms; " +
-                "GPU mean {15:F3}, p95 {16:F3}, p99 {17:F3}, longest {18:F2} ms; {19:F0} ms from the key to the toast",
+                "the submit frame {4:F2} ms, the toast's frame {5:F2} ms; over the {6} frames from the key to the toast: longest {7:F2} ms{14}, " +
+                "mean {8:F3}, p95 {9:F3}, p99 {10:F3}; {11}; {12}; {13:F0} ms from the key to the toast",
                 KeyFrame, Gather, Dump, Box, Submit, Done, Frames, Math.Max(Longest, Done), Mean, P95, P99,
-                RenderMean, RenderP95, RenderP99, RenderLongest, GpuMean, GpuP95, GpuP99, GpuLongest, Wall,
+                RenderFrames > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "render thread mean {0:F3}, p95 {1:F3}, p99 {2:F3}, longest {3:F2} ms", RenderMean, RenderP95, RenderP99, RenderLongest)
+                    : "render thread unavailable",
+                GpuFrames > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "GPU mean {0:F3}, p95 {1:F3}, p99 {2:F3}, longest {3:F2} ms", GpuMean, GpuP95, GpuP99, GpuLongest)
+                    : "GPU " + FrameTimeSnapshot.GpuUnavailableLabel(GraphicsApi, FrameTimeSnapshot.OnLinux),
+                Wall,
                 Held < BoxHold.LeastMs ? "" : string.Format(CultureInfo.InvariantCulture,
                     " (the profiler's {0:F2} ms: the box's hold of up to {1:F2} ms taken out of {2} frame{3}{4})",
                     Math.Max(RawLongest, DoneRaw), Held, HeldFrames, HeldFrames == 1 ? "" : "s",
@@ -524,7 +533,7 @@ namespace FFXU.Runtime
             double capturedAt = _beganAt > 0 ? _beganAt : Time.realtimeSinceStartupAsDouble;
             int copied = _frameRing.CopyWindow(capturedAt, FrameTimeRing.DefaultWindowSeconds, _frameCopy, out bool ringCapped);
             d.FrameTimes = new FrameTimeSnapshot(_frameCopy, copied, capturedAt, FrameTimeRing.DefaultWindowSeconds, ringCapped,
-                modeText, d.Look, d.Speed);
+                modeText, d.Look, d.Speed, SystemInfo.graphicsDeviceType.ToString());
             if (host.View.Current is not { } s)
             {
                 d.Mode = "no game state yet";
@@ -1276,7 +1285,7 @@ namespace FFXU.Runtime
                 (Time.realtimeSinceStartupAsDouble - _beganAt) * 1000, _beginMs, string.Join(", ", _heavy), string.Join(", ", _stages),
                 string.Format(CultureInfo.InvariantCulture, "the place's name {0:F2}, the actors {1:F2}, the snapshot dump {2:F2}, the hold {3:F2}; the room's map, drawn once the box is up, {4:F2}; the longest frame +{5} ({6:F2} ms)",
                     _placeMs, _actorsMs, _dumpMs, _holdMs, _stillMs, _longestAt, _longestMs),
-                held, heldAt, heldFrames, raw, _doneRawMs);
+                held, heldAt, heldFrames, raw, _doneRawMs, SystemInfo.graphicsDeviceType.ToString());
         }
 
         // ---- the self-check -----------------------------------------------------------------------------------------------
@@ -1291,7 +1300,14 @@ namespace FFXU.Runtime
             if (s == null) { if (TimedOut()) Fail("no game state"); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (Field(s) && _fieldAt == 0) _fieldAt = now;
-            if (_testWhen != "cutscene" && (_fieldAt == 0 || now - _fieldAt < SettleSeconds)) return; // the look's set-up first
+            if (_testWhen != "cutscene" && _fieldAt == 0)
+            {
+                // without a save the run stands at the title and the control never comes: the same 120 s as the other
+                // waits end it (before B237's review it ran on until its runner's time was up)
+                if (TimedOut()) Fail($"the field never came (the player's control {s.World.PlayerControl}, captured {host.Captured})");
+                return;
+            }
+            if (_testWhen != "cutscene" && now - _fieldAt < SettleSeconds) return; // the look's set-up first
             // the field's report keeps the room's map, and an automated run reads the room only when asked
             // the field's report keeps the room's map, and the cutscene's key waits for the room: both read the room only when asked
             var map = RoomMap.MapView.Instance;
