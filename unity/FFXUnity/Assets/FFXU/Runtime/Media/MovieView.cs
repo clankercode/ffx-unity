@@ -1754,9 +1754,11 @@ namespace FFXU.Runtime.Media
         private void Black()
         {
             // lane B229: the decoder is stopped with a seek still in flight: a quit asked within QuitSettle of this
-            // moment waits the rest of it (SettleLeft), as the quit that stops it itself does
+            // moment waits the rest of it (SettleLeft), as the quit that stops it itself does. Any seek the decoder has
+            // not reported landed, however old (SeekStoppedAt; its review)
             double now = Time.realtimeSinceStartupAsDouble;
-            if (SeekInFlight(_seekAt, now)) _seekStopAt = now;
+            double seekStoppedAt = SeekStoppedAt(_seekAt, now);
+            if (seekStoppedAt > double.NegativeInfinity) _seekStopAt = seekStoppedAt;
             _video.Stop();
             _watch.NotStarted();
             _stall.Reset();
@@ -2067,6 +2069,17 @@ namespace FFXU.Runtime.Media
         /// </summary>
         internal static double SettleLeft(double stoppedAt, double now)
             => stoppedAt > double.NegativeInfinity && now - stoppedAt < QuitSettle ? QuitSettle - (now - stoppedAt) : 0;
+
+        /// <summary>
+        /// Lane B229's review: the decoder is stopped at <paramref name="now"/> while the seek asked for at
+        /// <paramref name="seekAt"/> (wall time; negative infinity: none unlanded) has not been reported landed: the moment
+        /// a quit counts <see cref="QuitSettle"/> from (<see cref="SettleLeft"/>), else negative infinity (the stop leaves no
+        /// seek in flight, and an earlier such moment stands). Any unlanded seek, however old, as the quit's own settle
+        /// judges it (<see cref="QuitWait.Unlanded"/>): by the seek's own time (<see cref="SeekInFlight"/>) a slow machine's
+        /// seek was left out when its movie was skipped or ended more than a second after it was asked, and a quit within
+        /// <see cref="QuitSettle"/> of that stop went at once.
+        /// </summary>
+        internal static double SeekStoppedAt(double seekAt, double now) => SeekUnlanded(seekAt) ? now : double.NegativeInfinity;
 
         /// <summary>True from the quit asked until the player is told to quit: the view asks for no other seek and
         /// starts no other decoder meanwhile (one asked for as another lands would keep the player waiting for good).</summary>

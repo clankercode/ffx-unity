@@ -965,6 +965,33 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AStopWithAnyUnlandedSeekHoweverOldIsWaitedForByAQuitRightAfterIt()
+        {
+            // lane B229's review: the view's stop (a skip, the movie's end, a stalled decoder) noted a seek only while it
+            // was in flight by its own time (under SeekGate.InFlight). The quit's own settle judges a seek by its landing
+            // alone, so on a slow machine a seek older than that second was stopped with and not noted: a quit within
+            // QuitSettle of that stop went at once (lane B226: stopped so and quit on the next frame, 0 of 4 ended)
+            double none = double.NegativeInfinity, settle = MovieView.QuitSettle;
+            // a young seek: as before
+            Assert.That(MovieView.SeekStoppedAt(9.95, 10), Is.EqualTo(10));
+            // a slow machine's: asked 2 s before the stop and never reported landed. Its own time is over, and the
+            // quit's own settle still counts it in flight at its stop
+            Assert.That(MovieView.SeekInFlight(8, 10), Is.False, "the gate's time is over");
+            Assert.That(new MovieView.QuitWait(8, 0, 9).Settle(0), Is.EqualTo(settle), "the quit's own settle waits");
+            Assert.That(MovieView.SeekStoppedAt(8, 10), Is.EqualTo(10), "so another hand's stop is noted too, and a quit right after it waits");
+            double stoppedAt = MovieView.SeekStoppedAt(8, 10);
+            Assert.That(MovieView.SettleLeft(stoppedAt, 10), Is.EqualTo(settle).Within(1e-9));
+            Assert.That(MovieView.SettleLeft(stoppedAt, 10 + settle / 2), Is.EqualTo(settle / 2).Within(1e-9));
+            Assert.That(MovieView.SettleLeft(stoppedAt, 10 + settle), Is.Zero, "the settle is over");
+            // no seek unlanded at the stop (none asked for, or the last one landed): nothing to wait for
+            Assert.That(MovieView.SeekStoppedAt(none, 10), Is.EqualTo(none));
+            Assert.That(MovieView.SeekStoppedAt(double.NaN, 10), Is.EqualTo(none), "no wall time is no seek");
+            Assert.That(MovieView.SettleLeft(MovieView.SeekStoppedAt(none, 10), 10), Is.Zero);
+            // and the hook's judgement of a quit from outside at such a stop: refused, not at once
+            Assert.That(MovieView.OutsideQuit(decoderBusy: false, stoppedAt, askedAt: none, attempts: 0, canWait: true, hookOff: false, now: 10 + settle / 4), Is.Empty);
+        }
+
+        [Test]
         public void AQuitFromOutsideWithNoMovieGoesThroughAtOnce()
         {
             // lane B229: with no movie, quitting is exactly as before the lane
