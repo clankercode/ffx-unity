@@ -1284,7 +1284,7 @@ namespace FFXU.Runtime
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1.5f); // the clip's last frames are written on worker threads
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         /// <summary>Every rendered frame of a part as a JPEG, with the game's update and time (lane R5's writer).</summary>

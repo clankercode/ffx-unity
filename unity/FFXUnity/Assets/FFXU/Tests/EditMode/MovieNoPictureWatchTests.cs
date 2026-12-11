@@ -843,14 +843,14 @@ namespace FFXU.Tests.EditMode
 
         /// <summary>A quit over a movie as <c>MovieView.QuitOverMovie</c> goes it, frame by frame, on the view's own
         /// <see cref="MovieView.QuitWait"/>: asked at <paramref name="asked"/> while the seek asked for at
-        /// <paramref name="issued"/> is in flight (negative infinity: none), which the decoder reports landed at
-        /// <paramref name="landed"/> (infinity: never, as when it takes longer than its own time, or the movie went
-        /// meanwhile and stopped the decoder with it). Says when the decoder is stopped, how long the player runs on
-        /// after that stop, and whether a seek was asked for when the quit was.</summary>
+        /// <paramref name="issued"/> is unlanded (negative infinity: none), which the decoder reports landed at
+        /// <paramref name="landed"/> (infinity: never, as when the movie went meanwhile and stopped the decoder with
+        /// it). Says when the decoder is stopped, how long the player runs on after that stop, and whether a seek was
+        /// asked for when the quit was.</summary>
         private static (double StoppedAt, double Settle, bool Sought) QuitOver(double asked, double issued, double landed)
         {
             long lands = 0;
-            var wait = new MovieView.QuitWait(issued, lands);
+            var wait = new MovieView.QuitWait(issued, lands, asked);
             double now = asked;
             while (wait.Waiting(now, lands))
             {
@@ -874,21 +874,49 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void ASeekTheDecoderNeverReportsLandedEndsTheWaitAndThePlayerSettlesAfterTheStop()
+        public void ASlowSeekIsWaitedForPastItsOwnSecondUntilItLands()
         {
-            double gate = MovieView.SeekGate.InFlight, settle = MovieView.QuitSettle;
-            Assert.That(settle, Is.InRange(.2, .5), "the wait the lane measured: stopped and quit on the next frame 0 of 4 ended, this much later 10 of 10");
+            // lane B229: a slow machine's seek lands after its own second. Before, the quit gave up on it there: the
+            // decoder was stopped with it still in flight, the way that did not end the player (0 of 4). The seek is
+            // waited for until it lands or `QuitSeekMost` after it was asked.
+            double gate = MovieView.SeekGate.InFlight, most = MovieView.QuitSeekMost;
+            Assert.That(most, Is.GreaterThan(gate), "a slow seek is waited for past its own second");
+            // (when it was asked for, when it lands): 0.8 s old at the quit, landing 1.5 s after it was asked;
+            // young, landing 2.7 s after it was asked; landing a frame before the cap
+            foreach (var (issued, lands) in new[] { (99.2, 100.7), (99.9, 102.6), (99.99, 102.98) })
+            {
+                var (stoppedAt, settle, sought) = QuitOver(asked: 100, issued, landed: lands);
+                Assert.That(sought, Is.True);
+                Assert.That(stoppedAt, Is.EqualTo(lands).Within(Step + 1e-9), $"a seek asked at {issued}, landing at {lands}");
+                Assert.That(settle, Is.Zero, "the seek landed: the stop every movie's end makes, nothing waits after it");
+            }
+        }
+
+        [Test]
+        public void ASeekTheDecoderNeverReportsLandedEndsTheWaitAtItsCapAndThePlayerSettlesAfterTheStop()
+        {
+            double gate = MovieView.SeekGate.InFlight, most = MovieView.QuitSeekMost, settle = MovieView.QuitSettle;
+            Assert.That(settle, Is.InRange(.2, .5), "the wait lane B226 measured: stopped and quit on the next frame 0 of 4 ended, this much later 10 of 10");
             foreach (double before in new[] { .05, .3, .9 })
             {
-                // asked for `before` seconds before the quit; it never lands (or lands once its own time is over)
-                foreach (double landsAt in new[] { double.PositiveInfinity, 100 - before + gate + .5 })
+                // asked for `before` seconds before the quit; it never lands, or lands only once its cap is over
+                foreach (double landsAt in new[] { double.PositiveInfinity, 100 - before + most + .5 })
                 {
                     var (stoppedAt, settleFor, _) = QuitOver(asked: 100, issued: 100 - before, landed: landsAt);
-                    Assert.That(stoppedAt, Is.EqualTo(100 - before + gate).Within(Step + 1e-9), "the wait is the seek's own time, none longer");
+                    Assert.That(stoppedAt, Is.EqualTo(100 - before + most).Within(Step + 1e-9), "the wait is the seek's cap, none longer");
                     Assert.That(settleFor, Is.EqualTo(settle), "the decoder is stopped with the seek never reported landed");
                 }
             }
-            // a seek of more than its own time ago that was never reported landed is not waited for, only settled
+            // so a quit holds the player no longer than the cap and the settle
+            Assert.That(most + settle, Is.LessThanOrEqualTo(MovieView.QuitBound));
+        }
+
+        [Test]
+        public void ASeekOlderThanItsOwnTimeWhenThePlayerQuitsIsNotWaitedForOnlySettled()
+        {
+            double settle = MovieView.QuitSettle;
+            // asked 2 s before the quit and never reported landed: given up on at once, as before lane B229 (the
+            // view would be asking for another seek by then)
             var (atOnce, settleStale, soughtStale) = QuitOver(asked: 100, issued: 98, landed: double.PositiveInfinity);
             Assert.That(soughtStale, Is.True);
             Assert.That(atOnce, Is.EqualTo(100));
@@ -903,15 +931,14 @@ namespace FFXU.Tests.EditMode
             Assert.That(sought, Is.False);
             Assert.That(stoppedAt, Is.EqualTo(100), "no frame is waited");
             Assert.That(settle, Is.Zero);
-            Assert.That(new MovieView.QuitWait(double.NaN, 0).Settle(0), Is.Zero, "no wall time is no seek");
+            Assert.That(new MovieView.QuitWait(double.NaN, 0, 100).Settle(0), Is.Zero, "no wall time is no seek");
         }
 
         [Test]
         public void ASecondQuitIsLeftToTheFirstForAsLongAsItsWaitCanLastAndNoLonger()
         {
             double asked = 100;
-            double gate = MovieView.SeekGate.InFlight, settle = MovieView.QuitSettle;
-            double limit = gate + settle + .1;
+            double limit = MovieView.QuitBound; // the seek's cap, the settle and a tenth of a second for the frames
             // a second coroutine would find the seek forgotten and quit on the next frame, inside the first one's settle
             Assert.That(MovieView.QuitUnderWay(asked, asked), Is.True);
             Assert.That(MovieView.QuitUnderWay(asked, asked + limit - .001), Is.True);
@@ -919,8 +946,193 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.QuitUnderWay(double.NegativeInfinity, asked), Is.False, "never asked");
             // so the limit covers the whole wait of a quit whose seek never lands
             var (stoppedAt, settleFor, _) = QuitOver(asked, asked - .001, double.PositiveInfinity);
-            Assert.That(stoppedAt + settleFor, Is.LessThanOrEqualTo(asked + gate + settle + 1e-9));
-            Assert.That(asked + gate + settle + 2 * Step, Is.LessThan(asked + limit), "frames of margin");
+            Assert.That(stoppedAt + settleFor, Is.LessThanOrEqualTo(asked + limit - .08), "a frame step of margin at least");
+            Assert.That(stoppedAt + settleFor + 2 * Step, Is.LessThan(asked + limit), "frames of margin");
+        }
+
+        [Test]
+        public void AQuitRightAfterADecoderWasStoppedWithASeekInFlightWaitsTheRestOfTheSettle()
+        {
+            // lane B226's review, follow-up 3: a movie that closed by itself with a seek in flight, and a quit within
+            // 0.25 s of it. The decoder is no longer busy, but the settle since that stop is not over.
+            double settle = MovieView.QuitSettle, none = double.NegativeInfinity;
+            Assert.That(MovieView.SettleLeft(none, 0), Is.Zero, "never stopped so");
+            Assert.That(MovieView.SettleLeft(none, 1e9), Is.Zero);
+            Assert.That(MovieView.SettleLeft(10, 10), Is.EqualTo(settle).Within(1e-9), "at the stop: the whole settle");
+            Assert.That(MovieView.SettleLeft(10, 10 + settle / 2), Is.EqualTo(settle / 2).Within(1e-9));
+            Assert.That(MovieView.SettleLeft(10, 10 + settle), Is.Zero, "the settle is over");
+            Assert.That(MovieView.SettleLeft(10, 10 + 5), Is.Zero);
+        }
+
+        [Test]
+        public void AStopWithAnyUnlandedSeekHoweverOldIsWaitedForByAQuitRightAfterIt()
+        {
+            // lane B229's review: the view's stop (a skip, the movie's end, a stalled decoder) noted a seek only while it
+            // was in flight by its own time (under SeekGate.InFlight). The quit's own settle judges a seek by its landing
+            // alone, so on a slow machine a seek older than that second was stopped with and not noted: a quit within
+            // QuitSettle of that stop went at once (lane B226: stopped so and quit on the next frame, 0 of 4 ended)
+            double none = double.NegativeInfinity, settle = MovieView.QuitSettle;
+            // a young seek: as before
+            Assert.That(MovieView.SeekStoppedAt(9.95, 10), Is.EqualTo(10));
+            // a slow machine's: asked 2 s before the stop and never reported landed. Its own time is over, and the
+            // quit's own settle still counts it in flight at its stop
+            Assert.That(MovieView.SeekInFlight(8, 10), Is.False, "the gate's time is over");
+            Assert.That(new MovieView.QuitWait(8, 0, 9).Settle(0), Is.EqualTo(settle), "the quit's own settle waits");
+            Assert.That(MovieView.SeekStoppedAt(8, 10), Is.EqualTo(10), "so another hand's stop is noted too, and a quit right after it waits");
+            double stoppedAt = MovieView.SeekStoppedAt(8, 10);
+            Assert.That(MovieView.SettleLeft(stoppedAt, 10), Is.EqualTo(settle).Within(1e-9));
+            Assert.That(MovieView.SettleLeft(stoppedAt, 10 + settle / 2), Is.EqualTo(settle / 2).Within(1e-9));
+            Assert.That(MovieView.SettleLeft(stoppedAt, 10 + settle), Is.Zero, "the settle is over");
+            // no seek unlanded at the stop (none asked for, or the last one landed): nothing to wait for
+            Assert.That(MovieView.SeekStoppedAt(none, 10), Is.EqualTo(none));
+            Assert.That(MovieView.SeekStoppedAt(double.NaN, 10), Is.EqualTo(none), "no wall time is no seek");
+            Assert.That(MovieView.SettleLeft(MovieView.SeekStoppedAt(none, 10), 10), Is.Zero);
+            // and the hook's judgement of a quit from outside at such a stop: refused, not at once
+            Assert.That(MovieView.OutsideQuit(decoderBusy: false, stoppedAt, askedAt: none, attempts: 0, canWait: true, hookOff: false, now: 10 + settle / 4), Is.Empty);
+        }
+
+        [Test]
+        public void TheViewsOwnQuitIsLetThroughForTwoFramesAndNoLonger()
+        {
+            // lane B229's review: the player raises the hook for the view's own Application.Quit off the script's stack,
+            // so the hook lets that call through by a flag. It is judged again from the third frame: should another hook
+            // have refused the quit, the player still runs, and a later ask from outside must not be let through for good
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 10), Is.True, "asked this frame");
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 11), Is.True, "or the frame after");
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 12), Is.False, "two frames later the player still runs: another hook refused it");
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 1000), Is.False);
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 9), Is.False, "no frame runs backwards");
+        }
+
+        [Test]
+        public void AQuitFromOutsideWithNoMovieGoesThroughAtOnce()
+        {
+            // lane B229: with no movie, quitting is exactly as before the lane
+            double none = double.NegativeInfinity;
+            string why = MovieView.OutsideQuit(decoderBusy: false, stoppedAt: none, askedAt: none, attempts: 0, canWait: true, hookOff: false, now: 100);
+            Assert.That(why, Does.StartWith("let through at once"));
+            // whatever else is true of the view: quits already begun, one under way
+            Assert.That(MovieView.OutsideQuit(false, none, 99.5, 5, false, false, 100), Does.StartWith("let through at once"));
+            // the check's A/B: with the hook off every quit goes through as it is
+            Assert.That(MovieView.OutsideQuit(true, none, none, 0, true, hookOff: true, 100), Does.Contain("--movie-quit-hook=off"));
+        }
+
+        [Test]
+        public void AQuitFromOutsideOverAMovieIsRefusedAndAGameQuitUnderWayIsLeftToIt()
+        {
+            double none = double.NegativeInfinity;
+            Assert.That(MovieView.OutsideQuit(true, none, none, 0, true, false, 100), Is.Empty, "refused: a quit over the movie is begun");
+            // a decoder stopped with a seek in flight a moment ago is a movie's decoder still
+            Assert.That(MovieView.OutsideQuit(false, 99.9, none, 0, true, false, 100), Is.Empty);
+            Assert.That(MovieView.OutsideQuit(false, 99.7, none, 0, true, false, 100), Does.StartWith("let through"), "the settle is over");
+            // a second ask while the first is under way: refused again, begun nothing
+            Assert.That(MovieView.OutsideQuit(true, none, 99.5, 1, true, false, 100), Is.Empty);
+        }
+
+        [Test]
+        public void TheHookNeverRefusesForGood()
+        {
+            double none = double.NegativeInfinity, asked = 100;
+            // after the most quits begun over one movie the next ask goes through as it is
+            for (int attempts = 0; attempts < MovieView.QuitAttemptsMost; attempts++)
+                Assert.That(MovieView.OutsideQuit(true, none, none, attempts, true, false, asked), Is.Empty, $"attempt {attempts}");
+            string last = MovieView.OutsideQuit(true, none, none, MovieView.QuitAttemptsMost, true, false, asked);
+            Assert.That(last, Does.StartWith("let through as it is").And.Contain($"{MovieView.QuitAttemptsMost} quits"));
+            // a view that cannot run the wait lets the quit go
+            Assert.That(MovieView.OutsideQuit(true, none, none, 0, canWait: false, false, asked), Does.StartWith("let through as it is"));
+            // a quit is under way only for as long as its wait can last
+            double bound = MovieView.QuitBound;
+            Assert.That(MovieView.QuitUnderWay(asked, asked + bound - .001), Is.True);
+            Assert.That(MovieView.QuitUnderWay(asked, asked + bound + .001), Is.False, "no wait of the first lasts this long");
+            // and the bound covers the longest wait: the seek's cap, the settle and the frames' tenth
+            Assert.That(MovieView.QuitBound, Is.EqualTo(MovieView.QuitSeekMost + MovieView.QuitSettle + .1).Within(1e-9));
+        }
+
+        [Test]
+        public void AQuitTheHookBeganEndsWith1WhenTheRunLoggedAFailingSelfTestElse0()
+        {
+            // lane B229: a script's raw Application.Quit over a movie is begun again by the hook, and the code it asked
+            // for is gone (measured: asked 1, ended 0). A failing check must never end with 0.
+            Assert.That(MovieView.OutsideExitCode(failed: true), Is.EqualTo(1));
+            Assert.That(MovieView.OutsideExitCode(failed: false), Is.EqualTo(0), "a window's close: the code it had before");
+        }
+
+        [Test]
+        public void AFailingVerdictLineIsKnownWhateverItsKindAndAPassingOneIsNot()
+        {
+            // the self-tests' own forms: Debug.LogError($"ffx selftest: FAIL ({why})") and a message with a name in front
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: FAIL (selftest-movie-close: the player was still running)"), Is.True);
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: FAIL"), Is.True, "no why");
+            Assert.That(MovieView.IsFailVerdict("[ffx selftest: FAIL] x=1"), Is.True, "only contained");
+            Assert.That(MovieView.IsFailVerdict("selftest movie: ffx selftest: FAIL (x)"), Is.True);
+            // not verdicts: a passing line, a line that only says fail in other words, and one that says a FAIL line was
+            // looked for (the check's own text) but has none in the verdict's own words
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: PASS (42 checks)"), Is.False);
+            Assert.That(MovieView.IsFailVerdict("ffx: the game thread ended: failed"), Is.False);
+            Assert.That(MovieView.IsFailVerdict(""), Is.False);
+            Assert.That(MovieView.IsFailVerdict("ffx selftest failed"), Is.False);
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: failed (x)"), Is.False);
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: Fail (x)"), Is.False, "a verdict is upper case");
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: FAILED (x)"), Is.False, "and on its own");
+            Assert.That(MovieView.IsFailVerdict("FFXU SELFTEST first-run FAIL (x)"), Is.True, "the player's other name, in upper case");
+        }
+
+        [Test]
+        public void AFailingVerdictIsKnownByItsWordsWhateverTheCheckCallsItself()
+        {
+            // lane B229's review: the rule knew one spelling (ffx selftest: FAIL), and 53 of the 107 files that keep a raw
+            // Application.Quit write their failing verdict another way: these are the checks' own forms
+            string[] failing =
+            {
+                "ffx selftest room-warp FAIL: map 12 refused",
+                "ffx selftest: msg-skip FAIL: 3 of 9 held",
+                "ffx selftest kernel-text-editor: FAIL (a pin was not bounded)",
+                "ffx selftest blitz: FAIL (why)",
+                "ffx selftest model-closeups: FAIL (why)",
+                "ffx selftest operations-layout: FAIL 3 rows",
+                "ffx map: FAIL (why)",
+                "ffx click-move FAIL: Tidus stood still",
+                "ffx pc-menu bench: FAIL (p99 9.4 ms)",
+                "ffx alloc-counter: planted-check FAIL (1,968 B)",
+                "ffx sandbox: FAIL (note)",
+                "FFXU ssao self-test: FAIL (why)",
+                "FFXU SELFTEST first-run FAIL (why)",
+                "ffx fx: 2 checks\n  FAIL: a burst was not drawn\nFAIL (note)",
+                "ffx selftest: FAIL (a report)\n  FAIL: timed out entering battle (in a room)",
+            };
+            foreach (string line in failing) Assert.That(MovieView.IsFailVerdict(line), Is.True, line);
+            // passing lines pass whatever they say after their verdict: a picture named for a failing one, a summary
+            string[] passing =
+            {
+                "ffx selftest room-warp PASS: 12 maps",
+                "ffx selftest: msg-skip PASS: 9 of 9 held",
+                "ffx selftest overdrive: PASS (pictures in /tmp/gear-od-FAIL-Remastered.png)",
+                "ffx selftest: PASS (3 PASS, 0 FAIL)",
+                "ffx census: PASS 329 FAIL 0",
+                "ffx fx: 2 checks\n  OK: every burst drawn\nPASS (note)",
+                "ffx: movies: quit asked from outside (close): refused: a movie's decoder is busy (a failing self-test line was logged: no)",
+            };
+            foreach (string line in passing) Assert.That(MovieView.IsFailVerdict(line), Is.False, line);
+            Assert.That(MovieView.IsFailVerdict("FAIL: room never changed (another tool's line)"), Is.False, "not the player's line");
+            Assert.That(MovieView.IsFailVerdict(null), Is.False);
+        }
+
+        [Test]
+        public void ARawQuitOverAMovieIsRefusedAndBegunAgainWithTheRunsOwnExitCode()
+        {
+            // the chain of the hook at a script's raw quit over a movie: refused, and begun with the code of the verdict
+            double none = double.NegativeInfinity, now = 100;
+            bool decoderBusy = true;
+            bool failed = MovieView.IsFailVerdict("ffx selftest: FAIL (a check: it failed)");
+            string why = MovieView.OutsideQuit(decoderBusy, none, none, 0, canWait: true, hookOff: false, now);
+            Assert.That(why, Is.Empty, "refused: the quit over the movie is begun");
+            Assert.That(MovieView.OutsideExitCode(failed), Is.EqualTo(1));
+            failed = MovieView.IsFailVerdict("ffx selftest: PASS (a check)");
+            Assert.That(MovieView.OutsideExitCode(failed), Is.EqualTo(0));
+            // with the hook off the raw quit goes through as it is, on its own code, as before the lane
+            Assert.That(MovieView.OutsideQuit(decoderBusy, none, none, 0, true, hookOff: true, now), Does.Contain("let through as it is"));
+            // and with no busy decoder it is let through at once, on its own code
+            Assert.That(MovieView.OutsideQuit(false, none, none, 0, true, false, now), Does.StartWith("let through at once"));
         }
     }
 }

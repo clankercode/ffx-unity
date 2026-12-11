@@ -1296,7 +1296,7 @@ namespace FFXU.Runtime
             for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
             yield return new WaitForEndOfFrame();
             yield return null;
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }
