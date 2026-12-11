@@ -68,3 +68,15 @@ ready 32f83b7de
 
 - Cleaned run folders and deleted the Q-68 save copy on both boxes (`tools/xleft.sh --host x-left clean --all` removed 518 MB; `x-boss` empty; verified absent on both).
 - Left in `.scratch/gl-frame-times/` (~16 MB): `PROMPT.md`, `REPORT.md`, and cited logs/JSONs/reports under `logs/` (`bench-before-*`, `bench-after-*`, `probe-gl/vk.*`, `bugreport-*-gl*`, `bench-label-gl.*`, `hall2-third.*`, `hall2-first.*`, `hall3-free.*`, `check-final.log`, `editmode-final.log`, `sweep-final.log`; no save files).
+
+## Review (glm54, medium effort): what the text above needs to be read with
+
+`REVIEW.md` beside this file has the findings and the commits. What changes the lane's text above:
+
+- **The GPU label is Linux's.** It reads `unavailable (Unity provides no GPU timer on Linux OpenGLCore)` now: Unity's manual lists Linux with the OpenGL API as the one case without GPU time, and that is what the probe measured. Anywhere else 0 GPU samples reads `unavailable (no GPU timing samples on <API>)`. The owner check below means the new text.
+- **Free's row is not like for like.** Free holds the game still while it draws (0 upd/s in its windows, the Game camera's 30.1, `hall3-free.log`), so its scene frames lack the game's update: the -1.27 ms (mean) and -3.80 ms (p95) are no saving of the camera. The self-test's rule line says `not like for like` for such a mode now. Third + lock is the hall's real result: +0.93 ms mean and +0.86 ms p95 against a 1 ms limit.
+- **The rule judges the p95 now.** The verdict lines above printed it; only the mean was judged.
+- **`hall2-third.log`'s "round 3" is the second pass.** A moment with no talk target spent round 2 there, and without `--camera-cutscene-until-movie` the run would have ended at that gap. A round counts once it has walked to someone now.
+- **`sync |behind| mean 359 ms` is no sync error.** It is how far the picture is held behind the game's movie clock for its sound, by design (lane B18); the line says that now.
+- **`--camera-cutscene-until-movie` still ends at `--camera-cutscene-seconds`.** The hall runs above needed one above the whole scene (about 330 s with the movie); the default 40 s stops long before the movie.
+- **The `Sample()` fallback listed under Changes is gone.** It could not run in our players: `FrameTimingManager.IsFeatureEnabled()` is false in a release player with Frame Timing Stats off, and on OpenGLCore its GPU half stayed empty in the lane's own probe.
