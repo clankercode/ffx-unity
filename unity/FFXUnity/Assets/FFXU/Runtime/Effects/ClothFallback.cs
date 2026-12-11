@@ -167,7 +167,7 @@ namespace FFXU.Runtime.Effects
             Full = 0,
             /// <summary>A far character's step: the game time since its last one (<see cref="FarStep"/> at least), substeps of <see cref="FarStep"/>.</summary>
             FarStep = 1,
-            /// <summary>A far character's frame between two steps: nothing steps; the cloth is drawn that frame ahead of its last one, at that step's velocity.</summary>
+            /// <summary>A far character's frame between two steps: its state does not move; the cloth is drawn at this frame's pins, its free slots ahead of their last step's places, kept to a step's constraints.</summary>
             FarHold = 2,
             /// <summary>Back near: the step the held frames owed (a far step's time, in substeps of <see cref="MaxSubstep"/>); then every frame again.</summary>
             LeaveFar = 3,
