@@ -1697,6 +1697,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      still cast shadows. Yuna's back hair stays one clean sheet.
      Result:
 
+219. **Frame times in bug reports; big bodies don't pop in** (B231 report-frames, 39a8a43fe). Press Insert in normal
+     play or a slow scene and file a report: `report.md` should have a `## Frame times` block (main-thread work,
+     render thread, GPU, time between frames, with mean/p95/p99/worst) and opening the box shouldn't hitch. In
+     Third, First or Free camera, turn past a big body (the Shoopuf, Evrae, an Ochu, an aeon): it should be there
+     as soon as any part of it comes into view, not pop in at the edge.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
