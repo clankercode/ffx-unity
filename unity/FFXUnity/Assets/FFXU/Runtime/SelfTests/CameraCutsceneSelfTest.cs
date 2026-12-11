@@ -46,7 +46,8 @@ namespace FFXU.Runtime
     /// the rule's: they are summed apart. Free holds the game still, so its scene frames lack the game's update: against
     /// the running Game camera they are not like for like, and the rule line says so (<see cref="UnlikeNote"/>).</item>
     /// <item>Lane B237: <c>--camera-cutscene-talk-all</c> walks to each non-player character in the room in turn
-    /// (<see cref="TalkAllNext"/>) so an event of many talks goes on into its scene; with <c>--camera-cutscene-until-movie</c>
+    /// (<see cref="TalkAllNext"/>; people only: the room's objects are talk targets too, and are skipped,
+    /// <see cref="TalksTo"/>) so an event of many talks goes on into its scene; with <c>--camera-cutscene-until-movie</c>
     /// the run goes on until a full-screen movie has opened and closed (<see cref="TrackMovie"/>).</item>
     /// </list>
     /// </summary>
@@ -93,6 +94,7 @@ namespace FFXU.Runtime
         private int _stageVersion;
         private bool _finished, _lock, _tap = true, _probes, _talkAll, _untilMovie;
         private readonly HashSet<int> _talked = new();
+        private readonly HashSet<int> _talkSaid = new(); // the room's objects talk-all skipped, each said once
         /// <summary>talk-all: the round (1 or 2; 3: done), how many the round walked to, whether the room's people were ever
         /// walked to, the room <see cref="_talked"/> is for, and since when the player has held the control without a break
         /// (-1: not now).</summary>
@@ -430,8 +432,31 @@ namespace FFXU.Runtime
             return Time.realtimeSinceStartupAsDouble - _controlSteady >= 2.5;
         }
 
-        /// <summary>Lane B237: walks to the next un-talked Actor talk target in the room (nearest first, two rounds at
-        /// most) via ClickToMove's talk-target walker (which routes around obstacles, faces the NPC, and confirms once);
+        /// <summary>The game's actor kind of a thing in the room (the save sphere, a chest), not a person: party models
+        /// are 0, people 2, what a character holds 4.</summary>
+        internal const int ObjectKind = 5;
+
+        /// <summary>Whether talk-all walks to a talk target whose actor has <paramref name="kind"/> (-1: the game shows
+        /// no actor for it): people, and what has no actor. The game offers its things as talk targets too (Besaid beach's
+        /// nearest is its save sphere, worker 18), and their Confirm opens menus that never give the control back: before
+        /// the review a run there measured the sphere's menu until its time was up.</summary>
+        internal static bool TalksTo(int kind) => kind != ObjectKind;
+
+        private static int KindOf(GameHost host, int slot)
+        {
+            foreach (var f in host.View.Actors()) if (f.Actor.Slot == slot) return f.Actor.Kind;
+            return -1;
+        }
+
+        private static string ModelOf(GameHost host, int slot)
+        {
+            foreach (var f in host.View.Actors()) if (f.Actor.Slot == slot) return f.Actor.Model;
+            return "?";
+        }
+
+        /// <summary>Lane B237: walks to the next un-talked talk target of a character in the room (nearest first, two
+        /// rounds at most; the room's things are skipped, <see cref="TalksTo"/>) via ClickToMove's talk-target walker
+        /// (which routes around obstacles, faces the NPC, and confirms once);
         /// with the game's stick when the walk mesh gives no path. <see cref="NoTarget"/> rules the moments nobody is offered.</summary>
         private IEnumerator TalkAllNext(GameHost host, double deadline)
         {
@@ -449,6 +474,7 @@ namespace FFXU.Runtime
                 if (_talkLevel.Length > 0 && _talkedEver) Log($"ffx camera-cutscene: talk-all: the room changed from {_talkLevel} to {level}: starting over");
                 _talkLevel = level;
                 _talked.Clear();
+                _talkSaid.Clear();
                 _talkRound = 1;
                 _talkedInRound = 0;
                 _talkedEver = false;
@@ -467,6 +493,13 @@ namespace FFXU.Runtime
                     {
                         var t = ctrl.GetTalkTarget(i);
                         if (t.WorkerType != 1 || _talked.Contains(t.WorkerId)) continue;
+                        int kind = KindOf(host, t.ActorSlot);
+                        if (!TalksTo(kind))
+                        {
+                            if (_talkSaid.Add(t.WorkerId))
+                                Log($"ffx camera-cutscene: talk-all: not walking to w{t.WorkerId} ({ModelOf(host, t.ActorSlot)}, kind {kind}): an object, not a character; its Confirm opens a menu");
+                            continue;
+                        }
                         float dx = t.PosX - me.x, dz = t.PosZ - me.z;
                         float d2 = dx * dx + dz * dz;
                         if (d2 < bestDist) { bestDist = d2; chosen = t; hasTarget = true; }
