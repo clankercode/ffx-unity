@@ -22,6 +22,13 @@ or on x-boss, 0.45-1.45 s with the window minimized on x-left, where the main th
 `UnityGfxDeviceW` sits in `poll` on the X server: neither a throttled loop nor the decoder. Tried and dropped: the
 player's pace restored in `OnApplicationQuit` (`pace-at-quit.patch`): A/B of 8 + 8 runs, 1.52 against 1.51 s.
 
+**Runs that failed, all the lane's own harness** (`runs/summary.txt`; none is a product fault). First `i-win-close-1`
+(exit 1, 10.47 s) and the first `z-run`, `z-pause`, `zdbg-run`: the close never reached a window (`window.pid` glob
+unmatched in `outside.sh`; the checks had run on the Wayland Vulkan window, which no X11 tool sees, for want of
+`API=glcore`), so the self-test's own "still running 8 s after the run script was told" FAIL fired and the player
+ended through its own quit; reruns pass. `dbg1` and the first `z-plain` (124): `outside2.sh` died on an unbound
+variable (`z`) before it closed anything; fixed, rerun exit 0.
+
 **Changes.** No code; `docs/dev-tools.md` :190-201, :799-801, :1102-1109. No EditMode test (no logic changed), no
 sweep (nothing drawn changes). `ffxu-dev` did not move.
 
