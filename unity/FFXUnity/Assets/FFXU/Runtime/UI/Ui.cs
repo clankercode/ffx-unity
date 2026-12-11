@@ -862,7 +862,7 @@ namespace FFXU.Runtime.UI
                     _quitAfterSave = false;
                     if (entry == null) { Pause.QuitNote(SaveNotice); return; }
                     Debug.Log($"ffx: saves: quick save {(entry.ShortName.Length != 0 ? entry.ShortName + " " : "")}made; quitting");
-                    Application.Quit();
+                    FFXU.Runtime.Media.MovieView.Quit(); // over a movie its decoder is stopped first (lane B226)
                     return;
                 }
                 if (_loadAfterSave)
@@ -1257,7 +1257,7 @@ namespace FFXU.Runtime.UI
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
 #else
-            Application.Quit(0);
+            FFXU.Runtime.Media.MovieView.Quit(); // over a movie its decoder is stopped first (lane B226)
 #endif
         }
 

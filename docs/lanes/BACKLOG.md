@@ -791,6 +791,18 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   (d) the owner's cause (thread-pool starvation) was not reproduced: the owner's next PRO_us report is the proof;
   (e) the re-ask doubles a slow read; (f) StockParts is unused.
   → **lane B226 `movie-watch`** (glm-5.4; brief `docs/lanes/briefs/B226-movie-watch.md`): (a)-(f).
+  **Landed 19407679e** (B226, owner check 216; glm-5.4 high review: land with follow-ups, 4 fixes: a cancel set
+  before a watched read began is kept, the stopped view's restart quits through `MovieView.Quit`, the quit logs its
+  way and the check quits through the pause menu, a seek that never lands quits 0.25 s after the stop). (a) a dark
+  card with the movie's name, or its latest frame; (b)/(e) slow told from lost by read progress, never two reads;
+  (c) stall watch, N = 2 s; (d) not reproduced, import has its own thread; (f) removed. Found: Unity 6000.3.29f1
+  spins forever in its exit path when the player quits with a VideoPlayer seek in flight (probe: main thread in a
+  lock-free pop loop, 282 M turns in 44 s); `MovieView.Quit` waits for the seek (≤1 s). 27/27 quits ended, 241/241,
+  8 fault runs, sweep 3/3. Follow-ups: (g) window close, signals and ~140 self-test exits still quit raw (no
+  `Application.wantsToQuit` hook; a live window-close check over a movie first); (h) a seek over 1 s on a slow box;
+  (i) run ffx-import's game-gated tests with the game in lane checks (`tools/native.sh test` skips that crate);
+  (j) a native read stuck inside one 64 KiB block holds the watch; (k) the unwatched `ffxu_import_movie` is not
+  registered with the watched reads; (l) black window or only black capture while the thread pool is filled.
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).

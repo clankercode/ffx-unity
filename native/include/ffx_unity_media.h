@@ -33,6 +33,19 @@ int32_t ffxu_request_movie_skip(ffxu_game *g, uint32_t player, uint32_t seq);
 /* Import a stock WebM by basename into the initialized classic cache: the UTF-8
  * path's length, or -1 with the reason in buf. */
 int32_t ffxu_import_movie(const char *name, char *buf, uint32_t cap);
+/* Lane B226. As ffxu_import_movie, a read the player watches by its own number
+ * `ask` (never 0). A movie another watched ask is still reading fails at once
+ * (-1, "already being read: ..."): never two reads of one file at a time. A
+ * read ffxu_movie_read_cancel told to end fails with -1, "cancelled: ...". */
+int32_t ffxu_import_movie_watched(uint64_t ask, const char *name, char *buf, uint32_t cap);
+/* The stock movie read of ask `ask` as "done,total,going,running,most": bytes
+ * read and of how many (the whole size at once for a file already in the
+ * cache), whether it is going on (1 or 0), how many stock movie reads run now
+ * and the most there have been at once. The text's length, or -1. */
+int32_t ffxu_movie_read(uint64_t ask, char *buf, uint32_t cap);
+/* Tell the stock movie read of ask `ask` to end at its next block: 1 when it
+ * is going on (told to), 0 otherwise. */
+int32_t ffxu_movie_read_cancel(uint64_t ask);
 double ffxu_audio_mix_level(ffxu_game *g);
 /* {master,music,voice,sfx,music_held,voice_held,levels}; volumes 0–1 as the
  * game's FMOD holds them (held ones 0); levels the player's own (0..100 by kind

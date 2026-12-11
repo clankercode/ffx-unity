@@ -116,6 +116,51 @@
   5 s. `--movie-no-watch` turns the view's watch off (the A/B: the view then stands black until the file comes). The
   view's close line, `ffx: movies: closed NAME (open N; picture shown True from 0.04 s after the open)`, says whether
   the movie's picture ever came, not whether it is up at the close.
+  Lane B226 (`movie-watch`) adds to the same check: while the game's movie plays on without its picture the view shows
+  a still (a frame kept from the picture the moment the picture goes or stands still, else the dark card with the
+  movie's name from its first second without one), a stock read is told slow from lost by its bytes (one that brought
+  none for `MovieView.ImportLimit` s, 4, is ended and asked for once more; one that keeps bringing them is waited for),
+  and the picture is watched after its first frame (no new frame for `MovieView.FrameStallLimit` s, 2, while nothing
+  holds it: the decoder is started again, and the movie ends 10 s after the frame stood; a pause, the movie's last frame
+  and a picture ahead of its sound do not count, and a seek in flight holds the watch for one seek's time, 1 s, since
+  the frame last stood and no longer: a decoder that answers none of the view's seeks is a stall too). The faults, as the
+  others only in a run of this check: `--movie-import-delay=S` with S of 4 or more is the lost read; `--movie-slow-import=S`
+  one that brings its bytes slowly for S seconds; `--movie-stall-frame=S[:E]` makes the decoder give no new frame from
+  S running seconds into the movie to E (to its end without E); `--movie-refuse-end` stands for a game that does not
+  end the movie when the view asks (use it with a lost read); `--movie-fill-pool=S` (30) fills the thread pool from
+  the moment the save's room is up, before its movie opens (every worker the pool has, and each it adds while filled,
+  stands on a blocking task, 40 more wait in its queue; the line at the end says how many workers that was: some 50,
+  where the pool's own count of free workers says some 1550; the stock file is asked for on a thread of its own: the
+  picture must still come within 5 s), and `--movie-import-on-pool` with it asks for the file on that pool, as before
+  lane B223 (a read that brings nothing, ended by the limit; take S well past that, 40 or more, so the pool is still
+  filled when the movie ends); `--movie-shots=DIR` asks for pictures of the window
+  while the still shows (`NAME-still-Card.png`, `NAME-still-Frame.png`), of the picture that follows it
+  (`NAME-picture-after-the-still.png`), without a still, of the picture a second in (`NAME-picture.png`) and, with
+  `--movie-fill-pool`, of the window 2 s after the fill ended (`after-the-fill.png`); the
+  check goes on meanwhile and fails if one of them is not on disk when it ends. The still card is read off the
+  window half a second after it came (off `NAME-still-Card.png`, or a picture of the temporary folder without
+  `--movie-shots`): the check fails when the card's name is empty, when the card is light (the mean grey over its
+  box is 128 or more) or when its box shows no writing (under 40 pixels far from the card's own grey); a picture
+  that is black all over is not judged while `--movie-fill-pool` fills the pool, only said.
+  `--movie-quit-after-picture=S` (0.1) asks the player to quit S seconds after the movie's picture first showed,
+  as the game's own Quit does (`MovieView.Quit`, which the pause menu and the stopped view call): a seek in flight
+  lands first (no other is asked for meanwhile; at most its own 1 s), then a movie that shows is closed and its
+  decoder stopped, and the player quits on the next frame. A seek that did not land in its own 1 s is still in flight
+  at that stop, and the player then quits 0.25 s after it (the lane's runs: stopped so and quit on the next frame,
+  0 of 4 ended; 0.25 s later, 10 of 10); a second ask meanwhile is left to the first. The check says so if the player
+  is still running 5 s later. Before that, asked 0.1 s after a picture that came late, after a second without one,
+  the player did not end in 6 of 7 runs (3 of 3 also with the decoder stopped first and the quit on the next frame):
+  its main thread was held by no thread and no lock, it ran on in the player's own teardown with every other thread
+  asleep. With `--devsave=22` (its movie `LCI_us`) no route is needed; `--movie-skip=S` ends the runs that must be
+  survived.
+  `--movie-quit-menu=S` (1.5) has that quit made as a player makes it (the review of lane B226: the lane's quits were
+  the check's own call): the Esc menu is opened at the quit moment, as Escape does, and its Quit to desktop is
+  confirmed S seconds later through the menu's own input, which calls `MovieView.Quit` itself. The view's line
+  `ffx: movies: quitting over NAME: ...` says which way that quit took: no seek in flight, the seek in flight landed
+  after N s, or it did not land in its own 1 s (the decoder is then stopped with it in flight and the player quits
+  0.25 s later). `--movie-quit-seek-unlanded` has the check's own quit wait on a seek that never lands (no real one
+  is: the view is only told one was asked for), to run that third way: its line, and the player ending about 1.3 s
+  after it was asked.
 - **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `DoubleTapAndWait`, `WaitUntil`) with real-time timeouts. A double tap of `\` therefore lands inside `DoubleTap.DefaultWindow` (0.35 s) across both slow 15 fps boxes (~267 ms) and fast 300 fps boxes (~97 ms). Lane B135 adds `SelfTestInput.ScanTapRetry` (update- and real-time-paced retries for DirectInput `TapUpdates` presses that may land during a menu fade-in, bounded by `SelfTestProgress`) and `SelfTestInput.SendPointer` (mouse hover via `PointerMoveEvent` matching `MenuList`, plus touch/mouse clicks), and makes `GameInput.TapUpdates` hitch-safe so an unpaused game-thread stall does not drop a held press or merge two queued presses. `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).

@@ -83,6 +83,10 @@ pub enum Error {
     None(String),
     /// A model that does not parse.
     Model(String),
+    /// A stock movie's read that the one who asked for it stopped
+    /// ([`MovieRead::cancel`], lane B226): the read had brought no bytes for a
+    /// while, and was asked for again instead.
+    Cancelled(String),
 }
 
 impl std::fmt::Display for Error {
@@ -93,6 +97,7 @@ impl std::fmt::Display for Error {
             Self::Missing(p) => write!(f, "not in the archive: {p}"),
             Self::None(p) => write!(f, "none: {p}"),
             Self::Model(e) => write!(f, "model: {e}"),
+            Self::Cancelled(p) => write!(f, "cancelled: the read of {p} was stopped"),
         }
     }
 }
@@ -107,6 +112,22 @@ impl From<std::io::Error> for Error {
 
 /// Results.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// How far [`Importer::import_movie_watched`]'s read has got, for another
+/// thread to see (lane B226): the player tells a stock movie that is merely
+/// slow from one whose read is lost by whether [`MovieRead::done`] still
+/// grows, and stops a read that stands still with [`MovieRead::cancel`],
+/// which the read honours between two blocks of the archive.
+#[derive(Debug, Default)]
+pub struct MovieRead {
+    /// Bytes of the movie read from the archive so far.
+    pub done: std::sync::atomic::AtomicU64,
+    /// The movie's size in bytes (0 until the archive has found it).
+    pub total: std::sync::atomic::AtomicU64,
+    /// Set by the watcher: the read ends at its next block with
+    /// [`Error::Cancelled`].
+    pub cancel: std::sync::atomic::AtomicBool,
+}
 
 /// A level name as the game's scene holds it (`/map/znkd/znkd06/`, or an
 /// event name's map such as `bsil0000`) as the archive path of its map
@@ -786,6 +807,22 @@ impl Importer {
     /// # Errors
     /// The movie name is invalid, the archive cannot supply it, or the cache cannot be written.
     pub fn import_movie(&self, name: &str, cache: &Path) -> Result<PathBuf> {
+        self.import_movie_watched(name, cache, &MovieRead::default())
+    }
+
+    /// As [`Importer::import_movie`], with `read` telling how far the
+    /// archive's read has got: the movie is read one 64 KiB block at a time
+    /// ([`Importer::read_movie`]), `done` counts its bytes, and a `cancel`
+    /// set before the read or between two of its blocks ends it with
+    /// [`Error::Cancelled`] (nothing is written to the cache): one the
+    /// watcher set before the read began is not cleared. A movie already in
+    /// the cache counts as read whole. The read itself is the same as
+    /// [`Importer::read`]'s: each block is the archive's own.
+    ///
+    /// # Errors
+    /// As [`Importer::import_movie`], or [`Error::Cancelled`].
+    pub fn import_movie_watched(&self, name: &str, cache: &Path, read: &MovieRead) -> Result<PathBuf> {
+        use std::sync::atomic::Ordering::Relaxed;
         let name = name.to_ascii_lowercase();
         let stem = name.strip_suffix(".webm").unwrap_or(&name);
         if stem.is_empty()
@@ -798,15 +835,71 @@ impl Importer {
         }
         let name = format!("{stem}.webm");
         let out = cache.join("movies").join(&name);
+        // `cancel` is not cleared here: the watcher may have told this read to end after its ask was
+        // made known and before the read began (lane B226's review), and that one is honoured
+        read.total.store(0, Relaxed);
+        read.done.store(0, Relaxed);
         if out.is_file() && !out.is_symlink() {
+            let len = std::fs::metadata(&out).map_or(0, |m| m.len());
+            read.total.store(len, Relaxed);
+            read.done.store(len, Relaxed);
             return Ok(out);
         }
-        let bytes = self.read(&format!("ffx_data/gamedata/ps3data/video/{name}"))?;
+        let bytes = self.read_movie(&format!("ffx_data/gamedata/ps3data/video/{name}"), read)?;
         let len = bytes.len() as u64;
         let complete = || {
             !out.is_symlink() && std::fs::metadata(&out).is_ok_and(|m| m.is_file() && m.len() == len)
         };
         write_atomic(&out, &bytes, complete)?;
+        Ok(out)
+    }
+
+    /// A file of the archive a block at a time, for [`Importer::import_movie_watched`]:
+    /// each block is read as an entry of its own (the offset, block index and
+    /// size the archive lists for it), through [`ffx_vbf::Archive::read`], so
+    /// `read.done` grows by one block at a time and `read.cancel` is honoured
+    /// between two. The bytes are those of [`Importer::read`].
+    ///
+    /// # Errors
+    /// When the file is not there or cannot be read, or the read was cancelled.
+    fn read_movie(&self, path: &str, read: &MovieRead) -> Result<Vec<u8>> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let entry = self
+            .archive
+            .find(path)
+            .ok_or_else(|| Error::Missing(path.to_string()))?;
+        let blocks = self
+            .archive
+            .blocks(entry)
+            .map_err(|e| Error::Archive(format!("{path}: {e}")))?;
+        read.total.store(entry.size, Relaxed);
+        let mut out = Vec::with_capacity(usize::try_from(entry.size).unwrap_or(0));
+        // the block as an entry of its own: the fields Archive::read reads
+        let mut part = ffx_vbf::Entry {
+            path_digest: entry.path_digest,
+            path: entry.path.clone(),
+            first_block: entry.first_block,
+            unknown_04: entry.unknown_04,
+            size: 0,
+            offset: 0,
+            path_offset: entry.path_offset,
+        };
+        for (n, block) in blocks.iter().enumerate() {
+            if read.cancel.load(Relaxed) {
+                return Err(Error::Cancelled(path.to_string()));
+            }
+            part.first_block = u32::try_from(block.index)
+                .map_err(|_| Error::Archive(format!("{path}: block index overflow")))?;
+            part.size = block.size as u64;
+            part.offset = block.offset;
+            let bytes = self
+                .archive
+                .read(&part)
+                .map_err(|e| Error::Archive(format!("{path}: {e}")))?;
+            out.extend_from_slice(&bytes);
+            read.done
+                .store(((n + 1) as u64 * ffx_vbf::BLOCK_SIZE as u64).min(entry.size), Relaxed);
+        }
         Ok(out)
     }
 
@@ -2039,6 +2132,52 @@ mod tests {
         assert_eq!(names, ["synthetic.webm"], "no part file left behind");
         write_atomic(&out, b"4567", || false).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), b"4567");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`; lane B226): a stock movie read block by
+    /// block is the whole movie, its count of bytes grows a block at a time to the movie's size, a
+    /// cancelled read writes nothing, and a movie already in the cache counts as read whole.
+    #[test]
+    fn a_stock_movie_is_read_block_by_block_and_can_be_stopped() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
+            eprintln!("FFX_GAME_DIR is not set; skipping");
+            return;
+        };
+        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let name = imp
+            .list("ps3data/video/")
+            .into_iter()
+            .find(|p| p.ends_with(".webm"))
+            .expect("the archive holds stock movies");
+        let stem = name.rsplit('/').next().unwrap();
+        let path = format!("ffx_data/gamedata/ps3data/video/{stem}");
+        let whole = imp.read(&path).unwrap();
+        let dir = std::env::temp_dir().join(format!("ffx-import-movie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("movies").join(stem);
+        // cancelled before its first block: nothing is read into the cache
+        let stopped = MovieRead::default();
+        stopped.cancel.store(true, Relaxed);
+        assert!(matches!(
+            imp.import_movie_watched(stem, &dir, &stopped),
+            Err(Error::Cancelled(_))
+        ));
+        assert!(!out.exists(), "a stopped read leaves no file");
+        assert_eq!(stopped.done.load(Relaxed), 0);
+        // the whole movie, its bytes the same as Importer::read's
+        let read = MovieRead::default();
+        let got = imp.import_movie_watched(stem, &dir, &read).unwrap();
+        assert_eq!(got, out);
+        assert_eq!(std::fs::read(&out).unwrap(), whole);
+        assert_eq!(read.total.load(Relaxed), whole.len() as u64);
+        assert_eq!(read.done.load(Relaxed), whole.len() as u64);
+        // in the cache: read whole at once
+        let again = MovieRead::default();
+        imp.import_movie_watched(stem, &dir, &again).unwrap();
+        assert_eq!(again.done.load(Relaxed), whole.len() as u64);
+        assert_eq!(again.total.load(Relaxed), whole.len() as u64);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

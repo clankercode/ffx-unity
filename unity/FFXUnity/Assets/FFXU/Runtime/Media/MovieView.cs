@@ -36,8 +36,26 @@ namespace FFXU.Runtime.Media
         /// <summary>Seconds the stock movie's import took (-1: not asked, still running, or none was needed).</summary>
         internal double StockTook => _stockTook;
         /// <summary>Seconds the stock movie's import has been running for (0 when none does).</summary>
-        internal double StockRunningFor => (_stock ?? _retry) is { IsCompleted: false }
+        internal double StockRunningFor => _stock is { IsCompleted: false }
             ? Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt) : 0;
+        /// <summary>Lane B226: the stock file's read as the view last saw it (its bytes; for the checks).</summary>
+        internal MovieReadProgress StockRead => _read;
+        /// <summary>Lane B226: the stock file asked for this many times in this movie, and its read told to end this many times.</summary>
+        internal int StockAsks => _asks.Count;
+        internal int StockStops { get; private set; }
+        /// <summary>Lane B226: the most stock movie reads the library had going at once, as the view's last look at a read saw it.</summary>
+        internal int StockReadsMost => _read.Most;
+        /// <summary>Lane B226: the still while there is no picture: a decoded frame of the movie, or the dark card with its
+        /// name (none while the picture is up or the movie is skipped).</summary>
+        internal StillKind Still { get; private set; }
+        /// <summary>Lane B226: the still's kinds.</summary>
+        internal enum StillKind : byte { None, Frame, Card }
+        /// <summary>Lane B226: when the still first showed in this movie (running seconds from the begin; -1: it never did),
+        /// and for how many running seconds it showed.</summary>
+        internal double StillAfterOpen => _stillAfter;
+        internal double StillForSeconds => _stillFor;
+        /// <summary>Lane B226: how many times the picture stood still (<see cref="FrameStallLimit"/> s with no new frame).</summary>
+        internal int Stalls { get; private set; }
         internal double PreparedAfter => _preparedAfter;
         internal double PictureAfter => _pictureAfter;
         /// <summary>How long a movie may stay without its picture before the view says so in the log.</summary>
@@ -45,9 +63,18 @@ namespace FFXU.Runtime.Media
 
         /// <summary>The way to the picture so far, each stage in seconds from the movie's begin.</summary>
         internal string Stages() =>
-            FormattableString.Invariant($"the stock file {(_stockTook >= 0 ? $"came after {_stockTook:F2} s" : StockRunningFor > 0 ? $"still importing after {StockRunningFor:F2} s" : "not asked for")}, ")
+            FormattableString.Invariant($"the stock file {(_stockTook >= 0 ? $"came after {_stockTook:F2} s ({ReadText(_read)})" : StockRunningFor > 0 ? $"being read ({ReadText(_read)}) after {StockRunningFor:F2} s" : "not asked for")}, ")
             + FormattableString.Invariant($"the decoder {(DecoderPrepared ? $"ready at {_preparedAfter:F2} s" : _prepareDeadline > 0 ? "preparing" : "not asked to prepare")}, ")
             + FormattableString.Invariant($"decoder frame {DecoderFrame}");
+
+        /// <summary>Lane B226: a stock read's bytes for the log: how many of the file's MB (the whole file for one that is
+        /// over, "no byte yet" for one that brought none).</summary>
+        internal static string ReadText(MovieReadProgress read)
+        {
+            const double mb = 1048576.0;
+            if (read.Total == 0) return "no byte yet";
+            return read.Done >= read.Total ? $"the whole {read.Total / mb:F1} MB" : $"{read.Done / mb:F1} of {read.Total / mb:F1} MB";
+        }
 
         /// <summary>The thread pool's free workers and its size, for the log.</summary>
         internal static string ThreadPoolWorkers()
@@ -57,9 +84,6 @@ namespace FFXU.Runtime.Media
             return $"thread pool {workers} of {max} workers free";
         }
 
-        /// <summary>The stock file's import in two parts, in seconds: the wait for a thread-pool worker (0: the ask runs on a
-        /// thread of its own) and the read (-1 while it is not over).</summary>
-        internal (double Waited, double Read) StockParts => (_stockWait, _stockRead);
         /// <summary>A stock file's import as its thread brings it back: the cache path, and the seconds the read itself took.
         /// The worker writes nothing of the view (lane B223's review: a task dropped at a movie's end used to write its
         /// times into the next movie's).</summary>
@@ -78,6 +102,10 @@ namespace FFXU.Runtime.Media
         /// skips it and waits for it to close first.</summary>
         internal bool Playing => _active != null;
         public string MovieName => _active?.name ?? "";
+        /// <summary>Lane B226: the name on the still card, and the card's box on the window (the panel's coordinates, from
+        /// its top left) while it shows: for the self-check's reading of the card's picture.</summary>
+        internal string CardName => _stillLabel.text;
+        internal Rect CardBox => _stillBox.worldBound;
         /// <summary>The volume (0..1) of a replacement movie's own soundtrack (its VideoPlayer's AudioSource), on top
         /// of the game's master volume. The stock movie's sound is the game's mix and follows the native levels.</summary>
         public float Volume { get => _volume; set => _volume = float.IsNaN(value) ? 1 : Mathf.Clamp01(value); }
@@ -116,8 +144,20 @@ namespace FFXU.Runtime.Media
         private MovieSideFill? _sideFill;
         internal MovieSideFill SideFill => _sideFill ??= new MovieSideFill();
         private int _panelW, _panelH;
+        /// <summary>The stock file's one ask (lane B226: never two reads of one file at a time): null when none goes on, set
+        /// until its thread has ended even when the view told it to (<see cref="StopRead"/>). The ask itself
+        /// (<see cref="StockAsk"/>) is the thread's and the view's; the task touches nothing else of the view.</summary>
         private Task<StockImport>? _stock;
-        private Task<StockImport>? _retry;
+        private StockAsk? _ask;
+        /// <summary>The view told the ask to end: its answer is dropped, and the file asked for again once its thread has ended.</summary>
+        private bool _stockStopped;
+        /// <summary>Lane B226: the ask of a movie the view closed while its thread still ran. Nothing it brings is used, but no
+        /// other ask begins until its thread has ended: never two reads of one file at a time.</summary>
+        private Task<StockImport>? _left;
+        /// <summary>When the stock file may be asked for: one ask at a time (<see cref="OneAsk"/>).</summary>
+        private readonly OneAsk _asks = new();
+        /// <summary>The ask's read as last seen while it goes on (polled each update).</summary>
+        private MovieReadProgress _read;
         private AudioReplacements.Movie? _replacement;
         private bool _visible, _failed, _requested, _muted;
         /// <summary>The movie speed cap has been logged (once a run).</summary>
@@ -133,12 +173,28 @@ namespace FFXU.Runtime.Media
         // the decoder was ready and the picture first showed (seconds from the begin): the trace and the checks
         // name the slow stage, where the owner's log of a movie that stayed black named none
         private double _openedAt, _stockAt, _stockTook = -1, _preparedAfter = -1, _pictureAfter = -1;
-        private double _stockWait, _stockRead;
         /// <summary>The last movie's first picture, seconds after its open (kept past <see cref="Close"/>, for the checks).</summary>
         internal static double LastPictureAfter = -1;
-        /// <summary>Lane B223: the stock file must come this many running seconds after the movie began, or it is asked
-        /// for again on a thread of its own.</summary>
+        /// <summary>Lane B226: the last movie's stock asks, reads the view ended, stills the picture stood, and its still (kept
+        /// past <see cref="Close"/>, for the checks).</summary>
+        internal static int LastStockAsks, LastStockStops, LastStalls;
+        internal static double LastStillAfter = -1, LastStillFor;
+        internal static StillKind LastStill;
+        /// <summary>Lane B226: a stock file's read that brought no byte for this many running seconds has stopped (a slow one
+        /// brings a 64 KiB block many times a second; the owner's of 2026-12-10 took 24 s for 74 MB): it is ended and the file
+        /// asked for again, once. A read that keeps bringing bytes is left alone, however long it takes.</summary>
         internal const double ImportLimit = 4;
+        /// <summary>Lane B226: the decoder must bring a new frame at least this often, in the movie's running seconds. Every
+        /// stock movie is 29.97 fps: the longest gap between two frames of any of the 89 (95 with the soundless texture
+        /// videos) is 33.4 ms, measured from their timestamps (none over 100 ms). Two seconds is sixty frames of one, and
+        /// twice a seek's longest flight (SeekGate.InFlight, 1 s), which holds the picture while it lasts.</summary>
+        internal const double FrameStallLimit = 2;
+        /// <summary>Lane B226: the card with the movie's name shows this many running seconds after the movie began without a
+        /// frame of it to show (a movie whose picture comes at once shows no still). A frame kept from the picture shows
+        /// at once when the picture goes.</summary>
+        internal const double StillShowsAfter = LatePictureSeconds;
+        /// <summary>Lane B226: the frame kept for the still is renewed this often while the picture plays (running seconds).</summary>
+        private const double StillEvery = .5;
         /// <summary>Lane B223: a decoder that has started must give its first frame this many movie seconds after, or it
         /// is started again, at most <see cref="MaxRestarts"/> times.</summary>
         internal const double FirstFrameLimit = 3;
@@ -154,11 +210,55 @@ namespace FFXU.Runtime.Media
         private static readonly bool CloseCheck = GameSettings.Flag("selftest-movie-close");
         private static readonly double ImportDelay = CloseCheck ? GameSettings.Float("movie-import-delay", 0) : 0;
         private static readonly double FirstFrameFault = CloseCheck ? GameSettings.Float("movie-hold-first-frame", 0) : 0;
+        /// <summary>Lane B226's faults, for that check alone: <c>--movie-slow-import=S</c> a stock read that brings its bytes
+        /// slowly for S seconds (the ask's thread holds the file back and counts its bytes growing), <c>--movie-stall-frame=S[:E]</c>
+        /// a decoder that brings no frame from S running seconds into the movie to E (to its end without E),
+        /// <c>--movie-refuse-end</c> a game that does not end the movie when the watch asks, and
+        /// <c>--movie-import-on-pool</c> the stock file asked for on the shared thread pool, as before lane B223.</summary>
+        private static readonly double SlowImport = CloseCheck ? GameSettings.Float("movie-slow-import", 0) : 0;
+        private static readonly (double From, double Until) FrameStallFault = CloseCheck
+            ? ParseSpan(GameSettings.Arg("movie-stall-frame")) : (0, 0);
+        private static readonly bool RefuseEnd = CloseCheck && GameSettings.Flag("movie-refuse-end");
+        private static readonly bool ImportOnPool = CloseCheck && GameSettings.Flag("movie-import-on-pool");
+        /// <summary><c>S</c>, or <c>S:E</c>: seconds of a span and its end (0: open).</summary>
+        internal static (double From, double Until) ParseSpan(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return (0, 0);
+            string[] parts = text.Split(':');
+            bool ok = double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double from);
+            return ok ? (from, parts.Length > 1 && double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double until) ? until : 0) : (0, 0);
+        }
         private string? _stockPath;
         /// <summary>Lane B223: the present source's picture has come (set in <see cref="FirstPicture"/>, cleared with the
         /// picture in <see cref="ClearPicture"/>): until then the movie is watched (<see cref="NoPictureWatch"/>).</summary>
         private bool _everPicture;
         private readonly NoPictureWatch _watch = new();
+        /// <summary>Lane B226: the picture is watched for standing still (<see cref="StallWatch"/>), and when it stands the
+        /// last seek was issued (wall time; a seek holds the picture up to <see cref="SeekGate.InFlight"/>).</summary>
+        private readonly StallWatch _stall = new();
+        /// <summary>Lane B226: the wall time of the last seek asked for, and negative infinity again once the decoder
+        /// reported it landed or the picture was cleared: <see cref="SeekInFlight"/>.</summary>
+        private double _seekAt = double.NegativeInfinity;
+        /// <summary>Lane B226: the still card's colours, the game's own panel look, as bytes through <see cref="Color32"/>.
+        /// They must not go into <c>new Color(r, g, b)</c> as they are: that one takes floats from 0 to 1 and clamps each
+        /// to 1, which made the card white with white writing (the lead's reading of the lane's first pictures).</summary>
+        internal static readonly Color CardBack = new Color32(13, 36, 45, 242);
+        /// <summary>The card's lighter top edge.</summary>
+        internal static readonly Color CardTop = new Color32(0x84, 0xc8, 0xba, 255);
+        /// <summary>The card's other three edges.</summary>
+        internal static readonly Color CardSide = new Color32(0x42, 0x6a, 0x70, 255);
+        /// <summary>The movie's name on the card.</summary>
+        internal static readonly Color CardText = new Color32(0xf4, 0xf5, 0xec, 255);
+        /// <summary>Lane B226: the still: the movie's last decoded frame (kept while the picture plays, at most twice a second),
+        /// when it showed, and for how long of the movie's running time.</summary>
+        private Image _stillImage = null!;
+        private VisualElement _stillCard = null!, _stillBox = null!;
+        private Label _stillLabel = null!;
+        private RenderTexture? _stillRt;
+        private double _stillKeptAt = double.NegativeInfinity, _stillAfter = -1, _stillFor, _stillInto;
+        private bool _stillShown;
+        /// <summary>The still that showed in this movie (Frame once a frame did, else Card; None: none did).</summary>
+        private StillKind _stillEver;
         private double _traceAt;
         private double _endedAt;
         private readonly FadeRing _fades = new();
@@ -244,6 +344,34 @@ namespace FFXU.Runtime.Media
             _back.Add(_fill);
             _image = new Image { scaleMode = ScaleMode.StretchToFill, pickingMode = PickingMode.Ignore };
             _back.Add(_image);
+            // lane B226: what shows while the movie has no picture: its last decoded frame, else a dark card with its
+            // name (the game's own panel look, ffxu.uss .ui-panel), under the game's fade, as the picture is
+            _stillImage = new Image { scaleMode = ScaleMode.StretchToFill, pickingMode = PickingMode.Ignore };
+            _stillImage.style.display = DisplayStyle.None;
+            _back.Add(_stillImage);
+            _stillCard = Cover(_back);
+            _stillCard.style.alignItems = Align.Center;
+            _stillCard.style.justifyContent = Justify.Center;
+            _stillCard.style.display = DisplayStyle.None;
+            // the card's colours are bytes through Color32 (CardBack and the others): in the float constructor each of
+            // them clamps to 1, which made a white card with white writing
+            _stillBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            _stillBox.style.paddingTop = _stillBox.style.paddingBottom = 16;
+            _stillBox.style.paddingLeft = _stillBox.style.paddingRight = 36;
+            _stillBox.style.backgroundColor = CardBack;
+            _stillBox.style.borderTopWidth = 3;
+            _stillBox.style.borderTopColor = CardTop;
+            _stillBox.style.borderLeftWidth = _stillBox.style.borderRightWidth = _stillBox.style.borderBottomWidth = 1;
+            _stillBox.style.borderLeftColor = _stillBox.style.borderRightColor = _stillBox.style.borderBottomColor = CardSide;
+            _stillBox.style.borderTopLeftRadius = _stillBox.style.borderTopRightRadius = _stillBox.style.borderBottomRightRadius = 4;
+            _stillBox.style.borderBottomLeftRadius = 12;
+            _stillLabel = new Label { pickingMode = PickingMode.Ignore };
+            _stillLabel.style.fontSize = 26;
+            _stillLabel.style.marginTop = _stillLabel.style.marginBottom = 0;
+            _stillLabel.style.color = CardText;
+            _stillLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _stillBox.Add(_stillLabel);
+            _stillCard.Add(_stillBox);
             _fade = Cover(_back);
             _back.style.display = DisplayStyle.None;
             root.RegisterCallback<GeometryChangedEvent>(e => Resize(e.newRect.width, e.newRect.height));
@@ -306,8 +434,8 @@ namespace FFXU.Runtime.Media
             _panelW = Mathf.RoundToInt(width);
             _panelH = Mathf.RoundToInt(height);
             var size = UpscaleSettings.MovieTargetSize(_panelW, _panelH);
-            _image.style.width = size.x;
-            _image.style.height = size.y;
+            _image.style.width = _stillImage.style.width = size.x;
+            _image.style.height = _stillImage.style.height = size.y;
             bool showFill = FillOn && NeedsFill(width, height, size);
             _fill.style.display = showFill ? DisplayStyle.Flex : DisplayStyle.None;
             if (!showFill)
@@ -325,10 +453,15 @@ namespace FFXU.Runtime.Media
         /// its sound with it, in this frame: the native side stops reading the movie's sound and drops the mixed sound not
         /// yet played; only what Unity's own DSP buffer already holds still plays out. False when the movie cannot be
         /// skipped (none, over, or forbidden here).</summary>
-        public bool Skip()
+        public bool Skip() => Skip(false);
+
+        /// <summary><see cref="Skip"/>; <paramref name="byWatch"/> true when the watch ends a movie that gave no picture (the
+        /// check's <c>--movie-refuse-end</c> stands for a game that refuses that).</summary>
+        private bool Skip(bool byWatch)
         {
             if (_game == null || _active == null || _skipping || _active.player != Playback.player
                 || _active.seq != Playback.seq || !Playback.playing || Playback.ended) return false;
+            if (byWatch && RefuseEnd) return false;
             if (!_game.RequestMovieSkip(_active.player, _active.seq)) return false;
             _skipping = true;
             SkipPressFrame = SkipPictureFrame = Time.frameCount;
@@ -364,6 +497,7 @@ namespace FFXU.Runtime.Media
                 else if (!e.opened && e.player == _active?.player) Close();
             }
             if (_active == null) return;
+            if (_quitting) return; // lane B226: no other seek is asked for while the player quits over this movie
             Playback = game.MovieState();
             var state = Playback;
             if ((GameSettings.Flag("selftest-movie") || GameSettings.Flag("movie-trace")) && Time.realtimeSinceStartupAsDouble > _traceAt)
@@ -429,7 +563,9 @@ namespace FFXU.Runtime.Media
                 || (state.id == OpeningMovieId && SkipsOpening)) && Skip()) return;
             if (_failed)
             {
-                // No picture to show: end the movie as soon as the game allows (retried each frame until it does).
+                // No picture to show: end the movie as soon as the game allows (retried each frame until it does). Until it
+                // does the still shows (lane B226: a movie the game lets nobody end must not stand black)
+                PresentStill();
                 if (state.playing) Skip();
                 return;
             }
@@ -448,40 +584,64 @@ namespace FFXU.Runtime.Media
                     else ImportStock();
                 }
             }
-            Task<StockImport>? stock = _stock is { IsCompleted: true } ? _stock : _retry is { IsCompleted: true } ? _retry : null;
-            if (stock != null)
+            // lane B226: the one ask for the stock file. Its read is looked at as it goes on (its bytes tell a slow read
+            // from a lost one); over, it brings the file, or is asked for again: when the view ended it, or when it failed
+            // once (a read that fails twice ends the movie, as one that cannot be decoded does)
+            if (_stock != null)
             {
-                string? path = stock.IsCompletedSuccessfully ? stock.Result.Path : null;
-                string why = stock.Exception?.GetBaseException().Message ?? "the cache has no file";
-                _stock = _retry = null; // the other ask, if any, reads the same file: its answer is not needed
-                _stockTook = Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt);
-                _stockWait = 0; // on a thread of its own nothing waits for a worker
-                _stockRead = stock.IsCompletedSuccessfully ? stock.Result.Read : -1;
-                if (_stockTook >= LatePictureSeconds)
-                    Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: its stock file came after {_stockTook:F1} s ({(_stockWait >= 0 ? $"{_stockWait:F1} s waiting for a worker" : "?")}, {(_stockRead >= 0 ? $"{_stockRead:F1} s reading" : "?")}; {ThreadPoolWorkers()})"));
-                if (_replacement == null)
+                _read = ReadProgress();
+                if (_stock.IsCompleted)
                 {
-                    if (path != null && File.Exists(path)) { _stockPath = path; Prepare(null, path, false); }
-                    else
+                    bool stopped = _stockStopped;
+                    string? path = _stock.IsCompletedSuccessfully ? _stock.Result.Path : null;
+                    string why = stopped ? "" : _stock.Exception?.GetBaseException().Message ?? "the cache has no file";
+                    if (!stopped)
                     {
-                        Debug.LogWarning($"ffx: movies: {MovieName} is unavailable in the local cache ({why}); ending the movie");
-                        _failed = true;
+                        _read = ReadProgress(); // the read's last count (a file in the cache counts whole at its end)
+                        _stockTook = Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt);
                     }
+                    bool again = false;
+                    if (_replacement == null)
+                    {
+                        if (!stopped && path != null && File.Exists(path))
+                        {
+                            _stockPath = path;
+                            if (_stockTook >= LatePictureSeconds)
+                                Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: its stock file came after {_stockTook:F1} s ({ReadText(_read)}; {ThreadPoolWorkers()})"));
+                            Prepare(null, path, false);
+                        }
+                        else if (stopped || _watch.AskAgain())
+                        {
+                            if (!stopped) Debug.LogWarning($"ffx: movies: {MovieName}: its stock file's read failed ({why}); asking for it again on a thread of its own ({ThreadPoolWorkers()})");
+                            again = true;
+                        }
+                        else
+                        {
+                            Debug.LogWarning($"ffx: movies: {MovieName} is unavailable in the local cache ({why}), its file asked for twice; ending the movie");
+                            _failed = true;
+                        }
+                    }
+                    _stock = null;
+                    _stockStopped = false;
+                    _ask = null;
+                    _asks.Ended(again);
                 }
             }
+            AskStock();
             // lane B223: the game's movie plays on while FFXU's picture is missing, so every stage that can stand
             // without one is watched (NoPictureWatch); a hidden window is left alone (its picture is not wanted now)
             if (!_skipping && !_failed && state.playing && !_everPicture && BackgroundPower.State != WindowState.Hidden)
             {
                 var step = CloseCheck && GameSettings.Flag("movie-no-watch") ? NoPictureStep.None
-                    : _watch.Tick(_stock != null || _retry != null, _video.isPrepared, HoldsFirstFrame ? -1 : _video.frame, clock);
+                    : _watch.Tick(_stock != null, _read.Done, _video.isPrepared, clock);
                 double into = _watch.Into;
                 if ((step & NoPictureStep.Say) != 0)
-                    Debug.LogWarning($"ffx: movies: {MovieName}: no picture {into:F0} s into the movie ({Stages()}; the decoder {(DecoderPlaying ? "playing" : "stopped")})");
-                if ((step & NoPictureStep.RetryImport) != 0)
+                    Debug.LogWarning($"ffx: movies: {MovieName}: no picture {into:F0} s into the movie ({Stages()}; the decoder {(DecoderPlaying ? "playing" : "stopped")}; {StillText()})");
+                if ((step & NoPictureStep.StopRead) != 0)
                 {
-                    Debug.LogWarning($"ffx: movies: {MovieName}: its stock file has not come {into:F0} s into the movie; asking for it again on a thread of its own ({Stages()})");
-                    _retry = Import();
+                    StockStops++;
+                    Debug.LogWarning($"ffx: movies: {MovieName}: its stock file's read brought no byte for {ImportLimit:F0} s, {into:F0} s into the movie ({Stages()}; {ThreadPoolWorkers()}); ending that read, to ask for the file again once it has ended");
+                    StopRead();
                 }
                 if ((step & NoPictureStep.RestartDecoder) != 0)
                 {
@@ -490,6 +650,7 @@ namespace FFXU.Runtime.Media
                 }
                 if ((step & NoPictureStep.GiveUp) != 0 && GiveUp(into)) return;
             }
+            PresentStill();
             if (!_video.isPrepared && _prepareDeadline > 0 && Time.realtimeSinceStartupAsDouble >= _prepareDeadline)
                 OnError(_video, "decoder did not prepare within 10 seconds");
             if (_failed || !_video.isPrepared || !state.playing) return;
@@ -566,13 +727,20 @@ namespace FFXU.Runtime.Media
                 lead -= Math.Round(lead / _video.length) * _video.length;
             TargetTime = time;
             (HeardForTest, HeardRateForTest) = (heard, heardRate);
-            if (_seek.Decide(_video.frame >= 0, _video.canSetTime, decoderTarget, lead, now, follow, paused, rate, _active.looping,
+            // the check's stand-in for a decoder that brings no new frame mid-movie (--movie-stall-frame=S[:E]): from S to E
+            // the decoder is held as a stalled one is, giving no frame and completing no seek (the view asks a decoder whose
+            // time fell behind to seek, and one that does shows a new frame each time); started again, it brings no first
+            // frame while the fault lasts
+            bool stallFault = FrameStallFault.From > 0 && _watch.Into >= FrameStallFault.From
+                && (FrameStallFault.Until <= 0 || _watch.Into < FrameStallFault.Until);
+            if (!stallFault && _seek.Decide(_video.frame >= 0, _video.canSetTime, decoderTarget, lead, now, follow, paused, rate, _active.looping,
                     _video.length, last) is double to)
             {
                 if (follow)
                     Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName} seeks from {_video.time:F2} s to {to:F2} s (game {time:F2} s) at {speed:G}×"));
                 _video.time = to;
                 Seeks++;
+                _seekAt = now;
                 lead = _video.time - decoderTarget;
                 if (fgActive)
                 {
@@ -588,9 +756,21 @@ namespace FFXU.Runtime.Media
             bool wasAhead = _ahead;
             _ahead = onSound ? HoldOnSound(_ahead, lead, _video.frameRate, rate) : HoldAhead(follow, _ahead, lead);
             if (_ahead && !wasAhead) HoldsForTest++;
-            if (paused || atEnd || _ahead) { if (_video.isPlaying) _video.Pause(); }
+            if (paused || atEnd || _ahead || stallFault) { if (_video.isPlaying) _video.Pause(); }
             else if (!_video.isPlaying) _video.Play();
             if (_watch.StartedAt < 0) _watch.Started();
+            // lane B226: the picture, once up, must move on. A decoder that brings no new frame for FrameStallLimit s while
+            // the movie plays and nothing of the view holds it (a pause, its last frame, a picture ahead of its sound) is
+            // started again, and the movie ended when no picture comes: as one that gave no first frame is. A seek in flight
+            // holds the watch for one seek's time at most (the gate's own), taken before this frame's own seek was decided
+            if (_everPicture && BackgroundPower.State != WindowState.Hidden
+                && _stall.Stalled(_video.frame, paused || atEnd || _ahead, seekInFlight, _watch.Into))
+            {
+                Stalled(_watch.Into);
+                PresentStill(); // the kept frame takes the picture's place this frame
+                return;
+            }
+            if (stallFault) return;
             if (_replacement?.ReplaceSound == true && _video.audioTrackCount > 0)
             {
                 _master = (float)game.AudioHolds().master;
@@ -677,8 +857,10 @@ namespace FFXU.Runtime.Media
                     _clipRecorder.Capture(_image.image, shownTime, sourceFrame, generated, false, now);
                 }
                 _back.style.display = DisplayStyle.Flex;
+                if (_stillShown) HideStill();
                 if (!_visible) FirstPicture(clock);
                 _visible = true;
+                if (_stillRt == null || _watch.Into - _stillKeptAt >= StillEvery) KeepStill(_video.texture);
                 // the game's fade follows its frame; shown at the picture's moment (behind it, the heard sound's clock), so a
                 // fade-out never darkens before its frames
                 if (Effects.EffectsRuntime.Instance?.Fade is { } fade)
@@ -705,9 +887,9 @@ namespace FFXU.Runtime.Media
             return (Math.Max(0, heard - dsp * rate), rate);
         }
 
-        /// <summary>Lane B223: what <see cref="NoPictureWatch.Tick"/> asks for now.</summary>
+        /// <summary>Lane B223: what <see cref="NoPictureWatch.Tick"/> asks for now (<see cref="StopRead"/>: lane B226).</summary>
         [Flags]
-        internal enum NoPictureStep : byte { None = 0, Say = 1, RetryImport = 2, RestartDecoder = 4, GiveUp = 8 }
+        internal enum NoPictureStep : byte { None = 0, Say = 1, StopRead = 2, RestartDecoder = 4, GiveUp = 8 }
 
         /// <summary>
         /// Lane B223: watches the game's movie while FFXU's picture has not come. Time is the movie's running seconds
@@ -715,8 +897,11 @@ namespace FFXU.Runtime.Media
         /// same), for the owner's movie of 2026-12-10 stood black for its whole length with the stock file's import and
         /// the decoder's first frame unwatched, and nothing in the log said which stood.
         /// <list type="bullet">
-        /// <item>the stock file not in <see cref="ImportLimit"/> s after the movie began: asked for again
-        /// (<see cref="NoPictureStep.RetryImport"/>, once);</item>
+        /// <item>lane B226: the stock file's read is told slow from lost by its bytes. One that brought no byte for
+        /// <see cref="ImportLimit"/> s has stopped: it is ended (<see cref="NoPictureStep.StopRead"/>) and the file asked
+        /// for again, once (<see cref="AskAgain"/>: a read that fails is too). One that keeps bringing bytes is left
+        /// alone, and the running seconds in which it brings them are not counted against the limit: a slow read is waited
+        /// for, however long it takes (the still shows);</item>
         /// <item>the decoder started (prepared and told to play) and no first frame <see cref="FirstFrameLimit"/> s after:
         /// started again (<see cref="NoPictureStep.RestartDecoder"/>, at most <see cref="MaxRestarts"/> times) with what it
         /// plays (<see cref="SourceToStart"/>: the replacement when the movie has one, else the stock file);</item>
@@ -726,7 +911,7 @@ namespace FFXU.Runtime.Media
         /// each second while it refuses). A movie the game lets nobody end keeps its view, which shows the picture if
         /// it still comes: the view is not left failed over it (the review of lane B223);</item>
         /// <item>a picture that goes while its movie plays (its source changes) is watched for again
-        /// (<see cref="Again"/>).</item>
+        /// (<see cref="Again"/>), and (lane B226) one that stands still (<see cref="Stalled"/>);</item>
         /// <item>from 3 s in, <see cref="NoPictureStep.Say"/> every 5 s.</item>
         /// </list>
         /// Free of Unity objects, for the EditMode tests.
@@ -742,18 +927,27 @@ namespace FFXU.Runtime.Media
             /// <summary>How long the movie has run since it was opened (wall seconds in which its frame moved).</summary>
             internal double Into { get; private set; }
             /// <summary>The running seconds of the picture's present source: the movie's since its begin, or since the stock
-            /// movie took a replacement's place (<see cref="Again"/>). The limits are counted in these.</summary>
-            internal double Tried => Into - _from;
+            /// movie took a replacement's place (<see cref="Again"/>) or the picture stood still (<see cref="Stalled"/>).</summary>
+            internal double Without => Into - _from;
+            /// <summary>The source's seconds that count against <see cref="NoPictureLimit"/>: <see cref="Without"/> less those
+            /// in which the stock file's read was bringing its bytes.</summary>
+            internal double Tried => Without - _spared;
+            /// <summary>The running seconds not counted against the limit (the stock read's progress).</summary>
+            internal double Spared => _spared;
             /// <summary>When the decoder was started, in the movie's running seconds (-1: it is not started).</summary>
             internal double StartedAt { get; private set; } = -1;
             /// <summary>How many times the decoder was started again.</summary>
             internal int Restarts { get; private set; }
-            /// <summary>Whether the stock file was asked for again.</summary>
+            /// <summary>Whether the stock file was asked for again (a stopped or failed read is asked for once).</summary>
             internal bool Retried { get; private set; }
             /// <summary>Whether the game refused to end the movie once it was asked.</summary>
             internal bool Refused { get; private set; }
             private double _from, _lastSaid = double.NegativeInfinity, _askedAt = double.NegativeInfinity, _movedAt;
+            private double _lastInto, _spared, _grewAt = double.NegativeInfinity, _pictureAt = -1;
+            private ulong _readDone;
             private long _lastFrame = long.MinValue;
+            /// <summary>The present source's picture came (<see cref="Picture"/>) and did not go: <see cref="Tick"/> asks for nothing.</summary>
+            private bool _pictured;
 
             /// <summary>What a start of the decoder plays: the movie's replacement when it has one, else the stock file
             /// (<paramref name="stockFile"/>: the view has its path); nothing before that came.</summary>
@@ -781,12 +975,61 @@ namespace FFXU.Runtime.Media
             /// <summary>The decoder was stopped: it is not started.</summary>
             internal void NotStarted() => StartedAt = -1;
 
+            /// <summary>The stock file was asked for: its read has <see cref="ImportLimit"/> running seconds for its first byte,
+            /// and as long again for every next one.</summary>
+            internal void Asked()
+            {
+                _askedAt = Into;
+                _grewAt = double.NegativeInfinity;
+                _readDone = 0;
+            }
+
+            /// <summary>A read of the stock file is over without its file: true when it is to be asked for again (its first
+            /// failure; a read the view ended was asked for again already, and counts).</summary>
+            internal bool AskAgain()
+            {
+                if (Retried) return false;
+                Retried = true;
+                return true;
+            }
+
+            /// <summary>The picture came at <paramref name="into"/> (the view's FirstPicture): from here the watch asks for
+            /// nothing until the picture goes (<see cref="Stalled"/>, <see cref="Again"/>), and the decoder may be started
+            /// again twice for a picture that stands still.</summary>
+            internal void Picture(double into)
+            {
+                _pictureAt = into;
+                _pictured = true;
+            }
+
+            /// <summary>Lane B226: the picture stood still at <paramref name="into"/> (the movie's running seconds): it is
+            /// lost, and the source is watched again from the still frame (<see cref="NoPictureLimit"/> from it ends the
+            /// movie). True when the decoder is to be started again: not when it was started again <see cref="MaxRestarts"/>
+            /// times since the picture last came (<see cref="Picture"/>) unless that picture then ran for
+            /// <see cref="NoPictureLimit"/>, which starts the count over.</summary>
+            internal bool Stalled(double into)
+            {
+                bool fresh = _pictureAt < 0 || into - _pictureAt >= NoPictureLimit;
+                _from = Math.Max(0, into - FrameStallLimit);
+                _spared = 0;
+                _lastInto = Into;
+                StartedAt = -1;
+                _pictureAt = -1;
+                _pictured = false;
+                if (fresh) Restarts = 0;
+                else if (Restarts >= MaxRestarts) return false;
+                Restarts++;
+                return true;
+            }
+
             /// <summary>A new movie: everything is watched again.</summary>
             internal void Reset()
             {
                 Into = 0; StartedAt = -1; Restarts = 0; Retried = Refused = false;
                 _lastSaid = _askedAt = double.NegativeInfinity;
                 _from = _movedAt = 0; _lastFrame = long.MinValue;
+                _spared = _lastInto = 0; _readDone = 0;
+                _grewAt = double.NegativeInfinity; _pictureAt = -1; _pictured = false;
             }
 
             /// <summary>The picture's source changes while the movie plays (the stock file after its replacement gave no
@@ -796,6 +1039,8 @@ namespace FFXU.Runtime.Media
             internal void Again()
             {
                 _from = Into; StartedAt = -1; Restarts = 0; Retried = Refused = false; _askedAt = double.NegativeInfinity;
+                _spared = 0; _lastInto = Into; _readDone = 0; _grewAt = double.NegativeInfinity;
+                _pictureAt = -1; _pictured = false;
             }
 
             /// <summary>Whether to ask the game to end the movie now: from <see cref="NoPictureLimit"/> of the present
@@ -816,26 +1061,97 @@ namespace FFXU.Runtime.Media
                 return first;
             }
 
-            /// <summary>What to do now: <paramref name="importing"/> true while a stock file is being read,
-            /// <paramref name="prepared"/> whether the decoder is ready, <paramref name="decoderFrame"/> its frame (-1 before
-            /// the first) and <paramref name="now"/> wall seconds. While the movie is paused or held (its frame still for
-            /// over a second) nothing is said or tried but the give-up, which was reached before.</summary>
-            internal NoPictureStep Tick(bool importing, bool prepared, long decoderFrame, double now)
+            /// <summary>What to do now: <paramref name="asked"/> true while the stock file is being read and
+            /// <paramref name="readDone"/> the bytes its read brought so far, <paramref name="prepared"/> whether the
+            /// decoder is ready, and <paramref name="now"/> wall seconds. While the movie is paused or held (its frame still
+            /// for over a second) nothing is said or tried but the give-up, which was reached before. Nothing at all while
+            /// the picture is up (<see cref="Picture"/>).</summary>
+            internal NoPictureStep Tick(bool asked, ulong readDone, bool prepared, double now)
             {
-                if (decoderFrame >= 0) return NoPictureStep.None;
-                // paused or held: the movie's frame has not moved within the last second, so nothing is said or tried
+                if (_pictured) return NoPictureStep.None; // a decoder with a frame is left alone
+                double into = Into;
                 bool running = now - _movedAt <= StillAfter;
-                double tried = Tried;
-                NoPictureStep step = tried >= NoPictureLimit ? NoPictureStep.GiveUp : NoPictureStep.None;
+                // the stock read's progress: its bytes grew since the last look, and when they last did
+                if (asked && readDone != _readDone)
+                {
+                    if (readDone > _readDone) _grewAt = into;
+                    _readDone = readDone;
+                }
+                bool progressing = asked && _readDone > 0 && _grewAt >= 0 && into - _grewAt < ImportLimit;
+                // the running seconds in which the read brings bytes are not counted against the limit
+                double delta = Math.Max(0, into - _lastInto);
+                _lastInto = into;
+                if (progressing) _spared += delta;
+                NoPictureStep step = Tried >= NoPictureLimit ? NoPictureStep.GiveUp : NoPictureStep.None;
                 if (step == NoPictureStep.None && running)
                 {
-                    if (importing && !Retried && tried >= ImportLimit) { Retried = true; step |= NoPictureStep.RetryImport; }
+                    // a read that brought no byte for ImportLimit s has stopped: it is ended, and the file asked for again
+                    // once. Its last ImportLimit s were no progress (they only waited for a byte): they count again
+                    double silent = into - Math.Max(_askedAt, _grewAt);
+                    if (asked && !Retried && !progressing && (_askedAt >= 0 || _grewAt >= 0) && silent >= ImportLimit)
+                    {
+                        Retried = true;
+                        _spared = Math.Max(0, _spared - silent);
+                        step |= NoPictureStep.StopRead;
+                    }
                     if (prepared && StartedAt >= 0 && Restarts < MaxRestarts && Into - StartedAt >= FirstFrameLimit)
                     { Restarts++; step |= NoPictureStep.RestartDecoder; }
                 }
                 if (running && Into >= SayAfter && now - _lastSaid >= SayEvery) { _lastSaid = now; step |= NoPictureStep.Say; }
                 return step;
             }
+        }
+
+        /// <summary>
+        /// Lane B226: the picture is watched for standing still. The decoder's frame must change at least every
+        /// <see cref="FrameStallLimit"/> running seconds of the movie; one that does not (while nothing holds the picture)
+        /// is a stalled decoder. Free of Unity objects, for the EditMode tests.
+        /// </summary>
+        internal sealed class StallWatch
+        {
+            private long _frame = long.MinValue;
+            /// <summary>The seconds seeks in flight held the watch since the decoder's frame last changed.</summary>
+            private double _seekHeld, _lastInto = -1;
+            /// <summary>The movie's running seconds at which the decoder's frame last changed (-1: it never did).</summary>
+            internal double FrameAt { get; private set; } = -1;
+
+            /// <summary>A look at the decoder's frame: true when no new frame came for <see cref="FrameStallLimit"/> running
+            /// seconds and nothing holds the picture. <paramref name="held"/> (a pause, the movie's last frame, a picture
+            /// ahead of its sound): no time is lost, the frame counts as new from when it ends. <paramref name="seekHeld"/> (a
+            /// seek in flight): the frame may stand for one seek's time (<see cref="SeekGate.InFlight"/>) since it last
+            /// changed, and no longer. The view asks a decoder whose time fell behind to seek, again and again, and a decoder
+            /// that answers none of them must not be hidden by that.</summary>
+            internal bool Stalled(long decoderFrame, bool held, bool seekHeld, double into)
+            {
+                double step = _lastInto < 0 ? 0 : Math.Max(0, into - _lastInto);
+                _lastInto = into;
+                bool changed = decoderFrame != _frame;
+                if (changed)
+                {
+                    _frame = decoderFrame;
+                    FrameAt = into;
+                    _seekHeld = 0;
+                }
+                if (held)
+                {
+                    // the hold's seconds are not the decoder's: the frame counts as new from when it ends
+                    if (FrameAt >= 0) FrameAt = into;
+                    _seekHeld = 0;
+                    return false;
+                }
+                // the look this call is: when the frame changed in it, the time since the last look was the old frame's
+                if (seekHeld && !changed && FrameAt >= 0 && _seekHeld < SeekGate.InFlight)
+                {
+                    // the seek's time is the seek's, as far as one seek goes
+                    double spare = Math.Min(step, SeekGate.InFlight - _seekHeld);
+                    _seekHeld += spare;
+                    FrameAt += spare;
+                }
+                return FrameAt >= 0 && into - FrameAt >= FrameStallLimit;
+            }
+
+            /// <summary>Another decoder (the picture's source changed): its first frame is not a change of this one's.</summary>
+            internal void Reset() => (_frame, FrameAt, _seekHeld, _lastInto) = (long.MinValue, -1, 0, -1);
         }
 
         /// <summary>The game's fade colours by the movie time they came at (a short ring): what the fade was at an earlier
@@ -1067,6 +1383,7 @@ namespace FFXU.Runtime.Media
         {
             double after = clock - _openedAt;
             _everPicture = true; // the present source's picture is up: the watch is off until it goes (ClearPicture)
+            _watch.Picture(_watch.Into); // lane B226: from here the decoder may be started again twice for a still picture
             // the movie's first picture, which the close line and the checks name: a later source's does not move it
             bool first = _pictureAfter < 0;
             if (first) { _pictureAfter = after; LastPictureAfter = after; }
@@ -1077,23 +1394,150 @@ namespace FFXU.Runtime.Media
                 Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName}: the picture came {after:F2} s after the movie began ({Stages()})"));
         }
 
-        /// <summary>Asks for the open movie's stock file on a thread of its own (lane B223: not the thread pool, where
-        /// other work can hold the ask back for as long as it likes, and the picture cannot come until the file is
-        /// there). <c>--movie-import-delay=S</c> holds the work S seconds first: the self-check's stand-in for a slow one.
-        /// The thread reads its own clock (<see cref="System.Diagnostics.Stopwatch"/>) and brings the read's seconds back
-        /// in its task: it touches nothing of the view, so it may end after the movie did.</summary>
+        /// <summary>An ask for the stock file, the view's and its thread's own (lane B226): the thread touches nothing else of
+        /// the view (lane B223's review: a task dropped at a movie's end used to write its times into the next movie's).
+        /// <see cref="Stop"/> ends it: the check's delays see it at once, the native read at its next block.</summary>
+        private sealed class StockAsk
+        {
+            /// <summary>The ask's number: the native read is asked for, watched and ended by it.</summary>
+            internal readonly ulong Number;
+            /// <summary>The check's slow read (<c>--movie-slow-import</c>): the thread counts the file's bytes growing.</summary>
+            internal readonly bool Slow;
+            internal volatile bool Stop;
+            internal long Total, Done;
+            internal StockAsk(ulong number, bool slow) { Number = number; Slow = slow; }
+        }
+
+        /// <summary>Lane B226: when the stock file may be asked for. One ask at a time: the file is asked for when wanted
+        /// (<see cref="Want"/>) and no ask of the view is live (<see cref="TakeTurn"/>), and one is live until its thread has
+        /// ended, told to or not (<see cref="Ended"/>): never two reads of one file at a time, not even across two movies.
+        /// Free of Unity objects, for the EditMode tests.</summary>
+        internal sealed class OneAsk
+        {
+            private bool _wanted;
+            /// <summary>An ask's thread has begun and not ended.</summary>
+            internal bool Live { get; private set; }
+            /// <summary>The asks begun since <see cref="NewMovie"/>.</summary>
+            internal int Count { get; private set; }
+            /// <summary>The stock file is (to be) asked for: now, or when the ask that is live has ended.</summary>
+            internal void Want() => _wanted = true;
+            /// <summary>The view's turn: true when an ask is to begin now (one is wanted and none is live).</summary>
+            internal bool TakeTurn()
+            {
+                if (!_wanted || Live) return false;
+                _wanted = false;
+                Live = true;
+                Count++;
+                return true;
+            }
+            /// <summary>The ask's thread ended. <paramref name="again"/>: the file is to be asked for again (the view ended
+            /// that read, or it failed once).</summary>
+            internal void Ended(bool again)
+            {
+                Live = false;
+                _wanted |= again;
+            }
+            /// <summary>Another movie: the count starts over. An ask still live stays live until its thread ends.</summary>
+            internal void NewMovie() => (_wanted, Count) = (false, 0);
+        }
+
+        private void AskStock()
+        {
+            // lane B226: the read a closed movie left behind goes on until its thread has ended (its fault, if any, is no
+            // news): no other begins before it
+            if (_left != null)
+            {
+                if (!_left.IsCompleted) return;
+                _ = _left.Exception;
+                _left = null;
+            }
+            if (_game == null || _active == null || !_asks.TakeTurn()) return;
+            _stockAt = Time.realtimeSinceStartupAsDouble;
+            _stockTook = -1;
+            _read = default;
+            _watch.Asked();
+            _stock = Import();
+        }
+
+        /// <summary>Asks for the open movie's stock file on a thread of its own (lane B223: not the thread pool, where other
+        /// work can hold the ask back for as long as it likes, and the picture cannot come until the file is there), as a
+        /// read the view watches by its number (lane B226). <c>--movie-import-delay=S</c> holds the work S seconds first: the
+        /// check's stand-in for a lost read. <c>--movie-slow-import=S</c>, its stand-in for a slow one. The thread reads its
+        /// own clock (<see cref="System.Diagnostics.Stopwatch"/>) and brings the read's seconds back in its task.</summary>
         private Task<StockImport> Import()
         {
-            var game = _game;
+            var game = _game!;
             string name = _active!.name;
-            double delay = ImportDelay;
-            return Task.Factory.StartNew(() =>
+            double delay = ImportDelay, slow = SlowImport;
+            var ask = new StockAsk(game.NextMovieAsk(), slow > 0);
+            _ask = ask;
+            System.Func<StockImport> work = () =>
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                if (delay > 0) Thread.Sleep(TimeSpan.FromSeconds(delay));
-                string path = game.ImportMovieNow(name);
-                return new StockImport(path, Math.Max(0, clock.Elapsed.TotalSeconds - delay));
-            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                while (delay > 0 && clock.Elapsed.TotalSeconds < delay && !ask.Stop) Thread.Sleep(20);
+                if (ask.Stop) throw new OperationCanceledException("cancelled: the read was stopped before it began");
+                string path = game.ImportMovieWatched(ask.Number, name);
+                double read = clock.Elapsed.TotalSeconds - delay;
+                if (slow > 0)
+                {
+                    // the file is there: the check holds it back for S seconds in all, its bytes counted as growing
+                    Interlocked.Exchange(ref ask.Total, new FileInfo(path).Length);
+                    double left;
+                    while ((left = slow - clock.Elapsed.TotalSeconds) > 0 && !ask.Stop)
+                    {
+                        Thread.Sleep((int)Math.Min(40, Math.Max(1, left * 1000)));
+                        Interlocked.Exchange(ref ask.Done, (long)(ask.Total * Math.Min(1, clock.Elapsed.TotalSeconds / slow)));
+                    }
+                    read = slow;
+                }
+                return new StockImport(path, Math.Max(0, read));
+            };
+            // the check's A/B (--movie-import-on-pool): the ask on the shared thread pool, as before lane B223
+            return ImportOnPool ? Task.Run(work)
+                : Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+
+        /// <summary>The ask's read as the view tells it: the native read's count, or (the check's <c>--movie-slow-import</c>) the
+        /// count its thread makes up while it holds the file back.</summary>
+        private MovieReadProgress ReadProgress()
+        {
+            var read = _game != null && _ask != null ? _game.MovieRead(_ask.Number) : default;
+            if (_ask is not { Slow: true } ask) return read;
+            bool over = _stock is { IsCompleted: true };
+            return new MovieReadProgress
+            {
+                Done = over ? (ulong)Math.Max(0, Interlocked.Read(ref ask.Total)) : (ulong)Math.Max(0, Interlocked.Read(ref ask.Done)),
+                Total = (ulong)Math.Max(0, Interlocked.Read(ref ask.Total)),
+                Going = !over,
+                Running = read.Running,
+                Most = read.Most,
+            };
+        }
+
+        /// <summary>Lane B226: the ask's read has stopped bringing bytes (or the movie is over and its file is not wanted): the
+        /// native read is told to end at its next block and the ask's thread ends. The task stays the view's ask until it has
+        /// ended, so no second read of the file begins before it: its answer is dropped (<see cref="MovieView.LateUpdate"/>).</summary>
+        private void StopRead()
+        {
+            if (_stock == null || _stockStopped) return;
+            _stockStopped = true;
+            if (_ask != null) _ask.Stop = true;
+            _game?.CancelMovieRead(_ask?.Number ?? 0);
+        }
+
+        /// <summary>Lane B226: the decoder brought no new frame for <see cref="FrameStallLimit"/> s while the movie played and
+        /// nothing held the picture (<see cref="StallWatch"/>): the picture is lost (the still shows) and the decoder is
+        /// started again unless it was started again twice since the picture last ran well
+        /// (<see cref="NoPictureWatch.Stalled"/>, which also starts the limit's clock at the still frame).</summary>
+        private void Stalled(double into)
+        {
+            Stalls++;
+            bool again = _watch.Stalled(into);
+            _everPicture = false;
+            Debug.LogWarning($"ffx: movies: {MovieName}: the picture stood still for {FrameStallLimit:F0} s, {into:F0} s into the movie (decoder frame {DecoderFrame}, {(DecoderPlaying ? "playing" : "paused")}; {Stages()}); "
+                + (again ? $"starting it again with {(_replacement != null ? "the replacement" : "the stock file")} ({_watch.Restarts} of {MaxRestarts})" : $"it was started again {MaxRestarts} times since its picture came: the movie ends {NoPictureLimit:F0} s after the frame stood"));
+            if (again) RestartDecoder();
+            else Black();
         }
 
         /// <summary>The self-check's stand-in for a decoder that gives no first frame (<c>--movie-hold-first-frame=S</c>):
@@ -1142,22 +1586,107 @@ namespace FFXU.Runtime.Media
             bool refusedBefore = _watch.Refused;
             if (!refusedBefore)
                 Debug.LogWarning($"ffx: movies: {MovieName}: no picture {into:F0} s into the movie ({Stages()}); ending the movie, as one that cannot be decoded is ended");
-            if (Skip())
+            if (Skip(byWatch: true))
             {
                 if (refusedBefore) Debug.Log($"ffx: movies: {MovieName}: the game ends the movie now, asked again");
                 return true;
             }
             if (_watch.RefusedEnd())
-                Debug.LogWarning($"ffx: movies: {MovieName}: the game does not end this movie when asked (one it lets nobody skip, or not ready yet): the view stays, shows its picture if it comes, and asks again each second");
+                Debug.LogWarning($"ffx: movies: {MovieName}: the game does not end this movie when asked (one it lets nobody skip, or not ready yet): the view stays, {StillText()}, shows its picture if it comes, and asks again each second");
             return false;
         }
 
+        /// <summary>Asks for the open movie's stock file (again: see <see cref="AskStock"/>).</summary>
         private void ImportStock()
         {
-            if (_stock != null || _retry != null || _game == null || _active == null) return;
-            _stockAt = Time.realtimeSinceStartupAsDouble;
-            _stockTook = _stockWait = _stockRead = -1;
-            _stock = Import();
+            _asks.Want();
+            AskStock();
+        }
+
+        /// <summary>Lane B226: what shows while the picture is missing, for the log ("a decoded frame is shown", "a card with
+        /// the movie's name is shown", "nothing is shown").</summary>
+        private string StillText() => Still switch
+        {
+            StillKind.Frame => "a decoded frame of it is shown",
+            StillKind.Card => "a card with its name is shown",
+            _ => "nothing is shown",
+        };
+
+        /// <summary>Lane B226: what shows over the movie when its picture has not been up for <paramref name="without"/> running
+        /// seconds. A frame kept from its picture (<paramref name="hasFrame"/>) shows at once: the picture went, or its
+        /// decoder is started again, and the movie seems to stand still rather than flash black. Without one, nothing before
+        /// <see cref="StillShowsAfter"/> (a movie whose picture comes at once shows none), then the dark card with its name.
+        /// Never while the picture is up or the movie is being skipped (black until the game ends it, as before).</summary>
+        internal static StillKind StillFor(double without, bool picture, bool skipping, bool hasFrame)
+        {
+            if (picture || skipping) return StillKind.None;
+            if (hasFrame) return StillKind.Frame;
+            return without < StillShowsAfter ? StillKind.None : StillKind.Card;
+        }
+
+        /// <summary>Lane B226: the still (<see cref="StillFor"/>) while the movie has no picture. A hidden window shows nothing.</summary>
+        private void PresentStill()
+        {
+            if (BackgroundPower.State == WindowState.Hidden) return;
+            double into = _watch.Into;
+            if (_stillShown) _stillFor += Math.Max(0, into - _stillInto);
+            _stillInto = into;
+            var kind = StillFor(_watch.Without, _everPicture, _skipping, _stillRt != null);
+            if (kind == StillKind.None) { if (_stillShown) HideStill(); return; }
+            _back.style.display = DisplayStyle.Flex;
+            _image.style.display = DisplayStyle.None;
+            _stillImage.style.display = kind == StillKind.Frame ? DisplayStyle.Flex : DisplayStyle.None;
+            _stillCard.style.display = kind == StillKind.Card ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!_stillShown)
+            {
+                _stillShown = true;
+                _stillInto = into;
+                if (kind == StillKind.Card)
+                {
+                    // the name in the panel's own font (as Skip FMV has it): no font asset is made for it (one asset
+                    // fewer per view; the card's picture is the same)
+                    _stillLabel.text = MovieName;
+                }
+                if (_stillAfter < 0) _stillAfter = into;
+                if (kind == StillKind.Frame || _stillEver == StillKind.None) _stillEver = kind;
+                Debug.Log($"ffx: movies: {MovieName}: {StillText()} {into:F1} s into the movie, its picture missing ({Stages()})");
+            }
+            Still = kind;
+        }
+
+        private void HideStill()
+        {
+            _stillShown = false;
+            Still = StillKind.None;
+            _stillImage.style.display = _stillCard.style.display = DisplayStyle.None;
+            _image.style.display = DisplayStyle.Flex;
+        }
+
+        /// <summary>Lane B226: keeps <paramref name="frame"/> (the decoder's, while the picture plays) as the still: in a
+        /// render texture of the frame's size, made once for the movie.</summary>
+        private void KeepStill(Texture frame)
+        {
+            if (_stillRt == null || _stillRt.width != frame.width || _stillRt.height != frame.height
+                || _stillRt.graphicsFormat != frame.graphicsFormat)
+            {
+                ReleaseStill();
+                // the decoder's own format (sRGB or not): the still shows the picture's colours
+                _stillRt = new RenderTexture(new RenderTextureDescriptor(frame.width, frame.height, frame.graphicsFormat, 0))
+                    { name = "Movie still" };
+                _stillRt.Create();
+                _stillImage.image = _stillRt;
+            }
+            Graphics.Blit(frame, _stillRt);
+            _stillKeptAt = _watch.Into;
+        }
+
+        private void ReleaseStill()
+        {
+            if (_stillRt == null) return;
+            _stillImage.image = null;
+            _stillRt.Release();
+            Destroy(_stillRt);
+            _stillRt = null;
         }
 
         private void Prepare(VideoClip? clip, string? path, bool sound)
@@ -1174,7 +1703,12 @@ namespace FFXU.Runtime.Media
             _video.Prepare();
         }
 
-        private void OnSeekCompleted(VideoPlayer player) => _seek.Landed(Time.realtimeSinceStartupAsDouble);
+        private void OnSeekCompleted(VideoPlayer player)
+        {
+            _seek.Landed(Time.realtimeSinceStartupAsDouble);
+            _seekAt = double.NegativeInfinity;
+            _seekLands++;
+        }
 
         /// <summary>A lead in movie seconds, for a looping movie the nearest way round the loop.</summary>
         private double Wrap(double lead) => _active?.looping == true && _video.length > 0
@@ -1202,6 +1736,7 @@ namespace FFXU.Runtime.Media
         {
             _video.Stop();
             _watch.NotStarted();
+            _stall.Reset();
             _prepareDeadline = 0;
             _image.image = null;
             _fill.image = null;
@@ -1211,7 +1746,9 @@ namespace FFXU.Runtime.Media
             _back.style.display = DisplayStyle.Flex;
             _fade.style.backgroundColor = Color.clear;
             _visible = false;
+            if (_stillShown) HideStill();
             _seek.Reset();
+            _seekAt = double.NegativeInfinity;
             _ahead = false;
             _heardPace.Reset();
             _rate.Restart();
@@ -1251,7 +1788,17 @@ namespace FFXU.Runtime.Media
             // "picture shown": whether this movie's picture ever came (and when), not whether it is up now: a movie skipped
             // after its picture was up closes with it down (lane B223's review: the line read as "never shown")
             bool shown = _pictureAfter >= 0;
-            if (_active != null) Debug.Log($"ffx: movies: closed {MovieName} (open {_active.seq}; picture shown {shown}{(shown ? $" from {_pictureAfter:F2} s after the open" : "")})");
+            if (_active != null) Debug.Log($"ffx: movies: closed {MovieName} (open {_active.seq}; picture shown {shown}{(shown ? $" from {_pictureAfter:F2} s after the open" : "")}"
+                + (_stillAfter >= 0 ? $"; {(_stillEver == StillKind.Frame ? "a decoded frame" : "a card with the movie's name")} was shown from {_stillAfter:F2} s for {_stillFor:F1} s" : "")
+                + (Stalls > 0 ? $"; the picture stood still {Stalls} time(s)" : "")
+                + (StockAsks > 0 ? $"; the stock file asked for {StockAsks} time(s){(StockStops > 0 ? $", {StockStops} read(s) ended" : "")}" : "") + ")");
+            // lane B226: a read still going on is not wanted (its thread ends by itself; nothing it brings is used), but it
+            // is the one read that goes on until its thread has ended
+            if (_stock != null) { StopRead(); _left = _stock; }
+            (LastStockAsks, LastStockStops, LastStalls) = (StockAsks, StockStops, Stalls);
+            (LastStillAfter, LastStillFor, LastStill) = (_stillAfter, _stillFor, _stillEver);
+            HideStill();
+            ReleaseStill();
             ClearPicture();
             _clipRecorder?.Dispose();
             _clipRecorder = null;
@@ -1260,17 +1807,204 @@ namespace FFXU.Runtime.Media
             _rate.Reset();
             _active = null;
             _stock = null;
+            _ask = null;
             _replacement = null;
             _failed = _requested = _skipping = false;
             _endedAt = _tailUntil = 0;
             _goneSince = _stoppedSince = -1;
             _watch.Reset();
-            _retry = null;
+            _stall.Reset();
+            _seekAt = double.NegativeInfinity;
             _stockPath = null;
+            _stockStopped = false;
+            _asks.NewMovie();
+            StockStops = Stalls = 0;
+            _stillShown = false;
+            Still = _stillEver = StillKind.None;
+            _stillFor = 0;
+            _stillAfter = -1;
+            _stillKeptAt = double.NegativeInfinity;
             _everPicture = false;
             _stockTook = _preparedAfter = _pictureAfter = -1;
             _fades.Clear();
             Playback = new MoviePlayback();
+        }
+
+        /// <summary>Lane B226: whether the decoder may be busy: a movie shows, or its decoder is started.</summary>
+        internal bool DecoderBusy => _active != null || (_video != null && (_video.isPlaying || _video.isPrepared));
+        /// <summary>Lane B226: a seek the view asked for is in flight now (<see cref="SeekInFlight"/>); for the checks.</summary>
+        internal bool SeekInFlightNow => SeekInFlight(_seekAt, Time.realtimeSinceStartupAsDouble);
+        /// <summary>Lane B226: the close check's stand-in for a seek the decoder takes longer than its own time to land
+        /// (<c>--movie-quit-seek-unlanded</c>): a seek is noted as asked for this moment and none is, so nothing reports
+        /// it landed, and a quit asked from here waits the seek's whole time and then takes the way of one that did not
+        /// land. (No seek is really in flight then: the check shows that way's wait and its line, not the hang.)</summary>
+        internal void SeekUnlandedForTest() => _seekAt = Time.realtimeSinceStartupAsDouble;
+
+        /// <summary>Lane B226: quits the player as <see cref="Application.Quit"/> does. A player that quit while a seek of
+        /// its decoder was in flight did not end: in 6 of 7 runs asked 0.1 s after a picture that came late, and in 4 of 4
+        /// with the decoder stopped first and the quit on the next frame. Its main thread was held by no thread and no
+        /// lock: it ran on in the player's own teardown, round a list that did not get shorter, with every other thread
+        /// asleep. A quit with no seek in flight ended every time (6 of 6 with the decoder stopped and the quit on the
+        /// next frame, 0.1 s and 3 s after a picture). So over a movie the view asks for no other seek and waits for the
+        /// one in flight to land (at most <see cref="SeekGate.InFlight"/> seconds), then stops the decoder on frames the
+        /// player still runs and quits on the next frame. A seek that did not land in its own time is still in flight at
+        /// that stop, and that is the stop the quit on the next frame did not end (4 of 4): the player then quits
+        /// <see cref="QuitSettle"/> seconds after the stop (the lane's runs: 10 of 10 ended). Without a busy decoder the
+        /// quit is made at once. A second ask while the first is under way (<see cref="QuitUnderWay"/>) is left to it.</summary>
+        internal static void Quit(int exitCode = 0)
+        {
+            var view = Instance;
+            if (view == null || !view.DecoderBusy) { Application.Quit(exitCode); return; }
+            double now = Time.realtimeSinceStartupAsDouble;
+            // a second coroutine would find the seek forgotten and quit on the next frame, inside the first one's settle
+            if (QuitUnderWay(view._quitAskedAt, now)) return;
+            view._quitAskedAt = now;
+            view.StartCoroutine(view.QuitOverMovie(exitCode));
+        }
+
+        /// <summary>When a quit over a movie was last asked (wall time; negative infinity: never).</summary>
+        private double _quitAskedAt = double.NegativeInfinity;
+
+        /// <summary>True from the quit asked until the player is told to quit: the view asks for no other seek and
+        /// starts no other decoder meanwhile (one asked for as another lands would keep the player waiting for good).</summary>
+        private bool _quitting;
+
+        /// <summary>Lane B226: how many seeks the decoder has reported landed (<see cref="OnSeekCompleted"/>; it never
+        /// goes back): a quit over a movie tells whether its seek landed by it.</summary>
+        private long _seekLands;
+
+        /// <summary>Lane B226: whether a seek was asked for at <paramref name="issued"/> (wall time; negative infinity:
+        /// none unlanded).</summary>
+        internal static bool SeekUnlanded(double issued) => issued > double.NegativeInfinity;
+
+        /// <summary>Lane B226: whether a seek asked for at <paramref name="issued"/> (wall time; negative infinity: none
+        /// unlanded) is in flight at <paramref name="now"/>: it is until it lands or its own time is over.</summary>
+        internal static bool SeekInFlight(double issued, double now)
+            => SeekUnlanded(issued) && now - issued < SeekGate.InFlight;
+
+        /// <summary>Lane B226: how long the player still runs after its decoder was stopped with a seek in flight for a
+        /// quit. Stopped so and quit on the next frame, 4 of 4 players did not end; quit this much later, 10 of 10 did.</summary>
+        internal const double QuitSettle = 0.25;
+
+        /// <summary>
+        /// Lane B226: the wait of a quit over a movie (no Unity objects; wall times). It begins with the seek asked for
+        /// when the quit was asked (<see cref="SeekAt"/>; negative infinity: none) and with how many landings the decoder
+        /// had reported then (<see cref="Lands"/>). The player runs on while that seek is in flight by its own time and
+        /// not landed (<see cref="Waiting"/>). Then the decoder is stopped: was the seek never reported landed
+        /// (<see cref="Unlanded"/>: it took longer than its own time, or the movie went meanwhile and stopped the decoder
+        /// with it), the player runs on <see cref="QuitSettle"/> more (<see cref="Settle"/>); did it land, or was none
+        /// asked for, the quit is on the next frame.
+        /// </summary>
+        internal readonly struct QuitWait
+        {
+            internal QuitWait(double seekAt, long lands) { SeekAt = seekAt; Lands = lands; }
+            /// <summary>The wall time of the seek asked for when the quit was asked (negative infinity: none).</summary>
+            internal double SeekAt { get; }
+            /// <summary>How many landings the decoder had reported when the quit was asked.</summary>
+            internal long Lands { get; }
+            /// <summary>A seek was asked for when the quit was asked.</summary>
+            internal bool Sought => SeekUnlanded(SeekAt);
+            /// <summary>The seek is still to be waited for at <paramref name="now"/> (<paramref name="lands"/>: the
+            /// landings the decoder has reported by then).</summary>
+            internal bool Waiting(double now, long lands) => Sought && lands == Lands && SeekInFlight(SeekAt, now);
+            /// <summary>The decoder never reported the seek landed (<paramref name="lands"/>: the landings it has reported
+            /// by the stop): it is stopped with it in flight.</summary>
+            internal bool Unlanded(long lands) => Sought && lands == Lands;
+            /// <summary>How long the player still runs after the decoder was stopped for this quit
+            /// (<paramref name="lands"/> as for <see cref="Unlanded"/>).</summary>
+            internal double Settle(long lands) => Unlanded(lands) ? QuitSettle : 0;
+        }
+
+        /// <summary>Lane B226: whether a quit asked over a movie at <paramref name="askedAt"/> (wall time; negative
+        /// infinity: never) is under way at <paramref name="now"/>: for as long as its wait can last (a seek's own time,
+        /// the settle and a tenth of a second for the frames) and no longer, so that an ask whose wait never ended does
+        /// not keep a later one from quitting.</summary>
+        internal static bool QuitUnderWay(double askedAt, double now)
+            => askedAt > double.NegativeInfinity && now - askedAt < SeekGate.InFlight + QuitSettle + .1;
+
+        private System.Collections.IEnumerator QuitOverMovie(int exitCode)
+        {
+            var wait = new QuitWait(_seekAt, _seekLands);
+            double asked = Time.realtimeSinceStartupAsDouble, now = asked;
+            _quitting = true;
+            while (wait.Waiting(now = Time.realtimeSinceStartupAsDouble, _seekLands)) yield return null;
+            double settle = wait.Settle(_seekLands); // asked before Close() forgets the seek
+            // the line names the way taken: a decoder stopped with its seek still in flight is the case that did
+            // not end the player in the lane's runs, so a player that does not end says which way its quit went
+            Debug.Log(!wait.Sought
+                ? $"ffx: movies: quitting over {MovieName}: no seek in flight"
+                : settle > 0
+                    ? FormattableString.Invariant($"ffx: movies: quitting over {MovieName}: the seek in flight did not land in its own {SeekGate.InFlight:0.##} s (this quit waited {now - asked:F2} s); the decoder is stopped with it in flight and the player quits {settle:0.##} s later")
+                    : FormattableString.Invariant($"ffx: movies: quitting over {MovieName}: the seek in flight landed after {now - asked:F2} s"));
+            Close();
+            Mute(true); // the movie's sound stays muted with its picture gone, to the quit
+            if (settle > 0) yield return new WaitForSecondsRealtime((float)settle);
+            yield return null;
+            Application.Quit(exitCode);
+            _quitting = false;
+        }
+
+        /// <summary>Lane B226: what a picture of the window shows over the still card's box, and whether that is a card as
+        /// it must be: the self-check's reading of the card (its rules, no Unity objects).</summary>
+        internal static class CardPicture
+        {
+            /// <summary>A card's box may not be lighter than this on average (grey, 0-255).</summary>
+            internal const float MeanMost = 128;
+            /// <summary>How many pixels of writing a card's box shows at least, and how far in grey writing lies from the
+            /// grey the box mostly is.</summary>
+            internal const int InkLeast = 40, InkFar = 64;
+            /// <summary>The box's edge, in pixels, left out of the reading: the card's own border is 3 at most.</summary>
+            private const int Edge = 4;
+
+            /// <summary>The box's mean grey, the grey the box mostly is (the card's own), its pixels of writing, and whether
+            /// the whole picture is black.</summary>
+            internal readonly struct Reading
+            {
+                internal readonly float Mean, Own;
+                internal readonly int Ink;
+                internal readonly bool Black;
+                internal Reading(float mean, float own, int ink, bool black) { Mean = mean; Own = own; Ink = ink; Black = black; }
+            }
+
+            /// <summary>Reads the box (<paramref name="box"/>: the panel's rectangle, from its top left) off a picture of
+            /// the whole window (<paramref name="pixels"/>: rows from the bottom).</summary>
+            internal static Reading Read(Color32[] pixels, int width, int height, Rect box)
+            {
+                bool black = true;
+                for (int i = 0; i < pixels.Length; i++)
+                    if ((pixels[i].r | pixels[i].g | pixels[i].b) != 0) { black = false; break; }
+                int x0 = Mathf.Clamp(Mathf.CeilToInt(box.xMin) + Edge, 0, width), x1 = Mathf.Clamp(Mathf.FloorToInt(box.xMax) - Edge, 0, width);
+                int y0 = Mathf.Clamp(height - Mathf.FloorToInt(box.yMax) + Edge, 0, height), y1 = Mathf.Clamp(height - Mathf.CeilToInt(box.yMin) - Edge, 0, height);
+                var greys = new System.Collections.Generic.List<float>(Mathf.Max(0, (x1 - x0) * (y1 - y0)));
+                float sum = 0;
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++)
+                    {
+                        if (x < 0 || y < 0 || x >= width || y >= height) continue;
+                        Color32 p = pixels[y * width + x];
+                        float grey = (p.r + p.g + p.b) / 3f;
+                        greys.Add(grey);
+                        sum += grey;
+                    }
+                if (greys.Count == 0) return new Reading(0, 0, 0, black);
+                greys.Sort();
+                float own = greys[greys.Count / 2];
+                int ink = 0;
+                foreach (float grey in greys) if (Math.Abs(grey - own) >= InkFar) ink++;
+                return new Reading(sum / greys.Count, own, ink, black);
+            }
+
+            /// <summary>What is wrong with a card whose name is <paramref name="name"/> and whose picture read
+            /// <paramref name="reading"/>: "" when nothing is. A picture that is black all over is not judged while the
+            /// check fills the thread pool (<paramref name="poolFilled"/>).</summary>
+            internal static string Fault(string name, Reading reading, bool poolFilled)
+            {
+                if (name.Length == 0) return "the card shows no name (its text is empty)";
+                if (reading.Black) return poolFilled ? "" : "the window's picture is black all over while the card shows";
+                if (reading.Mean >= MeanMost) return $"the card is light (mean grey {reading.Mean:F0} over its box, {MeanMost:F0} at most)";
+                if (reading.Ink < InkLeast) return $"the card shows no writing ({reading.Ink} px of it over its box, {InkLeast} at least)";
+                return "";
+            }
         }
 
         private void OnDestroy()
@@ -1289,6 +2023,7 @@ namespace FFXU.Runtime.Media
             _upscaler = null;
             _sideFill?.Dispose();
             _sideFill = null;
+            ReleaseStill();
             Destroy(_settings);
         }
     }
