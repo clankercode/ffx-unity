@@ -1893,12 +1893,12 @@ namespace FFXU.Runtime.Media
         /// asked from outside (<see cref="WantsToQuit"/>) takes this same way.</para></summary>
         internal static void Quit(int exitCode = 0)
         {
+#if !UNITY_EDITOR
+            if (exitCode != 0) Environment.ExitCode = exitCode;
+#endif
             var view = Instance;
             if (view == null)
             {
-#if !UNITY_EDITOR
-                if (exitCode != 0) Environment.ExitCode = exitCode;
-#endif
                 Application.Quit(exitCode);
                 return;
             }
@@ -1911,6 +1911,12 @@ namespace FFXU.Runtime.Media
         /// and exit code are preserved, and a busy decoder or active settle waits.</summary>
         internal static bool ShouldQuitAtOnce(bool decoderBusy, double settleLeft, bool canWait, bool quitUnderWay = false)
             => !canWait || (!quitUnderWay && !decoderBusy && settleLeft <= 0);
+
+        /// <summary>Lane B236 review: exit code when <see cref="QuitFrom"/> quits directly. If a quit is already under way
+        /// (e.g. an inactive view falling back to direct quit), a 0 ask preserves the in-flight non-zero code; once no quit
+        /// is under way, the new ask replaces any prior code.</summary>
+        internal static int ResolveQuitCode(int current, int requested, bool underWay)
+            => underWay && requested == 0 ? current : requested;
 
         /// <summary>Who asked the player to quit: its own code (the pause menu, the stopped view, a self-test), or what is
         /// outside it (the window's close, a stop signal: <see cref="WantsToQuit"/>).</summary>
@@ -1926,11 +1932,12 @@ namespace FFXU.Runtime.Media
         private void QuitFrom(string from, int exitCode, double now)
         {
             double settleLeft = SettleLeft(_seekStopAt, now);
-            if (ShouldQuitAtOnce(DecoderBusy, settleLeft, isActiveAndEnabled, QuitUnderWay(_quitAskedAt, now)))
+            bool underWay = QuitUnderWay(_quitAskedAt, now);
+            if (ShouldQuitAtOnce(DecoderBusy, settleLeft, isActiveAndEnabled, underWay))
             {
                 string why = !isActiveAndEnabled ? "the view cannot run its wait" : "no movie's decoder is busy";
                 Debug.Log($"ffx: movies: quitting ({from}): {why}, at once");
-                _quitCode = exitCode;
+                _quitCode = ResolveQuitCode(_quitCode, exitCode, underWay);
                 QuitNow();
                 return;
             }

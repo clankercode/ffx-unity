@@ -148,6 +148,18 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ResolveQuitCodePreservesNonZeroWhileUnderWay()
+        {
+            Assert.That(MovieView.ResolveQuitCode(current: 1, requested: 0, underWay: true), Is.EqualTo(1),
+                "an inactive-view fallback while a non-zero quit is under way must not drop the non-zero exit code");
+            Assert.That(MovieView.ResolveQuitCode(current: 1, requested: 2, underWay: true), Is.EqualTo(2));
+            Assert.That(MovieView.ResolveQuitCode(current: 0, requested: 1, underWay: true), Is.EqualTo(1));
+            Assert.That(MovieView.ResolveQuitCode(current: 1, requested: 0, underWay: false), Is.EqualTo(0),
+                "when no quit is under way, a fresh 0 ask is not overridden by a prior _quitCode");
+            Assert.That(MovieView.ResolveQuitCode(current: 0, requested: 0, underWay: false), Is.EqualTo(0));
+        }
+
+        [Test]
         public void StripCommentsAndStringsIgnoresNonCodeMentionsAndFindsRealCalls()
         {
             const string sample = @"
