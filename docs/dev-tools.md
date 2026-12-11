@@ -171,7 +171,7 @@
   that one is under way is left to it, and the hook never refuses for good (two begun over one movie, then the next
   goes through as it is). A script's raw `Application.Quit` over a movie is raised through the same hook: it is
   refused and begun again, and the exit code it asked for is gone (measured: asked 1, ended 0), so that one ends with 1
-  when the run logged a line containing `ffx selftest: FAIL`, else 0; self-tests that can run over a movie end through
+  when the run logged a failing check's verdict (a line naming the player, `ffx` or `FFXU`, whose first verdict word is `FAIL`: the checks spell it many ways), else 0; self-tests that can run over a movie end through
   `SelfTestExit.Quit(code)` instead (`Runtime/SelfTests/SelfTestExit.cs`), which keeps the code. The lines:
   `ffx: movies: quit asked from outside (...): refused: ...` or `let through ...`, then
   `ffx: movies: quitting over NAME (...)`. The check's switches for it: `--movie-quit-ready=S` (0.1) has it write
