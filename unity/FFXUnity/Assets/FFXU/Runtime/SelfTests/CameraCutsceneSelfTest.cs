@@ -1390,6 +1390,8 @@ namespace FFXU.Runtime
             ulong bypassed0 = game.FxCullBypassed;
             int frames = 0, noControl = 0, fxDraws = 0, fxUpdate = 0, shown = 0, running = 0, rendered = 0;
             double clothMs = 0;
+            int clothFrames = 0, clothSurfaces = 0, clothSlots = 0;
+            double clothPoseMs = 0, clothJobMs = 0, clothWriteMs = 0, clothUploadMs = 0;
             long draws = 0, batches = 0, setPass = 0, tris = 0;
             double poseMs = 0;
             var drawnNames = new Dictionary<string, int>();
@@ -1405,6 +1407,8 @@ namespace FFXU.Runtime
                 {
                     if (TalkAllTaps(_talkAll, HasControl(host))) Tap(host);
                     yield return endOfFrame;
+                    // the cameras this frame drew: FrameMarks.Close clears the count
+                    rendered += FrameMarks.Rendered;
                     FrameMarks.Close();
                     BenchProbe.EndFrame();
                     TrackMovie();
@@ -1412,10 +1416,22 @@ namespace FFXU.Runtime
                     {
                         draws += recDraws.LastValue; batches += recBatches.LastValue; setPass += recSetPass.LastValue; tris += recTris.LastValue;
                     }
-                    rendered += FrameMarks.Rendered;
-                    FrameMarks.Rendered = 0;
-                    // the cloth simulation's own timing of this frame (EffectsRuntime), its counter at the frame's end
-                    if (EffectsRuntime.Instance is { } effects && effects.ClothCpu.Last > 0) clothMs += effects.ClothCpu.Last;
+                    // the cloth simulation's own timing of this frame (EffectsRuntime), its counter at the frame's end,
+                    // and its parts when the C# cloth stepped in this frame (ClothView)
+                    if (EffectsRuntime.Instance is { } effects && effects.ClothCpu.Last > 0)
+                    {
+                        clothMs += effects.ClothCpu.Last;
+                        clothUploadMs += ClothView.UploadMs;
+                        if (ClothView.FallbackFrame == Time.frameCount)
+                        {
+                            clothFrames++;
+                            clothSurfaces += effects.Cloth.FallbackShown.Surfaces;
+                            clothSlots += effects.Cloth.FallbackShown.Slots;
+                            clothPoseMs += ClothView.FallbackPoseMs;
+                            clothJobMs += ClothView.FallbackJobMs;
+                            clothWriteMs += ClothView.FallbackWriteMs;
+                        }
+                    }
                     if (GameHost.Instance is not { View: { Current: { } s } }) continue;
                     frames++;
                     bool control = s.World.PlayerControl;
@@ -1534,10 +1550,18 @@ namespace FFXU.Runtime
                 + (counted ? string.Format(CultureInfo.InvariantCulture, ", a frame's draws {0:F0} batches {1:F0} setpass {2:F0} tris {3:F0}k",
                     (double)draws / someFrames, (double)batches / someFrames, (double)setPass / someFrames, tris / 1000.0 / someFrames)
                 : " (this player keeps no render counters)");
+            // lane B240: the cloth simulation's cost a frame and, when the C# cloth runs (a character the game's camera
+            // does not draw), the surfaces and vertices it stepped a frame and its own parts
+            double stepped = Math.Max(clothFrames, 1);
+            string clothText = !_probes ? "" : string.Format(CultureInfo.InvariantCulture,
+                " | cloth {0:F2} ms a frame (C# cloth {1:F0} surfaces, {2:F0} vertices a frame: pose {3:F2}, job {4:F2}, write {5:F2} ms,"
+                + " in {6} of {7} frames; the atlas upload {8:F2} ms)",
+                clothMs / someFrames, clothSurfaces / stepped, clothSlots / stepped, clothPoseMs / stepped, clothJobMs / stepped,
+                clothWriteMs / stepped, clothFrames, frames, clothUploadMs / someFrames);
             Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx camera-cutscene: {0} {1} asked {2} drawn {3}{4} at {5} s, control {6}, event frame {7}: {8}f {9:F1} fps, game {10:F1} upd/s {11:F1} ticks/s ({12:F2}x) | " +
                 "work {13}/{14}/{15}/max {16:F1} ms render {17}/{18}/{19} gpu {20}/{21}/{22} gap {23}/{24}/{25} | " +
-                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0}) | cameras {40:F2}{41} | cloth {42:F2}",
+                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0}) | cameras {40:F2}{41}{42}",
                 count ? "window" : "settle", _windows, CameraMath.Names[(int)mode], drawnText,
                 why.Length > 0 ? $" ({why})" : "", at, noControl * 100 / Math.Max(frames, 1),
                 (long)(host.View.Current?.World.EventFrame ?? 0), frames, frames / Math.Max(elapsed, 1e-3),
@@ -1545,7 +1569,7 @@ namespace FFXU.Runtime
                 F(wMean), F(wP95), F(wP99), wMax, F(rMean), F(rP95), F(rP99), F(gMean), F(gP95), F(gP99), F(dMean), F(dP95), F(dP99),
                 shown, fxDraws, fxUpdate, running, game.FxCullBypassed - bypassed0, poseMs,
                 sceneWork.Count, F(sMean), F(sP95), F(sP99), probeText,
-                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z, CameraModes.Instance?.CostMs ?? 0, drew, clothMs / someFrames));
+                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z, CameraModes.Instance?.CostMs ?? 0, drew, clothText));
             if (count) _windows++;
         }
 
