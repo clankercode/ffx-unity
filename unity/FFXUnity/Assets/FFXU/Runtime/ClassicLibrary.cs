@@ -109,8 +109,20 @@ namespace FFXU.Runtime
             if (!_assets.TryGetValue(key, out var task)) return true;
             if (!task.IsCompleted) return false;
             _assets.Remove(key);
+            if (kind == "chr") GameStateView.UnregisterModelBounds(name);
             if (task.IsCompletedSuccessfully) task.Result?.Dispose();
             return true;
+        }
+
+        /// <summary>Re-registers already-computed bind-pose bounds for every loaded character asset (zero recomputation).</summary>
+        internal void RegisterLoadedActorBounds()
+        {
+            foreach (var kv in _assets)
+            {
+                if (kv.Key.Item1 != "chr") continue;
+                if (kv.Value.IsCompletedSuccessfully && kv.Value.Result is { HasLocalBounds: true } asset)
+                    GameStateView.RegisterModelBounds(kv.Key.Item2, asset.LocalBounds);
+            }
         }
 
         private async Task<Asset?> LoadFile(string path, string kind, string name, CancellationToken cancel)
@@ -389,6 +401,8 @@ namespace FFXU.Runtime
             // lane B231: bind-pose extent in actor-root space (after FlipXY Euler(0,0,180), unit root scale), computed once per chr asset
             private bool _boundsComputed, _hasLocalBounds;
             private Bounds _localBounds;
+            internal bool HasLocalBounds => _hasLocalBounds && !_disposed;
+            internal Bounds LocalBounds => _localBounds;
             internal Asset(GltfImport? import, GltfExtras extras, string kind, string name, TextureFetcher? fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
             internal Asset(GltfExtras extras, string kind, string name) : this(null, extras, kind, name, null) { }
@@ -541,7 +555,8 @@ namespace FFXU.Runtime
                             }
                             result.HasLocalBounds = _hasLocalBounds;
                             result.LocalBounds = _localBounds;
-                            if (_hasLocalBounds) GameStateView.RegisterModelBounds(_name, _localBounds);
+                            if (!_disposed && !cancel.IsCancellationRequested && _hasLocalBounds)
+                                GameStateView.RegisterModelBounds(_name, _localBounds);
                         }
                         if (_kind == "chr" && !LiveLook.ClassicOnly)
                             await PrepareInstanceMeshesAsync(result, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, cancel);
@@ -1208,6 +1223,7 @@ namespace FFXU.Runtime
             _cancel.Cancel();
             foreach (var task in _assets.Values)
                 if (task.IsCompletedSuccessfully) task.Result?.Dispose();
+            GameStateView.ClearModelBounds();
             _textures.Dispose();
             _cancel.Dispose();
         }

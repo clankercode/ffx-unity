@@ -415,11 +415,26 @@ public sealed class GameStateView
         return ModelBounds.TryGetValue(model!, out localBounds);
     }
 
-    internal static void ClearModelBoundsForTest()
+    internal static void UnregisterModelBounds(string? model)
+    {
+        if (string.IsNullOrEmpty(model)) return;
+        if (ModelBounds.Remove(model!)) _modelBoundsVersion++;
+    }
+
+    internal static void ClearModelBounds()
     {
         if (ModelBounds.Count == 0) return;
         ModelBounds.Clear();
         _modelBoundsVersion++;
+    }
+
+    internal static void ClearModelBoundsForTest() => ClearModelBounds();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStaticModelBounds()
+    {
+        ModelBounds.Clear();
+        _modelBoundsVersion = 0;
     }
 
     // Lane B83: double-buffered read-only views so every caller within a frame shares one cached list (zero rebuilds,

@@ -318,5 +318,55 @@ namespace FFXU.Tests
             Assert.That(GameStateView.InPaddedFrustum(planes, nearOldEdge, Quaternion.identity, Vector3.one, smallBounds), Is.True,
                 "size-aware box for humanoid must not cull what the old 35u box drew");
         }
+
+        [Test]
+        public void ModelBoundsUnregisterAndClearFallBackToDefaultBox()
+        {
+            var largeBounds = new Bounds(new Vector3(0f, 37.5f, -2.5f), new Vector3(220f, 113f, 59f));
+            GameStateView.RegisterModelBounds("m153", largeBounds);
+            Assert.That(GameStateView.TryGetModelBounds("m153", out _), Is.True);
+
+            var savedVp = Viewport.Current;
+            try
+            {
+                Viewport.Update(21f / 9f, false);
+                var snap = new Snapshot { Update = 1 };
+                snap.Camera = new FFXU.Api.Camera
+                {
+                    Valid = true, FovY = 30f * Mathf.Deg2Rad, Far = 65536f, Aspect = 16f / 9f,
+                    World = new float[] { 0f, 1f, 0f, -1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f },
+                };
+                float[] farSideWorld = { 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, 165f, 0f, 140f, 1f };
+                snap.Actors.Add(new Actor
+                {
+                    Slot = 1, Id = 0x2001, Kind = 2, Model = "m153", Drawn = false, Hidden = GameStateView.FrustumHideBit,
+                    Alpha = 1f, Flags = GameStateView.CullApplies, World = farSideWorld,
+                    Bones = new List<Bone> { new Bone() },
+                });
+
+                var view = new GameStateView { FrameOverride = 10 };
+                view.SetStateForTest(null, snap, alpha: 1f, decoded: 1);
+                Assert.That(view.Actors()[0].Shown, Is.True, "registered large model is shown");
+
+                // Unregistering the unloaded model bumps the version so Actors() immediately falls back to the 35 u box.
+                GameStateView.UnregisterModelBounds("m153");
+                Assert.That(GameStateView.TryGetModelBounds("m153", out _), Is.False);
+                view.FrameOverride = 11;
+                Assert.That(view.Actors()[0].Shown, Is.False, "unregistered model falls back to 35 u box on next frame");
+
+                // Re-registering and clearing drops every entry.
+                GameStateView.RegisterModelBounds("m153", largeBounds);
+                view.FrameOverride = 12;
+                Assert.That(view.Actors()[0].Shown, Is.True);
+                GameStateView.ClearModelBounds();
+                Assert.That(GameStateView.TryGetModelBounds("m153", out _), Is.False);
+                view.FrameOverride = 13;
+                Assert.That(view.Actors()[0].Shown, Is.False, "ClearModelBounds falls back to 35 u box");
+            }
+            finally
+            {
+                Viewport.Update(savedVp.WindowAspect > 0.1f ? savedVp.WindowAspect : 16f / 9f, false);
+            }
+        }
     }
 }
