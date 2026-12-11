@@ -507,7 +507,7 @@ namespace FFXU.Tests
             var talked = new HashSet<int>();
             Vector3 me = new Vector3(-29, 0, -38); // the save's place
             int Pick(System.Func<int, bool> clear = null!) => CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], _ => 2,
-                talked, failed, me, clear ?? (_ => true), new HashSet<int>(), (s, u) => false);
+                talked, failed, me, clear ?? (_ => true), new HashSet<int>(), (s, u) => false, _ => Vector3.zero);
             int Worker(int index) => people[index].WorkerId;
 
             // nearest first took c006, 20 units off, and c005's walk from beside him never arrived; farthest first crosses
@@ -564,12 +564,12 @@ namespace FFXU.Tests
             int ThingKind(int slot) => slot == 18 ? CameraCutsceneSelfTest.ObjectKind : 2;
             Vector3 far = new Vector3(50, 0, 50);
             Assert.That(CameraCutsceneSelfTest.NextTalkTarget(things.Count, i => things[i], ThingKind, new HashSet<int>(), failed,
-                far, _ => true, new HashSet<int>(), (s, u) => false), Is.EqualTo(2), "only the person is taken");
+                far, _ => true, new HashSet<int>(), (s, u) => false, _ => Vector3.zero), Is.EqualTo(2), "only the person is taken");
             Assert.That(CameraCutsceneSelfTest.NextTalkTarget(things.Count, i => things[i], ThingKind, new HashSet<int> { 7 }, failed,
-                far, _ => true, new HashSet<int>(), (s, u) => false), Is.EqualTo(-1));
+                far, _ => true, new HashSet<int>(), (s, u) => false, _ => Vector3.zero), Is.EqualTo(-1));
             // nobody offered at all
             Assert.That(CameraCutsceneSelfTest.NextTalkTarget(0, i => things[i], ThingKind, talked, failed, me, _ => true,
-                new HashSet<int>(), (s, u) => false), Is.EqualTo(-1));
+                new HashSet<int>(), (s, u) => false, _ => Vector3.zero), Is.EqualTo(-1));
         }
 
         [Test]
@@ -599,7 +599,7 @@ namespace FFXU.Tests
             bool OnlyC005IsUnclear(int i) => people[i].WorkerId != 2;
             bool OnlyC003LeadsToC005(int s, int u) => people[s].WorkerId == 6 && people[u].WorkerId == 2;
             int Pick(System.Func<int, bool> clear, System.Func<int, int, bool> leads) => CameraCutsceneSelfTest.NextTalkTarget(
-                people.Count, i => people[i], _ => 2, talked, failed, me, clear, stones, leads);
+                people.Count, i => people[i], _ => 2, talked, failed, me, clear, stones, leads, _ => Vector3.zero);
             int Worker(int index) => index < 0 ? -1 : people[index].WorkerId;
 
             Assert.That(Worker(Pick(OnlyC005IsUnclear, OnlyC003LeadsToC005)), Is.EqualTo(6), "c003 again");
@@ -628,7 +628,90 @@ namespace FFXU.Tests
             people.Add(new TalkTargetInfo { WorkerId = 9, WorkerType = 1, ActorSlot = 9, PosX = 30, PosZ = -45, Reach = 13, HeightBand = 2 });
             int Kind(int slot) => slot == 9 ? CameraCutsceneSelfTest.ObjectKind : 2;
             Assert.That(CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], Kind, talked, failed, me, StonesAreClear,
-                new HashSet<int>(), (s, u) => people[u].WorkerId == 4), Is.EqualTo(4), "c007, not the thing 6 units off");
+                new HashSet<int>(), (s, u) => people[u].WorkerId == 4, _ => Vector3.zero), Is.EqualTo(4), "c007, not the thing 6 units off");
+        }
+
+        [Test]
+        public void TheWalkToATalkedCharacterEndsWhereItsPathFirstReachesTheTalkRange()
+        {
+            // lane B240: the walker stops where its path first enters a character's talk range (reach 13 here) and only
+            // turns; the approach point it is given, 55 per cent of the reach, is never reached. The place the next path
+            // is judged from is that first point.
+            static TalkTargetInfo Person(ushort worker, float x, float z) => new TalkTargetInfo
+                { WorkerId = worker, WorkerType = 1, ActorSlot = worker, PosX = x, PosZ = z, Reach = 13, HeightBand = 2 };
+            Vector3 me = new Vector3(0, 0, 0);
+            var path = new List<Vector3> { new Vector3(10, 0, 0) };
+            Assert.That(CameraCutsceneSelfTest.StandingAlong(Person(1, 5, 0), me, path), Is.EqualTo(me),
+                "in range already: the leader turns where he stands");
+
+            TalkTargetInfo ahead = Person(2, 20, 0);
+            Vector3 at = CameraCutsceneSelfTest.StandingAlong(ahead, me, path);
+            Assert.That(at.x, Is.GreaterThan(7f).And.LessThanOrEqualTo(7.25f), "13 units from the character is where its range starts");
+            Assert.That(CameraCutsceneSelfTest.InTalkRange(ahead, at), Is.True);
+            Assert.That(CameraCutsceneSelfTest.InTalkRange(ahead, new Vector3(7f, 0, 0)), Is.False, "13 units off is outside");
+
+            // counted along the path, round its corner
+            TalkTargetInfo round = Person(3, 18, 10);
+            at = CameraCutsceneSelfTest.StandingAlong(round, me, new List<Vector3> { new Vector3(0, 0, 10), new Vector3(10, 0, 10) });
+            Assert.That(at.x, Is.GreaterThan(5f).And.LessThanOrEqualTo(5.25f));
+            Assert.That(at.z, Is.EqualTo(10f));
+            // never in range: where the path ends; no path: where the leader stands
+            TalkTargetInfo far = Person(4, 100, 0);
+            Assert.That(CameraCutsceneSelfTest.StandingAlong(far, me, path), Is.EqualTo(new Vector3(10, 0, 0)));
+            Assert.That(CameraCutsceneSelfTest.StandingAlong(far, me, new List<Vector3>()), Is.EqualTo(me));
+        }
+
+        [Test]
+        public void ACharacterWhoseWalkFailedNeverLeavesTheLeaderStanding()
+        {
+            // lane B240: c005's walk can end where the leader stands, with no clear path from there. Before, such a
+            // character was left out of every choice: nobody talked to before was walked to for its sake, and once the
+            // rest was talked to, talk-all picked nobody and stood still until its time was up.
+            static TalkTargetInfo Person(ushort worker, float x, float z) => new TalkTargetInfo
+                { WorkerId = worker, WorkerType = 1, ActorSlot = worker, PosX = x, PosZ = z, Reach = 13, HeightBand = 2 };
+            var people = new List<TalkTargetInfo>
+            {
+                Person(1, 40, -35), Person(2, -49, -61), Person(3, -12, -55), Person(6, 19, -120), Person(4, 44, -48),
+            };
+            Vector3 failedAt = new Vector3(-9, 0, -64); // the Great Hall: the walker went round Auron's circle
+            var failed = new Dictionary<int, Vector3> { [2] = failedAt };
+            Vector3 me = failedAt;
+            var talked = new HashSet<int> { 1, 3, 4, 6 };
+            var stones = new HashSet<int>();
+            Vector3 beside = new Vector3(16, 0, -110); // where a walk to c003 by the door ends
+            // c002 ends 55 units from the failed place; c006 wherever `beside` says; c006 and c003 near it otherwise
+            Vector3 Stand(int i) => people[i].WorkerId == 1 ? new Vector3(30, 0, -36) : beside;
+            int Pick(System.Func<int, bool> clear, System.Func<int, int, bool> leads) => CameraCutsceneSelfTest.NextTalkTarget(
+                people.Count, i => people[i], _ => 2, talked, failed, me, clear, stones, leads, Stand);
+            int Worker(int index) => index < 0 ? -1 : people[index].WorkerId;
+
+            // where the walk ended, and no path is clear: walked to again all the same rather than nobody
+            Assert.That(Worker(Pick(_ => false, (s, u) => false)), Is.EqualTo(2));
+            // a character talked to before that leads to a clear path from beside it is gone to first
+            Assert.That(Worker(Pick(i => people[i].WorkerId == 6, (s, u) => people[s].WorkerId == 6 && people[u].WorkerId == 2)),
+                Is.EqualTo(6));
+            Assert.That(CameraCutsceneSelfTest.PickWhy, Is.EqualTo("leads"));
+            // not when the leader would stand by the place the walk failed: that path would end the same way
+            beside = new Vector3(-5, 0, -60);
+            Assert.That(Worker(Pick(i => people[i].WorkerId == 6, (s, u) => true)), Is.EqualTo(2));
+            // nobody leads there: a character talked to before brings the leader away from that place, the nearest that
+            // stands him clear of it (c003, the nearest of all, and c006 would stand him too near still)
+            Assert.That(Worker(Pick(i => talked.Contains(people[i].WorkerId), (s, u) => false)), Is.EqualTo(1));
+            Assert.That(CameraCutsceneSelfTest.PickWhy, Is.EqualTo("away"));
+            // each once since the last talk: then the character is walked to again all the same
+            stones.Add(1);
+            Assert.That(Worker(Pick(i => talked.Contains(people[i].WorkerId), (s, u) => false)), Is.EqualTo(2));
+            // further off than 15 units from that place, its path still not clear: one that never failed goes first, then it
+            me = new Vector3(20, 0, -110);
+            talked = new HashSet<int> { 1, 3, 6 };
+            Assert.That(Worker(Pick(_ => false, (s, u) => false)), Is.EqualTo(4), "c004 never failed");
+            Assert.That(CameraCutsceneSelfTest.PickWhy, Is.EqualTo(""));
+            talked.Add(4);
+            Assert.That(Worker(Pick(_ => false, (s, u) => false)), Is.EqualTo(2));
+            // everybody talked to: nobody, whatever was failed before
+            talked.Add(2);
+            Assert.That(CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], _ => 2, talked, failed, me, _ => true,
+                stones, (s, u) => true, Stand), Is.EqualTo(-1));
         }
 
         [Test]
