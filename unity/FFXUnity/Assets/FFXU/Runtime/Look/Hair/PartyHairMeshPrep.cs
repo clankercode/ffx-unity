@@ -77,11 +77,6 @@ namespace FFXU.Runtime.Looks.Hair
         public readonly int[] Vertices;
         /// <summary>Lane B227: the surface normal of each of <see cref="Vertices"/> in the bind pose (what lies on what).</summary>
         public readonly Vector3[] Normals;
-        /// <summary>Lane B227: the geodesic distance of each of <see cref="Vertices"/> from the card's roots (B198's own
-        /// measure of how far along the card a vertex is; 0 on a root).</summary>
-        public readonly float[] Geo;
-        /// <summary>Lane B227: B198's root band width of the card: its primary root end is this long.</summary>
-        public readonly float RootBand;
 
 
         public HairStrandComponent(
@@ -98,9 +93,7 @@ namespace FFXU.Runtime.Looks.Hair
             int fieldVertices = 0,
             float fieldShift = 0f,
             int[]? vertices = null,
-            Vector3[]? normals = null,
-            float[]? geo = null,
-            float rootBand = 0f)
+            Vector3[]? normals = null)
         {
             Submesh = submesh;
             RootVertices = rootVertices;
@@ -116,8 +109,6 @@ namespace FFXU.Runtime.Looks.Hair
             FieldShift = fieldShift;
             Vertices = vertices ?? Array.Empty<int>();
             Normals = normals ?? Array.Empty<Vector3>();
-            Geo = geo ?? Array.Empty<float>();
-            RootBand = rootBand;
         }
     }
 
@@ -152,45 +143,23 @@ namespace FFXU.Runtime.Looks.Hair
         /// Lane B227, the field: one amplitude for a position. A card's weights were its own (its geodesic distance from its
         /// own roots over its own length), so two cards at one spot swung by different amounts and the freer one slid over
         /// the other and bared the dark strip between them (HD Yuna from behind: a dark wedge mid-back with sway on, gone
-        /// with sway off). A hanging card's free vertex that has another hanging card lying on it within reach now swings no
-        /// more than the least of their local averages around it in the bind pose (roots count as 0): a card may not swing
-        /// more than what lies under it, place by place, so cards that overlap or share an edge move together. Lying on it
-        /// means parallel to it (within 45 degrees: layered over it, or joined to it edge to edge) or in front of or behind
-        /// it along a normal (<see cref="Overlaps"/>); hair that merely crosses a card or passes by it is left alone, so a
-        /// head of spikes that touch without lying on each other (HD Tidus) keeps its sway. Every vertex votes inversely to
-        /// the kernel mass around it, so a dense card does not outweigh a sparse one. The hold rises smoothly from 5 % of
-        /// the votes coming from other cards to 35 % of them, so hair that lies alone keeps its own weights exactly; nothing
-        /// ever swings more than before. Roots are never touched and upright cards (the fringe) are not in the field
-        /// (B198). The radius is in bind units, 0 turns the field off; a dev build takes it from <c>--hair-field=R</c>.
-        /// The mean of the cards instead of their least was tried and enlarged the wedge: it lifts the card that lies over
-        /// a rooted top.
+        /// with sway off). A hanging card's free vertex that has another hanging card within reach now swings no more than
+        /// the least local average of the weights around it in the bind pose (roots count as 0): a card may not swing more
+        /// than what lies under or beside it, place by place, so cards that overlap or share an edge move together. Every
+        /// vertex votes inversely to the kernel mass around it, so a dense card does not outweigh a sparse one. The hold
+        /// rises smoothly from 5 % of the votes coming from other cards to 35 % of them, so hair that lies alone keeps its
+        /// own weights exactly; nothing ever swings more than before. Roots are never touched and upright cards (the
+        /// fringe) are not in the field (B198). The radius is in bind units, 0 turns the field off; a dev build takes it
+        /// from <c>--hair-field=R</c>. The radius is the trade: 0.10 closes HD Yuna's seam in the close-up (0.05 leaves it
+        /// open and 0.07 leaves a speck in the first frame), and the smaller the radius, the less hair is held to a stiffer
+        /// neighbour. The cards' mean instead of their least was tried three ways (plain, only beyond B198's root band, with
+        /// the band held whole) and left that seam open: a free end lies over a rooted top end there, which stays at 0, so
+        /// only the card over it can give way. Counting only the cards that lie on a vertex (parallel to it, or in front of
+        /// or behind it along a normal) was tried too: at 0.10 it moved the sway kept by one point, so every card within
+        /// reach counts.
         /// </summary>
-        internal const float FieldDefaultRadius = 0.12f;
+        internal const float FieldDefaultRadius = 0.10f;
         private const float FieldOtherMin = 0.05f, FieldOtherFull = 0.35f;
-        /// <summary>The cosine of 45 degrees: how parallel two pieces of hair, or an offset and a normal, must be to count
-        /// as lying on each other.</summary>
-        private const float FieldFacing = 0.7071f;
-        /// <summary>TEMPORARY (lane B227): how far apart parallel hair may be and still lie on each other; infinity: any
-        /// distance within the reach. A test compares the rules by it.</summary>
-        internal static float? FieldParallelForced;
-        private static readonly float FieldParallelDev = BuildFlavor.IsDev ? GameSettings.Float("hair-field-parallel", float.PositiveInfinity) : float.PositiveInfinity;
-        /// <summary>TEMPORARY: the same from the command line in dev builds (<c>--hair-field-parallel=D</c>); tests set it.</summary>
-        internal static float FieldParallelReach { get => FieldParallelForced ?? FieldParallelDev; set => FieldParallelForced = value; }
-
-        /// <summary>TEMPORARY (lane B227): the field gives the lying cards' average weight instead of their least (cards
-        /// then meet in the middle); a test compares the two by it. Dev builds: <c>--hair-field-average</c>.</summary>
-        internal static bool? FieldAverageForced;
-        private static readonly bool FieldAverageDev = BuildFlavor.IsDev && GameSettings.Flag("hair-field-average");
-        internal static bool FieldAverage => FieldAverageForced ?? FieldAverageDev;
-
-        /// <summary>TEMPORARY (lane B227): how the average keeps B198's root band. 0: not at all. 1: a vertex goes up only
-        /// as far as it lies beyond its own band (nothing at the roots, the whole raise one band width on). 2: the same,
-        /// and a card lying over a neighbour that is still in its band comes down to that neighbour. Dev builds:
-        /// <c>--hair-field-band[=1|2]</c>.</summary>
-        internal static int? FieldBandForced;
-        private static readonly int FieldBandDev = BuildFlavor.IsDev
-            ? Mathf.Clamp(GameSettings.Int("hair-field-band", GameSettings.Flag("hair-field-band") ? 2 : 0), 0, 2) : 0;
-        internal static int FieldBandMode => FieldBandForced ?? FieldBandDev;
         private static readonly float FieldDev = BuildFlavor.IsDev ? GameSettings.Float("hair-field", FieldDefaultRadius) : FieldDefaultRadius;
         /// <summary>Tests force a radius (0: off); otherwise the dev flag or the default.</summary>
         internal static float? FieldForced;
@@ -869,10 +838,6 @@ namespace FFXU.Runtime.Looks.Hair
                     // hanging: its free end is its lower end (bind +y is down) and its roots its upper end
                     card.Hanging = !isUpright && card.Free.Count > 0 && card.TopRoots.Count > 0
                         && freeY / card.Free.Count > rootY / roots.Count;
-                    // lane B227: how far each vertex is from the roots, and how long the card's root end is (B198's band)
-                    card.Geo = new float[n];
-                    for (int ci = 0; ci < n; ci++) card.Geo[ci] = geoDist[comp[ci]];
-                    card.Band = Mathf.Clamp(h * 0.15f, 0.04f, 0.16f);
                     stackCards.Add(card);
                 }
 
@@ -884,16 +849,14 @@ namespace FFXU.Runtime.Looks.Hair
                     var c = stackCards[i];
                     var cardVertices = new List<int>(c.Comp.Count * 2);
                     var cardNormals = new List<Vector3>(c.Comp.Count * 2);
-                    var cardGeo = new List<float>(c.Comp.Count * 2);
                     for (int k = 0; k < c.Comp.Count; k++)
                         foreach (int vi in w2v[c.Comp[k]])
                         {
-                            cardVertices.Add(vi); cardNormals.Add(wNormal[c.Comp[k]]); cardGeo.Add(c.Geo[k]);
+                            cardVertices.Add(vi); cardNormals.Add(wNormal[c.Comp[k]]);
                         }
                     result.Add(new HairStrandComponent(
                         c.Submesh, c.RootOrig, c.TipOrig, c.Upright, c.Front, c.Shared, c.MaxGeo, c.Scale, c.Limit,
-                        c.Scale < 1f ? c.Driven.ToArray() : null, c.FieldCount, c.FieldShift, cardVertices.ToArray(), cardNormals.ToArray(),
-                        cardGeo.ToArray(), c.Band));
+                        c.Scale < 1f ? c.Driven.ToArray() : null, c.FieldCount, c.FieldShift, cardVertices.ToArray(), cardNormals.ToArray()));
                 }
             }
 
@@ -927,10 +890,6 @@ namespace FFXU.Runtime.Looks.Hair
             /// <summary>Lane B227, the field: the card's free vertices that took it, and the mean of their shifts.</summary>
             public int FieldCount;
             public float FieldShift;
-            /// <summary>Lane B227: each component vertex's geodesic distance from the roots, in the order of <see cref="Comp"/>.</summary>
-            public float[] Geo = Array.Empty<float>();
-            /// <summary>Lane B227: B198's root band width: the card's primary root end is this long.</summary>
-            public float Band;
             public StackCard(
                 List<int> comp,
                 HashSet<int> roots,
@@ -956,34 +915,9 @@ namespace FFXU.Runtime.Looks.Hair
 
         /// <summary>
         /// Lane B227, the field (see <see cref="FieldDefaultRadius"/>). <paramref name="cards"/> are the welded hair cards
-        /// with <paramref name="wPos"/> their bind positions and <paramref name="w2v"/> the mesh vertices behind each;
-        /// <paramref name="cant"/> holds each vertex's own weight and takes the field. For every free vertex of a hanging
-        /// card each hanging card within reach of its position gets a local average of its weights (roots 0), every vertex
-        /// voting inversely to the kernel mass around it; the least of these averages is what may swing there. The vertex
-        /// comes down from its own weight to it as the votes from other cards rise from <see cref="FieldOtherMin"/> to
-        /// <see cref="FieldOtherFull"/> of all votes; it
-        /// never goes up. Roots are never touched. Returns the number of vertices changed.
-        /// </summary>
-        /// <summary>
-        /// Lane B227: whether hair at <paramref name="offset"/> from a vertex of one card lies on that card. Near it (the
-        /// caller's reach) and either parallel to it, within <see cref="FieldFacing"/> (layered over it, or joined to it
-        /// edge to edge), or in front of or behind it along a normal. Hair that merely crosses a card, or passes by it,
-        /// does not lie on it and keeps its own sway. Either way round for normals, since cards are wound either way.
-        /// </summary>
-        internal static bool Overlaps(Vector3 a, Vector3 b, Vector3 offset)
-        {
-            float distance = offset.magnitude;
-            if (Mathf.Abs(Vector3.Dot(a, b)) >= FieldFacing && distance <= FieldParallelReach) return true;
-            if (distance < 1e-5f) return true;
-            Vector3 dir = offset / distance;
-            return Mathf.Abs(Vector3.Dot(a, dir)) >= FieldFacing || Mathf.Abs(Vector3.Dot(b, dir)) >= FieldFacing;
-        }
-
-        /// <summary>
-        /// Lane B227, the field (see <see cref="FieldDefaultRadius"/>). <paramref name="cards"/> are the welded hair cards
         /// with <paramref name="wPos"/> their bind positions, <paramref name="wNormal"/> their surface normals and
         /// <paramref name="w2v"/> the mesh vertices behind each; <paramref name="cant"/> holds each vertex's own weight and
-        /// takes the field. For every free vertex of a hanging card each other hanging card lying on it within reach gets a
+        /// takes the field. For every free vertex of a hanging card other hanging card within reach of it gets a
         /// local average of its weights (roots 0), every vertex voting inversely to the kernel mass around it; the least of
         /// these averages is what may swing there. The vertex comes down from its own weight to it as the votes from those
         /// cards rise from <see cref="FieldOtherMin"/> to <see cref="FieldOtherFull"/> of all votes; it never goes up. Roots
@@ -1003,7 +937,7 @@ namespace FFXU.Runtime.Looks.Hair
             int n = wPos.Count;
             var cardOf = new int[n];
             for (int i = 0; i < n; i++) cardOf[i] = -1;
-            var member = new List<int>(n); var own = new List<float>(n); var beyond = new List<float>(n);
+            var member = new List<int>(n); var own = new List<float>(n);
             var grid = new Dictionary<long, List<int>>(n / 4 + 8);
             for (int ci = 0; ci < cards.Count; ci++)
             {
@@ -1015,8 +949,6 @@ namespace FFXU.Runtime.Looks.Hair
                     int first = w2v[u][0];
                     member.Add(u);
                     own.Add(pinned[first] ? 0f : Mathf.Clamp01(cant[first]));
-                    beyond.Add(FieldBandMode == 0 ? 1f
-                        : Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(cards[ci].Geo[k] / Mathf.Max(cards[ci].Band, 1e-4f))));
                     long key = CellKey(wPos[u], cell);
                     if (!grid.TryGetValue(key, out var inCell)) grid.Add(key, inCell = new List<int>(8));
                     inCell.Add(member.Count - 1);
@@ -1024,9 +956,8 @@ namespace FFXU.Runtime.Looks.Hair
             }
             int count = member.Count;
             var mass = new float[count];       // the kernel mass around a vertex: its vote is g / mass, so a dense card does not outweigh a sparse one
-            var sumK = new float[count]; var sumOther = new float[count]; var low = new float[count]; var mean = new float[count];
-            var lowBeyond = new float[count];       // how far beyond its root band the least of the lying cards is
-            var cardK = new float[cards.Count]; var cardW = new float[cards.Count]; var cardM = new float[cards.Count]; var touched = new List<int>(16);
+            var sumK = new float[count]; var sumOther = new float[count]; var low = new float[count];
+            var cardK = new float[cards.Count]; var cardW = new float[cards.Count]; var touched = new List<int>(16);
             var near = new List<int>(512);
             void BuildNear(Vector3 c0)
             {
@@ -1056,7 +987,7 @@ namespace FFXU.Runtime.Looks.Hair
                 foreach (int i in kv.Value)
                 {
                     Vector3 p = wPos[member[i]]; int u = member[i], card = cardOf[u];
-                    float k = 0f, otherK = 0f, weights = 0f, least = float.PositiveInfinity, leastBeyond = 1f;
+                    float k = 0f, otherK = 0f, weights = 0f, least = float.PositiveInfinity;
                     touched.Clear();
                     for (int j = 0; j < near.Count; j++)
                     {
@@ -1065,23 +996,20 @@ namespace FFXU.Runtime.Looks.Hair
                         float d2 = offset.sqrMagnitude;
                         if (d2 > reach2) continue;
                         int c = cardOf[v];
-                        if (c != card && !Overlaps(wNormal[u], wNormal[v], offset)) continue;
                         float g = Mathf.Exp(-d2 * inv) / Mathf.Max(mass[m], 1e-12f);
                         if (cardK[c] == 0f) touched.Add(c);
-                        cardK[c] += g; cardW[c] += g * own[m]; cardM[c] += g * beyond[m];
+                        cardK[c] += g; cardW[c] += g * own[m];
                     }
                     foreach (int c in touched)
                     {
                         float average = cardW[c] / cardK[c];
-                        if (average < least) { least = average; leastBeyond = cardM[c] / cardK[c]; }
-                        k += cardK[c]; weights += cardW[c];
+                        if (average < least) least = average;
+                        k += cardK[c];
                         if (c != card) otherK += cardK[c];
-                        cardK[c] = 0f; cardW[c] = 0f; cardM[c] = 0f;
+                        cardK[c] = 0f; cardW[c] = 0f;
                     }
                     sumK[i] = k; sumOther[i] = otherK;
                     low[i] = k > 1e-12f ? least : own[i];
-                    mean[i] = k > 1e-12f ? weights / k : own[i];
-                    lowBeyond[i] = leastBeyond;
                 }
             }
             int changed = 0;
@@ -1095,16 +1023,7 @@ namespace FFXU.Runtime.Looks.Hair
                 {
                     if (pinned[vi] || cant[vi] <= 0f) continue;
                     float before = cant[vi];
-                    float after;
-                    if (!FieldAverage) after = before + b * Mathf.Min(0f, low[i] - before);
-                    else
-                    {
-                        // the lying cards' average; a vertex goes up only as far as it is beyond its own root band, and over a
-                        // neighbour that may not move yet (still in its band) the card comes down to that neighbour
-                        float target = mean[i];
-                        if (FieldBandMode == 2) target += (low[i] - mean[i]) * (1f - lowBeyond[i]);
-                        after = target < before ? before + b * (target - before) : before + b * beyond[i] * (target - before);
-                    }
+                    float after = before + b * Mathf.Min(0f, low[i] - before);
                     if (Mathf.Abs(after - before) <= 1e-5f) continue;
                     cant[vi] = after;
                     changed++;
