@@ -56,6 +56,8 @@ namespace FFXU.Runtime.UI
         public readonly List<string> Settings = new();
         /// <summary>The game-state snapshot: every section, as the F12 Snapshot page dumps it.</summary>
         public string Snapshot = "";
+        /// <summary>Lane B231: the last ~10 s of display-frame timings captured in the key's frame (null when not collected).</summary>
+        public FrameTimeSnapshot? FrameTimes;
         /// <summary>The game named the place. The name is read on a worker and can come after the key's frame: the report
         /// takes it then.</summary>
         public bool Named;
@@ -240,6 +242,11 @@ namespace FFXU.Runtime.UI
             Bullet(b, "Camera", d.Camera);
             Bullet(b, "Battle", d.Battle);
             Bullet(b, "Game speed", d.Speed);
+            if (d.FrameTimes != null)
+            {
+                b.Append("\n## Frame times\n\n");
+                d.FrameTimes.AppendMarkdown(b);
+            }
             b.Append("\n## Settings that matter\n\n");
             foreach (string setting in d.Settings) b.Append("- ").Append(setting).Append('\n');
             b.Append("\n## Saves\n\n");
@@ -530,7 +537,20 @@ namespace FFXU.Runtime.UI
                 }
                 if (map != null) { map.WriteTo(Path.Combine(folder, MapFile)); files.Add(MapLine); }
                 else files.Add("no map picture: " + d.MapMissing);
-                if (d.Snapshot.Length != 0) { File.WriteAllText(Path.Combine(folder, SnapshotFile), d.Snapshot); files.Add(SnapshotLine); }
+                if (d.Snapshot.Length != 0 || d.FrameTimes != null)
+                {
+                    using (var writer = new StreamWriter(Path.Combine(folder, SnapshotFile), false, new UTF8Encoding(false)))
+                    {
+                        if (d.Snapshot.Length != 0)
+                        {
+                            writer.Write(d.Snapshot);
+                            if (d.FrameTimes != null && !d.Snapshot.EndsWith("\n", StringComparison.Ordinal))
+                                writer.WriteLine();
+                        }
+                        d.FrameTimes?.WriteSnapshotSection(writer);
+                    }
+                    files.Add(SnapshotLine);
+                }
                 // the tail is read where it is kept and written from there: it is never a string
                 using (var tail = LogTail.Read(logPath, TailLines, TailBytes))
                 {

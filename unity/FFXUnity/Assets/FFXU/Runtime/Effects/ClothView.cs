@@ -840,7 +840,7 @@ namespace FFXU.Runtime.Effects
             {
                 if (!_offScreen.ContainsKey(f.Actor.Slot)) continue;
                 if (forced.Count != 0 && forced.Contains(f.Actor.Model)) continue;
-                _offScreen[f.Actor.Slot] = !GameStateView.InPaddedFrustum(_frustum, f.Root.Origin);
+                _offScreen[f.Actor.Slot] = !GameStateView.InPaddedFrustum(_frustum, f.Actor, in f.Root);
             }
         }
 
