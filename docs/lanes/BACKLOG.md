@@ -784,6 +784,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   `== FrameTimes ==` in snapshot.txt; zero per-frame allocation; key frame 3.30 → 2.66-3.21 ms. Own cameras pad by
   each model's bind-pose bounds (54 monsters, 5 aeons exceeded 35 u). 226/226, sweep 3/3. Owner check 219.
   Follow-up: GPU time may read `unavailable` on OpenGL (frame timing stats off).
+  This + B221 (a) → **lane B237 `gl-frame-times`** (agy Gemini 4 Neon; brief
+  `docs/lanes/briefs/B237-gl-frame-times.md`).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
