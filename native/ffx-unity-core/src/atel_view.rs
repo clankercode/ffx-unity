@@ -1184,11 +1184,11 @@ mod tests {
 
     #[test]
     fn besaid_beach_disassembly_round_trips_byte_exact_and_annotates_natives() {
-        let Some(game_dir) = std::env::var_os("FFX_GAME_DIR") else {
-            crate::test_support::skipped("atel_view::besaid_beach_disassembly_round_trips_byte_exact_and_annotates_natives");
+        let Some(game_dir) = crate::test_support::game_dir(
+            "atel_view::besaid_beach_disassembly_round_trips_byte_exact_and_annotates_natives",
+        ) else {
             return;
         };
-        let game_dir = PathBuf::from(game_dir);
         let importer = ffx_import::Importer::open(&game_dir).expect("open classic importer");
         // Besaid beach (map 70 -> bsil0200.ebp).
         let table = importer.map_table();

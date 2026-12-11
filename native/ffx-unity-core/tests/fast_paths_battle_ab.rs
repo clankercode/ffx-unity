@@ -322,8 +322,9 @@ fn a_battle_plays_the_same_with_the_fast_paths_off() {
         play(Path::new(&out));
         return;
     }
-    let Ok(_) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("skipping the fast paths' battle A/B (FFX_GAME_DIR is unset)");
+    let Some(_) = ffx_import::test_support::game_dir(
+        "fast_paths_battle_ab::a_battle_plays_the_same_with_the_fast_paths_off",
+    ) else {
         return;
     };
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));

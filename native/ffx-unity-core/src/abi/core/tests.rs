@@ -311,10 +311,12 @@ fn check_hidden(g: *mut Game, shown_rate: f64) {
 
 #[test]
 fn headless_real_clock_and_besaid_devsave() {
-    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-        crate::test_support::skipped("abi::core::headless_real_clock_and_besaid_devsave");
+    let Some(dir) =
+        crate::test_support::game_dir("abi::core::headless_real_clock_and_besaid_devsave")
+    else {
         return;
     };
+    let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)

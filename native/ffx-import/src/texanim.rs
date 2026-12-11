@@ -341,11 +341,12 @@ mod tests {
     /// 3D room, and every map's frame ids against its asset list.
     #[test]
     fn texture_animations_of_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::texanim::texture_animations_of_the_players_archive",
+        ) else {
             return;
         };
-        let imp = crate::Importer::open(Path::new(&dir)).unwrap();
+        let imp = crate::Importer::open(&dir).unwrap();
         let stem = |p: &str| p.rsplit('/').next().unwrap().trim_end_matches(".dds").to_string();
         let index = |v: &Value| usize::try_from(v.as_u64().unwrap()).unwrap();
 

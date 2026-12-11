@@ -716,8 +716,9 @@ mod tests {
     fn archive_abi_reads_besaid_and_tidus() {
         use std::ffi::CString;
         use std::time::{Duration, Instant};
-        let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-            crate::test_support::skipped("abi::classic::archive_abi_reads_besaid_and_tidus");
+        let Some(game) =
+            crate::test_support::game_dir("abi::classic::archive_abi_reads_besaid_and_tidus")
+        else {
             return;
         };
         let cache = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -727,10 +728,10 @@ mod tests {
             .unwrap()
             .join(".scratch")
             .join(format!("native-import-abi-{}", std::process::id()));
-        let game_str = CString::new(game.as_encoded_bytes()).unwrap();
+        let game_str = CString::new(game.as_os_str().as_encoded_bytes()).unwrap();
         let cache_str = CString::new(cache.as_os_str().as_encoded_bytes()).unwrap();
         // a cache inside the game folder is refused before anything is written
-        let inside = Path::new(&game).join("ffxu-cache-refused");
+        let inside = game.join("ffxu-cache-refused");
         let inside_str = CString::new(inside.as_os_str().as_encoded_bytes()).unwrap();
         unsafe {
             assert_eq!(

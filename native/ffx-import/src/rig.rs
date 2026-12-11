@@ -3260,11 +3260,12 @@ mod tests {
     /// verifies §2.4 targets, Wakka, Kimahri+m112, c101 eyelids, NPCs, monsters, and zero failures.
     #[test]
     fn real_archive_rig_census_meets_spec_targets() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::rig::real_archive_rig_census_meets_spec_targets",
+        ) else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let report = imp.rig_report();
         assert_eq!(report.people_total, 259, "{report:?}");
         assert!(
@@ -3399,8 +3400,10 @@ mod tests {
         assert!(s.ok(), "{}", s.describe());
 
         // on the player's archive: the real skip list (game-gated)
-        if let Some(game) = std::env::var_os("FFX_GAME_DIR") {
-            let s = rig_cache_status_for_game(&dir, Some(Path::new(&game)));
+        if let Some(game) = crate::test_support::game_dir(
+            "ffx_import::rig::rig_cache_status_leaves_out_models_the_catalog_cannot_map",
+        ) {
+            let s = rig_cache_status_for_game(&dir, Some(&game));
             assert_eq!((s.missing, s.unmappable), (0, 2), "{}", s.describe());
         }
         let _ = std::fs::remove_dir_all(&dir);

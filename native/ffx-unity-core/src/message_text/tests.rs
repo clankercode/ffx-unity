@@ -219,12 +219,12 @@ fn live_window_expands_nested_dictionary_and_uses_the_renamed_save_member() {
 #[test]
 fn besaid_dialogue_and_kernel_names_expand_from_the_installed_archive() {
     use ffx_text::{Language::English, messages::MessageTable};
-    use std::path::Path;
-    let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-        crate::test_support::skipped("message_text::besaid_dialogue_and_kernel_names_expand_from_the_installed_archive");
+    let Some(game) = crate::test_support::game_dir(
+        "message_text::besaid_dialogue_and_kernel_names_expand_from_the_installed_archive",
+    ) else {
         return;
     };
-    let archive = ffx_import::Importer::open(Path::new(&game)).unwrap();
+    let archive = ffx_import::Importer::open(&game).unwrap();
     let messages = MessageTable::parse(
         &archive
             .read(&English.event_messages_path("bsil0000"))
@@ -386,12 +386,12 @@ fn apostrophes_stay_closing_single_quotes() {
 #[test]
 fn zanarkand_quote_opens_from_the_installed_archive() {
     use ffx_text::{Language::English, messages::MessageTable};
-    use std::path::Path;
-    let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-        crate::test_support::skipped("message_text::zanarkand_quote_opens_from_the_installed_archive");
+    let Some(game) = crate::test_support::game_dir(
+        "message_text::zanarkand_quote_opens_from_the_installed_archive",
+    ) else {
         return;
     };
-    let archive = ffx_import::Importer::open(Path::new(&game)).unwrap();
+    let archive = ffx_import::Importer::open(&game).unwrap();
     let messages = MessageTable::parse(
         &archive
             .read(&English.event_messages_path("znkd0801"))

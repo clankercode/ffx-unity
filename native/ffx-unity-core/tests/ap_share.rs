@@ -232,10 +232,12 @@ fn fight_besaid_battle(g: *mut Game, label: &str) -> (Vec<u8>, Vec<u8>, Vec<Grow
 
 #[test]
 fn ap_share_gives_reserve_and_active_party_ap_only_when_enabled() {
-    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("SKIP: ap_share live test (FFX_GAME_DIR is unset)");
+    let Some(dir) = ffx_import::test_support::game_dir(
+        "ap_share::ap_share_gives_reserve_and_active_party_ap_only_when_enabled",
+    ) else {
         return;
     };
+    let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     assert_eq!(unsafe { ffxu_ap_share() }, 0, "AP share must default to off");
 
