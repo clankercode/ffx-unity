@@ -599,12 +599,15 @@ namespace FFXU.Runtime
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, JsonUtility.ToJson(report, true) + Environment.NewLine);
                 _done = true;
+                string gpuSummary = report.gpu_frame.samples > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "gpu {0:F2}/{1:F2}/{2:F2}", report.gpu_frame.mean, report.gpu_frame.p95, report.gpu_frame.p99)
+                    : "gpu " + FrameTimeSnapshot.GpuUnavailableLabel(SystemInfo.graphicsDeviceType);
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx bench: PASS ({0:F1} fps, p99 {1:F2} ms; work {2:F2}/{3:F2}/{4:F2} ms, render {5:F2}/{6:F2}/{7:F2}, " +
-                    "gpu {8:F2}/{9:F2}/{10:F2} (mean/p95/p99); {11:F0} draws, {12}) {13}x{14} {15}",
+                    "{8} (mean/p95/p99); {9:F0} draws, {10}) {11}x{12} {13}",
                     report.fps, report.p99_ms, report.main_work_minus_present_wait.mean, report.main_work_minus_present_wait.p95,
                     report.main_work_minus_present_wait.p99, report.render_thread.mean, report.render_thread.p95, report.render_thread.p99,
-                    report.gpu_frame.mean, report.gpu_frame.p95, report.gpu_frame.p99, report.draw_calls,
+                    gpuSummary, report.draw_calls,
                     report.gc_alloc_kb_per_frame >= 0
                         ? string.Format(CultureInfo.InvariantCulture, "{0:F1} KB GC a frame", report.gc_alloc_kb_per_frame)
                         : AllocCounter.NotMeasurable,

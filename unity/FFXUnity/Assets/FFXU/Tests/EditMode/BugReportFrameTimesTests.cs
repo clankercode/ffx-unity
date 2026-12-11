@@ -8,6 +8,7 @@ using System.Text;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine.Rendering;
 
 namespace FFXU.Tests.EditMode
 {
@@ -241,6 +242,48 @@ namespace FFXU.Tests.EditMode
             Assert.That(capped, Is.False);
             Assert.That(dest[0].Time, Is.EqualTo(6.0).Within(1e-5));
             Assert.That(dest[count - 1].Time, Is.EqualTo(16.0).Within(1e-5));
+        }
+
+        [TestCase(GraphicsDeviceType.OpenGLCore, "unavailable (Unity provides no GPU timer on OpenGLCore)")]
+        [TestCase(GraphicsDeviceType.OpenGLES3, "unavailable (Unity provides no GPU timer on OpenGLES3)")]
+        [TestCase(GraphicsDeviceType.Null, "unavailable (null graphics device)")]
+        [TestCase(GraphicsDeviceType.Vulkan, "unavailable (no GPU timing samples on Vulkan)")]
+        [TestCase(GraphicsDeviceType.Direct3D11, "unavailable (no GPU timing samples on Direct3D11)")]
+        public void GpuUnavailableLabelExplainsWhyPerGraphicsApi(GraphicsDeviceType api, string expected)
+        {
+            Assert.That(FrameTimeSnapshot.GpuUnavailableLabel(api), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void OpenGlReportAndSnapshotExplainMissingGpuTimerWhileVulkanNumbersStayUnchanged()
+        {
+            Assert.That(FrameTimeSnapshot.GpuUnavailableLabel(""), Is.EqualTo("unavailable"));
+            Assert.That(FrameTimeSnapshot.GpuUnavailableLabel((string?)null), Is.EqualTo("unavailable"));
+
+            var glRing = new FrameTimeRing(capacity: 16);
+            glRing.Add(1.0, gapMs: 16.0f, mainWorkMs: 3.5f, renderMs: 2.1f, gpuMs: -1f);
+            glRing.Add(2.0, gapMs: 16.0f, mainWorkMs: 3.9f, renderMs: 2.3f, gpuMs: 0f);
+            var glSnap = glRing.Capture(nowSeconds: 2.5, windowSeconds: 10.0, cameraMode: "Game", look: "Remastered", speed: "1×",
+                graphicsApi: nameof(GraphicsDeviceType.OpenGLCore));
+
+            var glMd = new StringBuilder();
+            glSnap.AppendMarkdown(glMd);
+            Assert.That(glMd.ToString(), Does.Contain("- GPU: unavailable (Unity provides no GPU timer on OpenGLCore)\n"));
+
+            using var glSw = new StringWriter();
+            glSnap.WriteSnapshotSection(glSw);
+            string glFull = glSw.ToString();
+            Assert.That(glFull, Does.Contain("GraphicsApi: OpenGLCore"));
+            Assert.That(glFull, Does.Contain("Gpu: unavailable (Unity provides no GPU timer on OpenGLCore)"));
+
+            var vkRing = new FrameTimeRing(capacity: 16);
+            vkRing.Add(1.0, gapMs: 16.0f, mainWorkMs: 3.5f, renderMs: 1.1f, gpuMs: 2.8f);
+            var vkSnap = vkRing.Capture(nowSeconds: 1.5, windowSeconds: 10.0, cameraMode: "Game", look: "Remastered", speed: "1×",
+                graphicsApi: nameof(GraphicsDeviceType.Vulkan));
+            var vkMd = new StringBuilder();
+            vkSnap.AppendMarkdown(vkMd);
+            Assert.That(vkMd.ToString(), Does.Contain("- GPU: mean 2.80 ms, p95 2.80 ms, p99 2.80 ms, worst 2.80 ms"));
+            Assert.That(vkMd.ToString(), Does.Not.Contain("unavailable"));
         }
     }
 }

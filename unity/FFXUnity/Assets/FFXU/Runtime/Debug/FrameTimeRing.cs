@@ -3,6 +3,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using UnityEngine.Rendering;
 
 namespace FFXU.Runtime
 {
@@ -132,11 +133,12 @@ namespace FFXU.Runtime
             double windowSeconds = DefaultWindowSeconds,
             string cameraMode = "",
             string look = "",
-            string speed = "")
+            string speed = "",
+            string graphicsApi = "")
         {
             var buf = new FrameTimeSample[Math.Max(1, _count)];
             int n = CopyWindow(nowSeconds, windowSeconds, buf, out bool capped);
-            return new FrameTimeSnapshot(buf, n, nowSeconds, windowSeconds, capped, cameraMode, look, speed);
+            return new FrameTimeSnapshot(buf, n, nowSeconds, windowSeconds, capped, cameraMode, look, speed, graphicsApi);
         }
     }
 
@@ -212,6 +214,7 @@ namespace FFXU.Runtime
         internal readonly string CameraMode;
         internal readonly string Look;
         internal readonly string Speed;
+        internal readonly string GraphicsApi;
 
         internal FrameTimeSnapshot(
             FrameTimeSample[] samples,
@@ -221,7 +224,8 @@ namespace FFXU.Runtime
             bool ringCapped,
             string cameraMode,
             string look,
-            string speed)
+            string speed,
+            string graphicsApi = "")
         {
             Samples = samples;
             Count = Math.Clamp(count, 0, samples.Length);
@@ -231,6 +235,27 @@ namespace FFXU.Runtime
             CameraMode = cameraMode ?? "";
             Look = look ?? "";
             Speed = speed ?? "";
+            GraphicsApi = graphicsApi ?? "";
+        }
+
+        /// <summary>
+        /// Lane B237: explains why GPU frame time is unavailable for <paramref name="graphicsApi"/>.
+        /// Unity 6 provides no GPU frame timer on Linux OpenGLCore (neither <c>FrameTimingManager</c> nor
+        /// <c>ProfilerRecorder</c> GPU counters report nonzero values even with <c>enableFrameTimingStats</c> and
+        /// <c>enableOpenGLProfilerGPURecorders</c> enabled).
+        /// </summary>
+        internal static string GpuUnavailableLabel(GraphicsDeviceType graphicsApi) => GpuUnavailableLabel(graphicsApi.ToString());
+
+        internal static string GpuUnavailableLabel(string? graphicsApi)
+        {
+            string api = (graphicsApi ?? "").Trim();
+            if (api.Length == 0) return "unavailable";
+            if (api.Equals(nameof(GraphicsDeviceType.OpenGLCore), StringComparison.OrdinalIgnoreCase)
+                || api.Equals(nameof(GraphicsDeviceType.OpenGLES3), StringComparison.OrdinalIgnoreCase))
+                return $"unavailable (Unity provides no GPU timer on {api})";
+            if (api.Equals(nameof(GraphicsDeviceType.Null), StringComparison.OrdinalIgnoreCase))
+                return "unavailable (null graphics device)";
+            return $"unavailable (no GPU timing samples on {api})";
         }
 
         internal FrameTimeSummary Summarize()
@@ -312,7 +337,7 @@ namespace FFXU.Runtime
             b.Append('\n');
             AppendMetricBullet(b, "Main-thread work (minus waits/sleeps)", s.MainWork);
             AppendMetricBullet(b, "Render thread", s.Render);
-            AppendMetricBullet(b, "GPU", s.Gpu);
+            AppendMetricBullet(b, "GPU", s.Gpu, GpuUnavailableLabel(GraphicsApi));
             AppendMetricBullet(b, "Time between frames (frame gap, includes waits/sleeps)", s.Gap);
         }
 
@@ -337,12 +362,12 @@ namespace FFXU.Runtime
             if (Speed.Length != 0) b.Append(first ? " speed " : ", speed ").Append(Speed);
         }
 
-        private static void AppendMetricBullet(StringBuilder b, string label, in FrameMetricStats m)
+        private static void AppendMetricBullet(StringBuilder b, string label, in FrameMetricStats m, string unavailableText = "unavailable")
         {
             b.Append("- ").Append(label).Append(": ");
             if (!m.Available)
             {
-                b.Append("unavailable\n");
+                b.Append(unavailableText).Append('\n');
                 return;
             }
             b.Append("mean ").Append(m.Mean.ToString("F2", CultureInfo.InvariantCulture))
@@ -361,6 +386,7 @@ namespace FFXU.Runtime
             if (Look.Length != 0) writer.WriteLine("Look: " + Look);
             if (CameraMode.Length != 0) writer.WriteLine("Camera: " + CameraMode);
             if (Speed.Length != 0) writer.WriteLine("GameSpeed: " + Speed);
+            if (GraphicsApi.Length != 0) writer.WriteLine("GraphicsApi: " + GraphicsApi);
             if (s.Frames == 0)
             {
                 writer.WriteLine("Samples: 0");
@@ -371,7 +397,7 @@ namespace FFXU.Runtime
                 s.SpanSeconds, s.Frames, s.Fps, s.RingCapped ? ", ring cap" : ""));
             WriteMetricLine(writer, "MainWork (minus waits/sleeps)", s.MainWork);
             WriteMetricLine(writer, "RenderThread", s.Render);
-            WriteMetricLine(writer, "Gpu", s.Gpu);
+            WriteMetricLine(writer, "Gpu", s.Gpu, GpuUnavailableLabel(GraphicsApi));
             WriteMetricLine(writer, "FrameGap (time between frames, includes waits/sleeps)", s.Gap);
             writer.WriteLine("# age_s  main_work_ms  render_ms  gpu_ms  frame_gap_ms");
             for (int i = 0; i < Count; i++)
@@ -390,11 +416,11 @@ namespace FFXU.Runtime
             }
         }
 
-        private static void WriteMetricLine(TextWriter writer, string name, in FrameMetricStats m)
+        private static void WriteMetricLine(TextWriter writer, string name, in FrameMetricStats m, string unavailableText = "unavailable")
         {
             if (!m.Available)
             {
-                writer.WriteLine(name + ": unavailable");
+                writer.WriteLine(name + ": " + unavailableText);
                 return;
             }
             writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
