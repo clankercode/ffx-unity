@@ -66,6 +66,19 @@ namespace FFXU.Runtime
     /// (<c>--movie-quit-after-picture</c>) wait on a seek that never lands, the way of a decoder stopped with its seek
     /// still in flight: its wait is the seek's whole second, then the player quits 0.25 s after the stop (no real seek is
     /// in flight: the check shows the way, not the hang).
+    /// <para>Lane B229 (movie-quit) adds, to run the ways that end the player from outside. <c>--movie-quit-ready=S</c>
+    /// (0.1) has the check write the file <c>movie-quit-ready</c> into the run's data folder S seconds after the movie's
+    /// picture first showed, and then only watch: the run script closes the window or signals the player when the file
+    /// appears, and the check fails if the player is still running 5 s and the quit's bound later. The view's lines
+    /// <c>ffx: movies: quit asked from outside ...</c> and <c>ffx: movies: quitting over ...</c> say what each ask found
+    /// and which way it went; <c>--movie-quit-hook=off</c> is the A/B (the window's close quits the raw way, as before the
+    /// lane). <c>--movie-burn-cpu=N</c> is the stand-in for a slow machine's seek: N threads of the player spin from the
+    /// picture while the view's seek is unlanded (at most <c>--movie-burn-seconds</c>, 5), and the real seek lands late, or
+    /// not within the quit's wait (<see cref="Burn"/>). A movie's close line and <c>--movie-trace</c> say how long its seeks
+    /// took. <c>--movie-quit-raw</c> has <c>--movie-quit-after-picture</c> ask the player to quit the raw way
+    /// (<c>Application.Quit</c> itself, as a self-test that does not know of <see cref="MovieView.Quit"/> ends the player),
+    /// and <c>--movie-quit-net=off</c> the view's last line (<c>MovieView.OnApplicationQuit</c>: the decoder stopped and the
+    /// settle waited) off: the A/B of both, the hook refusing (<c>--movie-quit-hook=off</c>) aside.</para>
     /// The still card is read off the window half a second after it came: its name must not be empty, and the picture
     /// over its box must be dark and carry writing.</para>
     /// </summary>
@@ -201,6 +214,9 @@ namespace FFXU.Runtime
             float quitAfter = GameSettings.Arg("movie-quit-after-picture") != null ? GameSettings.Float("movie-quit-after-picture", .1f) : -1;
             // ... and through the game's pause menu, as a player quits: the menu opened S seconds before its Quit row is confirmed
             float quitMenu = GameSettings.Arg("movie-quit-menu") != null ? GameSettings.Float("movie-quit-menu", 1.5f) : -1;
+            // lane B229: the file the run script waits for, then closes the window or signals the player; and the slow-seek stand-in
+            float readyAfter = GameSettings.Arg("movie-quit-ready") != null ? GameSettings.Float("movie-quit-ready", .1f) : -1;
+            int burn = GameSettings.Int("movie-burn-cpu", 0);
             _fromTalk = GameSettings.Arg("movie-unfocus-at") == "talk";
             float unfocusAt = _fromTalk ? 3f : GameSettings.Float("movie-unfocus-at", 3f);
             _refocused = unfocus <= 0;
@@ -265,6 +281,8 @@ namespace FFXU.Runtime
             bool skipped = _skipAt < 0, cardSeen = false, pictureSeen = false;
             double stillWent = -1; // when the still gave way to the picture (-1: it has not yet)
             double quitAsked = -1; // when the player was asked to quit after the picture (--movie-quit-after-picture)
+            double readyAsked = -1; // when the file for the run script was asked for (--movie-quit-ready, lane B229)
+            bool burning = false; // the cpu burn began with the picture (--movie-burn-cpu)
             bool cardChecked = false; // the still card's reading asked for (once)
             _opened = opened;
             while (true)
@@ -437,6 +455,17 @@ namespace FFXU.Runtime
                 if (_cardFault.Length > 0) { Finish(false, $"{name}: the still card is not as it must be: {_cardFault}"); yield break; }
                 if (view.PictureVisible)
                 {
+                    if (burn > 0 && !burning)
+                    {
+                        burning = true;
+                        StartCoroutine(Burn(burn, name));
+                    }
+                    if (readyAfter >= 0 && readyAsked < 0)
+                    {
+                        readyAsked = now - opened;
+                        Say($"{name}: the picture is up: movie-quit-ready is written {readyAfter:0.##} s from now, for the run script");
+                        StartCoroutine(OutsideQuit(readyAfter, name));
+                    }
                     if (quitAfter >= 0 && quitAsked < 0)
                     {
                         quitAsked = now - opened;
@@ -534,10 +563,19 @@ namespace FFXU.Runtime
         private IEnumerator QuitNow(float after)
         {
             yield return new WaitForSecondsRealtime(after);
-            bool unlanded = GameSettings.Flag("movie-quit-seek-unlanded");
+            bool unlanded = GameSettings.Flag("movie-quit-seek-unlanded"), raw = GameSettings.Flag("movie-quit-raw");
             // the stand-in is noted only once no real seek is in flight: a real one landing would report it landed
             while (unlanded && MovieView.Instance is { SeekInFlightNow: true }) yield return null;
-            if (unlanded && MovieView.Instance is { } view) view.SeekUnlandedForTest();
+            if (unlanded && MovieView.Instance is { } noted) noted.SeekUnlandedForTest();
+            if (raw)
+            {
+                // lane B229: the raw way, as the self-tests that do not know of MovieView.Quit end the player
+                Say($"the player is asked to quit the raw way (Application.Quit itself; a seek in flight {MovieView.Instance is { SeekInFlightNow: true }})");
+                Application.Quit(0);
+                yield return new WaitForSecondsRealtime(5f);
+                Say("the player is still running 5 s after it was asked to quit the raw way");
+                yield break;
+            }
             Say($"the player is asked to quit as the game's Quit does ({(MovieView.Instance is { IsActive: true } ? "a seek in flight lands, then its movie is closed and its decoder stopped" : "no movie shows")}{(unlanded ? "; a seek that never lands is noted as in flight (--movie-quit-seek-unlanded; no real one is)" : "")})");
             MovieView.Quit(0);
             yield return new WaitForSecondsRealtime(5f);
@@ -589,6 +627,56 @@ namespace FFXU.Runtime
             ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
             yield return new WaitForSecondsRealtime(5f);
             Say("the player is still running 5 s after the menu was asked to quit");
+        }
+
+        /// <summary>
+        /// Lane B229: <c>--movie-quit-ready=S</c>. S seconds after the movie's picture first showed the check writes the file
+        /// <c>movie-quit-ready</c> into the run's data folder and leaves the ending to the run script, which closes the
+        /// window or signals the player when the file appears (no check inside the player can: the window manager's close
+        /// and a signal come from outside). The check judges nothing but the time: it fails when the player is still
+        /// running 5 s and the quit's bound (<see cref="MovieView.QuitBound"/>) later. The view's lines say what the ask
+        /// found (<c>ffx: movies: quit asked from outside ...</c>) and which way it went (<c>ffx: movies: quitting over
+        /// ...</c>); a player that hangs says neither's end, and its run ends by the timeout.
+        /// </summary>
+        private IEnumerator OutsideQuit(float after, string name)
+        {
+            yield return new WaitForSecondsRealtime(after);
+            string file = Path.Combine(Paths.Data, "movie-quit-ready");
+            bool seek = MovieView.Instance is { SeekInFlightNow: true };
+            File.WriteAllText(file, FormattableString.Invariant($"{Time.realtimeSinceStartupAsDouble:F3} seek in flight {seek}\n"));
+            Say($"movie-quit-ready is written into the run's data folder: the run script may close the window or signal the player now (a seek in flight {seek})");
+            float wait = 5f + (float)MovieView.QuitBound;
+            yield return new WaitForSecondsRealtime(wait);
+            Say($"the player is still running {wait:F0} s after movie-quit-ready was written");
+            Finish(false, $"{name}: the player was still running {wait:F0} s after the run script was told it may end it from outside (a window close or a signal)");
+        }
+
+        /// <summary>
+        /// Lane B229: <c>--movie-burn-cpu=N</c>, the check's stand-in for a slow machine's seek. From the movie's first
+        /// picture N threads of the player spin while the view's seek is unlanded (<see cref="MovieView.SeekUnlandedNow"/>:
+        /// the one the view asks for the moment a late picture comes, 0.00 s to where the game's movie is), for at most
+        /// <c>--movie-burn-seconds</c> (5). The decoder's own threads get their share of the run's cores with them, and the
+        /// real seek lands late, or not within a quit's wait. Without <c>--movie-quit-after-picture</c> a run shows how
+        /// late (<c>the seek landed after</c>, and the movie's close line); with it, the quit's wait is seen to follow the
+        /// slow seek. The burn ends with the seek: a decoder stopped by the quit is not starved while it stops.
+        /// </summary>
+        private IEnumerator Burn(int threads, string name)
+        {
+            float seconds = GameSettings.Float("movie-burn-seconds", 5f);
+            var stop = new ManualResetEventSlim(false);
+            var spinners = new Thread[threads];
+            for (int i = 0; i < threads; i++)
+                spinners[i] = new Thread(() => { while (!stop.IsSet) { } }) { IsBackground = true, Name = "movie-close cpu burn" };
+            foreach (var t in spinners) t.Start();
+            // the view asks for its seek the moment the late picture comes; the picture's frame may come first
+            double began = Time.realtimeSinceStartupAsDouble;
+            while (Time.realtimeSinceStartupAsDouble - began < 1 && !_finished && MovieView.Instance is not { SeekUnlandedNow: true }) yield return null;
+            double from = Time.realtimeSinceStartupAsDouble;
+            Say($"{name}: the cpu burn is on ({threads} threads, {from - began:F2} s after the picture): it spins while a seek of the view's is unlanded, at most {seconds:0.#} s");
+            while (Time.realtimeSinceStartupAsDouble - from < seconds && !_finished && MovieView.Instance is { SeekUnlandedNow: true }) yield return null;
+            stop.Set();
+            foreach (var t in spinners) t.Join();
+            Say($"{name}: the cpu burn ended after {Time.realtimeSinceStartupAsDouble - from:F2} s (the view: {(MovieView.Instance is { } v ? $"a seek in flight {v.SeekInFlightNow}, unlanded {v.SeekUnlandedNow}" : "gone")})");
         }
 
         /// <summary>Lane B226: the still card as it stands on the window, read half a second after it came, off the picture
@@ -971,7 +1059,7 @@ namespace FFXU.Runtime
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1f);
-            MovieView.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }
