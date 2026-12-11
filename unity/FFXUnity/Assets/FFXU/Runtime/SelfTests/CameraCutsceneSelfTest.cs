@@ -1414,7 +1414,7 @@ namespace FFXU.Runtime
             Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx camera-cutscene: {0} {1} asked {2} drawn {3}{4} at {5} s, control {6}, event frame {7}: {8}f {9:F1} fps, game {10:F1} upd/s {11:F1} ticks/s ({12:F2}x) | " +
                 "work {13}/{14}/{15}/max {16:F1} ms render {17}/{18}/{19} gpu {20}/{21}/{22} gap {23}/{24}/{25} | " +
-                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0})",
+                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0}) | cameras {40:F2}",
                 count ? "window" : "settle", _windows, CameraMath.Names[(int)mode], drawnText,
                 why.Length > 0 ? $" ({why})" : "", at, noControl * 100 / Math.Max(frames, 1),
                 (long)(host.View.Current?.World.EventFrame ?? 0), frames, frames / Math.Max(elapsed, 1e-3),
@@ -1422,7 +1422,7 @@ namespace FFXU.Runtime
                 F(wMean), F(wP95), F(wP99), wMax, F(rMean), F(rP95), F(rP99), F(gMean), F(gP95), F(gP99), F(dMean), F(dP95), F(dP99),
                 shown, fxDraws, fxUpdate, running, game.FxCullBypassed - bypassed0, poseMs,
                 sceneWork.Count, F(sMean), F(sP95), F(sP99), probeText,
-                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z));
+                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z, CameraModes.Instance?.CostMs ?? 0));
             if (count) _windows++;
         }
 
