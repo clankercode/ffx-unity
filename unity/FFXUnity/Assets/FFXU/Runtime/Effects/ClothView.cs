@@ -898,12 +898,13 @@ namespace FFXU.Runtime.Effects
                 float pinTime = kind == ClothFallback.StepKind.FarHold ? ClothFallback.LagAt(st, kind, dt) : ClothFallback.StepTime(st, kind, dt);
                 if (kind == ClothFallback.StepKind.FarHold && (r.Status & ClothFallbackJob.Started) == 0)
                 {
-                    // lane B241: between two half-rate steps no solver ran; the texels the job wrote are the place a frame ahead.
-                    // Review B241: that frame is measured as drawn too (its free slots ahead of their state), and its pins'
-                    // speed counts like a step's
+                    // lane B241: between two half-rate steps the job writes the texels the frame draws. Review B241: the
+                    // frame is measured as drawn (the step's constraints over its places), its pins' speed counts like a
+                    // step's, and its places count in the accuracy like a step's: half the frames of a far character
                     ClothFallback.StepRan(st, kind, dt, false);
                     st.LastFrame = frame;
                     ClothFallbackJob.CopyTexels(b, _texels, at);
+                    Deviate(entry, item, at, st, true);
                     held++;
                     surfaces++;
                     slots += st.Topo.Free;
@@ -942,33 +943,7 @@ namespace FFXU.Runtime.Effects
                 }
                 // lane B241: the job wrote the texels; one copy into the atlas (no per-slot work on the main thread)
                 ClothFallbackJob.CopyTexels(b, _texels, at);
-                if (entry.Ci >= 0 && entry.Cur != null && DeviationAfter.Count < 400000)
-                {
-                    var t = st.Topo;
-                    float inv = 1f / Mathf.Max(st.Scale, 1e-6f);
-                    double sa = 0, sb = 0; int sn = 0;
-                    float ma = 0f, mb = 0f;
-                    for (int i = 0; i < n; i++)
-                    {
-                        if (t.Rep[i] < 0 || t.Pinned[i]) continue;
-                        Vector3 g = GameSlot(entry, i, _stepAlpha, out float w);
-                        if (w < 0.5f || !Finite(g)) continue;
-                        float da = Vector3.Distance(st.X[i], g) * inv, db = Vector3.Distance(st.Skin[i], g) * inv;
-                        DeviationAfter.Add(da);
-                        DeviationBefore.Add(db);
-                        sa += da; sb += db; sn++;
-                        if (da > ma) ma = da;
-                        if (db > mb) mb = db;
-                    }
-                    if (sn > 0 && entry.Model != null)
-                    {
-                        DeviationByModel.TryGetValue(entry.Model, out var acc);
-                        DeviationByModel[entry.Model] = (acc.After + sa, acc.Before + sb, acc.Count + sn);
-                        var skey = (entry.Model, item.Surface.Model, item.Surface.Piece, item.Surface.Count);
-                        DeviationBySurface.TryGetValue(skey, out var sacc);
-                        DeviationBySurface[skey] = (sacc.After + sa, sacc.Before + sb, Mathf.Max(sacc.MaxAfter, ma), Mathf.Max(sacc.MaxBefore, mb), sacc.Count + sn);
-                    }
-                }
+                Deviate(entry, item, at, st, false);
                 surfaces++;
                 slots += st.Topo.Free;
                 if (st.Snapped) snaps++;
@@ -993,6 +968,40 @@ namespace FFXU.Runtime.Effects
                 else if (_stepReentries > 0) FallbackReentryMs.Add(ms);
             }
             Upload(_uploadNext, _uploadPrev);
+
+            // the accuracy's sample (self-tests): how far the free slots are drawn from the game's cloth (after) and how
+            // far their skinned bind pose is from it (before), in bind units. A step's state, or (<paramref name="held"/>)
+            // a held frame's places as the job wrote them to the atlas
+            void Deviate(FallbackSlot entry, Binding item, int at, ClothFallback.State st, bool held)
+            {
+                if (entry.Ci < 0 || entry.Cur == null || DeviationAfter.Count >= 400000) return;
+                var t = st.Topo!;
+                float inv = 1f / Mathf.Max(st.Scale, 1e-6f);
+                double sa = 0, sb = 0; int sn = 0;
+                float ma = 0f, mb = 0f;
+                for (int i = 0; i < t.Count; i++)
+                {
+                    if (t.Rep[i] < 0 || t.Pinned[i]) continue;
+                    Vector3 g = GameSlot(entry, i, _stepAlpha, out float w);
+                    if (w < 0.5f || !Finite(g)) continue;
+                    Vector4 drawn = held ? _texels[2 * (at + i)] : new Vector4(st.X[i].x, st.X[i].y, st.X[i].z, 1f);
+                    if (drawn.w < 0.5f) continue;
+                    float da = Vector3.Distance(new Vector3(drawn.x, drawn.y, drawn.z), g) * inv, db = Vector3.Distance(st.Skin[i], g) * inv;
+                    DeviationAfter.Add(da);
+                    DeviationBefore.Add(db);
+                    sa += da; sb += db; sn++;
+                    if (da > ma) ma = da;
+                    if (db > mb) mb = db;
+                }
+                if (sn > 0 && entry.Model != null)
+                {
+                    DeviationByModel.TryGetValue(entry.Model, out var acc);
+                    DeviationByModel[entry.Model] = (acc.After + sa, acc.Before + sb, acc.Count + sn);
+                    var skey = (entry.Model, item.Surface.Model, item.Surface.Piece, item.Surface.Count);
+                    DeviationBySurface.TryGetValue(skey, out var sacc);
+                    DeviationBySurface[skey] = (sacc.After + sa, sacc.Before + sb, Mathf.Max(sacc.MaxAfter, ma), Mathf.Max(sacc.MaxBefore, mb), sacc.Count + sn);
+                }
+            }
         }
 
         /// <summary>
