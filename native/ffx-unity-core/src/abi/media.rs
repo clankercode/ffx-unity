@@ -152,7 +152,9 @@ pub unsafe extern "C" fn ffxu_request_movie_skip(g: *mut Game, player: u32, seq:
 
 /// Import a stock WebM by basename into the classic cache. Its read is registered by
 /// its file with every other stock movie read (lane B229): never two reads of one file
-/// at a time. A read of a file another read is still copying waits for that one to end.
+/// at a time. A read of a file another read is still copying waits up to the unwatched
+/// read bound (lane B234) for that one to end, failing with -1 ("timed out waiting for
+/// another read: ...") if it does not finish in time.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char, cap: u32) -> i32 {
     boundary(-1, || unsafe {
