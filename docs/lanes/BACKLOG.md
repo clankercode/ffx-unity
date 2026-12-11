@@ -2056,7 +2056,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   on c101 once per load. Follow-ups: (a) a census on the player's two-renderer layout; (b) a hair material drawn
   by the other renderer is not guarded; (c) `HairCopy` materials skip texture animation (no party texanims today);
   (d) `HairStrandComponent.Vertices/Normals` built on every Prepare for tests only; (e) a pose run whose cover
-  outlasts the watch passes without a close-up.
+  outlasts the watch passes without a close-up. (a)-(e) → **lane B230 `hair-leftovers`** (agy Gemini 4 Neon; brief
+  `docs/lanes/briefs/B230-hair-leftovers.md`).
 - **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done by B225 for the field and battle: dev-tools "Character cards". Left: a sweep picture check in a room with
   characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
   materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),
