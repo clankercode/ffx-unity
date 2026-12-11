@@ -4,6 +4,7 @@ using FFXU.Gd;
 using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Field.ClickToMove;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -628,6 +629,29 @@ namespace FFXU.Tests
             int Kind(int slot) => slot == 9 ? CameraCutsceneSelfTest.ObjectKind : 2;
             Assert.That(CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], Kind, talked, failed, me, StonesAreClear,
                 new HashSet<int>(), (s, u) => people[u].WorkerId == 4), Is.EqualTo(4), "c007, not the thing 6 units off");
+        }
+
+        [Test]
+        public void AShortWalkTheWalkerEndedItselfIsAFailure()
+        {
+            // a walk that went on for a second is a failure of its character's, whatever ended it
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(15, true, WalkCancelReason.Stuck), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(1.2, true, WalkCancelReason.ControlLost), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(2, false, WalkCancelReason.None), Is.True, "a stick walk");
+            // the Great Hall's three frames of control (lane B240's run): the walker stopped at once, and so does one a
+            // key, a menu or the room ends: not a failure, the character is walked to again
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.2, true, WalkCancelReason.ControlLost), Is.False);
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.3, true, WalkCancelReason.MenuOpened), Is.False);
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.3, true, WalkCancelReason.KeyInput), Is.False);
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.3, true, WalkCancelReason.RoomChanged), Is.False);
+            // ended by the walker itself in under a second: refused, arrived short, stuck. From the same place it would
+            // end the same way, so the character is left alone
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.1, true, WalkCancelReason.TalkRefused), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.5, true, WalkCancelReason.Arrived), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.8, true, WalkCancelReason.Stuck), Is.True);
+            // a stick walk under a second: not yet
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.5, false, WalkCancelReason.None), Is.False);
+            Assert.That(CameraCutsceneSelfTest.TriedSeconds, Is.EqualTo(1f));
         }
 
         [Test]
