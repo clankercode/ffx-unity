@@ -477,6 +477,10 @@ namespace FFXU.Runtime.Media
 
         private void LateUpdate()
         {
+            // lane B229: the player asked to quit itself two frames ago and still runs (another hook refused it): a quit
+            // asked from outside is judged again from now, with a movie or without (its review: the line stood behind the
+            // movie's own return below, so after a quit over a movie, which closes it, it never ran)
+            if (_quitThrough && !OwnQuitBeingAsked(_quitFrame, Time.frameCount)) _quitThrough = false;
             var host = GameHost.Instance;
             var game = host?.Game;
             if (game != _game)
@@ -505,9 +509,6 @@ namespace FFXU.Runtime.Media
                 else if (!e.opened && e.player == _active?.player) Close();
             }
             if (_active == null) return;
-            // lane B229: the player asked to quit itself two frames ago and still runs (another hook refused it): a quit
-            // asked from outside is judged again from now
-            if (_quitThrough && Time.frameCount > _quitFrame + 1) _quitThrough = false;
             if (_quitting) return; // lane B226: no other seek is asked for while the player quits over this movie
             Playback = game.MovieState();
             var state = Playback;
@@ -2051,6 +2052,15 @@ namespace FFXU.Runtime.Media
         /// (<see cref="WantsToQuit"/>) lets it through, whenever the player raises it for that call.</summary>
         private bool _quitThrough;
         private int _quitFrame;
+        /// <summary>
+        /// Lane B229: whether the view's own quit (<see cref="QuitNow"/>) is still being asked: it was asked in frame
+        /// <paramref name="asked"/> or the frame after (the player raises the hook for it off the script's stack, on its
+        /// own loop). Two frames later the player still runs only if another hook refused it, and a quit asked from outside
+        /// is judged again from then on, whatever else is true of the view (the review of lane B229: the clearing stood
+        /// behind the movie's own return in <see cref="LateUpdate"/>, so after a quit over a movie, which closes it, it
+        /// never ran).
+        /// </summary>
+        internal static bool OwnQuitBeingAsked(int asked, int now) => asked <= now && now <= asked + 1;
         /// <summary>Lane B229: how many quits from outside were begun over this movie (<see cref="QuitAttemptsMost"/>).</summary>
         private int _quitAttempts;
         /// <summary>Lane B229: when the decoder was last stopped with a seek still in flight (<see cref="Black"/>; wall time;
