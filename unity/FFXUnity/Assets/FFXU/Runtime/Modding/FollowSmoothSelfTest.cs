@@ -523,7 +523,7 @@ namespace FFXU.Modding
             if (_finished) return;
             _finished = true;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (follow-smooth: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

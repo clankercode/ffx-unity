@@ -650,7 +650,7 @@ namespace FFXU.Runtime
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} ({(_audio ? "selftest-audio" : "selftest-movie")}: {note})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             int code = pass ? 0 : 1;
-            Application.Quit(code);
+            SelfTestExit.Quit(code);
 #if !UNITY_EDITOR
             // Application.Quit stops the native game on the way out (bounded at 2 s); should the quit path still
             // stall, the verdict is already logged: leave with its code after 15 s.

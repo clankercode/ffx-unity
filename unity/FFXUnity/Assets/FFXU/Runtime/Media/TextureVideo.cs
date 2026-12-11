@@ -106,13 +106,6 @@ namespace FFXU.Runtime.Media
             _failed = false;
         }
 
-        /// <summary>Lane B229: the player is quitting without the movie view's own way (<see cref="MovieView.OnApplicationQuit"/>):
-        /// this decoder is stopped before the player's teardown too.</summary>
-        internal void StopForQuit()
-        {
-            if (_name != null) _video.Stop();
-        }
-
         private void LateUpdate()
         {
             var game = GameHost.Instance?.Game;

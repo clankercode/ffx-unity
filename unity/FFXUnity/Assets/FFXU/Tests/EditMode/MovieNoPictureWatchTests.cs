@@ -1007,5 +1007,50 @@ namespace FFXU.Tests.EditMode
             // and the bound covers the longest wait: the seek's cap, the settle and the frames' tenth
             Assert.That(MovieView.QuitBound, Is.EqualTo(MovieView.QuitSeekMost + MovieView.QuitSettle + .1).Within(1e-9));
         }
+
+        [Test]
+        public void AQuitTheHookBeganEndsWith1WhenTheRunLoggedAFailingSelfTestElse0()
+        {
+            // lane B229: a script's raw Application.Quit over a movie is begun again by the hook, and the code it asked
+            // for is gone (measured: asked 1, ended 0). A failing check must never end with 0.
+            Assert.That(MovieView.OutsideExitCode(failed: true), Is.EqualTo(1));
+            Assert.That(MovieView.OutsideExitCode(failed: false), Is.EqualTo(0), "a window's close: the code it had before");
+        }
+
+        [Test]
+        public void AFailingVerdictLineIsKnownWhateverItsKindAndAPassingOneIsNot()
+        {
+            // the self-tests' own forms: Debug.LogError($"ffx selftest: FAIL ({why})") and a message with a name in front
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: FAIL (selftest-movie-close: the player was still running)"), Is.True);
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: FAIL"), Is.True, "no why");
+            Assert.That(MovieView.IsFailVerdict("[ffx selftest: FAIL] x=1"), Is.True, "only contained");
+            Assert.That(MovieView.IsFailVerdict("selftest movie: ffx selftest: FAIL (x)"), Is.True);
+            // not verdicts: a passing line, a line that only says fail in other words, and one that says a FAIL line was
+            // looked for (the check's own text) but has none in the verdict's own words
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: PASS (42 checks)"), Is.False);
+            Assert.That(MovieView.IsFailVerdict("ffx: the game thread ended: failed"), Is.False);
+            Assert.That(MovieView.IsFailVerdict(""), Is.False);
+            Assert.That(MovieView.IsFailVerdict("ffx selftest failed"), Is.False);
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: failed (x)"), Is.False);
+            Assert.That(MovieView.IsFailVerdict("FFX SELFTEST: FAIL (x)"), Is.False, "the verdicts are lower case");
+        }
+
+        [Test]
+        public void ARawQuitOverAMovieIsRefusedAndBegunAgainWithTheRunsOwnExitCode()
+        {
+            // the chain of the hook at a script's raw quit over a movie: refused, and begun with the code of the verdict
+            double none = double.NegativeInfinity, now = 100;
+            bool decoderBusy = true;
+            bool failed = MovieView.IsFailVerdict("ffx selftest: FAIL (a check: it failed)");
+            string why = MovieView.OutsideQuit(decoderBusy, none, none, 0, canWait: true, hookOff: false, now);
+            Assert.That(why, Is.Empty, "refused: the quit over the movie is begun");
+            Assert.That(MovieView.OutsideExitCode(failed), Is.EqualTo(1));
+            failed = MovieView.IsFailVerdict("ffx selftest: PASS (a check)");
+            Assert.That(MovieView.OutsideExitCode(failed), Is.EqualTo(0));
+            // with the hook off the raw quit goes through as it is, on its own code, as before the lane
+            Assert.That(MovieView.OutsideQuit(decoderBusy, none, none, 0, true, hookOff: true, now), Does.Contain("let through as it is"));
+            // and with no busy decoder it is let through at once, on its own code
+            Assert.That(MovieView.OutsideQuit(false, none, none, 0, true, false, now), Does.StartWith("let through at once"));
+        }
     }
 }

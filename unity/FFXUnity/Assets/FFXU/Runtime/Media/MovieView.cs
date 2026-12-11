@@ -382,6 +382,7 @@ namespace FFXU.Runtime.Media
             // lane B229: the window's close and a stop signal end the player through the same way as the game's own Quit
             // (the Editor's Play mode has no window close to refuse: its Application.Quit does nothing)
             Application.wantsToQuit += WantsToQuit;
+            Application.logMessageReceived += OnLogLine;
 #endif
         }
 
@@ -1891,7 +1892,7 @@ namespace FFXU.Runtime.Media
 
         /// <summary>Who asked the player to quit: its own code (the pause menu, the stopped view, a self-test), or what is
         /// outside it (the window's close, a stop signal: <see cref="WantsToQuit"/>).</summary>
-        private const string FromGame = "the game's own quit", FromOutside = "a window close or a stop signal";
+        private const string FromGame = "the game's own quit", FromOutside = "a window's close, a stop signal or a raw Application.Quit";
 
         /// <summary>
         /// Lane B229: a quit asked (<paramref name="from"/>: who by). With no busy decoder (<see cref="DecoderBusy"/>), and
@@ -1960,16 +1961,17 @@ namespace FFXU.Runtime.Media
             SayQuit(QuitUnderWay(_quitAskedAt, now)
                 ? $"refused: a quit is under way, left to it ({state})"
                 : $"refused: {state}; the quit over the movie is begun");
-            BeginQuit(FromOutside, 0, now);
+            BeginQuit(FromOutside, OutsideExitCode(_runFailed), now);
             return false;
         }
 
         private void SayQuit(string what) => Debug.Log(FormattableString.Invariant(
-            $"ffx: movies: quit asked from outside ({FromOutside}): {what} (frame {Time.frameCount}; the process exit code reads {Environment.ExitCode}; asked through {AskedThrough()})"));
+            $"ffx: movies: quit asked from outside ({FromOutside}): {what} (frame {Time.frameCount}; the process exit code reads {Environment.ExitCode}; a failing self-test line was logged: {(_runFailed ? "yes" : "no")}; asked through {AskedThrough()})"));
 
-        /// <summary>Lane B229: the methods above the hook at an ask from outside, the nearest first (a script's own
-        /// <see cref="Application.Quit"/> is answered on its caller's stack, a window manager's close on the player loop's):
-        /// said in the view's line, so that a run tells who asked.</summary>
+        /// <summary>Lane B229: the methods above the hook at an ask from outside, the nearest first. Measured on the Linux
+        /// player: a script's own <see cref="Application.Quit"/> and a window manager's close are both raised off the
+        /// script's stack, on the player loop's, and the line names only these two (<c>SayQuit &lt; Internal_ApplicationWantsToQuit</c>),
+        /// so a run tells which of the two it was by what else it logged.</summary>
         private static string AskedThrough()
         {
             var frames = new System.Diagnostics.StackTrace(1, false).GetFrames();
@@ -2008,13 +2010,36 @@ namespace FFXU.Runtime.Media
 
         /// <summary>The close check's A/B (lane B229): <c>--movie-quit-hook=off</c> has the hook let every quit through, as before it.</summary>
         private static readonly bool QuitHookOff = CloseCheck && GameSettings.Arg("movie-quit-hook") == "off";
-        /// <summary>The close check's A/B (lane B229): <c>--movie-quit-net=off</c> has <see cref="OnApplicationQuit"/> not stop the decoder nor wait.</summary>
-        private static readonly bool QuitNetOff = CloseCheck && GameSettings.Arg("movie-quit-net") == "off";
+
+        /// <summary>
+        /// Lane B229: the exit code of a quit the hook began (<see cref="WantsToQuit"/>) names: 1 when the run logged a
+        /// failing self-test line (<see cref="IsFailVerdict"/>, <see cref="_runFailed"/>), else 0. A window's close and a stop
+        /// signal name no code, and the player ends with 0, as before this lane. A script's raw
+        /// <see cref="Application.Quit"/>, a self-test's own end, is raised off the script's stack: when the hook refuses it
+        /// over a movie and begins the quit again, the code it asked for is gone (the lane's run on the Linux player asked 1
+        /// and <see cref="Environment.ExitCode"/> read 0 in the hook; the player ended with 0). Every self-test logs its
+        /// verdict before it quits, so a failing one still ends with 1. The self-tests that can run over a movie end through
+        /// <see cref="SelfTestExit.Quit"/>, which keeps the code it was given.
+        /// </summary>
+        internal static int OutsideExitCode(bool failed) => failed ? 1 : 0;
+
+        /// <summary>Whether a logged line is a failing self-test's verdict: it contains <c>ffx selftest: FAIL</c> (as
+        /// <c>ffx selftest: FAIL (the check's name: why)</c>, logged as an error or a message).</summary>
+        internal static bool IsFailVerdict(string message) => message.IndexOf("ffx selftest: FAIL", StringComparison.Ordinal) >= 0;
+
+        /// <summary>Lane B229: every line the player logs, for the verdicts (<see cref="IsFailVerdict"/>): one ordinal
+        /// search of a short literal per line.</summary>
+        private void OnLogLine(string message, string stack, LogType type)
+        {
+            if (IsFailVerdict(message)) _runFailed = true;
+        }
 
         /// <summary>When a quit over a movie was last asked (wall time; negative infinity: never).</summary>
         private double _quitAskedAt = double.NegativeInfinity;
         /// <summary>Lane B229: the exit code the quit under way ends the player with (<see cref="BeginQuit"/>).</summary>
         private int _quitCode;
+        /// <summary>Lane B229: a failing self-test line was logged in this run (<see cref="OutsideExitCode"/>).</summary>
+        private bool _runFailed;
         /// <summary>Lane B229: the quit over the movie's own <see cref="Application.Quit"/> is being asked: the hook
         /// (<see cref="WantsToQuit"/>) lets it through, whenever the player raises it for that call.</summary>
         private bool _quitThrough;
@@ -2235,33 +2260,6 @@ namespace FFXU.Runtime.Media
             }
         }
 
-#if !UNITY_EDITOR
-        /// <summary>
-        /// Lane B229: the last line for a quit that reached the player without the game's own way (<see cref="Quit"/> or
-        /// the hook, <see cref="WantsToQuit"/>): a self-test's raw <see cref="Application.Quit"/> that the hook let
-        /// through, or a run with the hook off. No frame can be waited for here, so the decoder is stopped and the time
-        /// lane B226 measured is simply waited (<see cref="QuitSettle"/>: stopped with a seek in flight and quit 0.25 s
-        /// later, 10 of 10 players ended; on the next frame, 0 of 4). A decoder stopped less than that ago with a seek
-        /// still in flight gets the rest (<see cref="SettleLeft"/>). <c>--movie-quit-net=off</c> is the check's A/B.
-        /// </summary>
-        private void OnApplicationQuit()
-        {
-            if (QuitNetOff) return;
-            double now = Time.realtimeSinceStartupAsDouble;
-            bool busy = DecoderBusy;
-            double left = busy ? QuitSettle : SettleLeft(_seekStopAt, now);
-            if (left <= 0) return;
-            if (busy)
-            {
-                Debug.Log($"ffx: movies: the player quits with {MovieName}'s decoder busy ({(SeekInFlightNow ? "a seek in flight" : "no seek in flight")}), unasked: the decoder is stopped here and {QuitSettle:0.##} s is waited");
-                _video.Stop();
-                TextureVideo.Instance?.StopForQuit();
-            }
-            else Debug.Log(FormattableString.Invariant($"ffx: movies: the player quits, unasked, {now - _seekStopAt:F2} s after its decoder was stopped with a seek still in flight: {left:0.##} s is waited here"));
-            Thread.Sleep((int)Math.Ceiling(left * 1000));
-        }
-#endif
-
         private void OnDestroy()
         {
             if (Instance == this) Instance = null;
@@ -2269,6 +2267,7 @@ namespace FFXU.Runtime.Media
             MovieFrameGenRuntime.Changed -= OnFrameGenModeChanged;
 #if !UNITY_EDITOR
             Application.wantsToQuit -= WantsToQuit;
+            Application.logMessageReceived -= OnLogLine;
 #endif
             _video.errorReceived -= OnError;
             _video.seekCompleted -= OnSeekCompleted;

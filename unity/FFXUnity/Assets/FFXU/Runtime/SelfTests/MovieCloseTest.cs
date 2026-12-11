@@ -76,9 +76,10 @@ namespace FFXU.Runtime
     /// picture while the view's seek is unlanded (at most <c>--movie-burn-seconds</c>, 5), and the real seek lands late, or
     /// not within the quit's wait (<see cref="Burn"/>). A movie's close line and <c>--movie-trace</c> say how long its seeks
     /// took. <c>--movie-quit-raw</c> has <c>--movie-quit-after-picture</c> ask the player to quit the raw way
-    /// (<c>Application.Quit</c> itself, as a self-test that does not know of <see cref="MovieView.Quit"/> ends the player),
-    /// and <c>--movie-quit-net=off</c> the view's last line (<c>MovieView.OnApplicationQuit</c>: the decoder stopped and the
-    /// settle waited) off: the A/B of both, the hook refusing (<c>--movie-quit-hook=off</c>) aside.</para>
+    /// (<c>Application.Quit</c> itself with exit code 0, or <c>--movie-quit-raw=CODE</c> with that code, as a self-test
+    /// that does not know of <see cref="MovieView.Quit"/> ends the player; <c>--movie-quit-raw=fail</c> logs a failing
+    /// verdict line first and then asks for 0: over a movie the player must end with 1). <c>--movie-quit-hook=off</c> is
+    /// the A/B: the hook lets every quit through as it is.</para>
     /// The still card is read off the window half a second after it came: its name must not be empty, and the picture
     /// over its box must be dark and carry writing.</para>
     /// </summary>
@@ -563,15 +564,25 @@ namespace FFXU.Runtime
         private IEnumerator QuitNow(float after)
         {
             yield return new WaitForSecondsRealtime(after);
-            bool unlanded = GameSettings.Flag("movie-quit-seek-unlanded"), raw = GameSettings.Flag("movie-quit-raw");
+            bool unlanded = GameSettings.Flag("movie-quit-seek-unlanded");
+            bool raw = GameSettings.Arg("movie-quit-raw") != null; // with a value: the exit code it asks for
+
             // the stand-in is noted only once no real seek is in flight: a real one landing would report it landed
             while (unlanded && MovieView.Instance is { SeekInFlightNow: true }) yield return null;
             if (unlanded && MovieView.Instance is { } noted) noted.SeekUnlandedForTest();
             if (raw)
             {
                 // lane B229: the raw way, as the self-tests that do not know of MovieView.Quit end the player
-                Say($"the player is asked to quit the raw way (Application.Quit itself; a seek in flight {MovieView.Instance is { SeekInFlightNow: true }})");
-                Application.Quit(0);
+                string rawArg = GameSettings.Arg("movie-quit-raw");
+                // --movie-quit-raw=fail: a failing verdict line first, then the raw quit with code 0, as a self-test
+                // that failed elsewhere and then ended with a 0 would: the movie view's hook begins that quit again,
+                // and the exit code then follows the verdict line (1)
+                bool plantedFail = rawArg == "fail";
+                int code = plantedFail ? 0 : GameSettings.Int("movie-quit-raw", 0);
+                if (plantedFail)
+                    Debug.LogError("ffx selftest: FAIL (selftest-movie-close: a planted failing line (--movie-quit-raw=fail), to see which exit code a raw quit over a movie ends with)");
+                Say($"the player is asked to quit the raw way (Application.Quit itself, exit code {code}{(plantedFail ? ", after a planted failing line" : "")}; a seek in flight {MovieView.Instance is { SeekInFlightNow: true }})");
+                Application.Quit(code);
                 yield return new WaitForSecondsRealtime(5f);
                 Say("the player is still running 5 s after it was asked to quit the raw way");
                 yield break;
