@@ -1095,15 +1095,18 @@ namespace FFXU.Runtime.Effects
         internal static int BoneReads;
 
         /// <summary>
-        /// The frame the surfaces of <paramref name="renderer"/> share: another binding's, when it has one; else a new one
-        /// sized for this surface's bones and capsules. Null for a rigid surface.
+        /// The frame the surfaces of <paramref name="renderer"/> share: another binding's, when it has one over the same
+        /// skeleton (<see cref="SameSkeleton"/>; review B241: a surface whose bones or bind poses are not a frame's, after
+        /// the renderer's mesh was swapped in place or its bones changed, takes a frame of its own, so a shared matrix is
+        /// always the one the surface would have read itself); else a new one sized for this surface's bones and capsules.
+        /// Null for a rigid surface.
         /// </summary>
-        private static BoneFrame? SharedFrame(State st, Renderer renderer, List<ClothView.Binding> modelCloth)
+        internal static BoneFrame? SharedFrame(State st, Renderer renderer, List<ClothView.Binding> modelCloth)
         {
             if (st.Bones == null || st.Bindposes == null) return null;
             BoneFrame? frame = null;
             foreach (var other in modelCloth)
-                if (other.Fallback is { Frame: { } f } && other.Renderer == renderer) { frame = f; break; }
+                if (other.Fallback is { Frame: { } f } && other.Renderer == renderer && SameSkeleton(f, st)) { frame = f; break; }
             if (frame == null) frame = new BoneFrame { Bones = st.Bones, Bindposes = st.Bindposes };
             int bones = frame.Bones.Length, caps = Math.Max(frame.CapStamp.Length, st.Capsules.Length);
             if (frame.M.Length < bones) { Array.Resize(ref frame.M, bones); Array.Resize(ref frame.Stamp, bones); }
@@ -1112,6 +1115,20 @@ namespace FFXU.Runtime.Effects
                 Array.Resize(ref frame.CapA, caps); Array.Resize(ref frame.CapB, caps); Array.Resize(ref frame.CapStamp, caps);
             }
             return frame;
+        }
+
+        /// <summary>
+        /// True when the frame is this surface's skeleton: the same bones in the same order, and the same bind poses (a
+        /// renderer's, as read twice; the bind poses of another mesh on it, swapped in place, are not).
+        /// </summary>
+        private static bool SameSkeleton(BoneFrame frame, State st)
+        {
+            var bones = st.Bones!;
+            var bind = st.Bindposes!;
+            if (frame.Bones.Length != bones.Length || frame.Bindposes.Length != bind.Length) return false;
+            for (int i = 0; i < bones.Length; i++)
+                if (frame.Bones[i] != bones[i] || !frame.Bindposes[i].Equals(bind[i])) return false;
+            return true;
         }
 
         /// <summary>
