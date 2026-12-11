@@ -1691,6 +1691,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      ground and body shadows stay.
      Result:
 
+218. **Wakka's and Rikku's HD hair no longer shades itself** (B230 hair-leftovers, ddf607195). Any room, Remastered,
+     high-detail models on, shadows on: close up behind Wakka and Rikku, their hair should not throw dark shadow
+     patches onto the hair under it (it did for the cards that move as cloth). Their clothes, sash and scarf should
+     still cast shadows. Yuna's back hair stays one clean sheet.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
