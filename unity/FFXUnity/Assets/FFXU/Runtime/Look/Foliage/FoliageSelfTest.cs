@@ -954,7 +954,6 @@ namespace FFXU.Runtime.Looks.Foliage
                 render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
                 wait = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"),
                 gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
-            var timings = new FrameTiming[1];
             bool wCov = foliage.CoverOn, wMos = foliage.MossOn, wBus = foliage.BushesOn, wUnd = foliage.UnderwaterOn, wDet = foliage.DetailOn;
             bool wGrass = foliage.GrassOn;
             bool r12 = GameSettings.Flag("foliage-r12");
@@ -1000,7 +999,6 @@ namespace FFXU.Runtime.Looks.Foliage
                         yield return null;
                         if (++n <= 0) continue;
                         double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
-                        if (g <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime; }
                         double m = main.Valid && main.Count > 0 ? main.LastValue * 1e-6 : 0;
                         double w = wait.Valid && wait.Count > 0 ? wait.LastValue * 1e-6 : 0;
                         double gw = gfxWait.Valid && gfxWait.Count > 0 ? gfxWait.LastValue * 1e-6 : 0;
@@ -1110,7 +1108,6 @@ namespace FFXU.Runtime.Looks.Foliage
                 render = StartRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time"),
                 wait = StartRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time"),
                 gfxWait = StartRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
-            var timings = new FrameTiming[1];
             var gpuS = new[] { new List<double>(), new List<double>() };
             var mainS = new[] { new List<double>(), new List<double>() };
             var renderS = new[] { new List<double>(), new List<double>() };
@@ -1125,7 +1122,6 @@ namespace FFXU.Runtime.Looks.Foliage
                         yield return null;
                         if (++n <= 0) continue;
                         double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
-                        if (g <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime; }
                         double m = main.Valid && main.Count > 0 ? main.LastValue * 1e-6 : 0;
                         double w = wait.Valid && wait.Count > 0 ? wait.LastValue * 1e-6 : 0;
                         double gw = gfxWait.Valid && gfxWait.Count > 0 ? gfxWait.LastValue * 1e-6 : 0;

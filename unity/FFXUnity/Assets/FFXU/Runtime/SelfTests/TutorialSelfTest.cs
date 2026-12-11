@@ -456,7 +456,6 @@ namespace FFXU.Runtime
             var render = Recorder("CPU Render Thread Frame Time");
             var gpu = Recorder("GPU Frame Time");
             var gc = Recorder(ProfilerCategory.Memory, "GC Allocated In Frame");
-            var timings = new FrameTiming[1];
             var mainMs = new List<double>(4096);
             var renderMs = new List<double>(4096);
             var gpuMs = new List<double>(4096);
@@ -478,11 +477,6 @@ namespace FFXU.Runtime
                     double r = Last(render);
                     if (r > 0) renderMs.Add(r);
                     double g = Last(gpu);
-                    if (g <= 0)
-                    {
-                        FrameTimingManager.CaptureFrameTimings();
-                        if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
-                    }
                     if (g > 0) gpuMs.Add(g);
                     if (gc.Valid && gc.Count > 0) gcBytes.Add(gc.LastValue);
                 }

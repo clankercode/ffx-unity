@@ -202,7 +202,6 @@ namespace FFXU.Runtime.Looks
             var gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
             var samples = new List<Sample>(presses * 120);
             var pressFrames = new List<(int Frame, bool ToClassic)>();
-            var timings = new FrameTiming[1];
             // --live-look-markers (diagnosis): every main-thread time marker, PlayerLoop phase, and LiveLook subscriber
             bool wantMarkers = GameSettings.Flag("live-look-markers");
             var markers = wantMarkers ? Markers() : new List<(string Name, ProfilerRecorder R)>();
@@ -238,11 +237,6 @@ namespace FFXU.Runtime.Looks
                         int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
                         int dg0 = g0 - prevGc0, dg1 = g1 - prevGc1, dg2 = g2 - prevGc2;
                         prevGc0 = g0; prevGc1 = g1; prevGc2 = g2;
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime;
-                        }
                         samples.Add(new Sample
                         {
                             Frame = sampleFrame, Classic = LiveLook.Classic, Main = m, Wait = w, Loop = loopMs,

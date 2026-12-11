@@ -295,7 +295,6 @@ namespace FFXU.Runtime.Looks.FallingWater
             var fpsWait = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
             var render = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             var gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
-            var timings = new FrameTiming[1];
             var lines = new List<string>();
             try
             {
@@ -318,11 +317,6 @@ namespace FFXU.Runtime.Looks.FallingWater
                         double rt = Ms(render);
                         if (rt > 0) renderMs.Add(rt);
                         double g = Ms(gpu);
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
-                        }
                         if (g > 0) gpuMs.Add(g);
                         if (runtime.Drawn == Time.frameCount - 1) drawn++;
                         Progress("cost-" + name);

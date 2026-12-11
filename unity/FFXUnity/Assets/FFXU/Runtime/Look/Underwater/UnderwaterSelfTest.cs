@@ -258,7 +258,6 @@ namespace FFXU.Runtime.Looks.Underwater
             var limiter = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
             var render = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             var gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
-            var timings = new FrameTiming[1];
             var phases = new (string Name, UnderwaterLook Look, UnderwaterPreset? Preset)[]
             {
                 ("off", UnderwaterLook.Off, null), ("r8", UnderwaterLook.On, UnderwaterPreset.R8),
@@ -286,7 +285,6 @@ namespace FFXU.Runtime.Looks.Underwater
                             if (m > 0) work.Add(Math.Max(0, m - waits));
                             double r = Last(render); if (r > 0) rend.Add(r);
                             double gp = Last(gpu);
-                            if (gp <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) gp = timings[0].gpuFrameTime; }
                             if (gp > 0) g.Add(gp);
                         }
                     }

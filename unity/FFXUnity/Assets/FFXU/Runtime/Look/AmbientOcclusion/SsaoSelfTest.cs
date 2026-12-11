@@ -816,7 +816,6 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             var recBlitSsao = StartRec(ProfilerCategory.Render, "Blit SSAO");
             var recDepthNorm = StartRec(ProfilerCategory.Render, "DrawDepthNormalPrepass");
             var recCopyDepth = StartRec(ProfilerCategory.Render, "CopyDepth");
-            var timings = new FrameTiming[1];
 
             var phases = new (string Name, bool Active)[]
             {
@@ -855,11 +854,6 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
                         double rt = RecMs(render);
                         if (rt > 0) renderMs.Add(rt);
                         double g = RecMs(gpu);
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
-                        }
                         if (g > 0) gpuMs.Add(g);
                         double v;
                         if ((v = RecMs(recSsao)) > 0) mSsao.Add(v);
