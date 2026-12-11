@@ -2093,9 +2093,10 @@ namespace FFXU.Runtime.Media
         /// Lane B229: how long a quit waits for a seek that outlives its own time (<see cref="SeekGate.InFlight"/>). A seek
         /// in flight when the quit was asked is waited for until the decoder reports it landed, or this long after it was
         /// asked: before, it was given up on at its own second, the decoder was stopped with it still in flight and the quit
-        /// might hang (the way that ended 0 of 4 players in lane B226). The longest real seek measured is a few tenths of a
-        /// second (x-left, lane B226: 0.07 to 0.35), so only a slow machine's seek waits longer than its own second; the
-        /// quit still always ends, by <see cref="QuitBound"/> at the latest.
+        /// might hang (the way that ended 0 of 4 players in lane B226). The longest real seeks measured (lane B229: a
+        /// catch-up seek of 5 s) are 0.07 to 0.19 s on either box, 0.39 s with 8 threads spinning beside the player,
+        /// 0.97 s with 16 on x-left's 16 cores and 0.73 s with 31 on x-boss's 32: only a seek slower than any measured
+        /// waits past its own second, and the quit still always ends, by <see cref="QuitBound"/> at the latest.
         /// </summary>
         internal const double QuitSeekMost = 3;
 
