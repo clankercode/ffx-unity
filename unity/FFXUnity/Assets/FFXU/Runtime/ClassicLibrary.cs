@@ -693,7 +693,7 @@ namespace FFXU.Runtime
                 if (info != null)
                 {
                     Debug.Log($"ffx party-hair: prepared {_name} [{source.name}] ({profile.Key}): " +
-                        $"submeshes [{string.Join(",", info.HairSubmeshes)}], verts={info.WeightedVertices}, {info.StackedCards} card(s) on a ledge" +
+                        $"submeshes [{string.Join(",", info.HairSubmeshes)}], verts={info.WeightedVertices}" +
                         (Looks.ShadowSettings.CastsCard(true, true) ? ", hair casts" : ", hair does not cast"));
                 }
                 _hairMeshes[source] = (weighted, info);
