@@ -161,10 +161,13 @@ namespace FFXU.Tests
                 "long monster facing away whose tail is still far outside stays culled");
 
             // Scaled model (Valefor s001: bind size 15 x 12.8 x 7.3, drawn at RootScale = 4 => 60 x 51.2 x 29.2).
+            // At z = 140, x = 122 is outside the old 35 u fallback box's angled frustum reach (corner at z = 175 has edge x ≈ 83.4 < 87).
             var valefor = new Bounds(new Vector3(0f, 1.45f, 2.15f), new Vector3(15.04f, 12.8f, 7.32f));
-            var nearEdge = new Vector3(112f, 0f, 140f); // ~45.3 u outside right edge
+            var nearEdge = new Vector3(122f, 0f, 140f);
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearEdge), Is.False,
+                "root lies outside the old 35u fallback box");
             Assert.That(GameStateView.InPaddedFrustum(planes, nearEdge, Quaternion.identity, Vector3.one, valefor), Is.False,
-                "unscaled 15u body 45u outside stays culled");
+                "unscaled 15u body outside the 35u fallback box stays culled");
             Assert.That(GameStateView.InPaddedFrustum(planes, nearEdge, Quaternion.identity, new Vector3(4f, 4f, 4f), valefor), Is.True,
                 "same body scaled 4x by Actor.World counts as in");
         }
