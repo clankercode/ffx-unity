@@ -1715,6 +1715,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      window for many seconds. Room loads should feel no slower than before.
      Result:
 
+222. **GPU time in bug reports on OpenGL** (B237 gl-frame-times, 7480ffa3e). Start the player with `-force-glcore`,
+     press Insert and file a bug report: `report.md` under `## Frame times` should read `GPU: unavailable (Unity
+     provides no GPU timer on Linux OpenGLCore)`, not a blank or zero. On Vulkan (the default) it shows real GPU
+     numbers. Optional: on your 3440×1440 desktop, play the Great Hall (guad06) at ×1 through the proposal scene
+     and the Seymour FMV in Third, First and Free camera; it should feel as smooth as the Game camera.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

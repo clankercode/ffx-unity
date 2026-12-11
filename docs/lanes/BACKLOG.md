@@ -786,6 +786,15 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   Follow-up: GPU time may read `unavailable` on OpenGL (frame timing stats off).
   This + B221 (a) → **lane B237 `gl-frame-times`** (agy Gemini 4 Neon; brief
   `docs/lanes/briefs/B237-gl-frame-times.md`).
+  **Landed 7480ffa3e** (B237, lane 15cfcc091; agy Neon lane + glm-5.4 medium review: land with follow-ups, 8 fixes:
+  GPU label names Linux OpenGL only, camera rule judges p95 too, talk-all skips objects, dead `Sample()` fallback
+  gone, no-save bug report fails after 120 s). No Unity GPU timer on Linux OpenGLCore (frame timing stats on gives 0
+  samples; +0.017 ms main on Vulkan), so it stays off and reports read `unavailable (...)`. Hall ×1 at 1861×1024
+  (x-left's largest window), through the proposal scene and FMV: Third +0.86, First +0.10 ms p95 vs Game; Free
+  −3.80 (holds the game, not like for like). FMV at 29.97. 185/185. Owner check 222.
+  Follow-ups: B231's same dead fallback (`BugReports.cs:1198-1204`); B221's per-frame `CaptureFrameTimings()`
+  (`CameraCutsceneSelfTest.cs:1013`); hall not rerun with the fixed talk-all (Third p95 +0.86, near the 1 ms
+  limit); Free has no like-for-like check; 3440×1440 needs a bigger desktop than x-left's.
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
