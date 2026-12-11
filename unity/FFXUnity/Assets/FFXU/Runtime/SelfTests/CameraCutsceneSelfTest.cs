@@ -307,7 +307,7 @@ namespace FFXU.Runtime
                     modes.Ask(mode);
                     double until = Time.realtimeSinceStartupAsDouble + 2.5;
                     // talk-all taps only once it has walked to a character (lane B239): a tap at a moment of the control
-                    // talks to whoever stands near, the Great Hall's one-line talks, and cuts talk-all's next walk short
+                    // begins the one-line talk of whoever stands near (the Great Hall), not of the character walked to
                     while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < until)
                     {
                         if (TalkAllTaps(_talkAll, HasControl(host))) Tap(host);
@@ -584,9 +584,8 @@ namespace FFXU.Runtime
                         yield return null;
                         TrackMovie();
                     }
-                    // the game took the control while the walk was still on its way (the Great Hall's first scene starts by
-                    // itself, and a moment of the control between two parts of an event lasts a few frames, lane B239): the
-                    // walker had not reached the character and confirmed nothing, so no talk of ours began
+                    // the game took the control while the walk was still on its way (lane B239): the walker had not
+                    // reached the character and confirmed nothing, so no talk of ours began
                     cutShort = TalkCutShort(HasControl(host), ctrl.IsWalking, chosen.WorkerId, _talked,
                         ref _talkedInRound, talkedEverBefore, ref _talkedEver);
                     if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
