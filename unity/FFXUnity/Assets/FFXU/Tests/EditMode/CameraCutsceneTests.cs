@@ -434,6 +434,22 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TalkAllEndsARoundOnlyOnceItWalkedToSomeone()
+        {
+            // The lane's hall2-third log: after two talks the room offered nobody for a moment; that moment spent round 2,
+            // the walks after it were logged "round 3", and a run without --camera-cutscene-until-movie ended right there.
+            Assert.That(CameraCutsceneSelfTest.NoTarget(talkedThisRound: true, round: 1, talkedEver: true, controlForGood: false),
+                Is.EqualTo(CameraCutsceneSelfTest.TalkStep.NextRound));
+            Assert.That(CameraCutsceneSelfTest.NoTarget(true, 2, true, false), Is.EqualTo(CameraCutsceneSelfTest.TalkStep.Finished));
+            // a round that has walked to nobody waits, unless the control is back for good or nobody was ever walked to
+            Assert.That(CameraCutsceneSelfTest.NoTarget(false, 1, true, false), Is.EqualTo(CameraCutsceneSelfTest.TalkStep.Wait));
+            Assert.That(CameraCutsceneSelfTest.NoTarget(false, 2, true, false), Is.EqualTo(CameraCutsceneSelfTest.TalkStep.Wait));
+            Assert.That(CameraCutsceneSelfTest.NoTarget(false, 1, true, true), Is.EqualTo(CameraCutsceneSelfTest.TalkStep.Finished));
+            Assert.That(CameraCutsceneSelfTest.NoTarget(false, 2, true, true), Is.EqualTo(CameraCutsceneSelfTest.TalkStep.Finished));
+            Assert.That(CameraCutsceneSelfTest.NoTarget(false, 1, false, false), Is.EqualTo(CameraCutsceneSelfTest.TalkStep.Finished));
+        }
+
+        [Test]
         public void ARuleLineSaysWhenACameraHeldTheGameStill()
         {
             // Free in the Great Hall (the lane's hall3-free log): 0 upd/s in its windows, the Game camera's 30.1
