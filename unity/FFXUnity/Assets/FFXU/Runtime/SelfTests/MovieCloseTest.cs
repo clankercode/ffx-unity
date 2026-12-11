@@ -59,9 +59,12 @@ namespace FFXU.Runtime
     /// nothing, ended by the limit. <c>--movie-shots=DIR</c> keeps a picture of the window while the still shows and of the
     /// picture that follows it. <c>--movie-quit-after-picture=S</c> asks the player to quit S seconds after the movie's picture
     /// first showed, as the game's own Quit does (a seek in flight lands first, then the movie is closed and its decoder
-    /// stopped: without that, asked 0.1 s after a picture that came late, the player did not end in 6 of 7 runs). The still
-    /// card is read off the window half a second after it came: its name must not be empty, and the picture over its box
-    /// must be dark and carry writing.</para>
+    /// stopped: without that, asked 0.1 s after a picture that came late, the player did not end in 6 of 7 runs).
+    /// <c>--movie-quit-menu=S</c> (the review of lane B226) has that quit made the way a player makes it: the Esc menu
+    /// is opened at the quit moment and its Quit to desktop confirmed S seconds (1.5) later through the menu's own input,
+    /// which calls <see cref="MovieView.Quit"/> itself.
+    /// The still card is read off the window half a second after it came: its name must not be empty, and the picture
+    /// over its box must be dark and carry writing.</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -193,6 +196,8 @@ namespace FFXU.Runtime
                 : refuseEnd ? "the game did not end the movie when asked" : "";
             float unfocus = GameSettings.Float("movie-unfocus", 0);
             float quitAfter = GameSettings.Arg("movie-quit-after-picture") != null ? GameSettings.Float("movie-quit-after-picture", .1f) : -1;
+            // ... and through the game's pause menu, as a player quits: the menu opened S seconds before its Quit row is confirmed
+            float quitMenu = GameSettings.Arg("movie-quit-menu") != null ? GameSettings.Float("movie-quit-menu", 1.5f) : -1;
             _fromTalk = GameSettings.Arg("movie-unfocus-at") == "talk";
             float unfocusAt = _fromTalk ? 3f : GameSettings.Float("movie-unfocus-at", 3f);
             _refocused = unfocus <= 0;
@@ -282,7 +287,7 @@ namespace FFXU.Runtime
                     string pool = fillPool > 0 ? $"{Volatile.Read(ref _poolHeld)} pool workers held by the fill; " : "";
                     Say($"+{now - opened:F1} s: view active {view.IsActive} shown {view.PictureVisible} still {view.Still} asks {view.StockAsks} stops {view.StockStops} stalls {view.Stalls}; decoder prepared {view.DecoderPrepared} frame {view.DecoderFrame} playing {view.DecoderPlaying}; {view.Stages()}; {pool}" +
                         $"the game's movie player {state.player:x} open {state.seq} playing {state.playing} ended {state.ended} frame {state.frame}; " +
-                        $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused}; " +
+                        $"Skip FMV {(button is null ? "none" : SkipFmvButton.Enabled ? button.IsVisible ? "visible" : "hidden" : "off")}; focused {host.Focused}; seek in flight {view.SeekInFlightNow}; " +
                         $"speed {game.RunningSpeed:G}× (asked {game.Speed:G}×) paused {state.paused} held {game.IsPaused}; heard {view.HeardForTest:F2} s at ×{view.HeardRateForTest:G}, picture target {view.TargetTime:F2} s; " +
                         $"update {host.View.Current?.Update} {host.View.Current?.World.Level}; frame {Time.frameCount}");
                 }
@@ -433,7 +438,7 @@ namespace FFXU.Runtime
                     {
                         quitAsked = now - opened;
                         Say($"{name}: the picture is up: the player is asked to quit {quitAfter:0.##} s from now");
-                        StartCoroutine(QuitNow(quitAfter));
+                        StartCoroutine(quitMenu >= 0 ? QuitByMenu(quitAfter, quitMenu) : QuitNow(quitAfter));
                     }
                     if (cardSeen && stillWent < 0)
                     {
@@ -526,6 +531,53 @@ namespace FFXU.Runtime
             MovieView.Quit(0);
             yield return new WaitForSecondsRealtime(5f);
             Say("the player is still running 5 s after it was asked to quit");
+        }
+
+        /// <summary><c>--movie-quit-menu=S</c> with <c>--movie-quit-after-picture</c> (the review of lane B226: the lane's
+        /// quits were the check's own call, not the menu's): the quit is made the way a player makes it, through the game's
+        /// pause menu. <paramref name="after"/> seconds after the picture the check opens the Esc menu as Escape does (the
+        /// game pauses, and the decoder with it), waits <paramref name="wait"/> seconds as a player does to find the row,
+        /// then walks the menu's own input to "Quit to desktop" and confirms it, so the menu's own code asks the player to
+        /// quit (<see cref="MovieView.Quit"/>). Each step says what it found, among it whether a seek is in flight; the last
+        /// says so when the player is still running 5 s later. A walk that loses its way says so and quits directly.</summary>
+        private IEnumerator QuitByMenu(float after, float wait)
+        {
+            yield return new WaitForSecondsRealtime(after);
+            var host = GameHost.Instance;
+            if (host == null || host.Game is not { IsRunning: true } game || Ui.Instance is not { } ui)
+            {
+                Say($"the pause menu cannot be opened here ({(host == null ? "no host" : host.Game is not { IsRunning: true } ? "the game is not running" : "no UI")}): quitting directly");
+                MovieView.Quit(0);
+                yield break;
+            }
+            string Seek() => MovieView.Instance is { SeekInFlightNow: true } ? "a seek in flight" : "no seek in flight";
+            Say($"the pause menu is opened as Escape does ({Seek()}), to confirm its Quit to desktop {wait:0.##} s later");
+            ui.Pause.Open(host, game, false);
+            yield return new WaitForSecondsRealtime(wait);
+            if (!ui.Pause.Blocking) { Say("the pause menu did not open: quitting directly"); MovieView.Quit(0); yield break; }
+            // Home: one row up from its first is its last, "Quit to desktop", whatever rows are off in between
+            ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Up = true, AnyKey = true });
+            yield return null;
+            if (ui.Pause.Cursor != (int)PauseView.HomeRow.Quit)
+            {
+                Say($"the pause menu's walk lost its way (its cursor on row {ui.Pause.Cursor} of Home, not Quit to desktop): quitting directly");
+                MovieView.Quit(0);
+                yield break;
+            }
+            ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
+            yield return null;
+            ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Down = true, AnyKey = true });
+            yield return null;
+            if (ui.Pause.Cursor != 1)
+            {
+                Say($"the pause menu's walk lost its way (its cursor on row {ui.Pause.Cursor} of the Quit page, not Quit to desktop): quitting directly");
+                MovieView.Quit(0);
+                yield break;
+            }
+            Say($"Quit to desktop is confirmed through the menu ({Seek()}; the game paused {game.IsPaused})");
+            ui.Pause.HandleOpenInput(new PauseView.MenuKeys { Confirm = true, AnyKey = true });
+            yield return new WaitForSecondsRealtime(5f);
+            Say("the player is still running 5 s after the menu was asked to quit");
         }
 
         /// <summary>Lane B226: the still card as it stands on the window, read half a second after it came, off the picture

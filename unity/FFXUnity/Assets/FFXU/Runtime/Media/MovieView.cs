@@ -1830,7 +1830,9 @@ namespace FFXU.Runtime.Media
         }
 
         /// <summary>Lane B226: whether the decoder may be busy: a movie shows, or its decoder is started.</summary>
-        private bool DecoderBusy => _active != null || (_video != null && (_video.isPlaying || _video.isPrepared));
+        internal bool DecoderBusy => _active != null || (_video != null && (_video.isPlaying || _video.isPrepared));
+        /// <summary>Lane B226: a seek the view asked for is in flight now (<see cref="SeekInFlight"/>); for the checks.</summary>
+        internal bool SeekInFlightNow => SeekInFlight(_seekAt, Time.realtimeSinceStartupAsDouble);
 
         /// <summary>Lane B226: quits the player as <see cref="Application.Quit"/> does. A player that quit while a seek of
         /// its decoder was in flight did not end: in 6 of 7 runs asked 0.1 s after a picture that came late, and in 3 of 3
@@ -1858,8 +1860,15 @@ namespace FFXU.Runtime.Media
 
         private System.Collections.IEnumerator QuitOverMovie(int exitCode)
         {
+            double asked = Time.realtimeSinceStartupAsDouble;
+            bool sought = _seekAt > double.NegativeInfinity;
             _quitting = true;
             while (SeekInFlight(_seekAt, Time.realtimeSinceStartupAsDouble)) yield return null;
+            // the line names the way taken: a decoder stopped with its seek still in flight is the case that did
+            // not end the player in the lane's runs, so a player that does not end says so in its log
+            Debug.Log(sought
+                ? FormattableString.Invariant($"ffx: movies: quitting over {MovieName}: the seek in flight {(_seekAt > double.NegativeInfinity ? "did not land in" : "landed after")} {Time.realtimeSinceStartupAsDouble - asked:F2} s")
+                : $"ffx: movies: quitting over {MovieName}: no seek in flight");
             Close();
             Mute(true); // the movie's sound stays muted with its picture gone, to the quit
             _quitting = false;
