@@ -834,6 +834,12 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   grabs a run's own window from outside (X11). Owner check 221.
   Quit codes: ~110 raw `Application.Quit` lose their code over a movie (B229 review) → **lane B236 `quit-codes`**
   (agy Gemini 4 Neon; brief `docs/lanes/briefs/B236-quit-codes.md`).
+  **Landed c06c7c5e7 (B236; agy Neon lane + agy Neon high review: land, 2 fixes: the guard test skips
+  preprocessor lines and catches aliases, a non-zero code is kept when the movie view is inactive).** 107 raw
+  quits in 105 files now go through `SelfTestExit.Quit(code)`; `QuitCodesTests` (7 tests, 0.57 s) fails on any new
+  raw `Application.Quit(`/`Environment.Exit(` outside a 4-entry allow-list. Like-for-like over a movie: exit 0
+  before, 1 after; PASS run 0, failing run outside a movie 1; full EditMode 2985/0/19, sweep 3/3. The B229
+  `--movie-quit-raw` hook harness still ends 0 (Unity's `wantsToQuit` drops the code; kept on purpose).
   (i) → **lane B232 `import-tests`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B232-import-tests.md`).
   **Landed 62765a78f** (B232; agy Neon lane + agy Neon review: land, 2 fixes: `--test NAME` routing checked
   (unknown or duplicate names refused, exit 2), the skip file removed on exit). `tools/native.sh test` now runs
