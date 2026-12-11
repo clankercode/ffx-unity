@@ -344,6 +344,70 @@ namespace FFXU.Runtime.Looks.Hair
         }
 
         /// <summary>
+        /// Lane B230 (a): alpha-masked head-region hair card submeshes skipped by <see cref="Prepare"/> only because
+        /// <c>ClothView.BindDisplacement</c> drives their motion via <c>ClassicCloth</c> on swapped high-detail models
+        /// (e.g. Wakka c105, Rikku c107). They keep cloth displacement (no double sway) and join the non-casting hair
+        /// submesh set so hair cards stop shading hair beneath them. Opaque displaced parts (e.g. Lulu c106 bun) keep
+        /// casting.
+        /// </summary>
+        internal static int[] FindDisplacedHairSubmeshes(
+            Mesh source,
+            Material[]? materials,
+            bool[]? clothSubmeshes,
+            int meshIndex,
+            int[]? primitiveIndices,
+            ModelDetail.ClothRetargetMap? clothRetarget)
+        {
+            if (source == null || materials == null || clothRetarget == null
+                || clothRetarget.DisplacementTargets.Count == 0
+                || meshIndex < 0 || primitiveIndices == null)
+                return Array.Empty<int>();
+
+            var verts = source.vertices;
+            int vCount = verts.Length;
+            if (vCount == 0) return Array.Empty<int>();
+
+            float globalMinY = float.MaxValue;
+            for (int i = 0; i < vCount; i++)
+                if (verts[i].y < globalMinY) globalMinY = verts[i].y;
+
+            var found = new List<int>(4);
+            int subCount = Math.Min(source.subMeshCount, Math.Min(materials.Length, primitiveIndices.Length));
+            for (int s = 0; s < subCount; s++)
+            {
+                if (clothSubmeshes != null && s < clothSubmeshes.Length && clothSubmeshes[s]) continue;
+                if (!clothRetarget.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out _)) continue;
+                var mat = materials[s];
+                if (mat == null || !mat.HasProperty("_AlphaThreshold") || mat.GetFloat("_AlphaThreshold") <= 0.05f)
+                    continue;
+
+                var tris = source.GetTriangles(s);
+                if (tris.Length < 3) continue;
+
+                float minY = float.MaxValue, maxY = float.MinValue, maxZ = float.MinValue, maxAbsX = 0f;
+                int uniqueTop = 0;
+                var seen = new HashSet<int>();
+                for (int ti = 0; ti < tris.Length; ti++)
+                {
+                    int vi = tris[ti];
+                    if ((uint)vi >= (uint)vCount || !seen.Add(vi)) continue;
+                    Vector3 p = verts[vi];
+                    if (p.y < minY) minY = p.y;
+                    if (p.y > maxY) maxY = p.y;
+                    if (p.z > maxZ) maxZ = p.z;
+                    float ax = Mathf.Abs(p.x);
+                    if (ax > maxAbsX) maxAbsX = ax;
+                    if (p.y <= globalMinY + 2.3f) uniqueTop++;
+                }
+
+                if (uniqueTop < 24 || minY > globalMinY + 2.6f) continue;
+                if (seen.Count < 140 && (maxY - minY) < 0.65f && maxZ < -1.0f && maxAbsX < 0.75f) continue;
+                found.Add(s);
+            }
+            return found.Count > 0 ? found.ToArray() : Array.Empty<int>();
+        }
+
+        /// <summary>
         /// Lane B198: partitions qualifying hair submeshes into welded connected strand components, identifies each
         /// strand's scalp-attached root vertices (exact opaque-head contact, bone-seam boundaries, skull-base radial
         /// fans, and curved multi-bin root edges), and computes per-vertex geodesic quadratic cantilever weights

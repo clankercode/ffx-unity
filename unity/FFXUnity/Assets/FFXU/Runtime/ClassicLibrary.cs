@@ -219,6 +219,57 @@ namespace FFXU.Runtime
             public void SetLogger(ICodeLogger logger) { }
         }
 
+        private sealed class NoopTextureLoader : ImportAddonInstance, ITextureImageLoader
+        {
+            public override bool SupportsGltfExtension(string extensionName) => false;
+            public override void Inject(GltfImportBase gltfImport) { }
+            public override void Inject(IInstantiator instantiator) { }
+            public override void Dispose() { }
+            public bool IsAbleToLoad(GLTFast.Schema.TextureBase texture, out int imageIndex)
+            {
+                imageIndex = texture.source;
+                return true;
+            }
+            public bool IsAbleToLoad(ReadOnlySpan<byte> data) => true;
+            public Task<ImageResult> LoadImage(
+                NativeArray<byte>.ReadOnly data,
+                bool linear,
+                bool readable,
+                bool generateMipMaps,
+                CancellationToken cancellationToken) => Task.FromResult(ImageResult.Null);
+        }
+
+        /// <summary>
+        /// Lane B230: loads a cached GLB through the player's own <see cref="GltfImport"/> and <see cref="Asset"/>
+        /// pipeline without decoding embedded PNGs, so EditMode tests see the player's renderer split and materials.
+        /// </summary>
+        internal static async Task<Asset?> LoadForTestAsync(string path, string kind, string name, CancellationToken cancel)
+        {
+            GltfImport? import = null;
+            try
+            {
+                var extras = GltfExtras.Read(path);
+                import = new GltfImport(deferAgent: new UninterruptedDeferAgent(), materialGenerator: NoopMaterialGenerator.Instance);
+                import.AddImportAddonInstance(new NoopTextureLoader());
+                var settings = new ImportSettings
+                {
+                    NodeNameMethod = NameImportMethod.Original,
+                    GenerateMipMaps = false,
+                };
+                if (!await import.LoadGltfBinary(File.ReadAllBytes(path), new Uri(path), settings, cancel))
+                {
+                    import.Dispose();
+                    return null;
+                }
+                return new Asset(import, extras, kind, name, null);
+            }
+            catch
+            {
+                import?.Dispose();
+                throw;
+            }
+        }
+
         private readonly struct DecodedImage
         {
             internal readonly int Width, Height;
@@ -319,10 +370,10 @@ namespace FFXU.Runtime
 
         internal sealed class Asset : IDisposable
         {
-            private readonly GltfImport _import;
+            private readonly GltfImport? _import;
             private readonly GltfExtras _extras;
             private readonly string _kind, _name;
-            private readonly TextureFetcher _fetch;
+            private readonly TextureFetcher? _fetch;
             private readonly Dictionary<(int, long), UnityEngine.Material> _materials = new();
             // lane B225: per glTF material its rank among the model's cards (blended soft-edge materials), -1 when none
             private int[]? _cardRanks;
@@ -335,8 +386,9 @@ namespace FFXU.Runtime
             private readonly Dictionary<Mesh, (Mesh Mesh, Looks.Hair.PartyHairMeshInfo? Info)> _hairMeshes = new();
             private readonly CancellationTokenSource _assetCancel = new();
             private bool _disposed;
-            internal Asset(GltfImport import, GltfExtras extras, string kind, string name, TextureFetcher fetch)
+            internal Asset(GltfImport? import, GltfExtras extras, string kind, string name, TextureFetcher? fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
+            internal Asset(GltfExtras extras, string kind, string name) : this(null, extras, kind, name, null) { }
 
             /// <summary>
             /// Lane B225: the model's cards ranked in model order, each after the one before it in the draw order
@@ -365,7 +417,7 @@ namespace FFXU.Runtime
             /// </summary>
             private readonly Dictionary<int, UnityEngine.Material> _hairCopies = new();
 
-            private UnityEngine.Material MaterialFor(int index, long order)
+            internal UnityEngine.Material MaterialFor(int index, long order)
             {
                 if (_kind != "map") order = 0;
                 if (_materials.TryGetValue((index, order), out var m)) return m;
@@ -373,7 +425,7 @@ namespace FFXU.Runtime
                 bool hair = _hairMaterials.Contains(index);
                 var x = valid ? _extras.Materials[index] : new MaterialExtras();
                 int texIndex = valid && index < _extras.BaseTextures.Length ? _extras.BaseTextures[index] : -1;
-                var tex = texIndex >= 0 ? _import.GetTexture(texIndex) : null;
+                var tex = texIndex >= 0 ? _import?.GetTexture(texIndex) : null;
                 int rank = -1, cards = 0;
                 if (_kind == "chr") rank = CardRank(index, out cards);
                 m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d", rank, cards);
@@ -383,14 +435,19 @@ namespace FFXU.Runtime
                 Looks.ShadowSettings.Material(m, _kind, valid && ClassicMaterials.IsOrderedCard(x));
                 // lane B227: a material only hair draws with stops casting as a whole, opaque submeshes too
                 if (hair && !Looks.ShadowSettings.CastsCard(true, true)) m.SetShaderPassEnabled("ShadowCaster", false);
-                if (ClassicMaterials.IsWater(x)) _fetch.BindWater(m, x, _name);
+                if (ClassicMaterials.IsWater(x)) _fetch?.BindWater(m, x, _name);
                 return _materials[(index, order)] = m;
             }
 
-            /// <summary>Lane B19: adds the materials made so far for glTF material <paramref name="index"/> (a 3D map has one per render order).</summary>
+            /// <summary>
+            /// Lane B19 / B230: adds the materials made so far for glTF material <paramref name="index"/> (a 3D map has
+            /// one per render order; a shared character material whose hair submeshes took <see cref="HairCopy"/> adds
+            /// that copy too so texture animations drive both).
+            /// </summary>
             internal void MaterialsOf(int index, List<UnityEngine.Material> into)
             {
                 foreach (var made in _materials) if (made.Key.Item1 == index) into.Add(made.Value);
+                if (_hairCopies.TryGetValue(index, out var hairCopy)) into.Add(hairCopy);
             }
 
             internal async Task<Instance?> Instantiate(
@@ -399,6 +456,7 @@ namespace FFXU.Runtime
                 bool drapeCloth = false,
                 ClothRetargetMap? clothRetarget = null)
             {
+                if (_import == null) return null;
                 var root = new GameObject(_kind + " " + _name);
                 root.SetActive(false);
                 root.transform.SetParent(parent, false);
@@ -479,7 +537,7 @@ namespace FFXU.Runtime
                 catch (OperationCanceledException) { }
                 catch (Exception e) { Debug.LogError($"ffx: cannot instantiate classic {_name}: {e.Message}"); }
                 result.DisposeCloth();
-                UnityEngine.Object.Destroy(root);
+                CoreUtils.Destroy(root);
                 return null;
             }
 
@@ -518,6 +576,9 @@ namespace FFXU.Runtime
                 bool allReady = true;
                 instance.HairInfo = null;
                 instance.HairRenderer = null;
+                var partHairSubs = hairProfile != null ? new int[]?[instance.Parts.Count] : null;
+                bool anyHair = false;
+                instance.HairSubmeshesByRenderer?.Clear();
                 for (int i = 0; i < instance.Parts.Count; i++)
                 {
                     var part = instance.Parts[i];
@@ -543,13 +604,19 @@ namespace FFXU.Runtime
                     {
                         Looks.Hair.PartyHairMeshInfo? hairInfo = null;
                         if (hairProfile != null)
+                        {
                             target = GetOrCreateHairWeighted(target, smr.sharedMaterials, part.ClothSubmeshes, hairProfile, out hairInfo);
-                            if (hairInfo != null)
+                            var displacedHair = Looks.Hair.PartyHairMeshPrep.FindDisplacedHairSubmeshes(
+                                target, smr.sharedMaterials, part.ClothSubmeshes,
+                                part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget);
+                            var combined = CombineHairSubmeshes(hairInfo?.HairSubmeshes, displacedHair);
+                            if (combined.Length > 0)
                             {
-                                // lane B227: hair stops casting, the whole material when only hair draws with it
-                                MarkHairMaterials(hairInfo.HairSubmeshes, part.MaterialIndices);
-                                StopHairCasting(smr, hairInfo.HairSubmeshes, part.MaterialIndices);
+                                partHairSubs![i] = combined;
+                                (instance.HairSubmeshesByRenderer ??= new Dictionary<Renderer, int[]>())[smr] = combined;
+                                anyHair = true;
                             }
+                        }
                         // Merge B185 + B188: the hair driver only binds a renderer whose swap to the weighted mesh landed.
                         if (SwapSkinnedMesh(smr, target) && hairInfo != null
                             && (instance.HairInfo == null || hairInfo.WeightedVertices > instance.HairInfo.WeightedVertices))
@@ -563,6 +630,7 @@ namespace FFXU.Runtime
                         if (target != null && !ReferenceEquals(mf.sharedMesh, target)) mf.sharedMesh = target;
                     }
                 }
+                if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs!);
                 instance.AppliedSmooth = wantSmooth && allReady;
                 return allReady;
             }
@@ -702,18 +770,60 @@ namespace FFXU.Runtime
                 return weighted;
             }
 
+            private static int[] CombineHairSubmeshes(int[]? a, int[]? b)
+            {
+                if (a == null || a.Length == 0) return b ?? Array.Empty<int>();
+                if (b == null || b.Length == 0) return a;
+                var set = new List<int>(a.Length + b.Length);
+                for (int i = 0; i < a.Length; i++) if (!set.Contains(a[i])) set.Add(a[i]);
+                for (int i = 0; i < b.Length; i++) if (!set.Contains(b[i])) set.Add(b[i]);
+                set.Sort();
+                return set.ToArray();
+            }
+
             /// <summary>
-            /// Lane B227: the materials that only hair submeshes draw with stop casting (<see cref="Looks.ShadowSettings.CastsCard"/>):
-            /// their cards are 96-100 % hair (the rest eyelashes and shards), and a hair card's shadow fell on the hair
-            /// under it. Hair is known per submesh, materials are cached per glTF material index and shared by every
-            /// instance of the model, field and battle, so the ones built before the hair was analysed are changed here.
-            /// A material that another submesh of the renderer draws with too is left alone (see
-            /// <see cref="StopHairCasting(SkinnedMeshRenderer, int[], int[])"/>). Returns whether a material is new.
+            /// Lane B227 / B230: stops hair submeshes from casting across all renderers of the model. Hair-only
+            /// materials are determined across every part of the model (per asset, not per renderer), so a hair
+            /// material also drawn by a non-hair submesh on another renderer stays casting for that renderer and
+            /// hair slots take <see cref="HairCopy"/> instead.
             /// </summary>
-            private bool MarkHairMaterials(int[] submeshes, int[] materialIndices)
+            internal void ApplyHairCasting(List<Part> parts, int[]?[] partHairSubmeshes)
+            {
+                int count = parts.Count;
+                var indexSpecs = new (int[] Submeshes, int[] MaterialIndices)[count];
+                var matSpecs = new (UnityEngine.Material[] Materials, int[] Submeshes, int[] MaterialIndices)[count];
+                for (int i = 0; i < count; i++)
+                {
+                    var p = parts[i];
+                    var subs = partHairSubmeshes[i] ?? Array.Empty<int>();
+                    indexSpecs[i] = (subs, p.MaterialIndices);
+                    var mats = p.Renderer != null ? p.Renderer.sharedMaterials : Array.Empty<UnityEngine.Material>();
+                    matSpecs[i] = (mats, subs, p.MaterialIndices);
+                }
+                MarkHairMaterials(indexSpecs);
+                var replaced = new bool[count];
+                if (StopHairCasting(matSpecs, HairCopy, replaced, out _))
+                {
+                    for (int i = 0; i < count; i++)
+                        if (replaced[i] && parts[i].Renderer != null)
+                            parts[i].Renderer.sharedMaterials = matSpecs[i].Materials;
+                }
+            }
+
+            /// <summary>
+            /// Lane B227 / B230: the materials that only hair submeshes draw with across all renderers of the model
+            /// stop casting (<see cref="Looks.ShadowSettings.CastsCard"/>): their cards are 96-100 % hair (the rest
+            /// eyelashes and shards), and a hair card's shadow fell on the hair under it. Hair is known per submesh,
+            /// materials are cached per glTF material index and shared by every instance of the model, field and battle,
+            /// so the ones built before the hair was analysed are changed here. A material that any non-hair submesh of
+            /// any renderer of the model draws with too is left alone (see
+            /// <see cref="StopHairCasting(IReadOnlyList{ValueTuple{UnityEngine.Material[], int[], int[]}}, Func{int, UnityEngine.Material?}, bool[], out int)"/>).
+            /// Returns whether a material is new.
+            /// </summary>
+            private bool MarkHairMaterials(IReadOnlyList<(int[] Submeshes, int[] MaterialIndices)> parts)
             {
                 bool added = false;
-                foreach (int material in HairOnlyMaterialsOf(submeshes, materialIndices)) added |= _hairMaterials.Add(material);
+                foreach (int material in HairOnlyMaterialsOf(parts)) added |= _hairMaterials.Add(material);
                 if (!added || Looks.ShadowSettings.CastsCard(true, true)) return added;
                 foreach (var kv in _materials)
                 {
@@ -723,52 +833,88 @@ namespace FFXU.Runtime
             }
 
             /// <summary>
-            /// Lane B227: the hair submeshes of one renderer stop casting, the instance's own material copies included:
-            /// cloth views take copies of some submeshes when the renderer is built, before the hair is analysed, and on
-            /// the swapped high-detail models some of them are hair (Wakka c105, Lulu c106). A material that a non-hair
-            /// submesh of the same renderer draws with too (standard Tidus's submesh 4, Auron's 1 and 16, Lulu's 1) keeps
-            /// casting for that submesh: the hair submeshes get <see cref="HairCopy"/> instead.
-            /// </summary>
-            private void StopHairCasting(SkinnedMeshRenderer smr, int[] submeshes, int[] materialIndices)
-            {
-                var materials = smr.sharedMaterials;
-                if (StopHairCasting(materials, submeshes, materialIndices, HairCopy, out _)) smr.sharedMaterials = materials;
-            }
-
-            /// <summary>
-            /// Lane B227: the slot rule behind the renderer method. In <paramref name="materials"/> (changed in place) every
-            /// hair submesh's material loses its shadow caster, unless a non-hair submesh draws with the same material: then
-            /// <paramref name="hairCopy"/> is asked for the hair submeshes' own copy of that material (by glTF material
-            /// index; null leaves the slot casting and counts it in <paramref name="casting"/>). Returns whether a slot was
-            /// replaced.
+            /// Lane B227: single-renderer slot rule convenience overload delegating to the model-wide
+            /// <see cref="StopHairCasting(IReadOnlyList{ValueTuple{UnityEngine.Material[], int[], int[]}}, Func{int, UnityEngine.Material?}, bool[], out int)"/>.
             /// </summary>
             internal static bool StopHairCasting(
                 UnityEngine.Material[] materials, int[] submeshes, int[] materialIndices,
-                Func<int, UnityEngine.Material?> hairCopy, out int casting)
+                Func<int, UnityEngine.Material?> hairCopy, out int casting) =>
+                StopHairCasting(new[] { (materials, submeshes, materialIndices) }, hairCopy, null, out casting);
+
+            /// <summary>
+            /// Lane B227 / B230: the slot rule across all renderers of one model. In each part's <c>Materials</c>
+            /// (changed in place) every hair submesh's material loses its shadow caster, unless any non-hair submesh on
+            /// any renderer of the model draws with that same material or glTF material index: then
+            /// <paramref name="hairCopy"/> is asked for the hair submeshes' own copy of that material (by glTF material
+            /// index; null leaves the slot casting and counts it in <paramref name="casting"/>). Returns whether any
+            /// slot on any renderer was replaced, and sets <paramref name="replacedParts"/>[p] for each changed part.
+            /// </summary>
+            internal static bool StopHairCasting(
+                IReadOnlyList<(UnityEngine.Material[] Materials, int[] Submeshes, int[] MaterialIndices)> parts,
+                Func<int, UnityEngine.Material?> hairCopy,
+                bool[]? replacedParts,
+                out int casting)
             {
                 casting = 0;
                 if (Looks.ShadowSettings.CastsCard(true, true)) return false;
-                int slots = materials.Length;
-                var hair = new bool[slots];
-                foreach (int submesh in submeshes) if ((uint)submesh < (uint)slots) hair[submesh] = true;
-                bool replaced = false;
-                for (int i = 0; i < slots; i++)
+
+                var nonHairMats = new HashSet<UnityEngine.Material>();
+                var nonHairIndices = new HashSet<int>();
+                var partHairFlags = new bool[parts.Count][];
+                for (int p = 0; p < parts.Count; p++)
                 {
-                    var m = materials[i];
-                    if (!hair[i] || m == null) continue;
-                    bool shared = false;
-                    for (int j = 0; j < slots && !shared; j++) shared = !hair[j] && materials[j] == m;
-                    if (shared)
+                    var (materials, submeshes, materialIndices) = parts[p];
+                    int slots = materials.Length;
+                    var hair = new bool[slots];
+                    foreach (int submesh in submeshes) if ((uint)submesh < (uint)slots) hair[submesh] = true;
+                    partHairFlags[p] = hair;
+                    for (int j = 0; j < slots; j++)
                     {
-                        int index = (uint)i < (uint)materialIndices.Length ? materialIndices[i] : -1;
-                        var copy = index >= 0 ? hairCopy(index) : null;
-                        if (copy == null) { casting++; continue; }
-                        materials[i] = copy;
-                        replaced = true;
+                        if (hair[j]) continue;
+                        if (materials[j] != null) nonHairMats.Add(materials[j]);
+                        if ((uint)j < (uint)materialIndices.Length && materialIndices[j] >= 0)
+                            nonHairIndices.Add(materialIndices[j]);
                     }
-                    materials[i].SetShaderPassEnabled("ShadowCaster", false);
+                    // Also guard non-hair submeshes whose materialIndices extend beyond materials.Length.
+                    for (int j = slots; j < materialIndices.Length; j++)
+                    {
+                        if (materialIndices[j] >= 0 && Array.IndexOf(submeshes, j) < 0)
+                            nonHairIndices.Add(materialIndices[j]);
+                    }
                 }
-                return replaced;
+
+                bool anyReplaced = false;
+                for (int p = 0; p < parts.Count; p++)
+                {
+                    var (materials, submeshes, materialIndices) = parts[p];
+                    if (submeshes.Length == 0) continue;
+                    var hair = partHairFlags[p];
+                    bool partReplaced = false;
+                    for (int i = 0; i < materials.Length; i++)
+                    {
+                        var m = materials[i];
+                        if (!hair[i] || m == null) continue;
+                        int index = (uint)i < (uint)materialIndices.Length ? materialIndices[i] : -1;
+                        bool shared = nonHairMats.Contains(m) || (index >= 0 && nonHairIndices.Contains(index));
+                        if (shared)
+                        {
+                            var copy = index >= 0 ? hairCopy(index) : null;
+                            if (copy == null) { casting++; continue; }
+                            if (!ReferenceEquals(m, copy))
+                            {
+                                materials[i] = copy;
+                                partReplaced = true;
+                            }
+                        }
+                        materials[i].SetShaderPassEnabled("ShadowCaster", false);
+                    }
+                    if (partReplaced)
+                    {
+                        anyReplaced = true;
+                        if (replacedParts != null && p < replacedParts.Length) replacedParts[p] = true;
+                    }
+                }
+                return anyReplaced;
             }
 
             /// <summary>
@@ -776,7 +922,7 @@ namespace FFXU.Runtime
             /// non-hair submeshes, with its shadow caster off. Hair is prepared for characters only, whose materials are
             /// cached with render order 0 (<see cref="MaterialFor"/>).
             /// </summary>
-            private UnityEngine.Material HairCopy(int index)
+            internal UnityEngine.Material HairCopy(int index)
             {
                 if (_hairCopies.TryGetValue(index, out var copy)) return copy;
                 copy = new UnityEngine.Material(MaterialFor(index, 0));
@@ -785,25 +931,41 @@ namespace FFXU.Runtime
             }
 
             /// <summary>
-            /// Lane B227: the glTF materials that hair submeshes draw with and no other submesh of the same renderer does
-            /// (standard Tidus's submesh 4 draws with the material of his hair submeshes, so switching that material would
-            /// have stopped its shadow with the hair's).
+            /// Lane B227 / B230: the glTF materials that hair submeshes draw with and no non-hair submesh on any
+            /// renderer of the model does (standard Tidus's submesh 4 draws with the material of his hair submeshes, so
+            /// switching that material would have stopped its shadow with the hair's; checking all renderers of the
+            /// model guards a hair material shared with another renderer too).
             /// </summary>
-            internal static int[] HairOnlyMaterialsOf(int[] submeshes, int[] materialIndices)
+            internal static int[] HairOnlyMaterialsOf(IReadOnlyList<(int[] Submeshes, int[] MaterialIndices)> parts)
             {
-                var result = new List<int>(submeshes.Length);
-                foreach (int submesh in submeshes)
+                var nonHair = new HashSet<int>();
+                for (int p = 0; p < parts.Count; p++)
                 {
-                    if ((uint)submesh >= (uint)materialIndices.Length) continue;
-                    int material = materialIndices[submesh];
-                    if (material < 0 || result.Contains(material)) continue;
-                    bool other = false;
-                    for (int i = 0; i < materialIndices.Length && !other; i++)
-                        other = materialIndices[i] == material && Array.IndexOf(submeshes, i) < 0;
-                    if (!other) result.Add(material);
+                    var (submeshes, materialIndices) = parts[p];
+                    for (int i = 0; i < materialIndices.Length; i++)
+                    {
+                        int mat = materialIndices[i];
+                        if (mat >= 0 && Array.IndexOf(submeshes, i) < 0) nonHair.Add(mat);
+                    }
+                }
+                var result = new List<int>();
+                for (int p = 0; p < parts.Count; p++)
+                {
+                    var (submeshes, materialIndices) = parts[p];
+                    foreach (int submesh in submeshes)
+                    {
+                        if ((uint)submesh >= (uint)materialIndices.Length) continue;
+                        int material = materialIndices[submesh];
+                        if (material < 0 || nonHair.Contains(material) || result.Contains(material)) continue;
+                        result.Add(material);
+                    }
                 }
                 return result.ToArray();
             }
+
+            /// <summary>Single-renderer convenience overload of <see cref="HairOnlyMaterialsOf(IReadOnlyList{ValueTuple{int[], int[]}})"/>.</summary>
+            internal static int[] HairOnlyMaterialsOf(int[] submeshes, int[] materialIndices) =>
+                HairOnlyMaterialsOf(new[] { (submeshes, materialIndices) });
 
             public void Dispose()
             {
@@ -813,19 +975,19 @@ namespace FFXU.Runtime
                 _smoothingTasks.Clear();
                 foreach (var pair in _hairMeshes)
                     if (pair.Value.Mesh != null && !ReferenceEquals(pair.Value.Mesh, pair.Key))
-                        UnityEngine.Object.Destroy(pair.Value.Mesh);
+                        CoreUtils.Destroy(pair.Value.Mesh);
                 _hairMeshes.Clear();
                 foreach (var pair in _drapedMeshes)
                     if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
-                        UnityEngine.Object.Destroy(pair.Value);
+                        CoreUtils.Destroy(pair.Value);
                 _drapedMeshes.Clear();
                 foreach (var pair in _smoothedMeshes)
                     if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
-                        UnityEngine.Object.Destroy(pair.Value);
+                        CoreUtils.Destroy(pair.Value);
                 _smoothedMeshes.Clear();
-                foreach (var m in _materials.Values) UnityEngine.Object.Destroy(m);
-                foreach (var m in _hairCopies.Values) UnityEngine.Object.Destroy(m);
-                _import.Dispose();
+                foreach (var m in _materials.Values) CoreUtils.Destroy(m);
+                foreach (var m in _hairCopies.Values) CoreUtils.Destroy(m);
+                _import?.Dispose();
             }
         }
         internal sealed class Instance
@@ -840,6 +1002,8 @@ namespace FFXU.Runtime
             // lane B185 (hair): prepared party hair metadata and target renderer (null on non-party / ClassicOnly).
             internal Looks.Hair.PartyHairMeshInfo? HairInfo;
             internal SkinnedMeshRenderer? HairRenderer;
+            // lane B230: all non-casting hair card submeshes per renderer (including cloth-displaced HD hair cards).
+            internal Dictionary<Renderer, int[]>? HairSubmeshesByRenderer;
             // lane B120 (clear-gaps): far-scenery bottom-rim skirt renderers and owned meshes
             internal readonly List<Renderer> Skirts = new();
             internal readonly List<Mesh> SkirtMeshes = new();

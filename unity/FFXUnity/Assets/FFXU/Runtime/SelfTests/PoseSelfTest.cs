@@ -603,7 +603,11 @@ namespace FFXU.Runtime
                     // lane B227: the hair submeshes say so and print their real cast state (the material's caster pass and
                     // the renderer's mode); the run fails when a hair submesh still casts
                     bool rendererCasts = part.Renderer.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.On;
-                    int[]? hairSubs = ReferenceEquals(model.HairRenderer, part.Renderer) && model.HairInfo != null ? model.HairInfo.HairSubmeshes : null;
+                    int[]? hairSubs = null;
+                    if (model.HairSubmeshesByRenderer != null && model.HairSubmeshesByRenderer.TryGetValue(part.Renderer, out var byRenderer))
+                        hairSubs = byRenderer;
+                    else if (ReferenceEquals(model.HairRenderer, part.Renderer) && model.HairInfo != null)
+                        hairSubs = model.HairInfo.HairSubmeshes;
                     var materials = part.Renderer.sharedMaterials;
                     for (int i = 0; i < materials.Length; i++)
                     {
