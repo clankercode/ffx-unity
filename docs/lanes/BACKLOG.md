@@ -825,6 +825,9 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   Follow-ups: `native.sh clippy` lints ffx-unity-core only (ffx-import has ~10 warnings); `native/README.md` still
   says `env -u FFX_GAME_DIR`. → **lane B233 `import-clippy`** (agy Gemini 4 Neon; brief
   `docs/lanes/briefs/B233-import-clippy.md`).
+  **Landed 0cf1fbfbb** (B233; agy Neon lane + agy Neon review: land, no fixes). `tools/native.sh clippy` lints
+  ffx-unity-core, ffx-import and ffx-state-cs in one call; the 13 ffx-import warnings fixed with no `allow`;
+  `native/README.md` shows `FFX_GAME_DIR=""`. Native 612/0/4 with the game, 48 skipped without.
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).
