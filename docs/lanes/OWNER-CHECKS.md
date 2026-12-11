@@ -1709,6 +1709,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      ... refused`, then `quitting over NAME`. Outside a movie, quitting is as before.
      Result:
 
+221. **No black window at a movie while the machine is busy** (B235 pool-black, 54aee4e6a). Load a save that opens
+     with a movie, or walk into a room that starts one, ideally while the machine is busy (a build or a game
+     running beside it): the movie picture (or its dark card, if the file is slow) should show at once, not a black
+     window for many seconds. Room loads should feel no slower than before.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

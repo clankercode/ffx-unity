@@ -825,6 +825,15 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   signal exists to cut it short (B229's quit is all C#). (j) closed by evidence: no lock inside a block, only a
   kernel D-state read can stall there, and the movie watch already sees progress stop. 3 thread tests, 20/20 runs.
   (l) → **lane B235 `pool-black`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B235-pool-black.md`).
+  **Landed 54aee4e6a (B235; agy Neon lane + agy Neon high review: land, 2 fixes: FrameWorkers no longer
+  completes a running job on cancel and shuts down on domain unload; xleft.sh trap waits for the player, x11-grab
+  guards).** The window itself was black, not only the capture: room loads queued behind the filled .NET pool
+  (15 s hold timeout) and the boot curtain covered the movie. Frame and reveal work now runs on `FrameWorkers`
+  (2-4 own threads, 12 call sites), the curtain and loading screen yield to a showing movie; pool runs show the
+  movie at +1 s, room read 0.24 s filled / 0.28 s plain; full EditMode 2978/0/19, sweep 3/3. New: `xleft.sh shot`
+  grabs a run's own window from outside (X11). Owner check 221.
+  Quit codes: ~110 raw `Application.Quit` lose their code over a movie (B229 review) → **lane B236 `quit-codes`**
+  (agy Gemini 4 Neon; brief `docs/lanes/briefs/B236-quit-codes.md`).
   (i) → **lane B232 `import-tests`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B232-import-tests.md`).
   **Landed 62765a78f** (B232; agy Neon lane + agy Neon review: land, 2 fixes: `--test NAME` routing checked
   (unknown or duplicate names refused, exit 2), the skip file removed on exit). `tools/native.sh test` now runs
