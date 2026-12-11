@@ -84,5 +84,53 @@ namespace FFXU.Tests
             Assert.That(PoseSelfTest.CloseUpWaits(false, 5.0, ref since), Is.False, "a clear screen never waits");
             Assert.That(since, Is.EqualTo(37.0), "the first sight is kept for the log line");
         }
+
+        [Test]
+        public void ACoverOutlastingTheWatchWaitsWithinTheBoundAndThenFailsInsteadOfPassingWithoutACloseUp()
+        {
+            // Lane B230 (e): before this fix Watch ended as PASS as soon as now - _entered > _watch without checking
+            // _closeUpWait or _closing, so a cover outlasting the watch silently passed without taking a close-up.
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(false, false, false, true, false, true, now: 5.0, waitStart: 1.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.Continue),
+                "watch still running");
+
+            // Cover still up after watch elapsed, within the 20 s wait bound -> wait for it to clear.
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(true, false, false, true, false, true, now: 7.0, waitStart: 1.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.Wait),
+                "waits past watch end while cover is within 20 s bound");
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(true, false, false, true, false, true, now: 20.9, waitStart: 1.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.Wait),
+                "still waits just before the 20 s bound");
+
+            // Cover outlasted both the watch and the 20 s bound without a close-up -> FAIL (never PASS).
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(true, false, false, true, false, true, now: 21.0, waitStart: 1.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.FailCover),
+                "fails once the cover outlasts the 20 s bound");
+
+            // If the cover clears before the bound expires, Watch waits so TryCloseUp can fire, waits while _closing,
+            // and then passes once the close-up finishes.
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(true, false, false, true, false, false, now: 8.0, waitStart: 1.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.Wait),
+                "waits on the frame the cover clears so TryCloseUp runs");
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(true, false, true, false, true, false, now: 8.1, waitStart: -1.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.Wait),
+                "waits while CloseUpShots coroutine is running");
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(true, false, false, false, true, false, now: 8.5, waitStart: -1.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.Pass),
+                "passes once the close-up has finished");
+
+            // A run that already took a close-up earlier in the watch passes when the watch ends.
+            Assert.That(
+                PoseSelfTest.EvaluateWatchEnd(true, false, false, true, true, true, now: 7.0, waitStart: 6.0),
+                Is.EqualTo(PoseSelfTest.WatchEndOutcome.Pass),
+                "does not fail on a later fade when a close-up was already taken");
+        }
     }
 }
