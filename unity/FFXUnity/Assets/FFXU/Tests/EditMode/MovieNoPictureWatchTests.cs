@@ -1072,7 +1072,49 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.IsFailVerdict(""), Is.False);
             Assert.That(MovieView.IsFailVerdict("ffx selftest failed"), Is.False);
             Assert.That(MovieView.IsFailVerdict("ffx selftest: failed (x)"), Is.False);
-            Assert.That(MovieView.IsFailVerdict("FFX SELFTEST: FAIL (x)"), Is.False, "the verdicts are lower case");
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: Fail (x)"), Is.False, "a verdict is upper case");
+            Assert.That(MovieView.IsFailVerdict("ffx selftest: FAILED (x)"), Is.False, "and on its own");
+            Assert.That(MovieView.IsFailVerdict("FFXU SELFTEST first-run FAIL (x)"), Is.True, "the player's other name, in upper case");
+        }
+
+        [Test]
+        public void AFailingVerdictIsKnownByItsWordsWhateverTheCheckCallsItself()
+        {
+            // lane B229's review: the rule knew one spelling (ffx selftest: FAIL), and 53 of the 107 files that keep a raw
+            // Application.Quit write their failing verdict another way: these are the checks' own forms
+            string[] failing =
+            {
+                "ffx selftest room-warp FAIL: map 12 refused",
+                "ffx selftest: msg-skip FAIL: 3 of 9 held",
+                "ffx selftest kernel-text-editor: FAIL (a pin was not bounded)",
+                "ffx selftest blitz: FAIL (why)",
+                "ffx selftest model-closeups: FAIL (why)",
+                "ffx selftest operations-layout: FAIL 3 rows",
+                "ffx map: FAIL (why)",
+                "ffx click-move FAIL: Tidus stood still",
+                "ffx pc-menu bench: FAIL (p99 9.4 ms)",
+                "ffx alloc-counter: planted-check FAIL (1,968 B)",
+                "ffx sandbox: FAIL (note)",
+                "FFXU ssao self-test: FAIL (why)",
+                "FFXU SELFTEST first-run FAIL (why)",
+                "ffx fx: 2 checks\n  FAIL: a burst was not drawn\nFAIL (note)",
+                "ffx selftest: FAIL (a report)\n  FAIL: timed out entering battle (in a room)",
+            };
+            foreach (string line in failing) Assert.That(MovieView.IsFailVerdict(line), Is.True, line);
+            // passing lines pass whatever they say after their verdict: a picture named for a failing one, a summary
+            string[] passing =
+            {
+                "ffx selftest room-warp PASS: 12 maps",
+                "ffx selftest: msg-skip PASS: 9 of 9 held",
+                "ffx selftest overdrive: PASS (pictures in /tmp/gear-od-FAIL-Remastered.png)",
+                "ffx selftest: PASS (3 PASS, 0 FAIL)",
+                "ffx census: PASS 329 FAIL 0",
+                "ffx fx: 2 checks\n  OK: every burst drawn\nPASS (note)",
+                "ffx: movies: quit asked from outside (close): refused: a movie's decoder is busy (a failing self-test line was logged: no)",
+            };
+            foreach (string line in passing) Assert.That(MovieView.IsFailVerdict(line), Is.False, line);
+            Assert.That(MovieView.IsFailVerdict("FAIL: room never changed (another tool's line)"), Is.False, "not the player's line");
+            Assert.That(MovieView.IsFailVerdict(null), Is.False);
         }
 
         [Test]

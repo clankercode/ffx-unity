@@ -2019,21 +2019,51 @@ namespace FFXU.Runtime.Media
         /// <summary>
         /// Lane B229: the exit code of a quit the hook began (<see cref="WantsToQuit"/>) names: 1 when the run logged a
         /// failing self-test line (<see cref="IsFailVerdict"/>, <see cref="_runFailed"/>), else 0. A window's close and a stop
-        /// signal name no code, and the player ends with 0, as before this lane. A script's raw
+        /// signal name no code: the player ends with 0, as before this lane, unless a check had failed. A script's raw
         /// <see cref="Application.Quit"/>, a self-test's own end, is raised off the script's stack: when the hook refuses it
         /// over a movie and begins the quit again, the code it asked for is gone (the lane's run on the Linux player asked 1
-        /// and <see cref="Environment.ExitCode"/> read 0 in the hook; the player ended with 0). Every self-test logs its
-        /// verdict before it quits, so a failing one still ends with 1. The self-tests that can run over a movie end through
+        /// and <see cref="Environment.ExitCode"/> read 0 in the hook; the player ended with 0). A raw quit is worth its verdict
+        /// line alone, then: a failing check that logged it first (<see cref="IsFailVerdict"/>) still ends with 1, and one that
+        /// ends without logging it (a watchdog, a crash) with 0. The self-tests that can run over a movie end through
         /// <see cref="SelfTestExit.Quit"/>, which keeps the code it was given.
         /// </summary>
         internal static int OutsideExitCode(bool failed) => failed ? 1 : 0;
 
-        /// <summary>Whether a logged line is a failing self-test's verdict: it contains <c>ffx selftest: FAIL</c> (as
-        /// <c>ffx selftest: FAIL (the check's name: why)</c>, logged as an error or a message).</summary>
-        internal static bool IsFailVerdict(string message) => message.IndexOf("ffx selftest: FAIL", StringComparison.Ordinal) >= 0;
+        /// <summary>
+        /// Lane B229: whether what was logged is a failing self-test's verdict: a message that names the player (<c>ffx</c>,
+        /// whatever its case: <c>ffx</c>, <c>FFXU</c>) and whose first verdict word is <c>FAIL</c>, on its own and in upper
+        /// case (<see cref="OwnWord"/>). The lane knew one spelling (<c>ffx selftest: FAIL (the check's name: why)</c>); its
+        /// review counted 53 of the 107 files that keep a raw <see cref="Application.Quit"/> writing theirs another way
+        /// (<c>ffx selftest room-warp FAIL: ...</c>, <c>ffx selftest: msg-skip FAIL: ...</c>, <c>ffx map: FAIL (...)</c>,
+        /// <c>FFXU ssao self-test: FAIL (...)</c>), so a message is judged by its words. A message whose first verdict word
+        /// is <c>PASS</c> passes whatever it says after it, and one with no verdict word in upper case is none (<c>failed</c>
+        /// is not a verdict).
+        /// </summary>
+        internal static bool IsFailVerdict(string message)
+        {
+            // most lines end here: no FAIL in them, or not the player's line
+            if (message == null || message.IndexOf("FAIL", StringComparison.Ordinal) < 0
+                || message.IndexOf("ffx", StringComparison.OrdinalIgnoreCase) < 0) return false;
+            int pass = OwnWord(message, "PASS"), fail = OwnWord(message, "FAIL");
+            return fail >= 0 && (pass < 0 || fail < pass);
+        }
+
+        /// <summary>Where <paramref name="word"/> first stands on its own in <paramref name="message"/> (the characters
+        /// next to it are neither letters, digits nor underscores); -1 when it does not.</summary>
+        private static int OwnWord(string message, string word)
+        {
+            for (int at = message.IndexOf(word, StringComparison.Ordinal); at >= 0; at = message.IndexOf(word, at + 1, StringComparison.Ordinal))
+            {
+                int after = at + word.Length;
+                if ((at == 0 || !IsNameChar(message[at - 1])) && (after == message.Length || !IsNameChar(message[after]))) return at;
+            }
+            return -1;
+        }
+
+        private static bool IsNameChar(char c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
 
         /// <summary>Lane B229: every line the player logs, for the verdicts (<see cref="IsFailVerdict"/>): one ordinal
-        /// search of a short literal per line.</summary>
+        /// search of a short literal per line for most of them (no <c>FAIL</c> in it, or not the player's line).</summary>
         private void OnLogLine(string message, string stack, LogType type)
         {
             if (IsFailVerdict(message)) _runFailed = true;
