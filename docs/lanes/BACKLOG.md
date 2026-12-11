@@ -805,6 +805,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   (j) a native read stuck inside one 64 KiB block holds the watch; (k) the unwatched `ffxu_import_movie` is not
   registered with the watched reads; (l) black window or only black capture while the thread pool is filled.
   (g), (h), (k) → **lane B229 `movie-quit`** (glm-5.4; brief `docs/lanes/briefs/B229-movie-quit.md`).
+  (i) → **lane B232 `import-tests`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B232-import-tests.md`).
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).
