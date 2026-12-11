@@ -144,10 +144,13 @@
   that is black all over is not judged while `--movie-fill-pool` fills the pool, only said.
   `--movie-quit-after-picture=S` (0.1) asks the player to quit S seconds after the movie's picture first showed,
   as the game's own Quit does (`MovieView.Quit`, which the pause menu and the stopped view call): a seek in flight
-  lands first (no other is asked for meanwhile; at most its own 1 s), then a movie that shows is closed and its
+  lands first (no other is asked for meanwhile; at most 3 s after it was asked, `MovieView.QuitSeekMost`: a slow
+  machine's lands late, lane B229), then a movie that shows is closed and its
   decoder stopped, and the player quits on the next frame. A seek that did not land in its own 1 s is still in flight
   at that stop, and the player then quits 0.25 s after it (the lane's runs: stopped so and quit on the next frame,
-  0 of 4 ended; 0.25 s later, 10 of 10); a second ask meanwhile is left to the first. The check says so if the player
+  0 of 4 ended; 0.25 s later, 10 of 10); a second ask meanwhile is left to the first. A seek the decoder never reports
+  landed is given up 3 s after it was asked (the decoder is then stopped with it in flight and the player quits
+  0.25 s later), and no quit over a movie holds the player for more than 3.35 s (`MovieView.QuitBound`). The check says so if the player
   is still running 5 s later. Before that, asked 0.1 s after a picture that came late, after a second without one,
   the player did not end in 6 of 7 runs (3 of 3 also with the decoder stopped first and the quit on the next frame):
   its main thread was held by no thread and no lock, it ran on in the player's own teardown with every other thread
@@ -157,10 +160,27 @@
   the check's own call): the Esc menu is opened at the quit moment, as Escape does, and its Quit to desktop is
   confirmed S seconds later through the menu's own input, which calls `MovieView.Quit` itself. The view's line
   `ffx: movies: quitting over NAME: ...` says which way that quit took: no seek in flight, the seek in flight landed
-  after N s, or it did not land in its own 1 s (the decoder is then stopped with it in flight and the player quits
+  after N s, or it did not land within its wait (the decoder is then stopped with it in flight and the player quits
   0.25 s later). `--movie-quit-seek-unlanded` has the check's own quit wait on a seek that never lands (no real one
-  is: the view is only told one was asked for), to run that third way: its line, and the player ending about 1.3 s
+  is: the view is only told one was asked for), to run that third way: its line, and the player ending about 3.4 s
   after it was asked.
+- **Quits from outside over a movie** (lane B229): the movie view hooks `Application.wantsToQuit`. With no movie's
+  decoder busy the quit goes through at once, as before. Over a movie (a decoder busy, or one stopped with a seek still
+  in flight under 0.25 s ago) the first ask from outside, a window's close or a stop signal (the Linux player raises
+  the hook for SIGTERM and SIGINT too), is refused and the same quit as the pause menu's is begun; a second ask while
+  that one is under way is left to it, and the hook never refuses for good (two begun over one movie, then the next
+  goes through as it is). A script's raw `Application.Quit` over a movie is raised through the same hook: it is
+  refused and begun again, and the exit code it asked for is gone (measured: asked 1, ended 0), so that one ends with 1
+  when the run logged a line containing `ffx selftest: FAIL`, else 0; self-tests that can run over a movie end through
+  `SelfTestExit.Quit(code)` instead (`Runtime/SelfTests/SelfTestExit.cs`), which keeps the code. The lines:
+  `ffx: movies: quit asked from outside (...): refused: ...` or `let through ...`, then
+  `ffx: movies: quitting over NAME (...)`. The check's switches for it: `--movie-quit-ready=S` (0.1) has it write
+  `movie-quit-ready` into the run's data folder S seconds after the picture and fail if the player still runs 8 s later
+  (the run script closes the window or signals the player meanwhile); `--movie-burn-cpu=N` spins N threads of the
+  player from the picture while the view's seek is unlanded (at most `--movie-burn-seconds`, 5), a stand-in for a slow
+  machine's seek; `--movie-quit-hook=off` has the hook let every quit through, as before the lane (the A/B);
+  `--movie-quit-raw[=CODE]` has the check's own quit be a raw `Application.Quit` with that code instead of
+  `MovieView.Quit`. A movie's close line ends with its longest seek in seconds.
 - **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `DoubleTapAndWait`, `WaitUntil`) with real-time timeouts. A double tap of `\` therefore lands inside `DoubleTap.DefaultWindow` (0.35 s) across both slow 15 fps boxes (~267 ms) and fast 300 fps boxes (~97 ms). Lane B135 adds `SelfTestInput.ScanTapRetry` (update- and real-time-paced retries for DirectInput `TapUpdates` presses that may land during a menu fade-in, bounded by `SelfTestProgress`) and `SelfTestInput.SendPointer` (mouse hover via `PointerMoveEvent` matching `MenuList`, plus touch/mouse clicks), and makes `GameInput.TapUpdates` hitch-safe so an unpaused game-thread stall does not drop a held press or merge two queued presses. `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
