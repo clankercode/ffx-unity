@@ -88,7 +88,8 @@ namespace FFXU.Runtime
         internal int CopyWindow(double nowSeconds, double windowSeconds, FrameTimeSample[] destination, out bool ringCapped)
         {
             ringCapped = false;
-            if (destination == null || destination.Length == 0 || _count == 0 || windowSeconds <= 0.0) return 0;
+            if (destination == null || destination.Length == 0 || _count == 0
+                || !double.IsFinite(nowSeconds) || !double.IsFinite(windowSeconds) || windowSeconds <= 0.0) return 0;
             int cap = _samples.Length;
             int oldestIndex = _count == cap ? _next : 0;
             double cutoff = nowSeconds - windowSeconds;
