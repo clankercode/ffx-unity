@@ -49,7 +49,10 @@ fn skipped_to(test: &str, skips: Option<&Path>) {
             .append(true)
             .open(list)
     {
-        let _ = writeln!(f, "{test}");
+        // One `write_all` call with the trailing newline keeps each line atomic under O_APPEND
+        // when cargo runs tests concurrently (`writeln!` splits text and `\n` into two writes).
+        let line = format!("{test}\n");
+        let _ = f.write_all(line.as_bytes());
     }
 }
 
@@ -65,6 +68,31 @@ mod tests {
         assert_eq!(game_dir_from(Some(OsStr::new("")), "t::empty", Some(&tmp)), None);
         let body = std::fs::read_to_string(&tmp).unwrap();
         assert_eq!(body, "t::unset\nt::empty\n");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn concurrent_skips_never_interleave_lines() {
+        let tmp = std::env::temp_dir().join(format!(
+            "ffxu-test-support-threads-{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp);
+        std::thread::scope(|s| {
+            for i in 0..16 {
+                let p = &tmp;
+                s.spawn(move || {
+                    for j in 0..8 {
+                        skipped_to(&format!("t::worker_{i}::case_{j}"), Some(p));
+                    }
+                });
+            }
+        });
+        let body = std::fs::read_to_string(&tmp).unwrap();
+        let mut lines: Vec<&str> = body.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(lines.len(), 128);
+        assert!(lines.iter().all(|l| l.starts_with("t::worker_") && !l.is_empty()));
         let _ = std::fs::remove_file(&tmp);
     }
 

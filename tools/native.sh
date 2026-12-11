@@ -113,7 +113,7 @@ case "$command" in
             case "${test_args[i]}" in
                 --) break ;;
                 -p|--package|--workspace) has_pkg=1 ;;
-                --package=*) has_pkg=1 ;;
+                -p=*|--package=*) has_pkg=1 ;;
                 --test)
                     if (( i + 1 < ${#test_args[@]} )); then
                         test_target="${test_args[i + 1]}"
@@ -137,9 +137,9 @@ case "$command" in
             fi
         fi
         "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
-        skipped="$(sort -u "$skips" | grep -c . || true)"
+        skipped="$(grep . "$skips" 2>/dev/null | sort -u | grep -c . || true)"
         if [[ "$skipped" -gt 0 ]]; then
-            sort -u "$skips" | sed 's/^/  skipped (no game): /'
+            grep . "$skips" | sort -u | sed 's/^/  skipped (no game): /'
             printf 'native test: %s game-gated tests skipped: no game folder\n' "$skipped"
         elif [[ -n "${FFX_GAME_DIR:-}" ]]; then
             printf 'native test: 0 game-gated tests skipped (game folder present)\n'
