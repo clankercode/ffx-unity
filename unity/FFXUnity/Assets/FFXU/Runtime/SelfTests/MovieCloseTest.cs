@@ -58,10 +58,10 @@ namespace FFXU.Runtime
     /// and with <c>--movie-import-on-pool</c> (the file asked for on that pool, as before lane B223) a read that brings
     /// nothing, ended by the limit. <c>--movie-shots=DIR</c> keeps a picture of the window while the still shows and of the
     /// picture that follows it. <c>--movie-quit-after-picture=S</c> asks the player to quit S seconds after the movie's picture
-    /// first showed, as the game's own Quit does (a movie that shows is closed and its decoder stopped first: without that,
-    /// asked 0.1 s after a picture that came late, the player did not end in 6 of 7 runs). The still card is read off the
-    /// window half a second after it came: its name must not be empty, and the picture over its box must be dark and carry
-    /// writing.</para>
+    /// first showed, as the game's own Quit does (a seek in flight lands first, then the movie is closed and its decoder
+    /// stopped: without that, asked 0.1 s after a picture that came late, the player did not end in 6 of 7 runs). The still
+    /// card is read off the window half a second after it came: its name must not be empty, and the picture over its box
+    /// must be dark and carry writing.</para>
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class MovieCloseTest : MonoBehaviour
@@ -514,14 +514,15 @@ namespace FFXU.Runtime
         }
 
         /// <summary><c>--movie-quit-after-picture=S</c>: <paramref name="after"/> seconds after the movie's picture first
-        /// showed the player is asked to quit as the game's own Quit does (<see cref="MovieView.Quit"/>: a movie that shows
-        /// is closed and its decoder stopped first), and said so when it is still running 5 s later (lane B226: without
+        /// showed the player is asked to quit as the game's own Quit does (<see cref="MovieView.Quit"/>: a seek in flight
+        /// lands first, then a movie that shows is closed and its decoder stopped), said so when it is still running 5 s
+        /// later (lane B226: without
         /// that, where the picture came late, after a second without one, and the quit followed within 0.1 s, 6 of 7 such
         /// runs never ended).</summary>
         private IEnumerator QuitNow(float after)
         {
             yield return new WaitForSecondsRealtime(after);
-            Say($"the player is asked to quit as the game's Quit does ({(MovieView.Instance is { IsActive: true } ? "its movie is closed and its decoder stopped first" : "no movie shows")})");
+            Say($"the player is asked to quit as the game's Quit does ({(MovieView.Instance is { IsActive: true } ? "a seek in flight lands, then its movie is closed and its decoder stopped" : "no movie shows")})");
             MovieView.Quit(0);
             yield return new WaitForSecondsRealtime(5f);
             Say("the player is still running 5 s after it was asked to quit");
