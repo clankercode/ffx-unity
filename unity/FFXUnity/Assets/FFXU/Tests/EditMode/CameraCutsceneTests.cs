@@ -450,6 +450,20 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TalkAllWalksToPeopleAndSkipsTheRoomsThings()
+        {
+            // Besaid beach on developer save 7 (the review's run): the nearest talk target is the save sphere, worker 18,
+            // an object of kind 5; its Confirm opened the sphere's menu, which never gave the control back.
+            Assert.That(CameraCutsceneSelfTest.ObjectKind, Is.EqualTo(5));
+            Assert.That(CameraCutsceneSelfTest.TalksTo(CameraCutsceneSelfTest.ObjectKind), Is.False);
+            // a party model (0), a person (2), what a character holds (4), and a target the game shows no actor for (-1)
+            Assert.That(CameraCutsceneSelfTest.TalksTo(0), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalksTo(2), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalksTo(4), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalksTo(-1), Is.True);
+        }
+
+        [Test]
         public void ARuleLineSaysWhenACameraHeldTheGameStill()
         {
             // Free in the Great Hall (the lane's hall3-free log): 0 upd/s in its windows, the Game camera's 30.1
