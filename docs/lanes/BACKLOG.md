@@ -805,6 +805,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   → **lane B240 `hall-talk-all`** (brief `docs/lanes/briefs/B240-hall-talk-all.md`): talk-all never walks to c005
   (its "started scene" is another character's); log each walk, Confirm only on arrival, reach c005 from beside
   c006, then the Third/First table. Evidence: `.scratch/landed/timing-leftovers/REPORT.md` §4.
+  **Landed af8cada5a** (B240, lane 3af34a7f8; glm-5.4 lane + glm-5.4 medium review: land with follow-ups, 2 fix
+  commits: a stuck room given up, a stick walk's arrival without a walk mesh, a spent stone after a cut walk; a room
+  given up starts over in another event part). talk-all logs each walk and talks on arrival; all hall runs reach
+  the proposal scene and `PRO_us`. Hall ×1, 1861×1024, x-left: **First passes** (+0.93 mean, +0.73 p95 over Game);
+  **Third fails on the mean only** (+1.48 mean, +0.64 p95). Cause measured: the C# cloth (B194) ticks the people the
+  own camera shows and the game camera hides, 55 surfaces / 2,521 vertices under Third vs 34 / 1,570 under First,
+  about 0.1 ms + 18-20 µs a surface (job 11, pose 4, writes 5 µs). `ClothView` gains split stamps (off = a few
+  clock reads). Evidence: `.scratch/landed/hall-talk-all/REPORT.md` (BACKLOG-ready) and `REVIEW.md`.
+  Follow-ups: (a) **cloth cost under own cameras**, in `ClothView.StepFallbacks` (`ClothFallbackJob.Run`,
+  `ClothFallback.PoseNow`, `ClothFallback.Write`): fewer iterations or a half-rate step far from the camera, bone
+  matrices once a character, texels written in the job; (b) **the walker**: a path corner within `AvoidRadius` (9.5)
+  of a standing non-target character is never reached and `Stuck` never fires; (c) talk-all: a control gap ends a
+  round and round 2 re-walks talked-to people, FindPath per pick is O(people²), a stick walk under 1 s retried each
+  window; (d) release players read zero render counters; (e) Free camera and 3440×1440 still unmeasured.
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
