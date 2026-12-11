@@ -378,7 +378,9 @@ namespace FFXU.Runtime
                 if (_kind == "chr") rank = CardRank(index, out cards);
                 m = ClassicMaterials.Apply(x, tex, order, _kind == "chr", _kind == "map2d", rank, cards);
                 // lane R7: casts and receives (Remastered only); a character's cards (B225 review) cast with their body
-                Looks.ShadowSettings.Material(m, _kind, valid && Looks.ShadowSettings.CastsCard(ClassicMaterials.IsOrderedCard(x), hair));
+                // and take the shadow with it. Hair keeps that state: the caster pass alone goes, one line below, so a
+                // hair material made after the hair was analysed ends as one MarkHairMaterials finds (review).
+                Looks.ShadowSettings.Material(m, _kind, valid && ClassicMaterials.IsOrderedCard(x));
                 // lane B227: a material only hair draws with stops casting as a whole, opaque submeshes too
                 if (hair && !Looks.ShadowSettings.CastsCard(true, true)) m.SetShaderPassEnabled("ShadowCaster", false);
                 if (ClassicMaterials.IsWater(x)) _fetch.BindWater(m, x, _name);
@@ -799,24 +801,6 @@ namespace FFXU.Runtime
                     for (int i = 0; i < materialIndices.Length && !other; i++)
                         other = materialIndices[i] == material && Array.IndexOf(submeshes, i) < 0;
                     if (!other) result.Add(material);
-                }
-                return result.ToArray();
-            }
-
-            /// <summary>
-            /// Lane B227: the glTF material index of each hair submesh. Hair is analysed per submesh (submesh i of a
-            /// renderer draws material <paramref name="materialIndices"/>[i]), but the materials are cached per material
-            /// index, and on most party models the two differ (HD Yuna: material 0 on submeshes 0 and 1, then i - 1), so a
-            /// submesh index used as a material index turned casting off on the wrong submeshes.
-            /// </summary>
-            internal static int[] HairMaterialsOf(int[] submeshes, int[] materialIndices)
-            {
-                var result = new List<int>(submeshes.Length);
-                foreach (int submesh in submeshes)
-                {
-                    if ((uint)submesh >= (uint)materialIndices.Length) continue;
-                    int material = materialIndices[submesh];
-                    if (material >= 0 && !result.Contains(material)) result.Add(material);
                 }
                 return result.ToArray();
             }
