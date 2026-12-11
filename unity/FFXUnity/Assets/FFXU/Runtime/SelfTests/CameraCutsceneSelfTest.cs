@@ -93,7 +93,13 @@ namespace FFXU.Runtime
         private int _stageVersion;
         private bool _finished, _lock, _tap = true, _probes, _talkAll, _untilMovie;
         private readonly HashSet<int> _talked = new();
-        private int _talkRound = 1;
+        /// <summary>talk-all: the round (1 or 2; 3: done), how many the round walked to, whether the room's people were ever
+        /// walked to, the room <see cref="_talked"/> is for, and since when the player has held the control without a break
+        /// (-1: not now).</summary>
+        private int _talkRound = 1, _talkedInRound;
+        private bool _talkedEver;
+        private string _talkLevel = "";
+        private double _controlSteady = -1;
         private bool _movieActive, _movieSeen, _movieClosed, _moviePictureShown;
         private string _movieName = "";
         private double _movieOpenAt, _movieClosedAt, _moviePicAt = -1, _movieBehindSum, _movieBehindMax;
@@ -201,10 +207,12 @@ namespace FFXU.Runtime
             _stageVersion++;
         }
 
-        private IEnumerator Watch()
+        private IEnumerator Watch(GameHost host)
         {
             while (!_finished)
             {
+                // talk-all's "the control back for good" (ControlForGood): a frame without the control starts that wait again
+                if (!HasControl(host)) _controlSteady = -1;
                 if (_stall.Check(Time.realtimeSinceStartupAsDouble, _stage, _stageVersion, _stageLimit, _stageWait))
                 {
                     Finish(false, _stall.Message);
@@ -231,7 +239,7 @@ namespace FFXU.Runtime
 
         private IEnumerator Run(GameHost host)
         {
-            StartCoroutine(Watch());
+            StartCoroutine(Watch(host));
             foreach (var overlay in FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             foreach (var overlay in FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) overlay.enabled = false;
             var modes = CameraModes.Instance;
@@ -395,8 +403,33 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>Lane B237: walks to the next un-talked Actor talk target in the room (nearest first, up to 2 rounds)
-        /// via ClickToMove's talk-target walker (which routes around obstacles, faces the NPC, and confirms once).</summary>
+        /// <summary>talk-all, when nobody un-talked is offered (<see cref="TalkAllNext"/>).</summary>
+        internal enum TalkStep { Wait, NextRound, Finished }
+
+        /// <summary>
+        /// What talk-all does when nobody un-talked is offered. A round is over only once it has walked to someone: a moment
+        /// without a talk target at all, between two parts of an event, ends no round (before the review it spent the second
+        /// round, and the run ended at the Great Hall's first gap). Talk-all ends when the second round is over, when the room's
+        /// people were never walked to, or when a round that has walked to nobody finds the control back for good; else the
+        /// windows ask again.
+        /// </summary>
+        internal static TalkStep NoTarget(bool talkedThisRound, int round, bool talkedEver, bool controlForGood) =>
+            talkedThisRound ? (round >= 2 ? TalkStep.Finished : TalkStep.NextRound)
+            : !talkedEver || controlForGood ? TalkStep.Finished
+            : TalkStep.Wait;
+
+        /// <summary>True once the player has held the control for 2.5 s without a break (the scene's "over" wait); a frame
+        /// without it starts the wait again.</summary>
+        private bool ControlForGood(GameHost host)
+        {
+            if (!HasControl(host)) { _controlSteady = -1; return false; }
+            if (_controlSteady < 0) _controlSteady = Time.realtimeSinceStartupAsDouble;
+            return Time.realtimeSinceStartupAsDouble - _controlSteady >= 2.5;
+        }
+
+        /// <summary>Lane B237: walks to the next un-talked Actor talk target in the room (nearest first, two rounds at
+        /// most) via ClickToMove's talk-target walker (which routes around obstacles, faces the NPC, and confirms once);
+        /// with the game's stick when the walk mesh gives no path. <see cref="NoTarget"/> rules the moments nobody is offered.</summary>
         private IEnumerator TalkAllNext(GameHost host, double deadline)
         {
             var modes = CameraModes.Instance;
@@ -407,6 +440,16 @@ namespace FFXU.Runtime
                 while (modes.Drawn != CameraMode.Game && Time.realtimeSinceStartupAsDouble < until) yield return null;
             }
             string level = host.View.Current?.World.Level ?? "";
+            // another room: its workers are numbered from 1 again, so the people walked to in the one before count for nothing
+            if (level != _talkLevel)
+            {
+                if (_talkLevel.Length > 0 && _talkedEver) Log($"ffx camera-cutscene: talk-all: the room changed from {_talkLevel} to {level}: starting over");
+                _talkLevel = level;
+                _talked.Clear();
+                _talkRound = 1;
+                _talkedInRound = 0;
+                _talkedEver = false;
+            }
             while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < deadline)
             {
                 var ctrl = ClickToMoveController.Instance;
@@ -428,18 +471,42 @@ namespace FFXU.Runtime
                 }
                 if (!hasTarget)
                 {
-                    if (_talkRound >= 2) { _talkRound = 3; yield break; }
-                    _talkRound++;
+                    if (_talkRound > 2) yield break;
+                    switch (NoTarget(_talkedInRound > 0, _talkRound, _talkedEver, ControlForGood(host)))
+                    {
+                        case TalkStep.NextRound:
+                            _talkRound++;
+                            _talked.Clear();
+                            _talkedInRound = 0;
+                            Log($"ffx camera-cutscene: talk-all round {_talkRound}");
+                            continue;
+                        case TalkStep.Finished:
+                            Log(_talkedEver
+                                ? $"ffx camera-cutscene: talk-all: done in {level} after round {_talkRound}"
+                                : $"ffx camera-cutscene: talk-all: nobody to talk to in {level}");
+                            _talkRound = 3;
+                            yield break;
+                        default:
+                            yield break;
+                    }
+                }
+                if (_talkRound > 2)
+                {
+                    // done, and the room offers somebody new (a run that goes on until a movie): one pass over the rest
+                    _talkRound = 2;
                     _talked.Clear();
-                    Log($"ffx camera-cutscene: talk-all round {_talkRound}");
-                    continue;
+                    _talkedInRound = 0;
                 }
                 _talked.Add(chosen.WorkerId);
+                _talkedInRound++;
+                _talkedEver = true;
+                _controlSteady = -1;
                 string actorModel = "";
                 foreach (var f in host.View.Actors())
                     if (f.Actor.Slot == chosen.ActorSlot) { actorModel = f.Actor.Model; break; }
                 string tag = actorModel.Length > 0 ? $"{actorModel}/w{chosen.WorkerId}" : $"w{chosen.WorkerId}";
-                Stage($"talk-all {tag}", 30, $"walking to {tag}");
+                // the stick walk gives itself up after ExitWait seconds: the stall watch must outlast it
+                Stage($"talk-all {tag}", ExitWait + 20, $"walking to {tag}");
                 Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {tag} (slot {chosen.ActorSlot}) at ({chosen.PosX:F0}, {chosen.PosZ:F0}) from ({me.x:F0}, {me.z:F0})");
                 double walkStart = Time.realtimeSinceStartupAsDouble;
                 bool started = ctrl != null && ctrl.StartWalkToTalkTarget(chosen);
