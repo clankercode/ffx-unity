@@ -821,6 +821,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   window; (d) release players read zero render counters; (e) Free camera and 3440×1440 still unmeasured.
   (a) → **lane B241 `cloth-own-cameras`** (glm-5.4; brief `docs/lanes/briefs/B241-cloth-own-cameras.md`).
   Post-land: compile ok, EditMode `Camera|BoxHold|Cloth|ClickToMove` POSTLAND OK.
+  **Landed 15fe9582f** (B241, lane 6efb60fa1; glm-5.4 lane + glm-5.4 high review: land with follow-ups, 7 review
+  commits). Bone matrices read once per skeleton, the Burst job writes the texels, the step is scheduled before
+  the effects' work and completed after it, and a far rule (under 80 px: every other step, held frames kept to the
+  step's constraints). Hall Third +1.10 ms mean over Game (aim 1 ms, missed by 0.10; p95 +0.71; before +1.70/+1.18);
+  cloth tick 1.49 → 0.95 ms; kino07 x1 accuracy 0.70 (before 0.67). Review fixes: held frames drew stretched cloth
+  (Third orbit 4.08 → 1.53), every full step was counted as a start (slip and pin checks were blind), a teleport on
+  a held frame drawn a frame late, a bone frame shared over different skeletons, a freed in-flight step. Owner
+  check 223. Evidence: `.scratch/landed/cloth-own-cameras/` (REPORT.md, REVIEW.md).
+  Follow-ups: (f) **the far rule saves nothing measured** (0.00 ± 0.01 ms; never fires in the hall): keep it on, or
+  off (`--no-cloth-far`) until a scene shows a gain; (g) **the cloth list is rebuilt every game update** (`Tick`
+  outside `StepFallbacks`, native `ClothInto` + the actor-by-binding loop, about 0.4 ms in the hall, unstamped):
+  stamp it, then rebuild on change; (h) a surface's state lives in job memory (pack + copy back, about 0.2 ms in the
+  hall); (i) the self-test's x2/x4 accuracy windows vary run to run (x4 0.58-0.76); (j) rerun the hall's Third and
+  First table on the landed build, with a First "before".
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).

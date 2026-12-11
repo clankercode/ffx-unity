@@ -1722,6 +1722,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and the Seymour FMV in Third, First and Free camera; it should feel as smooth as the Game camera.
      Result:
 
+223. **Cloth on people near and far** (B241 cloth-own-cameras, 15fe9582f). In the Great Hall (guad06) in Third
+     person, walk past the other characters; in kino07, stand with the party at a distance. Cloth on small, far
+     characters should move every frame, with no sleeve left behind when an arm swings, and look as before near
+     the camera.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
