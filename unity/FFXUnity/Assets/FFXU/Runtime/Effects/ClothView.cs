@@ -333,6 +333,12 @@ namespace FFXU.Runtime.Effects
         /// window line: the surfaces posed on the main thread, the job, the texels written. <see cref="FallbackFrame"/> is
         /// the frame <see cref="StepFallbacks"/> last ran in.</summary>
         internal static double FallbackPoseMs, FallbackJobMs, FallbackWriteMs;
+        /// <summary>Lane B241: the job's own parts in the frame of <see cref="FallbackFrame"/> (ClothFallbackJob.PackMs, StepMs,
+        /// BackMs): the surfaces packed in, the Burst step, the state copied back.</summary>
+        internal static double FallbackPackMs, FallbackStepMs, FallbackBackMs;
+        /// <summary>Lane B241 (checks): the job was scheduled over the workers in the frame of <see cref="FallbackFrame"/>
+        /// (false: the step ran on the main thread, <c>--cloth-job=run</c>).</summary>
+        internal static bool FallbackStepScheduled;
         internal static int FallbackFrame;
         /// <summary>Lane B240: the last tick's atlas upload, in ms (0 when the tick uploaded nothing).</summary>
         internal static double UploadMs;
@@ -731,6 +737,8 @@ namespace FFXU.Runtime.Effects
             long job = System.Diagnostics.Stopwatch.GetTimestamp();
             ClothFallbackJob.Run(_batchResults, _update, _roomGeneration);
             FallbackJobMs = MsSince(job);
+            FallbackPackMs = ClothFallbackJob.PackMs; FallbackStepMs = ClothFallbackJob.StepMs; FallbackBackMs = ClothFallbackJob.BackMs;
+            FallbackStepScheduled = ClothFallbackJob.LastScheduled;
             long wrote = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int b = 0; b < batch.Count; b++)
             {

@@ -61,6 +61,27 @@ namespace FFXU.Runtime.Effects
         internal static bool HasBuffers => _tasks.IsCreated;
         internal static void ClearPacked() => _packed.Clear();
 
+        /// <summary>
+        /// Lane B241: the main thread's parts of the last <see cref="Run"/>, in ms: packing the surfaces into the shared
+        /// buffers (<see cref="PackMs"/>), the Burst step from its schedule to its completion (<see cref="StepMs"/>) and
+        /// copying the stepped state back (<see cref="BackMs"/>). Clock reads only; nothing per surface.
+        /// </summary>
+        internal static double PackMs, StepMs, BackMs;
+        private static double MsSince(long from) => (System.Diagnostics.Stopwatch.GetTimestamp() - from) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        /// <summary>
+        /// Lane B241 (checks, <c>--cloth-job=</c>): how the step runs. <c>scheduled</c>: the job over the workers (B194).
+        /// <c>run</c>: at once on the main thread, through the job's Burst-compiled entry point. <c>abab</c>: scheduled on
+        /// even frames and run on odd ones, so one run measures both (<see cref="LastScheduled"/> says which ran last).
+        /// </summary>
+        internal static readonly string Mode = (GameSettings.Arg("cloth-job") ?? "scheduled").ToLowerInvariant();
+        private static int _frames;
+        /// <summary>The last <see cref="Run"/> scheduled the job (false: it ran the step on the main thread).</summary>
+        internal static bool LastScheduled = true;
+        /// <summary>The job system's worker threads (Burst's steps are spread over them when the job is scheduled).</summary>
+        internal static readonly int Workers = JobsUtility.JobWorkerCount;
+        private static bool TakeScheduled() => Mode switch { "run" => false, "abab" => (_frames++ & 1) == 0, _ => true };
+
         /// <summary>Surfaces of this frame (filled by the caller, then <see cref="Run"/>).</summary>
         internal static readonly List<ClothFallback.State> Batch = new();
         internal static readonly List<float> BatchDt = new();
@@ -77,6 +98,7 @@ namespace FFXU.Runtime.Effects
             results.Clear();
             int n = Batch.Count;
             if (n == 0) return;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Hook();
             int slots = 0, edges = 0, caps = 0, mats = 0;
             for (int k = 0; k < n; k++)
@@ -149,12 +171,17 @@ namespace FFXU.Runtime.Effects
                 slot += count; edge += ec; cap += st.CapCount; mat += Math.Max(1, mc);
             }
 
-            new StepJob
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            var job = new StepJob
             {
                 Tasks = _tasks, Results = _results, Rest = _rest, Weights = _weights, Flags = _flags, Anchor = _anchor,
                 TetherLen = _tether, EdgeA = _edgeA, EdgeB = _edgeB, EdgeLen = _edgeLen, CapA = _capA, CapB = _capB, CapR = _capR,
                 Matrices = _matrices, GameCur = _gameCur, X = _x, V = _v, P = _p, Skin = _skin, SkinPrev = _skinPrev,
-            }.Schedule(n, 1).Complete();
+            };
+            LastScheduled = TakeScheduled();
+            if (LastScheduled) job.Schedule(n, 1).Complete();
+            else job.Run(n);
+            long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             var skin = _skin.Reinterpret<Vector3>();
             for (int k = 0; k < n; k++)
@@ -168,6 +195,7 @@ namespace FFXU.Runtime.Effects
                 NativeArray<Vector3>.Copy(x, task.Slot, st.X, 0, task.Count);
                 NativeArray<Vector3>.Copy(v, task.Slot, st.V, 0, task.Count);
             }
+            PackMs = MsSince(t0); StepMs = MsSince(t1); BackMs = MsSince(t2);
         }
 
         private static bool Ensure<T>(ref NativeArray<T> a, int needed) where T : struct

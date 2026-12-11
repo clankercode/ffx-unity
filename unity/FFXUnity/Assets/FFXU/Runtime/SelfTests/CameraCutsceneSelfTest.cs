@@ -1500,6 +1500,10 @@ namespace FFXU.Runtime
             double clothMs = 0;
             int clothFrames = 0, clothSurfaces = 0, clothSlots = 0;
             double clothPoseMs = 0, clothJobMs = 0, clothWriteMs = 0, clothUploadMs = 0;
+            double clothPackMs = 0, clothStepMs = 0, clothBackMs = 0;
+            int clothStepFrames = 0;
+            double clothRunMs = 0;
+            int clothRunFrames = 0, clothOffScreen = 0;
             long draws = 0, batches = 0, setPass = 0, tris = 0;
             double poseMs = 0;
             var drawnNames = new Dictionary<string, int>();
@@ -1537,6 +1541,10 @@ namespace FFXU.Runtime
                             clothSlots += effects.Cloth.FallbackShown.Slots;
                             clothPoseMs += ClothView.FallbackPoseMs;
                             clothJobMs += ClothView.FallbackJobMs;
+                            clothPackMs += ClothView.FallbackPackMs; clothBackMs += ClothView.FallbackBackMs;
+                            if (ClothView.FallbackStepScheduled) { clothStepMs += ClothView.FallbackStepMs; clothStepFrames++; }
+                            else { clothRunMs += ClothView.FallbackStepMs; clothRunFrames++; }
+                            clothOffScreen += effects.Cloth.FallbackOffScreen;
                             clothWriteMs += ClothView.FallbackWriteMs;
                         }
                     }
@@ -1665,7 +1673,14 @@ namespace FFXU.Runtime
                 " | cloth {0:F2} ms a frame (C# cloth {1:F0} surfaces, {2:F0} vertices a frame: pose {3:F2}, job {4:F2}, write {5:F2} ms,"
                 + " in {6} of {7} frames; the atlas upload {8:F2} ms)",
                 clothMs / someFrames, clothSurfaces / stepped, clothSlots / stepped, clothPoseMs / stepped, clothJobMs / stepped,
-                clothWriteMs / stepped, clothFrames, frames, clothUploadMs / someFrames);
+                clothWriteMs / stepped, clothFrames, frames, clothUploadMs / someFrames)
+                // lane B241: the job's own parts (the surfaces packed in, the Burst step, the state copied back), the step
+                // when it ran on the main thread (--cloth-job=run) beside the scheduled one (--cloth-job=abab), the job
+                // system's workers, and the surfaces a frame skipped as off screen
+                + string.Format(CultureInfo.InvariantCulture, " [job: pack {0:F2}, step {1:F2}, back {2:F2} ms; off screen {3:F1} a frame]",
+                clothPackMs / stepped, clothStepMs / Math.Max(clothStepFrames, 1), clothBackMs / stepped, clothOffScreen / stepped)
+                + string.Format(CultureInfo.InvariantCulture, " [run: step {0:F2} ms in {1} of {2} frames; {3} workers]",
+                clothRunMs / Math.Max(clothRunFrames, 1), clothRunFrames, clothFrames, ClothFallbackJob.Workers);
             Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx camera-cutscene: {0} {1} asked {2} drawn {3}{4} at {5} s, control {6}, event frame {7}: {8}f {9:F1} fps, game {10:F1} upd/s {11:F1} ticks/s ({12:F2}x) | " +
                 "work {13}/{14}/{15}/max {16:F1} ms render {17}/{18}/{19} gpu {20}/{21}/{22} gap {23}/{24}/{25} | " +
