@@ -172,6 +172,11 @@ case "$command" in
         ;;
     test)
         skips="$(mktemp "${TMPDIR:-/tmp}/ffxu-native-skips.XXXXXX")"
+        _native_test_cleanup() {
+            rm -f -- "${skips:-}"
+            build_lock_exit
+        }
+        trap _native_test_cleanup EXIT
         export FFXU_TEST_SKIPS="$skips"
         status=0
         "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
