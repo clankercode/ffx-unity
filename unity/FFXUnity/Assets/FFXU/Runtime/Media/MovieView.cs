@@ -220,10 +220,6 @@ namespace FFXU.Runtime.Media
             ? ParseSpan(GameSettings.Arg("movie-stall-frame")) : (0, 0);
         private static readonly bool RefuseEnd = CloseCheck && GameSettings.Flag("movie-refuse-end");
         private static readonly bool ImportOnPool = CloseCheck && GameSettings.Flag("movie-import-on-pool");
-        /// <summary>Lane B226: for that check alone, <c>--movie-quit-settle=S</c>: how long the player stands on the stopped
-        /// decoder before it quits (<see cref="QuitSettle"/> without it).</summary>
-        private static readonly float CheckQuitSettle = CloseCheck ? GameSettings.Float("movie-quit-settle", QuitSettle) : QuitSettle;
-
         /// <summary><c>S</c>, or <c>S:E</c>: seconds of a span and its end (0: open).</summary>
         internal static (double From, double Until) ParseSpan(string? text)
         {
@@ -240,6 +236,8 @@ namespace FFXU.Runtime.Media
         /// <summary>Lane B226: the picture is watched for standing still (<see cref="StallWatch"/>), and when it stands the
         /// last seek was issued (wall time; a seek holds the picture up to <see cref="SeekGate.InFlight"/>).</summary>
         private readonly StallWatch _stall = new();
+        /// <summary>Lane B226: the wall time of the last seek asked for, and negative infinity again once the decoder
+        /// reported it landed or the picture was cleared: <see cref="SeekInFlight"/>.</summary>
         private double _seekAt = double.NegativeInfinity;
         /// <summary>Lane B226: the still card's colours, the game's own panel look, as bytes through <see cref="Color32"/>.
         /// They must not go into <c>new Color(r, g, b)</c> as they are: that one takes floats from 0 to 1 and clamps each
@@ -499,6 +497,7 @@ namespace FFXU.Runtime.Media
                 else if (!e.opened && e.player == _active?.player) Close();
             }
             if (_active == null) return;
+            if (_quitting) return; // lane B226: no other seek is asked for while the player quits over this movie
             Playback = game.MovieState();
             var state = Playback;
             if ((GameSettings.Flag("selftest-movie") || GameSettings.Flag("movie-trace")) && Time.realtimeSinceStartupAsDouble > _traceAt)
@@ -1704,7 +1703,11 @@ namespace FFXU.Runtime.Media
             _video.Prepare();
         }
 
-        private void OnSeekCompleted(VideoPlayer player) => _seek.Landed(Time.realtimeSinceStartupAsDouble);
+        private void OnSeekCompleted(VideoPlayer player)
+        {
+            _seek.Landed(Time.realtimeSinceStartupAsDouble);
+            _seekAt = double.NegativeInfinity;
+        }
 
         /// <summary>A lead in movie seconds, for a looping movie the nearest way round the loop.</summary>
         private double Wrap(double lead) => _active?.looping == true && _video.length > 0
@@ -1826,17 +1829,17 @@ namespace FFXU.Runtime.Media
             Playback = new MoviePlayback();
         }
 
-        /// <summary>Lane B226: how long the decoder is left stopped before the player quits over a movie, in seconds.</summary>
-        internal const float QuitSettle = .25f;
-
         /// <summary>Lane B226: whether the decoder may be busy: a movie shows, or its decoder is started.</summary>
         private bool DecoderBusy => _active != null || (_video != null && (_video.isPlaying || _video.isPrepared));
 
-        /// <summary>Lane B226: quits the player as <see cref="Application.Quit"/> does. A player asked to quit 0.1 s after a
-        /// picture that came late, with its decoder seeking, did not end in 6 of 7 runs: its main thread waited in the
-        /// player's own code, before any quit callback ran. So over a movie the decoder is stopped first, on frames the
-        /// player still runs, and left stopped for <see cref="QuitSettle"/> seconds; without a busy decoder the quit is
-        /// made at once.</summary>
+        /// <summary>Lane B226: quits the player as <see cref="Application.Quit"/> does. A player that quit while a seek of
+        /// its decoder was in flight did not end: in 6 of 7 runs asked 0.1 s after a picture that came late, and in 3 of 3
+        /// with the decoder stopped first and the quit on the next frame. Its main thread was held by no thread and no
+        /// lock: it ran on in the player's own teardown, round a list that did not get shorter, with every other thread
+        /// asleep. A quit with no seek in flight ended every time (6 of 6 with the decoder stopped and the quit on the
+        /// next frame, 0.1 s and 3 s after a picture). So over a movie the view asks for no other seek and waits for the
+        /// one in flight to land (at most <see cref="SeekGate.InFlight"/> seconds), then stops the decoder on frames the
+        /// player still runs and quits on the next frame; without a busy decoder the quit is made at once.</summary>
         internal static void Quit(int exitCode = 0)
         {
             var view = Instance;
@@ -1844,10 +1847,23 @@ namespace FFXU.Runtime.Media
             view.StartCoroutine(view.QuitOverMovie(exitCode));
         }
 
+        /// <summary>True from the quit asked until the movie is closed: the view asks for no other seek meanwhile (one
+        /// asked for as another lands would keep the player waiting for good).</summary>
+        private bool _quitting;
+
+        /// <summary>Lane B226: whether a seek asked for at <paramref name="issued"/> (wall time; negative infinity: none
+        /// unlanded) is in flight at <paramref name="now"/>: it is until it lands or its own time is over.</summary>
+        internal static bool SeekInFlight(double issued, double now)
+            => issued > double.NegativeInfinity && now - issued < SeekGate.InFlight;
+
         private System.Collections.IEnumerator QuitOverMovie(int exitCode)
         {
+            _quitting = true;
+            while (SeekInFlight(_seekAt, Time.realtimeSinceStartupAsDouble)) yield return null;
             Close();
-            yield return new WaitForSecondsRealtime(CheckQuitSettle);
+            Mute(true); // the movie's sound stays muted with its picture gone, to the quit
+            _quitting = false;
+            yield return null;
             Application.Quit(exitCode);
         }
 

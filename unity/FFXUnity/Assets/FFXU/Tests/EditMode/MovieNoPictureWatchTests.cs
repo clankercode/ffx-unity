@@ -807,5 +807,38 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, true), Is.EqualTo(""));
             Assert.That(MovieView.CardPicture.Fault("LCI_us.webm", black, false), Does.Contain("black"));
         }
+
+        [Test]
+        public void ASeekIsInFlightFromWhenItWasAskedForUntilItsOwnTimeIsOver()
+        {
+            double gate = MovieView.SeekGate.InFlight;
+            Assert.That(MovieView.SeekInFlight(10, 10), Is.True, "asked for this very moment");
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate / 2), Is.True);
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate - .001), Is.True);
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate), Is.False, "its own time is over, landed or not");
+            Assert.That(MovieView.SeekInFlight(10, 10 + gate * 2), Is.False);
+        }
+
+        [Test]
+        public void NoSeekAskedForIsNeverInFlight()
+        {
+            double none = double.NegativeInfinity;
+            Assert.That(MovieView.SeekInFlight(none, 0), Is.False);
+            Assert.That(MovieView.SeekInFlight(none, 1e9), Is.False);
+            Assert.That(MovieView.SeekInFlight(none, double.NaN), Is.False, "no wall time is no seek");
+        }
+
+        [Test]
+        public void ASeekThatLandedIsNotInFlightHoweverSoonThePlayerQuits()
+        {
+            // the view forgets the time of a seek once the decoder reports it landed
+            double issued = 10;
+            Assert.That(MovieView.SeekInFlight(issued, 10.05), Is.True);
+            issued = double.NegativeInfinity;
+            Assert.That(MovieView.SeekInFlight(issued, 10.05), Is.False);
+            // a later seek asked for is in flight by its own time
+            issued = 10.06;
+            Assert.That(MovieView.SeekInFlight(issued, 10.10), Is.True);
+        }
     }
 }
