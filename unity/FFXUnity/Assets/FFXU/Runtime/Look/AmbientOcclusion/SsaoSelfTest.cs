@@ -894,7 +894,7 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             DetachProbe();
             GameHost.Instance?.HoldPause(this, false);
             Debug.Log($"FFXU ssao self-test: {(pass ? "PASS" : "FAIL")} ({reason})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

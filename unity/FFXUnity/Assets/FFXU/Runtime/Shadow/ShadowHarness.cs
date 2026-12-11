@@ -224,7 +224,7 @@ namespace FFXU.Shadow
                     kv.Key, s.ActiveCalls, s.ActiveMs, s.ActiveMaxMs, s.IdleCalls, s.IdleMs, s.IdleMaxMs));
             }
 #if !UNITY_EDITOR
-            if (quit) Application.Quit(GameSettings.Flag("shadow-strict") && _report.Mismatches > 0 ? 1 : 0);
+            if (quit) SelfTestExit.Quit(GameSettings.Flag("shadow-strict") && _report.Mismatches > 0 ? 1 : 0);
 #endif
         }
 

@@ -177,7 +177,7 @@ namespace FFXU.Runtime.SelfTests
             if (_phase == Phase.Done && !ok) return;
             _phase = Phase.Done;
             Debug.Log($"ffx selftest: menu-over {(ok ? "PASS" : "FAIL")}: {detail}");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

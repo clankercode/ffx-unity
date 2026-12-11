@@ -301,7 +301,7 @@ namespace FFXU.Runtime
             GameInput.SyntheticStick = Vector2.zero;
             ClothModes.ResetForTest();
             Debug.Log($"ffx selftest anim-readers: {(ok ? "PASS" : "FAIL")} ({detail})");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

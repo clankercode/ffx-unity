@@ -683,7 +683,7 @@ namespace FFXU.Runtime.DebugTools
             if (pass) Debug.Log($"ffx selftest room-graph PASS: {detail}");
             else Debug.LogError($"ffx selftest room-graph FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }

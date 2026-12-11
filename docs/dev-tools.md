@@ -172,9 +172,11 @@
   the hook for SIGTERM and SIGINT too), is refused and the same quit as the pause menu's is begun; a second ask while
   that one is under way is left to it, and the hook never refuses for good (two begun over one movie, then the next
   goes through as it is). A script's raw `Application.Quit` over a movie is raised through the same hook: it is
-  refused and begun again, and the exit code it asked for is gone (measured: asked 1, ended 0), so that one ends with 1
-  when the run logged a failing check's verdict (a line naming the player, `ffx` or `FFXU`, whose first verdict word is `FAIL`: the checks spell it many ways), else 0; self-tests that can run over a movie end through
-  `SelfTestExit.Quit(code)` instead (`Runtime/SelfTests/SelfTestExit.cs`), which keeps the code. The lines:
+  refused and begun again, and the exit code it asked for is gone (measured: asked 1, ended 0), so that one ends with
+  `Environment.ExitCode` when non-zero, else 1 when the run logged a failing check's verdict (a line naming the player,
+  `ffx` or `FFXU`, whose first verdict word is `FAIL`), else 0. Every self-test, bench and failure quit under `Runtime/`
+  ends through `SelfTestExit.Quit(code)` instead (`Runtime/SelfTests/SelfTestExit.cs`, enforced by `QuitCodesTests`,
+  lane B236), which sets `Environment.ExitCode` (in built players) and keeps the code through `MovieView.Quit`. The lines:
   `ffx: movies: quit asked from outside (...): refused: ...` or `let through ...`, then
   `ffx: movies: quitting over NAME (...)`. The check's switches for it: `--movie-quit-ready=S` (0.1) has it write
   `movie-quit-ready` into the run's data folder S seconds after the picture; it passes (a `ffx selftest: PASS` line) as
@@ -183,7 +185,8 @@
   threads of the player from the picture while the view's seek is unlanded (at most `--movie-burn-seconds`, 5), a
   stand-in for a slow machine's seek; `--movie-quit-hook=off` has the hook let every quit through, as before the lane
   (the A/B); `--movie-quit-raw[=CODE]` has the check's own quit be a raw `Application.Quit` with that code instead of
-  `MovieView.Quit`. A movie's close line ends with its longest seek in seconds.
+  `SelfTestExit.Quit`; `--movie-quit-code=N` (lane B236, default 0) sets the exit code passed to `SelfTestExit.Quit`
+  without logging a FAIL line. A movie's close line ends with its longest seek in seconds.
 - **Ending a hidden run from a script** (local-box; measured in lane B229): the player's PID is in tmc's run state
   (`game_pid`), and only that one is signalled. SIGTERM and SIGINT end it through the hook above (tmc ends a run at its
   run limit with SIGTERM, which the run tool reports as exit 124). A window is closed the way a window manager does it:

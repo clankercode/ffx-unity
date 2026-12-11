@@ -78,7 +78,10 @@ namespace FFXU.Runtime
     /// took. <c>--movie-quit-raw</c> has <c>--movie-quit-after-picture</c> ask the player to quit the raw way
     /// (<c>Application.Quit</c> itself with exit code 0, or <c>--movie-quit-raw=CODE</c> with that code, as a self-test
     /// that does not know of <see cref="MovieView.Quit"/> ends the player; <c>--movie-quit-raw=fail</c> logs a failing
-    /// verdict line first and then asks for 0: over a movie the player must end with 1). <c>--movie-quit-hook=off</c> is
+    /// verdict line first and then asks for 0: over a movie the player must end with 1). <c>--movie-quit-code=N</c>
+    /// (lane B236, default 0) sets the exit code passed to <see cref="SelfTestExit.Quit"/> by
+    /// <c>--movie-quit-after-picture</c> (without logging a FAIL line, proving a non-zero exit code is preserved over a
+    /// playing movie). <c>--movie-quit-hook=off</c> is
     /// the A/B: the hook lets every quit through as it is.</para>
     /// The still card is read off the window half a second after it came: its name must not be empty, and the picture
     /// over its box must be dark and carry writing.</para>
@@ -587,8 +590,9 @@ namespace FFXU.Runtime
                 Say("the player is still running 5 s after it was asked to quit the raw way");
                 yield break;
             }
-            Say($"the player is asked to quit as the game's Quit does ({(MovieView.Instance is { IsActive: true } ? "a seek in flight lands, then its movie is closed and its decoder stopped" : "no movie shows")}{(unlanded ? "; a seek that never lands is noted as in flight (--movie-quit-seek-unlanded; no real one is)" : "")})");
-            MovieView.Quit(0);
+            int quitCode = GameSettings.Int("movie-quit-code", 0);
+            Say($"the player is asked to quit as the game's Quit does (exit code {quitCode}; {(MovieView.Instance is { IsActive: true } ? "a seek in flight lands, then its movie is closed and its decoder stopped" : "no movie shows")}{(unlanded ? "; a seek that never lands is noted as in flight (--movie-quit-seek-unlanded; no real one is)" : "")})");
+            SelfTestExit.Quit(quitCode);
             yield return new WaitForSecondsRealtime(5f);
             Say("the player is still running 5 s after it was asked to quit");
         }

@@ -638,7 +638,7 @@ namespace FFXU.Runtime.UI.Battle
             _phase = Phase.Done;
             ReleaseWalk();
             Debug.Log($"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-sensor: {why})");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

@@ -580,7 +580,7 @@ namespace FFXU.Runtime.Effects
         {
             _stop = true; _wake.Set();
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (game-frames: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

@@ -473,7 +473,7 @@ namespace FFXU.Runtime.SelfTests
         {
             yield return new WaitForEndOfFrame();
             yield return null;
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

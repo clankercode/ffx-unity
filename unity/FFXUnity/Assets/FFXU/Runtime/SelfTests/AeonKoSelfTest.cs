@@ -317,7 +317,7 @@ namespace FFXU.Runtime
             if (_done) return;
             _done = true;
             Debug.Log($"ffx selftest aeon-ko: {(ok ? "PASS" : "FAIL")} — {detail}");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

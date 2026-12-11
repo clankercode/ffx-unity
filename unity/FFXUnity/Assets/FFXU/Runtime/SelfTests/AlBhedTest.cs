@@ -141,7 +141,7 @@ namespace FFXU.Runtime.SelfTests
         private static System.Collections.IEnumerator Quit(bool ok)
         {
             yield return new WaitForSecondsRealtime(1f); // the last picture is written at the frame's end
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

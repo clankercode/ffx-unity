@@ -137,7 +137,7 @@ namespace FFXU.Runtime
             if (pass) Debug.Log($"ffx selftest sky PASS: {detail}");
             else Debug.LogError($"ffx selftest sky FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }

@@ -610,7 +610,7 @@ namespace FFXU.Runtime.DebugTools
             if (pass) Debug.Log($"ffx selftest atel-breaks PASS: {detail}");
             else Debug.LogError($"ffx selftest atel-breaks FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }

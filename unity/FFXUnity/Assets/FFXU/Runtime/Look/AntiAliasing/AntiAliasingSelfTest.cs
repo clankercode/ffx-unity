@@ -674,7 +674,7 @@ namespace FFXU.Runtime.Looks.AntiAliasing
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1.0f);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

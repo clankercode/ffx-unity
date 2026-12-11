@@ -635,7 +635,7 @@ namespace FFXU.Runtime.SelfTests
         private static IEnumerator Quit(bool ok)
         {
             yield return new WaitForSecondsRealtime(1.5f);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

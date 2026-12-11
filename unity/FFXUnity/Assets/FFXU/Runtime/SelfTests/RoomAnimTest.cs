@@ -731,7 +731,7 @@ namespace FFXU.Runtime
             _finished = true;
             if (GameHost.Instance is { } host) { Steer(host, Vector3.zero, 1); host.Capture(this, false); }
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (room-anim: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

@@ -1690,7 +1690,7 @@ namespace FFXU.Runtime.Looks.Foliage
             File.WriteAllText(Path.Combine(_dir, "report.txt"), report + $"{(pass ? "PASS" : "FAIL")}: {why}\n");
             Debug.Log($"ffx foliage check:\n{report}");
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (foliage: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }
