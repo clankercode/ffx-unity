@@ -992,6 +992,19 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheViewsOwnQuitIsLetThroughForTwoFramesAndNoLonger()
+        {
+            // lane B229's review: the player raises the hook for the view's own Application.Quit off the script's stack,
+            // so the hook lets that call through by a flag. It is judged again from the third frame: should another hook
+            // have refused the quit, the player still runs, and a later ask from outside must not be let through for good
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 10), Is.True, "asked this frame");
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 11), Is.True, "or the frame after");
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 12), Is.False, "two frames later the player still runs: another hook refused it");
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 1000), Is.False);
+            Assert.That(MovieView.OwnQuitBeingAsked(10, 9), Is.False, "no frame runs backwards");
+        }
+
+        [Test]
         public void AQuitFromOutsideWithNoMovieGoesThroughAtOnce()
         {
             // lane B229: with no movie, quitting is exactly as before the lane
