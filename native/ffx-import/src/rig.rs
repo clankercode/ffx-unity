@@ -3097,7 +3097,10 @@ mod tests {
         }
         let rig = label_person("n_toes", &bones, &points).expect("should label");
         assert_eq!(rig.bone("LeftFoot").unwrap().element, 22);
-        assert_eq!(rig.bone("LeftToes").unwrap().element, helper as u16 + 1);
+        assert_eq!(
+            rig.bone("LeftToes").unwrap().element,
+            u16::try_from(helper).unwrap() + 1
+        );
         assert_eq!(rig.bone("RightFoot").unwrap().element, 26);
         assert_eq!(rig.bone("RightToes").unwrap().element, 33);
         for side in ["Left", "Right"] {
@@ -3117,7 +3120,10 @@ mod tests {
         points.push(pt(0x0c, i16::try_from(eye).unwrap()));
         points.push(pt(0x0b, 0)); // "right eye" on the root
         let rig = label_person("c_eyes", &bones, &points).expect("should label");
-        assert_eq!(rig.bone("LeftEye").unwrap().element, eye as u16);
+        assert_eq!(
+            rig.bone("LeftEye").unwrap().element,
+            u16::try_from(eye).unwrap()
+        );
         assert!(rig.bone("RightEye").is_none(), "root is not an eye");
         // A hand bone is not an eye either.
         points.retain(|p| p.id != 0x0c);

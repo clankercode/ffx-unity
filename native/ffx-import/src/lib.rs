@@ -2152,7 +2152,11 @@ mod tests {
         let name = imp
             .list("ps3data/video/")
             .into_iter()
-            .find(|p| p.ends_with(".webm"))
+            .find(|p| {
+                std::path::Path::new(p)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("webm"))
+            })
             .expect("the archive holds stock movies");
         let stem = name.rsplit('/').next().unwrap();
         let path = format!("ffx_data/gamedata/ps3data/video/{stem}");
@@ -2619,12 +2623,47 @@ mod tests {
         assert_eq!(help(0x3000).as_deref(), Some("Attack an enemy with equipped weapon."));
         let cure = help(0x302b).unwrap();
         assert!(cure.to_ascii_lowercase().contains("hp"), "{cure}");
-        assert!(!help(0x2000).unwrap().is_empty());
-        assert!(!help(0x8000).unwrap().is_empty());
+        assert_ne!(help(0x2000).unwrap(), "");
+        assert_ne!(help(0x8000).unwrap(), "");
         assert_eq!(help(0x00ff), None);
         assert_eq!(help(0x7000), None);
         // the name and the description are different strings
         assert_ne!(imp.kernel_name("us", 0x302b), imp.kernel_help("us", 0x302b));
+    }
+
+    fn assert_besaid_materials(imp: &Importer, cache: &std::path::Path) {
+        // bsil00: blended scenery (src alpha over the frame, writing depth), the beach sea's
+        // refraction water (postTransparent, no depth write) reading UV sets 0 and 1
+        let besaid =
+            glb_json(&std::fs::read(imp.import_map("/map/bsil/bsil00/", cache).unwrap()).unwrap());
+        let mats = besaid["materials"].as_array().unwrap();
+        let blended = mats
+            .iter()
+            .find(|m| {
+                m["extras"]["ffx_switches"]["ALPHA_ENABLED"].is_string()
+                    && m["extras"]["ffx_effect"]
+                        .as_str()
+                        .unwrap()
+                        .contains("DefaultLit")
+            })
+            .unwrap();
+        let pass = &blended["extras"]["ffx_passes"][0];
+        assert_eq!(pass["blend"]["src"], "SRC_ALPHA");
+        assert_eq!(pass["blend"]["dst"], "INV_SRC_ALPHA");
+        assert_eq!(pass["depth_write"], true);
+        let sea = mats
+            .iter()
+            .find(|m| m["extras"]["ffx_switches"]["REFRACTION_ENABLED"].is_string())
+            .unwrap();
+        let post = sea["extras"]["ffx_passes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["pass"] == "postTransparent")
+            .unwrap();
+        assert_eq!(post["depth_write"], false);
+        assert_eq!(sea["extras"]["ffx_texcoords"]["TEXCOORD6"], 0);
+        assert_eq!(sea["extras"]["ffx_texcoords"]["TEXCOORD7"], 1);
     }
 
     /// On the player's game (skips without `FFX_GAME_DIR`): the opening's
@@ -2647,7 +2686,7 @@ mod tests {
         let attack = imp.kernel_name("us", 0x3000).unwrap();
         assert_eq!(cs.decode(&attack), "Attack");
         // auto-abilities (0x8000 + a_ability ID) have names; 0xff (empty slot) none
-        assert!(!cs.decode(&imp.kernel_name("us", 0x8000).unwrap()).is_empty());
+        assert_ne!(cs.decode(&imp.kernel_name("us", 0x8000).unwrap()), "");
         assert_eq!(imp.kernel_name("us", 0x00ff), None);
         // gear names (MsWeaponName): w_name record 0 is each character's
         // strongest weapon; string k is character k's
@@ -2705,38 +2744,7 @@ mod tests {
                 .iter()
                 .all(|m| m["extras"]["ffx_render_order"].is_i64())
         );
-        // bsil00: blended scenery (src alpha over the frame, writing depth), the beach sea's
-        // refraction water (postTransparent, no depth write) reading UV sets 0 and 1
-        let besaid =
-            glb_json(&std::fs::read(imp.import_map("/map/bsil/bsil00/", &cache).unwrap()).unwrap());
-        let mats = besaid["materials"].as_array().unwrap();
-        let blended = mats
-            .iter()
-            .find(|m| {
-                m["extras"]["ffx_switches"]["ALPHA_ENABLED"].is_string()
-                    && m["extras"]["ffx_effect"]
-                        .as_str()
-                        .unwrap()
-                        .contains("DefaultLit")
-            })
-            .unwrap();
-        let pass = &blended["extras"]["ffx_passes"][0];
-        assert_eq!(pass["blend"]["src"], "SRC_ALPHA");
-        assert_eq!(pass["blend"]["dst"], "INV_SRC_ALPHA");
-        assert_eq!(pass["depth_write"], true);
-        let sea = mats
-            .iter()
-            .find(|m| m["extras"]["ffx_switches"]["REFRACTION_ENABLED"].is_string())
-            .unwrap();
-        let post = sea["extras"]["ffx_passes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["pass"] == "postTransparent")
-            .unwrap();
-        assert_eq!(post["depth_write"], false);
-        assert_eq!(sea["extras"]["ffx_texcoords"]["TEXCOORD6"], 0);
-        assert_eq!(sea["extras"]["ffx_texcoords"]["TEXCOORD7"], 1);
+        assert_besaid_materials(&imp, &cache);
         let chr = imp.import_character("c001", &cache).unwrap();
         let tint = imp.import_map("/map/klyt/klyt05/", &cache).unwrap();
         assert_no_uv_gaps(&[(&chr, 2), (&tint, 3)]);

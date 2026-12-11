@@ -21,7 +21,8 @@ tools/native.sh build windows
 tools/native.sh install-unity linux
 tools/native.sh install-unity windows
 tools/native.sh clippy
-env -u FFX_GAME_DIR tools/native.sh test
+tools/native.sh test
+FFX_GAME_DIR="" tools/native.sh test
 FFX_GAME_DIR=/path/to/game tools/native.sh test
 ```
 
@@ -33,7 +34,12 @@ sets `FFX_RUST_DIR`, uses `.build/cargo-target`, and runs Cargo through the shar
 cap. Run `tools/ffx-rust-source.sh --write-config` once before invoking `cargo`
 directly in `native/` (`tools/wt.sh new` runs it for a new worktree). Update a
 dependency with `cargo update -p <crate>`: a plain `cargo update` keeps retrying the
-placeholder `ffx-rust` registry until it is stopped. `install-unity` copies a previously built library into the
+placeholder `ffx-rust` registry until it is stopped. `tools/native.sh test` runs
+`ffx-unity-core`, `ffx-import`, and `ffx-state-cs` and auto-discovers the game
+folder via `tools/find-game.sh` when `FFX_GAME_DIR` is unset (pass
+`FFX_GAME_DIR=""` to run without the game and skip game-gated tests);
+`tools/native.sh clippy` lints the same three crates (`--all-targets -- -D warnings`).
+`install-unity` copies a previously built library into the
 Unity project's `Assets/FFXU/Plugins/{Linux,Windows}/x86_64/`. The C smoke runs
 without game data; the headless test uses its own `.scratch/native/` documents
 subfolder and tests both real-clock pacing and the Besaid beach developer save.

@@ -244,4 +244,16 @@ FFX_GAME_DIR="" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="t::trap\n" STUB_CARGO_E
 [[ "$events" == *"build_lock_exit"* ]] || { echo "case 10: build_lock_exit did not run: $events"; exit 1; }
 [[ ! -e "$(cat "$STUB_SKIPS_PATH")" ]] || { echo "case 10: EXIT trap did not clean up skips file"; exit 1; }
 
+# 11. clippy lints the same default crates (--all-targets -- -D warnings) in one call under the build lock.
+cp "$repo/tools/native.sh" "$fake/tools/native.sh"
+chmod +x "$fake/tools/native.sh"
+STUB_CARGO_EXIT=0 run_native clippy
+[[ $status -eq 0 ]] || { echo "case 11: status=$status err=$err"; exit 1; }
+[[ "$cargo_args" == "cargo clippy -j 4 -p ffx-unity-core -p ffx-import -p ffx-state-cs --all-targets -- -D warnings" ]] || {
+    echo "case 11: bad cargo args: $cargo_args"; exit 1;
+}
+[[ "$events" == *"take_build_lock"* && "$events" == *"build_lock_exit"* ]] || {
+    echo "case 11: build lock not taken/released: $events"; exit 1;
+}
+
 printf 'native.sh test routing: PASS\n'
