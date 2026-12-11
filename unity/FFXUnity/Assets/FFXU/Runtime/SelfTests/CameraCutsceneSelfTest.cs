@@ -1500,10 +1500,10 @@ namespace FFXU.Runtime
             double clothMs = 0;
             int clothFrames = 0, clothSurfaces = 0, clothSlots = 0;
             double clothPoseMs = 0, clothJobMs = 0, clothWriteMs = 0, clothUploadMs = 0;
-            double clothPackMs = 0, clothStepMs = 0, clothBackMs = 0;
+            double clothPackMs = 0, clothStepMs = 0, clothBackMs = 0, clothWaitMs = 0;
             int clothStepFrames = 0;
             double clothRunMs = 0;
-            int clothRunFrames = 0, clothOffScreen = 0, clothStarts = 0;
+            int clothRunFrames = 0, clothOffScreen = 0, clothStarts = 0, clothFar = 0, clothHeld = 0;
             long draws = 0, batches = 0, setPass = 0, tris = 0;
             double poseMs = 0;
             var drawnNames = new Dictionary<string, int>();
@@ -1544,7 +1544,9 @@ namespace FFXU.Runtime
                             clothPackMs += ClothView.FallbackPackMs; clothBackMs += ClothView.FallbackBackMs;
                             if (ClothView.FallbackStepScheduled) { clothStepMs += ClothView.FallbackStepMs; clothStepFrames++; }
                             else { clothRunMs += ClothView.FallbackStepMs; clothRunFrames++; }
+                            clothWaitMs += ClothView.FallbackWaitMs;
                             clothOffScreen += effects.Cloth.FallbackOffScreen;
+                            clothFar += ClothView.FallbackFar; clothHeld += ClothView.FallbackFarHeld;
                             clothStarts += ClothView.FallbackStarts;
                             clothWriteMs += ClothView.FallbackWriteMs;
                         }
@@ -1678,8 +1680,9 @@ namespace FFXU.Runtime
                 // lane B241: the job's own parts (the surfaces packed in, the Burst step, the state copied back), the step
                 // when it ran on the main thread (--cloth-job=run) beside the scheduled one (--cloth-job=abab), the job
                 // system's workers, and the surfaces a frame skipped as off screen
-                + string.Format(CultureInfo.InvariantCulture, " [job: pack {0:F2}, step {1:F2}, back {2:F2} ms; off screen {3:F1}, started {4:F2} a frame]",
-                clothPackMs / stepped, clothStepMs / Math.Max(clothStepFrames, 1), clothBackMs / stepped, clothOffScreen / stepped, clothStarts / stepped)
+                + string.Format(CultureInfo.InvariantCulture, " [job: pack {0:F2}, step {1:F2}, back {2:F2} ms; off screen {3:F1}, started {4:F2} a frame; the main thread waited {5:F2} ms; far {6:F1}, held {7:F2} a frame]",
+                clothPackMs / stepped, clothStepMs / Math.Max(clothStepFrames, 1), clothBackMs / stepped, clothOffScreen / stepped, clothStarts / stepped,
+                clothWaitMs / Math.Max(clothStepFrames, 1), clothFar / stepped, clothHeld / stepped)
                 + string.Format(CultureInfo.InvariantCulture, " [run: step {0:F2} ms in {1} of {2} frames; {3} workers]",
                 clothRunMs / Math.Max(clothRunFrames, 1), clothRunFrames, clothFrames, ClothFallbackJob.Workers);
             Log(string.Format(CultureInfo.InvariantCulture,

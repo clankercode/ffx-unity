@@ -33,6 +33,18 @@ namespace FFXU.Runtime.Effects
             /// <summary>The frame's elapsed game time before the <see cref="ClothFallback.StepSeconds"/> cap (the warp rule).</summary>
             public float GameDt;
             public float FollowDamping, TerminalGravity, AirDamping, CompressStiffness, SkinRetention;
+            /// <summary>
+            /// Lane B241: the surface's step this frame (<see cref="ClothFallback.StepKind"/>): 0 a full one;
+            /// <see cref="FarStep"/> one step for two frames (over their time); <see cref="FarHold"/> no step (the frame
+            /// is drawn ahead of the last); <see cref="LeaveFar"/> the step that ends the half rate, over the time the held
+            /// frames owed it; entering it is a full one.
+            /// </summary>
+            public int Far;
+            /// <summary>
+            /// Lane B241: on a hold, the seconds between the step's state and the end of this frame: the cloth is drawn
+            /// that far ahead of the state, at the state's velocity (<see cref="ClothFallback.LagAt"/>). 0 on any step.
+            /// </summary>
+            public float Lag;
         }
 
         internal struct Result
@@ -67,10 +79,13 @@ namespace FFXU.Runtime.Effects
         /// <summary>
         /// Lane B241: the main thread's parts of the last <see cref="Run"/>, in ms: packing the surfaces into the shared
         /// buffers (<see cref="PackMs"/>), the Burst step from its schedule to its completion (<see cref="StepMs"/>) and
-        /// copying the stepped state back (<see cref="BackMs"/>). Clock reads only; nothing per surface.
+        /// copying the stepped state back (<see cref="BackMs"/>); with the step scheduled and completed apart
+        /// (<see cref="Schedule"/>, <see cref="Complete"/>), the job's time in flight (<see cref="StepMs"/>) and what the
+        /// main thread stood still for it (<see cref="WaitMs"/>). Clock reads only; nothing per surface.
         /// </summary>
-        internal static double PackMs, StepMs, BackMs;
-        private static double MsSince(long from) => (System.Diagnostics.Stopwatch.GetTimestamp() - from) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        internal static double PackMs, StepMs, WaitMs, BackMs;
+        private static double Ms(long ticks) => ticks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        private static double MsSince(long from) => Ms(System.Diagnostics.Stopwatch.GetTimestamp() - from);
 
         /// <summary>
         /// Lane B241 (checks, <c>--cloth-job=</c>): how the step runs. <c>scheduled</c>: the job over the workers (B194).
@@ -83,24 +98,59 @@ namespace FFXU.Runtime.Effects
         internal static bool LastScheduled = true;
         /// <summary>The job system's worker threads (Burst's steps are spread over them when the job is scheduled).</summary>
         internal static readonly int Workers = JobsUtility.JobWorkerCount;
-        private static bool TakeScheduled() => Mode switch { "run" => false, "abab" => (_frames++ & 1) == 0, _ => true };
+        private static bool TakeScheduled() => ModeOverride >= 0 ? ModeOverride == 1 : Mode switch { "run" => false, "abab" => (_frames++ & 1) == 0, _ => true };
+        /// <summary>Tests choose how the next steps run (1: scheduled, 0: on the main thread; -1: the run's mode).</summary>
+        internal static int ModeOverride = -1;
 
         /// <summary>Surfaces of this frame (filled by the caller, then <see cref="Run"/>).</summary>
         internal static readonly List<ClothFallback.State> Batch = new();
         internal static readonly List<float> BatchDt = new();
         internal static readonly List<bool> BatchStart = new();
         internal static readonly List<bool> BatchFresh = new();
+        /// <summary>
+        /// Lane B241: per surface the step it takes (<see cref="Task.Far"/>, as <see cref="ClothFallback.StepKind"/>: EnterFar
+        /// is a full one) and the state's lag in seconds (<see cref="Task.Lag"/>). One entry a surface, read only while
+        /// <see cref="HalfRate"/> is set: a list an earlier step left behind is never read for one that knows nothing of it.
+        /// </summary>
+        internal static readonly List<int> BatchFar = new();
+        internal static readonly List<float> BatchLag = new();
+        /// <summary>
+        /// True from the caller that filled <see cref="BatchFar"/> and <see cref="BatchLag"/> for the step it is about
+        /// to pack; the completion clears it. A list an earlier step left behind is thus never read for one that knows
+        /// nothing of the half rate.
+        /// </summary>
+        internal static bool HalfRate;
+        internal const int FarStep = (int)ClothFallback.StepKind.FarStep, FarHold = (int)ClothFallback.StepKind.FarHold, LeaveFar = (int)ClothFallback.StepKind.LeaveFar;
+        private static int _count;
+        private static long _scheduledAt;
+        private static double _runMs;
+        private static Unity.Jobs.JobHandle _pending;
+        /// <summary>True while a scheduled step is in flight (<see cref="Schedule"/> ran, <see cref="Complete"/> not yet).</summary>
+        internal static bool Pending => _count != 0 && !_pending.IsCompleted;
 
         /// <summary>
         /// Steps every surface of <see cref="Batch"/> (whose bones are posed for this frame) by its dt: skins it,
         /// runs its integration or Burst settle (on start/cut/warp/non-finite), and measures it. Returns, per surface,
-        /// the status bits; a surface with <see cref="SkinBad"/> has no usable skin this frame.
+        /// the status bits; a surface with <see cref="SkinBad"/> has no usable skin this frame. The three parts at once:
+        /// <see cref="Pack"/>, <see cref="Schedule"/>, <see cref="Complete"/>.
         /// </summary>
         internal static void Run(List<Result> results, uint update = 0, int room = 0)
         {
-            results.Clear();
+            if (Pack(update, room) == 0) { results.Clear(); return; }
+            Schedule();
+            Complete(results);
+        }
+
+        /// <summary>
+        /// Lane B241: the main thread's part before the step. Copies this frame's surfaces into the shared buffers and
+        /// returns their number (0: nothing to step). Then <see cref="Schedule"/>, any other main-thread work (the job
+        /// runs on the workers meanwhile), then <see cref="Complete"/>. The buffers and <see cref="Batch"/> are the
+        /// job's in between.
+        /// </summary>
+        internal static int Pack(uint update, int room)
+        {
             int n = Batch.Count;
-            if (n == 0) return;
+            if (n == 0) return 0;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             Hook();
             int slots = 0, edges = 0, caps = 0, mats = 0;
@@ -122,6 +172,7 @@ namespace FFXU.Runtime.Effects
             bool same = !grown && _packed.Count == n;
             for (int k = 0; same && k < n; k++) same = ReferenceEquals(_packed[k], Batch[k].Topo);
             if (!same) _packed.Clear();
+            bool farListed = HalfRate && BatchFar.Count == n, blendListed = HalfRate && BatchLag.Count == n;
 
             var x = _x.Reinterpret<Vector3>(); var v = _v.Reinterpret<Vector3>(); var sp = _skinPrev.Reinterpret<Vector3>();
             var gc = _gameCur.Reinterpret<Vector4>();
@@ -133,6 +184,8 @@ namespace FFXU.Runtime.Effects
                 var t = st.Topo!;
                 var cp = st.Params;
                 int count = t.Count, ec = t.EdgeA.Length;
+                int far = farListed ? BatchFar[k] : 0;
+                bool hold = far == FarHold;
                 if (!same)
                 {
                     var flags = ClothFallback.Flags(t);
@@ -155,27 +208,40 @@ namespace FFXU.Runtime.Effects
                     NativeArray<Vector4>.Copy(st.GameCur, 0, gc, slot, count);
                 if (!start)
                 {
+                    // lane B241: a hold brings its place and velocity only (no solver runs on it). A step, far or not,
+                    // pins from the skin of its state's moment: the view keeps that one over the held frames
                     NativeArray<Vector3>.Copy(st.X, 0, x, slot, count);
                     NativeArray<Vector3>.Copy(st.V, 0, v, slot, count);
-                    NativeArray<Vector3>.Copy(st.SkinPrev, 0, sp, slot, count);
+                    if (!hold) NativeArray<Vector3>.Copy(st.SkinPrev, 0, sp, slot, count);
                 }
-                for (int c = 0; c < st.CapCount; c++) { _capA[cap + c] = st.CapA[c]; _capB[cap + c] = st.CapB[c]; _capR[cap + c] = st.CapR[c]; }
+                int capCount = hold ? 0 : st.CapCount;
+                for (int c = 0; c < capCount; c++) { _capA[cap + c] = st.CapA[c]; _capB[cap + c] = st.CapB[c]; _capR[cap + c] = st.CapR[c]; }
                 int mc;
                 if (st.Rigid != null && st.Bones == null) { m4[mat] = st.SkinM.Length > 0 ? st.SkinM[0] : Matrix4x4.identity; mc = 1; }
                 else { mc = st.SkinM.Length; if (mc > 0) NativeArray<Matrix4x4>.Copy(st.SkinM, 0, m4, mat, mc); }
                 _tasks[k] = new Task
                 {
-                    Slot = slot, Count = count, Edge = edge, EdgeCount = ec, Cap = cap, CapCount = st.CapCount,
+                    Slot = slot, Count = count, Edge = edge, EdgeCount = ec, Cap = cap, CapCount = capCount,
                     Matrix = mat, MatrixCount = mc, Rigid = st.Bones == null ? 1 : 0, Running = start ? 0 : 1,
                     CanFromGame = canFromGame ? 1 : 0, CanFromGameOnNotFinite = canFromGameOnNotFinite ? 1 : 0,
                     Dt = ClothFallback.StepSeconds(BatchDt[k]), GameDt = Math.Max(0f, BatchDt[k]), Scale = st.Scale,
                     FollowDamping = cp.FollowDamping, TerminalGravity = cp.TerminalGravity, AirDamping = cp.AirDamping,
                     CompressStiffness = cp.CompressStiffness, SkinRetention = cp.SkinRetention,
+                    Far = far, Lag = blendListed ? BatchLag[k] : 0f,
                 };
-                slot += count; edge += ec; cap += st.CapCount; mat += Math.Max(1, mc);
+                slot += count; edge += ec; cap += capCount; mat += Math.Max(1, mc);
             }
+            _count = n;
+            PackMs = MsSince(t0);
+            return n;
+        }
 
-            long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
+        /// <summary>
+        /// Lane B241: starts the packed surfaces' Burst step on the job system's workers and returns at once;
+        /// <see cref="Complete"/> waits for it. <c>--cloth-job=run</c> steps on the main thread here instead.
+        /// </summary>
+        internal static void Schedule()
+        {
             var job = new StepJob
             {
                 Tasks = _tasks, Results = _results, Rest = _rest, Weights = _weights, Flags = _flags, Anchor = _anchor,
@@ -184,11 +250,26 @@ namespace FFXU.Runtime.Effects
                 Texels = _texels,
             };
             LastScheduled = TakeScheduled();
-            if (LastScheduled) job.Schedule(n, 1).Complete();
-            else job.Run(n);
-            long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
+            long s0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (LastScheduled) _pending = job.Schedule(_count, 1);
+            else { job.Run(_count); _pending = default; _runMs = MsSince(s0); }
+            _scheduledAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
 
+        /// <summary>
+        /// Waits for the scheduled step, copies each surface's skin and stepped state back, and returns the status bits
+        /// in <paramref name="results"/>. <see cref="WaitMs"/> is the time the main thread stood still for the job.
+        /// </summary>
+        internal static void Complete(List<Result> results)
+        {
+            results.Clear();
+            int n = _count;
+            if (n == 0) return;
+            long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _pending.Complete();
+            long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
             var skin = _skin.Reinterpret<Vector3>();
+            var x = _x.Reinterpret<Vector3>(); var v = _v.Reinterpret<Vector3>();
             for (int k = 0; k < n; k++)
             {
                 var st = Batch[k];
@@ -196,11 +277,17 @@ namespace FFXU.Runtime.Effects
                 var r = _results[k];
                 results.Add(r);
                 if ((r.Status & SkinBad) != 0) continue;
+                // lane B241: a hold stepped nothing: its skin and state are this frame's already (its texels are written)
+                if (task.Far == FarHold) continue;
                 NativeArray<Vector3>.Copy(skin, task.Slot, st.Skin, 0, task.Count);
                 NativeArray<Vector3>.Copy(x, task.Slot, st.X, 0, task.Count);
                 NativeArray<Vector3>.Copy(v, task.Slot, st.V, 0, task.Count);
             }
-            PackMs = MsSince(t0); StepMs = MsSince(t1); BackMs = MsSince(t2);
+            // each part between its own two clock reads (the first build read all three at the end: "pack" was the whole run)
+            if (LastScheduled) { StepMs = Ms(t2 - _scheduledAt); WaitMs = Ms(t2 - c0); }
+            else { StepMs = _runMs; WaitMs = _runMs; }
+            BackMs = MsSince(t2);
+            HalfRate = false;
         }
 
         /// <summary>
@@ -246,6 +333,8 @@ namespace FFXU.Runtime.Effects
         /// <summary>Frees the shared buffers (on quit, before a domain reload, and when the caches are cleared).</summary>
         internal static void Dispose()
         {
+            if (Pending) _pending.Complete();
+            _count = 0;
             _packed.Clear();
             Free(ref _tasks); Free(ref _results); Free(ref _rest); Free(ref _x); Free(ref _v); Free(ref _p); Free(ref _skin);
             Free(ref _skinPrev); Free(ref _gameCur); Free(ref _capA); Free(ref _capB); Free(ref _weights); Free(ref _flags); Free(ref _anchor);
@@ -281,10 +370,12 @@ namespace FFXU.Runtime.Effects
                 var t = Tasks[k];
                 var r = new Result();
                 int o = t.Slot, n = t.Count;
-                // ---- skin ----
+                bool hold = t.Far == FarHold;
+                // ---- skin (a hold, lane B241, needs it for the pins: its free slots draw ahead of the last step) ----
                 for (int i = 0; i < n; i++)
                 {
-                    if ((Flags[o + i] & 1) == 0) continue;
+                    byte flag0 = Flags[o + i];
+                    if ((flag0 & 1) == 0 || (hold && (flag0 & 2) == 0)) continue;
                     float3 rest = Rest[o + i];
                     float3 s;
                     if (t.Rigid != 0) s = Mul(Matrices[t.Matrix], rest);
@@ -301,6 +392,15 @@ namespace FFXU.Runtime.Effects
                     }
                     if (!Fin(s)) { r.Status = SkinBad; Results[k] = r; return; }
                     Skin[o + i] = s;
+                }
+                if (hold)
+                {
+                    // lane B241: the frame between two half-rate steps draws the cloth this frame ahead of the last
+                    // step (Task.Lag), at that step's velocity: at the pins' own moment, so it does not trail them
+                    r.Edges = 0;
+                    Results[k] = r;
+                    WriteTexels(t, t.Lag);
+                    return;
                 }
                 bool doStart = t.Running == 0;
                 bool useGame = t.CanFromGame != 0;
@@ -360,13 +460,23 @@ namespace FFXU.Runtime.Effects
                 r.MaxStretch = stretch;
                 r.MaxSpeed = t.Scale > 0 ? speed / t.Scale : speed;
                 Results[k] = r;
-                // ---- the atlas texels (ClothFallback.Write's): a free slot at its place (weight 1), a pin skinned (0);
-                // a slot with no mesh vertex, or a non-finite one, draws skinned from the origin ----
+                WriteTexels(t, -1f);
+            }
+
+            /// <summary>
+            /// The atlas texels (ClothFallback.Write's): a free slot at its place (weight 1), a pin skinned (0); a slot with
+            /// no mesh vertex, or a non-finite one, draws skinned from the origin. <paramref name="ahead"/> (lane B241):
+            /// a free slot is drawn this many seconds ahead of its state, at the state's velocity (below 0: none).
+            /// </summary>
+            private void WriteTexels(Task t, float ahead)
+            {
                 var texels = Texels.Reinterpret<float4>();
+                int o = t.Slot, n = t.Count;
                 for (int i = 0; i < n; i++)
                 {
                     byte f = Flags[o + i];
-                    float4 v = (f & 1) == 0 ? float4.zero : (f & 2) != 0 ? new float4(Skin[o + i], 0f) : new float4(X[o + i], 1f);
+                    float3 place = ahead < 0f ? X[o + i] : X[o + i] + V[o + i] * ahead;
+                    float4 v = (f & 1) == 0 ? float4.zero : (f & 2) != 0 ? new float4(Skin[o + i], 0f) : new float4(place, 1f);
                     if (!Fin4(v)) v = float4.zero;
                     texels[2 * (o + i)] = v;
                     texels[2 * (o + i) + 1] = v;
@@ -407,7 +517,9 @@ namespace FFXU.Runtime.Effects
             {
                 int o = t.Slot, n = t.Count;
                 float scale = t.Scale;
-                int steps = settle ? 1 : math.clamp((int)math.ceil(dt / ClothFallback.MaxSubstep - 1e-4f), 1, ClothFallback.MaxSubsteps);
+                // lane B241: a half-rate step covers two frames in one substep (a full one never steps over MaxSubstep)
+                float maxSub = t.Far == FarStep ? ClothFallback.FarStep : ClothFallback.MaxSubstep;
+                int steps = settle ? 1 : math.clamp((int)math.ceil(dt / maxSub - 1e-4f), 1, ClothFallback.MaxSubsteps);
                 float h = dt / steps;
                 float damp = settle ? math.max(12f, t.FollowDamping) : t.FollowDamping;
                 float follow = math.exp(-damp * h);

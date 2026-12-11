@@ -336,6 +336,21 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane B241: the job's own parts in the frame of <see cref="FallbackFrame"/> (ClothFallbackJob.PackMs, StepMs,
         /// BackMs): the surfaces packed in, the Burst step, the state copied back.</summary>
         internal static double FallbackPackMs, FallbackStepMs, FallbackBackMs;
+        /// <summary>Lane B241: of the step's time in flight (<see cref="FallbackStepMs"/>), what the main thread stood still for (ClothFallbackJob.WaitMs).</summary>
+        internal static double FallbackWaitMs;
+        /// <summary>
+        /// Lane B241: in the frame of <see cref="FallbackFrame"/>: the surfaces far from the drawing camera, small on its
+        /// screen (off screen), that step at half rate or were held between two such steps (<see cref="FallbackFarHeld"/>).
+        /// </summary>
+        internal static int FallbackFar, FallbackFarHeld;
+        /// <summary>Lane B241: true once <see cref="StepFallbacks"/> scheduled this frame's step, until <see cref="CompleteStep"/> completed it.</summary>
+        internal bool StepPending { get; private set; }
+        private float _stepDt;
+        private bool _stepCut;
+        private float _stepAlpha;
+        private int _stepFrame, _stepSkipped, _stepReentries, _stepFar;
+        private double _stepBeginMs, _scheduleMs;
+        private int _uploadNext, _uploadPrev;
         /// <summary>Lane B241 (checks): the job was scheduled over the workers in the frame of <see cref="FallbackFrame"/>
         /// (false: the step ran on the main thread, <c>--cloth-job=run</c>).</summary>
         internal static bool FallbackStepScheduled;
@@ -379,6 +394,8 @@ namespace FFXU.Runtime.Effects
         internal bool Tick(FfxGame game, GameStateView view, StateView3D world, bool rebuild)
         {
             UploadMs = 0;
+            // lane B241: a step left in flight (the frame that scheduled it ended before its completion) is completed first
+            if (StepPending) CompleteStep();
             if (!Enabled) return false;
             var now = view.Current;
             if (now == null || world.MapLevel != now.World.Level) return false;
@@ -394,7 +411,7 @@ namespace FFXU.Runtime.Effects
                 if (_fallback.Count != 0)
                 {
                     StepFallbacks(view, clothDt, clothCut, view.Cut ? 1f : view.Alpha);
-                    Upload(_lastNext, _lastNext);
+                    UploadAfterStep(_lastNext, _lastNext);
                 }
                 return true;
             }
@@ -402,6 +419,7 @@ namespace FFXU.Runtime.Effects
             _update = now.Update;
             _builtWithFallback = ClothFallback.Enabled;
             _fallback.Clear();
+            _far.Clear();
             _handoffs = 0;
             if (_level != world.MapLevel)
             {
@@ -538,7 +556,7 @@ namespace FFXU.Runtime.Effects
             StepFallbacks(view, clothDt, clothCut, view.Cut ? 1f : view.Alpha);
             int prevNext = _lastNext;
             _lastNext = next;
-            Upload(next, prevNext);
+            UploadAfterStep(next, prevNext);
             if (fresh && moving > 0) MovingUpdates++;
             if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
             Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
@@ -681,7 +699,13 @@ namespace FFXU.Runtime.Effects
             return Vector3.LerpUnclamped(before, now, alpha);
         }
 
-        /// <summary>Lane B194: steps every surface the C# cloth drives and writes its slots into the atlas.</summary>
+        /// <summary>
+        /// Lane B194: steps every surface the C# cloth drives and writes its slots into the atlas. Lane B241: a renderer's
+        /// bones are read once for all its surfaces (<see cref="ClothFallback.PoseShared"/>), the Burst job writes the
+        /// texels, a character far from the drawing camera (small on its screen) steps at half rate
+        /// (<see cref="ClothFallback.StepKindOf"/>), and the step is only scheduled here: the effects runtime does its
+        /// own work, then <see cref="CompleteStep"/> waits for it and finishes the frame.
+        /// </summary>
         private void StepFallbacks(GameStateView view, float dt, bool cut, float alpha)
         {
             if (ForceFallbackCutOnce) { ForceFallbackCutOnce = false; cut = true; }
@@ -689,15 +713,24 @@ namespace FFXU.Runtime.Effects
             int frame = Time.frameCount;
             FallbackFrame = frame;
             long posed = System.Diagnostics.Stopwatch.GetTimestamp();
-            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0, frameReentries = 0, starts = 0;
-            float stretch = 0f, speed = 0f, slip = 0f;
+            int skipped = 0, frameReentries = 0, far = 0;
             // pose every surface on the main thread (transforms), then skin + step them all in one Burst job
             var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
-            bool cull = cam != null && cam.isActiveAndEnabled && CullOffScreen && !cut;
+            bool live = cam != null && cam.isActiveAndEnabled;
+            bool cull = live && CullOffScreen && !cut;
             if (cull) GeometryUtility.CalculateFrustumPlanes(cam, _frustum);
-            DecideOffScreen(view, cull, frame);
+            // lane B241: who is far is judged from the drawing camera's eye, its angle and its height in pixels
+            Vector3? eye = null; float tanHalfFov = 0f, height = 0f;
+            if (live && !ClothFallback.FarOff)
+            {
+                eye = cam!.transform.position;
+                tanHalfFov = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
+                height = cam.pixelHeight;
+            }
+            DecideOffScreen(view, cull, eye, tanHalfFov, height, frame);
             var batch = ClothFallbackJob.Batch;
-            batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear(); _batchAt.Clear();
+            batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
+            ClothFallbackJob.BatchFar.Clear(); ClothFallbackJob.BatchLag.Clear(); _batchAt.Clear();
             for (int k = 0; k < _fallback.Count; k++)
             {
                 var entry = _fallback[k];
@@ -729,11 +762,17 @@ namespace FFXU.Runtime.Effects
                     st.Running = false;
                     continue;
                 }
+                bool start = cut || st.LastFrame < frame - 1 || !st.Running || !st.HasSkinPrev;
+                var kind = ClothFallback.StepKindOf(st, start, FarNow(entry.Slot), dt);
                 batch.Add(st);
-                ClothFallbackJob.BatchDt.Add(dt);
-                ClothFallbackJob.BatchStart.Add(cut || st.LastFrame < frame - 1 || !st.Running || !st.HasSkinPrev);
+                // a half-rate step covers the time since the last one (ClothFallback.StepTime)
+                ClothFallbackJob.BatchDt.Add(ClothFallback.StepTime(st, kind, dt));
+                ClothFallbackJob.BatchStart.Add(start);
                 ClothFallbackJob.BatchFresh.Add(entry.Reentry);
+                ClothFallbackJob.BatchFar.Add((int)kind);
+                ClothFallbackJob.BatchLag.Add(ClothFallback.LagAt(st, kind, dt));
                 _batchAt.Add(k);
+                if (kind != ClothFallback.StepKind.Full && kind != ClothFallback.StepKind.EnterFar) far++;
             }
             // lane B241: one read of each renderer's bones for all of them (ClothFallback.PoseShared), then the surfaces
             // left without a usable skin this frame draw skinned and leave the batch
@@ -750,6 +789,8 @@ namespace FFXU.Runtime.Effects
                         ClothFallbackJob.BatchDt[kept] = ClothFallbackJob.BatchDt[b];
                         ClothFallbackJob.BatchStart[kept] = ClothFallbackJob.BatchStart[b];
                         ClothFallbackJob.BatchFresh[kept] = ClothFallbackJob.BatchFresh[b];
+                        ClothFallbackJob.BatchFar[kept] = ClothFallbackJob.BatchFar[b];
+                        ClothFallbackJob.BatchLag[kept] = ClothFallbackJob.BatchLag[b];
                         _batchAt[kept] = _batchAt[b];
                     }
                     kept++;
@@ -764,14 +805,58 @@ namespace FFXU.Runtime.Effects
             {
                 batch.RemoveRange(kept, dropped); ClothFallbackJob.BatchDt.RemoveRange(kept, dropped);
                 ClothFallbackJob.BatchStart.RemoveRange(kept, dropped); ClothFallbackJob.BatchFresh.RemoveRange(kept, dropped);
+                ClothFallbackJob.BatchFar.RemoveRange(kept, dropped); ClothFallbackJob.BatchLag.RemoveRange(kept, dropped);
                 _batchAt.RemoveRange(kept, dropped);
             }
             FallbackPoseMs = MsSince(posed);
             long job = System.Diagnostics.Stopwatch.GetTimestamp();
-            ClothFallbackJob.Run(_batchResults, _update, _roomGeneration);
-            FallbackJobMs = MsSince(job);
-            FallbackPackMs = ClothFallbackJob.PackMs; FallbackStepMs = ClothFallbackJob.StepMs; FallbackBackMs = ClothFallbackJob.BackMs;
+            // lane B241: pack the surfaces and start the job; its results are collected by CompleteStep
+            ClothFallbackJob.HalfRate = true;
+            int count = ClothFallbackJob.Pack(_update, _roomGeneration);
+            FallbackOffScreen = skipped;
+            if (count == 0)
+            {
+                FallbackJobMs = FallbackWriteMs = 0;
+                FallbackShown = (0, 0, 0f, 0f, 0, _handoffs);
+                FallbackStarts = 0; FallbackFar = 0; FallbackFarHeld = 0;
+                return;
+            }
+            ClothFallbackJob.Schedule();
+            _scheduleMs = MsSince(job);
+            FallbackPackMs = ClothFallbackJob.PackMs;
             FallbackStepScheduled = ClothFallbackJob.LastScheduled;
+            _stepDt = dt; _stepCut = cut; _stepAlpha = alpha; _stepFrame = frame;
+            _stepSkipped = skipped; _stepReentries = frameReentries; _stepFar = far;
+            _stepBeginMs = MeasureFallback ? MsSince(t0) : 0;
+            StepPending = true;
+        }
+
+        /// <summary>Lane B241: the upload that follows the step: now, or in <see cref="CompleteStep"/> while the step is in flight.</summary>
+        private void UploadAfterStep(int next, int prevNext)
+        {
+            if (StepPending) { _uploadNext = next; _uploadPrev = prevNext; }
+            else Upload(next, prevNext);
+        }
+
+        /// <summary>
+        /// Lane B241: completes the step <see cref="Tick"/> scheduled this frame, once the caller has done its other work
+        /// of the frame (the Burst step ran on the job system's workers meanwhile): waits for the job, keeps each surface's
+        /// bookkeeping, copies the texels the job wrote into the atlas and uploads it. Nothing else may read a surface's
+        /// step, or schedule another, before: the effects runtime is the one caller, before its self-tests.
+        /// </summary>
+        internal void CompleteStep()
+        {
+            if (!StepPending) return;
+            StepPending = false;
+            long wait = System.Diagnostics.Stopwatch.GetTimestamp();
+            var batch = ClothFallbackJob.Batch;
+            int frame = _stepFrame, held = 0, surfaces = 0, slots = 0, snaps = 0, starts = 0;
+            float dt = _stepDt, stretch = 0f, speed = 0f, slip = 0f;
+            ClothFallbackJob.Complete(_batchResults);
+            // the main thread's part of the job: starting it, waiting for what is left of it, copying the state back
+            FallbackJobMs = _scheduleMs + ClothFallbackJob.WaitMs + ClothFallbackJob.BackMs;
+            FallbackPackMs = ClothFallbackJob.PackMs; FallbackStepMs = ClothFallbackJob.StepMs;
+            FallbackWaitMs = ClothFallbackJob.WaitMs; FallbackBackMs = ClothFallbackJob.BackMs;
             long wrote = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int b = 0; b < batch.Count; b++)
             {
@@ -781,23 +866,39 @@ namespace FFXU.Runtime.Effects
                 var st = batch[b];
                 int n = st.Topo!.Count;
                 var r = _batchResults[b];
+                var kind = (ClothFallback.StepKind)ClothFallbackJob.BatchFar[b];
                 if ((r.Status & ClothFallbackJob.SkinBad) != 0)
                 {
                     Array.Clear(_texels, 2 * at, 2 * n);
                     st.Running = false;
+                    st.Far = false;
                     continue;
                 }
-                bool wasStart = ClothFallbackJob.BatchStart[b];
+                bool wasStart = kind == ClothFallback.StepKind.Full;
                 int lastFrame = st.LastFrame;
                 bool reentry = entry.Reentry;
                 if (reentry)
                 {
-                    frameReentries++;
+                    _stepReentries++;
                     entry.Reentry = false;
                     _fallback[_batchAt[b]] = entry;
                 }
+                if (kind == ClothFallback.StepKind.FarHold)
+                {
+                    // lane B241: between two half-rate steps no solver ran; the texels the job wrote are the place a frame ahead
+                    ClothFallback.StepRan(st, kind, dt, false);
+                    st.LastFrame = frame;
+                    ClothFallbackJob.CopyTexels(b, _texels, at);
+                    held++;
+                    surfaces++;
+                    slots += st.Topo.Free;
+                    continue;
+                }
                 ClothFallback.AfterJob(st, r, wasStart, _update, reentry, _roomGeneration);
                 st.LastFrame = frame;
+                // lane B241: a surface that began again is at full rate from here; else the half rate's clock moves on
+                if (wasStart) { st.Far = false; st.FarClock = 0f; }
+                else ClothFallback.StepRan(st, kind, dt, st.Snapped);
                 if (reentry) FallbackReentryPeakStretch = Mathf.Max(FallbackReentryPeakStretch, st.MaxStretch);
                 if (st.Snapped) starts++;
                 if (!st.Snapped && dt > 0f) FallbackPeakPinSpeed = Mathf.Max(FallbackPeakPinSpeed, st.PinMove / dt);
@@ -805,7 +906,7 @@ namespace FFXU.Runtime.Effects
                 {
                     TraceStretch--;
                     Debug.Log($"ffx cloth trace: {entry.Model} reentry {reentry} stretch {st.MaxStretch:F1} speed {st.MaxSpeed:F0} slip {st.MaxSlip:F0} start {wasStart} " +
-                        $"snapped {st.Snapped} status {r.Status} frame {frame} last {lastFrame} cut {cut} dt {dt:F3} " +
+                        $"snapped {st.Snapped} status {r.Status} frame {frame} last {lastFrame} cut {_stepCut} dt {dt:F3} " +
                         $"hasGame {st.HasGame} gameAge {_update - st.GameUpdate} pinMove {st.PinMove:F2} limit " +
                         $"{ClothFallback.PinJumpBind(dt):F1}; {ClothFallback.WorstEdge(st)}");
                 }
@@ -820,7 +921,7 @@ namespace FFXU.Runtime.Effects
                     for (int i = 0; i < n; i++)
                     {
                         if (t.Rep[i] < 0 || t.Pinned[i]) continue;
-                        Vector3 g = GameSlot(entry, i, alpha, out float w);
+                        Vector3 g = GameSlot(entry, i, _stepAlpha, out float w);
                         if (w < 0.5f || !Finite(g)) continue;
                         float da = Vector3.Distance(st.X[i], g) * inv, db = Vector3.Distance(st.Skin[i], g) * inv;
                         DeviationAfter.Add(da);
@@ -850,15 +951,18 @@ namespace FFXU.Runtime.Effects
             FallbackPeakStretch = Mathf.Max(FallbackPeakStretch, stretch);
             FallbackPeakSpeed = Mathf.Max(FallbackPeakSpeed, speed);
             FallbackPeakSlip = Mathf.Max(FallbackPeakSlip, slip);
-            FallbackShown = (surfaces, slots, stretch, speed, snaps, handoffs);
-            FallbackOffScreen = skipped;
+            FallbackShown = (surfaces, slots, stretch, speed, snaps, _handoffs);
+            FallbackOffScreen = _stepSkipped;
             FallbackStarts = starts;
+            FallbackFar = _stepFar; FallbackFarHeld = held;
             if (MeasureFallback && snaps > 0)
             {
-                double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                if (cut) FallbackCutMs.Add(ms);
-                else if (frameReentries > 0) FallbackReentryMs.Add(ms);
+                // the cloth's own main-thread time: this frame's two parts, without the effects' work in between
+                double ms = _stepBeginMs + MsSince(wait);
+                if (_stepCut) FallbackCutMs.Add(ms);
+                else if (_stepReentries > 0) FallbackReentryMs.Add(ms);
             }
+            Upload(_uploadNext, _uploadPrev);
         }
 
         /// <summary>Lane B194: off-screen fallback surfaces are skipped (false only for A/B runs: --no-cloth-cull).</summary>
@@ -873,6 +977,14 @@ namespace FFXU.Runtime.Effects
         private bool _builtWithFallback = ClothFallback.Enabled;
         private readonly Dictionary<ushort, bool> _offScreen = new();
         private int _offScreenFrame = int.MinValue;
+        /// <summary>
+        /// Lane B241: per character slot, whether its cloth is far: stepped at half rate while it is (<see cref="ClothFallback.FarNow"/>
+        /// has the two sizes, so a character does not change rate at one line). Kept from frame to frame for that; false for
+        /// a character off screen, forced, or when nothing says who is far (no camera, <c>--no-cloth-far</c>).
+        /// </summary>
+        private readonly Dictionary<ushort, bool> _far = new();
+        private readonly Dictionary<ushort, float> _scaleOf = new();
+        private bool FarNow(ushort slot) => _far.TryGetValue(slot, out bool far) && far;
         /// <summary>Lane B194: surfaces that came back on screen and started again (a self-test counts camera turns).</summary>
         public int FallbackReentries { get; set; }
         /// <summary>Lane B194: highest edge stretch in the frame a surface came back on screen (reset by the self-test).</summary>
@@ -887,25 +999,53 @@ namespace FFXU.Runtime.Effects
         /// (a cut, no camera, <c>--no-cloth-cull</c>) every character is on screen. B194 tested a root saved when the
         /// list was built at the update, so while the Free camera held the game the cull kept a root from the update's
         /// first frame (alpha 0.09) and a check reading the drawn root (alpha 1) disagreed near the box's edge.
+        /// Lane B241: the same pass says who is far (<see cref="_far"/>): seen from the drawing camera's <paramref name="eye"/>,
+        /// half-angle <paramref name="tanHalfFov"/> and <paramref name="height"/> pixels, a character whose body would be
+        /// under <see cref="ClothFallback.FarPixels"/> high. Without an eye nobody is far.
         /// </summary>
-        private void DecideOffScreen(GameStateView view, bool cull, int frame)
+        private void DecideOffScreen(GameStateView view, bool cull, Vector3? eye, float tanHalfFov, float height, int frame)
         {
             _offScreen.Clear();
             _offScreenFrame = frame;
-            if (!cull || _fallback.Count == 0) return;
-            for (int k = 0; k < _fallback.Count; k++) _offScreen[_fallback[k].Slot] = false;
-            DecideSlots(view);
+            if (cull && _fallback.Count != 0)
+                for (int k = 0; k < _fallback.Count; k++) _offScreen[_fallback[k].Slot] = false;
+            if (!eye.HasValue) { _far.Clear(); if (!cull || _fallback.Count == 0) return; }
+            else
+            {
+                // the body's size on screen follows its surfaces' largest scale (world units a bind unit)
+                _scaleOf.Clear();
+                for (int k = 0; k < _fallback.Count; k++)
+                {
+                    var entry = _fallback[k];
+                    var st = entry.Item.Fallback;
+                    if (st == null) continue;
+                    if (!_scaleOf.TryGetValue(entry.Slot, out float scale) || st.Scale > scale) _scaleOf[entry.Slot] = st.Scale;
+                }
+            }
+            DecideSlots(view, cull, eye, tanHalfFov, height);
         }
 
-        /// <summary>For each slot already in <see cref="_offScreen"/>: off screen round the root it is drawn at now.</summary>
-        private void DecideSlots(GameStateView view)
+        /// <summary>
+        /// For each character with a C# cloth surface that is culled this frame (<paramref name="cull"/>): off screen round
+        /// the root it is drawn at now. And, with an <paramref name="eye"/> (lane B241), far or not.
+        /// </summary>
+        private void DecideSlots(GameStateView view, bool cull, Vector3? eye, float tanHalfFov, float height)
         {
             var forced = ClothFallback.Forced;
+            bool sized = eye.HasValue;
             foreach (var f in view.Actors())
             {
-                if (!_offScreen.ContainsKey(f.Actor.Slot)) continue;
-                if (forced.Count != 0 && forced.Contains(f.Actor.Model)) continue;
-                _offScreen[f.Actor.Slot] = !GameStateView.InPaddedFrustum(_frustum, f.Actor, in f.Root);
+                ushort slot = f.Actor.Slot;
+                bool culled = cull && _offScreen.ContainsKey(slot);
+                if (!culled && !(sized && _scaleOf.ContainsKey(slot))) continue;
+                bool isForced = forced.Count != 0 && forced.Contains(f.Actor.Model);
+                if (culled) _offScreen[slot] = !isForced && !GameStateView.InPaddedFrustum(_frustum, f.Actor, in f.Root);
+                if (!sized || !_scaleOf.ContainsKey(slot)) continue;
+                // a forced character, and one off screen (it draws skinned, unseen), steps at full rate
+                bool off = OffScreenNow(slot);
+                float pixels = isForced || off ? float.PositiveInfinity
+                    : ClothFallback.BodyPixels(_scaleOf[slot] * ClothFallback.BodyBind, Vector3.Distance(eye!.Value, f.Root.Origin), tanHalfFov, height);
+                _far[slot] = ClothFallback.FarNow(FarNow(slot), pixels);
             }
         }
 
@@ -919,16 +1059,33 @@ namespace FFXU.Runtime.Effects
             _offScreen.Clear();
             _offScreenFrame = frame;
             foreach (var slot in slots) _offScreen[slot] = false;
-            DecideSlots(view);
+            DecideSlots(view, true, null, 0f, 0f);
         }
+
+        /// <summary>
+        /// Test seam (lane B241): the far decision of a frame for <paramref name="slots"/> seen from <paramref name="eye"/>
+        /// (a camera of half-angle <paramref name="tanHalfFov"/>, <paramref name="height"/> pixels high), each a character
+        /// one world unit tall at its drawn root, without renderers or the step. Calling it again is the next frame: each
+        /// slot keeps its last answer (<see cref="IsFar"/>).
+        /// </summary>
+        internal void DecideFarForTest(GameStateView view, Vector3 eye, float tanHalfFov, float height, int frame, params ushort[] slots)
+        {
+            _offScreen.Clear();
+            _offScreenFrame = frame;
+            _scaleOf.Clear();
+            foreach (var slot in slots)
+            {
+                _far.TryAdd(slot, false);
+                _scaleOf[slot] = 1f / ClothFallback.BodyBind;
+            }
+            DecideSlots(view, false, eye, tanHalfFov, height);
+        }
+
+        /// <summary>Lane B241: the cloth of the character in <paramref name="slot"/> is far this frame (half rate, or held).</summary>
+        internal bool IsFar(ushort slot) => FarNow(slot);
 
         private bool OffScreenNow(ushort slot) => _offScreen.TryGetValue(slot, out bool off) && off;
 
-        /// <summary>
-        /// Lane B194/B218: true when the C# cloth of the character in <paramref name="slot"/> was skipped this frame because
-        /// it is off screen (the cull's own decision, <see cref="DecideOffScreen"/>), so a census does not count it. False
-        /// when no cloth stepped this frame (<paramref name="frame"/> is not the frame the decision was made in).
-        /// </summary>
         internal bool SkipsOffScreen(ushort slot, int frame) => frame == _offScreenFrame && OffScreenNow(slot);
 
 
@@ -1703,6 +1860,6 @@ namespace FFXU.Runtime.Effects
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
         private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
-        public void Dispose() { _clusterFilters.Clear(); _fallback.Clear(); ClothFallbackJob.Dispose(); if (_texture) UnityEngine.Object.Destroy(_texture); }
+        public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); ClothFallbackJob.Dispose(); if (_texture) UnityEngine.Object.Destroy(_texture); }
     }
 }
