@@ -1232,15 +1232,6 @@ namespace FFXU.Runtime
         private void Sample()
         {
             double present = Math.Max(Ms(_presentWait), Ms(_present)), fps = Ms(_fps), render = Ms(_render), gpu = Ms(_gpu);
-            if ((render <= 0.0 || gpu <= 0.0) && FrameTimingManager.IsFeatureEnabled())
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _timingsBuffer) > 0)
-                {
-                    if (render <= 0.0 && _timingsBuffer[0].cpuRenderThreadFrameTime > 0) render = _timingsBuffer[0].cpuRenderThreadFrameTime;
-                    if (gpu <= 0.0 && _timingsBuffer[0].gpuFrameTime > 0) gpu = _timingsBuffer[0].gpuFrameTime;
-                }
-            }
             if (_main.Valid && _main.LastValue > 0)
             {
                 double work = Math.Max(0, _main.LastValue * 1e-6 - present - fps);
