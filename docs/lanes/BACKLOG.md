@@ -797,6 +797,14 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   limit); Free has no like-for-like check; 3440×1440 needs a bigger desktop than x-left's.
   Dead fallbacks + hall rerun → **lane B239 `timing-leftovers`** (glm-5.4; brief
   `docs/lanes/briefs/B239-timing-leftovers.md`).
+  **Landed ef204b69f** (B239, lane c89c5aba5; glm-5.4 lane + glm-5.4 medium review: land with follow-ups, 1 report
+  fix). 30 dead `FrameTimingManager` captures out of 28 self-test and bench files; the two live uses kept with their
+  reason (Vulkan: same counter as the recorders, GPU mean 1.125 ms both; OpenGLCore: no GPU time either way).
+  talk-all: no Confirm while the player has the control, a cut-short walk is no talk (2 EditMode tests, 187/187).
+  Hall rerun **not done**: 6 runs never reached the proposal scene or the FMV; B237's numbers stay the latest.
+  → **lane B240 `hall-talk-all`** (brief `docs/lanes/briefs/B240-hall-talk-all.md`): talk-all never walks to c005
+  (its "started scene" is another character's); log each walk, Confirm only on arrival, reach c005 from beside
+  c006, then the Third/First table. Evidence: `.scratch/landed/timing-leftovers/REPORT.md` §4.
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
