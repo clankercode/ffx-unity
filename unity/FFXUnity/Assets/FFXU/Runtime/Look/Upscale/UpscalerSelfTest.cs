@@ -543,6 +543,8 @@ namespace FFXU.Runtime.Looks.Upscale
                             double now = Time.realtimeSinceStartupAsDouble;
                             wallMs.Add((now - prevT) * 1000.0);
                             prevT = now;
+                            // FrameTimingManager on purpose: this measure's only GPU source (with Frame Timing Stats off, Vulkan gives the GPU
+                            // counter's number through it; Linux OpenGL none, B239)
                             FrameTimingManager.CaptureFrameTimings();
                             if (FrameTimingManager.GetLatestTimings(1, _timings) > 0 && _timings[0].gpuFrameTime > 0)
                                 gpuMs.Add(_timings[0].gpuFrameTime);
@@ -847,6 +849,8 @@ namespace FFXU.Runtime.Looks.Upscale
                             double now = Time.realtimeSinceStartupAsDouble;
                             wallMs.Add((now - prevT) * 1000.0);
                             prevT = now;
+                            // FrameTimingManager on purpose: this measure's only GPU source (with Frame Timing Stats off, Vulkan gives the GPU
+                            // counter's number through it; Linux OpenGL none, B239)
                             FrameTimingManager.CaptureFrameTimings();
                             if (FrameTimingManager.GetLatestTimings(1, _timings) > 0 && _timings[0].gpuFrameTime > 0)
                                 gpuMs.Add(_timings[0].gpuFrameTime);

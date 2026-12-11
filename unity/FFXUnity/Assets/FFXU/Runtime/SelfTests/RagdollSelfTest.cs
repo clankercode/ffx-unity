@@ -63,7 +63,6 @@ namespace FFXU.Runtime
         private (long Frame, int Steps, double StepMs) _costSlowest;
         private int _costPhase;
         private ProfilerRecorder _recMain, _recWait, _recGfxWait, _recRender, _recGpu;
-        private readonly FrameTiming[] _frameTimings = new FrameTiming[1];
         private readonly List<double> _onMain = new(2048), _onRender = new(2048), _onGpu = new(2048), _onGap = new(2048);
         private readonly List<double> _offMain = new(2048), _offRender = new(2048), _offGpu = new(2048), _offGap = new(2048);
 
@@ -800,12 +799,6 @@ namespace FFXU.Runtime
             if (m > 0) mainOut.Add(Math.Max(0.0, m - Math.Max(wPresent, wGfx)));
             if (_recRender.Valid && _recRender.Count > 0 && _recRender.LastValue > 0) renderOut.Add(_recRender.LastValue * 1e-6);
             double g = _recGpu.Valid && _recGpu.Count > 0 && _recGpu.LastValue > 0 ? _recGpu.LastValue * 1e-6 : -1;
-            if (g <= 0)
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _frameTimings) > 0 && _frameTimings[0].gpuFrameTime > 0)
-                    g = _frameTimings[0].gpuFrameTime;
-            }
             if (g > 0) gpuOut.Add(g);
         }
 

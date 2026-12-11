@@ -448,7 +448,6 @@ namespace FFXU.Modding
             var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
             var render = Recorder("CPU Render Thread Frame Time");
             var gpu = Recorder("GPU Frame Time");
-            var timings = new FrameTiming[1];
             try
             {
                 for (double t = Time.realtimeSinceStartupAsDouble + 1.5; Time.realtimeSinceStartupAsDouble < t;) { Fight(host); yield return null; }
@@ -466,11 +465,6 @@ namespace FFXU.Modding
                     double r = Ms(render);
                     if (r > 0) renderMs.Add(r);
                     double g = Ms(gpu);
-                    if (g <= 0)
-                    {
-                        FrameTimingManager.CaptureFrameTimings();
-                        if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
-                    }
                     if (g > 0) gpuMs.Add(g);
                     if (ModRuntime.Instance is { On: true } mods)
                     {
