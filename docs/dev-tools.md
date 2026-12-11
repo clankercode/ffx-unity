@@ -809,9 +809,10 @@ set to "another window active") and minimized (the player asks the window manage
 `xdotool windowminimize` does, and the watch must see it; simulated when it can't, or with `--background-sim`; the PASS
 line says which), then restores it. Each phase (`ffx background: phase`) logs the process's CPU from `/proc/self/stat`
 (% of a core) and its busiest threads, frames and pictures a second, the main thread's work (less the limiter's sleep
-and the present wait), the render thread's and the GPU's time per drawn picture (the frame-timing counters or
-`FrameTimingManager`; "n/a" where the player has none, as OpenGL gives no GPU time), the game's update rate, update
-count, clock and pause state, the mix pulled a second, heard frames and underruns, and the game's picture work (frames
+and the present wait), the render thread's and the GPU's time per drawn picture (the frame-timing counters; "n/a" where
+the player has none, as Linux OpenGL gives no GPU time; `FrameTimingManager` is no fallback, with Frame Timing Stats
+off it gives these same counters' numbers, lane B239), the game's update rate, update count, clock and pause
+state, the mix pulled a second, heard frames and underruns, and the game's picture work (frames
 run hidden; fills, mesh draws and shadow passes skipped), with wall-clock stamps to match the GPU log. With Save power
 it fails when unfocused runs above the configured unfocused limit (default 30, never above the player's limit), when
 unfocused is paused, when minimized runs above 10 frames or 1.5 pictures a second, when the first picture after the
@@ -1095,7 +1096,7 @@ Settings › Graphics › Upscalers chooses a live GPU upscaler for full-screen 
 - `--selftest-upscalers --devsave=22 --language=en --assume-focus` plays the Luca CG movie (`LCI_us.webm`) through every upscaler, checks that each output texture is present, matches the expected display dimensions, is non-black/non-flat, preserves brightness within ±0.08 of bilinear, and runs only once per new decoded movie frame; fails within 5 s if stuck.
 - `--upscaler-shots=DIR [--upscaler-frames=F1,F2] [--upscaler-target=WxH]` saves identical paused movie frames through every upscaler; `--upscaler-clip=DIR [--upscaler-clip-frames=N]` captures consecutive decoded frames for each upscaler; `--upscaler-import-movie=NAME` imports a stock movie by basename for capture.
 - `--upscaler-game-shots=DIR --devsave=7` captures Besaid beach at Render scale 100%, 75% and 50% through every upscaler (verifying `GameUpscalePass` ran and none are black).
-- `--upscaler-cost=S` benchmarks uncapped wall/GPU cost of every upscaler at 1920×1080 and 2560×1440 (run on x-left with `--exclusive`, `--timeout <= 300`).
+- `--upscaler-cost=S` benchmarks uncapped wall/GPU cost of every upscaler at 1920×1080 and 2560×1440 (run on x-left with `--exclusive`, `--timeout <= 300`). Its `gpu_mean` is `FrameTimingManager`'s `gpuFrameTime`, the one measure still read from it, as it has no GPU counter of its own: with Frame Timing Stats off, Vulkan gives the GPU counter's number through it and Linux OpenGL none (`gpuFrameTime` is 0 on every frame there, lane B239).
 
 ## Mouse aim and the target window's keys
 
