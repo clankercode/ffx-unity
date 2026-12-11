@@ -346,7 +346,10 @@ namespace FFXU.Runtime
             return sum;
         }
 
-        /// <summary>Lane B237: tracks FMV playback rate and audio/video sync when a full-screen movie plays.</summary>
+        /// <summary>Lane B237: follows a full-screen movie while it plays and logs one line when it closes: how long, its
+        /// two frame rates (the game's own movie clock and the decoder's), and how far the picture is held behind that
+        /// clock for its sound (<see cref="Media.MovieView.HeardBehind"/>: a hold by design, the stock movie's sound being
+        /// the clock, lane B18). The hold is no lip-sync measurement (the movie self-test's is).</summary>
         private void TrackMovie()
         {
             var mv = Media.MovieView.Instance;
@@ -397,7 +400,7 @@ namespace FFXU.Runtime
                 double meanBehind = _movieBehindSamples > 0 ? _movieBehindSum / _movieBehindSamples : 0;
                 Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx camera-cutscene: movie closed {0}: played {1:F2} s (picture {2:F2} s), native frames {3}..{4} ({5:F2} fps), " +
-                    "decoder frames {6}..{7} ({8:F2} fps), sync |behind| mean {9:F0} ms / max {10:F0} ms, picture shown {11}",
+                    "decoder frames {6}..{7} ({8:F2} fps), the picture held {9:F0} ms behind the game's movie clock for its sound (mean; max {10:F0} ms), picture shown {11}",
                     _movieName, wall, picWall, _movieFirstFrame, _movieLastFrame, nativeDelta / picWall,
                     _movieFirstDec, _movieLastDec, decDelta / picWall, meanBehind, _movieBehindMax, _moviePictureShown));
             }
