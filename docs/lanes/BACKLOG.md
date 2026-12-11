@@ -818,6 +818,13 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   sweep 3/3. Follow-ups: the unwatched native read wait has no timeout or cancel; IL2CPP player and a minimized
   window close not run; a raw `Quit(1)` with no verdict line and the stall watchdog's exit still lose the code.
   (i) → **lane B232 `import-tests`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B232-import-tests.md`).
+  **Landed 62765a78f** (B232; agy Neon lane + agy Neon review: land, 2 fixes: `--test NAME` routing checked
+  (unknown or duplicate names refused, exit 2), the skip file removed on exit). `tools/native.sh test` now runs
+  ffx-unity-core, ffx-import and ffx-state-cs: 534 → 607 tests in the same 6m23s with the game; without it, 43 s
+  and `native test: 48 game-gated tests skipped: no game folder`; a configured but missing `FFX_GAME_DIR` fails.
+  Follow-ups: `native.sh clippy` lints ffx-unity-core only (ffx-import has ~10 warnings); `native/README.md` still
+  says `env -u FFX_GAME_DIR`. → **lane B233 `import-clippy`** (agy Gemini 4 Neon; brief
+  `docs/lanes/briefs/B233-import-clippy.md`).
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
   `docs/lanes/briefs/B224-guad-candles.md`).
