@@ -684,7 +684,12 @@ mod tests {
 
     #[test]
     fn motion_clip_bytes_round_trip() {
-        let c = MotionClip { fps: 30.0, frames: 2, bones: 1, values: (0..20).map(|v| v as f32).collect() };
+        let c = MotionClip {
+            fps: 30.0,
+            frames: 2,
+            bones: 1,
+            values: (0u16..20).map(f32::from).collect(),
+        };
         let b = c.to_bytes();
         assert_eq!(b.len(), 12 + 20 * 4);
         assert_eq!(u32::from_le_bytes(b[0..4].try_into().unwrap()), 2);
@@ -799,9 +804,9 @@ mod tests {
 
         // Version 0 or < 0x1314 returns empty safely
         w16(&mut chr, hdr + 4, 0);
-        assert!(cloth_params_in(&chr).is_empty());
+        assert_eq!(cloth_params_in(&chr), Vec::new());
         w16(&mut chr, hdr + 4, 0x1017);
-        assert!(cloth_params_in(&chr).is_empty());
+        assert_eq!(cloth_params_in(&chr), Vec::new());
     }
 
     #[test]
