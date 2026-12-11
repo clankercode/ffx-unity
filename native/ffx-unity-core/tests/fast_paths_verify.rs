@@ -97,10 +97,12 @@ fn play(g: *mut Game, updates: i64, seconds: u64, what: &str) {
 
 #[test]
 fn the_fast_paths_write_what_the_games_functions_write() {
-    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("skipping the fast paths' verify test (FFX_GAME_DIR is unset)");
+    let Some(dir) = ffx_import::test_support::game_dir(
+        "fast_paths_verify::the_fast_paths_write_what_the_games_functions_write",
+    ) else {
         return;
     };
+    let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     // SAFETY: set before the host starts any thread; this test binary has one test.
     unsafe { std::env::set_var("FFXU_FAST_VERIFY", "1") };

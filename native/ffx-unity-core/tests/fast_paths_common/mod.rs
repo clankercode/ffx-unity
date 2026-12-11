@@ -28,22 +28,10 @@ unsafe extern "C" {
     fn ffxu_set_fast(g: *mut Game, on: i32) -> i32;
 }
 
-/// The game folder from `FFX_GAME_DIR` (holding `data/FFX_Data.vbf`), or `None` after saying the
-/// test skipped (and appending its name to `FFXU_TEST_SKIPS`, which `tools/native.sh test` counts).
+/// The game folder from `FFX_GAME_DIR` (holding `FFX.exe` and `data/FFX_Data.vbf`), or `None`
+/// after recording the test as skipped in `FFXU_TEST_SKIPS`.
 pub fn game_dir(test: &str) -> Option<PathBuf> {
-    let dir = std::env::var_os("FFX_GAME_DIR")
-        .map(PathBuf::from)
-        .filter(|d| d.join("data/FFX_Data.vbf").is_file());
-    if dir.is_none() {
-        eprintln!("SKIP (no game): {test}");
-        if let Some(list) = std::env::var_os("FFXU_TEST_SKIPS")
-            && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(list)
-        {
-            use std::io::Write as _;
-            let _ = writeln!(f, "{test}");
-        }
-    }
-    dir
+    ffx_import::test_support::game_dir(test)
 }
 
 /// A booted game, stopped when dropped; its documents folder removed on a clean stop.

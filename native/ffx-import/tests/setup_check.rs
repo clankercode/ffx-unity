@@ -64,10 +64,12 @@ fn full_and_on_demand_space_thresholds_use_available_bytes() {
 
 #[test]
 fn supported_copy_has_a_readable_archive_and_expected_hash() {
-    let Some(path) = std::env::var_os("FFX_GAME_DIR") else {
+    let Some(path) = ffx_import::test_support::game_dir(
+        "ffx_import::setup_check::supported_copy_has_a_readable_archive_and_expected_hash",
+    ) else {
         return;
     };
-    let check = check_game(Path::new(&path), None, |_| {});
+    let check = check_game(&path, None, |_| {});
     assert!(check.archive.unwrap() > 0);
     assert!(check.executable.unwrap().supported);
 }

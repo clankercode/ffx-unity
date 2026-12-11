@@ -179,10 +179,12 @@ fn shown(g: *mut Game, shot: Option<usize>, at: usize, what: &str) -> [f32; 3] {
 
 #[test]
 fn a_battles_cameras_are_read_picked_held_and_given_back() {
-    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("skipping the battle cameras test (FFX_GAME_DIR is unset)");
+    let Some(dir) = ffx_import::test_support::game_dir(
+        "battle_cameras::a_battles_cameras_are_read_picked_held_and_given_back",
+    ) else {
         return;
     };
+    let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

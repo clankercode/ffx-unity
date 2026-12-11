@@ -692,11 +692,12 @@ mod tests {
 
     #[test]
     fn refusal_lists_cover_all_missing_and_empty_events_in_archive() {
-        let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-            crate::test_support::skipped("map_jump::refusal_lists_cover_all_missing_and_empty_events_in_archive");
+        let Some(game) = crate::test_support::game_dir(
+            "map_jump::refusal_lists_cover_all_missing_and_empty_events_in_archive",
+        ) else {
             return;
         };
-        let imp = ffx_import::Importer::open(std::path::Path::new(&game)).expect("open archive");
+        let imp = ffx_import::Importer::open(&game).expect("open archive");
         let table = imp.map_table();
         assert_eq!(table.events, ROOM_COUNT as usize, "eventid.bin count");
         let mut unrefused_broken = Vec::new();
@@ -767,11 +768,12 @@ mod tests {
 
     #[test]
     fn exit_conditions_census_over_live_archive() {
-        let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-            crate::test_support::skipped("map_jump::exit_conditions_census_over_live_archive");
+        let Some(game) = crate::test_support::game_dir(
+            "map_jump::exit_conditions_census_over_live_archive",
+        ) else {
             return;
         };
-        let imp = ffx_import::Importer::open(std::path::Path::new(&game)).expect("open archive");
+        let imp = ffx_import::Importer::open(&game).expect("open archive");
         let table = imp.map_table();
         let (mut rooms, mut total, mut always, mut story, mut partial, mut unknown) =
             (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);

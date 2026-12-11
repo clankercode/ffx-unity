@@ -698,11 +698,12 @@ mod tests {
     /// `None`.
     #[test]
     fn party_battle_idles_from_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::chars::party_battle_idles_from_the_players_archive",
+        ) else {
             return;
         };
-        let imp = Importer::open(std::path::Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         for (name, motion) in [("c001", 0x109e), ("c002", 0x1047), ("c003", 0x1000), ("c004", 0x1006),
             ("c005", 0x1011), ("c006", 0x1003), ("c007", 0x1000), ("c008", 0x1000)]
         {
@@ -721,11 +722,12 @@ mod tests {
     /// character list.
     #[test]
     fn characters_from_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) =
+            crate::test_support::game_dir("ffx_import::chars::characters_from_the_players_archive")
+        else {
             return;
         };
-        let imp = Importer::open(std::path::Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let points = imp.character_points("c001");
         let el = |id| points.iter().find(|p| p.id == id).map(|p| p.element);
         assert_eq!(el(9), Some(61), "{points:?}");
@@ -804,11 +806,12 @@ mod tests {
 
     #[test]
     fn party_cloth_params_from_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::chars::party_cloth_params_from_the_players_archive",
+        ) else {
             return;
         };
-        let imp = Importer::open(std::path::Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         for name in ["c001", "c002", "c003", "c004", "c005", "c006", "c007", "c008", "c102", "c103", "c104", "c106", "c108"] {
             let p = imp.character_cloth_params(name);
             assert!(!p.is_empty(), "{name} should have cloth strands");

@@ -124,10 +124,12 @@ impl Drop for Cleanup {
 
 #[test]
 fn char_rename_renames_tidus_party_and_aeons_and_restores_defaults() {
-    let Ok(game_dir) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("skipping char_rename live test: FFX_GAME_DIR not set");
+    let Some(game_dir) = ffx_import::test_support::game_dir(
+        "char_rename::char_rename_renames_tidus_party_and_aeons_and_restores_defaults",
+    ) else {
         return;
     };
+    let game_dir = game_dir.to_str().unwrap().to_owned();
     assert!(Path::new(&game_dir).is_dir(), "FFX_GAME_DIR not a dir");
 
     let root = std::env::temp_dir().join(format!(

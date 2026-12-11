@@ -77,10 +77,11 @@ const DEFAULT_SAVES: &[i64] = &[
 #[test]
 #[ignore]
 fn native_stall_census() {
-    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("skipping native_stall_census (FFX_GAME_DIR unset)");
+    let Some(dir) = ffx_import::test_support::game_dir("load_stalls_census::native_stall_census")
+    else {
         return;
     };
+    let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     let hitch_ms = std::env::var("FFXU_CENSUS_HITCH_MS").unwrap_or_else(|_| "50".into());
     // SAFETY: single-test binary, before any threads start.

@@ -148,11 +148,12 @@ mod tests {
 
     #[test]
     fn install_save_picture_is_a_standalone_jpeg() {
-        let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-            crate::test_support::skipped("classic::save_picture::install_save_picture_is_a_standalone_jpeg");
+        let Some(dir) = crate::test_support::game_dir(
+            "classic::save_picture::install_save_picture_is_a_standalone_jpeg",
+        ) else {
             return;
         };
-        let importer = ffx_import::Importer::open(std::path::Path::new(&dir)).unwrap();
+        let importer = ffx_import::Importer::open(&dir).unwrap();
         let bytes = importer
             .read("ffx_data/gamedata/ps3data/flash/saveload_jp.swf")
             .unwrap();
