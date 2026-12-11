@@ -579,6 +579,20 @@ namespace FFXU.Runtime
                 var partHairSubs = hairProfile != null ? new int[]?[instance.Parts.Count] : null;
                 bool anyHair = false;
                 instance.HairSubmeshesByRenderer?.Clear();
+                // Review B230: use the model-wide crown height (-Y is up) across all renderers so a lower-body
+                // split renderer without head vertices cannot mistake a non-head displaced part for head hair.
+                float? modelMinY = null;
+                if (hairProfile != null && instance.ClothRetarget != null && instance.ClothRetarget.DisplacementTargets.Count > 0)
+                {
+                    float minY = float.MaxValue;
+                    for (int i = 0; i < instance.Parts.Count; i++)
+                    {
+                        var m = instance.Parts[i].Mesh;
+                        if (m != null && m.vertexCount > 0 && m.bounds.size.sqrMagnitude > 0f && m.bounds.min.y < minY)
+                            minY = m.bounds.min.y;
+                    }
+                    if (minY < float.MaxValue) modelMinY = minY;
+                }
                 for (int i = 0; i < instance.Parts.Count; i++)
                 {
                     var part = instance.Parts[i];
@@ -608,7 +622,7 @@ namespace FFXU.Runtime
                             target = GetOrCreateHairWeighted(target, smr.sharedMaterials, part.ClothSubmeshes, hairProfile, out hairInfo);
                             var displacedHair = Looks.Hair.PartyHairMeshPrep.FindDisplacedHairSubmeshes(
                                 target, smr.sharedMaterials, part.ClothSubmeshes,
-                                part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget);
+                                part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget, modelMinY);
                             var combined = CombineHairSubmeshes(hairInfo?.HairSubmeshes, displacedHair);
                             if (combined.Length > 0)
                             {

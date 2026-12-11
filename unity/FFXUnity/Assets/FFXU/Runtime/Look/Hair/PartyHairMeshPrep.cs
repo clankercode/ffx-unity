@@ -358,7 +358,8 @@ namespace FFXU.Runtime.Looks.Hair
             bool[]? clothSubmeshes,
             int meshIndex,
             int[]? primitiveIndices,
-            ModelDetail.ClothRetargetMap? clothRetarget)
+            ModelDetail.ClothRetargetMap? clothRetarget,
+            float? modelMinY = null)
         {
             if (source == null || materials == null || clothRetarget == null
                 || clothRetarget.DisplacementTargets.Count == 0
@@ -369,7 +370,7 @@ namespace FFXU.Runtime.Looks.Hair
             int vCount = verts.Length;
             if (vCount == 0) return Array.Empty<int>();
 
-            float globalMinY = float.MaxValue;
+            float globalMinY = modelMinY ?? float.MaxValue;
             for (int i = 0; i < vCount; i++)
                 if (verts[i].y < globalMinY) globalMinY = verts[i].y;
 
@@ -944,7 +945,7 @@ namespace FFXU.Runtime.Looks.Hair
 
         /// <summary>
         /// Lane B227, the field (see <see cref="FieldDefaultRadius"/>). <paramref name="cards"/> are the welded hair cards
-        /// with <paramref name="wPos"/> their bind positions, <paramref name="wNormal"/> their surface normals and
+        /// with <paramref name="wPos"/> their bind positions and
         /// <paramref name="w2v"/> the mesh vertices behind each; <paramref name="cant"/> holds each vertex's own weight and
         /// takes the field. For every free vertex of a hanging card other hanging card within reach of it gets a
         /// local average of its weights (roots 0), every vertex voting inversely to the kernel mass around it; the least of
