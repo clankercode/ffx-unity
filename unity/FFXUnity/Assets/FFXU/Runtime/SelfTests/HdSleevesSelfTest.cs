@@ -562,7 +562,6 @@ namespace FFXU.Runtime
             var gpuRec = Recorder("GPU Frame Time");
             ProfilerRecorder gcRec;
             try { gcRec = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame", 1); } catch { gcRec = default; }
-            var timings = new FrameTiming[1];
             var party = Party();
             // The real case: the Third camera, where the game culls characters for its own camera and only those run on
             // the C# cloth (nothing forced); "off" is the bug (their cloth in its bind pose). Lane B218:
@@ -609,11 +608,6 @@ namespace FFXU.Runtime
                         if (m > 0) main.Add(Math.Max(0, m - w));
                         if (renderRec.Valid && renderRec.Count > 0 && renderRec.LastValue > 0) render.Add(renderRec.LastValue * 1e-6);
                         double g = gpuRec.Valid && gpuRec.Count > 0 && gpuRec.LastValue > 0 ? gpuRec.LastValue * 1e-6 : -1;
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
-                        }
                         if (g > 0) gpu.Add(g);
                         cloth.Add(EffectsRuntime.Instance!.ClothCpu.Last);
                         if (gcRec.Valid && gcRec.Count > 0) gc.Add(gcRec.LastValue);

@@ -754,7 +754,6 @@ namespace FFXU.Runtime.Looks.Water
             var fpsWait = Recorder(ProfilerCategory.Internal, "WaitForTargetFPS");
             var render = Recorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             var gpu = Recorder(ProfilerCategory.Render, "GPU Frame Time");
-            var timings = new FrameTiming[1];
             var lines = new List<string>();
             // classic first and last: the drift of the box over the run shows against the two. Lane B127: also the mirror
             // with nothing in it (its camera's fixed cost) and High with the visibility test off (what it costs to run)
@@ -782,11 +781,6 @@ namespace FFXU.Runtime.Looks.Water
                         double rt = Ms(render);
                         if (rt > 0) renderMs.Add(rt);
                         double g = Ms(gpu);
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
-                        }
                         if (g > 0) gpuMs.Add(g);
                         if (runtime.MirrorFrame >= Time.frameCount - 1) { mirror++; mirrorMs += runtime.MirrorMs; culled += runtime.LowCulled; }
                         if (runtime.HiddenFrame >= Time.frameCount - 1) hidden++;

@@ -512,7 +512,6 @@ namespace FFXU.Modding
             var gpu = Recorder("GPU Frame Time");
             bool gcKnown = AllocCounter.Available;
             long gcLast = AllocCounter.TotalBytes();
-            var timings = new FrameTiming[1];
             var mods = ModRuntime.Instance;
             try
             {
@@ -536,11 +535,6 @@ namespace FFXU.Modding
                         double r = Ms(render);
                         if (r > 0) renderMs.Add(r);
                         double g = Ms(gpu);
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0) g = timings[0].gpuFrameTime;
-                        }
                         if (g > 0) gpuMs.Add(g);
                         modMs.Add(mods.LastFrameTicks * 1000.0 / Stopwatch.Frequency);
                         if (mods.LastFrameBytes >= 0) modBytes.Add(mods.LastFrameBytes);

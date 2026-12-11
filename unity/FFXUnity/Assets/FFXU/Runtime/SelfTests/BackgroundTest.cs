@@ -28,8 +28,8 @@ namespace FFXU.Runtime.SelfTests
     /// <para>Each phase logs (<c>ffx background:</c>) the process's CPU (utime + stime from <c>/proc/self/stat</c>, % of
     /// one core) and its busiest threads, Unity frames and drawn pictures a second, the main thread's work (its frame
     /// time less the frame limiter's sleep and the wait for present), the render thread's and GPU's time per drawn
-    /// picture from the frame-timing counters or <see cref="FrameTimingManager"/> ("n/a" where the player gives none,
-    /// as OpenGL gives no GPU time), the game's updates and clock, the game mix pulled a
+    /// picture from the frame-timing counters ("n/a" where the player gives none, as Linux OpenGL gives no GPU time),
+    /// the game's updates and clock, the game mix pulled a
     /// second (with heard frames and underruns), pause state, and what the game skipped while hidden (lane B69,
     /// <c>ffxu_hidden_state</c>: frames run hidden, particle fills, mesh draws and shadow passes skipped). With Save
     /// power it fails when an unfocused window runs above the configured unfocused limit (default 30, never above the
@@ -52,7 +52,6 @@ namespace FFXU.Runtime.SelfTests
         private ProfilerRecorder _mainRec, _waitFpsRec, _waitPresentRec, _renderRec, _gpuRec;
         private bool _prevDrawn;
         private readonly List<double> _mainWork = new(4096);
-        private readonly FrameTiming[] _timings = new FrameTiming[1];
         private double _renderSum, _gpuSum;
         private int _renderN, _gpuN;
         private bool _sampling;
@@ -135,19 +134,11 @@ namespace FFXU.Runtime.SelfTests
             double main = Ms(_mainRec), waits = Ms(_waitFpsRec) + Ms(_waitPresentRec);
             if (main > 0) _mainWork.Add(Math.Max(0, main - waits));
             // the render thread's and the GPU's time of the previous frame, when it was drawn (a frame not drawn while
-            // minimized has none): per drawn picture, and a second on the phase line; the counters, else
-            // FrameTimingManager's latest timing (glcore gives no GPU timer: "n/a")
+            // minimized has none): per drawn picture, and a second on the phase line; the counters, else "n/a" (Linux
+            // OpenGL gives no GPU timer). FrameTimingManager gives these same counters' numbers, so it is no
+            // fallback (B239).
             if (!prevDrawn) return;
             double render = Ms(_renderRec), gpu = Ms(_gpuRec);
-            if (render <= 0 || gpu <= 0)
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _timings) > 0)
-                {
-                    if (render <= 0) render = _timings[0].cpuRenderThreadFrameTime;
-                    if (gpu <= 0) gpu = _timings[0].gpuFrameTime;
-                }
-            }
             if (render > 0) { _renderSum += render; _renderN++; }
             if (gpu > 0) { _gpuSum += gpu; _gpuN++; }
         }

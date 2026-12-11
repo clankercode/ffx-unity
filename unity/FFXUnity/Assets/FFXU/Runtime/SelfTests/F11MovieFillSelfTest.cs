@@ -645,7 +645,6 @@ namespace FFXU.Runtime.SelfTests
             private readonly ProfilerRecorder _targetFps;
             private readonly ProfilerRecorder _render;
             private readonly ProfilerRecorder _gpu;
-            private readonly FrameTiming[] _timings = new FrameTiming[1];
 
             public WorkRecorders()
             {
@@ -673,12 +672,6 @@ namespace FFXU.Runtime.SelfTests
                 if (m > 0) dst.MainWork.Add(Math.Max(0.0, m - Math.Max(wg, wp) - wf));
                 if (_render.Valid && _render.Count > 0 && _render.LastValue > 0) dst.Render.Add(_render.LastValue * 1e-6);
                 double g = _gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0 ? _gpu.LastValue * 1e-6 : -1;
-                if (g <= 0)
-                {
-                    FrameTimingManager.CaptureFrameTimings();
-                    if (FrameTimingManager.GetLatestTimings(1, _timings) > 0 && _timings[0].gpuFrameTime > 0)
-                        g = _timings[0].gpuFrameTime;
-                }
                 if (g > 0) dst.Gpu.Add(g);
             }
 

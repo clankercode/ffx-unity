@@ -276,15 +276,6 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_killGcKnown && killNow >= _killAllocLast) _killGcFrame = killNow - _killAllocLast;
             else { _killGcFrame = -1; _killGcKnown = false; }
             _killAllocLast = killNow;
-            if (render <= 0 || gpu <= 0)
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _timings) > 0)
-                {
-                    if (render <= 0) render = _timings[0].cpuRenderThreadFrameTime;
-                    if (gpu <= 0) gpu = _timings[0].gpuFrameTime;
-                }
-            }
             int fiends = 0;
             // a frame over 20 ms: what was going on in it (only the slow ones, so nothing is allocated for the rest)
             if (wall > 20 && _spikes.Count < 40)
@@ -399,7 +390,6 @@ namespace FFXU.Runtime.Effects.Remaster
         private readonly List<(int on, double gpu, double frame, double alloc, string clock, List<double> work, List<double> render)> _segs = new();
         private bool _anyClock;
         private ProfilerRecorder _gpuRecorder, _mainRecorder, _renderRecorder, _presentRecorder, _gfxWaitRecorder, _fpsWaitRecorder;
-        private readonly FrameTiming[] _timings = new FrameTiming[1];
 
         private void StartCost()
         {
@@ -591,15 +581,6 @@ namespace FFXU.Runtime.Effects.Remaster
                 return false;
             }
             double ms = MsValue(_gpuRecorder), renderMs = MsValue(_renderRecorder);
-            if (ms <= 0 || renderMs <= 0)
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _timings) > 0)
-                {
-                    if (ms <= 0) ms = _timings[0].gpuFrameTime;
-                    if (renderMs <= 0) renderMs = _timings[0].cpuRenderThreadFrameTime;
-                }
-            }
             double main = MsValue(_mainRecorder);
             double waits = Math.Max(MsValue(_presentRecorder), MsValue(_gfxWaitRecorder)) + MsValue(_fpsWaitRecorder);
             if (ms > 0 && _segment > 0) _gpuMeasured[_segment % 2 == 1 ? 1 : 0].Add(ms);

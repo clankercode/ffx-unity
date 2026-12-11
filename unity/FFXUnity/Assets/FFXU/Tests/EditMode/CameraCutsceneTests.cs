@@ -464,6 +464,58 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TalkAllTapsNoConfirmWhileThePlayerHasTheControl()
+        {
+            // The lane's hall2 run: each moment of control opened with the self-test's Confirm at the camera switch, which
+            // began the one-line talk of the character beside the player again and cut the walk to the next one short.
+            Assert.That(CameraCutsceneSelfTest.TalkAllTaps(talkAll: true, playerHasControl: true), Is.False);
+            // the game's scenes go on by Confirm as before
+            Assert.That(CameraCutsceneSelfTest.TalkAllTaps(true, false), Is.True);
+            // a run without talk-all taps as it always did, whoever has the control
+            Assert.That(CameraCutsceneSelfTest.TalkAllTaps(false, true), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalkAllTaps(false, false), Is.True);
+        }
+
+        [Test]
+        public void AWalkTheGameCutsShortIsNoTalk()
+        {
+            var talked = new HashSet<int> { 3, 5 };
+            int inRound = 2;
+            bool ever = true;
+            // the game took the control while the walker was still on its way to w5: w5 is not talked to in this round
+            Assert.That(CameraCutsceneSelfTest.TalkCutShort(false, true, 5, talked, ref inRound, true, ref ever), Is.True);
+            Assert.That(talked.Contains(5), Is.False);
+            Assert.That(talked.Contains(3), Is.True);
+            Assert.That(inRound, Is.EqualTo(1));
+            Assert.That(ever, Is.True);
+
+            // the first walk of a room, cut short: nobody was ever walked to again, so talk-all may still end here
+            talked.Clear();
+            talked.Add(5);
+            inRound = 1;
+            ever = true;
+            Assert.That(CameraCutsceneSelfTest.TalkCutShort(false, true, 5, talked, ref inRound, false, ref ever), Is.True);
+            Assert.That(talked, Is.Empty);
+            Assert.That(inRound, Is.Zero);
+            Assert.That(ever, Is.False);
+
+            // the walker arrived and confirmed, and the game took the control for the talk: a talk
+            talked.Add(7);
+            inRound = 1;
+            ever = true;
+            Assert.That(CameraCutsceneSelfTest.TalkCutShort(false, false, 7, talked, ref inRound, false, ref ever), Is.False);
+            Assert.That(talked.Count, Is.EqualTo(1));
+            Assert.That(talked.Contains(7), Is.True);
+            Assert.That(inRound, Is.EqualTo(1));
+            Assert.That(ever, Is.True);
+
+            // the walk stopped while the player still has the control (no path, out of time): it stays counted
+            Assert.That(CameraCutsceneSelfTest.TalkCutShort(true, true, 7, talked, ref inRound, false, ref ever), Is.False);
+            Assert.That(talked.Contains(7), Is.True);
+            Assert.That(inRound, Is.EqualTo(1));
+        }
+
+        [Test]
         public void ARuleLineSaysWhenACameraHeldTheGameStill()
         {
             // Free in the Great Hall (the lane's hall3-free log): 0 upd/s in its windows, the Game camera's 30.1
