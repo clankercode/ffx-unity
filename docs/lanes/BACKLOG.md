@@ -832,6 +832,11 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   window close not run; a raw `Quit(1)` with no verdict line and the stall watchdog's exit still lose the code.
   IL2CPP player + minimized-window close → **lane B238 `il2cpp-quit`** (glm-5.4; brief
   `docs/lanes/briefs/B238-il2cpp-quit.md`).
+  **Landed b1bf79f28** (B238, lane 86c8293f9; glm-5.4 lane + Sonnet-medium review: land, no fixes; docs only).
+  IL2CPP: an outside close over a movie ends in 0.95-1.29 s (Mono 0.96-0.98), `SelfTestExit.Quit(1)` keeps 1,
+  pass/fail self-tests 0/1; `AskedThrough()` reads the same frames and only labels the line. Minimized close: no
+  hang, 1.06-2.06 s on x-left (Unity's shutdown waits on X for a minimized window; FFXU's part ends by 0.31 s).
+  Not run: a minimized Vulkan (Wayland) window, which no X11 tool can minimize. No owner check.
   Unwatched wait + B226 (j) → **lane B234 `movie-read-wait`** (agy Gemini 4 Neon; brief
   `docs/lanes/briefs/B234-movie-read-wait.md`).
   **Landed 329276df4 (B234; agy Neon lane + agy Neon review: land, no fixes).** An unwatched movie read asking for a file
