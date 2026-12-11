@@ -30,14 +30,18 @@ namespace FFXU.Runtime.Effects
             public int Slot, Count, Edge, EdgeCount, Cap, CapCount, Matrix, MatrixCount;
             public int Rigid, Running, CanFromGame, CanFromGameOnNotFinite;
             public float Dt, Scale;
-            /// <summary>The frame's elapsed game time before the <see cref="ClothFallback.StepSeconds"/> cap (the warp rule).</summary>
+            /// <summary>
+            /// The game time between the skin the surface's pins are tested against (<see cref="ClothFallback.State.SkinPrev"/>:
+            /// the state's moment) and this frame's: the frame's before the <see cref="ClothFallback.StepSeconds"/> cap (the
+            /// warp rule); on a held frame or a far step, since the last step ended.
+            /// </summary>
             public float GameDt;
             public float FollowDamping, TerminalGravity, AirDamping, CompressStiffness, SkinRetention;
             /// <summary>
             /// Lane B241: the surface's step this frame (<see cref="ClothFallback.StepKind"/>): 0 a full one;
             /// <see cref="FarStep"/> one step for two frames (over their time); <see cref="FarHold"/> no step (the frame
-            /// is drawn ahead of the last); <see cref="LeaveFar"/> the step that ends the half rate, over the time the held
-            /// frames owed it; entering it is a full one.
+            /// is drawn ahead of the last; unless a pin jumps: then it begins again, like any other); <see cref="LeaveFar"/>
+            /// the step that ends the half rate, over the time the held frames owed it; entering it is a full one.
             /// </summary>
             public int Far;
             /// <summary>
@@ -210,11 +214,12 @@ namespace FFXU.Runtime.Effects
                     NativeArray<Vector4>.Copy(st.GameCur, 0, gc, slot, count);
                 if (!start)
                 {
-                    // lane B241: a hold brings its place and velocity only (no solver runs on it). A step, far or not,
+                    // lane B241: a hold brings its place and velocity, and the skin of the step it is held from: no solver
+                    // runs on it, but its pins are tested for a warp as a step's are (review B241). A step, far or not,
                     // pins from the skin of its state's moment: the view keeps that one over the held frames
                     NativeArray<Vector3>.Copy(st.X, 0, x, slot, count);
                     NativeArray<Vector3>.Copy(st.V, 0, v, slot, count);
-                    if (!hold) NativeArray<Vector3>.Copy(st.SkinPrev, 0, sp, slot, count);
+                    NativeArray<Vector3>.Copy(st.SkinPrev, 0, sp, slot, count);
                 }
                 int capCount = hold ? 0 : st.CapCount;
                 for (int c = 0; c < capCount; c++) { _capA[cap + c] = st.CapA[c]; _capB[cap + c] = st.CapB[c]; _capR[cap + c] = st.CapR[c]; }
@@ -226,7 +231,10 @@ namespace FFXU.Runtime.Effects
                     Slot = slot, Count = count, Edge = edge, EdgeCount = ec, Cap = cap, CapCount = capCount,
                     Matrix = mat, MatrixCount = mc, Rigid = st.Bones == null ? 1 : 0, Running = start ? 0 : 1,
                     CanFromGame = canFromGame ? 1 : 0, CanFromGameOnNotFinite = canFromGameOnNotFinite ? 1 : 0,
-                    Dt = ClothFallback.StepSeconds(BatchDt[k]), GameDt = Math.Max(0f, BatchDt[k]), Scale = st.Scale,
+                    // the game time its pins move in (their skin since the state's moment): the step's; a held frame's, the
+                    // time its cloth is drawn ahead (its warp test)
+                    Dt = ClothFallback.StepSeconds(BatchDt[k]),
+                    GameDt = Math.Max(0f, hold ? (blendListed ? BatchLag[k] : st.FarClock) : BatchDt[k]), Scale = st.Scale,
                     FollowDamping = cp.FollowDamping, TerminalGravity = cp.TerminalGravity, AirDamping = cp.AirDamping,
                     CompressStiffness = cp.CompressStiffness, SkinRetention = cp.SkinRetention,
                     Far = far, Lag = blendListed ? BatchLag[k] : 0f,
@@ -286,8 +294,9 @@ namespace FFXU.Runtime.Effects
                 var r = _results[k];
                 results.Add(r);
                 if ((r.Status & SkinBad) != 0) continue;
-                // lane B241: a hold stepped nothing: its skin and state are this frame's already (its texels are written)
-                if (task.Far == FarHold) continue;
+                // lane B241: a hold stepped nothing: its skin and state are this frame's already (its texels are written),
+                // unless its pins jumped and it began again: that one's new state is copied back like a step's
+                if (task.Far == FarHold && (r.Status & Started) == 0) continue;
                 NativeArray<Vector3>.Copy(skin, task.Slot, st.Skin, 0, task.Count);
                 NativeArray<Vector3>.Copy(x, task.Slot, st.X, 0, task.Count);
                 NativeArray<Vector3>.Copy(v, task.Slot, st.V, 0, task.Count);
@@ -339,11 +348,15 @@ namespace FFXU.Runtime.Effects
 #endif
         }
 
-        /// <summary>Frees the shared buffers (on quit, before a domain reload, and when the caches are cleared).</summary>
+        /// <summary>
+        /// Frees the shared buffers (on quit, before a domain reload, and when the caches are cleared). A step in flight is
+        /// waited for first; its completion then returns nothing (review B241).
+        /// </summary>
         internal static void Dispose()
         {
             if (Pending) _pending.Complete();
             _count = 0;
+            HalfRate = false;
             _packed.Clear();
             Free(ref _tasks); Free(ref _results); Free(ref _rest); Free(ref _x); Free(ref _v); Free(ref _p); Free(ref _skin);
             Free(ref _skinPrev); Free(ref _gameCur); Free(ref _capA); Free(ref _capB); Free(ref _weights); Free(ref _flags); Free(ref _anchor);
@@ -378,13 +391,84 @@ namespace FFXU.Runtime.Effects
             {
                 var t = Tasks[k];
                 var r = new Result();
-                int o = t.Slot, n = t.Count;
                 bool hold = t.Far == FarHold;
-                // ---- skin (a hold, lane B241, needs it for the pins: its free slots draw ahead of the last step) ----
+                // ---- skin (a hold, lane B241, needs it for its pins: its free slots draw ahead of the last step). Review B241:
+                // a hold that begins again skins them too, below, as a step's are ----
+                if (!SkinSlots(t, hold, ref r)) { Results[k] = r; return; }
+                bool doStart = t.Running == 0;
+                bool useGame = t.CanFromGame != 0;
+                // ---- a pin too fast for the cloth (a warp, or a stall's motion in a capped step) snaps. A held frame tests its
+                // pins too (review B241), against the skin of the step it is held from: a teleport is never drawn a frame late ----
+                if (!doStart)
+                {
+                    float pin2 = 0f;
+                    for (int i = 0; i < t.Count; i++)
+                        if ((Flags[t.Slot + i] & 3) == 3) pin2 = math.max(pin2, math.lengthsq(Skin[t.Slot + i] - SkinPrev[t.Slot + i]));
+                    r.PinMove = t.Scale > 0f ? math.sqrt(pin2) / t.Scale : 0f;
+                    if (r.PinMove > ClothFallback.PinJumpBind(t.GameDt)) doStart = true;
+                }
+                if (hold && !doStart)
+                {
+                    // lane B241: the frame between two half-rate steps draws the cloth this frame ahead of the last
+                    // step (Task.Lag), at that step's velocity: at the pins' own moment, so it does not trail them.
+                    // Its edges are measured as drawn (the rest of a far step's checks hold for the frame between)
+                    r.MaxStretch = Measure(t, t.Lag, false, ref r);
+                    Results[k] = r;
+                    WriteTexels(t, t.Lag);
+                    return;
+                }
+                if (hold && !SkinSlots(t, false, ref r)) { Results[k] = r; return; }   // it begins again: this frame's skin
+                if (!doStart)
+                {
+                    if (t.Dt > 0f)
+                    {
+                        float slip = Integrate(t, t.Dt, false);
+                        r.MaxSlip = t.Scale > 0f ? slip / t.Scale : slip;
+                        for (int i = 0; i < t.Count; i++)
+                        {
+                            if ((Flags[t.Slot + i] & 1) != 0 && !Fin(X[t.Slot + i]))
+                            {
+                                r.Status |= NotFinite;
+                                doStart = true;
+                                useGame = t.CanFromGameOnNotFinite != 0;
+                                break;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int i = 0; i < t.Count; i++) if ((Flags[t.Slot + i] & 3) == 3) X[t.Slot + i] = Skin[t.Slot + i];
+                    }
+                }
+                if (doStart)
+                {
+                    r.Status |= Started;
+                    if (useGame) r.Status |= StartedFromGame;
+                    r.MaxSlip = 0f;
+                    SettleStart(t, useGame);
+                }
+                // ---- measure ----
+                float stretch = Measure(t, -1f, true, ref r);
+                float speed = 0f;
+                for (int i = 0; i < t.Count; i++) if ((Flags[t.Slot + i] & 3) == 1) speed = math.max(speed, math.length(V[t.Slot + i]));
+                r.MaxStretch = stretch;
+                r.MaxSpeed = t.Scale > 0 ? speed / t.Scale : speed;
+                Results[k] = r;
+                WriteTexels(t, -1f);
+            }
+
+            /// <summary>
+            /// Skins the surface's slots with the bones as drawn this frame. <paramref name="pinsOnly"/> (a held frame):
+            /// its pins only, its free slots being drawn from their state; a skinned slot that is not finite is a bad
+            /// skin (false).
+            /// </summary>
+            private bool SkinSlots(Task t, bool pinsOnly, ref Result r)
+            {
+                int o = t.Slot, n = t.Count;
                 for (int i = 0; i < n; i++)
                 {
-                    byte flag0 = Flags[o + i];
-                    if ((flag0 & 1) == 0 || (hold && (flag0 & 2) == 0)) continue;
+                    byte f = Flags[o + i];
+                    if ((f & 1) == 0 || (pinsOnly && (f & 2) == 0)) continue;
                     float3 rest = Rest[o + i];
                     float3 s;
                     if (t.Rigid != 0) s = Mul(Matrices[t.Matrix], rest);
@@ -399,77 +483,10 @@ namespace FFXU.Runtime.Effects
                         if (w.weight3 > 0 && (uint)w.boneIndex3 < (uint)t.MatrixCount) { p += Mul(Matrices[t.Matrix + w.boneIndex3], rest) * w.weight3; sum += w.weight3; }
                         s = sum > 1e-4f ? p / sum : p;
                     }
-                    if (!Fin(s)) { r.Status = SkinBad; Results[k] = r; return; }
+                    if (!Fin(s)) { r.Status = SkinBad; return false; }
                     Skin[o + i] = s;
                 }
-                if (hold)
-                {
-                    // lane B241: the frame between two half-rate steps draws the cloth this frame ahead of the last
-                    // step (Task.Lag), at that step's velocity: at the pins' own moment, so it does not trail them
-                    r.Edges = 0;
-                    Results[k] = r;
-                    WriteTexels(t, t.Lag);
-                    return;
-                }
-                bool doStart = t.Running == 0;
-                bool useGame = t.CanFromGame != 0;
-                // ---- a pin too fast for the cloth (a warp, or a stall's motion in a capped step) snaps ----
-                if (!doStart)
-                {
-                    float pin2 = 0f;
-                    for (int i = 0; i < n; i++)
-                        if ((Flags[o + i] & 3) == 3) pin2 = math.max(pin2, math.lengthsq(Skin[o + i] - SkinPrev[o + i]));
-                    r.PinMove = t.Scale > 0f ? math.sqrt(pin2) / t.Scale : 0f;
-                    if (r.PinMove > ClothFallback.PinJumpBind(t.GameDt)) doStart = true;
-                }
-                if (!doStart)
-                {
-                    if (t.Dt > 0f)
-                    {
-                        float slip = Integrate(t, t.Dt, false);
-                        r.MaxSlip = t.Scale > 0f ? slip / t.Scale : slip;
-                        for (int i = 0; i < n; i++)
-                        {
-                            if ((Flags[o + i] & 1) != 0 && !Fin(X[o + i]))
-                            {
-                                r.Status |= NotFinite;
-                                doStart = true;
-                                useGame = t.CanFromGameOnNotFinite != 0;
-                                break;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        for (int i = 0; i < n; i++) if ((Flags[o + i] & 3) == 3) X[o + i] = Skin[o + i];
-                    }
-                }
-                if (doStart)
-                {
-                    r.Status |= Started;
-                    if (useGame) r.Status |= StartedFromGame;
-                    r.MaxSlip = 0f;
-                    SettleStart(t, useGame);
-                }
-                // ---- measure ----
-                float stretch = 0f;
-                for (int e = 0; e < t.EdgeCount; e++)
-                {
-                    int a = o + EdgeA[t.Edge + e], b = o + EdgeB[t.Edge + e];
-                    if ((Flags[a] & 2) != 0 && (Flags[b] & 2) != 0 || EdgeLen[t.Edge + e] < ClothFallback.WeldedBind) continue;
-                    float rest = math.max(EdgeLen[t.Edge + e] * t.Scale, math.distance(Skin[a], Skin[b]));
-                    if (rest <= 1e-6f) continue;
-                    float q = math.distance(X[a], X[b]) / rest;
-                    stretch = math.max(stretch, q);
-                    r.Edges++;
-                    if (q > ClothFallback.StretchedRatio) r.Stretched++;
-                }
-                float speed = 0f;
-                for (int i = 0; i < n; i++) if ((Flags[o + i] & 3) == 1) speed = math.max(speed, math.length(V[o + i]));
-                r.MaxStretch = stretch;
-                r.MaxSpeed = t.Scale > 0 ? speed / t.Scale : speed;
-                Results[k] = r;
-                WriteTexels(t, -1f);
+                return true;
             }
 
             /// <summary>
@@ -490,6 +507,37 @@ namespace FFXU.Runtime.Effects
                     texels[2 * (o + i)] = v;
                     texels[2 * (o + i) + 1] = v;
                 }
+            }
+
+            /// <summary>
+            /// The slot as the frame draws it (<see cref="WriteTexels"/>): at its state (a step), or on a held frame a
+            /// free slot <paramref name="ahead"/> seconds ahead of it at its velocity and a pin at this frame's skin.
+            /// </summary>
+            private float3 Place(int slot, float ahead) =>
+                ahead < 0f ? X[slot] : (Flags[slot] & 2) != 0 ? Skin[slot] : X[slot] + V[slot] * ahead;
+
+            /// <summary>
+            /// The surface's edges as drawn (<see cref="Place"/>): how many, how many over
+            /// <see cref="ClothFallback.StretchedRatio"/>, and the most stretched, against the longer of its rest length and
+            /// the skinned mesh's own edge (<paramref name="skinned"/>: false on a held frame, whose free slots are not skinned).
+            /// </summary>
+            private float Measure(Task t, float ahead, bool skinned, ref Result r)
+            {
+                int o = t.Slot;
+                float stretch = 0f;
+                for (int e = 0; e < t.EdgeCount; e++)
+                {
+                    int a = o + EdgeA[t.Edge + e], b = o + EdgeB[t.Edge + e];
+                    if ((Flags[a] & 2) != 0 && (Flags[b] & 2) != 0 || EdgeLen[t.Edge + e] < ClothFallback.WeldedBind) continue;
+                    float rest = EdgeLen[t.Edge + e] * t.Scale;
+                    if (skinned) rest = math.max(rest, math.distance(Skin[a], Skin[b]));
+                    if (rest <= 1e-6f) continue;
+                    float q = math.distance(Place(a, ahead), Place(b, ahead)) / rest;
+                    stretch = math.max(stretch, q);
+                    r.Edges++;
+                    if (q > ClothFallback.StretchedRatio) r.Stretched++;
+                }
+                return stretch;
             }
 
             /// <summary>Lane B208: Burst-compiled equivalent of managed <c>ClothFallback.Start</c> (4 or 36 settle steps).</summary>
