@@ -772,6 +772,8 @@ namespace FFXU.Runtime
         /// </summary>
         private void Attach(ActorNode n, int seed)
         {
+            if (n.Instance != null && n.Instance.HasLocalBounds && !string.IsNullOrEmpty(n.GameModel))
+                GameStateView.RegisterModelBounds(n.GameModel, n.Instance.LocalBounds);
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);

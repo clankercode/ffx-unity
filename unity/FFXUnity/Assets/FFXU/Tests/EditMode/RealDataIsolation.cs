@@ -168,6 +168,7 @@ public sealed class RealDataIsolation
         AntiAliasingRuntime.SetOverride(null);
         AntiAliasingRuntime.Apply(new UserSettings { AntiAliasing = (int)AntiAliasingMode.Off }, null);
         AmbientOcclusionRuntime.ResetForTest();
+        GameStateView.ClearModelBoundsForTest();
         Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
