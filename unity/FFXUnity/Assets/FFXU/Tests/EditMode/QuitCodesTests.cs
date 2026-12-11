@@ -14,11 +14,27 @@ namespace FFXU.Tests.EditMode
     public sealed class QuitCodesTests
     {
         private static readonly Regex RawApplicationQuit = new(
-            @"(?:\bUnityEngine\s*\.\s*)?\bApplication\s*\.\s*Quit\s*\(",
+            @"(?:\b(?:global\s*::\s*)?UnityEngine\s*\.\s*)?@?\bApplication\s*\.\s*@?Quit\s*\(",
+            RegexOptions.Compiled);
+
+        private static readonly Regex ApplicationAlias = new(
+            @"\busing\s+@?([A-Za-z_]\w*)\s*=\s*(?:global\s*::\s*)?UnityEngine\s*\.\s*Application\s*;",
+            RegexOptions.Compiled);
+
+        private static readonly Regex ApplicationUsingStatic = new(
+            @"\busing\s+static\s+(?:global\s*::\s*)?UnityEngine\s*\.\s*Application\s*;",
             RegexOptions.Compiled);
 
         private static readonly Regex RawEnvironmentExit = new(
-            @"(?:\bSystem\s*\.\s*)?\bEnvironment\s*\.\s*Exit\s*\(",
+            @"(?:\b(?:global\s*::\s*)?System\s*\.\s*)?@?\bEnvironment\s*\.\s*@?Exit\s*\(",
+            RegexOptions.Compiled);
+
+        private static readonly Regex EnvironmentAlias = new(
+            @"\busing\s+@?([A-Za-z_]\w*)\s*=\s*(?:global\s*::\s*)?System\s*\.\s*Environment\s*;",
+            RegexOptions.Compiled);
+
+        private static readonly Regex EnvironmentUsingStatic = new(
+            @"\busing\s+static\s+(?:global\s*::\s*)?System\s*\.\s*Environment\s*;",
             RegexOptions.Compiled);
 
         // Every raw Application.Quit( allowed under Assets/FFXU/Runtime, with exact call count and reason.
@@ -51,7 +67,7 @@ namespace FFXU.Tests.EditMode
                 scanned++;
                 string rel = Path.GetRelativePath(runtimeRoot, file).Replace('\\', '/');
                 string code = StripCommentsAndStrings(File.ReadAllText(file));
-                int matches = RawApplicationQuit.Matches(code).Count;
+                int matches = CountRawApplicationQuits(code);
                 if (RawQuitAllowList.ContainsKey(rel))
                 {
                     allowCounts[rel] = matches;
@@ -87,7 +103,7 @@ namespace FFXU.Tests.EditMode
             {
                 string rel = Path.GetRelativePath(runtimeRoot, file).Replace('\\', '/');
                 string code = StripCommentsAndStrings(File.ReadAllText(file));
-                int matches = RawEnvironmentExit.Matches(code).Count;
+                int matches = CountRawEnvironmentExits(code);
                 if (EnvironmentExitAllowList.ContainsKey(rel))
                     allowCounts[rel] = matches;
                 else if (matches > 0)
@@ -137,15 +153,70 @@ namespace FFXU.Tests.EditMode
             const string sample = @"
 // Application.Quit(1);
 /* UnityEngine.Application.Quit(1); */
+#region Player's quit
+#warning don't call Application.Quit(1)
 string a = ""Application.Quit(1)"";
 string b = @""Application.Quit(1) """"still string"""" "";
 string c = $""{(ok ? ""Application.Quit(1)"" : ""ok"")} Application.Quit(1)"";
 string d = $@""{(ok ? ""Application.Quit(1)"" : ""ok"")} """"Application.Quit(1)"""""";
 Application.Quit(1);
 UnityEngine.Application.Quit(2);
+global::UnityEngine.Application.Quit(3);
+@Application.@Quit(4);
+#endregion
 ";
             string code = StripCommentsAndStrings(sample);
-            Assert.That(RawApplicationQuit.Matches(code).Count, Is.EqualTo(2));
+            Assert.That(CountRawApplicationQuits(code), Is.EqualTo(4));
+        }
+
+        [Test]
+        public void StripCommentsAndStringsHandlesRawStringsAndUsingAliases()
+        {
+            // Raw string literal (C# 11+) containing unbalanced inner quotes must not hide calls after it.
+            string rawStringSample =
+                "string r = \"\"\"\n\"Application.Quit(1)\"\n\"\"\"\n"
+                + "string r2 = $\"\"\"\n\"Application.Quit(1)\" {(ok ? \"Application.Quit(1)\" : \"ok\")}\n\"\"\"\n"
+                + "Application.Quit(1);\n";
+            Assert.That(CountRawApplicationQuits(StripCommentsAndStrings(rawStringSample)), Is.EqualTo(1));
+
+            const string aliasSample = @"
+using App = UnityEngine.Application;
+using Env = System.Environment;
+class C {
+    void F() { App.Quit(1); Env.Exit(2); }
+}
+";
+            string aliasCode = StripCommentsAndStrings(aliasSample);
+            Assert.That(CountRawApplicationQuits(aliasCode), Is.EqualTo(1));
+            Assert.That(CountRawEnvironmentExits(aliasCode), Is.EqualTo(1));
+
+            const string staticSample = @"
+using static UnityEngine.Application;
+using static System.Environment;
+class C { void F() { Quit(1); Exit(2); } }
+";
+            string staticCode = StripCommentsAndStrings(staticSample);
+            Assert.That(CountRawApplicationQuits(staticCode), Is.GreaterThanOrEqualTo(1));
+            Assert.That(CountRawEnvironmentExits(staticCode), Is.GreaterThanOrEqualTo(1));
+        }
+
+        private static int CountRawApplicationQuits(string strippedCode)
+            => CountRawCalls(strippedCode, RawApplicationQuit, ApplicationAlias, ApplicationUsingStatic, "Application", "Quit");
+
+        private static int CountRawEnvironmentExits(string strippedCode)
+            => CountRawCalls(strippedCode, RawEnvironmentExit, EnvironmentAlias, EnvironmentUsingStatic, "Environment", "Exit");
+
+        private static int CountRawCalls(string strippedCode, Regex direct, Regex aliasDecl, Regex usingStatic, string ownType, string methodName)
+        {
+            int count = direct.Matches(strippedCode).Count + usingStatic.Matches(strippedCode).Count;
+            var aliases = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Match m in aliasDecl.Matches(strippedCode))
+            {
+                string alias = m.Groups[1].Value;
+                if (alias != ownType && aliases.Add(alias))
+                    count += Regex.Matches(strippedCode, $@"@?\b{Regex.Escape(alias)}\s*\.\s*@?{methodName}\s*\(").Count;
+            }
+            return count;
         }
 
         private static string StripCommentsAndStrings(string src)
@@ -160,6 +231,7 @@ UnityEngine.Application.Quit(2);
         {
             int n = src.Length;
             int braceDepth = 0;
+            bool lineStart = !stopAtBrace;
             while (i < n)
             {
                 char c = src[i];
@@ -174,6 +246,15 @@ UnityEngine.Application.Quit(2);
                         i++;
                         continue;
                     }
+                }
+                // Preprocessor directive line (#if, #region, #warning, #error, #pragma, ...):
+                // skip the directive line itself so apostrophes/quotes in #region/#warning text cannot desync scanning;
+                // code lines inside #if/#else blocks are still scanned normally.
+                if (lineStart && !stopAtBrace && c == '#')
+                {
+                    int nl = src.IndexOf('\n', i + 1);
+                    i = nl < 0 ? n : nl;
+                    continue;
                 }
                 // Line comment
                 if (c == '/' && i + 1 < n && src[i + 1] == '/')
@@ -190,12 +271,19 @@ UnityEngine.Application.Quit(2);
                     i = end < 0 ? n : end + 2;
                     continue;
                 }
+                // Raw string literal (C# 11+): """...""" or $+"""..."""
+                if (TryScanRawString(src, ref i, sb))
+                {
+                    lineStart = false;
+                    continue;
+                }
                 // Interpolated verbatim string: $@"..." or @$"..."
                 if ((c == '$' && i + 2 < n && src[i + 1] == '@' && src[i + 2] == '"')
                     || (c == '@' && i + 2 < n && src[i + 1] == '$' && src[i + 2] == '"'))
                 {
                     i += 3;
                     ScanInterpolatedString(src, ref i, sb, verbatim: true);
+                    lineStart = false;
                     continue;
                 }
                 // Verbatim string: @"..."
@@ -213,6 +301,7 @@ UnityEngine.Application.Quit(2);
                         i++;
                     }
                     sb.Append(' ');
+                    lineStart = false;
                     continue;
                 }
                 // Interpolated string: $"..."
@@ -220,6 +309,7 @@ UnityEngine.Application.Quit(2);
                 {
                     i += 2;
                     ScanInterpolatedString(src, ref i, sb, verbatim: false);
+                    lineStart = false;
                     continue;
                 }
                 // Regular string: "..."
@@ -233,6 +323,7 @@ UnityEngine.Application.Quit(2);
                         i++;
                     }
                     sb.Append(' ');
+                    lineStart = false;
                     continue;
                 }
                 // Char literal: '...'
@@ -246,11 +337,57 @@ UnityEngine.Application.Quit(2);
                         i++;
                     }
                     sb.Append(' ');
+                    lineStart = false;
                     continue;
                 }
+                if (c == '\n') lineStart = !stopAtBrace;
+                else if (c != ' ' && c != '\t' && c != '\r') lineStart = false;
                 sb.Append(c);
                 i++;
             }
+        }
+
+        private static bool TryScanRawString(string src, ref int i, StringBuilder sb)
+        {
+            int n = src.Length;
+            int p = i;
+            int dollars = 0;
+            while (p < n && src[p] == '$') { dollars++; p++; }
+            int quotes = 0;
+            while (p < n && src[p] == '"') { quotes++; p++; }
+            if (quotes < 3) return false;
+
+            i = p;
+            sb.Append(' ');
+            while (i < n)
+            {
+                if (src[i] == '"')
+                {
+                    int run = 0;
+                    while (i + run < n && src[i + run] == '"') run++;
+                    i += run;
+                    if (run >= quotes) break;
+                    continue;
+                }
+                if (dollars > 0 && src[i] == '{')
+                {
+                    int run = 0;
+                    while (i + run < n && src[i + run] == '{') run++;
+                    i += run;
+                    if (run >= dollars)
+                    {
+                        sb.Append(' ');
+                        Scan(src, ref i, sb, stopAtBrace: true);
+                        int close = 0;
+                        while (i < n && src[i] == '}' && close < dollars) { i++; close++; }
+                        sb.Append(' ');
+                    }
+                    continue;
+                }
+                i++;
+            }
+            sb.Append(' ');
+            return true;
         }
 
         private static void ScanInterpolatedString(string src, ref int i, StringBuilder sb, bool verbatim)
