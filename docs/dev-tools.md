@@ -145,16 +145,22 @@
   `--movie-quit-after-picture=S` (0.1) asks the player to quit S seconds after the movie's picture first showed,
   as the game's own Quit does (`MovieView.Quit`, which the pause menu and the stopped view call): a seek in flight
   lands first (no other is asked for meanwhile; at most its own 1 s), then a movie that shows is closed and its
-  decoder stopped, and the player quits on the next frame; the check says so if the player is still running 5 s
-  later. Before that, asked 0.1 s after a picture that came late, after a second without one, the player did not
-  end in 6 of 7 runs (3 of 3 also with the decoder stopped first and the quit on the next frame): its main thread
-  was held by no thread and no lock, it ran on in the player's own teardown with every other thread asleep. With
-  `--devsave=22` (its movie `LCI_us`) no route is needed; `--movie-skip=S` ends the runs that must be survived.
+  decoder stopped, and the player quits on the next frame. A seek that did not land in its own 1 s is still in flight
+  at that stop, and the player then quits 0.25 s after it (the lane's runs: stopped so and quit on the next frame,
+  0 of 4 ended; 0.25 s later, 10 of 10); a second ask meanwhile is left to the first. The check says so if the player
+  is still running 5 s later. Before that, asked 0.1 s after a picture that came late, after a second without one,
+  the player did not end in 6 of 7 runs (3 of 3 also with the decoder stopped first and the quit on the next frame):
+  its main thread was held by no thread and no lock, it ran on in the player's own teardown with every other thread
+  asleep. With `--devsave=22` (its movie `LCI_us`) no route is needed; `--movie-skip=S` ends the runs that must be
+  survived.
   `--movie-quit-menu=S` (1.5) has that quit made as a player makes it (the review of lane B226: the lane's quits were
   the check's own call): the Esc menu is opened at the quit moment, as Escape does, and its Quit to desktop is
   confirmed S seconds later through the menu's own input, which calls `MovieView.Quit` itself. The view's line
   `ffx: movies: quitting over NAME: ...` says which way that quit took: no seek in flight, the seek in flight landed
-  after N s, or it did not land in its own 1 s (the decoder is then stopped with it in flight).
+  after N s, or it did not land in its own 1 s (the decoder is then stopped with it in flight and the player quits
+  0.25 s later). `--movie-quit-seek-unlanded` has the check's own quit wait on a seek that never lands (no real one
+  is: the view is only told one was asked for), to run that third way: its line, and the player ending about 1.3 s
+  after it was asked.
 - **Self-test stall rule and `--selftest-stall=S`** (lane B128, `Runtime/SelfTests/SelfTestProgress.cs`): every self-test reports its step and what moves in it (a game update, a position, a counter, a frame count) to `SelfTestProgress`. A step or motion change restarts the window; 5 s of neither fails the test with the step and what it waited for. Long waits (room loads, movies, imports, measurements) pass an explicit per-step limit; `--selftest-stall=S` changes the default, and the overall `--selftest-timeout` remains the last resort. `--selftest-plant-stall` is the hidden live proof: a check that never moves and must fail in the configured window. The self-ending run prefixes live once in `Boot.SelfEndingFlags` and are read through `Boot.IsSelfEndingArg` by `FpsHud`, `SetupDiscovery` and `GameHost`; GameHost alone skips `--selftest-firstrun`, which deliberately drives the real setup flow.
 - **Self-test input timing and `--fps-cap=N`** (lane B118, `Runtime/SelfTests/SelfTestInput.cs`): self-tests that drive virtual keyboard or gamepad input share `SelfTestInput`, which times holds and releases in real seconds (`DefaultHoldSeconds` 0.05 s, `DefaultReleaseSeconds` 0.04 s, `GameHoldSeconds` 0.12 s for keys sampled by the 30 Hz native core) instead of frame counts, and waits for effects (`TapAndWait`, `DoubleTapAndWait`, `WaitUntil`) with real-time timeouts. A double tap of `\` therefore lands inside `DoubleTap.DefaultWindow` (0.35 s) across both slow 15 fps boxes (~267 ms) and fast 300 fps boxes (~97 ms). Lane B135 adds `SelfTestInput.ScanTapRetry` (update- and real-time-paced retries for DirectInput `TapUpdates` presses that may land during a menu fade-in, bounded by `SelfTestProgress`) and `SelfTestInput.SendPointer` (mouse hover via `PointerMoveEvent` matching `MenuList`, plus touch/mouse clicks), and makes `GameInput.TapUpdates` hitch-safe so an unpaused game-thread stall does not drop a held press or merge two queued presses. `--fps-cap=N` (1..1000, enforced by `SelfTestFpsCap` with VSync off; self-tests only — warns and is ignored on normal runs, benchmarks, cost runs, background-power checks, or invalid values) caps a self-test run to `N` fps to reproduce slow-box timing (e.g. `--selftest-ops-cameras=quick --devsave=7 --assume-focus --fps-cap=15`).
 - **Host memory.** The F12 panel shows what the host has used of the game's memory (`ffxu_host_memory`): how far its 512 MB heap reaches (`heap_used`: the high-water mark, since the pinned host never gives heap space back; with the host patch of the write-up below it is the heap's own figure and can fall, and `heap_from` says which), the address space, and how many cloth set-ups the game built without vertices. The log warns once when the heap passes 85% (`ffx: host memory is filling up`) and once when it is full; past that point loads fail and the game thread ends ([docs/upstream/ffx-host-resource-leak.md](upstream/ffx-host-resource-leak.md)). A cloth set-up the game builds with a piece without vertices is noted with the vertex buffer's create and map answers (`ffxu cloth:`).
