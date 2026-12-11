@@ -1028,6 +1028,7 @@ namespace FFXU.Tests.EditMode
             };
             var root = new GameObject("PlayerLayoutCensus");
             var problems = new List<string>();
+            var expectedHairPrimsByModel = new Dictionary<string, string>();
             PartyHairMeshPrep.FieldForced = PartyHairMeshPrep.FieldDefaultRadius;
             try
             {
@@ -1139,8 +1140,12 @@ namespace FFXU.Tests.EditMode
                         if (nonHairSharedStopped > 0) problems.Add($"{id}: {nonHairSharedStopped} non-hair submesh(es) sharing a hair material stopped casting");
                         if (primDiff != "MATCH")
                             problems.Add($"{id}: hair primitives differ: single=[{string.Join(",", singleSorted)}] vs player=[{string.Join(",", playerHairPrims)}]");
+                        if (hairInfo.WeightedVertices != singleWeighted)
+                            problems.Add($"{id}: weighted vertex count differs: single={singleWeighted} vs player={hairInfo.WeightedVertices}");
+                        expectedHairPrimsByModel[id] = string.Join(",", playerHairPrims);
 
-                        // Verify B198 root pin & tip sway invariants on the player's actual prepared mesh.
+                        // Verify B198 root pin & tip sway invariants and B230 (d) lazy-geometry weight identity on the
+                        // player's actual prepared mesh.
                         var preparedMesh = inst.HairRenderer!.sharedMesh;
                         var w = Weights(preparedMesh);
                         Matrix4x4 inv = preparedMesh.bindposes[hairInfo.HeadUnityBone].inverse;
@@ -1148,7 +1153,16 @@ namespace FFXU.Tests.EditMode
                         var hairPart = inst.Parts.Find(p => ReferenceEquals(p.Renderer, inst.HairRenderer));
                         var strands = PartyHairMeshPrep.AnalyzeStrands(
                             preparedMesh, inst.HairRenderer.sharedMaterials, hairPart.ClothSubmeshes,
-                            hairInfo.HeadUnityBone, headPos, hairInfo.HairSubmeshes, profile!, out _, out _, out _);
+                            hairInfo.HeadUnityBone, headPos, hairInfo.HairSubmeshes, profile!, out var cantLazy, out _, out _, includeGeometry: false);
+                        PartyHairMeshPrep.AnalyzeStrands(
+                            preparedMesh, inst.HairRenderer.sharedMaterials, hairPart.ClothSubmeshes,
+                            hairInfo.HeadUnityBone, headPos, hairInfo.HairSubmeshes, profile!, out var cantGeo, out _, out _, includeGeometry: true);
+                        int lazyDiffs = 0;
+                        if (cantLazy.Length != cantGeo.Length) lazyDiffs = Math.Max(cantLazy.Length, cantGeo.Length);
+                        else
+                            for (int vi = 0; vi < cantLazy.Length; vi++)
+                                if (cantLazy[vi] != cantGeo[vi]) lazyDiffs++;
+                        if (lazyDiffs > 0) problems.Add($"{id} (player): lazy geometry changed {lazyDiffs} cantilever weight(s)");
                         float maxRootW = 0f, maxTipW = 0f;
                         foreach (var st in strands)
                         {
@@ -1186,6 +1200,9 @@ namespace FFXU.Tests.EditMode
                         int dispHairCards = 0;
                         int dispHairCasting = 0;
                         int dispOpaqueCasting = 0;
+                        int dispOpaqueStopped = 0;
+                        int nativeClothTotal = 0;
+                        int nativeClothStopped = 0;
                         var dispPrims = new List<int>();
                         var allNonCastHairPrims = new List<int>();
                         for (int pi = 0; pi < inst.Parts.Count; pi++)
@@ -1199,10 +1216,17 @@ namespace FFXU.Tests.EditMode
                                 int prim = part.PrimitiveIndices != null && (uint)s < (uint)part.PrimitiveIndices.Length ? part.PrimitiveIndices[s] : s;
                                 bool casts = mats[s] != null && mats[s].GetShaderPassEnabled("ShadowCaster");
                                 bool isNonCastHair = partNonCastHair != null && Array.IndexOf(partNonCastHair, s) >= 0;
+                                bool isNativeCloth = part.ClothSubmeshes != null && s < part.ClothSubmeshes.Length && part.ClothSubmeshes[s];
                                 if (isNonCastHair)
                                 {
                                     allNonCastHairPrims.Add(prim);
                                     if (casts) problems.Add($"{pair.Item1}->{pair.Item2}: hair submesh {s} (prim {prim}) still casts");
+                                }
+                                if (isNativeCloth)
+                                {
+                                    nativeClothTotal++;
+                                    if (isNonCastHair) problems.Add($"{pair.Item1}->{pair.Item2}: native cloth submesh {s} (prim {prim}) classified as hair");
+                                    if (!casts) nativeClothStopped++;
                                 }
                                 if (clothRetarget != null && clothRetarget.TryGetDisplacementTarget(part.MeshIndex, prim, out _))
                                 {
@@ -1218,16 +1242,27 @@ namespace FFXU.Tests.EditMode
                                     {
                                         dispOpaqueCasting++;
                                     }
+                                    else
+                                    {
+                                        dispOpaqueStopped++;
+                                    }
                                 }
                             }
                         }
                         allNonCastHairPrims.Sort();
+                        string actualHairPrims = string.Join(",", allNonCastHairPrims);
+                        if (expectedHairPrimsByModel.TryGetValue(pair.Item2, out string? expectedHairPrims) && actualHairPrims != expectedHairPrims)
+                            problems.Add($"{pair.Item1}->{pair.Item2}: swapped non-cast hair prims [{actualHairPrims}] differ from unswapped [{expectedHairPrims}]");
                         if (dispHairCasting > 0)
                             problems.Add($"{pair.Item1}->{pair.Item2}: {dispHairCasting} displaced hair card(s) still cast shadows");
+                        if (dispOpaqueStopped > 0)
+                            problems.Add($"{pair.Item1}->{pair.Item2}: {dispOpaqueStopped} opaque displaced part(s) stopped casting shadows");
+                        if (nativeClothStopped > 0)
+                            problems.Add($"{pair.Item1}->{pair.Item2}: {nativeClothStopped} native cloth part(s) stopped casting shadows");
                         TestContext.WriteLine(
                             $"player swapped {pair.Item1}->{pair.Item2}: swaySubs=[{string.Join(",", hairSubs)}] wVerts={inst.HairInfo?.WeightedVertices ?? 0}; " +
-                            $"nonCastHairPrims=[{string.Join(",", allNonCastHairPrims)}]; " +
-                            $"dispTargets={dispCount} prims=[{string.Join(",", dispPrims)}] dispHairCards={dispHairCards} dispHairCasting={dispHairCasting} dispOpaqueCasting={dispOpaqueCasting}");
+                            $"nonCastHairPrims=[{actualHairPrims}]; nativeCloth={nativeClothTotal} (stopped={nativeClothStopped}); " +
+                            $"dispTargets={dispCount} prims=[{string.Join(",", dispPrims)}] dispHairCards={dispHairCards} dispHairCasting={dispHairCasting} dispOpaqueCasting={dispOpaqueCasting} dispOpaqueStopped={dispOpaqueStopped}");
                     }
                     finally
                     {
