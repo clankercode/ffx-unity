@@ -1300,7 +1300,14 @@ namespace FFXU.Runtime
             if (s == null) { if (TimedOut()) Fail("no game state"); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (Field(s) && _fieldAt == 0) _fieldAt = now;
-            if (_testWhen != "cutscene" && (_fieldAt == 0 || now - _fieldAt < SettleSeconds)) return; // the look's set-up first
+            if (_testWhen != "cutscene" && _fieldAt == 0)
+            {
+                // without a save the run stands at the title and the control never comes: the same 120 s as the other
+                // waits end it (before B237's review it ran on until its runner's time was up)
+                if (TimedOut()) Fail($"the field never came (the player's control {s.World.PlayerControl}, captured {host.Captured})");
+                return;
+            }
+            if (_testWhen != "cutscene" && now - _fieldAt < SettleSeconds) return; // the look's set-up first
             // the field's report keeps the room's map, and an automated run reads the room only when asked
             // the field's report keeps the room's map, and the cutscene's key waits for the room: both read the room only when asked
             var map = RoomMap.MapView.Instance;
