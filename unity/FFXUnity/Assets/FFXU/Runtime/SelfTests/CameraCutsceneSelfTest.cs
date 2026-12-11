@@ -1389,6 +1389,7 @@ namespace FFXU.Runtime
             double ticks0 = LastTicks(game), gameTime0 = host.View.Current?.GameTime ?? 0;
             ulong bypassed0 = game.FxCullBypassed;
             int frames = 0, noControl = 0, fxDraws = 0, fxUpdate = 0, shown = 0, running = 0, rendered = 0;
+            double clothMs = 0;
             long draws = 0, batches = 0, setPass = 0, tris = 0;
             double poseMs = 0;
             var drawnNames = new Dictionary<string, int>();
@@ -1413,6 +1414,8 @@ namespace FFXU.Runtime
                     }
                     rendered += FrameMarks.Rendered;
                     FrameMarks.Rendered = 0;
+                    // the cloth simulation's own timing of this frame (EffectsRuntime), its counter at the frame's end
+                    if (EffectsRuntime.Instance is { } effects && effects.ClothCpu.Last > 0) clothMs += effects.ClothCpu.Last;
                     if (GameHost.Instance is not { View: { Current: { } s } }) continue;
                     frames++;
                     bool control = s.World.PlayerControl;
@@ -1526,15 +1529,15 @@ namespace FFXU.Runtime
             var cameraText = new StringBuilder();
             foreach (var pair in cameraNames) cameraText.Append(cameraText.Length > 0 ? "/" : "").Append(pair.Key);
             int someFrames = Math.Max(frames, 1);
-            string drew = !_probes ? "" : !counted ? " | draws not counted (this player keeps no render counters)"
-                : string.Format(CultureInfo.InvariantCulture,
-                    " | rendered {0:F1} cameras a frame ({1}), a frame's draws {2:F0} batches {3:F0} setpass {4:F0} tris {5:F0}k",
-                    (double)rendered / someFrames, cameraText, (double)draws / someFrames, (double)batches / someFrames,
-                    (double)setPass / someFrames, tris / 1000.0 / someFrames);
+            string drew = !_probes ? "" : string.Format(CultureInfo.InvariantCulture, " | rendered {0:F1} cameras a frame ({1})",
+                (double)rendered / someFrames, cameraText)
+                + (counted ? string.Format(CultureInfo.InvariantCulture, ", a frame's draws {0:F0} batches {1:F0} setpass {2:F0} tris {3:F0}k",
+                    (double)draws / someFrames, (double)batches / someFrames, (double)setPass / someFrames, tris / 1000.0 / someFrames)
+                : " (this player keeps no render counters)");
             Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx camera-cutscene: {0} {1} asked {2} drawn {3}{4} at {5} s, control {6}, event frame {7}: {8}f {9:F1} fps, game {10:F1} upd/s {11:F1} ticks/s ({12:F2}x) | " +
                 "work {13}/{14}/{15}/max {16:F1} ms render {17}/{18}/{19} gpu {20}/{21}/{22} gap {23}/{24}/{25} | " +
-                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0}) | cameras {40:F2}{41}",
+                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0}) | cameras {40:F2}{41} | cloth {42:F2}",
                 count ? "window" : "settle", _windows, CameraMath.Names[(int)mode], drawnText,
                 why.Length > 0 ? $" ({why})" : "", at, noControl * 100 / Math.Max(frames, 1),
                 (long)(host.View.Current?.World.EventFrame ?? 0), frames, frames / Math.Max(elapsed, 1e-3),
@@ -1542,7 +1545,7 @@ namespace FFXU.Runtime
                 F(wMean), F(wP95), F(wP99), wMax, F(rMean), F(rP95), F(rP99), F(gMean), F(gP95), F(gP99), F(dMean), F(dP95), F(dP99),
                 shown, fxDraws, fxUpdate, running, game.FxCullBypassed - bypassed0, poseMs,
                 sceneWork.Count, F(sMean), F(sP95), F(sP99), probeText,
-                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z, CameraModes.Instance?.CostMs ?? 0, drew));
+                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z, CameraModes.Instance?.CostMs ?? 0, drew, clothMs / someFrames));
             if (count) _windows++;
         }
 
