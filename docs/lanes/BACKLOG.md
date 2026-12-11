@@ -817,6 +817,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   the player quits within 3.35 s; close over a movie 3/3 gone in 0.87-0.99 s; native 542/0/4, EditMode 256/256,
   sweep 3/3. Follow-ups: the unwatched native read wait has no timeout or cancel; IL2CPP player and a minimized
   window close not run; a raw `Quit(1)` with no verdict line and the stall watchdog's exit still lose the code.
+  Unwatched wait + B226 (j) → **lane B234 `movie-read-wait`** (agy Gemini 4 Neon; brief
+  `docs/lanes/briefs/B234-movie-read-wait.md`).
   (i) → **lane B232 `import-tests`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B232-import-tests.md`).
   **Landed 62765a78f** (B232; agy Neon lane + agy Neon review: land, 2 fixes: `--test NAME` routing checked
   (unknown or duplicate names refused, exit 2), the skip file removed on exit). `tools/native.sh test` now runs
