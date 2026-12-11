@@ -289,7 +289,6 @@ namespace FFXU.Runtime.Looks
             var gfxWaitRec = TryRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
             var renderRec = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             var gpuRec = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
-            var timings = new FrameTiming[1];
 
             var lines = new List<string>();
             var phases = new (string Name, bool Disabled)[]
@@ -337,12 +336,6 @@ namespace FFXU.Runtime.Looks
                             renderMs.Add(renderRec.LastValue * 1e-6);
 
                         double g = gpuRec.Valid && gpuRec.Count > 0 && gpuRec.LastValue > 0 ? gpuRec.LastValue * 1e-6 : -1;
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0)
-                                g = timings[0].gpuFrameTime;
-                        }
                         if (g > 0) gpuMs.Add(g);
 
                         Progress($"cost {p.Name}");

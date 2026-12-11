@@ -87,7 +87,6 @@ namespace FFXU.Runtime
 
         private readonly List<CameraMode> _modes = new();
         private readonly Dictionary<CameraMode, Sum> _sums = new();
-        private readonly FrameTiming[] _timings = new FrameTiming[1];
         private readonly SelfTestProgress _stall = new("CameraCutscene");
         private string _stage = "camera-cutscene start", _stageWait = "the camera-cutscene setup";
         private double _stageLimit = SelfTestProgress.BootStallSeconds;
@@ -1008,15 +1007,6 @@ namespace FFXU.Runtime
                     }
                 }
                 double renderMs = Ms(recRender), gpuMs = Ms(recGpu);
-                if (renderMs <= 0 || gpuMs <= 0)
-                {
-                    FrameTimingManager.CaptureFrameTimings();
-                    if (FrameTimingManager.GetLatestTimings(1, _timings) > 0)
-                    {
-                        if (renderMs <= 0 && _timings[0].cpuRenderThreadFrameTime > 0) renderMs = _timings[0].cpuRenderThreadFrameTime;
-                        if (gpuMs <= 0 && _timings[0].gpuFrameTime > 0) gpuMs = _timings[0].gpuFrameTime;
-                    }
-                }
                 if (renderMs > 0) render.Add(renderMs);
                 if (gpuMs > 0) gpu.Add(gpuMs);
                 double gapMs = Time.unscaledDeltaTime * 1000.0;

@@ -131,7 +131,6 @@ namespace FFXU.Runtime
         // thread and the GPU. Kept active while enabled so the bug report carries the last ~10 s of frame times (lane B231).
         private ProfilerRecorder _main, _presentWait, _present, _fps, _render, _gpu;
         private bool _recordersOpen, _skipNextFrameTime;
-        private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
         private readonly FrameTimeRing _frameRing = new(FrameTimeRing.DefaultCapacity);
         private readonly FrameTimeSample[] _frameCopy = new FrameTimeSample[FrameTimeRing.DefaultCapacity];
         private bool _measuring;
@@ -1195,15 +1194,6 @@ namespace FFXU.Runtime
             }
             double render = Ms(_render);
             double gpu = Ms(_gpu);
-            if ((render <= 0.0 || gpu <= 0.0) && FrameTimingManager.IsFeatureEnabled())
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _timingsBuffer) > 0)
-                {
-                    if (render <= 0.0 && _timingsBuffer[0].cpuRenderThreadFrameTime > 0) render = _timingsBuffer[0].cpuRenderThreadFrameTime;
-                    if (gpu <= 0.0 && _timingsBuffer[0].gpuFrameTime > 0) gpu = _timingsBuffer[0].gpuFrameTime;
-                }
-            }
             _frameRing.Add(Time.realtimeSinceStartupAsDouble, gapMs, mainWork,
                 render > 0.0 ? (float)render : -1f,
                 gpu > 0.0 ? (float)gpu : -1f);

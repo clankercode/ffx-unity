@@ -520,7 +520,6 @@ namespace FFXU.Runtime.RoomMap
             using var recWaitFps = TryRecorder(ProfilerCategory.Internal, "WaitForTargetFPS");
             using var recRender = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             using var gpu = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
-            var timings = new FrameTiming[1];
             var report = new StringBuilder("{\n");
             report.Append($"  \"gpu\": \"{SystemInfo.graphicsDeviceName}\", \"api\": \"{SystemInfo.graphicsDeviceType}\", \"width\": {Screen.width}, \"height\": {Screen.height},\n");
             report.Append($"  \"room\": \"{map.Summary}\",\n  \"phases\": [\n");
@@ -569,12 +568,6 @@ namespace FFXU.Runtime.RoomMap
                     }
                     if (recRender.Valid && recRender.Count > 0 && recRender.LastValue > 0) renderSamples.Add(recRender.LastValue * 1e-6);
                     double g = gpu.Valid && gpu.Count > 0 && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : -1;
-                    if (g <= 0)
-                    {
-                        FrameTimingManager.CaptureFrameTimings();
-                        if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0)
-                            g = timings[0].gpuFrameTime;
-                    }
                     if (g > 0) gpuSamples.Add(g);
                 }
                 map.Measure = false;

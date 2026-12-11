@@ -86,7 +86,6 @@ namespace FFXU.Runtime.UI.Battle
         private readonly int[] _segments = new int[2];
         private double _own, _ownBytes;
         private ProfilerRecorder _gpuRecorder, _mainRecorder;
-        private readonly FrameTiming[] _timings = new FrameTiming[1];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -872,11 +871,6 @@ namespace FFXU.Runtime.UI.Battle
                 return;
             }
             double gpu = _gpuRecorder.Valid && _gpuRecorder.LastValue > 0 ? _gpuRecorder.LastValue * 1e-6 : 0;
-            if (gpu <= 0)
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _timings) > 0) gpu = _timings[0].gpuFrameTime;
-            }
             _gpuSum += gpu;
             if (_mainRecorder.Valid) _mainSum += _mainRecorder.LastValue * 1e-6;
             if (_allocKnown)

@@ -655,7 +655,6 @@ namespace FFXU.Runtime.UI.Battle
             var targetFpsRec = TryRecorder(ProfilerCategory.Internal, "WaitForTargetFPS");
             var renderRec = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             var gpuRec = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
-            var timings = new FrameTiming[1];
 
             var phases = new (string Name, bool After)[]
             {
@@ -700,12 +699,6 @@ namespace FFXU.Runtime.UI.Battle
                         if (renderRec.Valid && renderRec.Count > 0 && renderRec.LastValue > 0)
                             rList.Add(renderRec.LastValue * 1e-6);
                         double g = gpuRec.Valid && gpuRec.Count > 0 && gpuRec.LastValue > 0 ? gpuRec.LastValue * 1e-6 : -1;
-                        if (g <= 0)
-                        {
-                            FrameTimingManager.CaptureFrameTimings();
-                            if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].gpuFrameTime > 0)
-                                g = timings[0].gpuFrameTime;
-                        }
                         if (g > 0) gList.Add(g);
                     }
 

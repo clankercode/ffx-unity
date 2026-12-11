@@ -68,7 +68,6 @@ namespace FFXU.Runtime.Looks.ScreenPasses
             bool textures = _runtime.TexturesReady;
 
             var gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
-            var timings = new FrameTiming[1];
             float seconds = GameSettings.Int("screen-bench-seconds", 5);
             (string Name, Kind Kind)[] phases =
             {
@@ -122,7 +121,6 @@ namespace FFXU.Runtime.Looks.ScreenPasses
                         yield return null;
                         frames++;
                         double g = gpu.Valid && gpu.LastValue > 0 ? gpu.LastValue * 1e-6 : 0;
-                        if (g <= 0) { FrameTimingManager.CaptureFrameTimings(); if (FrameTimingManager.GetLatestTimings(1, timings) > 0) g = timings[0].gpuFrameTime; }
                         if (g > 0) { sum += g; n++; }
                     }
                     gpuMs[p] = n > 0 ? sum / n : -1;

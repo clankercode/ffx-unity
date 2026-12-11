@@ -40,7 +40,6 @@ namespace FFXU.Runtime
         private string _stage = "init", _stageWait = "cutscene-smooth setup";
         private double _stageLimit = 60;
         private int _stageVersion;
-        private readonly FrameTiming[] _timings = new FrameTiming[1];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -531,15 +530,6 @@ namespace FFXU.Runtime
                     ? Math.Max(0.0, recMain.LastValue * 1e-6 - presentMs - fpsWaitMs) : 0.0;
                 double renderMs = RecMs(recRender);
                 double gpuMs = RecMs(recGpu);
-                if (renderMs <= 0.0 || gpuMs <= 0.0)
-                {
-                    FrameTimingManager.CaptureFrameTimings();
-                    if (FrameTimingManager.GetLatestTimings(1, _timings) > 0)
-                    {
-                        if (renderMs <= 0.0 && _timings[0].cpuRenderThreadFrameTime > 0) renderMs = _timings[0].cpuRenderThreadFrameTime;
-                        if (gpuMs <= 0.0 && _timings[0].gpuFrameTime > 0) gpuMs = _timings[0].gpuFrameTime;
-                    }
-                }
                 if (workMs > 0.0)
                 {
                     workList.Add(workMs);
