@@ -219,9 +219,6 @@ namespace FFXU.Tests.EditMode
         {
             PartyHairMeshPrep.StackRuleForced = null;
             PartyHairMeshPrep.FieldForced = null;
-            PartyHairMeshPrep.FieldParallelReach = float.PositiveInfinity;
-            PartyHairMeshPrep.FieldAverageForced = null;
-            PartyHairMeshPrep.FieldBandForced = null;
         }
 
         [Test]
@@ -553,6 +550,11 @@ namespace FFXU.Tests.EditMode
             Assert.That(Max(fieldFar.W, fieldFar.Cap), Is.LessThanOrEqualTo(Max(plainFar.W, plainFar.Cap)), "a ledge lower: no more");
             Assert.That(Max(fieldNear.W, fieldNear.Lower), Is.EqualTo(Max(plainNear.W, plainNear.Lower)).Within(1e-5f), "the card under it keeps its sway");
             Assert.That(Max(fieldNear.W, fieldNear.CapRoots), Is.EqualTo(0f), "roots stay pinned");
+            foreach (int root in ComponentOf(fieldNear.Strands, fieldNear.Lower).RootVertices)
+            {
+                Assert.That(plainNear.W[root], Is.EqualTo(0f), "the pinned card's roots are 0 without the field");
+                Assert.That(fieldNear.W[root], Is.EqualTo(0f), "and stay 0 with it");
+            }
             Assert.That(ComponentOf(fieldNear.Strands, fieldNear.Cap).FieldVertices, Is.GreaterThan(0), "the cap's component reports the field");
             Assert.That(ComponentOf(plainNear.Strands, plainNear.Cap).FieldVertices, Is.EqualTo(0));
             Assert.That(fieldNear.W.Length, Is.EqualTo(plainNear.W.Length));
@@ -564,6 +566,21 @@ namespace FFXU.Tests.EditMode
                 Assert.That(fieldAlone.W[fieldAlone.Fringe[i]], Is.EqualTo(plainAlone.W[plainAlone.Fringe[i]]).Within(1e-6f), $"fringe vertex {i} never touched");
             for (int i = 0; i < fieldNear.Fringe.Length; i++)
                 Assert.That(fieldNear.W[fieldNear.Fringe[i]], Is.EqualTo(plainNear.W[plainNear.Fringe[i]]).Within(1e-6f), $"fringe vertex {i} never touched");
+        }
+
+        /// <summary>
+        /// Lane B227: whether hair at <paramref name="offset"/> from a vertex of one card lies on that card; the census
+        /// tells lying pairs from crossing ones by it (parallel within 45 degrees, or in front of or behind it along a
+        /// normal). The field itself counts every card within reach: at the default radius the two differed by one point
+        /// of sway kept.
+        /// </summary>
+        private static bool LyingOn(Vector3 a, Vector3 b, Vector3 offset)
+        {
+            float distance = offset.magnitude;
+            if (Mathf.Abs(Vector3.Dot(a, b)) >= 0.7071f) return true;
+            if (distance < 1e-5f) return true;
+            Vector3 dir = offset / distance;
+            return Mathf.Abs(Vector3.Dot(a, dir)) >= 0.7071f || Mathf.Abs(Vector3.Dot(b, dir)) >= 0.7071f;
         }
 
         [Test]
@@ -584,7 +601,7 @@ namespace FFXU.Tests.EditMode
                 "c001", "c002", "c003", "c004", "c005", "c006", "c007",
                 "c101", "c102", "c103", "c104", "c105", "c106", "c107",
             };
-            float[] radii = { 0.10f, 0.12f, 0.15f, 0.20f };
+            float[] radii = { 0.07f, 0.10f, 0.12f, 0.15f, 0.20f };   // 0.10 is the default; the others show the trade
             float use = PartyHairMeshPrep.FieldDefaultRadius;
             var problems = new List<string>();
             static long Key(int x, int y, int z) => ((long)(x + 4096) << 26) | ((long)(y + 4096) << 13) | (long)(z + 4097);
@@ -660,7 +677,7 @@ namespace FFXU.Tests.EditMode
                 {
                     (int a, int b) = pairs[k];
                     if (cardOf[a] == cardOf[b]) continue;
-                    if (PartyHairMeshPrep.Overlaps(normalOf[a], normalOf[b], pts[b] - pts[a])) { overlapping[k] = true; overlaps++; }
+                    if (LyingOn(normalOf[a], normalOf[b], pts[b] - pts[a])) { overlapping[k] = true; overlaps++; }
                     else crossings++;
                 }
 
@@ -803,185 +820,6 @@ namespace FFXU.Tests.EditMode
                 else if (c == ']') break;
             }
             return result.ToArray();
-        }
-
-        [Test]
-        public void FieldRuleExperiment()
-        {
-            // TEMPORARY (lane B227): what the radius and the reach of the parallel case do on the real models.
-            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
-            if (Environment.GetEnvironmentVariable("FFXU_HAIR_FIELD_VARIANTS") != "1" || string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-                Assert.Ignore("set FFXU_HAIR_FIELD_VARIANTS=1 and FFXU_HD_CENSUS_DIR");
-            string[] models =
-            {
-                "c001", "c002", "c003", "c004", "c005", "c006", "c007",
-                "c101", "c102", "c103", "c104", "c105", "c106", "c107",
-            };
-            float inf = float.PositiveInfinity;
-            var rules = new (string name, float radius, float parallel, bool average, int band)[]
-            {
-                ("least r 0.12", 0.12f, inf, false, 0),
-                ("least r 0.10", 0.10f, inf, false, 0),
-                ("least r 0.08", 0.08f, inf, false, 0),
-                ("least r 0.07", 0.07f, inf, false, 0),
-                ("least r 0.06", 0.06f, inf, false, 0),
-                ("least r 0.05", 0.05f, inf, false, 0),
-                ("least r 0.04", 0.04f, inf, false, 0),
-                ("least r 0.03", 0.03f, inf, false, 0),
-                ("least r 0.12 parallel within 0.05", 0.12f, 0.05f, false, 0),
-                ("least r 0.12 parallel within 0.03", 0.12f, 0.03f, false, 0),
-                ("least r 0.08 parallel within 0.03", 0.08f, 0.03f, false, 0),
-                ("average r 0.12", 0.12f, inf, true, 0),
-                ("average r 0.10", 0.10f, inf, true, 0),
-                ("average r 0.07", 0.07f, inf, true, 0),
-                ("average r 0.05", 0.05f, inf, true, 0),
-                ("average r 0.12 beyond band", 0.12f, inf, true, 1),
-                ("average r 0.10 beyond band", 0.10f, inf, true, 1),
-                ("average r 0.07 beyond band", 0.07f, inf, true, 1),
-                ("average r 0.12 root band", 0.12f, inf, true, 2),
-                ("average r 0.10 root band", 0.10f, inf, true, 2),
-                ("average r 0.07 root band", 0.07f, inf, true, 2),
-            };
-            static long Key(int x, int y, int z) => ((long)(x + 4096) << 26) | ((long)(y + 4096) << 13) | (long)(z + 4097);
-            foreach (string id in models)
-            {
-                string path = Path.Combine(dir!, id + ".glb");
-                var profile = PartyHairProfile.ForModel(id);
-                PartyHairMeshPrep.FieldForced = 0f;
-                PartyHairMeshPrep.FieldParallelReach = inf;
-                PartyHairMeshPrep.FieldAverageForced = false;
-                PartyHairMeshPrep.FieldBandForced = 0;
-                var plainMesh = PartyHairRootsSelfTest.LoadGlbPrimaryMeshForTest(path, out var plainMats, out var plainCloth);
-                var plain = PartyHairMeshPrep.Prepare(plainMesh, plainMats, plainCloth, profile!, mutateInPlace: false, out var plainInfo);
-                Matrix4x4 plainInv = plain.bindposes[plainInfo!.HeadUnityBone].inverse;
-                var plainStrands = PartyHairMeshPrep.AnalyzeStrands(
-                    plain, plainMats, plainCloth, plainInfo.HeadUnityBone, new Vector3(plainInv.m03, plainInv.m13, plainInv.m23),
-                    plainInfo.HairSubmeshes, profile!, out _, out _, out _, out _);
-                var w0 = Weights(plain);
-                var pts = plain.vertices;
-                var cardOf = new int[w0.Length];
-                var normalOf = new Vector3[w0.Length];
-                var geoOf = new float[w0.Length];
-                var bandOf = new float[w0.Length];
-                for (int v = 0; v < w0.Length; v++) cardOf[v] = -1;
-                int cards = 0;
-                float bandMin = float.MaxValue, bandMax = 0f;
-                foreach (var st in plainStrands)
-                {
-                    if (st.IsUpright) continue;
-                    int ci = cards++;
-                    bandMin = Mathf.Min(bandMin, st.RootBand); bandMax = Mathf.Max(bandMax, st.RootBand);
-                    for (int k = 0; k < st.Vertices.Length; k++)
-                    {
-                        int v = st.Vertices[k];
-                        cardOf[v] = ci; normalOf[v] = st.Normals[k];
-                        if (geoOf[v] == 0f || st.Geo[k] < geoOf[v]) { geoOf[v] = st.Geo[k]; bandOf[v] = st.RootBand; }
-                    }
-                }
-                var free = new List<int>();
-                float sway0 = 0f;
-                for (int v = 0; v < w0.Length; v++)
-                    if (w0[v] > 0.01f) { free.Add(v); sway0 += w0[v]; }
-                var grid = new Dictionary<long, List<int>>();
-                foreach (int v in free)
-                {
-                    long key = Key((int)Math.Floor(pts[v].x / 0.1), (int)Math.Floor(pts[v].y / 0.1), (int)Math.Floor(pts[v].z / 0.1));
-                    if (!grid.TryGetValue(key, out var inCell)) grid.Add(key, inCell = new List<int>(8));
-                    inCell.Add(v);
-                }
-                var all = new List<(int a, int b)>();
-                foreach (var kv in grid)
-                {
-                    Vector3 c = pts[kv.Value[0]];
-                    int cx = (int)Math.Floor(c.x / 0.1), cy = (int)Math.Floor(c.y / 0.1), cz = (int)Math.Floor(c.z / 0.1);
-                    for (int dx = -1; dx <= 1; dx++)
-                    for (int dy = -1; dy <= 1; dy++)
-                    for (int dz = -1; dz <= 1; dz++)
-                    {
-                        if (!grid.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var around)) continue;
-                        foreach (int a in kv.Value)
-                        foreach (int b in around)
-                            if (b > a && (pts[a] - pts[b]).sqrMagnitude <= 0.01f && cardOf[a] != cardOf[b]) all.Add((a, b));
-                    }
-                }
-                int parOnly = 0, frontOnly = 0, both = 0;
-                var apart = new int[4];
-                var lower = new int[5];
-                foreach (var (a, b) in all)
-                {
-                    if (Mathf.Abs(w0[a] - w0[b]) <= 0.30f) continue;
-                    Vector3 off = pts[b] - pts[a];
-                    float d = off.magnitude;
-                    bool parallel = Mathf.Abs(Vector3.Dot(normalOf[a], normalOf[b])) >= 0.7071f;
-                    Vector3 toward = d > 1e-5f ? off / d : Vector3.up;
-                    bool front = d <= 1e-5f || Mathf.Abs(Vector3.Dot(normalOf[a], toward)) >= 0.7071f
-                        || Mathf.Abs(Vector3.Dot(normalOf[b], toward)) >= 0.7071f;
-                    if (!parallel && !front) continue;
-                    if (parallel && front) both++; else if (parallel) parOnly++; else frontOnly++;
-                    apart[d < 0.015f ? 0 : d < 0.03f ? 1 : d < 0.05f ? 2 : 3]++;
-                    float low = Mathf.Min(w0[a], w0[b]);
-                    lower[low < 0.05f ? 0 : low < 0.15f ? 1 : low < 0.30f ? 2 : low < 0.50f ? 3 : 4]++;
-                }
-                TestContext.WriteLine(
-                    $"field pairs {id}: {cards} hanging cards, {free.Count} free vertices; pairs of two cards within 0.10: {all.Count}; " +
-                    $"wide and lying on each other {parOnly + frontOnly + both} ({parOnly} parallel only, {frontOnly} in front only, {both} both); " +
-                    $"apart under 1.5 / 3 / 5 / 10 cm {apart[0]} / {apart[1]} / {apart[2]} / {apart[3]}; " +
-                    $"the lower weight under 0.05 / 0.15 / 0.30 / 0.50 / more {lower[0]} / {lower[1]} / {lower[2]} / {lower[3]} / {lower[4]}");
-                foreach (var rule in rules)
-                {
-                    PartyHairMeshPrep.FieldParallelReach = rule.parallel;
-                    PartyHairMeshPrep.FieldAverageForced = rule.average;
-                    PartyHairMeshPrep.FieldBandForced = rule.band;
-                    PartyHairMeshPrep.FieldForced = rule.radius;
-                    var mesh = PartyHairRootsSelfTest.LoadGlbPrimaryMeshForTest(path, out var mats, out var clothMask);
-                    var prepared = PartyHairMeshPrep.Prepare(mesh, mats, clothMask, profile!, mutateInPlace: false, out _);
-                    var w = Weights(prepared);
-                    float sway = 0f, top = 0f;
-                    int lowered = 0, raised = 0, lying = 0, wide0 = 0, wide = 0;
-                    foreach (int v in free) { sway += w[v]; if (w[v] < w0[v] - 1e-4f) lowered++; if (w[v] > w0[v] + 1e-4f) raised++; top = Mathf.Max(top, w[v]); }
-                    // B198's root band against the first band beyond it: what the field gives the hair nearest the scalp
-                    int roots = 0, rootsMoved = 0, half = 0, halfAbove = 0, one = 0, oneAbove = 0;
-                    float halfMax = 0f, halfMax0 = 0f, oneMax = 0f, oneMax0 = 0f, most = 1f;
-                    foreach (var st in plainStrands)
-                    {
-                        if (st.IsUpright) continue;
-                        foreach (int v in st.RootVertices) { roots++; if (w[v] > 1e-6f) rootsMoved++; }
-                    }
-                    for (int v = 0; v < w.Length; v++)
-                    {
-                        if (w0[v] <= 0f || cardOf[v] < 0 || geoOf[v] > bandOf[v]) continue;   // hanging cards only
-                        if (geoOf[v] <= 0.5f * bandOf[v])
-                        {
-                            half++; halfMax = Mathf.Max(halfMax, w[v]); halfMax0 = Mathf.Max(halfMax0, w0[v]);
-                            if (w[v] > w0[v] + 1e-4f) halfAbove++;
-                        }
-                        one++; oneMax = Mathf.Max(oneMax, w[v]); oneMax0 = Mathf.Max(oneMax0, w0[v]);
-                        if (w[v] > w0[v] + 1e-4f) { oneAbove++; most = Mathf.Max(most, w[v] / w0[v]); }
-                    }
-                    foreach (var (a, b) in all)
-                    {
-                        if (!PartyHairMeshPrep.Overlaps(normalOf[a], normalOf[b], pts[b] - pts[a])) continue;
-                        lying++;
-                        if (Mathf.Abs(w0[a] - w0[b]) > 0.30f) wide0++;
-                        if (Mathf.Abs(w[a] - w[b]) > 0.30f) wide++;
-                    }
-                    TestContext.WriteLine(
-                        $"field rule {id} [{rule.name}]: lowered {lowered} of {free.Count}, raised {raised}; sway kept {100f * sway / Mathf.Max(1e-6f, sway0):F0} %; " +
-                        $"greatest weight {top:F2}; lying pairs {lying}: {wide0} wide without the field, {wide} with");
-                    TestContext.WriteLine(
-                        $"field band {id} [{rule.name}]: B198's band {bandMin:0.000}-{bandMax:0.000} long; {roots} roots, {rootsMoved} with a weight; " +
-                        $"within half a band of the roots {half} free vertices: greatest weight {halfMax:0.000} (B198 {halfMax0:0.000}), {halfAbove} raised; " +
-                        $"within one band {one}: greatest {oneMax:0.000} (B198 {oneMax0:0.000}), {oneAbove} raised, most x{most:0.0}");
-                    UnityEngine.Object.DestroyImmediate(prepared);
-                    UnityEngine.Object.DestroyImmediate(mesh);
-                }
-                UnityEngine.Object.DestroyImmediate(plain);
-                UnityEngine.Object.DestroyImmediate(plainMesh);
-            }
-            PartyHairMeshPrep.FieldParallelReach = inf;
-            PartyHairMeshPrep.FieldAverageForced = false;
-            PartyHairMeshPrep.FieldBandForced = null;
-            PartyHairMeshPrep.FieldForced = 0f;
         }
     }
 }
