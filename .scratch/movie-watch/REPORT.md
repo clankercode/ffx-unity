@@ -1,193 +1,197 @@
-ready 893c1507c
+ready e1883b354
 
-# Lane B226 movie-watch: report
+# Lane B226 movie-watch: report (after the lead's reading)
 
-Branch `lane/movie-watch`, 9 commits on `b889fc145` (ffxu-dev is merged in 6a0b4afda; it has not moved since):
-b44dfc713, 629c7003c, 2871994f9, 866d81f77, 6a0b4afda, de7a49d4b, 4272c6b6f, d3c108a37, 893c1507c.
-The brief's follow-ups (a) to (f) are done and checked. Three things found on the way are open, under "Found on the
-way": one of them (the player not ending on quit) is a player bug outside this lane.
+Branch `lane/movie-watch`, 12 commits on `b889fc145` (ffxu-dev merged in 6a0b4afda; it has not moved since):
+b44dfc713, 629c7003c, 2871994f9, 866d81f77, 6a0b4afda, de7a49d4b, 4272c6b6f, d3c108a37, 893c1507c, 50daa24bb (the
+first report), df6b2ebd9, e1883b354, and this report's own commit after them.
+The brief's follow-ups (a) to (f) are done and checked (outcomes carried below from the first report). This round
+answers the lead's three asks: the card is dark with the movie's name, and the check fails when it is not; the quit
+hang is fixed, and a probe says what held the player; the stale count is the true one.
 
 ## Decisions for the lead
-1. **N, the stall limit, is 2 s** of movie time without a new decoder frame (measured below).
-2. **The still is the movie's latest kept frame, not its first.** The brief says "first decoded frame if there is one".
-3. **A seek in flight holds the stall watch for one seek's time (1 s) in all**, and no longer.
-4. Nothing was exposed to Lua (under "Lua").
-5. The import stays on its own thread (since B223): the pool experiment gave no reason to move it.
-6. One known stale number in the tree: the comment in `MovieCloseTest.cs` and the `docs/dev-tools.md` line say the
-   player did not end in "5 of 6" runs. They were written before the seventh run of that kind. The total is 6 of 7.
-   I tried to correct it after the checks; the doc's wording differed from what I expected, so I left the tree as
-   checked. A one-line fix on landing.
+1. **The quit over a movie waits for the seek in flight to land, then stops the decoder and quits on the next
+   frame.** There is no fixed sleep in it. The one fixed time left is the seek's own (1 s, the gate's bound), after
+   which the player quits even if the seek has not landed.
+2. N, the stall limit, is 2 s; the still is the movie's latest kept frame; a seek in flight holds the stall watch for
+   1 s in all. Unchanged from the first report.
+3. Nothing is exposed to Lua; the import stays on its own thread. Unchanged.
+4. Open, under "Found on the way": three other ways to end the player do not go through `MovieView.Quit`; a black
+   window while the thread pool is filled; `WaitForEndOfFrame` in hidden runs.
 
-## Outcomes
+## Ask 1: the card
+- Cause of the white card: its byte colours went into `new Color(r, g, b, a)`, which takes floats from 0 to 1 and
+  clamps each to 1. They go through `Color32` now (`CardBack`, `CardTop`, `CardSide`, `CardText`).
+- The check reads the card back off the window half a second after it came (`MovieView.CardPicture`, rules only)
+  and fails the run when its text is empty, when its box is light (mean grey 128 or more over the box, 4 px in from
+  its edge), or when under 40 pixels of writing are on it (grey 64 or more from the box's own grey). A picture that
+  is black all over is not judged while `--movie-fill-pool` fills the pool, only said. 8 EditMode tests pin the
+  colours and the reading.
+- Live, on the final build (11:06-11:11): every run that shows the card passed its reading (`lost`, `lost-refuse`,
+  `slow`; `pool-ask` is the filled pool, said and not judged). My own reading of `lost/LCI_us.webm-still-Card.png`
+  (11:11): the card's box 247 x 76 px at x 517-764, y 322-398 of 1280 x 720; mean grey 41.5 over it, its own grey
+  30, 1074 px of writing; colours (13,34,43) the card, (132,200,186) its top edge, (66,106,112) its other edges,
+  (244,245,236) the letters, and a 2-pixels-to-a-character drawing of the box shows the name's letters. The same
+  file as the one the lead read at 10:23.
+- The first card pictures I had judged by the mean grey of the whole window (5.2), which cannot show a white card
+  on black. The card's box and its letters are what is read now.
 
-### (c) Stalled decoder: watched after the first frame
-- `MovieView.StallWatch`: no new decoder frame for `FrameStallLimit` running seconds of the movie, while the game's
-  movie plays and nothing of the view holds the picture (a pause, the movie's last frame, a picture ahead of its
-  sound), is a stall. The decoder is started again with the stock file (at most 2 restarts). A restarted decoder that
-  brings no picture ends the movie by the same 10 s limit as one that never gave a first frame.
-- **N = 2 s, and why.** Measured on the stock movies (`.scratch/movie-watch/movies-gaps.txt`, 95 `.webm` files with
-  frames): every one runs at 29.966-29.971 fps, the longest gap between two frames is 34.0 ms in every file (the
-  longest of all is in `end_asia.webm`), and no file has a gap over 100 ms. A healthy decoder never stands still for a
-  tenth of a second. 2 s is 60 frames, so it is far from anything healthy, and twice the 1 s a seek may take (next
-  point). It is short enough that a frozen picture does not sit there.
-- **A seek in flight.** The first stand-in for a stalled decoder gave no stall at all, live: it only stopped the
-  decoder's frames, the sound ran on, the view asked the decoder to seek, and every seek moved the decoder's frame
-  number, which read as a new frame. A real hung decoder that still answers seeks would have been missed the same
-  way. Now a seek in flight holds the watch for 1 s (`SeekGate.InFlight`) in all, counted from the frame's last
-  change.
-- Live, `--movie-stall-frame=5:8` (no frame and no completed seek from 5 s to 8 s): "the picture stood still for 2 s,
-  7 s into the movie (decoder frame 145, paused); starting it again with the stock file (1 of 2)", a kept frame shown
-  from 7.01 s for 1.0 s, the picture back at 8.0 s, on to the movie's end at 33.0 s. PASS.
-- Live, `--movie-stall-frame=5`: the same stall at 7 s (frame 146), the kept frame from 7.01 s for 7.9 s, the movie
-  ended at 15.1 s, which is 10 s after S. PASS.
+## Ask 2: the quit hang
+### What changed (e1883b354)
+`MovieView.Quit(exitCode)`: with no busy decoder (no movie shows, the decoder neither playing nor prepared) it is
+`Application.Quit` at once. Over a movie it starts `QuitOverMovie`:
+1. `_quitting` is set, and `LateUpdate` returns at its top: no other seek is asked for (one asked for as another
+   lands would keep the player waiting for good).
+2. It waits frame by frame while `SeekInFlight(_seekAt, now)`. `_seekAt` is the wall time the last seek was asked
+   for, and `OnSeekCompleted` clears it. So the wait ends when the seek lands, or when its own time is over
+   (`SeekGate.InFlight`, 1 s).
+3. `Close()` (the movie closed, the decoder stopped), `Mute(true)`, one frame, `Application.Quit`.
+Call sites: `Ui.cs` (quick-save-then-quit, `QuitFromStopped`), `PauseView.cs` (its Quit row), and the check's
+`QuitNow` and `Exit`.
 
-### (b) and (e) Slow from lost; no double read
-- The native read is watched by its ask number: `ffxu_import_movie_watched` and `ffxu_movie_read_cancel`, with
-  `MovieReadProgress` saying of one read whether it began, whether it ended, its bytes and whether it was cancelled.
-  The view asks once and reads those numbers; it never waits on the task.
-- A read whose bytes grew within the last 4 s (`ImportLimit`) is progressing: it is not counted and not asked for
-  again. A read that brought no byte for 4 s is stopped once (the native read sees the cancel between its chunks) and
-  asked for again only once the stopped one has ended. So there are never two reads of one file at once; the runs
-  below count them ("at most 1 at once").
-- Live, a lost read (`--movie-import-delay=12`): "the stock file asked for 2 time(s), 1 read(s) ended, at most 1 at
-  once", the card from 1.0 s for 9.0 s, the movie closed 10.1 s after its open by the limit, skip applied. PASS.
-- Live, a slow read (`--movie-slow-import=6`): "asked for 1 time(s), 0 read(s) ended", the card from 1.0 s for 5.1 s,
-  the picture at 6.12 s, the movie played to its end at 33.0 s. PASS. The slow read was never stopped or re-asked.
-- Live, a lost read and the game refusing to end the movie (`--movie-import-delay=12 --movie-refuse-end
-  --movie-skip=16`): the card from 1.0 s for 15.1 s, the Skip FMV click at 16 s ended it (closed 16.2 s). PASS.
-  The verdict says "the picture 16.15 s after the open": the delayed import arrived as the skip went. A nit of the
-  check, left.
+### The runs
+Developer save 22 on x-left. `--movie-slow-import=5` makes the picture come late, so the view seeks the decoder
+(0.00 s to 5.28 s) the moment the picture comes; `--movie-quit-after-picture=0.1` asks for the quit 0.1 s later,
+with that seek in flight.
 
-### (a) Unskippable movies show a still
-- While the game's movie plays without its picture: the movie's latest kept frame at once (a render texture kept from
-  the decoder while the picture plays). Without any frame, a dark card with the movie's name over black, from 1 s
-  (`StillShowsAfter`). The sound is as it was.
-- **Decision 2.** The latest frame is kept, not the first: when a picture the player has been watching stands still or
-  goes, the frame to hold is the one they were just looking at. The first frame would jump back. A movie that never
-  had a picture has no frame either way and gets the card.
-- The card's name is in the panel's own font, as Skip FMV has it: the view no longer makes a font asset of its own
-  (commit d3c108a37).
-- Live: the plain run shows no still at all (the picture came 0.10 s after the open); every run without a picture at
-  1 s shows the card; the two stall runs show the kept frame.
+| what the player did when asked to quit, a seek in flight | ended |
+| --- | --- |
+| `Application.Quit` at once (before the fix) | 1 of 7 |
+| decoder stopped, quit on the next frame | 0 of 4 (3 on the first build, 1 more for the probe) |
+| decoder stopped, quit 0.25 s later | 10 of 10 |
+| decoder stopped, quit after the seek's remaining time (about 0.9 s) | 1 of 1 |
+| decoder stopped, quit after 0.25 s and the seek's remaining time | 5 of 5 |
+| the final code: the seek waited for, decoder stopped, quit on the next frame | 5 of 5 |
 
-### (d) Thread-pool starvation: what was found
-- **The import is not held by a filled pool.** It has run on a thread of its own since B223. With the pool filled
-  from 15.3 s before the movie opened (`--movie-fill-pool=40`: at most 96 of the pool's workers busy with the fill,
-  104 of its tasks waiting), the picture came at 0.11 s, as in the plain run (0.10 s): 1 ask, no still, the movie to
-  its end. PASS. Nothing to move.
-- **The control does starve** (`--movie-import-on-pool`: the file asked for on the pool, as before B223). The ask
-  never began while the pool was filled. No byte for 4 s, the read ended once, no second read while the first never
-  began ("asked for 1 time(s), 1 read(s) ended, at most 0 at once"), the card from 1.0 s for 9.0 s, the movie ended
-  by the limit at 10.1 s. PASS: a starved ask is treated as a lost read, which is the right outcome for the movie,
-  and it is a real stall of a pool task.
-- **Mono's pool here is much smaller than it says.** During the fill it had some 50 to 96 worker threads (it adds one
-  or two a second), while `ThreadPool.GetAvailableThreads` reported some 1550 free: that number is the most it may
-  have, less its busy threads. The check's first fill queued a task for each of those (1.5 million tasks) before I
-  made it bounded (64 busy, 40 waiting).
-- **Others that ask the shared pool** and would wait behind a filled one (a grep, not a run): `ClassicLibrary` (gltf
-  extras, model decode, hand subdivision), `ReserveIdle` loading, `RoomColliders` (physics bake), `RoomGraphData`,
-  `RoomGraphView`, `CameraModes` (walk loading), `FloraTextures` (atlas prebuild), `SaveThumbnail`,
-  `SaveController`.
+With no seek in flight, the decoder stopped and the quit on the next frame (3 s after the picture, and 0.1 s after
+a picture that came at once): 6 of 6 ended before the final code, and 6 of 6 on it. So the seek in flight is what
+makes the difference: not how late the picture was, nor how young the decode was. None of the 11 final runs said
+the player was still running 5 s after the quit.
 
-### (f) `StockParts`
-Deleted. Nothing used it once the "no picture" log line says the same of a read.
+### What holds the process at exit
+Nothing holds it. The main thread is not blocked on a thread, a lock or a call that does not return: it runs on in
+Unity's own teardown, round a list that does not get shorter, while every other thread sleeps. Such a player took a
+core for as long as it was left (up to the run's timeout).
+Evidence, from one probe of such a player (decoder stopped with a seek in flight, quit on the next frame, on the
+build before the final one; 44 s after its start; the full output is in
+`.scratch/movie-watch/runs/hang-seek.probe.txt`, 1180 lines; the player was stopped by its own PID afterwards):
+- 74 threads. The main thread is the only one not asleep: `3418365 FFXUnity.x86_64 R 0`, against 73 lines like
+  `3418366 AssetGarbageCol S futex_do_wait`.
+- Its kernel stack is empty: it is in user code. In 3 s of strace (futex, poll, select, nanosleep, read, write) it
+  made no call; a timer thread woke every 0.5 s, and one pool worker ended.
+- gdb, thread 1 (the library has no symbols): `#0 0x2128bc0`, `#1 0x2129f28`, `#2 0x212ab2e`, `#3 0x213d9d2`,
+  `#4 0x14429e7` (offsets into `UnityPlayer.so`), `#5 PlayerMain`. So the quit was asked and answered: the player
+  is in its exit path.
+- The instruction pointer stands right after a `lock cmpxchg16b 0x40(%rdi)`, the pop of a lock-free list (a
+  16-byte head: a counter and a pointer). `rdx`, the counter, is 0x10d53cfd: 282,410,237. That many changes of
+  that head in 44 s is about 6 million a second: a loop, not one slow call.
+- The code at those offsets, read in the same library file: `0x14429e7` is in a function that walks a list and
+  calls each node's function pointer (the list of exit handlers); `0x213d9d2` calls the first virtual method of an
+  object held in a global (a destructor); `0x212ab2e` is `while ([this+0x48] != 0) { obj = head; obj->vtbl[0x118]();
+  sub(obj) }`; `0x2129f28` calls `obj->vtbl[0x150]`; that is `0x2128bc0`: it takes a 32 KiB block from that
+  lock-free list and calls another object. I could not name the list or the class. That it is the decoder's follows
+  from the runs, not from the probe.
 
-### Tests
-`MovieNoPictureWatchTests` has 37 tests: the stalled picture (2 s; held by a pause; held by a seek for one seek's
-time and no longer), slow against lost (a progressing read is spared, a silent one stopped once), the restart, the
-still (the card after its second, a kept frame for a stalled picture, none without a fault), one ask at a time.
-Native tests cover `ffxu_import_movie_watched`, `MovieReads` (ask numbers, cancel) and ffx-import's `read_movie`.
+### Is the 0.25 s after the stop still needed?
+- With the decoder stopped first, yes. Stopped and quit on the next frame: 0 of 4 ended. 0.25 s later: 10 of 10. A
+  stop is not finished when `Stop()` returns, and the quit on its heels lands in the loop above.
+- With the seek waited for first, no. Nothing waits after the stop in the final code, and it ended 5 of 5. The stop
+  is then the stop every movie's end makes, with no seek in flight.
+- So the two waits are one, and it is not a sleep: it ends on the decoder's own report that the seek landed. The
+  fixed 0.25 s and `--movie-quit-settle` are gone from the tree.
+- What can still fail on a slower box: a seek that takes over 1 s. The view then stops the decoder with the seek
+  still in flight and quits on the next frame, which is the case that did not end. The bound is the gate's own: by
+  then the gate would be asking for another seek as well. Not met on x-left.
+
+## Ask 3: the stale count
+"The player did not end in 6 of 7 runs", in `MovieCloseTest.cs` (class doc, `QuitNow`) and `docs/dev-tools.md`
+(df6b2ebd9). Both now also say what the quit does and that stopping the decoder and quitting on the next frame did
+not end in 3 of 3 runs.
+
+## Where the changes are (for the reviewer)
+Line ranges of every hunk against b889fc145 are in `.scratch/movie-watch/refs.txt` (168 lines).
+- Native (unchanged this round): `native/ffx-import/src/lib.rs` 86-89 (`Cancelled`), 100, 116-131 (`MovieRead`),
+  810-824 (`import_movie_watched`), 837-903 (`read_movie`), 2134-2179 (tests);
+  `native/ffx-unity-core/src/abi/media.rs` 167-220 (`ffxu_import_movie_watched`), 243-269 (test);
+  `native/ffx-unity-core/src/classic.rs` 230-301 (`MovieReads`), 545-654, 1202-1305 (tests);
+  `native/include/ffx_unity_media.h` 36-48. Managed: `Interop/FfxGame.Content.cs` 182-209, 512-560
+  (`MovieReadProgress`), `Interop/NativeMethods.cs` 350-358, `Interop/README.md` 72-79.
+- `Runtime/Media/MovieView.cs`: the card 107-108 (`CardName`, `CardBox`), 245-251 (its colours) and
+  1872-1931 (`CardPicture`: `Read`, `Fault`); the quit 241 (`_seekAt`), 500 (`if (_quitting) return;`), 743 (the
+  seek asked for), 1706 (`OnSeekCompleted`), 1833 (`DecoderBusy`), 1835-1849 (`Quit` with its doc), 1852 (`_quitting`), 1856
+  (`SeekInFlight`), 1859-1868 (`QuitOverMovie`); the stall watch, the still and the close as in the first report.
+- `Runtime/UI/Ui.cs` 865, 1260 and `Runtime/UI/PauseView.cs` 858: `MovieView.Quit()`.
+- `Runtime/SelfTests/MovieCloseTest.cs`: 85 and 538-566 (`CheckCard`, the card's fault), 522 (`QuitNow`), 911.
+- `Tests/EditMode/MovieNoPictureWatchTests.cs`: 48 tests (37 of the first round, 8 of the card, 3 of the seek).
+- `docs/dev-tools.md`: 119-152 (the flags of the check).
+
+## Outcomes (a) to (f), carried from the first report
+- **(c) Stalled decoder watched after the first frame.** No new decoder frame for 2 s of running movie time, with
+  nothing of the view holding the picture, restarts the decoder with the stock file (at most 2 restarts); one that
+  brings no picture ends the movie by the 10 s limit. N is 2 s because the stock movies' longest gap between
+  frames is 34 ms. A seek in flight holds the watch for 1 s in all.
+- **(b), (e) Slow from lost.** The native read is watched by its ask number (`ffxu_import_movie_watched`,
+  `ffxu_movie_read_cancel`). A read that brought no byte for 4 s is stopped once and asked for again only once the
+  stopped one has ended: never two reads of one file at once.
+- **(a) Unskippable movies show a still.** The movie's latest kept frame at once; without any frame a dark card
+  with the movie's name, from 1 s.
+- **(d) Thread pool.** The import has run on a thread of its own since B223 and is not held by a filled pool (the
+  picture at 0.11 s with the pool filled, 0.10 s without). The control on the pool starves, and is treated as a
+  lost read.
+- **(f) `StockParts`** deleted.
 
 ## Checks
-- Native, on b44dfc713: clippy OK, build OK, core tests 605 passed / 0 failed / 4 ignored, ffx-import test OK.
-- Unity, on the final code: `tools/unity.sh check` "FFXU compile ok" (run again after the last commit, and once more
-  just before this report). The chain before the last commit (the same code plus one line of the check):
-  check OK 09:55:11, EditMode `Movie|CutsceneSkip|SkipFmv|Focus|NoPicture` 226 total / 226 passed / 0 failed
-  (09:55:37), `FFXU build linux64: Succeeded (0 errors)` (09:56:22), exit 0.
-- Sweep on x-left, `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/movie-watch tools/xleft.sh sweep 7 15 27`: 3/3 self-checks
-  PASS, 3 exact map/update matches, 3/3 within 12/255, means 9.184 / 6.896 / 6.681.
-- Live, developer save 22 (its movie is LCI_us), one run with each planted fault, on two players (built at
-  4272c6b6f, and built from the code that was then amended into d3c108a37: same code, corrected comments). All
-  PASS with exit 0: plain, lost, lost-refuse, slow, stall-back, stall-dead, pool, pool-ask. The `pool` run once more
-  on the final code, from the build of 09:56: PASS, 2 pictures.
-- ffxu-dev: merged at b889fc145, no commit on it since.
+- On the final code (e1883b354): `tools/unity.sh check` OK 11:01:30; `tools/unity.sh test EditMode
+  "Movie|CutsceneSkip|SkipFmv|Focus|NoPicture"` OK 11:01:56, 237 total / 237 passed / 0 failed / 0 skipped;
+  `tools/unity.sh build linux64` OK 11:02:41.
+- The eight fault runs on the final build, developer save 22, all PASS with exit 0: lost 11:06:31, slow 11:07:20,
+  pool-ask 11:08:00, plain 11:08:48, lost-refuse 11:09:20, stall-back 11:10:09, stall-dead 11:10:39, pool
+  11:11:42.
+- The quit repro on the final build: r1 to r5 exit 0 in 19, 19, 19, 20 and 19 s (11:03-11:04). With no seek in
+  flight: 3 of 3 at 3 s after the picture, 3 of 3 at 0.1 s after an early one (11:04-11:05).
+- Sweep on the final build, `tools/xleft.sh sweep 7 15 27` (11:12): 3/3 self-checks PASS, 3 exact map/update
+  matches, 3/3 within 12/255, means 9.263 / 6.893 / 6.681.
+- Native, on b44dfc713 (not changed since): clippy OK, build OK, core tests 605 passed / 0 failed / 4 ignored,
+  ffx-import test OK.
+- Privacy check clean on both commits of this round. ffxu-dev is still at b889fc145.
+- Both boxes cleaned (11:13): the lane's folder is gone from x-left (459 MB, the probe's script and output with
+  it) and was never on x-boss; the probed player's PID is gone.
 
 ## Pictures (the lead judges them)
-Copies are in this worktree's `.scratch/movie-watch/shots/<run>/`; the run folders on the boxes are cleaned. What I
-can read of a picture is its size and its mean grey (0-255), which is all the descriptions rest on.
-- `plain/LCI_us.webm-picture.png` (1.0 s after the open; 1114 kB, 126.5): should be the movie's own picture, no card.
-- `lost/LCI_us.webm-still-Card.png` and `lost-refuse/LCI_us.webm-still-Card.png` (1.5 s; 12.8 kB, 5.2): should be
-  black with the small dark card in the middle, "LCI_us.webm" on it.
-- `slow/LCI_us.webm-still-Card.png` (1.5 s; the card) and `slow/LCI_us.webm-picture-after-the-still.png` (6.6 s;
-  1167 kB, 122.2): the card, then the card gone and the movie's picture.
-- `stall-back/LCI_us.webm-picture.png` (1.0 s; 1114 kB) and `stall-back/LCI_us.webm-still-Frame.png` (7.5 s;
-  1151 kB, 123.0): the picture, then the movie's frame from about 5 s standing still, with no card.
-- `stall-dead/LCI_us.webm-picture.png` and `stall-dead/LCI_us.webm-still-Frame.png` (1.0 s and 7.5 s; 1117 kB and
-  1150 kB): the same two.
-- `slow5q/LCI_us.webm-still-Card.png` and `slow5q1/LCI_us.webm-still-Card.png` (1.5 s; the card);
-  `slow5q1/LCI_us.webm-picture-after-the-still.png` (6.6 s; 1179 kB, 123.5): the picture after it.
-- `pool/LCI_us.webm-picture.png` (1.0 s, the pool filled; 14.5 kB, **0.0: black**) and `pool/after-the-fill.png`
-  (26.7 s, 2 s after the fill ended; 1035 kB, 141.6): the movie's picture, then black, then the picture again.
-- `pool-ask/LCI_us.webm-still-Card.png` and `quit-starved/LCI_us.webm-still-Card.png` (1.5 s, the pool filled;
-  12.2 kB, **0.0: black**): should show the card; nothing is to be seen.
+In `.scratch/movie-watch/shots/<run>/`. What I can read of a picture: its size, the greys of any box of it, and
+characters drawn as characters.
+- `lost/LCI_us.webm-still-Card.png` and `slow/LCI_us.webm-still-Card.png` (16.4 kB each): the dark teal card with
+  the light top edge and `LCI_us.webm` in light letters, centred on black (the lead's reading of 10:23).
+- `plain/LCI_us.webm-picture.png` (1.0 s; 1.1 MB): the movie's own picture, no card.
+- `slow/LCI_us.webm-picture-after-the-still.png` (6.6 s; 1.1 MB): the card gone, the movie's picture.
+- `stall-back/` and `stall-dead/`: `LCI_us.webm-picture.png` (1.0 s) and `LCI_us.webm-still-Frame.png` (7.6 s;
+  1.1 MB): the picture, then the movie's frame from about 5 s standing still, no card.
+- `pool/LCI_us.webm-picture.png` (1.0 s, pool filled; black) and `pool/after-the-fill.png` (26.7 s; 1.0 MB):
+  black, then the picture (finding 1).
+- `pool-ask/LCI_us.webm-still-Card.png` (12.2 kB; black all over): the card while the pool is filled, not judged.
 
 ## Found on the way, open
-1. **Black while the pool is filled.** The three pictures taken while the pool was filled are uniformly black, where
-   the same moments without the fill show the picture (1.0 s) or the card (1.5 s); 2 s after the fill ended the
-   picture is there. The view itself said the picture was shown the whole time (`shown True`), and the frame rate was
-   the same (29-30 fps). So either the window is black while Mono's pool is saturated, or only Unity's own capture
-   is; I could not tell which from inside the run. A capture from outside the player during a filled run would tell.
-   With the pool filled the player had also drawn 2900 frames by the movie's first second, against 488 in the plain
-   run: something in the boot's pacing asks the pool too. Not chased.
-2. **The player does not end when asked to quit right after a late picture** (outside this lane; a backlog entry or
-   a fix is for the lead to decide). Asked 0.1 s after a picture that came late (after a second without one, when the
-   view seeks the decoder to the sound), the player never ended in 6 of 7 runs. Asked 0.1 s after a picture that came
-   at once: 0 of 2. Asked 1 s after a late one: 0 of 1. Its main thread waits in the player's own code, before any
-   quit callback runs: gdb shows only `UnityPlayer.so` frames under `PlayerMain`, in a mutex-lock loop, with every
-   other thread idle; strace shows it alive and waking job workers; no managed frame, no `OnApplicationQuit`.
-   Closing the window afterwards still ends it. It is not the pool (it happens without the fill) and not the card's
-   font (it happens with the panel's font too). A seek in flight at the quit is my guess, not shown. A way out may
-   be to close the movie view before `Application.Quit`. Repro: `--devsave=22 --selftest-movie-close
-   --movie-slow-import=5 --movie-quit-after-picture=0.1` hangs; with `--movie-quit-after-picture=1` it ends.
-3. **`WaitForEndOfFrame` never resumes in the hidden x-left runs.** The check's pictures are taken without it now
-   (de7a49d4b). Other self-tests that wait for it there may hang the same way.
+1. **Black while the pool is filled.** Pictures taken while `--movie-fill-pool` fills the pool are black, where the
+   same moments without the fill show the picture or the card. The window, or only Unity's capture: not told.
+2. **`WaitForEndOfFrame` never resumes in the hidden x-left runs.** The check's pictures are taken without it.
+3. **Three ways to end the player do not go through `MovieView.Quit`:** the stopped view's restart
+   (`GameStoppedView`: the new process is started, then `Application.Quit(0)`), the window manager's close, and a
+   signal. With a seek in flight they may end in the loop above. None was run. The first is one line to change.
+4. **The loop is in UnityPlayer 6000.3.29f1**, not in FFXU: it is worked around, not fixed.
 
 ## Lua
-Nothing is exposed to Lua. The stills and the watches are state of the Unity view (its UI Toolkit elements, the
-decoder, the stock read), which has to work while the movie machinery itself is failing, so it stays in C#. No game
-state changed, and nothing of it is something a mod sets.
-
-## Changes
-Line ranges of every hunk against b889fc145 are in `.scratch/movie-watch/refs.txt` (156 lines).
-- `native/ffx-import/src/lib.rs`: 86-131 (a cancelled read), 810-824 (`import_movie_watched`), 837-903 (`read_movie`
-  with the cancel flag and the byte count), 2134-2179 (tests).
-- `native/ffx-unity-core/src/abi/media.rs`: 167-220 (`ffxu_import_movie_watched`), 243-269 (test);
-  `native/ffx-unity-core/src/classic.rs`: 230-301 (`MovieReads`), 545-654, 1202-1305 (tests);
-  `native/include/ffx_unity_media.h`: 36-48.
-- `unity/FFXUnity/Assets/FFXU/Interop/FfxGame.Content.cs`: 182-209, 512-560 (`MovieReadProgress`);
-  `NativeMethods.cs`: 350-358; `README.md`: 72-79.
-- `unity/FFXUnity/Assets/FFXU/Runtime/Media/MovieView.cs`: 39-86, 147-156, 174-193 (`FrameStallLimit` at 183),
-  209-246, 332-357, 420-421, 439-447, 548-635, 712-755, 842-845, and the stall watch, the stall and give-up paths,
-  the still and the close further down the file.
-- `unity/FFXUnity/Assets/FFXU/Runtime/SelfTests/MovieCloseTest.cs`: the check's faults, verdicts and pictures.
-- `unity/FFXUnity/Assets/FFXU/Tests/EditMode/MovieNoPictureWatchTests.cs`: 37 tests.
-- `docs/dev-tools.md`: 119-144 (the flags of the check).
-- The flags are test-only, used with `--selftest-movie-close --devsave=22`: `--movie-slow-import=S`,
-  `--movie-import-delay=S`, `--movie-import-on-pool`, `--movie-fill-pool=S`, `--movie-stall-frame=S[:E]`,
-  `--movie-refuse-end`, `--movie-skip=S`, `--movie-quit-after-picture=S`, `--movie-shots=<folder>`.
+Nothing is exposed to Lua, as in the first report: the stills and the watches are state of the Unity view (its UI
+Toolkit elements, the decoder, the stock read), which must work while the movie machinery is failing, and the quit
+is a call of the player's own menus. No game state changed.
 
 ## Not verified
-- A real stalled decoder, a real slow disk and a pool filled by the game's own work: all three are the check's
-  stand-ins. The other pool users are from a grep, not from a run.
-- Which is black while the pool is filled (finding 1), and the cause of the quit hang (finding 2).
-- The IL2CPP build (the lane builds Mono); movie names outside ASCII on the card; a minimized or hidden window
-  during a stall (the watch is off there by design).
-- The sweep and the eight live runs ran on the build before the last two commits, which changed the card's font
-  (run on the second player), comments, docs, and one extra picture of the check. Only the `pool` run and the
-  compile ran on the final commit.
+- A real decoder that never lands a seek, a real slow disk, and a pool filled by the game's own work: all stand-ins.
+- A seek that takes over 1 s (a slower box).
+- The three raw quits of finding 3; the IL2CPP build; movie names outside ASCII on the card.
+- The quit was driven by the check's call, 11 runs, not by a hand on the pause menu.
 
 ## Owner check (for docs/lanes/OWNER-CHECKS.md)
-- B226 movie-watch: start a movie on a slow moment (the first movie after a boot). After a second without its
-  picture a dark card with the movie's name stands there, never a black screen; then the picture comes and the card
-  is gone. Skip FMV and Esc work as before. Quit, or close the window, during a movie a few times: the game ends
-  each time.
+- B226 movie-watch: start a movie on a slow moment. After a second without its picture a dark card with the
+  movie's name stands there, never a white one and never plain black; then the picture comes and the card is gone.
+  Skip FMV and Esc work as before. Quit from the pause menu during a movie a few times, also right after a seek
+  (a skip that was refused, or the moment a late picture came): the game ends each time, within about a second.
