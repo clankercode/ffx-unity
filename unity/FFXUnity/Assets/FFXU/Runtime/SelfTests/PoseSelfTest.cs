@@ -74,6 +74,7 @@ namespace FFXU.Runtime
         private double _closeUpWait = -1;
         private bool _closeUpUnderCover;
         private int _closeUpFrame = -1;
+        private int _closeUps;
         private uint _lastTracedUpdate = uint.MaxValue;
         private StreamWriter? _actorTrace;
         private string _watchLevel = "";
@@ -479,7 +480,16 @@ namespace FFXU.Runtime
             }
             TraceWatchActor(host, world, s);
             if (_spikesAll) _census.Sample(world, s, host.View.Alpha, allActors: true);
-            if (now - _entered > _watch && !_watchClipping)
+            bool watchElapsed = now - _entered > _watch;
+            string cover = _closeUpWait >= 0 && !_closeUpUnderCover ? CoverText(s) : "";
+            var watchEnd = EvaluateWatchEnd(
+                watchElapsed, _watchClipping, _closing,
+                waitingForCloseUp: _closeUpWait >= 0,
+                hasCloseUp: _closeUps > 0,
+                coverUp: cover.Length > 0,
+                now: now,
+                waitStart: _closeUpWait);
+            if (watchEnd == WatchEndOutcome.Pass)
             {
                 Report(host, s, "watch-end");
                 if (_spikesAll)
@@ -490,6 +500,13 @@ namespace FFXU.Runtime
                 Finish(true, $"watched {_watch:F0} s, to {s.World.Level}: {_reports} report(s)" + (_spikesAll ? $"; {_census.Summary()}" : ""));
                 return;
             }
+            if (watchEnd == WatchEndOutcome.FailCover)
+            {
+                Report(host, s, "watch-end");
+                string whyCover = cover.Length > 0 ? cover : "scene not ready after cover";
+                Finish(false, $"close-up of {_closeUp} waited {CloseUpWaitSeconds:0} s for the screen cover after the watch ended ({whyCover})");
+                return;
+            }
             // --pose-fight chooses battle actions on purpose (in battle the game may report the player in control);
             // --pose-tap alone stays as it was: Confirm whenever the player has no control
             if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
@@ -497,6 +514,7 @@ namespace FFXU.Runtime
             if (!Ready(world, s)) { _watchSettle = -1; return; }
             // lane B227: a close-up held back by a screen fade goes as soon as the screen is clear
             if (_closeUpWait >= 0 && !_closing) TryCloseUp(world, s, now);
+            if (watchElapsed) return;
             int unmatched = EffectsRuntime.Instance?.Cloth.Shown.Unmatched ?? 0;
             string tag = s.World.Level != _watchLevel ? "watch-map" : unmatched != _watchUnmatched ? "watch-cloth" : now >= _nextReport ? "watch" : "";
             if (tag.Length == 0) { _watchSettle = -1; return; }
@@ -533,6 +551,45 @@ namespace FFXU.Runtime
             CloseUp(world, s);
         }
 
+        /// <summary>Lane B230 (e): watch-end outcome when checking pending clips, close-ups, and screen-cover waits.</summary>
+        internal enum WatchEndOutcome
+        {
+            Continue,
+            Wait,
+            Pass,
+            FailCover,
+        }
+
+        internal const double CloseUpWaitSeconds = 20.0;
+
+        /// <summary>
+        /// Lane B230 (e): decides whether <see cref="Watch"/> continues, waits for an in-flight clip/close-up or a
+        /// screen cover within <see cref="CloseUpWaitSeconds"/>, finishes as PASS, or FAILS because a cover outlasted
+        /// both the watch and the wait bound without a close-up being taken.
+        /// </summary>
+        internal static WatchEndOutcome EvaluateWatchEnd(
+            bool watchElapsed,
+            bool watchClipping,
+            bool closing,
+            bool waitingForCloseUp,
+            bool hasCloseUp,
+            bool coverUp,
+            double now,
+            double waitStart)
+        {
+            if (!watchElapsed) return WatchEndOutcome.Continue;
+            if (watchClipping || closing) return WatchEndOutcome.Wait;
+            if (waitingForCloseUp && !hasCloseUp)
+            {
+                if (waitStart >= 0 && now - waitStart < CloseUpWaitSeconds)
+                    return WatchEndOutcome.Wait;
+                if (!coverUp && waitStart >= 0 && now - waitStart < CloseUpWaitSeconds + 1.0)
+                    return WatchEndOutcome.Wait;
+                return WatchEndOutcome.FailCover;
+            }
+            return WatchEndOutcome.Pass;
+        }
+
         /// <summary>
         /// Lane B227 (review): whether the close-up waits for the screen. A cover holds it for at most 20 s from the first
         /// frame it was seen: <paramref name="waitStart"/> is that moment (-1 while no wait has begun) and is set here.
@@ -543,7 +600,7 @@ namespace FFXU.Runtime
         {
             if (!coverUp) return false;
             if (waitStart < 0) waitStart = now;
-            return now - waitStart < 20;
+            return now - waitStart < CloseUpWaitSeconds;
         }
 
         /// <summary>
@@ -603,7 +660,11 @@ namespace FFXU.Runtime
                     // lane B227: the hair submeshes say so and print their real cast state (the material's caster pass and
                     // the renderer's mode); the run fails when a hair submesh still casts
                     bool rendererCasts = part.Renderer.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.On;
-                    int[]? hairSubs = ReferenceEquals(model.HairRenderer, part.Renderer) && model.HairInfo != null ? model.HairInfo.HairSubmeshes : null;
+                    int[]? hairSubs = null;
+                    if (model.HairSubmeshesByRenderer != null && model.HairSubmeshesByRenderer.TryGetValue(part.Renderer, out var byRenderer))
+                        hairSubs = byRenderer;
+                    else if (ReferenceEquals(model.HairRenderer, part.Renderer) && model.HairInfo != null)
+                        hairSubs = model.HairInfo.HairSubmeshes;
                     var materials = part.Renderer.sharedMaterials;
                     for (int i = 0; i < materials.Length; i++)
                     {
@@ -620,6 +681,7 @@ namespace FFXU.Runtime
                     }
                     Debug.Log($"ffx pose: close-up materials {a.Model}: {sb} (renderer {(rendererCasts ? "casts" : "does not cast")})");
                 }
+                _closeUps++;
                 StartCoroutine(CloseUpShots(world, head, facing, distance, $"closeup-{a.Model}-{++_shots:00}", s.Update));
                 return;
             }

@@ -212,7 +212,7 @@ namespace FFXU.Runtime.Effects
 
         internal static void Unbind(List<Binding> bindings)
         {
-            foreach (var item in bindings) UnityEngine.Object.Destroy(item.Material);
+            foreach (var item in bindings) UnityEngine.Rendering.CoreUtils.Destroy(item.Material);
             bindings.Clear();
         }
 
