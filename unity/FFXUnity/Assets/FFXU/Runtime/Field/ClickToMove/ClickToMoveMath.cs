@@ -57,6 +57,11 @@ namespace FFXU.Runtime.Field.ClickToMove
         public const double StuckSeconds = 1.1;
         /// <summary>Horizontal movement (units) that resets the stuck timer.</summary>
         public const float ProgressDistance = 1.5f;
+        /// <summary>How far beside a standing actor (<see cref="DeflectAroundObstacle"/>) a walk starts to step aside
+        /// around him. Named for the camera self-test's talk-all (lane B240), which leaves a path for later while one of
+        /// its corners stands within this distance of a standing character that is not its target: in the Great Hall the
+        /// walker steered at such a corner round and round, the game keeping the leader 8.5 units off Auron beside it.</summary>
+        public const float AvoidRadius = 9.5f;
 
         /// <summary>
         /// Evaluates cancel conditions in priority order; returns <see cref="WalkCancelReason.None"/> when the walk may continue.
@@ -148,7 +153,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         /// standing actor at horizontal offset <paramref name="toObstacle"/> so the player steps around NPCs
         /// standing on the open walk mesh instead of stalling against their collision cylinder.
         /// </summary>
-        public static Vector2 DeflectAroundObstacle(Vector2 dir, float distToGoal, Vector2 toObstacle, float avoidRadius = 9.5f)
+        public static Vector2 DeflectAroundObstacle(Vector2 dir, float distToGoal, Vector2 toObstacle, float avoidRadius = AvoidRadius)
         {
             if (dir.sqrMagnitude < 1e-6f || avoidRadius <= 0f) return dir;
             float proj = Vector2.Dot(toObstacle, dir);

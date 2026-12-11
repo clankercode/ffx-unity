@@ -329,6 +329,13 @@ namespace FFXU.Runtime.Effects
         private string _clockLevel;
         /// <summary>Lane B194: the C# cloth (<see cref="ClothFallback"/>) this frame, for the self-tests.</summary>
         public (int Surfaces, int Slots, float MaxStretch, float MaxSpeed, int Snaps, int Handoffs) FallbackShown { get; private set; }
+        /// <summary>Lane B240: the C# cloth's own parts of the frame it last stepped in, in ms, for the camera self-test's
+        /// window line: the surfaces posed on the main thread, the job, the texels written. <see cref="FallbackFrame"/> is
+        /// the frame <see cref="StepFallbacks"/> last ran in.</summary>
+        internal static double FallbackPoseMs, FallbackJobMs, FallbackWriteMs;
+        internal static int FallbackFrame;
+        /// <summary>Lane B240: the last tick's atlas upload, in ms (0 when the tick uploaded nothing).</summary>
+        internal static double UploadMs;
         /// <summary>Lane B194: fallback surfaces skipped last update because they were off screen.</summary>
         public int FallbackOffScreen { get; private set; }
         /// <summary>Lane B194: highest edge stretch and slot speed (bind units/s) the C# cloth reached since the last reset.</summary>
@@ -363,6 +370,7 @@ namespace FFXU.Runtime.Effects
 
         internal bool Tick(FfxGame game, GameStateView view, StateView3D world, bool rebuild)
         {
+            UploadMs = 0;
             if (!Enabled) return false;
             var now = view.Current;
             if (now == null || world.MapLevel != now.World.Level) return false;
@@ -531,6 +539,7 @@ namespace FFXU.Runtime.Effects
 
         private void Upload(int next, int prevNext)
         {
+            long upload = System.Diagnostics.Stopwatch.GetTimestamp();
             if (next < prevNext)
             {
                 int clearFrom = 2 * next;
@@ -557,7 +566,12 @@ namespace FFXU.Runtime.Effects
                 CopyToTexture();
                 _texture.Apply(false, false);
             }
+            UploadMs = MsSince(upload);
         }
+
+        /// <summary>Lane B240: milliseconds since <paramref name="from"/> (the C# cloth's own frame marks).</summary>
+        private static double MsSince(long from) =>
+            (System.Diagnostics.Stopwatch.GetTimestamp() - from) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 
         /// <summary>
         /// Lane B194: the atlas texels into the texture without garbage. <c>SetPixelData(T[])</c> boxes an element
@@ -665,6 +679,8 @@ namespace FFXU.Runtime.Effects
             if (ForceFallbackCutOnce) { ForceFallbackCutOnce = false; cut = true; }
             long t0 = MeasureFallback ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             int frame = Time.frameCount;
+            FallbackFrame = frame;
+            long posed = System.Diagnostics.Stopwatch.GetTimestamp();
             int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0, frameReentries = 0;
             float stretch = 0f, speed = 0f, slip = 0f;
             // pose every surface on the main thread (transforms), then skin + step them all in one Burst job
@@ -711,7 +727,11 @@ namespace FFXU.Runtime.Effects
                 ClothFallbackJob.BatchFresh.Add(entry.Reentry);
                 _batchAt.Add(k);
             }
+            FallbackPoseMs = MsSince(posed);
+            long job = System.Diagnostics.Stopwatch.GetTimestamp();
             ClothFallbackJob.Run(_batchResults, _update, _roomGeneration);
+            FallbackJobMs = MsSince(job);
+            long wrote = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int b = 0; b < batch.Count; b++)
             {
                 var entry = _fallback[_batchAt[b]];
@@ -783,6 +803,7 @@ namespace FFXU.Runtime.Effects
                 speed = Mathf.Max(speed, st.MaxSpeed);
                 slip = Mathf.Max(slip, st.MaxSlip);
             }
+            FallbackWriteMs = MsSince(wrote);
             FallbackPeakStretch = Mathf.Max(FallbackPeakStretch, stretch);
             FallbackPeakSpeed = Mathf.Max(FallbackPeakSpeed, speed);
             FallbackPeakSlip = Mathf.Max(FallbackPeakSlip, slip);
