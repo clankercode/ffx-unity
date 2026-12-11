@@ -73,8 +73,11 @@ without using the live game handle; its task faults with the native reason
 (lane B226) is the same read under a number of `NextMovieAsk`: `MovieRead`
 tells how it goes on (bytes read and of how many, block by block, 64 KiB at a
 time; whole at once for a file already in the cache) and `CancelMovieRead`
-ends it, after which its ask fails with "cancelled". A watched ask for a movie
-another watched ask is still reading fails at once ("already being read").
+ends it, after which its ask fails with "cancelled". Every stock movie read,
+watched or not, is registered by its file (lane B229): never two reads of one
+file at a time. A watched ask for a movie another read is still copying fails
+at once ("already being read"); an unwatched `ImportMovie` waits for that read
+to end, then goes on.
 `MovieRead` also tells how many stock movie reads are going on and the most
 there have been at once. `RequestMovieSkip`
 takes the movie's player and open (`MovieEvent.seq`): from the call the

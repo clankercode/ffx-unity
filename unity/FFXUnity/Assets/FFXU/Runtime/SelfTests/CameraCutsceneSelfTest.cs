@@ -885,7 +885,7 @@ namespace FFXU.Runtime
             _finished = true;
             BenchProbe.On = false;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (camera-cutscene: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

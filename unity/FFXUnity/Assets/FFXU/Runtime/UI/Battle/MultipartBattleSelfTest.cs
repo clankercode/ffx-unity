@@ -842,7 +842,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             yield return new WaitForEndOfFrame();
             yield return null;
-            Application.Quit(exitCode);
+            SelfTestExit.Quit(exitCode);
         }
     }
 }

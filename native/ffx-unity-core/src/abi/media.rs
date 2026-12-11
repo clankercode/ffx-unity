@@ -150,6 +150,9 @@ pub unsafe extern "C" fn ffxu_request_movie_skip(g: *mut Game, player: u32, seq:
     })
 }
 
+/// Import a stock WebM by basename into the classic cache. Its read is registered by
+/// its file with every other stock movie read (lane B229): never two reads of one file
+/// at a time. A read of a file another read is still copying waits for that one to end.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char, cap: u32) -> i32 {
     boundary(-1, || unsafe {
@@ -165,8 +168,9 @@ pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char
 }
 
 /// Lane B226: as `ffxu_import_movie`, a read the player watches by its own number `ask`
-/// (`ffxu_movie_read`, `ffxu_movie_read_cancel`). A movie another watched ask is still reading
-/// fails at once (-1, "already being read: ..."), as does a read that was cancelled.
+/// (`ffxu_movie_read`, `ffxu_movie_read_cancel`). A movie another read, watched or not, is
+/// still copying fails at once (-1, "already being read: ..."), as does a read that was
+/// cancelled.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_import_movie_watched(
     ask: u64,

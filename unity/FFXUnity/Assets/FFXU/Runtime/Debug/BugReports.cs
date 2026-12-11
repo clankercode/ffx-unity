@@ -1437,7 +1437,7 @@ namespace FFXU.Runtime
             if (ok) Debug.Log(line); else Debug.LogError(line);
             _selfTest = 0;
             enabled = false;
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
 
         private static void List(string root, string folder, List<string> into)
@@ -1451,7 +1451,7 @@ namespace FFXU.Runtime
             _selfTest = 0;
             Debug.LogError($"ffx selftest: FAIL (selftest-bug-report: {why})");
             enabled = false;
-            Application.Quit(1);
+            SelfTestExit.Quit(1);
         }
     }
 
