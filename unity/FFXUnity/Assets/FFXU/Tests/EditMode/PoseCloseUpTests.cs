@@ -70,5 +70,19 @@ namespace FFXU.Tests
             }
             finally { Object.DestroyImmediate(root.gameObject); }
         }
+
+        [Test]
+        public void ACoverHoldsTheCloseUpForTwentySecondsFromTheFirstFrameItIsSeen()
+        {
+            // B227 review: the wait was counted from -1, so a cover first seen 19 s or more after the player started let
+            // the close-up go at once, under the fade it was to miss.
+            double since = -1;
+            Assert.That(PoseSelfTest.CloseUpWaits(true, 37.0, ref since), Is.True, "a cover first seen late still holds the close-up");
+            Assert.That(since, Is.EqualTo(37.0), "the wait is counted from the first sight");
+            Assert.That(PoseSelfTest.CloseUpWaits(true, 56.9, ref since), Is.True, "held just before the 20 s");
+            Assert.That(PoseSelfTest.CloseUpWaits(true, 57.0, ref since), Is.False, "held for 20 s at most");
+            Assert.That(PoseSelfTest.CloseUpWaits(false, 5.0, ref since), Is.False, "a clear screen never waits");
+            Assert.That(since, Is.EqualTo(37.0), "the first sight is kept for the log line");
+        }
     }
 }

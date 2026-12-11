@@ -48,6 +48,8 @@ namespace FFXU.Runtime
 /// The turn is measured from the way the face points: the characters are built facing -z of their root, so the root's
 /// forward is the back of the head (<see cref="FacingOf"/>); the mesh is read to confirm it and every shot's camera is
 /// logged with where it stands (<see cref="LogShot"/>).
+/// <c>--pose-warp=MAP,ENT</c> (lane B227, with <c>--pose-watch</c>) jumps to that room once the developer save's own
+/// field is ready and follows it there instead, so a developer save can stand in for an owner's save in another room.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class PoseSelfTest : MonoBehaviour
@@ -69,6 +71,9 @@ namespace FFXU.Runtime
         private string? _closeUp, _watchActor;
         private int _clipFrames, _clipPending;
         private bool _watchClipping;
+        private double _closeUpWait = -1;
+        private bool _closeUpUnderCover;
+        private int _closeUpFrame = -1;
         private uint _lastTracedUpdate = uint.MaxValue;
         private StreamWriter? _actorTrace;
         private string _watchLevel = "";
@@ -96,6 +101,8 @@ namespace FFXU.Runtime
         private bool _sizeCheck;
         private readonly HashSet<string> _sized = new();
         private readonly List<string> _sizeFails = new();
+        /// <summary>Lane B227: hair submeshes of the close-up model that still cast (0 unless the hair's cast state is wrong).</summary>
+        private int _hairStillCasting;
         private double _nextSize;
         // lane B160: --pose-spikes=S, the census of monsters' bones that jump out and back for a frame
         private float _spikes;
@@ -111,6 +118,9 @@ namespace FFXU.Runtime
         // owner's free camera), --pose-closeup-distance=P (the distance as a share of the character's height) and
         // --pose-closeup-sweep=DEG (how far the clip turns from there)
         private int _closeTurn, _closeSweep = 180, _closeDistance = 60, _closeLift = 10;
+        private int _warpMap, _warpEntrance;
+        private bool _warping;
+        private string? _warpError;
         private readonly Queue<string> _battles = new();
         private int _battlesDone, _battlesSkipped;
         private readonly SelfTestProgress _stall = new("Pose");
@@ -132,6 +142,7 @@ namespace FFXU.Runtime
             _tap = GameSettings.Flag("pose-tap");
             _fight = GameSettings.Flag("pose-fight");
             _closeUp = GameSettings.Arg("pose-closeup");
+            _closeUpUnderCover = GameSettings.Flag("pose-closeup-under-cover");
             _watchActor = GameSettings.Arg("pose-watch-actor");
             _clipFrames = Math.Max(0, GameSettings.Int("pose-clip", 0));
             if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
@@ -144,6 +155,14 @@ namespace FFXU.Runtime
             _closeSweep = GameSettings.Int("pose-closeup-sweep", 180);
             _closeDistance = Mathf.Clamp(GameSettings.Int("pose-closeup-distance", 60), 10, 1000);
             _closeLift = Mathf.Clamp(GameSettings.Int("pose-closeup-lift", 10), -50, 200);
+            if (GameSettings.Arg("pose-warp") is { Length: > 0 } warp)
+            {
+                var wp = warp.Split(',');
+                // a malformed value is refused once the game is up (Finish needs its view)
+                if (wp.Length == 2 && int.TryParse(wp[0], out int map) && int.TryParse(wp[1], out int ent) && map > 0 && ent >= 0)
+                { _warpMap = map; _warpEntrance = ent; }
+                else _warpMap = -1;
+            }
             foreach (var part in (GameSettings.Arg("pose-battles") ?? "").Split(';'))
                 if (part.Split(',').Length == 3) _battles.Enqueue(part.Trim());
             if (_battle == null && _battles.Count > 0) _battle = _battles.Dequeue();
@@ -180,6 +199,16 @@ namespace FFXU.Runtime
             Trace(world, s);
             if (_sizeCheck && now >= _nextSize) { _nextSize = now + 2; SizeSweep(world, s); }
             if (_walkError != null) { Report(host, s, "walk-failed"); Finish(false, _walkError); return; }
+            if (_warpError != null) { Report(host, s, "warp-failed"); Finish(false, _warpError); return; }
+            if (_warping) return;
+            if (_warpMap != 0)
+            {
+                if (_warpMap < 0) { Finish(false, "use --pose-warp=MAP,ENTRANCE"); return; }
+                if (!Ready(world, s)) return;
+                _warping = true;
+                StartCoroutine(Warp(host, _warpMap, _warpEntrance));
+                return;
+            }
             if (_walking) return;
             // a scene in the room walked into: confirm through its talking
             if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 2); }
@@ -394,6 +423,48 @@ namespace FFXU.Runtime
             }
         }
 
+        /// <summary>
+        /// Lane B227 (<c>--pose-warp=MAP,ENT</c>): jumps to the room and ends once its models are posed; the watch
+        /// starts there. The time limit is the jump's alone: a room that never settles fails the run.
+        /// </summary>
+        private IEnumerator Warp(GameHost host, int map, int entrance)
+        {
+            var world = StateView3D.Instance;
+            string from = world.MapLevel;
+            Debug.Log($"ffx pose: warp to map {map} entrance {entrance} asked from {from}");
+            if (host.Game == null || !host.Game.RequestMapJump(map, entrance))
+            { _warpError = $"cannot jump to map {map} entrance {entrance}"; yield break; }
+            double start = Time.realtimeSinceStartupAsDouble;
+            string seen = from;
+            bool arrived = false;
+            while (!_finish && Time.realtimeSinceStartupAsDouble - start < 60)
+            {
+                var s = host.View.Current;
+                if (s != null)
+                {
+                    if (!arrived && s.World.Level != from)
+                    {
+                        arrived = true;
+                        seen = s.World.Level;
+                        Debug.Log($"ffx pose: warped to {seen} (map {s.World.Map}) after {Time.realtimeSinceStartupAsDouble - start:F1} s");
+                    }
+                    if (arrived && s.World.Level != seen) seen = s.World.Level;
+                    if (arrived && s.World.Level == seen && s.World.PlayerControl && Ready(world!, s))
+                    {
+                        // lane B227 review: the jump is done. The flag was never cleared, so the update went on returning
+                        // at "warping" and the run neither watched nor failed (it ended at the run limit)
+                        _warpMap = 0;
+                        _warping = false;
+                        yield break;
+                    }
+                }
+                yield return null;
+            }
+            if (!_finish) _warpError = arrived
+                ? $"{seen} (map {map} entrance {entrance}) gave no field control with its models posed in 60 s"
+                : $"the jump to map {map} entrance {entrance} did not leave {from} in 60 s";
+        }
+
         private void Watch(GameHost host, StateView3D world, Snapshot s, double now)
         {
             if (_entered == 0)
@@ -424,6 +495,8 @@ namespace FFXU.Runtime
             if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
             else if (_tap && now >= _nextTap && !s.World.PlayerControl) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 3); }
             if (!Ready(world, s)) { _watchSettle = -1; return; }
+            // lane B227: a close-up held back by a screen fade goes as soon as the screen is clear
+            if (_closeUpWait >= 0 && !_closing) TryCloseUp(world, s, now);
             int unmatched = EffectsRuntime.Instance?.Cloth.Shown.Unmatched ?? 0;
             string tag = s.World.Level != _watchLevel ? "watch-map" : unmatched != _watchUnmatched ? "watch-cloth" : now >= _nextReport ? "watch" : "";
             if (tag.Length == 0) { _watchSettle = -1; return; }
@@ -432,7 +505,67 @@ namespace FFXU.Runtime
             if (now - _watchSettle < (tag == "watch" ? 0 : 1.0)) return;
             _watchSettle = -1; _watchLevel = s.World.Level; _watchUnmatched = unmatched; _nextReport = now + 10;
             Report(host, s, tag);
-            if (_closeUp != null && _shotDir != null && !_closing) CloseUp(world, s);
+            TryCloseUp(world, s, now);
+        }
+
+        /// <summary>
+        /// Lane B227: the close-up goes once nothing covers the screen, and at most 20 s after it was first asked. The
+        /// guad06 opening scene's clips caught the game's own fade-in from black (its screen filter's fade slot): a
+        /// clip begun at game update 168 started at x 0.77 of its brightness and needed 18 frames to clear it, one
+        /// begun at 170 at x 0.89, one at 173 with nothing, the hair sway on or off alike. The update a clip began at
+        /// was a matter of when the HD models had finished loading. <c>--pose-closeup-under-cover</c> keeps the old
+        /// way for a "before" picture.
+        /// </summary>
+        private void TryCloseUp(StateView3D world, Snapshot s, double now)
+        {
+            if (_closeUp == null || _shotDir == null || _closing || _closeUpFrame == Time.frameCount) return;
+            string cover = _closeUpUnderCover ? "" : CoverText(s);
+            bool firstSight = cover.Length > 0 && _closeUpWait < 0;
+            if (CloseUpWaits(cover.Length > 0, now, ref _closeUpWait))
+            {
+                if (firstSight) Debug.Log($"ffx pose: close-up of {_closeUp} waits for the screen: {cover}");
+                return;
+            }
+            if (cover.Length > 0) Debug.LogError($"ffx pose: close-up under a cover still up after 20 s: {cover}");
+            else if (_closeUpWait >= 0) Debug.Log($"ffx pose: close-up: the screen cleared after {now - _closeUpWait:F2} s");
+            _closeUpWait = -1;
+            _closeUpFrame = Time.frameCount;
+            CloseUp(world, s);
+        }
+
+        /// <summary>
+        /// Lane B227 (review): whether the close-up waits for the screen. A cover holds it for at most 20 s from the first
+        /// frame it was seen: <paramref name="waitStart"/> is that moment (-1 while no wait has begun) and is set here.
+        /// The lane counted the 20 s from -1, so a cover first seen 19 s or later after the player started (a slow first
+        /// load, a room warp) let the close-up go at once, under the fade it was to miss.
+        /// </summary>
+        internal static bool CloseUpWaits(bool coverUp, double now, ref double waitStart)
+        {
+            if (!coverUp) return false;
+            if (waitStart < 0) waitStart = now;
+            return now - waitStart < 20;
+        }
+
+        /// <summary>
+        /// What covers the screen, each 0..1: the game's own fade (the screen filter's fade slot in the update shown),
+        /// the effects' screen fade and full-screen black cover, FFXU's loading screen.
+        /// </summary>
+        private static (float Game, float Fade, float Black, float Loading) Cover(Snapshot? s)
+        {
+            var f = EffectsRuntime.Instance?.Fade;
+            return (global::FFXU.Runtime.Looks.Foliage.FoliageRuntime.FadeFilterAlpha(s), f?.Colour.a ?? 0f, f?.OverlayBlackAlpha ?? 0f,
+                global::FFXU.Runtime.Setup.LoadingScreen.Instance is { Shown: true } load ? load.Alpha : 0f);
+        }
+
+        /// <summary>What covers the screen (empty when nothing does).</summary>
+        private static string CoverText(Snapshot? s)
+        {
+            var c = Cover(s);
+            bool held = ScreenFilterView.HoldBlack;
+            float most = Mathf.Max(Mathf.Max(c.Game, c.Fade), Mathf.Max(c.Black, c.Loading));
+            if (most <= 0.02f && !held) return "";
+            return $"cover {most:F2} (game fade {c.Game:F2}, effects fade {c.Fade:F2}, black cover {c.Black:F2}, "
+              + $"loading screen {c.Loading:F2}{(held ? ", black held" : "")})";
         }
 
         /// <summary>
@@ -467,15 +600,25 @@ namespace FFXU.Runtime
                 {
                     if (part.Renderer == null || !part.Renderer.enabled || part.Renderer.sharedMaterials.Length == 0) continue;
                     var sb = new System.Text.StringBuilder(160);
-                    foreach (var m in part.Renderer.sharedMaterials)
+                    // lane B227: the hair submeshes say so and print their real cast state (the material's caster pass and
+                    // the renderer's mode); the run fails when a hair submesh still casts
+                    bool rendererCasts = part.Renderer.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.On;
+                    int[]? hairSubs = ReferenceEquals(model.HairRenderer, part.Renderer) && model.HairInfo != null ? model.HairInfo.HairSubmeshes : null;
+                    var materials = part.Renderer.sharedMaterials;
+                    for (int i = 0; i < materials.Length; i++)
                     {
+                        var m = materials[i];
                         if (m == null) { sb.Append(" [null]"); continue; }
                         float src = m.HasProperty(srcId) ? m.GetFloat(srcId) : -1, dst = m.HasProperty(dstId) ? m.GetFloat(dstId) : -1;
                         float cut = m.HasProperty(cutId) ? m.GetFloat(cutId) : -1;
+                        bool hair = hairSubs != null && Array.IndexOf(hairSubs, i) >= 0;
+                        bool casts = rendererCasts && m.GetShaderPassEnabled("ShadowCaster");
+                        if (hair && casts) _hairStillCasting++;
                         sb.Append($" [{m.shader.name} b={src:0}/{dst:0} cut={cut:F2} q{m.renderQueue}")
-                          .Append(m.IsKeywordEnabled("FFX_CHAR_GLASS") ? " GLASS" : "").Append(m.GetShaderPassEnabled("ShadowCaster") ? " casts" : "").Append(']');
+                          .Append(m.IsKeywordEnabled("FFX_CHAR_GLASS") ? " GLASS" : "")
+                          .Append(hair ? (casts ? " HAIR casts" : " HAIR no cast") : casts ? " casts" : "").Append(']');
                     }
-                    Debug.Log($"ffx pose: close-up materials {a.Model}: {sb}");
+                    Debug.Log($"ffx pose: close-up materials {a.Model}: {sb} (renderer {(rendererCasts ? "casts" : "does not cast")})");
                 }
                 StartCoroutine(CloseUpShots(world, head, facing, distance, $"closeup-{a.Model}-{++_shots:00}", s.Update));
                 return;
@@ -575,7 +718,8 @@ namespace FFXU.Runtime
                 string file = Path.Combine(Path.GetFullPath(_shotDir!), $"{name}-{side}.png");
                 ScreenCapture.CaptureScreenshot(file);
                 yield return null;
-                Debug.Log($"ffx pose: close-up {file} at update {update}");
+                string cover = CoverText(GameHost.Instance?.View.Current);
+                Debug.Log($"ffx pose: close-up {file} at update {update}, screen {(cover.Length > 0 ? cover : "clear")}");
                 LogShot($"{name}-{side}", eye, head, facing, turn, lift);
             }
             if (_clipFrames > 0)
@@ -586,7 +730,7 @@ namespace FFXU.Runtime
                 string dir = Path.Combine(Path.GetFullPath(_shotDir!), $"clip-{name}");
                 Directory.CreateDirectory(dir);
                 using var csv = new StreamWriter(Path.Combine(dir, "clip.csv"));
-                csv.WriteLine("frame,update,real_time_s");
+                csv.WriteLine("frame,update,real_time_s,gamefade,fade,black,loading");
                 for (int k = 0; k < frames; k++)
                 {
                     float turn = start + (_clipStill ? 0f : _closeSweep * k / Math.Max(1, frames - 1));
@@ -616,7 +760,8 @@ namespace FFXU.Runtime
                             finally { data.Dispose(); System.Threading.Interlocked.Decrement(ref _clipPending); }
                         });
                     });
-                    csv.WriteLine($"{k},{GameHost.Instance?.View.Current?.Update ?? 0},{Time.realtimeSinceStartupAsDouble:F4}");
+                    var cover = Cover(GameHost.Instance?.View.Current);
+                    csv.WriteLine($"{k},{GameHost.Instance?.View.Current?.Update ?? 0},{Time.realtimeSinceStartupAsDouble:F4},{cover.Game:F3},{cover.Fade:F3},{cover.Black:F3},{cover.Loading:F3}");
                 }
                 for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
                 csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}");
@@ -1069,6 +1214,8 @@ namespace FFXU.Runtime
                 else if (_sized.Count == 0) { pass = false; why += "; no monster or aeon was measured"; }
                 else why += $"; sizes match for {string.Join(", ", _sized)}";
             }
+            if (pass && _hairStillCasting > 0 && !Looks.ShadowSettings.CastsCard(true, true))
+            { pass = false; why += $"; hair submeshes still cast shadows: {_hairStillCasting}"; }
             _finish = true;
             _actorTrace?.Dispose(); _actorTrace = null;
             Debug.Log($"ffx selftest pose: {(pass ? "PASS" : "FAIL")} ({why})");
