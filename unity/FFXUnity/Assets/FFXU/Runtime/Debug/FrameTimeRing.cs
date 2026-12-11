@@ -239,24 +239,31 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Lane B237: explains why GPU frame time is unavailable for <paramref name="graphicsApi"/>.
-        /// Unity 6 provides no GPU frame timer on Linux OpenGLCore (neither <c>FrameTimingManager</c> nor
-        /// <c>ProfilerRecorder</c> GPU counters report nonzero values even with <c>enableFrameTimingStats</c> and
-        /// <c>enableOpenGLProfilerGPURecorders</c> enabled).
+        /// True on Linux, where Unity's Frame Timing Manager gives the OpenGL API no GPU time (the manual's one exception
+        /// to GPU frame time). <see cref="GpuUnavailableLabel"/> names it only there.
         /// </summary>
-        internal static string GpuUnavailableLabel(GraphicsDeviceType graphicsApi) => GpuUnavailableLabel(graphicsApi.ToString());
+        internal static bool OnLinux => UnityEngine.SystemInfo.operatingSystemFamily == UnityEngine.OperatingSystemFamily.Linux;
 
-        internal static string GpuUnavailableLabel(string? graphicsApi)
+        /// <summary>
+        /// Lane B237: explains why GPU frame time is unavailable for <paramref name="graphicsApi"/>.
+        /// Unity's manual lists one case without GPU time: Linux with the OpenGL API. Measured on 6000.3.29f1 with
+        /// <c>enableFrameTimingStats</c> and <c>enableOpenGLProfilerGPURecorders</c> both on: on Linux OpenGLCore neither
+        /// <c>FrameTimingManager</c> nor <c>ProfilerRecorder</c> GPU counters report a nonzero value (B237's probe logs).
+        /// Everywhere else, OpenGL included, 0 samples is not a known limit, so the label names the API and no reason.
+        /// </summary>
+        internal static string GpuUnavailableLabel(string? graphicsApi, bool onLinux)
         {
             string api = (graphicsApi ?? "").Trim();
             if (api.Length == 0) return "unavailable";
-            if (api.Equals(nameof(GraphicsDeviceType.OpenGLCore), StringComparison.OrdinalIgnoreCase)
-                || api.Equals(nameof(GraphicsDeviceType.OpenGLES3), StringComparison.OrdinalIgnoreCase))
-                return $"unavailable (Unity provides no GPU timer on {api})";
             if (api.Equals(nameof(GraphicsDeviceType.Null), StringComparison.OrdinalIgnoreCase))
                 return "unavailable (null graphics device)";
+            if (onLinux && api.Equals(nameof(GraphicsDeviceType.OpenGLCore), StringComparison.OrdinalIgnoreCase))
+                return "unavailable (Unity provides no GPU timer on Linux OpenGLCore)";
             return $"unavailable (no GPU timing samples on {api})";
         }
+
+        internal static string GpuUnavailableLabel(GraphicsDeviceType graphicsApi) =>
+            GpuUnavailableLabel(graphicsApi.ToString(), OnLinux);
 
         internal FrameTimeSummary Summarize()
         {
@@ -337,7 +344,7 @@ namespace FFXU.Runtime
             b.Append('\n');
             AppendMetricBullet(b, "Main-thread work (minus waits/sleeps)", s.MainWork);
             AppendMetricBullet(b, "Render thread", s.Render);
-            AppendMetricBullet(b, "GPU", s.Gpu, GpuUnavailableLabel(GraphicsApi));
+            AppendMetricBullet(b, "GPU", s.Gpu, GpuUnavailableLabel(GraphicsApi, OnLinux));
             AppendMetricBullet(b, "Time between frames (frame gap, includes waits/sleeps)", s.Gap);
         }
 
@@ -397,7 +404,7 @@ namespace FFXU.Runtime
                 s.SpanSeconds, s.Frames, s.Fps, s.RingCapped ? ", ring cap" : ""));
             WriteMetricLine(writer, "MainWork (minus waits/sleeps)", s.MainWork);
             WriteMetricLine(writer, "RenderThread", s.Render);
-            WriteMetricLine(writer, "Gpu", s.Gpu, GpuUnavailableLabel(GraphicsApi));
+            WriteMetricLine(writer, "Gpu", s.Gpu, GpuUnavailableLabel(GraphicsApi, OnLinux));
             WriteMetricLine(writer, "FrameGap (time between frames, includes waits/sleeps)", s.Gap);
             writer.WriteLine("# age_s  main_work_ms  render_ms  gpu_ms  frame_gap_ms");
             for (int i = 0; i < Count; i++)
