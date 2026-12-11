@@ -39,6 +39,8 @@ pub mod morph;
 pub mod rig;
 pub mod setup;
 pub mod sounds;
+#[doc(hidden)]
+pub mod test_support;
 pub mod texanim;
 
 /// The version of what the importer writes into a `.glb`
@@ -2141,11 +2143,12 @@ mod tests {
     #[test]
     fn a_stock_movie_is_read_block_by_block_and_can_be_stopped() {
         use std::sync::atomic::Ordering::Relaxed;
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::a_stock_movie_is_read_block_by_block_and_can_be_stopped",
+        ) else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let name = imp
             .list("ps3data/video/")
             .into_iter()
@@ -2360,11 +2363,11 @@ mod tests {
     /// `Native_MapChange(20)` on its exit line; ffx-rust's docs/harness.md).
     #[test]
     fn the_beach_exits_to_the_next_map() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir("ffx_import::the_beach_exits_to_the_next_map")
+        else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         assert_eq!(imp.event_name(0x46).as_deref(), Some("bsil0000"));
         assert_eq!(imp.event_name(0x14).as_deref(), Some("bsil0200"));
         let exits = imp.map_exits(0x46);
@@ -2377,11 +2380,11 @@ mod tests {
     /// the instance's fields.
     #[test]
     fn exports_the_morphing_meshes() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir("ffx_import::exports_the_morphing_meshes")
+        else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let path = imp.map_model("/map/bsil/bsil00/").unwrap();
         let bytes = imp.read(&path).unwrap();
         let morphs = morph::read(&bytes);
@@ -2453,11 +2456,10 @@ mod tests {
     /// the same on a second export.
     #[test]
     fn exports_stable_part_ids() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir("ffx_import::exports_stable_part_ids") else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let path = imp.map_model("/map/bsil/bsil00/").unwrap();
         let model = "x:/ffx_data/gamedata/ps3data/map/bsil/bsil00/mdl/d3d11/bsil00.dae.phyre";
         let doc = glb_json(&imp.model_glb(&path).unwrap());
@@ -2537,11 +2539,12 @@ mod tests {
     /// a failure, and writes nothing; a cache in the game folder is refused.
     #[test]
     fn a_character_without_meshes_is_skipped() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) =
+            crate::test_support::game_dir("ffx_import::a_character_without_meshes_is_skipped")
+        else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.scratch")
             .join(format!("ffx-import-test-k-{}", std::process::id()));
@@ -2588,11 +2591,12 @@ mod tests {
     /// slot) has none.
     #[test]
     fn names_auto_abilities_from_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::names_auto_abilities_from_the_players_archive",
+        ) else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let cs = imp.charset("us").unwrap();
         assert_ne!(cs.decode(&imp.kernel_name("us", 0x8000).unwrap()), "");
         assert_eq!(imp.kernel_name("us", 0x00ff), None);
@@ -2604,11 +2608,12 @@ mod tests {
     /// auto-ability too; ids of no table have none.
     #[test]
     fn describes_commands_from_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::describes_commands_from_the_players_archive",
+        ) else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let cs = imp.charset("us").unwrap();
         let help = |id| imp.kernel_help("us", id).map(|b| cs.decode(&b));
         assert_eq!(help(0x3000).as_deref(), Some("Attack an enemy with equipped weapon."));
@@ -2626,11 +2631,12 @@ mod tests {
     /// map and Tidus import.
     #[test]
     fn imports_from_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) =
+            crate::test_support::game_dir("ffx_import::imports_from_the_players_archive")
+        else {
             return;
         };
-        let imp = Importer::open(Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.scratch")
             .join(format!("ffx-import-test-{}", std::process::id()));

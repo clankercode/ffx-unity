@@ -702,11 +702,12 @@ mod tests {
     /// a few known maps (the Steam copy, 2026-11-17).
     #[test]
     fn catalogue_from_the_players_archive() {
-        let Some(dir) = std::env::var_os("FFX_GAME_DIR") else {
-            eprintln!("FFX_GAME_DIR is not set; skipping");
+        let Some(dir) =
+            crate::test_support::game_dir("ffx_import::maps::catalogue_from_the_players_archive")
+        else {
             return;
         };
-        let imp = Importer::open(std::path::Path::new(&dir)).unwrap();
+        let imp = Importer::open(&dir).unwrap();
         let c = imp.map_catalogue(&[]);
         let levels = c["levels"].as_array().unwrap();
         let field: Vec<&Value> = levels.iter().filter(|l| l["kind"] == "field").collect();

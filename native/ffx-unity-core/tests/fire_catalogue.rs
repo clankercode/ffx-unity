@@ -397,8 +397,9 @@ fn catalogue_rules_parse_and_are_unique() {
 
 #[test]
 fn fire_catalogue_matches_archive_mapout_vpa_tables() {
-    let Some(game_dir) = std::env::var_os("FFX_GAME_DIR") else {
-        eprintln!("skipping fire catalogue archive audit (FFX_GAME_DIR is unset)");
+    let Some(game_dir) = ffx_import::test_support::game_dir(
+        "fire_catalogue::fire_catalogue_matches_archive_mapout_vpa_tables",
+    ) else {
         return;
     };
     let source = std::fs::read_to_string(catalogue_path()).expect("read FireCatalogue.cs");

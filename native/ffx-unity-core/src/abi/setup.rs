@@ -176,11 +176,12 @@ mod tests {
 
     #[test]
     fn game_check_accepts_the_supported_copy_when_supplied() {
-        let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-            crate::test_support::skipped("abi::setup::game_check_accepts_the_supported_copy_when_supplied");
+        let Some(game) = crate::test_support::game_dir(
+            "abi::setup::game_check_accepts_the_supported_copy_when_supplied",
+        ) else {
             return;
         };
-        let result = check(Path::new(&game));
+        let result = check(&game);
         assert_eq!(result["archiveError"], "");
         assert_eq!(result["executableError"], "");
         assert!(result["archiveEntries"].as_u64().unwrap() > 0);

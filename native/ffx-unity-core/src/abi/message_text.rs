@@ -135,8 +135,9 @@ pub unsafe extern "C" fn ffxu_message_windows(game: *mut Game, update: u32, out:
 fn config_kit_lines_use_tk_encoding_in_english_and_japanese() {
     use crate::classic::Classic;
     use std::path::Path;
-    let Some(game) = std::env::var_os("FFX_GAME_DIR") else {
-        crate::test_support::skipped("abi::message_text::config_kit_lines_use_tk_encoding_in_english_and_japanese");
+    let Some(game) = crate::test_support::game_dir(
+        "abi::message_text::config_kit_lines_use_tk_encoding_in_english_and_japanese",
+    ) else {
         return;
     };
     let cache = Path::new(env!("CARGO_MANIFEST_DIR"))

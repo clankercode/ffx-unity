@@ -64,10 +64,12 @@ fn wait_for(g: *mut Game, seconds: u64, what: &str, mut ready: impl FnMut() -> b
 
 #[test]
 fn a_stop_between_open_and_write_leaves_the_backup() {
-    let Ok(dir) = std::env::var("FFX_GAME_DIR") else {
-        eprintln!("skipping the save guard test (FFX_GAME_DIR is unset)");
+    let Some(dir) = ffx_import::test_support::game_dir(
+        "save_guard::a_stop_between_open_and_write_leaves_the_backup",
+    ) else {
         return;
     };
+    let dir = dir.to_str().unwrap().to_owned();
     assert_eq!(std::env::var("FFX_NO_STEAM").as_deref(), Ok("1"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

@@ -13,6 +13,16 @@ export FFX_NO_STEAM=1
 cap=("$repo/tools/capped.sh" nice -n 15)
 command="${1:-}"
 platform="${2:-linux}"
+if [[ "$command" == test ]]; then
+    shift || true
+    if [[ "${1:-}" == linux || "${1:-}" == windows ]]; then
+        platform="$1"
+        shift
+    else
+        platform=linux
+    fi
+    test_args=("$@")
+fi
 target=x86_64-pc-windows-msvc
 case "$platform" in
     linux) unity_os=Linux; plugin=libffx_unity_core.so; artifact="$CARGO_TARGET_DIR/release/$plugin" ;;
@@ -37,6 +47,95 @@ own_crates_newest() {
         printf 'native: the shared Cargo target was last built from another checkout; rebuilding this one'"'"'s crates\n' >&2
     fi
 }
+if [[ "$command" == test ]]; then
+    # Game-gated tests (the editors' round trips, the archive readers, the headless boot, ffx-import)
+    # run only with the game; without FFX_GAME_DIR they returned early and passed unseen in lanes and
+    # releases (B134/B138/B232). Resolve/validate game dir and test routing before taking the build
+    # lock so a misconfigured folder or unknown/ambiguous --test target fails at once.
+    if [[ -n "${FFX_GAME_DIR:-}" ]]; then
+        if [[ ! -f "$FFX_GAME_DIR/FFX.exe" || ! -f "$FFX_GAME_DIR/data/FFX_Data.vbf" ]]; then
+            printf 'native test: configured FFX_GAME_DIR is missing FFX.exe or data/FFX_Data.vbf\n' >&2
+            exit 1
+        fi
+        export FFX_GAME_DIR
+    elif [[ -z ${FFX_GAME_DIR+x} ]]; then
+        if game="$("$repo/tools/find-game.sh" 2>/dev/null)"; then
+            export FFX_GAME_DIR="$game"
+        fi
+    else
+        # FFX_GAME_DIR="" (set, empty): explicitly run without a game folder.
+        unset FFX_GAME_DIR
+    fi
+
+    # Extra arguments after the optional platform go to cargo test (B205:
+    # `tools/native.sh test linux --test fast_paths_census`). Default runs ffx-unity-core,
+    # ffx-import, and ffx-state-cs; an explicit -p/--package/--workspace/--all is passed through,
+    # and an unqualified --test NAME targets the single default crate that owns tests/NAME.rs
+    # (or tests/NAME/main.rs), failing loudly if zero or multiple crates own it.
+    default_test_crates=(ffx-unity-core ffx-import ffx-state-cs)
+    has_pkg=0
+    test_targets=()
+    for ((i = 0; i < ${#test_args[@]}; i++)); do
+        case "${test_args[i]}" in
+            --) break ;;
+            -p|--package)
+                has_pkg=1
+                (( ++i ))
+                ;;
+            -p?*|--package=*|--workspace|--all)
+                has_pkg=1
+                ;;
+            --test)
+                if (( i + 1 >= ${#test_args[@]} )); then
+                    printf 'native test: --test requires a test target name\n' >&2
+                    exit 2
+                fi
+                test_targets+=("${test_args[i + 1]}")
+                (( ++i ))
+                ;;
+            --test=*)
+                test_targets+=("${test_args[i]#--test=}")
+                ;;
+        esac
+    done
+    pkg_args=()
+    if (( ! has_pkg )); then
+        if (( ${#test_targets[@]} > 0 )); then
+            routed_crate=""
+            for target_name in "${test_targets[@]}"; do
+                if [[ -z "$target_name" || "$target_name" == */* ]]; then
+                    printf "native test: invalid --test target name '%s'\n" "$target_name" >&2
+                    exit 2
+                fi
+                owners=()
+                for crate in "${default_test_crates[@]}"; do
+                    if [[ -f "$repo/native/$crate/tests/$target_name.rs" || -f "$repo/native/$crate/tests/$target_name/main.rs" ]]; then
+                        owners+=("$crate")
+                    fi
+                done
+                if (( ${#owners[@]} == 0 )); then
+                    printf "native test: no default crate (%s) owns --test '%s'; pass -p <crate> if it lives elsewhere\n" \
+                        "${default_test_crates[*]}" "$target_name" >&2
+                    exit 2
+                elif (( ${#owners[@]} > 1 )); then
+                    printf "native test: --test '%s' is owned by multiple crates (%s); pass -p <crate>\n" \
+                        "$target_name" "${owners[*]}" >&2
+                    exit 2
+                fi
+                if [[ -z "$routed_crate" ]]; then
+                    routed_crate="${owners[0]}"
+                elif [[ "$routed_crate" != "${owners[0]}" ]]; then
+                    printf 'native test: --test targets span multiple crates (%s, %s); run them separately or pass -p <crate>\n' \
+                        "$routed_crate" "${owners[0]}" >&2
+                    exit 2
+                fi
+            done
+            pkg_args=(-p "$routed_crate")
+        else
+            pkg_args=(-p ffx-unity-core -p ffx-import -p ffx-state-cs)
+        fi
+    fi
+fi
 case "$command" in
     build|test|clippy)
         FFX_RUST_DIR="$("$repo/tools/ffx-rust-source.sh" --write-config)"
@@ -72,24 +171,23 @@ case "$command" in
         printf 'Built %s (this checkout'"'"'s copy: %s)\n' "$artifact" "$own"
         ;;
     test)
-        # Game-gated tests (the editors' round trips, the archive readers, the headless boot) run only with
-        # the game; without FFX_GAME_DIR they returned early and passed unseen in lanes and releases (B134
-        # review). Find the game when unset, and print how many skipped (test_support::skipped lists them).
-        if [[ -z "${FFX_GAME_DIR:-}" ]] && game="$("$repo/tools/find-game.sh" 2>/dev/null)"; then
-            export FFX_GAME_DIR="$game"
-        fi
         skips="$(mktemp "${TMPDIR:-/tmp}/ffxu-native-skips.XXXXXX")"
+        _native_test_cleanup() {
+            rm -f -- "${skips:-}"
+            build_lock_exit
+        }
+        trap _native_test_cleanup EXIT
         export FFXU_TEST_SKIPS="$skips"
         status=0
-        # extra arguments after the platform go to cargo test (B205: `tools/native.sh test linux --test fast_paths_census`)
-        "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release -p ffx-unity-core "${@:3}" || status=$?
-        skipped="$(sort -u "$skips" | grep -c . || true)"
+        "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
+        skipped="$(grep . "$skips" 2>/dev/null | sort -u | grep -c . || true)"
         if [[ "$skipped" -gt 0 ]]; then
-            printf 'native: SKIPPED %s game-gated test(s) without the game (FFX_GAME_DIR %s):\n' "$skipped" \
-                "$([[ -n "${FFX_GAME_DIR:-}" ]] && echo 'is set but holds no data/FFX_Data.vbf' || echo 'unset; tools/find-game.sh found nothing')"
-            sort -u "$skips" | sed 's/^/  /'
+            grep . "$skips" | sort -u | sed 's/^/  skipped (no game): /'
+            printf 'native test: %s game-gated tests skipped: no game folder\n' "$skipped"
+        elif [[ -n "${FFX_GAME_DIR:-}" ]]; then
+            printf 'native test: 0 game-gated tests skipped (game folder present)\n'
         else
-            printf 'native: game-gated tests ran with the game (0 skipped)\n'
+            printf 'native test: 0 game-gated tests skipped: no game folder\n'
         fi
         rm -f -- "$skips"
         exit "$status"
