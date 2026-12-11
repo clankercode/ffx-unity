@@ -506,7 +506,7 @@ namespace FFXU.Tests
             var talked = new HashSet<int>();
             Vector3 me = new Vector3(-29, 0, -38); // the save's place
             int Pick(System.Func<int, bool> clear = null!) => CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], _ => 2,
-                talked, failed, me, clear ?? (_ => true));
+                talked, failed, me, clear ?? (_ => true), new HashSet<int>(), (s, u) => false);
             int Worker(int index) => people[index].WorkerId;
 
             // nearest first took c006, 20 units off, and c005's walk from beside him never arrived; farthest first crosses
@@ -563,11 +563,71 @@ namespace FFXU.Tests
             int ThingKind(int slot) => slot == 18 ? CameraCutsceneSelfTest.ObjectKind : 2;
             Vector3 far = new Vector3(50, 0, 50);
             Assert.That(CameraCutsceneSelfTest.NextTalkTarget(things.Count, i => things[i], ThingKind, new HashSet<int>(), failed,
-                far, _ => true), Is.EqualTo(2), "only the person is taken");
+                far, _ => true, new HashSet<int>(), (s, u) => false), Is.EqualTo(2), "only the person is taken");
             Assert.That(CameraCutsceneSelfTest.NextTalkTarget(things.Count, i => things[i], ThingKind, new HashSet<int> { 7 }, failed,
-                far, _ => true), Is.EqualTo(-1));
+                far, _ => true, new HashSet<int>(), (s, u) => false), Is.EqualTo(-1));
             // nobody offered at all
-            Assert.That(CameraCutsceneSelfTest.NextTalkTarget(0, i => things[i], ThingKind, talked, failed, me, _ => true), Is.EqualTo(-1));
+            Assert.That(CameraCutsceneSelfTest.NextTalkTarget(0, i => things[i], ThingKind, talked, failed, me, _ => true,
+                new HashSet<int>(), (s, u) => false), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void TalkAllGoesToATalkedCharacterBesideWhomThePathIsClear()
+        {
+            // The Great Hall's six people as lane B240's runs place them (w1 to w6: c002, c005, c006, c004, c007, c003),
+            // all with the hall's reach of 13 and a height band about the leader's own height.
+            static TalkTargetInfo Person(ushort worker, float x, float z) => new TalkTargetInfo
+                { WorkerId = worker, WorkerType = 1, ActorSlot = worker, PosX = x, PosZ = z, Reach = 13, HeightBand = 2 };
+            var people = new List<TalkTargetInfo>
+            {
+                Person(1, 40, -35), Person(2, -49, -61), Person(3, -12, -55), Person(4, 44, -48), Person(5, 8, -24), Person(6, 19, -120),
+            };
+            Vector3 me = new Vector3(34, 0, -40); // where the leader stood after the talk with c002
+
+            // 10.6 units from c004: in its talk range, so the walker only turns and confirms and no path of c004's can be
+            // unclear. Before, the path to c004 was judged by its last corner, within the avoid radius of c002 beside it.
+            Assert.That(CameraCutsceneSelfTest.InTalkRange(people[3], me), Is.True, "c004");
+            Assert.That(CameraCutsceneSelfTest.InTalkRange(people[1], me), Is.False, "c005 is 83 units off");
+
+            // after c004 only c005 is un-talked, and its path from here passes a corner by Auron: not clear. c003 by the
+            // door was talked to before and has a clear path to c005 from beside it, so the leader is walked to c003
+            // again, and on to c005 from there.
+            var talked = new HashSet<int> { 1, 3, 4, 5, 6 };
+            var stones = new HashSet<int>();
+            var failed = new Dictionary<int, Vector3>();
+            bool OnlyC005IsUnclear(int i) => people[i].WorkerId != 2;
+            bool OnlyC003LeadsToC005(int s, int u) => people[s].WorkerId == 6 && people[u].WorkerId == 2;
+            int Pick(System.Func<int, bool> clear, System.Func<int, int, bool> leads) => CameraCutsceneSelfTest.NextTalkTarget(
+                people.Count, i => people[i], _ => 2, talked, failed, me, clear, stones, leads);
+            int Worker(int index) => index < 0 ? -1 : people[index].WorkerId;
+
+            Assert.That(Worker(Pick(OnlyC005IsUnclear, OnlyC003LeadsToC005)), Is.EqualTo(6), "c003 again");
+            stones.Add(6);
+            Assert.That(Worker(Pick(OnlyC005IsUnclear, OnlyC003LeadsToC005)), Is.EqualTo(2), "gone to once: c005 is tried all the same");
+            stones.Clear();
+
+            // no character talked to before leads there: c005 is tried once
+            Assert.That(Worker(Pick(OnlyC005IsUnclear, (s, u) => false)), Is.EqualTo(2));
+            // the way to that character is not clear itself: not taken
+            Assert.That(Worker(Pick(i => people[i].WorkerId != 2 && people[i].WorkerId != 6, OnlyC003LeadsToC005)), Is.EqualTo(2));
+            // an un-talked character with a clear path comes first: no way around is made
+            talked = new HashSet<int> { 1, 3, 5, 6 };
+            Assert.That(Worker(Pick(OnlyC005IsUnclear, OnlyC003LeadsToC005)), Is.EqualTo(4), "c004 is clear and un-talked");
+            // c005, c006 and c004 un-talked, their paths all unclear, c002, c007 and c003 talked to: of the characters
+            // talked to before, the one leading to the farther un-talked is taken (c007 leads to c004, c003 to c005)
+            talked = new HashSet<int> { 1, 5, 6 };
+            bool StonesAreClear(int i) => talked.Contains(people[i].WorkerId);
+            Assert.That(Worker(Pick(StonesAreClear, (s, u) => people[s].WorkerId == 5 && people[u].WorkerId == 4
+                || people[s].WorkerId == 6 && people[u].WorkerId == 2)), Is.EqualTo(6));
+            // all leading to one, the nearest is taken; c002 by the leader, else c007 before c003
+            Assert.That(Worker(Pick(StonesAreClear, (s, u) => people[u].WorkerId == 4)), Is.EqualTo(1));
+            Assert.That(Worker(Pick(StonesAreClear, (s, u) => people[u].WorkerId == 4 && people[s].WorkerId != 1)), Is.EqualTo(5));
+            // a room's thing is never gone to again as a way, though talked to and the nearest
+            talked = new HashSet<int> { 5, 6, 9 };
+            people.Add(new TalkTargetInfo { WorkerId = 9, WorkerType = 1, ActorSlot = 9, PosX = 30, PosZ = -45, Reach = 13, HeightBand = 2 });
+            int Kind(int slot) => slot == 9 ? CameraCutsceneSelfTest.ObjectKind : 2;
+            Assert.That(CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], Kind, talked, failed, me, StonesAreClear,
+                new HashSet<int>(), (s, u) => people[u].WorkerId == 4), Is.EqualTo(4), "c007, not the thing 6 units off");
         }
 
         [Test]
