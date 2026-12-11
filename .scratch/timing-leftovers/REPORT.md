@@ -9,15 +9,15 @@ Worktree `/data/projects/ffx-unity-wt/timing-leftovers`, branch `lane/timing-lef
 
 | sha | what |
 |---|---|
-| `b47f0bc97` | removes the 30 `FrameTimingManager` captures: 28 files, 181 lines, pure removal |
-| `345945bbe` | says why the two live uses stay (`UpscalerSelfTest.cs`, `BenchTest.cs`, `docs/dev-tools.md`) |
+| `b47f0bc97` | removes 28 of the 30 `FrameTimingManager` captures, in 26 files: 181 lines, pure removal |
+| `345945bbe` | removes the other two captures (`BenchTest.cs`, `BackgroundTest.cs`) and says why the two live uses stay (`UpscalerSelfTest.cs`, `BenchTest.cs`, `docs/dev-tools.md`) |
 | `aa3ea1091` | talk-all rules, made for the hall rerun: no Confirm while the player has the control (`TalkAllTaps`); a walk the game cuts short is no talk (`TalkCutShort`); one EditMode test each; `docs/dev-tools.md` |
 | `2325713df` | merge of `ffxu-dev` at `606bb1fc2` (docs and two landed reports only; `docs/dev-tools.md` auto-merged) |
 | `20a0f12dc` | two comments of `aa3ea1091` now say only what the runs showed |
 
 ## 2. The class of every `FrameTimingManager` use (measured)
 
-A temporary probe, not committed, compared `FrameTimingManager.CaptureFrameTimings()` + `GetLatestTimings(1)` with the `ProfilerRecorder` counters on the same frames. `enableFrameTimingStats` is 0 on both boxes. The command lines are the first lines of `logs/probe*-*.out`.
+A temporary probe, not committed, compared `FrameTimingManager.CaptureFrameTimings()` + `GetLatestTimings(1)` with the `ProfilerRecorder` counters on the same frames. `enableFrameTimingStats` is 0 on both boxes. The command lines and the two probe lines of the first two bullets were in the runs' logs (`.scratch/xleft/*.log`), which are no longer in the worktree after the run folders were cleaned (§6); kept are `logs/probe*-*.out` (the box, the display, the exit code), the third run's log `logs/probe3-xboss-vk.log` (line 1616) and the third probe's code, `logs/probe-benchtest.patch`.
 
 - Vulkan, x-boss hidden, Besaid bench, 4283 frames: `ffx ftm-probe: Vulkan, Frame Timing Stats False, frames 4283, CaptureFrameTimings + GetLatestTimings(1) > 0 on 4283, gpuFrameTime > 0 on 4150; struct values raw min/mean/max: gpu 0.958661/1.125035/2.174171, render thread 0.219618/0.386176/2.348264 …; recorders ms mean over the same frames: gpu 1.125 (n=4150), render 0.386 (n=4283)`. The same counter, never a second source. Frame by frame over 4433 frames: `a GPU time from both the counter and FrameTimingManager on 4241, the counter only on 96, FrameTimingManager only on 96 (inside a run of 2 or more frames without a counter reading: 0), neither on 0`. The size and direction of the offset between the two sources were not measured.
 - OpenGLCore, x-left windowed 1280x720, 2140 frames: `ffx ftm-probe: OpenGLCore, Frame Timing Stats False, frames 2140, CaptureFrameTimings + GetLatestTimings(1) > 0 on 2140, gpuFrameTime > 0 on 0; … render thread 1.408733/2.074542/4.08766 …; recorders ms mean over the same frames: gpu 0.000 (n=0), render 2.075 (n=2140)`. Where the recorders have no GPU time, `FrameTimingManager` has none either.
@@ -74,7 +74,7 @@ Every run: `.scratch/timing-leftovers/hall.sh LABEL Game,Third` or `Game,First`.
 
 The save is the read-only copy of the owner's Q-68 quick-save that B221 and B237 used (26,880 bytes, sha256 prefix `febbeaeccf800c1d`). No `--exclusive`: a run with the movie is about 400 s, over the 300 s limit. The first four runs asked for 360 s and 460 s.
 
-Six runs, none through the proposal scene or the FMV:
+Seven runs (six with talk-all, `hall-plain-third` without), none through the proposal scene or the FMV:
 
 | runs | player at | other players' GPU use (the xleft.sh line) | through the FMV |
 |---|---|---|---|
@@ -118,18 +118,26 @@ Known and not known:
 
 - Measured: the walk line to c005 is followed by "started scene" with the player still where the walk began; c005 counts as talked; the run goes through round 2 and ends without the proposal.
 - Measured, `hall3-third`: window 14 (Game, ending at event frame 1718) has the game in control for all of it; window 15 (Third person, 47.6 s) has the player in control for 8 % of its frames; the scene is logged 40 event frames (1.3 s) after window 14.
-- Not measured: why the walker did not move. The log has no line for the walk itself: the result of `StartWalkToTalkTarget`, its stop reason and the stick walk's movement are not logged. Candidates, none confirmed: no path on the walk mesh from (9, -115) to c005; the event starting its next part by itself after a few frames of control; the 2 s of Confirm at the stand starting the talk of a character in range.
+- Measured in the review, the same in all four runs on this lane's player (`hall2-*` at `76cbfb6eb`, without the two rules; `hall3-*` at `2325713df`, with them). Each gap counts event frames from the window the walk follows:
+  - Round 1's walk to c005 from (9, -115) begins when window 15 breaks on the control's return, and `c005/w2 started scene` follows 2-3 event frames later (1767 to 1769, 1740 to 1743, 1756 to 1758, 1750 to 1752). The leader cannot have walked. `TalkCutShort` logs nothing, so the walker was no longer walking, or had not started, when the game took the control.
+  - Round 2's walk to c005 from (-9, -64) ends 453-454 event frames after window 18 (1919 to 2373, 1891 to 2344, 1908 to 2361, 1901 to 2354): 15.1 s at 30 a second, the walk loop's own limit of 15 s. The leader is 3-9 units on (`hall3`: 3-4, at (-13, -64) / (-12, -64)), and the scene is logged right after the limit. It was no stick walk (a stick walk gives up 1.5 s after the leader stops making way), and the stand's is the only Confirm talk-all gives there (the 2 s of taps after a walk; the walk's own Confirm comes only on arrival). So the game did not take the control by itself in that gap, and that scene is not c005's talk.
+- Not measured: why the leader stands still toward c005 from (-9, -64) for 15 s, and what ends the walk at once from (9, -115). The log has no line for the walk itself: the result of `StartWalkToTalkTarget`, its stop reason, whether the walker confirmed and the stick walk's movement are not logged. c006 stands 9 units from (-12, -64).
 
 What the talk-all change did and did not do (`aa3ea1091`):
 
 - Did: no Confirm at a camera switch or in a window while the player has the control. The loop of one-line talks after "done" is gone: `hall2` had 214 and 216 own-camera windows (3,029 and 3,167 scene frames), `hall3` has 7 Third person windows (395 scene frames) and 394 First person scene frames.
-- Did not: reach c005. `TalkCutShort` logged nothing in `hall3` (0 lines): the walk to c005 did not end as a walk the game cut short.
+- Did not: reach c005. `TalkCutShort` logged nothing in `hall3` (0 lines): the walk to c005 did not end as a walk the game cut short. `hall2-third` and `hall2-first`, run before the rules, take twelve walks to the same characters and end the same way (the gaps above): the rules changed where the run taps, not where it ends.
 
-**BACKLOG-ready note: talk-all cannot reach c005 in the Great Hall (guad06, Q-68).**
+**BACKLOG-ready note: talk-all cannot reach c005 in the Great Hall (guad06, Q-68), and its Confirm at the stand then starts another scene.**
 
-- Symptom: `--camera-cutscene-talk-all --camera-cutscene-until-movie` from the owner's Q-68 save copy ends `ffx selftest: FAIL` with `rule: --camera-cutscene-until-movie asked, movie seen=False, closed=False`. Six of this lane's runs, at ×1 and 1861x1024; B237's own three runs reached the FMV. The B239 hall table (Third and First through the proposal scene and the FMV) is still open, and so is the p95 question for Third (B237: +0.93 ms mean, +0.86 ms p95 over 3,339 scene frames, close to the 1 ms limit). B237's numbers are the latest there are.
+- Symptom: `--camera-cutscene-talk-all --camera-cutscene-until-movie` from the owner's Q-68 save copy ends `ffx selftest: FAIL` with `rule: --camera-cutscene-until-movie asked, movie seen=False, closed=False`. Six of this lane's runs, at ×1 and 1861x1024 (four without B239's two talk-all rules, two with); B237's own three runs reached the FMV. The B239 hall table (Third and First through the proposal scene and the FMV) is still open, and so is the p95 question for Third (B237: +0.93 ms mean, +0.86 ms p95 over 3,339 scene frames, close to the 1 ms limit). B237's numbers are the latest there are.
+- Found (the event-frame gaps above, the same in four runs): c005 is never walked to. From (9, -115) a scene starts 2-3 event frames after the window that broke on the control's return. From (-9, -64) the walker runs its 15 s limit and moves the leader 3-9 units, and the scene starts right after the limit: the stand's Confirm is the only one talk-all gives there. Both times talk-all logs `c005/w2 started scene` and counts c005 as talked. B237's `hall3-free.log` (the main tree's `.scratch/landed/gl-frame-times/logs/`) has the same step from (9, -115), and there the game kept the control from it until the FMV; B237's `hall2-third` reached c005 by a real walk from beside c006 ((-4, -58) to (-41, -63)).
 - Evidence: the event frames and positions above; `logs/hall3-*.log` and `logs/hall2-*.log` in the lane's `.scratch`.
-- To do: log each walk (the result of `StartWalkToTalkTarget`, `LastStopReason`, the position before and after, the stick walk's seconds). Count a talk only when the player is within the target's talk range at the moment the scene starts; else leave the target un-talked and come to it another way, by a waypoint at c006's place (from there B237's walk worked) or by taking the farthest un-talked first, so c003 is not met before c005. Then rerun `hall.sh` with `Game,Third` and `Game,First` and fill the table. For a like-for-like table the own camera must also draw part of the first scene; it drew none of it in both runs here.
+- To do:
+  1. Log each walk: the result of `StartWalkToTalkTarget`, `LastStopReason`, whether the walker confirmed (`ConfirmsSent`), the leader's place and the event frame at the start and at the end, the stick walk's end.
+  2. Give the stand's Confirm only when the walker confirmed or the stick walk arrived within the target's talk range. A walk that ends elsewhere is no talk, as a cut-short walk is: leave the target un-talked and log it.
+  3. Come to c005 from beside c006, where B237's walk began ((-4, -58)), or take the farthest un-talked first, so c003 is met after c005. Find what the first leg of the path from (-9, -64) steers the leader into.
+  4. Then rerun `hall.sh` with `Game,Third` and `Game,First` and fill the table. For a like-for-like table the own camera must also draw part of the first scene; it drew none of it in both runs here.
 
 ## 5. Checks
 
