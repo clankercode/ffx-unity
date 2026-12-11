@@ -179,6 +179,34 @@ namespace FFXU.Interop
         /// <summary><see cref="ImportMovie"/>'s work on the calling thread (lane B223: the movie view times the wait for
         /// a worker apart from the read).</summary>
         public string ImportMovieNow(string name) => ReadText((b, n) => ffxu_import_movie(name, b, n));
+        private byte[]? _movieReadBuffer;
+        private long _movieAsks;
+        /// <summary>A number for the next watched stock movie read (<see cref="ImportMovieWatched"/>), never 0 and never one
+        /// this game used (lane B226): the read is asked after and told to end by it.</summary>
+        public ulong NextMovieAsk() => unchecked((ulong)System.Threading.Interlocked.Increment(ref _movieAsks));
+        /// <summary><see cref="ImportMovieNow"/> as a read the caller watches by <paramref name="ask"/>, a number of
+        /// <see cref="NextMovieAsk"/> (lane B226): <see cref="MovieRead"/> tells how far it is while it goes on, and
+        /// <see cref="CancelMovieRead"/> ends it. A second watched ask for a movie another is still reading fails at once
+        /// ("already being read"): never two reads of one file at a time. Faults as <see cref="ImportMovieNow"/> does, and
+        /// with "cancelled" for a read that was told to end.</summary>
+        public string ImportMovieWatched(ulong ask, string name) =>
+            ReadText((b, n) => ffxu_import_movie_watched(ask, name, b, n));
+        /// <summary>How far the watched stock movie read <paramref name="ask"/> has got (lane B226): its bytes read and of
+        /// how many, whether it is going on, how many stock movie reads are going on and the most there have been at once.
+        /// An ask that was not made, or whose read has ended, is not going on. Nothing is allocated; the main thread only
+        /// (the read itself runs on another thread).</summary>
+        public MovieReadProgress MovieRead(ulong ask)
+        {
+            var buffer = _movieReadBuffer ??= new byte[96];
+            buffer[0] = 0;
+            int length = ask != 0 ? ffxu_movie_read(ask, buffer, (uint)buffer.Length) : 0;
+            return length > 0 && length < buffer.Length
+                ? MovieReadProgress.Parse(buffer, length)
+                : default;
+        }
+        /// <summary>Tells the watched stock movie read <paramref name="ask"/> to end at its next block (that
+        /// <see cref="ImportMovieWatched"/> then fails): false when it is not going on, so an old number ends nothing.</summary>
+        public bool CancelMovieRead(ulong ask) => ask != 0 && ffxu_movie_read_cancel(ask) != 0;
         public MoviePlayback MovieState() => Parse<MoviePlayback>(ReadText((b, n) => ffxu_movie_state(_game, b, n)));
         public double AudioMixLevel() => ffxu_audio_mix_level(_game);
         public AudioHoldState AudioHolds() => Parse<AudioHoldState>(ReadText((b, n) => ffxu_audio_holds(_game, b, n)));
@@ -480,6 +508,55 @@ namespace FFXU.Interop
         /// movie's reads after the press and their peak RMS (0: silence).</summary>
         public int skip_held, skip_flushed, skip_reads;
         public float skip_read_peak, read_level, output_level;
+    }
+    /// <summary>What <see cref="FfxGame.MovieRead"/> tells of a watched stock movie read (lane B226).</summary>
+    public struct MovieReadProgress : IEquatable<MovieReadProgress>
+    {
+        /// <summary>Bytes read so far and of how many. A file already in the cache counts whole at once (0 before its
+        /// ask ends); both 0 for an ask that failed before its first block.</summary>
+        public ulong Done, Total;
+        /// <summary>The read is going on.</summary>
+        public bool Going;
+        /// <summary>How many stock movie reads are going on now, and the most there have been at once since the library
+        /// opened: the movie view asks for one at a time, so both tell 1 at most.</summary>
+        public int Running, Most;
+        /// <summary>Nothing was read: no ask, or one that has not brought a byte.</summary>
+        public bool Empty => Total == 0;
+        public bool Equals(MovieReadProgress other) =>
+            Done == other.Done && Total == other.Total && Going == other.Going && Running == other.Running && Most == other.Most;
+        public override bool Equals(object? obj) => obj is MovieReadProgress other && Equals(other);
+        public override int GetHashCode() => (Done, Total, Going, Running, Most).GetHashCode();
+        public override string ToString() => $"{Done},{Total},{(Going ? 1 : 0)},{Running},{Most}";
+        /// <summary>The native text "done,total,going,running,most" (ASCII digits and commas). Anything else reads as no
+        /// read.</summary>
+        public static MovieReadProgress Parse(byte[] text, int length)
+        {
+            var value = new MovieReadProgress();
+            int field = 0;
+            ulong number = 0;
+            for (int i = 0; i <= length; i++)
+            {
+                byte c = i < length ? text[i] : (byte)',';
+                if (c >= (byte)'0' && c <= (byte)'9')
+                {
+                    number = number * 10 + (uint)(c - (byte)'0');
+                    continue;
+                }
+                if (c != (byte)',') return default;
+                switch (field)
+                {
+                    case 0: value.Done = number; break;
+                    case 1: value.Total = number; break;
+                    case 2: value.Going = number != 0; break;
+                    case 3: value.Running = (int)Math.Min(number, int.MaxValue); break;
+                    case 4: value.Most = (int)Math.Min(number, int.MaxValue); break;
+                    default: return default;
+                }
+                field++;
+                number = 0;
+            }
+            return field == 5 ? value : default;
+        }
     }
     [Serializable] public sealed class AudioHoldState
     {

@@ -164,6 +164,60 @@ pub unsafe extern "C" fn ffxu_import_movie(name: *const c_char, buf: *mut c_char
     })
 }
 
+/// Lane B226: as `ffxu_import_movie`, a read the player watches by its own number `ask`
+/// (`ffxu_movie_read`, `ffxu_movie_read_cancel`). A movie another watched ask is still reading
+/// fails at once (-1, "already being read: ..."), as does a read that was cancelled.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_import_movie_watched(
+    ask: u64,
+    name: *const c_char,
+    buf: *mut c_char,
+    cap: u32,
+) -> i32 {
+    boundary(-1, || unsafe {
+        let name = match super::string(name) {
+            Ok(name) => name,
+            Err(e) => return super::write_error(buf, cap, e),
+        };
+        match crate::classic::classic().import_movie_watched(ask, name) {
+            Ok(path) => super::write_text(buf, cap, &path.to_string_lossy()),
+            Err(e) => super::write_error(buf, cap, &e),
+        }
+    })
+}
+
+/// Lane B226: the stock movie read of ask `ask` as "done,total,going,running,most": its bytes
+/// read and of how many, whether it is going on (1 or 0), and of every stock movie read how many
+/// run now and the most that ran at once. The text's length, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_movie_read(ask: u64, buf: *mut c_char, cap: u32) -> i32 {
+    boundary(-1, || {
+        let p = crate::classic::classic().movie_read(ask);
+        // SAFETY: the caller supplies a writable buffer of cap bytes.
+        unsafe {
+            super::write_text(
+                buf,
+                cap,
+                &format!(
+                    "{},{},{},{},{}",
+                    p.done,
+                    p.total,
+                    i32::from(p.going),
+                    p.running,
+                    p.most
+                ),
+            )
+        }
+    })
+}
+
+/// Lane B226: tells the stock movie read of ask `ask` to end at its next block: 1 when it is
+/// going on (told to), 0 otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_movie_read_cancel(ask: u64) -> i32 {
+    boundary(0, || i32::from(crate::classic::classic().cancel_movie_read(ask)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +238,33 @@ mod tests {
         );
         let n = unsafe { ffxu_import_movie(std::ptr::null(), buf.as_mut_ptr(), 256) };
         assert_eq!(n, -1);
+    }
+
+    /// Lane B226: a stock movie read is told as text (five numbers, nothing going on for an ask that was
+    /// never made), and no ask that was never made is told to end.
+    #[test]
+    fn a_movie_read_is_told_in_five_numbers() {
+        let mut buf = [0 as c_char; 128];
+        let n = ffxu_movie_read(u64::MAX, buf.as_mut_ptr(), 128);
+        assert!(n > 0, "the read's text is written");
+        let text = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .unwrap();
+        let fields: Vec<&str> = text.split(',').collect();
+        assert_eq!(fields.len(), 5, "{text}");
+        for f in &fields {
+            f.parse::<u64>().unwrap_or_else(|e| panic!("{f}: {e}"));
+        }
+        assert_eq!(fields[2], "0", "an ask that was never made is not going on: {text}");
+        assert_eq!(ffxu_movie_read_cancel(u64::MAX), 0, "no read is told to end");
+        let n = ffxu_movie_read(0, std::ptr::null_mut(), 0);
+        assert_eq!(n, 9, "\"0,0,0,0,0\" without a buffer: no byte of an ask that was never made");
+        // an ask needs its number (the global classic library may be open in another test or not)
+        let mut why = [0 as c_char; 256];
+        let n = unsafe { ffxu_import_movie_watched(0, c"no_such_movie_ffxu".as_ptr(), why.as_mut_ptr(), 256) };
+        assert_eq!(n, -1);
+        let text = unsafe { std::ffi::CStr::from_ptr(why.as_ptr()) }.to_str().unwrap();
+        assert_eq!(text, "a watched read needs a number other than 0");
     }
 
     #[test]

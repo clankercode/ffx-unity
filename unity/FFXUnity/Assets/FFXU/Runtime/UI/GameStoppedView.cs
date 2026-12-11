@@ -192,7 +192,8 @@ namespace FFXU.Runtime.UI
                 foreach (var pair in environment)
                     info.Environment[pair.Key] = pair.Value;
                 Process.Start(info);
-                Application.Quit(0);
+                // as the pause menu's Quit: over a movie its decoder is stopped first (lane B226's review)
+                FFXU.Runtime.Media.MovieView.Quit();
                 return (true, "Restarting FFX Unity…");
             }
             catch (Exception e)
