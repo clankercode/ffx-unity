@@ -819,6 +819,8 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   of a standing non-target character is never reached and `Stuck` never fires; (c) talk-all: a control gap ends a
   round and round 2 re-walks talked-to people, FindPath per pick is O(people²), a stick walk under 1 s retried each
   window; (d) release players read zero render counters; (e) Free camera and 3440×1440 still unmeasured.
+  (a) → **lane B241 `cloth-own-cameras`** (glm-5.4; brief `docs/lanes/briefs/B241-cloth-own-cameras.md`).
+  Post-land: compile ok, EditMode `Camera|BoxHold|Cloth|ClickToMove` POSTLAND OK.
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
