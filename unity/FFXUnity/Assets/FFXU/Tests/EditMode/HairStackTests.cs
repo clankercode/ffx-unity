@@ -3,12 +3,18 @@
 // its name so that test filters keep matching.
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
+using System.Threading;
+using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.Hair;
+using FFXU.Runtime.Looks.ModelDetail;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 using HairAsset = FFXU.Runtime.ClassicLibrary.Asset;
 
 namespace FFXU.Tests.EditMode
@@ -353,6 +359,285 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void HairMaterialSharedWithAnotherRendererIsGuardedPerAsset()
+        {
+            // Lane B230 (b): a hair material also drawn by a non-hair submesh on another renderer of the same model
+            // is not hair-only per asset. The hair renderer gets HairCopy (no cast), the other renderer keeps casting,
+            // and future MaterialFor calls keep the base material casting.
+            Assert.That(ShadowSettings.CastsCard(true, true), Is.False, "the test runs with hair not casting");
+            Assert.That(HairAsset.HairOnlyMaterialsOf(new[]
+            {
+                (new[] { 0, 1 }, new[] { 3, 4 }),
+                (Array.Empty<int>(), new[] { 3, 5 }),
+            }), Is.EqualTo(new[] { 4 }), "material 3 is drawn by the other renderer's non-hair submesh; only 4 is hair-only");
+
+            var a = Casting("A"); var b = Casting("B"); var c = Casting("C"); var copy = Casting("hair copy of A");
+            try
+            {
+                var part0 = new UnityEngine.Material[] { a, b };
+                var part1 = new UnityEngine.Material[] { a, c };
+                var replacedParts = new bool[2];
+                bool anyReplaced = HairAsset.StopHairCasting(
+                    new[]
+                    {
+                        (part0, new[] { 0, 1 }, new[] { 3, 4 }),
+                        (part1, Array.Empty<int>(), new[] { 3, 5 }),
+                    },
+                    index => { Assert.That(index, Is.EqualTo(3)); return copy; },
+                    replacedParts,
+                    out int casting);
+                Assert.That(anyReplaced, Is.True);
+                Assert.That(replacedParts, Is.EqualTo(new[] { true, false }));
+                Assert.That(casting, Is.Zero);
+                Assert.That(part0[0], Is.SameAs(copy), "hair slot sharing material with another renderer takes a copy");
+                Assert.That(copy.GetShaderPassEnabled("ShadowCaster"), Is.False, "the hair copy stops casting");
+                Assert.That(part0[1], Is.SameAs(b), "hair-only material stops casting without a copy");
+                Assert.That(b.GetShaderPassEnabled("ShadowCaster"), Is.False);
+                Assert.That(part1[0], Is.SameAs(a), "other renderer keeps the shared material");
+                Assert.That(a.GetShaderPassEnabled("ShadowCaster"), Is.True, "other renderer's non-hair submesh keeps casting");
+                Assert.That(c.GetShaderPassEnabled("ShadowCaster"), Is.True);
+            }
+            finally { Destroy(a, b, c, copy); }
+
+            // End-to-end on ClassicLibrary.Asset with two renderers sharing glTF material 0 (and glTF material 1 hair-only).
+            var extras = GltfExtras.Parse(
+                "{\"materials\":[" +
+                "{\"alphaMode\":\"MASK\",\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\"," +
+                "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},\"ffx_passes\":[{\"pass\":\"Opaque\",\"alpha_to_coverage\":true,\"depth_write\":true,\"ps_reads\":[\"MaterialColour\"]}]}}," +
+                "{\"alphaMode\":\"MASK\",\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\"," +
+                "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},\"ffx_passes\":[{\"pass\":\"Opaque\",\"alpha_to_coverage\":true,\"depth_write\":true,\"ps_reads\":[\"MaterialColour\"]}]}}]}");
+            var go0 = new GameObject("HairPart");
+            var go1 = new GameObject("BodyPart");
+            var mesh0 = new Mesh { name = "m0" };
+            var mesh1 = new Mesh { name = "m1" };
+            using var asset = new HairAsset(extras, "chr", "test_b230");
+            try
+            {
+                var r0 = go0.AddComponent<MeshRenderer>();
+                var r1 = go1.AddComponent<MeshRenderer>();
+                var m0 = asset.MaterialFor(0, 0);
+                var m1 = asset.MaterialFor(1, 0);
+                r0.sharedMaterials = new[] { m0, m1 };
+                r1.sharedMaterials = new[] { m0 };
+                Assert.That(m0.GetShaderPassEnabled("ShadowCaster"), Is.True);
+                Assert.That(m1.GetShaderPassEnabled("ShadowCaster"), Is.True);
+
+                var parts = new List<ClassicLibrary.Part>
+                {
+                    new ClassicLibrary.Part(r0, mesh0, default, 0, 0, materialIndices: new[] { 0, 1 }),
+                    new ClassicLibrary.Part(r1, mesh1, default, 0, 1, materialIndices: new[] { 0 }),
+                };
+                asset.ApplyHairCasting(parts, new int[]?[] { new[] { 0, 1 }, null });
+
+                var copy0 = r0.sharedMaterials[0];
+                Assert.That(copy0, Is.Not.SameAs(m0), "hair slot on renderer 0 took HairCopy");
+                Assert.That(copy0.GetShaderPassEnabled("ShadowCaster"), Is.False, "HairCopy does not cast");
+                Assert.That(r0.sharedMaterials[1], Is.SameAs(m1), "hair-only material 1 stayed in place");
+                Assert.That(m1.GetShaderPassEnabled("ShadowCaster"), Is.False, "hair-only material 1 stopped casting");
+                Assert.That(r1.sharedMaterials[0], Is.SameAs(m0), "renderer 1 kept the base material");
+                Assert.That(m0.GetShaderPassEnabled("ShadowCaster"), Is.True, "shared material 0 still casts on renderer 1");
+                Assert.That(asset.MaterialFor(0, 0).GetShaderPassEnabled("ShadowCaster"), Is.True, "MaterialFor(0) stays casting");
+
+                // Re-applying (F7 / detail switch) is idempotent.
+                asset.ApplyHairCasting(parts, new int[]?[] { new[] { 0, 1 }, null });
+                Assert.That(r0.sharedMaterials[0], Is.SameAs(copy0), "re-apply keeps the same HairCopy");
+                Assert.That(m0.GetShaderPassEnabled("ShadowCaster"), Is.True, "re-apply leaves shared material casting");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go0);
+                UnityEngine.Object.DestroyImmediate(go1);
+                UnityEngine.Object.DestroyImmediate(mesh0);
+                UnityEngine.Object.DestroyImmediate(mesh1);
+            }
+        }
+
+        [Test]
+        public void DisplacedClothHairSharingMaterialIndexKeepsClothShaderAndStopsCasting()
+        {
+            // Review B230: ClothView.BindDisplacement creates a per-instance ClassicCloth clone for displaced hair.
+            // If its glTF material index is also used by a non-hair submesh, StopHairCasting must turn off ShadowCaster
+            // on the cloth clone in place rather than replacing it with a ClassicCharacter HairCopy.
+            var clothShader = Resources.Load<Shader>("ClassicCloth");
+            Assert.That(clothShader, Is.Not.Null, "ClassicCloth shader");
+            var extras = GltfExtras.Parse(
+                "{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\"," +
+                "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},\"ffx_passes\":[{\"pass\":\"Opaque\",\"alpha_to_coverage\":true,\"depth_write\":true,\"ps_reads\":[\"MaterialColour\"]}]}}]}");
+            var go0 = new GameObject("HairClothPart");
+            var go1 = new GameObject("BodyPart");
+            var mesh0 = new Mesh { name = "m0" };
+            var mesh1 = new Mesh { name = "m1" };
+            using var asset = new HairAsset(extras, "chr", "test_b230_disp_shared");
+            UnityEngine.Material? clothClone = null;
+            try
+            {
+                var r0 = go0.AddComponent<MeshRenderer>();
+                var r1 = go1.AddComponent<MeshRenderer>();
+                var baseMat = asset.MaterialFor(0, 0);
+                clothClone = new UnityEngine.Material(baseMat) { shader = clothShader };
+                clothClone.SetFloat("_ClothUV", 2f);
+                r0.sharedMaterials = new[] { clothClone };
+                r1.sharedMaterials = new[] { baseMat };
+                Assert.That(baseMat.GetShaderPassEnabled("ShadowCaster"), Is.True);
+                Assert.That(clothClone.GetShaderPassEnabled("ShadowCaster"), Is.True);
+
+                var parts = new List<ClassicLibrary.Part>
+                {
+                    new ClassicLibrary.Part(r0, mesh0, default, 0, 0, materialIndices: new[] { 0 }),
+                    new ClassicLibrary.Part(r1, mesh1, default, 0, 1, materialIndices: new[] { 0 }),
+                };
+                asset.ApplyHairCasting(parts, new int[]?[] { new[] { 0 }, null });
+
+                Assert.That(r0.sharedMaterials[0], Is.SameAs(clothClone), "displaced hair keeps its ClassicCloth clone");
+                Assert.That(clothClone.shader, Is.SameAs(clothShader), "ClassicCloth shader is preserved");
+                Assert.That(clothClone.GetFloat("_ClothUV"), Is.EqualTo(2f), "_ClothUV displacement channel is preserved");
+                Assert.That(clothClone.GetShaderPassEnabled("ShadowCaster"), Is.False, "displaced hair clone stops casting");
+                Assert.That(r1.sharedMaterials[0], Is.SameAs(baseMat), "other renderer keeps base material");
+                Assert.That(baseMat.GetShaderPassEnabled("ShadowCaster"), Is.True, "shared base material still casts");
+                Assert.That(asset.MaterialFor(0, 0).GetShaderPassEnabled("ShadowCaster"), Is.True, "future MaterialFor(0) still casts");
+            }
+            finally
+            {
+                if (clothClone != null) UnityEngine.Object.DestroyImmediate(clothClone);
+                UnityEngine.Object.DestroyImmediate(go0);
+                UnityEngine.Object.DestroyImmediate(go1);
+                UnityEngine.Object.DestroyImmediate(mesh0);
+                UnityEngine.Object.DestroyImmediate(mesh1);
+            }
+        }
+
+        [Test]
+        public void FindDisplacedHairSubmeshesMatchesHeadCardsAndSkipsOpaqueClothAndLowerBody()
+        {
+            // Review B230: pins all four gates of FindDisplacedHairSubmeshes:
+            // 1) alpha-masked head-region displacement target -> matched,
+            // 2) opaque displacement target (_AlphaThreshold == 0, e.g. Lulu c106 prim 2) -> skipped,
+            // 3) native cloth submesh (clothSubmeshes[s] == true, e.g. capes/skirts/belts/sash/coat) -> skipped,
+            // 4) lower-body alpha-masked displacement target on a split renderer (using modelMinY) -> skipped.
+            var shader = Resources.Load<Shader>("ClassicCloth") ?? Shader.Find("Hidden/InternalErrorShader");
+            var alphaMat = new UnityEngine.Material(shader) { name = "alpha" };
+            alphaMat.SetFloat("_AlphaThreshold", 0.5f);
+            var opaqueMat = new UnityEngine.Material(shader) { name = "opaque" };
+            opaqueMat.SetFloat("_AlphaThreshold", 0f);
+
+            static Mesh BuildGridSubmeshes(float[] yTops)
+            {
+                var verts = new List<Vector3>();
+                var subTris = new List<int[]>();
+                for (int s = 0; s < yTops.Length; s++)
+                {
+                    int b = verts.Count;
+                    // 6x5 grid = 30 unique vertices spanning 1.0 in X and 1.2 in Y.
+                    for (int r = 0; r < 5; r++)
+                        for (int c = 0; c < 6; c++)
+                            verts.Add(new Vector3(-0.5f + c * 0.2f, yTops[s] + r * 0.3f, 0.2f));
+                    var tris = new List<int>();
+                    for (int r = 0; r < 4; r++)
+                        for (int c = 0; c < 5; c++)
+                        {
+                            int i0 = b + r * 6 + c;
+                            tris.Add(i0); tris.Add(i0 + 6); tris.Add(i0 + 1);
+                            tris.Add(i0 + 1); tris.Add(i0 + 6); tris.Add(i0 + 7);
+                        }
+                    subTris.Add(tris.ToArray());
+                }
+                var m = new Mesh { name = "disp_test", subMeshCount = yTops.Length };
+                m.SetVertices(verts);
+                for (int s = 0; s < yTops.Length; s++) m.SetTriangles(subTris[s], s);
+                m.RecalculateBounds();
+                return m;
+            }
+
+            var headMesh = BuildGridSubmeshes(new[] { -16.0f, -16.0f, -16.0f, -16.0f, -8.0f });
+            var lowerMesh = BuildGridSubmeshes(new[] { -8.0f });
+            try
+            {
+                var dummy = new ClothRetargetMap.DisplacementGroup(
+                    0, 0,
+                    Array.Empty<ClothRetargetMap.DisplacementSegment>(),
+                    Array.Empty<ClothRetargetMap.DisplacementCluster>());
+                var retarget = new ClothRetargetMap("c005", "c105");
+                retarget.DisplacementTargets[(0, 10)] = dummy; // head alpha hair card
+                retarget.DisplacementTargets[(0, 11)] = dummy; // head opaque bun (Lulu c106 prim 2)
+                retarget.DisplacementTargets[(0, 12)] = dummy; // native cloth submesh
+                // prim 13 not a displacement target
+                retarget.DisplacementTargets[(0, 14)] = dummy; // waist-height displaced skirt/sash
+
+                var mats = new[] { alphaMat, opaqueMat, alphaMat, alphaMat, alphaMat };
+                var clothMask = new[] { false, false, true, false, false };
+                var prims = new[] { 10, 11, 12, 13, 14 };
+
+                var found = PartyHairMeshPrep.FindDisplacedHairSubmeshes(headMesh, mats, clothMask, 0, prims, retarget, modelMinY: -16.0f);
+                Assert.That(found, Is.EqualTo(new[] { 0 }), "only the alpha-masked head displacement target stops casting");
+
+                // Split renderer containing only a waist-height displaced cloth part: modelMinY prevents false match.
+                var lowerFound = PartyHairMeshPrep.FindDisplacedHairSubmeshes(
+                    lowerMesh, new[] { alphaMat }, new[] { false }, 0, new[] { 14 }, retarget, modelMinY: -16.0f);
+                Assert.That(lowerFound, Is.Empty, "model-wide crown Y excludes a lower-body displaced part on a split renderer");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(headMesh);
+                UnityEngine.Object.DestroyImmediate(lowerMesh);
+                Destroy(alphaMat, opaqueMat);
+            }
+        }
+
+        [Test]
+        public void HairCopyIsReturnedByMaterialsOfAndDrivenByTextureAnimations()
+        {
+            // Lane B230 (c): Asset.MaterialsOf returns HairCopy alongside the base material so texture animations drive both.
+            var extras = GltfExtras.Parse(
+                "{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\"," +
+                "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},\"ffx_passes\":[{\"pass\":\"Opaque\",\"alpha_to_coverage\":true,\"depth_write\":true,\"ps_reads\":[\"MaterialColour\"]}]}}]}");
+            var own = new Texture2D(2, 2) { name = "own" };
+            var f0 = new Texture2D(2, 2) { name = "f0" };
+            var f1 = new Texture2D(2, 2) { name = "f1" };
+            int texId = Shader.PropertyToID("_Tex");
+            using var asset = new HairAsset(extras, "chr", "test_texanim");
+            try
+            {
+                var baseMat = asset.MaterialFor(0, 0);
+                baseMat.SetTexture(texId, own);
+                var hairCopy = asset.HairCopy(0);
+                Assert.That(hairCopy, Is.Not.SameAs(baseMat));
+
+                var made = new List<UnityEngine.Material>();
+                asset.MaterialsOf(0, made);
+                Assert.That(made, Has.Count.EqualTo(2));
+                Assert.That(made, Does.Contain(baseMat));
+                Assert.That(made, Does.Contain(hairCopy));
+
+                var rows = TextureAnimations.Parse(
+                    "{\"format\":1,\"animations\":[{\"name\":\"hair_anim\",\"frames\":[\"a/f0.dds\",\"a/f1.dds\"],\"materials\":[0]}]}");
+                foreach (var m in made) rows[0].Materials.Add((m, m.GetTexture(texId)));
+                using var anims = new TextureAnimations(rows, "/chr/test/");
+                anims.Set(anims.Animations[0], 0, f0);
+                anims.Set(anims.Animations[0], 1, f1);
+
+                using var ms = new MemoryStream();
+                using (var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+                {
+                    w.Write(Encoding.ASCII.GetBytes("TXAN")); w.Write(10u); w.Write(1u);
+                    w.Write(1u); w.Write(2u); w.Write((byte)0);
+                    var nameBytes = Encoding.ASCII.GetBytes("hair_anim");
+                    w.Write((byte)nameBytes.Length); w.Write(nameBytes);
+                }
+                var state = ms.ToArray();
+                anims.Apply(state, state.Length);
+                anims.Show();
+                Assert.That(baseMat.GetTexture(texId), Is.SameAs(f1), "base material updated by texture animation");
+                Assert.That(hairCopy.GetTexture(texId), Is.SameAs(f1), "HairCopy updated by texture animation");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(own);
+                UnityEngine.Object.DestroyImmediate(f0);
+                UnityEngine.Object.DestroyImmediate(f1);
+            }
+        }
+
+        [Test]
         public void PartyHairFieldDampsACapOverAnotherCardAndLeavesHairAlone()
         {
             // Lane B227: the field. A card over another card's rooted top swings less there (roots count in that card's
@@ -443,6 +728,46 @@ namespace FFXU.Tests.EditMode
                 $"{split.W[split.CapLeft[7]]:F3} on both sides of the cut; free end {Max(split.W, split.Cap):F3}");
         }
 
+        [Test]
+        public void AnalyzeStrandsOnlyBuildsVerticesAndNormalsWhenAsked()
+        {
+            // Lane B230 (d): Prepare and default AnalyzeStrands skip Vertices/Normals (only tests/self-tests ask for them).
+            PartyHairMeshPrep.FieldForced = PartyHairMeshPrep.FieldDefaultRadius;
+            using var sm = Build(withCap: true, napeY: -15.40f);
+            PartyHairMeshPrep.FieldForced = 0f;
+
+            Assert.That(sm.Strands, Is.Not.Empty);
+            foreach (var st in sm.Strands)
+            {
+                Assert.That(st.Vertices, Is.Empty, "default AnalyzeStrands skips Vertices");
+                Assert.That(st.Normals, Is.Empty, "default AnalyzeStrands skips Normals");
+                Assert.That(st.RootVertices, Is.Not.Empty, "roots still built");
+                Assert.That(st.TipVertices, Is.Not.Empty, "tips still built");
+            }
+
+            Matrix4x4 inv = sm.Prepared.bindposes[sm.Info!.HeadUnityBone].inverse;
+            var head = new Vector3(inv.m03, inv.m13, inv.m23);
+            var profile = PartyHairProfile.ForModel("c102")!;
+            PartyHairMeshPrep.FieldForced = PartyHairMeshPrep.FieldDefaultRadius;
+            var withGeo = PartyHairMeshPrep.AnalyzeStrands(
+                sm.Prepared, sm.Mats, null, sm.Info.HeadUnityBone, head, sm.Info.HairSubmeshes, profile,
+                out var cantWithGeo, out _, out _, includeGeometry: true);
+            var withoutGeo = PartyHairMeshPrep.AnalyzeStrands(
+                sm.Prepared, sm.Mats, null, sm.Info.HeadUnityBone, head, sm.Info.HairSubmeshes, profile,
+                out var cantWithoutGeo, out _, out _, includeGeometry: false);
+            PartyHairMeshPrep.FieldForced = 0f;
+
+            Assert.That(withGeo.Count, Is.EqualTo(withoutGeo.Count));
+            Assert.That(cantWithoutGeo, Is.EqualTo(cantWithGeo), "weights are identical without geometry");
+            foreach (var st in withGeo)
+            {
+                Assert.That(st.Vertices, Is.Not.Empty, "includeGeometry populates Vertices");
+                Assert.That(st.Normals.Length, Is.EqualTo(st.Vertices.Length), "Normals match Vertices");
+                foreach (var n in st.Normals)
+                    Assert.That(n.magnitude, Is.EqualTo(1f).Within(1e-3f), "bind-pose normal is unit length");
+            }
+        }
+
         /// <summary>
         /// Lane B227: whether hair at <paramref name="offset"/> from a vertex of one card lies on that card; the census
         /// tells lying pairs from crossing ones by it (parallel within 45 degrees, or in front of or behind it along a
@@ -501,7 +826,8 @@ namespace FFXU.Tests.EditMode
                 Matrix4x4 plainInv = plain.bindposes[plainInfo!.HeadUnityBone].inverse;
                 Vector3 head = new Vector3(plainInv.m03, plainInv.m13, plainInv.m23);
                 var plainStrands = PartyHairMeshPrep.AnalyzeStrands(
-                    plain, plainMats, plainCloth, plainInfo.HeadUnityBone, head, plainInfo.HairSubmeshes, profile!, out _, out _, out _);
+                    plain, plainMats, plainCloth, plainInfo.HeadUnityBone, head, plainInfo.HairSubmeshes, profile!,
+                    out _, out _, out _, includeGeometry: true);
                 var w0 = Weights(plain);
                 float maxPlain = MaxOf(w0);
                 var pts = plain.vertices;
@@ -682,6 +1008,310 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(plainMesh);
             }
             Assert.That(problems, Is.Empty, "the field on the real party models");
+        }
+
+        [UnityTest]
+        public IEnumerator PlayerLayoutCensusOnTheRealPartyModelsPinsWhatShips()
+        {
+            // Lane B230 (a): loads every party model (c001..c007, c101..c107) through the player's own glTFast
+            // Asset + Instantiate path (two renderers, ClassicMaterials.Apply pass states, ShadowSettings, ClothView.Bind,
+            // ApplyInstanceMeshes, MarkHairMaterials, StopHairCasting) and compares it against the single-mesh GLB census.
+            // Also checks swapped high-detail field models (c005->c105, c006->c106, c007->c107) with HighDetailClothRetarget.
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache chr folder holding c001..c007 and c101..c107");
+
+            string[] models =
+            {
+                "c001", "c002", "c003", "c004", "c005", "c006", "c007",
+                "c101", "c102", "c103", "c104", "c105", "c106", "c107",
+            };
+            var root = new GameObject("PlayerLayoutCensus");
+            var problems = new List<string>();
+            var expectedHairPrimsByModel = new Dictionary<string, string>();
+            PartyHairMeshPrep.FieldForced = PartyHairMeshPrep.FieldDefaultRadius;
+            try
+            {
+                foreach (string id in models)
+                {
+                    string path = Path.Combine(dir!, id + ".glb");
+                    Assert.IsTrue(File.Exists(path), $"missing {path}");
+                    var profile = PartyHairProfile.ForModel(id);
+                    Assert.IsNotNull(profile, $"profile for {id}");
+
+                    // 1. Single-mesh census layout
+                    var singleMesh = PartyHairRootsSelfTest.LoadGlbPrimaryMeshForTest(path, out var singleMats, out var singleCloth);
+                    int[] singleHairSubs;
+                    int singleWeighted;
+                    try
+                    {
+                        var singlePrep = PartyHairMeshPrep.Prepare(singleMesh, singleMats, singleCloth, profile!, mutateInPlace: false, out var singleInfo);
+                        try
+                        {
+                            Assert.IsNotNull(singleInfo, $"{id}: single-mesh PartyHairMeshInfo");
+                            singleHairSubs = singleInfo!.HairSubmeshes;
+                            singleWeighted = singleInfo.WeightedVertices;
+                        }
+                        finally
+                        {
+                            if (!ReferenceEquals(singlePrep, singleMesh)) UnityEngine.Object.DestroyImmediate(singlePrep);
+                        }
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(singleMesh);
+                        for (int i = 0; i < singleMats.Length; i++) if (singleMats[i] != null) UnityEngine.Object.DestroyImmediate(singleMats[i]);
+                    }
+
+                    // 2. Player layout (ClassicLibrary.Asset + glTFast split + ClassicMaterials.Apply + ClothView.Bind)
+                    var loadTask = ClassicLibrary.LoadForTestAsync(path, "chr", id, CancellationToken.None);
+                    while (!loadTask.IsCompleted) yield return null;
+                    Assert.IsNull(loadTask.Exception, $"{id}: load failed: {loadTask.Exception}");
+                    using var asset = loadTask.Result;
+                    Assert.IsNotNull(asset, $"{id}: loaded ClassicLibrary.Asset");
+
+                    var instTask = asset!.Instantiate(root.transform, CancellationToken.None);
+                    while (!instTask.IsCompleted) yield return null;
+                    Assert.IsNull(instTask.Exception, $"{id}: instantiate failed: {instTask.Exception}");
+                    var inst = instTask.Result;
+                    Assert.IsNotNull(inst, $"{id}: instantiated ClassicLibrary.Instance");
+                    try
+                    {
+                        Assert.IsNotNull(inst!.HairInfo, $"{id}: player layout PartyHairMeshInfo");
+                        Assert.IsNotNull(inst.HairRenderer, $"{id}: player layout HairRenderer");
+                        var hairInfo = inst.HairInfo!;
+                        var playerHairPrims = new List<int>();
+                        var playerHairMats = new List<int>();
+                        int hairStillCasting = 0;
+                        int nonHairSharedStopped = 0;
+                        var nonHairSharedList = new List<string>();
+
+                        for (int pi = 0; pi < inst.Parts.Count; pi++)
+                        {
+                            var part = inst.Parts[pi];
+                            bool isHairPart = ReferenceEquals(part.Renderer, inst.HairRenderer);
+                            var mats = part.Renderer.sharedMaterials;
+                            bool rendererCasts = part.Renderer.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.On;
+                            for (int s = 0; s < mats.Length; s++)
+                            {
+                                bool isHairSub = isHairPart && Array.IndexOf(hairInfo.HairSubmeshes, s) >= 0;
+                                bool casts = rendererCasts && mats[s] != null && mats[s].GetShaderPassEnabled("ShadowCaster");
+                                int mi = (uint)s < (uint)part.MaterialIndices.Length ? part.MaterialIndices[s] : -1;
+                                int prim = part.PrimitiveIndices != null && (uint)s < (uint)part.PrimitiveIndices.Length ? part.PrimitiveIndices[s] : s;
+                                if (isHairSub)
+                                {
+                                    playerHairPrims.Add(prim);
+                                    playerHairMats.Add(mi);
+                                    if (casts) hairStillCasting++;
+                                }
+                            }
+                        }
+                        for (int pi = 0; pi < inst.Parts.Count; pi++)
+                        {
+                            var part = inst.Parts[pi];
+                            bool isHairPart = ReferenceEquals(part.Renderer, inst.HairRenderer);
+                            var mats = part.Renderer.sharedMaterials;
+                            for (int s = 0; s < mats.Length; s++)
+                            {
+                                bool isHairSub = isHairPart && Array.IndexOf(hairInfo.HairSubmeshes, s) >= 0;
+                                if (isHairSub) continue;
+                                int mi = (uint)s < (uint)part.MaterialIndices.Length ? part.MaterialIndices[s] : -1;
+                                if (mi < 0 || !playerHairMats.Contains(mi)) continue;
+                                int prim = part.PrimitiveIndices != null && (uint)s < (uint)part.PrimitiveIndices.Length ? part.PrimitiveIndices[s] : s;
+                                bool casts = mats[s] != null && mats[s].GetShaderPassEnabled("ShadowCaster");
+                                nonHairSharedList.Add($"part{pi}.sub{s}(prim{prim},mat{mi},casts={casts})");
+                                if (!casts) nonHairSharedStopped++;
+                            }
+                        }
+
+                        playerHairPrims.Sort();
+                        var singleSorted = new List<int>(singleHairSubs);
+                        singleSorted.Sort();
+                        string primDiff = string.Join(",", singleSorted) == string.Join(",", playerHairPrims) ? "MATCH" : "DIFF";
+
+                        TestContext.WriteLine(
+                            $"player census {id}: renderers={inst.Parts.Count}; " +
+                            $"single hair prims=[{string.Join(",", singleSorted)}] (count={singleSorted.Count}, wVerts={singleWeighted}); " +
+                            $"player hair subs=[{string.Join(",", hairInfo.HairSubmeshes)}] prims=[{string.Join(",", playerHairPrims)}] " +
+                            $"(count={hairInfo.HairSubmeshes.Length}, mats=[{string.Join(",", playerHairMats)}], wVerts={hairInfo.WeightedVertices}); " +
+                            $"primMatch={primDiff}; hairStillCasting={hairStillCasting}; sharedNonHair=[{string.Join("; ", nonHairSharedList)}]");
+
+                        if (hairStillCasting > 0) problems.Add($"{id}: {hairStillCasting} hair submesh(es) still cast shadows");
+                        if (nonHairSharedStopped > 0) problems.Add($"{id}: {nonHairSharedStopped} non-hair submesh(es) sharing a hair material stopped casting");
+                        if (primDiff != "MATCH")
+                            problems.Add($"{id}: hair primitives differ: single=[{string.Join(",", singleSorted)}] vs player=[{string.Join(",", playerHairPrims)}]");
+                        if (hairInfo.WeightedVertices != singleWeighted)
+                            problems.Add($"{id}: weighted vertex count differs: single={singleWeighted} vs player={hairInfo.WeightedVertices}");
+                        expectedHairPrimsByModel[id] = string.Join(",", playerHairPrims);
+
+                        // Verify B198 root pin & tip sway invariants and B230 (d) lazy-geometry weight identity on the
+                        // player's actual prepared mesh.
+                        var preparedMesh = inst.HairRenderer!.sharedMesh;
+                        var w = Weights(preparedMesh);
+                        Matrix4x4 inv = preparedMesh.bindposes[hairInfo.HeadUnityBone].inverse;
+                        var headPos = new Vector3(inv.m03, inv.m13, inv.m23);
+                        var hairPart = inst.Parts.Find(p => ReferenceEquals(p.Renderer, inst.HairRenderer));
+                        var strands = PartyHairMeshPrep.AnalyzeStrands(
+                            preparedMesh, inst.HairRenderer.sharedMaterials, hairPart.ClothSubmeshes,
+                            hairInfo.HeadUnityBone, headPos, hairInfo.HairSubmeshes, profile!, out var cantLazy, out _, out _, includeGeometry: false);
+                        PartyHairMeshPrep.AnalyzeStrands(
+                            preparedMesh, inst.HairRenderer.sharedMaterials, hairPart.ClothSubmeshes,
+                            hairInfo.HeadUnityBone, headPos, hairInfo.HairSubmeshes, profile!, out var cantGeo, out _, out _, includeGeometry: true);
+                        int lazyDiffs = 0;
+                        if (cantLazy.Length != cantGeo.Length) lazyDiffs = Math.Max(cantLazy.Length, cantGeo.Length);
+                        else
+                            for (int vi = 0; vi < cantLazy.Length; vi++)
+                                if (cantLazy[vi] != cantGeo[vi]) lazyDiffs++;
+                        if (lazyDiffs > 0) problems.Add($"{id} (player): lazy geometry changed {lazyDiffs} cantilever weight(s)");
+                        float maxRootW = 0f, maxTipW = 0f;
+                        foreach (var st in strands)
+                        {
+                            foreach (int rv in st.RootVertices) maxRootW = Mathf.Max(maxRootW, w[rv]);
+                            maxTipW = Mathf.Max(maxTipW, Max(w, st.TipVertices));
+                        }
+                        if (maxRootW > 1e-5f) problems.Add($"{id} (player): roots pinned failed ({maxRootW:F4})");
+                        if (maxTipW < 0.45f) problems.Add($"{id} (player): tips sway failed ({maxTipW:F3})");
+                    }
+                    finally
+                    {
+                        inst!.DisposeCloth();
+                        UnityEngine.Object.DestroyImmediate(inst.Root);
+                    }
+                }
+
+                // 3. Swapped high-detail field models (c001->c101 .. c007->c107) with HighDetailClothRetarget.
+                foreach (var pair in new[] { ("c001", "c101"), ("c002", "c102"), ("c003", "c103"), ("c004", "c104"), ("c005", "c105"), ("c006", "c106"), ("c007", "c107") })
+                {
+                    string lowPath = Path.Combine(dir!, pair.Item1 + ".glb");
+                    string highPath = Path.Combine(dir!, pair.Item2 + ".glb");
+                    var skel = ModelRetarget.Build(pair.Item1, lowPath, pair.Item2, highPath, true, true);
+                    var clothRetarget = HighDetailClothRetarget.GetOrBuild(pair.Item1, lowPath, pair.Item2, highPath, skel);
+                    var loadTask = ClassicLibrary.LoadForTestAsync(highPath, "chr", pair.Item2, CancellationToken.None);
+                    while (!loadTask.IsCompleted) yield return null;
+                    using var asset = loadTask.Result;
+                    Assert.IsNotNull(asset);
+                    var instTask = asset!.Instantiate(root.transform, CancellationToken.None, drapeCloth: true, clothRetarget: clothRetarget);
+                    while (!instTask.IsCompleted) yield return null;
+                    var inst = instTask.Result!;
+                    try
+                    {
+                        var hairSubs = inst.HairInfo != null ? inst.HairInfo.HairSubmeshes : Array.Empty<int>();
+                        int dispCount = 0;
+                        int dispHairCards = 0;
+                        int dispHairCasting = 0;
+                        int dispOpaqueCasting = 0;
+                        int dispOpaqueStopped = 0;
+                        int nativeClothTotal = 0;
+                        int nativeClothStopped = 0;
+                        var dispPrims = new List<int>();
+                        var allNonCastHairPrims = new List<int>();
+                        for (int pi = 0; pi < inst.Parts.Count; pi++)
+                        {
+                            var part = inst.Parts[pi];
+                            var mats = part.Renderer.sharedMaterials;
+                            int[]? partNonCastHair = null;
+                            inst.HairSubmeshesByRenderer?.TryGetValue(part.Renderer, out partNonCastHair);
+                            for (int s = 0; s < mats.Length; s++)
+                            {
+                                int prim = part.PrimitiveIndices != null && (uint)s < (uint)part.PrimitiveIndices.Length ? part.PrimitiveIndices[s] : s;
+                                bool casts = mats[s] != null && mats[s].GetShaderPassEnabled("ShadowCaster");
+                                bool isNonCastHair = partNonCastHair != null && Array.IndexOf(partNonCastHair, s) >= 0;
+                                bool isNativeCloth = part.ClothSubmeshes != null && s < part.ClothSubmeshes.Length && part.ClothSubmeshes[s];
+                                if (isNonCastHair)
+                                {
+                                    allNonCastHairPrims.Add(prim);
+                                    if (casts) problems.Add($"{pair.Item1}->{pair.Item2}: hair submesh {s} (prim {prim}) still casts");
+                                }
+                                if (isNativeCloth)
+                                {
+                                    nativeClothTotal++;
+                                    if (isNonCastHair) problems.Add($"{pair.Item1}->{pair.Item2}: native cloth submesh {s} (prim {prim}) classified as hair");
+                                    if (!casts) nativeClothStopped++;
+                                }
+                                if (clothRetarget != null && clothRetarget.TryGetDisplacementTarget(part.MeshIndex, prim, out _))
+                                {
+                                    dispCount++;
+                                    dispPrims.Add(prim);
+                                    bool alphaMasked = mats[s] != null && mats[s].HasProperty("_AlphaThreshold") && mats[s].GetFloat("_AlphaThreshold") > 0.05f;
+                                    if (alphaMasked)
+                                    {
+                                        dispHairCards++;
+                                        if (casts) dispHairCasting++;
+                                    }
+                                    else if (casts)
+                                    {
+                                        dispOpaqueCasting++;
+                                    }
+                                    else
+                                    {
+                                        dispOpaqueStopped++;
+                                    }
+                                }
+                            }
+                        }
+                        allNonCastHairPrims.Sort();
+                        string actualHairPrims = string.Join(",", allNonCastHairPrims);
+                        if (expectedHairPrimsByModel.TryGetValue(pair.Item2, out string? expectedHairPrims) && actualHairPrims != expectedHairPrims)
+                            problems.Add($"{pair.Item1}->{pair.Item2}: swapped non-cast hair prims [{actualHairPrims}] differ from unswapped [{expectedHairPrims}]");
+                        if (dispHairCasting > 0)
+                            problems.Add($"{pair.Item1}->{pair.Item2}: {dispHairCasting} displaced hair card(s) still cast shadows");
+                        if (dispOpaqueStopped > 0)
+                            problems.Add($"{pair.Item1}->{pair.Item2}: {dispOpaqueStopped} opaque displaced part(s) stopped casting shadows");
+                        if (nativeClothStopped > 0)
+                            problems.Add($"{pair.Item1}->{pair.Item2}: {nativeClothStopped} native cloth part(s) stopped casting shadows");
+                        TestContext.WriteLine(
+                            $"player swapped {pair.Item1}->{pair.Item2}: swaySubs=[{string.Join(",", hairSubs)}] wVerts={inst.HairInfo?.WeightedVertices ?? 0}; " +
+                            $"nonCastHairPrims=[{actualHairPrims}]; nativeCloth={nativeClothTotal} (stopped={nativeClothStopped}); " +
+                            $"dispTargets={dispCount} prims=[{string.Join(",", dispPrims)}] dispHairCards={dispHairCards} dispHairCasting={dispHairCasting} dispOpaqueCasting={dispOpaqueCasting} dispOpaqueStopped={dispOpaqueStopped}");
+                    }
+                    finally
+                    {
+                        inst.DisposeCloth();
+                        UnityEngine.Object.DestroyImmediate(inst.Root);
+                    }
+                }
+
+                // 4. Warmed-up c101 Prepare benchmark (for B230 item d before/after measurement).
+                string c101Path = Path.Combine(dir!, "c101.glb");
+                var c101Profile = PartyHairProfile.ForModel("c101")!;
+                var c101Mesh = PartyHairRootsSelfTest.LoadGlbPrimaryMeshForTest(c101Path, out var c101Mats, out var c101Cloth);
+                try
+                {
+                    foreach (float r in new[] { 0f, PartyHairMeshPrep.FieldDefaultRadius })
+                    {
+                        PartyHairMeshPrep.FieldForced = r;
+                        // Warmup
+                        var warm = PartyHairMeshPrep.Prepare(c101Mesh, c101Mats, c101Cloth, c101Profile, mutateInPlace: false, out _);
+                        if (!ReferenceEquals(warm, c101Mesh)) UnityEngine.Object.DestroyImmediate(warm);
+                        var samples = new List<double>();
+                        for (int k = 0; k < 5; k++)
+                        {
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            var p = PartyHairMeshPrep.Prepare(c101Mesh, c101Mats, c101Cloth, c101Profile, mutateInPlace: false, out _);
+                            sw.Stop();
+                            samples.Add(sw.Elapsed.TotalMilliseconds);
+                            if (!ReferenceEquals(p, c101Mesh)) UnityEngine.Object.DestroyImmediate(p);
+                        }
+                        samples.Sort();
+                        double mean = 0;
+                        foreach (double s in samples) mean += s;
+                        mean /= samples.Count;
+                        TestContext.WriteLine(
+                            $"c101 prepare bench radius={r:F2}: median={samples[samples.Count / 2]:F2} ms, mean={mean:F2} ms, samples=[{string.Join(", ", samples.ConvertAll(x => x.ToString("F2")))}]");
+                    }
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(c101Mesh);
+                    for (int i = 0; i < c101Mats.Length; i++) if (c101Mats[i] != null) UnityEngine.Object.DestroyImmediate(c101Mats[i]);
+                }
+            }
+            finally
+            {
+                PartyHairMeshPrep.FieldForced = null;
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+            Assert.That(problems, Is.Empty, "player-layout census on the real party models");
         }
 
         /// <summary>

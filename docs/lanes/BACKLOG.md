@@ -777,6 +777,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   x1 run of the hall event through the proposal scene and the FMV at 3440x1440 in the three cameras; (b) frame
   times in the bug report's snapshot; (c) size-aware padding for big bodies (35 units may pop at the very edge);
   (d) a live fast-turn First person pop-in look (picture for the lead).
+  (b), (c) → **lane B231 `report-frames`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B231-report-frames.md`).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
@@ -2058,6 +2059,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (d) `HairStrandComponent.Vertices/Normals` built on every Prepare for tests only; (e) a pose run whose cover
   outlasts the watch passes without a close-up. (a)-(e) → **lane B230 `hair-leftovers`** (agy Gemini 4 Neon; brief
   `docs/lanes/briefs/B230-hair-leftovers.md`).
+  **Landed ddf607195** (B230, lane 2d3f931d7, agy Neon lane + agy Neon review: land, 3 fixes: displaced hair
+  keeps its cloth shader, crown Y from the whole model, census pins casting/weights). Hair-only casting per asset
+  across both renderers; `HairCopy` in `MaterialsOf`; strand geometry only for tests (c101 Prepare -3 ms); pose
+  run fails if a cover outlasts the watch. Found: cloth-driven hair cards on swapped HD Wakka (3) and Rikku (1)
+  still cast; now 0 on all 7 swapped pairs, 61/61 native cloth parts still cast. 101/101, sweep 3/3. Owner check 218.
 - **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done by B225 for the field and battle: dev-tools "Character cards". Left: a sweep picture check in a room with
   characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
   materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),
