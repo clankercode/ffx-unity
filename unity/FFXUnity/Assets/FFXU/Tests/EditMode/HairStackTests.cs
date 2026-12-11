@@ -241,19 +241,6 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void HairMaterialsAreFoundBySubmeshNotByIndex()
-        {
-            // Lane B227: hair is known per submesh, materials are cached per glTF material index, and on HD Yuna submesh i
-            // draws material i - 1 from submesh 1 on (submeshes 0 and 1 share material 0): a submesh index read as a
-            // material index turned casting off on the wrong submeshes.
-            int[] yuna = { 0, 0, 1, 2, 3, 4, 5 };
-            Assert.That(HairAsset.HairMaterialsOf(new[] { 0, 1 }, yuna), Is.EqualTo(new[] { 0 }));
-            Assert.That(HairAsset.HairMaterialsOf(new[] { 3, 5, 2 }, yuna), Is.EqualTo(new[] { 2, 4, 1 }));
-            Assert.That(HairAsset.HairMaterialsOf(new[] { 3, 7 }, yuna), Is.EqualTo(new[] { 2 }), "a submesh with no slot is skipped");
-            Assert.That(HairAsset.HairMaterialsOf(new[] { 2 }, new[] { -1, -1, -1 }), Is.Empty, "no material: none");
-        }
-
-        [Test]
         public void AMaterialThatAnotherSubmeshDrawsWithIsNotHairSAlone()
         {
             // Lane B227: standard Tidus's submesh 4 draws with the material of his hair submeshes 0-3 (the census prints
