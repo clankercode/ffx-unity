@@ -839,7 +839,7 @@ namespace FFXU.Runtime
         {
             // the clip's last frames are written on worker threads
             yield return new WaitForSecondsRealtime(1.5f);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

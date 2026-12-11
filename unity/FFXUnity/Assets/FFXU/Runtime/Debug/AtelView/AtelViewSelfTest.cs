@@ -583,7 +583,7 @@ namespace FFXU.Runtime.DebugTools
             if (pass) Debug.Log($"ffx selftest atel-view PASS: {detail}");
             else Debug.LogError($"ffx selftest atel-view FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }

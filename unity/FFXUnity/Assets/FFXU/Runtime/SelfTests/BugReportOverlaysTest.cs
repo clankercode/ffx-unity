@@ -300,7 +300,7 @@ namespace FFXU.Runtime
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(0.5f);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

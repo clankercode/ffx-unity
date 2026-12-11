@@ -296,7 +296,7 @@ namespace FFXU.Runtime.SelfTests
             _stop = true;
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-resize: {why})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
             enabled = false;
         }
     }

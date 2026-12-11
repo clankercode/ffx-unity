@@ -73,7 +73,7 @@ namespace FFXU.Runtime.DebugTools
             if (_finished) return;
             _finished = true;
             Debug.Log($"ffx selftest kernel-text-editor: {(pass ? "PASS" : "FAIL")} ({reason})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         // ---- heal: watch the battle's heal numbers ----------------------------------------------------------------

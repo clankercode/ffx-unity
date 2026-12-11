@@ -1201,7 +1201,7 @@ namespace FFXU.Runtime.UI.Battle
             Debug.Log(ok ? $"ffx weapon-group PASS: {message}" : $"ffx weapon-group FAIL: {message}");
             if (!ok) Debug.LogError($"ffx weapon-group FAIL: {message}");
 #if !UNITY_EDITOR
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
 #endif
         }
     }

@@ -54,7 +54,7 @@ namespace FFXU.Runtime.DebugTools
             if (_finished) return;
             _finished = true;
             Debug.Log(pass ? $"ffx selftest enemy-editor: PASS ({reason})" : $"ffx selftest enemy-editor: FAIL ({reason})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private static bool FieldReady()

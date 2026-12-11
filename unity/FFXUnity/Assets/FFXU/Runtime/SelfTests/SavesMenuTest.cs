@@ -436,7 +436,7 @@ namespace FFXU.Runtime
         {
             yield return new WaitForEndOfFrame();
             yield return null;
-            Application.Quit(success ? 0 : 1);
+            SelfTestExit.Quit(success ? 0 : 1);
         }
     }
 }

@@ -709,7 +709,7 @@ namespace FFXU.Runtime.UI.Cloister
             if (pass) Debug.Log($"ffx selftest cloister-manual PASS: {detail}");
             else Debug.LogError($"ffx selftest cloister-manual FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }

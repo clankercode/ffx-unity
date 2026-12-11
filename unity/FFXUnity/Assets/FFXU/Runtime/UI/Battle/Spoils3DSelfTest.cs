@@ -1033,7 +1033,7 @@ namespace FFXU.Runtime.UI.Battle
             _procItems?.Dispose();
             _procItems = null;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({reason})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         /// <summary>

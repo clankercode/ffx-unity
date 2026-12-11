@@ -145,7 +145,7 @@ namespace FFXU.Runtime
             if (_done) return;
             _done = true;
             Debug.Log($"ffx selftest: {(success ? "PASS" : "FAIL")} ({(_panel ? "dev panel" : "dev saves")}: {note})");
-            Application.Quit(success ? 0 : 1);
+            SelfTestExit.Quit(success ? 0 : 1);
         }
     }
 }

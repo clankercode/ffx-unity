@@ -391,7 +391,7 @@ namespace FFXU.Runtime
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-motion-blend): {detail}";
             if (ok) Debug.Log(line);
             else Debug.LogError(line);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
 
         /// <summary>

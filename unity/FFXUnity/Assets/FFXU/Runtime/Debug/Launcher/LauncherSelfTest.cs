@@ -158,7 +158,7 @@ namespace FFXU.Runtime.DebugTools
             if (pass) Debug.Log($"ffx selftest debug-launcher PASS: {detail}");
             else Debug.LogError($"ffx selftest debug-launcher FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }

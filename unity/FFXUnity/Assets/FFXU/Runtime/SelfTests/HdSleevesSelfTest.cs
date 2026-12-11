@@ -736,7 +736,7 @@ namespace FFXU.Runtime
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1.5f);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         /// <summary>Every rendered frame of a part as a JPEG (lane B35's writer).</summary>

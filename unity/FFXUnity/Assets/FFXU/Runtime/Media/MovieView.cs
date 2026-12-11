@@ -1893,26 +1893,51 @@ namespace FFXU.Runtime.Media
         /// asked from outside (<see cref="WantsToQuit"/>) takes this same way.</para></summary>
         internal static void Quit(int exitCode = 0)
         {
+#if !UNITY_EDITOR
+            if (exitCode != 0) Environment.ExitCode = exitCode;
+#endif
             var view = Instance;
-            if (view == null) { Application.Quit(exitCode); return; }
+            if (view == null)
+            {
+                Application.Quit(exitCode);
+                return;
+            }
             view.QuitFrom(FromGame, exitCode, Time.realtimeSinceStartupAsDouble);
         }
+
+        /// <summary>Lane B236: whether <see cref="QuitFrom"/> quits at once rather than beginning or joining
+        /// <see cref="QuitOverMovie"/>. An inactive view (<paramref name="canWait"/> false) cannot run a coroutine and
+        /// quits directly; otherwise an active quit under way (<paramref name="quitUnderWay"/>) is joined so its settle
+        /// and exit code are preserved, and a busy decoder or active settle waits.</summary>
+        internal static bool ShouldQuitAtOnce(bool decoderBusy, double settleLeft, bool canWait, bool quitUnderWay = false)
+            => !canWait || (!quitUnderWay && !decoderBusy && settleLeft <= 0);
+
+        /// <summary>Lane B236 review: exit code when <see cref="QuitFrom"/> quits directly. If a quit is already under way
+        /// (e.g. an inactive view falling back to direct quit), a 0 ask preserves the in-flight non-zero code; once no quit
+        /// is under way, the new ask replaces any prior code.</summary>
+        internal static int ResolveQuitCode(int current, int requested, bool underWay)
+            => underWay && requested == 0 ? current : requested;
 
         /// <summary>Who asked the player to quit: its own code (the pause menu, the stopped view, a self-test), or what is
         /// outside it (the window's close, a stop signal: <see cref="WantsToQuit"/>).</summary>
         private const string FromGame = "the game's own quit", FromOutside = "a window's close, a stop signal or a raw Application.Quit";
 
         /// <summary>
-        /// Lane B229: a quit asked (<paramref name="from"/>: who by). With no busy decoder (<see cref="DecoderBusy"/>), and
-        /// none stopped with a seek still in flight for <see cref="QuitSettle"/>, it is <see cref="Application.Quit"/> at
-        /// once, as before lane B226; else the quit over the movie is begun (<see cref="BeginQuit"/>), which ends the player.
+        /// Lane B229 / B236: a quit asked (<paramref name="from"/>: who by). With no busy decoder
+        /// (<see cref="DecoderBusy"/>), none stopped with a seek still in flight for <see cref="QuitSettle"/> and no
+        /// quit already under way, or when the view cannot run a coroutine, it is <see cref="Application.Quit"/> at once,
+        /// as before lane B226; else the quit over the movie is begun or joined (<see cref="BeginQuit"/>), which ends the
+        /// player.
         /// </summary>
         private void QuitFrom(string from, int exitCode, double now)
         {
-            if (!DecoderBusy && SettleLeft(_seekStopAt, now) <= 0)
+            double settleLeft = SettleLeft(_seekStopAt, now);
+            bool underWay = QuitUnderWay(_quitAskedAt, now);
+            if (ShouldQuitAtOnce(DecoderBusy, settleLeft, isActiveAndEnabled, underWay))
             {
-                Debug.Log($"ffx: movies: quitting ({from}): no movie's decoder is busy, at once");
-                _quitCode = exitCode;
+                string why = !isActiveAndEnabled ? "the view cannot run its wait" : "no movie's decoder is busy";
+                Debug.Log($"ffx: movies: quitting ({from}): {why}, at once");
+                _quitCode = ResolveQuitCode(_quitCode, exitCode, underWay);
                 QuitNow();
                 return;
             }
@@ -1925,6 +1950,9 @@ namespace FFXU.Runtime.Media
         {
             _quitThrough = true;
             _quitFrame = Time.frameCount;
+#if !UNITY_EDITOR
+            if (_quitCode != 0) Environment.ExitCode = _quitCode;
+#endif
             Application.Quit(_quitCode);
         }
 
@@ -1970,7 +1998,7 @@ namespace FFXU.Runtime.Media
                 ? $"refused: a quit is under way, left to it ({state})"
                 : $"refused: {state}; the quit over the movie is begun");
             QuitFromOutside = true;
-            BeginQuit(FromOutside, OutsideExitCode(_runFailed), now);
+            BeginQuit(FromOutside, OutsideExitCode(_runFailed, Environment.ExitCode), now);
             return false;
         }
 
@@ -2021,17 +2049,16 @@ namespace FFXU.Runtime.Media
         private static readonly bool QuitHookOff = CloseCheck && GameSettings.Arg("movie-quit-hook") == "off";
 
         /// <summary>
-        /// Lane B229: the exit code of a quit the hook began (<see cref="WantsToQuit"/>) names: 1 when the run logged a
-        /// failing self-test line (<see cref="IsFailVerdict"/>, <see cref="_runFailed"/>), else 0. A window's close and a stop
-        /// signal name no code: the player ends with 0, as before this lane, unless a check had failed. A script's raw
-        /// <see cref="Application.Quit"/>, a self-test's own end, is raised off the script's stack: when the hook refuses it
-        /// over a movie and begins the quit again, the code it asked for is gone (the lane's run on the Linux player asked 1
-        /// and <see cref="Environment.ExitCode"/> read 0 in the hook; the player ended with 0). A raw quit is worth its verdict
-        /// line alone, then: a failing check that logged it first (<see cref="IsFailVerdict"/>) still ends with 1, and one that
-        /// ends without logging it (a watchdog, a crash) with 0. The self-tests that can run over a movie end through
-        /// <see cref="SelfTestExit.Quit"/>, which keeps the code it was given.
+        /// Lane B229 / B236: the exit code of a quit the hook began (<see cref="WantsToQuit"/>) names: an explicit non-zero
+        /// <paramref name="processExitCode"/> (<see cref="Environment.ExitCode"/>) first, else 1 when the run logged a
+        /// failing self-test line (<see cref="IsFailVerdict"/>, <see cref="_runFailed"/>), else 0. A window's close and a
+        /// stop signal leave <see cref="Environment.ExitCode"/> at 0: the player ends with 0 unless a check failed or set
+        /// an exit code. All self-tests and failure paths under <c>Runtime/</c> end through <see cref="SelfTestExit.Quit"/>,
+        /// which both passes the code directly to <see cref="Quit"/> and records non-zero codes in
+        /// <see cref="Environment.ExitCode"/>.
         /// </summary>
-        internal static int OutsideExitCode(bool failed) => failed ? 1 : 0;
+        internal static int OutsideExitCode(bool failed, int processExitCode = 0)
+            => processExitCode != 0 ? processExitCode : (failed ? 1 : 0);
 
         /// <summary>
         /// Lane B229: whether what was logged is a failing self-test's verdict: a message that names the player (<c>ffx</c>,

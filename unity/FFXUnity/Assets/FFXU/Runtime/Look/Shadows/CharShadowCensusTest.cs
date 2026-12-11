@@ -1042,7 +1042,7 @@ namespace FFXU.Runtime.Looks
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1.2f);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private sealed class ClipWriter

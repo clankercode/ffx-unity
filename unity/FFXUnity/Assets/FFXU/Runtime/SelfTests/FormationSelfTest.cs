@@ -632,7 +632,7 @@ namespace FFXU.Runtime.SelfTests
         private static IEnumerator Exit(bool pass)
         {
             yield return null;
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

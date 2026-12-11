@@ -268,7 +268,7 @@ namespace FFXU.Runtime.SelfTests
             if (_done) return;
             _done = true;
             Debug.Log($"ffx selftest: {(ok ? "PASS" : "FAIL")} (pickup: {why})");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }
