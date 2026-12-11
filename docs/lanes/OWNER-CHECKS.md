@@ -1704,6 +1704,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      as soon as any part of it comes into view, not pop in at the edge.
      Result:
 
+220. **Closing the window during a movie** (B229 movie-quit, 894672da9). While a movie plays, close the window (or
+     quit from the desktop): it should end within about a second, not hang. The log says `quit asked from outside
+     ... refused`, then `quitting over NAME`. Outside a movie, quitting is as before.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

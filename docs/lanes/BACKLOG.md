@@ -811,6 +811,12 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   (j) a native read stuck inside one 64 KiB block holds the watch; (k) the unwatched `ffxu_import_movie` is not
   registered with the watched reads; (l) black window or only black capture while the thread pool is filled.
   (g), (h), (k) → **lane B229 `movie-quit`** (glm-5.4; brief `docs/lanes/briefs/B229-movie-quit.md`).
+  **Landed 894672da9** (B229, owner check 220; glm-5.4 high review: land with follow-ups, 4 fixes: a panicking
+  read frees its file, a stop waits for any unlanded seek, own-quit pass-through cleared, every FAIL verdict
+  spelling keeps a self-test's exit code). Quitting over a movie: the first ask is refused, the movie stops and
+  the player quits within 3.35 s; close over a movie 3/3 gone in 0.87-0.99 s; native 542/0/4, EditMode 256/256,
+  sweep 3/3. Follow-ups: the unwatched native read wait has no timeout or cancel; IL2CPP player and a minimized
+  window close not run; a raw `Quit(1)` with no verdict line and the stall watchdog's exit still lose the code.
   (i) → **lane B232 `import-tests`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B232-import-tests.md`).
 - **Candles in map 217 show three flames on one candle** instead of one small flame each (1411). The catalogue lists
   guad06 as 18 Torch fires. → **lane B224 `guad-candles`** (Sonnet medium; brief
