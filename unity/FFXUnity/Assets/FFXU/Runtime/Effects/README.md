@@ -6,7 +6,7 @@ FXDR reuses one ordered mesh and its staging buffers; CLTH reuses two capture fr
 
 Use the Linux player with `FFX_NO_STEAM=1`, an isolated display and `--documents` under `.scratch/`; see [the reference runner](../../../../../../docs/reference-oracle.md). `--selftest-effects --devsave=7` checks the owned save-sphere draw and moving, matched cloth. `--selftest-effects-battle --devsave=7 --shot=.scratch/battle-fx.png --shots=3` requests formation (3,0,0) and captures drawn effects during the fight. Use the usual `--shot ... --hold-shot --hold-update=...` for field pictures (use `--shot=PATH` syntax).
 
-## C# cloth (lanes B194, B208, `ClothFallback.cs` / `ClothFallbackJob.cs`)
+## C# cloth (lanes B194, B208, B241, `ClothFallback.cs` / `ClothFallbackJob.cs`)
 
 When a cloth surface has no segment in the game's CLTH frame, the C# cloth drives it. That happens to a character
 the game hid for its own camera (own camera modes draw it; `Ch_UpdateClothHideFlag` then skips its cloth), and to
@@ -37,6 +37,27 @@ in Free the cull kept the update's first-frame root (alpha 0.09) while the censu
 disagreed near the box's edge (the B208 review's flaky Free census). `--no-cloth-cull` turns the cull off. The
 C# cloth list is built on a game update, and again when `ClothFallback.Enabled` changes: while Free holds the game no
 update comes, so a list built with the fallback off would stay empty (`--sleeves-cost-camera=free` measures Free).
+
+Cost (B241): the main thread poses, packs and keeps books; the Burst job does the rest. A renderer's bones are read
+once a frame for all of its cloth surfaces (`ClothFallback.PoseShared`, `BoneFrame`); the job writes the atlas texels
+of every surface it steps (`ClothFallbackJob.Task.Texels`, one `NativeArray` copy a surface into `ClothView`'s atlas);
+and the job is scheduled before the effects' work of the frame and completed after it (`ClothFallbackJob.Pack`,
+`Schedule`, `Complete`; `EffectsRuntime.LateUpdate` calls `ClothView.CompleteStep`), so the main thread pays only
+for what is left of the step when it comes back. Far from the drawing camera (`ClothFallback.FarNow`: the body would
+be under 80 pixels high on that camera; back to full rate at 104) a character's cloth steps every other frame, over
+both frames' game time (`FarStep`, one sub-step). The frame between (`FarHold`) does not move the surface's state:
+the job draws the cloth at this frame's pins, each free slot its state's ahead by the frame's time at the state's
+velocity (`Task.Lag`), with a sub-step's constraint passes over those places (edges, tethers, the body's capsules),
+and tests its pins for a warp as a step's. That frame is measured as drawn and counts in the accuracy sample. Drawn
+as it came, without the constraints, a pin moving fast left edges at 4-9x on the kino07 orbit (the B241 review;
+the steps draw 1.5-1.8x). So the cloth never steps at a visible 30 Hz and does not trail its pins, which are drawn
+as skinned now. The step back near covers the time the held frames owed, in full sub-steps (`LeaveFar`). A forced
+or off-screen character is never far; `--no-cloth-far` and `--cloth-far=all` are for A/B runs.
+A surface that began again (a cut, a first frame, a warp, a non-finite step) is known from the step's own report
+(`ClothFallbackJob.Result.Started`), never from its kind: `ClothView.CompleteStep` counts starts, slip and the pins'
+speed from it. Two surfaces of one renderer share a bone frame only over one skeleton, the same bones and bind poses
+(`ClothFallback.SameSkeleton`). `--cloth-job=run|abab` steps on the main thread instead (a check of what the
+workers save).
 
 ## Recreated effects (the replacement seam)
 

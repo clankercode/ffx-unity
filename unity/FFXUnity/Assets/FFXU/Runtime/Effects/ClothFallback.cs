@@ -119,6 +119,115 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal static float PinJumpBind(float gameDt) =>
             gameDt > 0f ? Math.Max(PinJumpMinBind, MaxPinSpeedBind * gameDt) : TeleportBind;
+        // ---- far characters (lane B241) -------------------------------------------------------------------------------
+        /// <summary>
+        /// Lane B241: a character small on the drawing camera's screen steps its cloth every <see cref="FarStep"/> seconds of
+        /// game time, in substeps of at most that long (the game's own cloth steps at 30 Hz), instead of every frame in
+        /// substeps of <see cref="MaxSubstep"/>: half the solver's passes, and half the frames with a surface's work.
+        /// Between its steps the cloth is drawn ahead of the last one, at that step's velocity, so it moves every frame:
+        /// never a 30 Hz step (the owner's rule for all 3D animation). Near the camera nothing changes:
+        /// a character steps at half rate only once its body is under <see cref="FarPixels"/> high on screen, and every
+        /// frame again from <see cref="NearPixels"/>. <c>--no-cloth-far</c>: never; <c>--cloth-far=all</c> (checks): always.
+        /// </summary>
+        internal const float FarStep = 1f / 30f;
+        /// <summary>Height of a character's body on screen, in pixels, under which its cloth steps at half rate.</summary>
+        internal const float FarPixels = 80f;
+        /// <summary>... and over which it steps every frame again (the gap keeps a character at the edge from switching every frame).</summary>
+        internal const float NearPixels = 104f;
+        /// <summary>A character's height in bind units (a party member is 16-22): what <see cref="FarPixels"/> measures.</summary>
+        internal const float BodyBind = 20f;
+
+        /// <summary><c>--no-cloth-far</c>: every character steps every frame, as before the lane (an A/B run).</summary>
+        internal static readonly bool FarOff = GameSettings.Flag("no-cloth-far");
+        /// <summary><c>--cloth-far=all</c> (checks): every character steps at half rate, near ones and forced ones too.</summary>
+        internal static readonly bool FarAll = GameSettings.Arg("cloth-far") == "all";
+
+        /// <summary>
+        /// Lane B241: whether a character's cloth steps at half rate this frame. <paramref name="pixels"/> is the height
+        /// of its body on the drawing camera's screen (<see cref="BodyPixels"/>; infinite without a camera: never far) and
+        /// <paramref name="far"/> whether it did last frame: it starts under <see cref="FarPixels"/> and stops at
+        /// <see cref="NearPixels"/>.
+        /// </summary>
+        internal static bool FarNow(bool far, float pixels) =>
+            FarAll || (!FarOff && pixels < (far ? NearPixels : FarPixels));
+
+        /// <summary>
+        /// The height in pixels of a body <paramref name="bodyWorld"/> world units tall at <paramref name="distance"/> from
+        /// a camera whose half vertical field of view has the tangent <paramref name="tanHalfFov"/>, on a screen
+        /// <paramref name="height"/> pixels high. Infinite without a camera or at no distance.
+        /// </summary>
+        internal static float BodyPixels(float bodyWorld, float distance, float tanHalfFov, float height) =>
+            distance > 1e-4f && tanHalfFov > 1e-6f && height > 0f && bodyWorld > 0f
+                ? bodyWorld * (0.5f * height) / (distance * tanHalfFov) : float.PositiveInfinity;
+
+        /// <summary>What a cloth surface does in a frame (lane B241; <see cref="StepKindOf"/>).</summary>
+        internal enum StepKind
+        {
+            /// <summary>Steps this frame's game time, substeps of <see cref="MaxSubstep"/> (near the camera; a cut, a first frame, a warp).</summary>
+            Full = 0,
+            /// <summary>A far character's step: the game time since its last one (<see cref="FarStep"/> at least), substeps of <see cref="FarStep"/>.</summary>
+            FarStep = 1,
+            /// <summary>A far character's frame between two steps: its state does not move; the cloth is drawn at this frame's pins, its free slots ahead of their last step's places, kept to a step's constraints.</summary>
+            FarHold = 2,
+            /// <summary>Back near: the step the held frames owed (a far step's time, in substeps of <see cref="MaxSubstep"/>); then every frame again.</summary>
+            LeaveFar = 3,
+            /// <summary>A character just became far: a full step, then its steps space out.</summary>
+            EnterFar = 4,
+        }
+
+        /// <summary>
+        /// Lane B241: what a surface does this frame. A surface that starts again (<paramref name="start"/>: a cut, a first
+        /// frame, a missed frame, a warp) always takes a full step. A far character (<paramref name="far"/>) steps when this
+        /// frame's <paramref name="dt"/> of game time brings it to <see cref="FarStep"/> since its last step, and is held
+        /// between; a character no longer far takes the step those frames owed, as a far one does, and is near from then on.
+        /// </summary>
+        internal static StepKind StepKindOf(State st, bool start, bool far, float dt)
+        {
+            if (start) return StepKind.Full;
+            if (far) return !st.Far ? StepKind.EnterFar : st.FarClock + dt >= FarStep - 1e-5f ? StepKind.FarStep : StepKind.FarHold;
+            return st.Far ? StepKind.LeaveFar : StepKind.Full;
+        }
+
+        /// <summary>
+        /// The game time the surface's step simulates this frame: this frame's, or for a far step (and the one back near,
+        /// which owes the same) the time since its last step ended. The frames held in between carry none.
+        /// </summary>
+        internal static float StepTime(State st, StepKind kind, float dt) =>
+            kind == StepKind.FarStep || kind == StepKind.LeaveFar ? st.FarClock + dt : dt;
+
+        /// <summary>
+        /// Lane B241: on a held frame, the seconds between the surface's state (the end of its last step) and the end of
+        /// this frame: the cloth is drawn that far ahead of the state, at the state's velocity. 0 on any frame that steps.
+        /// </summary>
+        internal static float LagAt(State st, StepKind kind, float dt) => kind == StepKind.FarHold ? st.FarClock + dt : 0f;
+
+        /// <summary>
+        /// Lane B241: the surface's far bookkeeping after its step of this frame ran (the job copied its new state back).
+        /// Entering far is a full step of this frame's time; the next frame is held and the ones after step every other.
+        /// One that began again leaves far mode (the next frame enters afresh).
+        /// </summary>
+        internal static void StepRan(State st, StepKind kind, float dt, bool began)
+        {
+            switch (kind)
+            {
+                case StepKind.EnterFar:
+                    st.Far = !began;
+                    st.FarClock = 0f;
+                    break;
+                case StepKind.FarStep:
+                    st.FarClock = 0f;
+                    if (began) st.Far = false;
+                    break;
+                case StepKind.LeaveFar:
+                    st.Far = false;
+                    st.FarClock = 0f;
+                    break;
+                case StepKind.FarHold:
+                    st.FarClock += dt;
+                    break;
+            }
+        }
+
         /// <summary>
         /// Edges shorter than this (bind units) are left out of the stretch measure (the solver keeps them): welded pairs
         /// (some meshes join two vertices at one point, and a 0.003-unit gap there read as 1000×) and near-welds (c106
@@ -640,6 +749,8 @@ namespace FFXU.Runtime.Effects
             public Vector3[] Skin = Array.Empty<Vector3>(), SkinPrev = Array.Empty<Vector3>();
             public Matrix4x4[] SkinM = Array.Empty<Matrix4x4>();
             public int[] SkinBones = Array.Empty<int>();
+            /// <summary>Lane B241: the bones of the renderer as read this frame, shared with its other cloth surfaces (null: none, as a rigid surface or a state built without <see cref="Prepare"/>).</summary>
+            public BoneFrame? Frame;
             public Vector3[] CapA = Array.Empty<Vector3>(), CapB = Array.Empty<Vector3>();
             public float[] CapR = Array.Empty<float>();
             public int CapCount;
@@ -648,6 +759,13 @@ namespace FFXU.Runtime.Effects
             /// <summary>Skipped last update: off screen (ClothView); the next stepped frame starts again.</summary>
             public bool OffScreen;
             public int LastFrame = int.MinValue;
+            /// <summary>
+            /// Lane B241: steps at half rate (a far character: <see cref="FarStep"/>). <see cref="FarClock"/> is the game time
+            /// held since its last far step ended; a held frame draws the cloth that far and this frame's own time ahead of it.
+            /// </summary>
+            public bool Far;
+            /// <summary>Lane B241: the game time held since its last far step ended.</summary>
+            public float FarClock;
             // the game's own last texels of this surface (prev, cur): to start from where the game left it, and to blend
             // back into the game's cloth (the hand-off) when it simulates the surface again
             public Vector4[] GamePrev = Array.Empty<Vector4>(), GameCur = Array.Empty<Vector4>();
@@ -834,6 +952,7 @@ namespace FFXU.Runtime.Effects
                 st.Rigid = renderer.transform;
             }
             st.Capsules = st.Bones != null ? BodyOf(mesh, renderer, modelCloth) : Array.Empty<Capsule>();
+            st.Frame = SharedFrame(st, renderer, modelCloth);
             Allocate(st);
             st.Broken = false;
             return st;
@@ -919,6 +1038,8 @@ namespace FFXU.Runtime.Effects
             st.X = new Vector3[n]; st.V = new Vector3[n]; st.P = new Vector3[n];
             st.Skin = new Vector3[n]; st.SkinPrev = new Vector3[n]; st.Offset = new Vector3[n];
             st.HasSkinPrev = false;
+            st.Far = false;
+            st.FarClock = 0f;
             // the bones the slots and the capsules ride on
             var used = new HashSet<int>(t.Bones);
             foreach (var c in st.Capsules) used.Add(c.Bone);
@@ -954,15 +1075,109 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// The Burst step's half of <see cref="SkinNow"/>: the skin matrices, scale and capsules of this frame, without
-        /// skinning the slots (the job does). False when the surface has no usable skin.
+        /// Lane B241: the bones of one renderer as drawn this frame, shared by every cloth surface the renderer drives.
+        /// The first surface to ask for a bone reads it (<c>localToWorldMatrix</c> × its bind pose) into <see cref="M"/>;
+        /// the others take the matrix. <see cref="CapA"/>/<see cref="CapB"/> are the capsules' ends likewise (all the
+        /// renderer's cloth surfaces fit the same capsules). A stamp per entry says which pose pass filled it.
+        /// </summary>
+        internal sealed class BoneFrame
+        {
+            public Transform[] Bones = Array.Empty<Transform>();
+            public Matrix4x4[] Bindposes = Array.Empty<Matrix4x4>();
+            public Matrix4x4[] M = Array.Empty<Matrix4x4>();
+            public Vector3[] CapA = Array.Empty<Vector3>(), CapB = Array.Empty<Vector3>();
+            public int[] Stamp = Array.Empty<int>(), CapStamp = Array.Empty<int>();
+        }
+
+        /// <summary>Number of the last pose pass (<see cref="Pose"/>): a frame entry filled in another pass is stale.</summary>
+        private static int _poseSerial;
+        /// <summary>For the checks: skin matrices read from a bone since the last reset (a shared read counts once).</summary>
+        internal static int BoneReads;
+
+        /// <summary>
+        /// The frame the surfaces of <paramref name="renderer"/> share: another binding's, when it has one over the same
+        /// skeleton (<see cref="SameSkeleton"/>; review B241: a surface whose bones or bind poses are not a frame's, after
+        /// the renderer's mesh was swapped in place or its bones changed, takes a frame of its own, so a shared matrix is
+        /// always the one the surface would have read itself); else a new one sized for this surface's bones and capsules.
+        /// Null for a rigid surface.
+        /// </summary>
+        internal static BoneFrame? SharedFrame(State st, Renderer renderer, List<ClothView.Binding> modelCloth)
+        {
+            if (st.Bones == null || st.Bindposes == null) return null;
+            BoneFrame? frame = null;
+            foreach (var other in modelCloth)
+                if (other.Fallback is { Frame: { } f } && other.Renderer == renderer && SameSkeleton(f, st)) { frame = f; break; }
+            if (frame == null) frame = new BoneFrame { Bones = st.Bones, Bindposes = st.Bindposes };
+            int bones = frame.Bones.Length, caps = Math.Max(frame.CapStamp.Length, st.Capsules.Length);
+            if (frame.M.Length < bones) { Array.Resize(ref frame.M, bones); Array.Resize(ref frame.Stamp, bones); }
+            if (frame.CapStamp.Length < caps)
+            {
+                Array.Resize(ref frame.CapA, caps); Array.Resize(ref frame.CapB, caps); Array.Resize(ref frame.CapStamp, caps);
+            }
+            return frame;
+        }
+
+        /// <summary>
+        /// True when the frame is this surface's skeleton: the same bones in the same order, and the same bind poses (a
+        /// renderer's, as read twice; the bind poses of another mesh on it, swapped in place, are not).
+        /// </summary>
+        private static bool SameSkeleton(BoneFrame frame, State st)
+        {
+            var bones = st.Bones!;
+            var bind = st.Bindposes!;
+            if (frame.Bones.Length != bones.Length || frame.Bindposes.Length != bind.Length) return false;
+            for (int i = 0; i < bones.Length; i++)
+                if (frame.Bones[i] != bones[i] || !frame.Bindposes[i].Equals(bind[i])) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// The Burst step's half of <see cref="SkinNow"/> for one surface: the skin matrices, scale and capsules of this
+        /// frame, without skinning the slots (the job does). False when the surface has no usable skin.
         /// </summary>
         internal static bool PoseNow(State st)
+        {
+            Pose(st, ++_poseSerial);
+            return HasScale(st);
+        }
+
+        /// <summary>
+        /// Lane B241: <see cref="PoseNow"/> for every surface of <paramref name="batch"/> with one read of each renderer's
+        /// bones (<see cref="BoneFrame"/>): in one pass a bone is read for the first surface that uses it and shared with
+        /// the rest. A surface without a usable scale is left for the caller to skip (<see cref="HasScale"/>).
+        /// </summary>
+        internal static void PoseShared(List<State> batch)
+        {
+            int serial = ++_poseSerial;
+            for (int k = 0; k < batch.Count; k++) Pose(batch[k], serial);
+        }
+
+        /// <summary>True when <see cref="Pose"/> found a usable scale for the surface (it can be stepped).</summary>
+        internal static bool HasScale(State st) => st.Scale > 1e-6f && float.IsFinite(st.Scale);
+
+        private static void Pose(State st, int serial)
         {
             var t = st.Topo!;
             if (st.Bones != null && st.Bindposes != null)
             {
-                SkinMatrices(st);
+                var frame = st.Frame;
+                if (frame != null)
+                {
+                    // the shared read: a bone this pass has not read yet is read here, for every surface of the renderer
+                    foreach (int b in st.SkinBones)
+                    {
+                        if ((uint)b >= (uint)frame.Bones.Length) continue;
+                        if (frame.Stamp[b] != serial)
+                        {
+                            var bone = frame.Bones[b];
+                            frame.M[b] = bone != null ? bone.localToWorldMatrix * frame.Bindposes[b] : Matrix4x4.identity;
+                            frame.Stamp[b] = serial;
+                            BoneReads++;
+                        }
+                        st.SkinM[b] = frame.M[b];
+                    }
+                }
+                else SkinMatrices(st);
                 float scale = 0f;
                 int k = 0;
                 for (int i = 0; i < t.Count && k < 4; i++)
@@ -975,7 +1190,35 @@ namespace FFXU.Runtime.Effects
                     k++;
                 }
                 st.Scale = k > 0 ? scale / k : 1f;
-                SkinCapsules(st);
+                // the capsules' ends: once a renderer a pass, as the bones
+                var caps = st.Capsules;
+                st.CapCount = 0;
+                for (int c = 0; c < caps.Length; c++)
+                {
+                    if (st.CapsuleRadius[c] <= 0f) continue;
+                    Vector3 a, b;
+                    if (frame != null && c < frame.CapStamp.Length)
+                    {
+                        if (frame.CapStamp[c] != serial)
+                        {
+                            var m = frame.M[caps[c].Bone];
+                            frame.CapA[c] = m.MultiplyPoint3x4(caps[c].A);
+                            frame.CapB[c] = m.MultiplyPoint3x4(caps[c].B);
+                            frame.CapStamp[c] = serial;
+                        }
+                        a = frame.CapA[c]; b = frame.CapB[c];
+                    }
+                    else
+                    {
+                        var m = st.SkinM[caps[c].Bone];
+                        a = m.MultiplyPoint3x4(caps[c].A);
+                        b = m.MultiplyPoint3x4(caps[c].B);
+                    }
+                    st.CapA[st.CapCount] = a;
+                    st.CapB[st.CapCount] = b;
+                    st.CapR[st.CapCount] = st.CapsuleRadius[c] * st.Scale;
+                    st.CapCount++;
+                }
             }
             else if (st.Rigid != null)
             {
@@ -985,8 +1228,11 @@ namespace FFXU.Runtime.Effects
                 st.Scale = new Vector3(m.m00, m.m10, m.m20).magnitude;
                 st.CapCount = 0;
             }
-            else return false;
-            return st.Scale > 1e-6f && float.IsFinite(st.Scale);
+            else
+            {
+                st.Scale = 0f;
+                st.CapCount = 0;
+            }
         }
 
         private static void SkinMatrices(State st)
@@ -996,20 +1242,7 @@ namespace FFXU.Runtime.Effects
                 if ((uint)b >= (uint)st.Bones!.Length) continue;
                 var bone = st.Bones[b];
                 st.SkinM[b] = bone != null ? bone.localToWorldMatrix * st.Bindposes![b] : Matrix4x4.identity;
-            }
-        }
-
-        private static void SkinCapsules(State st)
-        {
-            st.CapCount = 0;
-            for (int c = 0; c < st.Capsules.Length; c++)
-            {
-                if (st.CapsuleRadius[c] <= 0f) continue;
-                var m = st.SkinM[st.Capsules[c].Bone];
-                st.CapA[st.CapCount] = m.MultiplyPoint3x4(st.Capsules[c].A);
-                st.CapB[st.CapCount] = m.MultiplyPoint3x4(st.Capsules[c].B);
-                st.CapR[st.CapCount] = st.CapsuleRadius[c] * st.Scale;
-                st.CapCount++;
+                BoneReads++;
             }
         }
 
@@ -1343,7 +1576,11 @@ namespace FFXU.Runtime.Effects
             return true;
         }
 
-        /// <summary>Writes the surface's slots into the atlas at <paramref name="at"/>: free slots at their place (weight 1), pins skinned (0).</summary>
+        /// <summary>
+        /// Writes the surface's slots into the atlas at <paramref name="at"/>: free slots at their place (weight 1), pins
+        /// skinned (0). The managed twin of the step job's texel write (<see cref="ClothFallbackJob"/> does it in Burst
+        /// for the game, lane B241; an EditMode test keeps the two equal); a slot with no mesh vertex draws skinned.
+        /// </summary>
         internal static void Write(State st, Vector4[] texels, int at)
         {
             var t = st.Topo!;

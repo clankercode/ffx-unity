@@ -54,7 +54,31 @@ namespace FFXU.Runtime.Effects
             if (host?.Game == null || world == null || s == null || world.MapLevel != s.World.Level) { EffectDrawView.SetBlendWeight(1); return; }
             long alloc = AllocCounter.TotalBytes();
             long start = Stopwatch.GetTimestamp();
-            _remaster.Poll(host.Game, s); // first: a taken event's classic draws are skipped
+            long clothAlloc = AllocCounter.TotalBytes();
+            int actorRev = world.ActorClothRevision;
+            int lookRev = Looks.LiveLook.Revision;
+            int detailRev = Looks.ModelDetail.ModelDetailSettings.Revision;
+            bool ownCamera = GameStateView.OwnCamera;
+            bool clothRebuild = ClothView.NeedsRebuild(
+                _pending, world.ModelsPending,
+                _models, world.Posed.Models,
+                _clothActorRev, actorRev,
+                _clothLookRev, lookRev,
+                _clothDetailRev, detailRev,
+                _clothOwnCamera, ownCamera);
+            // lane B241: the cloth's step is scheduled first and completed after the effects' work: its Burst job runs on
+            // the job system's workers meanwhile, so the main thread pays its pack and its tail, not its waiting. Nothing
+            // between reads a cloth surface (the self-tests tick after the completion).
+            long cloth0 = Stopwatch.GetTimestamp();
+            bool stepped = Cloth.Tick(host.Game, view, world, clothRebuild);
+            long cloth1 = Stopwatch.GetTimestamp();
+            if (stepped)
+            {
+                _pending = world.ModelsPending; _models = world.Posed.Models;
+                _clothActorRev = actorRev; _clothLookRev = lookRev; _clothDetailRev = detailRev;
+                _clothOwnCamera = ownCamera;
+            }
+            _remaster.Poll(host.Game, s); // first among the effects: a taken event's classic draws are skipped
             Draw.Tick(host.Game, s, view.Decoded, world.TextureRequests, view.Cut ? 1 : view.Alpha, RunningSpeedNow.Of(host.Game), view.Span);
             Draw.SetBlendWeight();
             _remaster.Tick(host, world, s);
@@ -71,29 +95,14 @@ namespace FFXU.Runtime.Effects
                 Effects.Tick(s);
             }
             long mid = Stopwatch.GetTimestamp();
-            long clothAlloc = AllocCounter.TotalBytes();
-            int actorRev = world.ActorClothRevision;
-            int lookRev = Looks.LiveLook.Revision;
-            int detailRev = Looks.ModelDetail.ModelDetailSettings.Revision;
-            bool ownCamera = GameStateView.OwnCamera;
-            bool clothRebuild = ClothView.NeedsRebuild(
-                _pending, world.ModelsPending,
-                _models, world.Posed.Models,
-                _clothActorRev, actorRev,
-                _clothLookRev, lookRev,
-                _clothDetailRev, detailRev,
-                _clothOwnCamera, ownCamera);
-            if (Cloth.Tick(host.Game, view, world, clothRebuild))
-            {
-                _pending = world.ModelsPending; _models = world.Posed.Models;
-                _clothActorRev = actorRev; _clothLookRev = lookRev; _clothDetailRev = detailRev;
-                _clothOwnCamera = ownCamera;
-            }
+            Cloth.CompleteStep();
             long end = Stopwatch.GetTimestamp();
             ClothAllocatedBytes = AllocCounter.Since(clothAlloc);
             AllocatedBytes = AllocCounter.Since(alloc);
-            EffectCpu.Add((float)((mid-start)/(double)Stopwatch.Frequency));
-            ClothCpu.Add((float)((end-mid)/(double)Stopwatch.Frequency));
+            // the cloth's own time is ClothCpu alone (its two parts), not counted as effects
+            double hz = (double)Stopwatch.Frequency;
+            EffectCpu.Add((float)((mid - start - (cloth1 - cloth0)) / hz));
+            ClothCpu.Add((float)((cloth1 - cloth0 + end - mid) / hz));
             _test?.Tick(host, world);
         }
         // lane B27: ClassicEffect's _ffx_fx_t is a global (Unity's unset default is 0) and only LateUpdate sets it: a

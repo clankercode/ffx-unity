@@ -595,7 +595,10 @@ namespace FFXU.Runtime
                     ClothFallback.Enabled = on;
                     yield return Seconds(1.5, $"cost {name}: warm");
                     var main = new List<double>(4096); var render = new List<double>(4096); var gpu = new List<double>(4096);
-                    var cloth = new List<double>(4096); var gc = new List<double>(4096); var fxGc = new List<double>(4096); var clothGc = new List<double>(4096);
+                    var cloth = new List<double>(4096);
+                    // lane B241: the cloth tick's parts (ClothView's stamps of the frame)
+                    var clothPose = new List<double>(4096); var clothJob = new List<double>(4096); var clothWait = new List<double>(4096);
+                    var clothWrite = new List<double>(4096); var clothUpload = new List<double>(4096); var gc = new List<double>(4096); var fxGc = new List<double>(4096); var clothGc = new List<double>(4096);
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
                     double start = Time.realtimeSinceStartupAsDouble;
                     while (Time.realtimeSinceStartupAsDouble < end)
@@ -610,6 +613,8 @@ namespace FFXU.Runtime
                         double g = gpuRec.Valid && gpuRec.Count > 0 && gpuRec.LastValue > 0 ? gpuRec.LastValue * 1e-6 : -1;
                         if (g > 0) gpu.Add(g);
                         cloth.Add(EffectsRuntime.Instance!.ClothCpu.Last);
+                        clothPose.Add(ClothView.FallbackPoseMs); clothJob.Add(ClothView.FallbackJobMs); clothWait.Add(ClothView.FallbackWaitMs);
+                        clothWrite.Add(ClothView.FallbackWriteMs); clothUpload.Add(ClothView.UploadMs);
                         if (gcRec.Valid && gcRec.Count > 0) gc.Add(gcRec.LastValue);
                         long fxBytes = EffectsRuntime.Instance!.AllocatedBytes; // effects + cloth tick only, -1 = not measurable
                         if (fxBytes >= 0) fxGc.Add(fxBytes);
@@ -617,6 +622,11 @@ namespace FFXU.Runtime
                         if (clothBytes >= 0) clothGc.Add(clothBytes);
                         Progress($"cost {name}");
                     }
+                    // lane B241: the tick's parts, so a cost is read as its cause
+                    Log(FormattableString.Invariant(
+                        $"cloth split {name}: posed {Stat(clothPose)}, job on the main thread {Stat(clothJob)}, waiting for the workers {Stat(clothWait)}"));
+                    Log(FormattableString.Invariant(
+                        $"cloth split {name}: bookkeeping {Stat(clothWrite)}, atlas upload {Stat(clothUpload)}; {Cloth.FallbackShown.Surfaces} surfaces, far {ClothView.FallbackFar}, held {ClothView.FallbackFarHeld}"));
                     Log(FormattableString.Invariant(
                         $"cost {name} ({camera} camera, {party.Count} party, {Cloth.FallbackShown.Surfaces} C# surfaces, {Cloth.FallbackShown.Slots} free slots, {main.Count} frames, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}): ") +
                         $"main work {Stat(main)}, render {Stat(render)}, gpu {Stat(gpu)}, cloth tick {Stat(cloth)}, GC bytes/frame {Bytes(gc)}, effects+cloth tick GC bytes/frame {Bytes(fxGc)}, cloth tick GC bytes/frame {Bytes(clothGc)}");
