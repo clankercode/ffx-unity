@@ -217,7 +217,7 @@ namespace FFXU.Runtime.SelfTests
         private static IEnumerator Exit(bool ok)
         {
             yield return new WaitForSecondsRealtime(1.5f); // the last pictures are written on worker threads
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

@@ -321,7 +321,7 @@ namespace FFXU.Runtime
             _done = true;
             GameHost.Instance?.Capture(this, false);
             Debug.Log($"ffx selftest: {(success ? "PASS" : "FAIL")} (save books: {note})");
-            Application.Quit(success ? 0 : 1);
+            SelfTestExit.Quit(success ? 0 : 1);
         }
     }
 }

@@ -155,7 +155,7 @@ namespace FFXU.Runtime
             }
             Say(summary);
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (look-switch-mesh: {summary})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private static bool FieldReady()

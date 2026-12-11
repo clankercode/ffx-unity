@@ -56,7 +56,7 @@ namespace FFXU.Runtime
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} ({(_devsave ? "selftest-devsave" : "selftest")}: {why})";
             if (ok) Debug.Log(line);
             else Debug.LogError(line);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

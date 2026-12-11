@@ -428,7 +428,7 @@ namespace FFXU.Runtime.UI.Battle
             BattleEndView.SuppressBackdrop = false;
             PcMenuBackdrop.Settings.Mode = _savedMode;
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({reason})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

@@ -946,7 +946,7 @@ namespace FFXU.Runtime.Looks.Water
             }
             if (_dir != null) File.WriteAllText(Path.Combine(_dir, "report.txt"), _report.ToString());
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (water: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

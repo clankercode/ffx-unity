@@ -244,7 +244,7 @@ namespace FFXU.Runtime
                     yield return null;
                 _clip.Close();
             }
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         /// <summary>Every rendered frame of an entry as a JPEG, with the update it shows (lane R5's writer).</summary>

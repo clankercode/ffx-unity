@@ -597,7 +597,7 @@ namespace FFXU.Modding
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1.5f);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

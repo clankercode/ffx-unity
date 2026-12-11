@@ -1169,7 +1169,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             Debug.Log(ok ? $"ffx click-move PASS: {message}" : $"ffx click-move FAIL: {message}");
             if (!ok) Debug.LogError($"ffx click-move FAIL: {message}");
 #if !UNITY_EDITOR
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
 #endif
         }
 

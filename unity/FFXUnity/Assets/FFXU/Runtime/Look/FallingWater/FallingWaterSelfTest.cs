@@ -474,7 +474,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             if (FallingWaterRuntime.Instance is { } r) r.Override = null;
             if (_dir != null) File.WriteAllText(Path.Combine(_dir, "report.txt"), _report.ToString());
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (falling-water: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

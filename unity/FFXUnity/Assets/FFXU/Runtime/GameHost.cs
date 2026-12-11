@@ -440,7 +440,7 @@ namespace FFXU.Runtime
         {
             Fail($"--loadpack: {why}");
 #if !UNITY_EDITOR
-            Application.Quit(1);
+            SelfTestExit.Quit(1);
 #endif
             return false;
         }

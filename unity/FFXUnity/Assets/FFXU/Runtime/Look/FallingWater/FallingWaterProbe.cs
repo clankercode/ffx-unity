@@ -209,7 +209,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             File.WriteAllText(Path.Combine(_dir, "probe.txt"), _report.ToString());
             Debug.Log("ffx falling-water probe:\n" + _report);
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (falling-water probe: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

@@ -302,7 +302,7 @@ private bool _slowed, _done, _packWaitLogged, _packDrawn;
         {
             _done = true;
             Debug.Log($"ffx selftest: {(success ? "PASS" : "FAIL")} ({note})");
-            Application.Quit(success ? 0 : 1);
+            SelfTestExit.Quit(success ? 0 : 1);
         }
     }
 }

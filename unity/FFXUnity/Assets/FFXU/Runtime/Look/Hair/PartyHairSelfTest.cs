@@ -238,7 +238,7 @@ namespace FFXU.Runtime.Looks.Hair
             if (_finish) return;
             _finish = true;
             Debug.Log($"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-hair-cost: {detail})");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 
@@ -991,7 +991,7 @@ namespace FFXU.Runtime.Looks.Hair
             if (_finish) return;
             _finish = true;
             Debug.Log($"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-hair-roots: {detail})");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
 
 #if UNITY_EDITOR
