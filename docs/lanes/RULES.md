@@ -79,7 +79,8 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   installed and never rebuilds it, and `native.sh test` doesn't install one either (2026-12-04: a lane's player
   ran a plug-in hours older than its native tests). `tools/native.sh test` runs `ffx-unity-core`, `ffx-import`,
   and `ffx-state-cs` with `FFX_GAME_DIR` (from `tools/find-game.sh` when unset; fails if configured and missing;
-  summarizes skipped game-gated tests at the end). `install-unity` installs only the plug-in your own worktree's
+  summarizes skipped game-gated tests at the end), and `tools/native.sh clippy` lints those same three crates
+  (`--all-targets -- -D warnings`). `install-unity` installs only the plug-in your own worktree's
   last `build` produced (kept in `.build/native/`, with the commit it was built at), never the shared Cargo
   target's, which holds whichever lane built last; it refuses if your worktree hasn't built one. Cargo can't
   tell checkouts apart in the shared target (same fingerprint, freshness by file time), so `native.sh` makes
