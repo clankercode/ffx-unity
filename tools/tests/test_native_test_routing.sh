@@ -226,11 +226,22 @@ FFX_GAME_DIR="$tmp/missing-game" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="" STUB
     echo "case 8b: status=$status err=$err events=$events"; exit 1;
 }
 
-# 9. Failing cargo test exit code is never hidden by the skip summary.
+# 9. Failing cargo test exit code is never hidden by the skip summary, and EXIT cleanup still runs build_lock_exit.
 FFX_GAME_DIR="" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="t::one\n" STUB_CARGO_EXIT=101 run_native test
 [[ $status -eq 101 ]] || { echo "case 9: expected 101, got $status"; exit 1; }
 [[ "$out" == *"native test: 1 game-gated tests skipped: no game folder"* ]] || {
     echo "case 9: summary missing on failure: $out"; exit 1;
 }
+[[ "$events" == *"build_lock_exit"* ]] || { echo "case 9: build_lock_exit was clobbered: $events"; exit 1; }
+[[ ! -e "$(cat "$STUB_SKIPS_PATH")" ]] || { echo "case 9: skips file leaked"; exit 1; }
+
+# 10. Verify EXIT trap removes the skip file even if native.sh aborts before reaching its trailing rm -f.
+rm -f "$fake/tools/native.sh"
+sed 's/rm -f -- "\$skips"/:/' "$repo/tools/native.sh" > "$fake/tools/native.sh"
+chmod +x "$fake/tools/native.sh"
+FFX_GAME_DIR="" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="t::trap\n" STUB_CARGO_EXIT=0 run_native test
+[[ $status -eq 0 ]] || { echo "case 10: status=$status err=$err"; exit 1; }
+[[ "$events" == *"build_lock_exit"* ]] || { echo "case 10: build_lock_exit did not run: $events"; exit 1; }
+[[ ! -e "$(cat "$STUB_SKIPS_PATH")" ]] || { echo "case 10: EXIT trap did not clean up skips file"; exit 1; }
 
 printf 'native.sh test routing: PASS\n'
