@@ -33,7 +33,8 @@ int32_t ffxu_request_movie_skip(ffxu_game *g, uint32_t player, uint32_t seq);
 /* Import a stock WebM by basename into the initialized classic cache: the UTF-8
  * path's length, or -1 with the reason in buf. Every stock movie read is
  * registered by its file (lane B229): never two reads of one file at a time. A
- * read of a file another read is still copying waits for that one to end. */
+ * read of a file another read is still copying waits up to 30 s (lane B234) for
+ * that one to end, or fails with -1 ("timed out waiting for another read: ..."). */
 int32_t ffxu_import_movie(const char *name, char *buf, uint32_t cap);
 /* Lane B226. As ffxu_import_movie, a read the player watches by its own number
  * `ask` (never 0). A movie another read, watched or not, is still copying fails

@@ -173,8 +173,9 @@ namespace FFXU.Interop
         /// <see cref="MovieEvent"/>); a request never applies to a later movie on the same player.</summary>
         public bool RequestMovieSkip(uint player, uint seq) => ffxu_request_movie_skip(_game, player, seq) != 0;
         /// <summary>Extracts a stock movie to the classic cache on a worker; the task faults with the native
-        /// reason (library not open, invalid name, not in the archive, cache not writable). Never two reads of one
-        /// file at a time (lane B229): a read of a file another read is still copying waits for that one to end.</summary>
+        /// reason (library not open, invalid name, not in the archive, cache not writable, or timed out waiting for
+        /// another read). Never two reads of one file at a time (lane B229): a read of a file another read is still
+        /// copying waits up to 30 s (lane B234) for that one to end.</summary>
         public System.Threading.Tasks.Task<string> ImportMovie(string name) => System.Threading.Tasks.Task.Run(
             () => ImportMovieNow(name));
         /// <summary><see cref="ImportMovie"/>'s work on the calling thread (lane B223: the movie view times the wait for

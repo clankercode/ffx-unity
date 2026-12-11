@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use ffx_import::{Importer, Pixels};
 
@@ -259,6 +260,17 @@ struct MovieReads {
 
 /// The watched asks kept once ended (their last count stays readable).
 const WATCHED_KEPT: usize = 16;
+
+/// Maximum time an unwatched stock movie read ([`Classic::import_movie`]) waits
+/// for another read of the same file to finish before giving up (lane B234).
+///
+/// The largest stock movie in `FFX_Data.vbf` is `end_jp.webm` (618.26 MiB,
+/// 9,893 blocks, 7,784 compressed): 1.31 s read+decompress on NVMe, ~20 s on a
+/// slow spinning disk (read + cache write); B226's slowest simulated read was
+/// 6 s (`--movie-slow-import=6`) and C# self-test callers time out at 60 s.
+/// 30 s leaves ample margin for a slow disk on the largest movie while failing
+/// cleanly well before C# callers give up.
+const UNWATCHED_MOVIE_WAIT: Duration = Duration::from_secs(30);
 
 impl MovieReads {
     /// A movie's name as the reads are told apart by: lower case, without `.webm`.
@@ -585,12 +597,14 @@ impl Classic {
 
     /// An original movie copied to the local classic cache; the game archive is read only.
     /// Never two reads of one file at a time (lane B229): a read of a file another
-    /// read is still copying waits for it to end, then goes on (as a rule the file
-    /// is in the cache by then).
+    /// read is still copying waits up to [`UNWATCHED_MOVIE_WAIT`] for it to end, then
+    /// goes on (as a rule the file is in the cache by then), or fails with a timeout
+    /// error if the holder does not finish in time (lane B234).
     ///
     /// # Errors
     /// Why not: the library is not open, the name is invalid, the archive
-    /// has no such movie, or the cache cannot be written.
+    /// has no such movie, the cache cannot be written, or another read of the
+    /// same file did not finish within [`UNWATCHED_MOVIE_WAIT`].
     pub fn import_movie(&self, name: &str) -> Result<PathBuf, String> {
         self.read_movie(0, name, None)
     }
@@ -682,10 +696,11 @@ impl Classic {
     /// time: every read going on is registered by its file ([`MovieReads::key`]).
     /// A second watched ask (`watched`: its number and what it tells) for a file
     /// another read is still copying is refused at once, as lane B226 made it; an
-    /// unwatched read waits for that read to end (woken whenever any read ends), then
-    /// goes on. The registry's mutex is held only while it is looked at, never while
-    /// `body` runs or the read waits. The read is counted until `body` is over, also
-    /// when it panics, and a watched one is marked ended by its number then.
+    /// unwatched read waits up to [`UNWATCHED_MOVIE_WAIT`] for that read to end
+    /// (woken whenever any read ends), then goes on or gives up (lane B234). The
+    /// registry's mutex is held only while it is looked at, never while `body` runs
+    /// or the read waits. The read is counted until `body` is over, also when it
+    /// panics, and a watched one is marked ended by its number then.
     fn reading_movie<T>(
         &self,
         name: &str,
@@ -693,26 +708,53 @@ impl Classic {
         watched: Option<&Arc<ffx_import::MovieRead>>,
         body: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
+        self.reading_movie_within(name, ask, watched, UNWATCHED_MOVIE_WAIT, || {}, body)
+    }
+
+    /// As [`Classic::reading_movie`], with an explicit wait bound for unwatched reads
+    /// (`wait_limit`) and a hook (`on_wait`) called once right before the first wait
+    /// while the registry mutex is still held (used by tests to synchronize without
+    /// sleeps).
+    fn reading_movie_within<T>(
+        &self,
+        name: &str,
+        ask: u64,
+        watched: Option<&Arc<ffx_import::MovieRead>>,
+        wait_limit: Duration,
+        mut on_wait: impl FnMut(),
+        body: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
         let movie = MovieReads::key(name);
-        let counting = loop {
+        let counting = {
             let mut movies = lock(&self.movies);
-            if movies.busy(&movie) {
+            let mut deadline: Option<Instant> = None;
+            loop {
+                if !movies.busy(&movie) {
+                    movies.register(&movie, ask, watched);
+                    break MovieReading {
+                        registry: &self.movies,
+                        ended: &self.movie_ended,
+                        movie,
+                        watched: watched.map(|read| (ask, read.clone())),
+                    };
+                }
                 if watched.is_some() {
                     return Err(format!("already being read: {movie}"));
                 }
-                movies = self
+                let until = *deadline.get_or_insert_with(|| {
+                    on_wait();
+                    Instant::now() + wait_limit
+                });
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(format!("timed out waiting for another read: {movie}"));
+                }
+                let (guard, _) = self
                     .movie_ended
-                    .wait(movies)
+                    .wait_timeout(movies, left)
                     .unwrap_or_else(PoisonError::into_inner);
-                continue;
+                movies = guard;
             }
-            movies.register(&movie, ask, watched);
-            break MovieReading {
-                registry: &self.movies,
-                ended: &self.movie_ended,
-                movie,
-                watched: watched.map(|read| (ask, read.clone())),
-            };
         };
         let result = body();
         drop(counting);
@@ -1268,7 +1310,6 @@ mod recent_tests {
 #[cfg(test)]
 mod movie_read_tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     /// On the player's game: a watched stock movie read tells its bytes while it goes on, a second ask for
     /// the same movie is refused while the first runs (never two reads of one file at a time), a read told to
@@ -1595,6 +1636,226 @@ mod movie_read_tests {
         let registry = lock(&classic.movies);
         assert!(!registry.busy("lci_us"), "the file is free");
         assert_eq!((registry.running, registry.most), (0, 1), "none runs, and never two did");
+    }
+
+    /// Lane B234: an unwatched wait gives up at its bound with a clear error even while
+    /// unrelated movie reads keep waking `movie_ended`, leaving the holder and registry intact.
+    #[test]
+    fn unwatched_wait_gives_up_at_the_bound() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        let classic = Arc::new(Classic::default());
+        let watch = Arc::new(ffx_import::MovieRead::default());
+        let held = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let waiter_in = Arc::new(Barrier::new(2));
+        let stop_noise = Arc::new(AtomicBool::new(false));
+        let bound = Duration::from_millis(80);
+
+        let holder = {
+            let (classic, watch, held, release) =
+                (classic.clone(), watch.clone(), held.clone(), release.clone());
+            std::thread::spawn(move || {
+                classic.reading_movie("lci_us", 1, Some(&watch), || {
+                    held.wait();
+                    release.wait();
+                    Ok(())
+                })
+            })
+        };
+        held.wait();
+
+        // Unrelated reads of another file keep calling `movie_ended.notify_all()`:
+        // the waiter's deadline must stay fixed rather than resetting on each wakeup.
+        let noise_ready = Arc::new(Barrier::new(2));
+        let noise = {
+            let (classic, stop_noise, noise_ready) =
+                (classic.clone(), stop_noise.clone(), noise_ready.clone());
+            std::thread::spawn(move || {
+                noise_ready.wait();
+                while !stop_noise.load(Relaxed) {
+                    let _ = classic.reading_movie("luca_480", 0, None, || Ok(()));
+                    std::thread::yield_now();
+                }
+            })
+        };
+        noise_ready.wait();
+
+        let waiter = {
+            let (classic, waiter_in) = (classic.clone(), waiter_in.clone());
+            std::thread::spawn(move || {
+                let mut wait_start = None;
+                let res = classic.reading_movie_within(
+                    "LCI_us.webm",
+                    0,
+                    None,
+                    bound,
+                    || {
+                        waiter_in.wait();
+                        wait_start = Some(Instant::now());
+                    },
+                    || -> Result<(), String> { panic!("timed-out waiter must not run its body") },
+                );
+                (res, wait_start.expect("wait hook ran").elapsed())
+            })
+        };
+        waiter_in.wait();
+
+        let (result, elapsed) = waiter.join().unwrap();
+        stop_noise.store(true, Relaxed);
+        noise.join().unwrap();
+
+        assert_eq!(
+            result,
+            Err("timed out waiting for another read: lci_us".to_string())
+        );
+        assert!(
+            elapsed >= bound,
+            "gave up before the bound: {elapsed:?} < {bound:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "did not give up promptly at the bound: {elapsed:?}"
+        );
+        assert!(classic.movie_read(1).going, "the holder is still running");
+        {
+            let registry = lock(&classic.movies);
+            assert!(registry.busy("lci_us"), "the holder still owns the file");
+            assert_eq!(registry.running, 1);
+        }
+
+        release.wait();
+        holder.join().unwrap().unwrap();
+        assert!(!classic.movie_read(1).going);
+        let registry = lock(&classic.movies);
+        assert!(!registry.busy("lci_us"));
+        assert_eq!(registry.running, 0);
+    }
+
+    /// Lane B234: an unwatched wait goes on as soon as the holder ends (nowhere near the
+    /// 30 s bound), and never two reads of the file run together.
+    #[test]
+    fn unwatched_wait_goes_on_as_soon_as_the_holder_ends() {
+        use std::sync::Barrier;
+
+        let classic = Arc::new(Classic::default());
+        let watch = Arc::new(ffx_import::MovieRead::default());
+        let held = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let waiter_in = Arc::new(Barrier::new(2));
+
+        let holder = {
+            let (classic, watch, held, release) =
+                (classic.clone(), watch.clone(), held.clone(), release.clone());
+            std::thread::spawn(move || {
+                classic.reading_movie("lci_us", 1, Some(&watch), || {
+                    held.wait();
+                    release.wait();
+                    Ok(())
+                })
+            })
+        };
+        held.wait();
+
+        let waiter = {
+            let (classic, waiter_in) = (classic.clone(), waiter_in.clone());
+            std::thread::spawn(move || {
+                classic.reading_movie_within(
+                    "LCI_us",
+                    0,
+                    None,
+                    UNWATCHED_MOVIE_WAIT,
+                    || {
+                        waiter_in.wait();
+                    },
+                    || Ok(42),
+                )
+            })
+        };
+        // `waiter_in` fires while the waiter holds `classic.movies`, right before
+        // `Condvar::wait_timeout` atomically unlocks it, so the holder's drop is
+        // guaranteed to run after the waiter is waiting.
+        waiter_in.wait();
+        let released_at = Instant::now();
+        release.wait();
+
+        holder.join().unwrap().unwrap();
+        assert_eq!(waiter.join().unwrap(), Ok(42));
+        assert!(
+            released_at.elapsed() < Duration::from_secs(2),
+            "waiter did not wake promptly after holder ended: {:?}",
+            released_at.elapsed()
+        );
+        let registry = lock(&classic.movies);
+        assert!(!registry.busy("lci_us"));
+        assert_eq!((registry.running, registry.most), (0, 1));
+    }
+
+    /// Lane B234: even when the registry mutex is poisoned and the holder panics in its body,
+    /// `MovieReading::drop` still frees the file and wakes the unwatched waiter through
+    /// `wait_timeout`.
+    #[test]
+    fn poisoning_still_frees_the_file_and_wakes_unwatched_waiter() {
+        use std::sync::Barrier;
+
+        let classic = Arc::new(Classic::default());
+        // Actually poison `classic.movies`.
+        let poisoner = {
+            let classic = classic.clone();
+            std::thread::spawn(move || {
+                let _guard = classic.movies.lock().unwrap();
+                std::panic::resume_unwind(Box::new("poison the movie registry"));
+            })
+        };
+        assert!(poisoner.join().is_err(), "poisoner panicked holding the mutex");
+        assert!(classic.movies.is_poisoned(), "registry mutex is poisoned");
+
+        let watch = Arc::new(ffx_import::MovieRead::default());
+        let held = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let waiter_in = Arc::new(Barrier::new(2));
+
+        let holder = {
+            let (classic, watch, held, release) =
+                (classic.clone(), watch.clone(), held.clone(), release.clone());
+            std::thread::spawn(move || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    classic.reading_movie("lci_us", 1, Some(&watch), || -> Result<(), String> {
+                        held.wait();
+                        release.wait();
+                        std::panic::resume_unwind(Box::new("panicking holder"))
+                    })
+                }))
+                .is_err()
+            })
+        };
+        held.wait();
+
+        let waiter = {
+            let (classic, waiter_in) = (classic.clone(), waiter_in.clone());
+            std::thread::spawn(move || {
+                classic.reading_movie_within(
+                    "LCI_us.webm",
+                    0,
+                    None,
+                    UNWATCHED_MOVIE_WAIT,
+                    || {
+                        waiter_in.wait();
+                    },
+                    || Ok("went on"),
+                )
+            })
+        };
+        waiter_in.wait();
+        release.wait();
+
+        assert!(holder.join().unwrap(), "the holder panicked");
+        assert_eq!(waiter.join().unwrap(), Ok("went on"));
+        assert!(!classic.movie_read(1).going, "the panicked read is marked ended");
+        let registry = lock(&classic.movies);
+        assert!(!registry.busy("lci_us"), "the file is free");
+        assert_eq!((registry.running, registry.most), (0, 1));
     }
 }
 
