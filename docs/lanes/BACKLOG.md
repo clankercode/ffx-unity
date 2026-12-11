@@ -778,6 +778,12 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   times in the bug report's snapshot; (c) size-aware padding for big bodies (35 units may pop at the very edge);
   (d) a live fast-turn First person pop-in look (picture for the lead).
   (b), (c) → **lane B231 `report-frames`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B231-report-frames.md`).
+  **Landed 39a8a43fe** (B231, lane dd5a71706; agy Neon lane + agy Neon review: land, 3 fixes: padded box never
+  under the old 35-unit box, bounds registry cleared on unload/room/look, minimized frames kept out of the ring).
+  Bug report `## Frame times` (last ~10 s: main work minus waits, render, GPU, gap; mean/p95/p99/worst) + full
+  `== FrameTimes ==` in snapshot.txt; zero per-frame allocation; key frame 3.30 → 2.66-3.21 ms. Own cameras pad by
+  each model's bind-pose bounds (54 monsters, 5 aeons exceeded 35 u). 226/226, sweep 3/3. Owner check 219.
+  Follow-up: GPU time may read `unavailable` on OpenGL (frame timing stats off).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
