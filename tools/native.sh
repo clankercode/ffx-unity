@@ -50,13 +50,14 @@ own_crates_newest() {
 if [[ "$command" == test ]]; then
     # Game-gated tests (the editors' round trips, the archive readers, the headless boot, ffx-import)
     # run only with the game; without FFX_GAME_DIR they returned early and passed unseen in lanes and
-    # releases (B134/B138/B232). Resolve/validate before taking the build lock so a misconfigured
-    # folder fails at once.
+    # releases (B134/B138/B232). Resolve/validate game dir and test routing before taking the build
+    # lock so a misconfigured folder or unknown/ambiguous --test target fails at once.
     if [[ -n "${FFX_GAME_DIR:-}" ]]; then
         if [[ ! -f "$FFX_GAME_DIR/FFX.exe" || ! -f "$FFX_GAME_DIR/data/FFX_Data.vbf" ]]; then
             printf 'native test: configured FFX_GAME_DIR is missing FFX.exe or data/FFX_Data.vbf\n' >&2
             exit 1
         fi
+        export FFX_GAME_DIR
     elif [[ -z ${FFX_GAME_DIR+x} ]]; then
         if game="$("$repo/tools/find-game.sh" 2>/dev/null)"; then
             export FFX_GAME_DIR="$game"
@@ -64,6 +65,75 @@ if [[ "$command" == test ]]; then
     else
         # FFX_GAME_DIR="" (set, empty): explicitly run without a game folder.
         unset FFX_GAME_DIR
+    fi
+
+    # Extra arguments after the optional platform go to cargo test (B205:
+    # `tools/native.sh test linux --test fast_paths_census`). Default runs ffx-unity-core,
+    # ffx-import, and ffx-state-cs; an explicit -p/--package/--workspace/--all is passed through,
+    # and an unqualified --test NAME targets the single default crate that owns tests/NAME.rs
+    # (or tests/NAME/main.rs), failing loudly if zero or multiple crates own it.
+    default_test_crates=(ffx-unity-core ffx-import ffx-state-cs)
+    has_pkg=0
+    test_targets=()
+    for ((i = 0; i < ${#test_args[@]}; i++)); do
+        case "${test_args[i]}" in
+            --) break ;;
+            -p|--package)
+                has_pkg=1
+                (( ++i ))
+                ;;
+            -p?*|--package=*|--workspace|--all)
+                has_pkg=1
+                ;;
+            --test)
+                if (( i + 1 >= ${#test_args[@]} )); then
+                    printf 'native test: --test requires a test target name\n' >&2
+                    exit 2
+                fi
+                test_targets+=("${test_args[i + 1]}")
+                (( ++i ))
+                ;;
+            --test=*)
+                test_targets+=("${test_args[i]#--test=}")
+                ;;
+        esac
+    done
+    pkg_args=()
+    if (( ! has_pkg )); then
+        if (( ${#test_targets[@]} > 0 )); then
+            routed_crate=""
+            for target_name in "${test_targets[@]}"; do
+                if [[ -z "$target_name" || "$target_name" == */* ]]; then
+                    printf "native test: invalid --test target name '%s'\n" "$target_name" >&2
+                    exit 2
+                fi
+                owners=()
+                for crate in "${default_test_crates[@]}"; do
+                    if [[ -f "$repo/native/$crate/tests/$target_name.rs" || -f "$repo/native/$crate/tests/$target_name/main.rs" ]]; then
+                        owners+=("$crate")
+                    fi
+                done
+                if (( ${#owners[@]} == 0 )); then
+                    printf "native test: no default crate (%s) owns --test '%s'; pass -p <crate> if it lives elsewhere\n" \
+                        "${default_test_crates[*]}" "$target_name" >&2
+                    exit 2
+                elif (( ${#owners[@]} > 1 )); then
+                    printf "native test: --test '%s' is owned by multiple crates (%s); pass -p <crate>\n" \
+                        "$target_name" "${owners[*]}" >&2
+                    exit 2
+                fi
+                if [[ -z "$routed_crate" ]]; then
+                    routed_crate="${owners[0]}"
+                elif [[ "$routed_crate" != "${owners[0]}" ]]; then
+                    printf 'native test: --test targets span multiple crates (%s, %s); run them separately or pass -p <crate>\n' \
+                        "$routed_crate" "${owners[0]}" >&2
+                    exit 2
+                fi
+            done
+            pkg_args=(-p "$routed_crate")
+        else
+            pkg_args=(-p ffx-unity-core -p ffx-import -p ffx-state-cs)
+        fi
     fi
 fi
 case "$command" in
@@ -104,38 +174,6 @@ case "$command" in
         skips="$(mktemp "${TMPDIR:-/tmp}/ffxu-native-skips.XXXXXX")"
         export FFXU_TEST_SKIPS="$skips"
         status=0
-        # Extra arguments after the optional platform go to cargo test (B205:
-        # `tools/native.sh test linux --test fast_paths_census`). Default runs ffx-unity-core,
-        # ffx-import, and ffx-state-cs; an explicit -p/--package/--workspace is passed through,
-        # and an unqualified --test NAME targets the crate that owns tests/NAME.rs.
-        has_pkg=0 test_target=""
-        for ((i = 0; i < ${#test_args[@]}; i++)); do
-            case "${test_args[i]}" in
-                --) break ;;
-                -p|--package|--workspace) has_pkg=1 ;;
-                -p=*|--package=*) has_pkg=1 ;;
-                --test)
-                    if (( i + 1 < ${#test_args[@]} )); then
-                        test_target="${test_args[i + 1]}"
-                    fi
-                    ;;
-                --test=*) test_target="${test_args[i]#--test=}" ;;
-            esac
-        done
-        pkg_args=()
-        if (( ! has_pkg )); then
-            if [[ -n "$test_target" ]]; then
-                if [[ -f "$repo/native/ffx-import/tests/$test_target.rs" ]]; then
-                    pkg_args=(-p ffx-import)
-                elif [[ -f "$repo/native/ffx-state-cs/tests/$test_target.rs" ]]; then
-                    pkg_args=(-p ffx-state-cs)
-                else
-                    pkg_args=(-p ffx-unity-core)
-                fi
-            else
-                pkg_args=(-p ffx-unity-core -p ffx-import -p ffx-state-cs)
-            fi
-        fi
         "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
         skipped="$(grep . "$skips" 2>/dev/null | sort -u | grep -c . || true)"
         if [[ "$skipped" -gt 0 ]]; then
