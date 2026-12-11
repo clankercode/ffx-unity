@@ -380,8 +380,47 @@ public sealed class GameStateView
     private Quaternion[] _prevRots = Array.Empty<Quaternion>();
     private bool[] _rootStatic = Array.Empty<bool>();
     private Transform3D[] _staticInterpRoots = Array.Empty<Transform3D>();
+    // lane B231: per-actor root scale and kept bind-pose bounds, filled once per snapshot or when a new model loads
+    private Vector3[] _curScales = Array.Empty<Vector3>();
+    private Vector3[] _prevScales = Array.Empty<Vector3>();
+    private bool[] _hasLocalBounds = Array.Empty<bool>();
+    private Bounds[] _localBounds = Array.Empty<Bounds>();
+    private int _boundsVersion = -1;
     private readonly Dictionary<ushort, Actor> _bySlot = new();
     private Snapshot? _pairedFor;
+
+    private static readonly Dictionary<string, Bounds> ModelBounds = new(StringComparer.OrdinalIgnoreCase);
+    private static int _modelBoundsVersion;
+
+    /// <summary>
+    /// Lane B231: registers a character model's bind-pose local bounds (in actor-root space after FlipXY, unit root
+    /// scale) once when the model loads, so frustum culling pads each character by its own size with zero per-frame
+    /// recomputation or allocation.
+    /// </summary>
+    internal static void RegisterModelBounds(string model, Bounds localBounds)
+    {
+        if (string.IsNullOrEmpty(model)) return;
+        Vector3 c = localBounds.center, e = localBounds.extents;
+        if (!float.IsFinite(c.x) || !float.IsFinite(c.y) || !float.IsFinite(c.z)
+            || !float.IsFinite(e.x) || !float.IsFinite(e.y) || !float.IsFinite(e.z)
+            || e.sqrMagnitude <= 0f) return;
+        if (ModelBounds.TryGetValue(model, out var existing) && existing == localBounds) return;
+        ModelBounds[model] = localBounds;
+        _modelBoundsVersion++;
+    }
+
+    internal static bool TryGetModelBounds(string? model, out Bounds localBounds)
+    {
+        if (string.IsNullOrEmpty(model)) { localBounds = default; return false; }
+        return ModelBounds.TryGetValue(model!, out localBounds);
+    }
+
+    internal static void ClearModelBoundsForTest()
+    {
+        if (ModelBounds.Count == 0) return;
+        ModelBounds.Clear();
+        _modelBoundsVersion++;
+    }
 
     // Lane B83: double-buffered read-only views so every caller within a frame shares one cached list (zero rebuilds,
     // zero allocations) while the next frame returns a distinct view instance.
@@ -464,7 +503,12 @@ public sealed class GameStateView
             Array.Resize(ref _prevRots, nextLen);
             Array.Resize(ref _rootStatic, nextLen);
             Array.Resize(ref _staticInterpRoots, nextLen);
+            Array.Resize(ref _curScales, nextLen);
+            Array.Resize(ref _prevScales, nextLen);
+            Array.Resize(ref _hasLocalBounds, nextLen);
+            Array.Resize(ref _localBounds, nextLen);
         }
+        _boundsVersion = -1;
         Array.Clear(_previousOf, 0, _previousOf.Length);
         bool hasPrev = Previous != null && !ReferenceEquals(Previous, Current);
         if (hasPrev)
@@ -479,7 +523,10 @@ public sealed class GameStateView
         {
             var a = cur[i];
             var curRoot = FieldTransform(a.World);
+            var curScale = StateView3D.RootScale(a.World);
             _curRoots[i] = curRoot;
+            _curScales[i] = curScale;
+            _prevScales[i] = curScale;
             _rootStatic[i] = false;
             if (!hasPrev || Cut || !_bySlot.TryGetValue(a.Slot, out var p) || p.Id != a.Id)
                 continue;
@@ -488,12 +535,15 @@ public sealed class GameStateView
             var curRot = curRoot.Rotation;
             if (Vector3.Distance(prevRoot.Origin, curRoot.Origin) <= maxDist && Quaternion.Angle(prevRot, curRot) <= maxDeg)
             {
+                var prevScale = StateView3D.RootScale(p.World);
                 _previousOf[i] = p;
                 _prevRoots[i] = prevRoot;
                 _prevRots[i] = prevRot;
                 _curRots[i] = curRot;
+                _prevScales[i] = prevScale;
                 if (prevRoot.Origin == curRoot.Origin
-                    && prevRot.x == curRot.x && prevRot.y == curRot.y && prevRot.z == curRot.z && prevRot.w == curRot.w)
+                    && prevRot.x == curRot.x && prevRot.y == curRot.y && prevRot.z == curRot.z && prevRot.w == curRot.w
+                    && prevScale == curScale)
                 {
                     _rootStatic[i] = true;
                     _staticInterpRoots[i] = new Transform3D(new Basis(curRot), curRoot.Origin);
@@ -640,8 +690,18 @@ public sealed class GameStateView
     /// for its camera, wherever it stands (the rule before the drawn camera's frustum).</summary>
     internal static bool OwnCameraShowsAll = GameSettings.Flag("own-camera-shows-all");
 
-    /// <summary>Half-extent (world units) of the padded bounding box tested around a frustum-culled actor's root.</summary>
+    /// <summary>Half-extent (world units) of the fallback bounding box tested when a model's own bounds are not yet loaded.</summary>
     internal const float FrustumActorHalfExtent = 35f;
+    /// <summary>
+    /// Lane B231: lead-in margin (world units) added on every side of a character's scaled, rotated bind-pose bounds to
+    /// cover one-frame camera turns and animation reach without popping in at the frustum edge.
+    /// </summary>
+    internal const float FrustumTurnPadding = 20f;
+    /// <summary>
+    /// Lane B231: minimum transverse half-extent as a fraction of a model's longest half-extent, so elongated or
+    /// serpentine monsters (Evrae, Basilisk, Sand Worm) stay inside the padded box when their animations bend sideways.
+    /// </summary>
+    internal const float FrustumBendRatio = 0.35f;
 
     /// <summary>
     /// Lane B159: true when Unity's viewport sees wider or taller than the game camera's own frustum
@@ -664,12 +724,66 @@ public sealed class GameStateView
         GeometryUtility.CalculateFrustumPlanes(proj * worldToCam, into);
     }
 
-    /// <summary>True when a generous box around <paramref name="rootOrigin"/> intersects <paramref name="planes"/>.</summary>
+    /// <summary>
+    /// Lane B231: world-space padded AABB for an actor with known bind-pose <paramref name="localBounds"/> (in
+    /// actor-root space at unit scale), placed at <paramref name="rootOrigin"/>, oriented by <paramref name="rootBasis"/>
+    /// and scaled by <paramref name="rootScale"/>.
+    /// </summary>
+    internal static Bounds PaddedActorBounds(Vector3 rootOrigin, in Basis rootBasis, Vector3 rootScale, Bounds localBounds)
+    {
+        float sx = float.IsFinite(rootScale.x) && Mathf.Abs(rootScale.x) > 1e-3f ? Mathf.Abs(rootScale.x) : 1f;
+        float sy = float.IsFinite(rootScale.y) && Mathf.Abs(rootScale.y) > 1e-3f ? Mathf.Abs(rootScale.y) : 1f;
+        float sz = float.IsFinite(rootScale.z) && Mathf.Abs(rootScale.z) > 1e-3f ? Mathf.Abs(rootScale.z) : 1f;
+        Vector3 sc = new Vector3(localBounds.center.x * sx, localBounds.center.y * sy, localBounds.center.z * sz);
+        Vector3 se = new Vector3(localBounds.extents.x * sx, localBounds.extents.y * sy, localBounds.extents.z * sz);
+        float maxAxis = Mathf.Max(se.x, Mathf.Max(se.y, se.z));
+        float minBend = maxAxis * FrustumBendRatio;
+        if (se.x < minBend) se.x = minBend;
+        if (se.y < minBend) se.y = minBend;
+        if (se.z < minBend) se.z = minBend;
+        Vector3 rx = rootBasis.X, ry = rootBasis.Y, rz = rootBasis.Z;
+        Vector3 worldCenter = rootOrigin + rx * sc.x + ry * sc.y + rz * sc.z;
+        Vector3 worldExtents = new Vector3(
+            Mathf.Abs(rx.x) * se.x + Mathf.Abs(ry.x) * se.y + Mathf.Abs(rz.x) * se.z + FrustumTurnPadding,
+            Mathf.Abs(rx.y) * se.x + Mathf.Abs(ry.y) * se.y + Mathf.Abs(rz.y) * se.z + FrustumTurnPadding,
+            Mathf.Abs(rx.z) * se.x + Mathf.Abs(ry.z) * se.y + Mathf.Abs(rz.z) * se.z + FrustumTurnPadding);
+        return new Bounds(worldCenter, worldExtents * 2f);
+    }
+
+    internal static Bounds PaddedActorBounds(Vector3 rootOrigin, Quaternion rootRotation, Vector3 rootScale, Bounds localBounds)
+    {
+        var basis = new Basis(rootRotation);
+        return PaddedActorBounds(rootOrigin, in basis, rootScale, localBounds);
+    }
+
+    /// <summary>True when the fallback padded box around <paramref name="rootOrigin"/> intersects <paramref name="planes"/>.</summary>
     internal static bool InPaddedFrustum(Plane[] planes, Vector3 rootOrigin)
     {
         var box = new Bounds(rootOrigin + Vector3.up * 12f,
             new Vector3(FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f));
         return GeometryUtility.TestPlanesAABB(planes, box);
+    }
+
+    /// <summary>Lane B231: size-aware frustum test using the model's kept bind-pose <paramref name="localBounds"/>.</summary>
+    internal static bool InPaddedFrustum(Plane[] planes, Vector3 rootOrigin, in Basis rootBasis, Vector3 rootScale, Bounds localBounds) =>
+        GeometryUtility.TestPlanesAABB(planes, PaddedActorBounds(rootOrigin, in rootBasis, rootScale, localBounds));
+
+    internal static bool InPaddedFrustum(Plane[] planes, Vector3 rootOrigin, Quaternion rootRotation, Vector3 rootScale, Bounds localBounds) =>
+        GeometryUtility.TestPlanesAABB(planes, PaddedActorBounds(rootOrigin, rootRotation, rootScale, localBounds));
+
+    /// <summary>Size-aware frustum test for <paramref name="a"/> at <paramref name="root"/>, falling back when its model bounds are not yet loaded.</summary>
+    internal static bool InPaddedFrustum(Plane[] planes, Actor a, in Transform3D root) =>
+        TryGetModelBounds(a.Model, out var localBounds)
+            ? InPaddedFrustum(planes, root.Origin, in root.Basis, StateView3D.RootScale(a.World), localBounds)
+            : InPaddedFrustum(planes, root.Origin);
+
+    private void SyncActorBounds(IReadOnlyList<Actor> cur)
+    {
+        int ver = _modelBoundsVersion;
+        if (_boundsVersion == ver) return;
+        _boundsVersion = ver;
+        for (int i = 0; i < cur.Count; i++)
+            _hasLocalBounds[i] = TryGetModelBounds(cur[i].Model, out _localBounds[i]);
     }
 
     /// <summary>
@@ -734,6 +848,7 @@ public sealed class GameStateView
         }
         var prev = PreviousOf();
         var cur = Current.Actors;
+        if (hasFrustum) SyncActorBounds(cur);
         int magic = Current.Effects.Magic;
         _useB = !_useB;
         var list = _useB ? _framesB : _framesA;
@@ -754,7 +869,21 @@ public sealed class GameStateView
                 root = new Transform3D(
                     new Basis(Quaternion.Slerp(_prevRots[i], _curRots[i], alpha)),
                     Vector3.Lerp(_prevRoots[i].Origin, _curRoots[i].Origin, alpha));
-            bool inFrustum = hasFrustum && InPaddedFrustum(_frustumPlanes, root.Origin);
+            bool inFrustum = false;
+            if (hasFrustum)
+            {
+                if (_hasLocalBounds[i])
+                {
+                    Vector3 scale = p != null && !_rootStatic[i]
+                        ? Vector3.Lerp(_prevScales[i], _curScales[i], alpha)
+                        : _curScales[i];
+                    inFrustum = InPaddedFrustum(_frustumPlanes, root.Origin, in root.Basis, scale, _localBounds[i]);
+                }
+                else
+                {
+                    inFrustum = InPaddedFrustum(_frustumPlanes, root.Origin);
+                }
+            }
             bool shown = own
                 ? ShowsInOwnCamera(a, magic, !ownCull || inFrustum, follows >= 0 && a.Slot == follows)
                 : Shows(a, magic, false, inFrustum && CulledByGameFrustum(a, magic));
