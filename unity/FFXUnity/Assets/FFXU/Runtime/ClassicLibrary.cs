@@ -109,8 +109,20 @@ namespace FFXU.Runtime
             if (!_assets.TryGetValue(key, out var task)) return true;
             if (!task.IsCompleted) return false;
             _assets.Remove(key);
+            if (kind == "chr") GameStateView.UnregisterModelBounds(name);
             if (task.IsCompletedSuccessfully) task.Result?.Dispose();
             return true;
+        }
+
+        /// <summary>Re-registers already-computed bind-pose bounds for every loaded character asset (zero recomputation).</summary>
+        internal void RegisterLoadedActorBounds()
+        {
+            foreach (var kv in _assets)
+            {
+                if (kv.Key.Item1 != "chr") continue;
+                if (kv.Value.IsCompletedSuccessfully && kv.Value.Result is { HasLocalBounds: true } asset)
+                    GameStateView.RegisterModelBounds(kv.Key.Item2, asset.LocalBounds);
+            }
         }
 
         private async Task<Asset?> LoadFile(string path, string kind, string name, CancellationToken cancel)
@@ -386,6 +398,11 @@ namespace FFXU.Runtime
             private readonly Dictionary<Mesh, (Mesh Mesh, Looks.Hair.PartyHairMeshInfo? Info)> _hairMeshes = new();
             private readonly CancellationTokenSource _assetCancel = new();
             private bool _disposed;
+            // lane B231: bind-pose extent in actor-root space (after FlipXY Euler(0,0,180), unit root scale), computed once per chr asset
+            private bool _boundsComputed, _hasLocalBounds;
+            private Bounds _localBounds;
+            internal bool HasLocalBounds => _hasLocalBounds && !_disposed;
+            internal Bounds LocalBounds => _localBounds;
             internal Asset(GltfImport? import, GltfExtras extras, string kind, string name, TextureFetcher? fetch)
             { _import = import; _extras = extras; _kind = kind; _name = name; _fetch = fetch; }
             internal Asset(GltfExtras extras, string kind, string name) : this(null, extras, kind, name, null) { }
@@ -529,6 +546,18 @@ namespace FFXU.Runtime
                 {
                     if (await _import.InstantiateMainSceneAsync(inst, cancel))
                     {
+                        if (_kind == "chr")
+                        {
+                            if (!_boundsComputed)
+                            {
+                                _boundsComputed = true;
+                                _hasLocalBounds = TryComputeActorLocalBounds(result, out _localBounds);
+                            }
+                            result.HasLocalBounds = _hasLocalBounds;
+                            result.LocalBounds = _localBounds;
+                            if (!_disposed && !cancel.IsCancellationRequested && _hasLocalBounds)
+                                GameStateView.RegisterModelBounds(_name, _localBounds);
+                        }
                         if (_kind == "chr" && !LiveLook.ClassicOnly)
                             await PrepareInstanceMeshesAsync(result, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, cancel);
                         if (!_disposed && !cancel.IsCancellationRequested) return result;
@@ -1025,6 +1054,9 @@ namespace FFXU.Runtime
             internal SkinnedMeshRenderer? HairRenderer;
             // lane B230: all non-casting hair card submeshes per renderer (including cloth-displaced HD hair cards).
             internal Dictionary<Renderer, int[]>? HairSubmeshesByRenderer;
+            // lane B231: bind-pose local bounds in actor-root space (after FlipXY Euler(0,0,180), unit scale), kept once per asset
+            internal bool HasLocalBounds;
+            internal Bounds LocalBounds;
             // lane B120 (clear-gaps): far-scenery bottom-rim skirt renderers and owned meshes
             internal readonly List<Renderer> Skirts = new();
             internal readonly List<Mesh> SkirtMeshes = new();
@@ -1047,6 +1079,65 @@ namespace FFXU.Runtime
                 HorizonSeal = default;
             }
         }
+        /// <summary>
+        /// Lane B231: computes a character instance's bind-pose bounding box in actor-root space (applying
+        /// <c>StateView3D</c>'s <c>Euler(0, 0, 180)</c> FlipXY, at unit root scale) across all drawable parts.
+        /// Computed once per loaded model asset and kept so frustum culling never recomputes renderer bounds per frame.
+        /// </summary>
+        internal static bool TryComputeActorLocalBounds(Instance instance, out Bounds actorBounds)
+        {
+            actorBounds = default;
+            if (instance == null || instance.Root == null) return false;
+            bool any = false;
+            Bounds combined = default;
+            Transform root = instance.Root.transform;
+            var parts = instance.Parts;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                var mesh = part.Mesh;
+                if (mesh == null || mesh.vertexCount == 0) continue;
+                Bounds mb = mesh.bounds;
+                if (mb.size.sqrMagnitude <= 0f) continue;
+                Bounds inInstance;
+                if (part.Renderer == null || part.Renderer is SkinnedMeshRenderer)
+                {
+                    // glTF 2.0 §3.7.3.1: skinned meshes live in bind-pose space (mesh node transform ignored).
+                    inInstance = mb;
+                }
+                else
+                {
+                    Matrix4x4 m = LocalMatrixTo(part.Renderer.transform, root);
+                    inInstance = TransformBounds(in m, in mb);
+                }
+                if (!any) { combined = inInstance; any = true; }
+                else combined.Encapsulate(inInstance);
+            }
+            if (!any) return false;
+            // StateView3D sets Instance.Root.localRotation = Quaternion.Euler(0, 0, 180) (FlipXY: x -> -x, y -> -y, z -> z).
+            actorBounds = new Bounds(new Vector3(-combined.center.x, -combined.center.y, combined.center.z), combined.size);
+            return true;
+        }
+
+        private static Matrix4x4 LocalMatrixTo(Transform child, Transform ancestor)
+        {
+            Matrix4x4 m = Matrix4x4.identity;
+            for (var t = child; t != null && t != ancestor; t = t.parent)
+                m = Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale) * m;
+            return m;
+        }
+
+        private static Bounds TransformBounds(in Matrix4x4 m, in Bounds b)
+        {
+            Vector3 c = m.MultiplyPoint3x4(b.center);
+            Vector3 e = b.extents;
+            Vector3 ex = new Vector3(
+                Mathf.Abs(m.m00) * e.x + Mathf.Abs(m.m01) * e.y + Mathf.Abs(m.m02) * e.z,
+                Mathf.Abs(m.m10) * e.x + Mathf.Abs(m.m11) * e.y + Mathf.Abs(m.m12) * e.z,
+                Mathf.Abs(m.m20) * e.x + Mathf.Abs(m.m21) * e.y + Mathf.Abs(m.m22) * e.z);
+            return new Bounds(c, ex * 2f);
+        }
+
         private static float[] _blendWeightScratch = Array.Empty<float>();
         private static readonly HashSet<Mesh> _refusedSwaps = new();
 
@@ -1132,6 +1223,7 @@ namespace FFXU.Runtime
             _cancel.Cancel();
             foreach (var task in _assets.Values)
                 if (task.IsCompletedSuccessfully) task.Result?.Dispose();
+            GameStateView.ClearModelBounds();
             _textures.Dispose();
             _cancel.Dispose();
         }

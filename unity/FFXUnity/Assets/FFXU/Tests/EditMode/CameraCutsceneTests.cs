@@ -1,8 +1,10 @@
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Gd;
 using FFXU.Runtime;
 using FFXU.Runtime.Cameras;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace FFXU.Tests
 {
@@ -105,6 +107,269 @@ namespace FFXU.Tests
             var purged = Culled();
             purged.Flags2 = 0x20;
             Assert.That(GameStateView.ShowsInOwnCamera(purged, NoMagic, inFrustum: true), Is.False, "the model purged");
+        }
+
+        // ---- lane B231 (report-frames): size-aware culling padding -------------------------------------------------------
+
+        /// <summary>Camera at origin looking along +Z (30° vertical FOV, 16:9). At z = 140, right frustum edge is x ≈ +66.7.</summary>
+        private static Plane[] Frustum16x9()
+        {
+            var cam = new GameStateView.CameraFrame(
+                new Transform3D(Basis.Identity, Vector3.zero),
+                30f * Mathf.Deg2Rad, 65536f, 16f / 9f, false, Vector2.zero, 0f, 0f);
+            var planes = new Plane[6];
+            GameStateView.GameFrustumPlanes(cam, Viewport.For(16f / 9f), planes);
+            return planes;
+        }
+
+        [Test]
+        public void LargeBodyJustOutsideViewCountsAsInWhileSmallOneFarOutsideDoesNot()
+        {
+            var planes = Frustum16x9();
+            // At z = 140, right frustum edge is x ≈ 66.7. Root at x = 155 is ~88.3 units outside the view edge
+            // (well beyond the old fixed 35-unit half-extent).
+            var rootOutside = new Vector3(155f, 0f, 140f);
+            Assert.That(GameStateView.InPaddedFrustum(planes, rootOutside), Is.False,
+                "old fixed 35-unit box misses a root 88 units outside the edge");
+
+            // Large monster (Lord Ochu / m153 extent: [-110..110, -19..94, -32..27]).
+            var largeBounds = new Bounds(new Vector3(0f, 37.5f, -2.5f), new Vector3(220f, 113f, 59f));
+            Assert.That(GameStateView.InPaddedFrustum(planes, rootOutside, Quaternion.identity, Vector3.one, largeBounds), Is.True,
+                "large body whose geometry reaches past the frustum edge counts as in before it pops");
+
+            // Small humanoid (Tidus / c001 extent: [-7..7, 0..18, -2.3..2.6]).
+            var smallBounds = new Bounds(new Vector3(0f, 9f, 0.15f), new Vector3(14f, 18.2f, 4.9f));
+            Assert.That(GameStateView.InPaddedFrustum(planes, rootOutside, Quaternion.identity, Vector3.one, smallBounds), Is.False,
+                "small body at the same root 88 units outside stays culled");
+            Assert.That(GameStateView.InPaddedFrustum(planes, new Vector3(0f, 0f, -150f), Quaternion.identity, Vector3.one, smallBounds), Is.False,
+                "small body far behind the camera stays culled");
+        }
+
+        [Test]
+        public void AsymmetricLargeBodyPadsAccordingToOrientationAndRootScale()
+        {
+            var planes = Frustum16x9();
+            // Evrae (m119): extends from z = -37.9 to +110.0 in actor-root space (center z = +36.05, size z = 147.9).
+            var evrae = new Bounds(new Vector3(0f, 15.37f, 36.05f), new Vector3(10.47f, 52.15f, 147.89f));
+            var root = new Vector3(150f, 0f, 140f); // ~83.3 u outside right edge (x ≈ 66.7)
+
+            // Facing -X (local +Z rotated to -X): head reaches 110 u toward the frustum => IN.
+            Assert.That(GameStateView.InPaddedFrustum(planes, root, Quaternion.Euler(0f, -90f, 0f), Vector3.one, evrae), Is.True,
+                "long monster facing toward the view edge is posed before its head enters view");
+            // Facing +X (local +Z rotated away from view): tail only reaches 37.9 u + 20 u turn pad = 57.9 u < 83.3 u => OUT.
+            Assert.That(GameStateView.InPaddedFrustum(planes, root, Quaternion.Euler(0f, 90f, 0f), Vector3.one, evrae), Is.False,
+                "long monster facing away whose tail is still far outside stays culled");
+
+            // Scaled model (Valefor s001: bind size 15 x 12.8 x 7.3, drawn at RootScale = 4 => 60 x 51.2 x 29.2).
+            // At z = 140, x = 122 is outside the old 35 u fallback box's angled frustum reach (corner at z = 175 has edge x ≈ 83.4 < 87).
+            var valefor = new Bounds(new Vector3(0f, 1.45f, 2.15f), new Vector3(15.04f, 12.8f, 7.32f));
+            var nearEdge = new Vector3(122f, 0f, 140f);
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearEdge), Is.False,
+                "root lies outside the old 35u fallback box");
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearEdge, Quaternion.identity, Vector3.one, valefor), Is.False,
+                "unscaled 15u body outside the 35u fallback box stays culled");
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearEdge, Quaternion.identity, new Vector3(4f, 4f, 4f), valefor), Is.True,
+                "same body scaled 4x by Actor.World counts as in");
+        }
+
+        [Test]
+        public void RegisteredModelBoundsDriveSizeAwareFrustumTestWithFallback()
+        {
+            var planes = Frustum16x9();
+            var largeBounds = new Bounds(new Vector3(0f, 37.5f, -2.5f), new Vector3(220f, 113f, 59f));
+            var smallBounds = new Bounds(new Vector3(0f, 9f, 0.15f), new Vector3(14f, 18.2f, 4.9f));
+            GameStateView.RegisterModelBounds("m153", largeBounds);
+            GameStateView.RegisterModelBounds("c001", smallBounds);
+
+            // World matrix with normal 0.001 model scale (RootScale = 1) at x = 155, z = 140.
+            float[] world = { 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, -155f, 0f, 140f, 1f };
+            var root = new Transform3D(Basis.Identity, new Vector3(155f, 0f, 140f));
+
+            var largeActor = new Actor { Model = "m153", World = world };
+            var smallActor = new Actor { Model = "c001", World = world };
+            var unknownActor = new Actor { Model = "m998_unloaded", World = world };
+
+            Assert.That(GameStateView.InPaddedFrustum(planes, largeActor, in root), Is.True, "registered large model counts as in");
+            Assert.That(GameStateView.InPaddedFrustum(planes, smallActor, in root), Is.False, "registered small model stays out");
+            Assert.That(GameStateView.InPaddedFrustum(planes, unknownActor, in root), Is.False, "unloaded model falls back to 35u box");
+
+            // End-to-end through GameStateView.Actors() under a wider-than-game 21:9 viewport:
+            // Camera at origin looking along +Z (30° vFOV, game 16:9). At z = 140, 21:9 right edge is x ≈ 87.5.
+            // Place two game-frustum-culled (Hidden=0x08) actors at x = 165, z = 140 (~77.5 u outside 21:9 edge):
+            // m153 (half-width 110 + 20 = 130 > 77.5) must be Shown; c001 (half-width 7 + 20 = 27 < 77.5) stays hidden.
+            var savedVp = Viewport.Current;
+            try
+            {
+                Viewport.Update(21f / 9f, false);
+                var snap = new Snapshot { Update = 1 };
+                snap.Camera = new FFXU.Api.Camera
+                {
+                    Valid = true,
+                    FovY = 30f * Mathf.Deg2Rad,
+                    Far = 65536f,
+                    Aspect = 16f / 9f,
+                    // Identity camera at origin looking along +Z in Unity space (GameStateView.CameraTransform).
+                    World = new float[] { 0f, 1f, 0f, -1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f },
+                };
+                // FieldPoint maps (-p.x, -p.y, p.z) through Gd.Space.Point (negates x) => (p.x, -p.y, p.z) => root.Origin.x = +165.
+                float[] farSideWorld = { 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, 165f, 0f, 140f, 1f };
+                var big = new Actor
+                {
+                    Slot = 1, Id = 0x2001, Kind = 2, Model = "m153", Drawn = false, Hidden = GameStateView.FrustumHideBit,
+                    Alpha = 1f, Flags = GameStateView.CullApplies, World = farSideWorld,
+                    Bones = new List<Bone> { new Bone() },
+                };
+                var small = new Actor
+                {
+                    Slot = 2, Id = 0x2002, Kind = 2, Model = "c001", Drawn = false, Hidden = GameStateView.FrustumHideBit,
+                    Alpha = 1f, Flags = GameStateView.CullApplies, World = farSideWorld,
+                    Bones = new List<Bone> { new Bone() },
+                };
+                snap.Actors.Add(big);
+                snap.Actors.Add(small);
+
+                var view = new GameStateView { FrameOverride = 42 };
+                view.SetStateForTest(null, snap, alpha: 1f, decoded: 1);
+                var frames = view.Actors();
+                Assert.That(frames.Count, Is.EqualTo(2));
+                Assert.That(frames[0].Shown, Is.True, "Actors() shows large culled body whose extent reaches into the frustum");
+                Assert.That(frames[1].Shown, Is.False, "Actors() keeps small culled body at the same far root hidden");
+            }
+            finally
+            {
+                Viewport.Update(savedVp.WindowAspect > 0.1f ? savedVp.WindowAspect : 16f / 9f, false);
+            }
+        }
+
+        [Test]
+        public void ComputeActorLocalBoundsCombinesPartsAndAppliesFlipXY()
+        {
+            var root = new GameObject("chr_test_bounds");
+            var rigidChild = new GameObject("rigid_tail");
+            var skinnedChild = new GameObject("skinned_body");
+            var rigidMesh = new Mesh();
+            var skinnedMesh = new Mesh();
+            try
+            {
+                rigidChild.transform.SetParent(root.transform, false);
+                rigidChild.transform.localPosition = new Vector3(0f, 0f, 80f);
+                skinnedChild.transform.SetParent(root.transform, false);
+
+                // Mesh bounds in glTFast space (-Y is up): rigid box [-5..5, -10..0, -10..20] shifted +80 in Z => Z in [70..100].
+                rigidMesh.vertices = new[] { new Vector3(-5f, -10f, -10f), new Vector3(5f, 0f, 20f) };
+                rigidMesh.RecalculateBounds();
+                var mr = rigidChild.AddComponent<MeshRenderer>();
+                rigidChild.AddComponent<MeshFilter>().sharedMesh = rigidMesh;
+
+                // Skinned body [-10..10, -40..0, -20..10] in bind space.
+                skinnedMesh.vertices = new[] { new Vector3(-10f, -40f, -20f), new Vector3(10f, 0f, 10f) };
+                skinnedMesh.RecalculateBounds();
+                var smr = skinnedChild.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = skinnedMesh;
+
+                var inst = new ClassicLibrary.Instance(root);
+                inst.Parts.Add(new ClassicLibrary.Part(mr, rigidMesh, default, 0, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(smr, skinnedMesh, default, 1, 1));
+
+                Assert.That(ClassicLibrary.TryComputeActorLocalBounds(inst, out var bounds), Is.True);
+                // Combined in instance space: X [-10..10], Y [-40..0], Z [-20..100].
+                // After FlipXY Euler(0, 0, 180): X [-10..10], Y [0..40] (center +20), Z [-20..100] (center +40).
+                Assert.That(bounds.min.x, Is.EqualTo(-10f).Within(1e-3f));
+                Assert.That(bounds.max.x, Is.EqualTo(10f).Within(1e-3f));
+                Assert.That(bounds.min.y, Is.EqualTo(0f).Within(1e-3f));
+                Assert.That(bounds.max.y, Is.EqualTo(40f).Within(1e-3f));
+                Assert.That(bounds.min.z, Is.EqualTo(-20f).Within(1e-3f));
+                Assert.That(bounds.max.z, Is.EqualTo(100f).Within(1e-3f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(rigidMesh);
+                Object.DestroyImmediate(skinnedMesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void PaddedActorBoundsIsNeverSmallerThanFallbackBox()
+        {
+            var origin = new Vector3(10f, -5f, 40f);
+            var fallback = GameStateView.FallbackActorBounds(origin);
+            var cases = new (Bounds Local, Quaternion Rot, Vector3 Scale, string Label)[]
+            {
+                (new Bounds(Vector3.zero, new Vector3(1f, 1f, 1f)), Quaternion.identity, Vector3.one, "tiny prop"),
+                (new Bounds(new Vector3(0f, 9f, 0.15f), new Vector3(14f, 18.2f, 4.9f)), Quaternion.Euler(0f, 37f, 0f), Vector3.one, "humanoid c001"),
+                (new Bounds(new Vector3(0f, 0f, 60f), new Vector3(10f, 10f, 80f)), Quaternion.Euler(0f, 90f, 0f), Vector3.one, "offset one-sided body"),
+                (new Bounds(Vector3.zero, new Vector3(2f, 2f, 2f)), Quaternion.Euler(15f, 45f, 0f), new Vector3(0.5f, 0.5f, 0.5f), "shrunk prop"),
+            };
+            foreach (var c in cases)
+            {
+                var padded = GameStateView.PaddedActorBounds(origin, c.Rot, c.Scale, c.Local);
+                Assert.That(padded.min.x, Is.LessThanOrEqualTo(fallback.min.x + 1e-4f), c.Label + " min.x");
+                Assert.That(padded.min.y, Is.LessThanOrEqualTo(fallback.min.y + 1e-4f), c.Label + " min.y");
+                Assert.That(padded.min.z, Is.LessThanOrEqualTo(fallback.min.z + 1e-4f), c.Label + " min.z");
+                Assert.That(padded.max.x, Is.GreaterThanOrEqualTo(fallback.max.x - 1e-4f), c.Label + " max.x");
+                Assert.That(padded.max.y, Is.GreaterThanOrEqualTo(fallback.max.y - 1e-4f), c.Label + " max.y");
+                Assert.That(padded.max.z, Is.GreaterThanOrEqualTo(fallback.max.z - 1e-4f), c.Label + " max.z");
+            }
+
+            // A humanoid positioned 32 u outside the right frustum edge (inside the old 35 u box, outside 7 + 20 = 27 u)
+            // must still count as in so nothing drawn before B231 is culled now.
+            var planes = Frustum16x9();
+            var nearOldEdge = new Vector3(98f, 0f, 140f); // right edge at z = 140 is x ≈ 66.7 => ~31.3 u outside
+            var smallBounds = new Bounds(new Vector3(0f, 9f, 0.15f), new Vector3(14f, 18.2f, 4.9f));
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearOldEdge), Is.True, "old 35u box includes root 31.3 u outside");
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearOldEdge, Quaternion.identity, Vector3.one, smallBounds), Is.True,
+                "size-aware box for humanoid must not cull what the old 35u box drew");
+        }
+
+        [Test]
+        public void ModelBoundsUnregisterAndClearFallBackToDefaultBox()
+        {
+            var largeBounds = new Bounds(new Vector3(0f, 37.5f, -2.5f), new Vector3(220f, 113f, 59f));
+            GameStateView.RegisterModelBounds("m153", largeBounds);
+            Assert.That(GameStateView.TryGetModelBounds("m153", out _), Is.True);
+
+            var savedVp = Viewport.Current;
+            try
+            {
+                Viewport.Update(21f / 9f, false);
+                var snap = new Snapshot { Update = 1 };
+                snap.Camera = new FFXU.Api.Camera
+                {
+                    Valid = true, FovY = 30f * Mathf.Deg2Rad, Far = 65536f, Aspect = 16f / 9f,
+                    World = new float[] { 0f, 1f, 0f, -1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f },
+                };
+                float[] farSideWorld = { 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, 0f, 0f, 0f, 0.001f, 0f, 165f, 0f, 140f, 1f };
+                snap.Actors.Add(new Actor
+                {
+                    Slot = 1, Id = 0x2001, Kind = 2, Model = "m153", Drawn = false, Hidden = GameStateView.FrustumHideBit,
+                    Alpha = 1f, Flags = GameStateView.CullApplies, World = farSideWorld,
+                    Bones = new List<Bone> { new Bone() },
+                });
+
+                var view = new GameStateView { FrameOverride = 10 };
+                view.SetStateForTest(null, snap, alpha: 1f, decoded: 1);
+                Assert.That(view.Actors()[0].Shown, Is.True, "registered large model is shown");
+
+                // Unregistering the unloaded model bumps the version so Actors() immediately falls back to the 35 u box.
+                GameStateView.UnregisterModelBounds("m153");
+                Assert.That(GameStateView.TryGetModelBounds("m153", out _), Is.False);
+                view.FrameOverride = 11;
+                Assert.That(view.Actors()[0].Shown, Is.False, "unregistered model falls back to 35 u box on next frame");
+
+                // Re-registering and clearing drops every entry.
+                GameStateView.RegisterModelBounds("m153", largeBounds);
+                view.FrameOverride = 12;
+                Assert.That(view.Actors()[0].Shown, Is.True);
+                GameStateView.ClearModelBounds();
+                Assert.That(GameStateView.TryGetModelBounds("m153", out _), Is.False);
+                view.FrameOverride = 13;
+                Assert.That(view.Actors()[0].Shown, Is.False, "ClearModelBounds falls back to 35 u box");
+            }
+            finally
+            {
+                Viewport.Update(savedVp.WindowAspect > 0.1f ? savedVp.WindowAspect : 16f / 9f, false);
+            }
         }
     }
 }

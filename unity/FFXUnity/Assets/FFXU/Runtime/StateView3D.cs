@@ -180,6 +180,10 @@ namespace FFXU.Runtime
         // lane B116: tracks LiveLook + ModelDetailSettings revisions so Smooth hands swaps live without restart.
         private int _detailLookRev = -1, _detailSettingsRev = -1;
         private bool _detailMeshSyncPending;
+        // lane B231: tracks room, look, model-detail and battle transitions so ModelBounds drops stale swapped entries.
+        private string _boundsLevel = "";
+        private int _boundsLookRev = -1, _boundsSettingsRev = -1;
+        private bool _boundsInBattle;
         // lane B85: reserve party slots temporarily staged on HiddenLayer for battle Party-swap (0xa) portraits
         private readonly HashSet<ushort> _portraitReserveSlots = new();
         private readonly HashSet<ushort> _reserveRestApplied = new();
@@ -770,8 +774,27 @@ namespace FFXU.Runtime
         /// animation layer (<see cref="Animation.RetargetRig.BuildFromMatch"/> + <see cref="Animation.RigMappedView"/>)
         /// using <see cref="Looks.ModelDetail.ModelRetarget"/> as a rig-map source.
         /// </summary>
+        private static void RegisterActorBounds(ActorNode n)
+        {
+            if (n.Instance != null && n.Instance.HasLocalBounds && !string.IsNullOrEmpty(n.GameModel))
+                GameStateView.RegisterModelBounds(n.GameModel, n.Instance.LocalBounds);
+        }
+
+        private void SyncModelBoundsRegistry(bool inBattle)
+        {
+            GameStateView.ClearModelBounds();
+            _library?.RegisterLoadedActorBounds();
+            foreach (var n in _actors.Values)
+                if (n.Instance != null && n.GameModel.Length > 0 && n.PoolKey == PoolKeyOf(n.GameModel, VisualModelOf(n.GameModel, inBattle)))
+                    RegisterActorBounds(n);
+            foreach (var n in _claimed.Values)
+                if (n.Instance != null && n.GameModel.Length > 0 && n.PoolKey == PoolKeyOf(n.GameModel, VisualModelOf(n.GameModel, inBattle)))
+                    RegisterActorBounds(n);
+        }
+
         private void Attach(ActorNode n, int seed)
         {
+            RegisterActorBounds(n);
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
@@ -1181,6 +1204,7 @@ namespace FFXU.Runtime
             {
                 if (_actors.TryGetValue(pair.Key, out var held) && held != pair.Value) ReleaseNode(held);
                 _actors[pair.Key] = pair.Value;
+                RegisterActorBounds(pair.Value);
                 _actorClothRevision++;
             }
             _claimed.Clear();
@@ -1727,6 +1751,17 @@ namespace FFXU.Runtime
             }
             // The hold parked these off the live slots. Put them on now, and pool the picture that just ended.
             InstallClaims();
+            bool inBattle = IsBattleSnapshot(view.Current);
+            int boundsLookRev = Looks.LiveLook.Revision;
+            int boundsSetRev = Looks.ModelDetail.ModelDetailSettings.Revision;
+            if (_boundsLevel != MapLevel || _boundsLookRev != boundsLookRev || _boundsSettingsRev != boundsSetRev || _boundsInBattle != inBattle)
+            {
+                _boundsLevel = MapLevel;
+                _boundsLookRev = boundsLookRev;
+                _boundsSettingsRev = boundsSetRev;
+                _boundsInBattle = inBattle;
+                SyncModelBoundsRegistry(inBattle);
+            }
             var actors = view.Actors();
             // Hand models the new room does not use back first, so its party takes them instead of loading copies.
             RetireUnseen(actors);
@@ -1742,7 +1777,6 @@ namespace FFXU.Runtime
                 if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
                 _stoneLook.Read(game, view.Decoded, drawnState.Update);
             }
-            bool inBattle = IsBattleSnapshot(view.Current);
             uint gameUpdate = view.Current?.Update ?? 0;
             int magic = view.Current?.Effects.Magic ?? 0;
             var snapActors = view.Current?.Actors;
@@ -2601,6 +2635,7 @@ namespace FFXU.Runtime
                 {
                     var n = _ready[i].Node; _ready.RemoveAt(i); n.Id = id;
                     SyncAttachedDetailMesh(n);
+                    RegisterActorBounds(n);
                     return n;
                 }
             for (int i = _actorPool.Count - 1; i >= 0; i--)
@@ -2608,6 +2643,7 @@ namespace FFXU.Runtime
                 {
                     var n = _actorPool[i].Node; _actorPool.RemoveAt(i); n.Id = id;
                     SyncAttachedDetailMesh(n);
+                    RegisterActorBounds(n);
                     return n;
                 }
             return null;

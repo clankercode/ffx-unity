@@ -128,8 +128,12 @@ namespace FFXU.Runtime
         private double _testAt, _startedAt, _beganAt, _battleAt, _nextTap, _fieldAt, _menuAt, _cutsceneAt;
 
         // the costs, for the checks: per frame, the main thread's time (less its waits and the box's hold on it), the render
-        // thread and the GPU
-        private ProfilerRecorder _main, _present, _fps, _render, _gpu;
+        // thread and the GPU. Kept active while enabled so the bug report carries the last ~10 s of frame times (lane B231).
+        private ProfilerRecorder _main, _presentWait, _present, _fps, _render, _gpu;
+        private bool _recordersOpen, _skipNextFrameTime;
+        private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
+        private readonly FrameTimeRing _frameRing = new(FrameTimeRing.DefaultCapacity);
+        private readonly FrameTimeSample[] _frameCopy = new FrameTimeSample[FrameTimeRing.DefaultCapacity];
         private bool _measuring;
         /// <summary>
         /// The trace is on (<c>--pc-menu-alloc-trace</c>, in a run with <see cref="UI.PcMenuMeasurements"/>: the PC-menu bench
@@ -259,6 +263,8 @@ namespace FFXU.Runtime
             Debug.Log(BuildInfo.Line());
         }
 
+        private void OnEnable() => EnsureRecorders();
+
         private void Update()
         {
             if (!_read) { _read = true; BoxHold.Take(); }
@@ -285,6 +291,7 @@ namespace FFXU.Runtime
             if (!_shotWarmed) { _shotWarmed = true; _ = Capture(warm: true); }
             if (_state == State.Idle)
             {
+                RecordFrameTime();
                 if ((!SelfEnding || AllowKeyForSelfTest) && ReadKey(host))
                 {
                     // while the game changes rooms or shows its title screens there is no picture of the game to keep (it is
@@ -360,6 +367,7 @@ namespace FFXU.Runtime
         private void OnDisable()
         {
             StopMeasuring();
+            DisposeRecorders();
             ReleasePendingShots();
             if (!_held && _box == null) return;
             Release();
@@ -371,6 +379,7 @@ namespace FFXU.Runtime
         private void OnDestroy()
         {
             StopMeasuring();
+            DisposeRecorders();
             ReleasePendingShots();
             if (Instance == this) Instance = null;
         }
@@ -447,6 +456,8 @@ namespace FFXU.Runtime
 #if !ENABLE_IL2CPP
                 long began = Stopwatch.GetTimestamp();
                 int compiled = UI.PcMenuJit.CompileType(typeof(BugReports), null);
+                compiled += UI.PcMenuJit.CompileType(typeof(FrameTimeRing), null);
+                compiled += UI.PcMenuJit.CompileType(typeof(FrameTimeSnapshot), null);
                 if (GameSettings.Flag("pc-menu-alloc-trace"))
                     Debug.Log($"ffx report trace: {compiled} of the report's methods precompiled in {Ms(Stopwatch.GetTimestamp() - began):F1} ms");
                 _ = WarmWaits();
@@ -509,6 +520,11 @@ namespace FFXU.Runtime
             _placeMs = _actorsMs = _dumpMs = 0;
             var ui = UI.Ui.Instance;
             var d = Describe(game);
+            string modeText = CameraModeText();
+            double capturedAt = _beganAt > 0 ? _beganAt : Time.realtimeSinceStartupAsDouble;
+            int copied = _frameRing.CopyWindow(capturedAt, FrameTimeRing.DefaultWindowSeconds, _frameCopy, out bool ringCapped);
+            d.FrameTimes = new FrameTimeSnapshot(_frameCopy, copied, capturedAt, FrameTimeRing.DefaultWindowSeconds, ringCapped,
+                modeText, d.Look, d.Speed);
             if (host.View.Current is not { } s)
             {
                 d.Mode = "no game state yet";
@@ -554,7 +570,7 @@ namespace FFXU.Runtime
             if (s.Camera is { } cam)
                 channel = $"eye ({F(cam.Eye.x)}, {F(cam.Eye.y)}, {F(cam.Eye.z)}), looking at ({F(cam.Target.x)}, {F(cam.Target.y)}, {F(cam.Target.z)}) in field space, " +
                     $"a vertical field of view of {F(cam.FovY * Mathf.Rad2Deg)}°";
-            d.Camera = $"mode {Cameras.CameraModes.Asked}; the camera drawn: {drawnText}; the game's camera channel: {channel}";
+            d.Camera = $"mode {modeText}; the camera drawn: {drawnText}; the game's camera channel: {channel}";
             d.Battle = battle ? BattleText(s) : "none";
             if (d.Leader.Length == 0) d.Leader = "none found in the snapshot";
             return d;
@@ -1107,7 +1123,82 @@ namespace FFXU.Runtime
             return ReferenceEquals(finished, task) ? (true, await task) : (false, default!);
         }
 
+        private static string CameraModeText()
+        {
+            var asked = Cameras.CameraModes.Asked;
+            var drawn = Cameras.CameraModes.Instance is { } cm ? cm.Drawn : asked;
+            return drawn == asked ? asked.ToString() : $"{asked} (drawing {drawn})";
+        }
+
         // ---- the costs ----------------------------------------------------------------------------------------------------
+
+        private static ProfilerRecorder TryRecorder(ProfilerCategory category, string name)
+        {
+            try { return ProfilerRecorder.StartNew(category, name); }
+            catch (ArgumentException) { return default; }
+        }
+
+        private void EnsureRecorders()
+        {
+            if (_recordersOpen) return;
+            _main = TryRecorder(ProfilerCategory.Internal, "Main Thread");
+            _presentWait = TryRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+            _present = TryRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            _fps = TryRecorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            _render = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            _gpu = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
+            _recordersOpen = true;
+        }
+
+        private void DisposeRecorders()
+        {
+            if (!_recordersOpen) return;
+            _recordersOpen = false;
+            if (_main.Valid) _main.Dispose();
+            if (_presentWait.Valid) _presentWait.Dispose();
+            if (_present.Valid) _present.Dispose();
+            if (_fps.Valid) _fps.Dispose();
+            if (_render.Valid) _render.Dispose();
+            if (_gpu.Valid) _gpu.Dispose();
+        }
+
+        /// <summary>Lane B231: records the display frame that just ended into <see cref="_frameRing"/> with zero allocation.</summary>
+        private void RecordFrameTime()
+        {
+            if (!_recordersOpen) EnsureRecorders();
+            // Do not record throttled/non-rendered minimized ticks (B61/B81) or the single wake-up sleep frame.
+            if (BackgroundPower.State == WindowState.Hidden || !OnDemandRendering.willCurrentFrameRender)
+            {
+                _skipNextFrameTime = true;
+                return;
+            }
+            if (_skipNextFrameTime)
+            {
+                _skipNextFrameTime = false;
+                return;
+            }
+            float gapMs = Time.unscaledDeltaTime * 1000f;
+            float mainWork = -1f;
+            if (_main.Valid && _main.LastValue > 0)
+            {
+                double wait = Math.Max(Ms(_presentWait), Ms(_present)) + Ms(_fps);
+                mainWork = (float)Math.Max(0.0, _main.LastValue * 1e-6 - wait);
+            }
+            double render = Ms(_render);
+            double gpu = Ms(_gpu);
+            if ((render <= 0.0 || gpu <= 0.0) && FrameTimingManager.IsFeatureEnabled())
+            {
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, _timingsBuffer) > 0)
+                {
+                    if (render <= 0.0 && _timingsBuffer[0].cpuRenderThreadFrameTime > 0) render = _timingsBuffer[0].cpuRenderThreadFrameTime;
+                    if (gpu <= 0.0 && _timingsBuffer[0].gpuFrameTime > 0) gpu = _timingsBuffer[0].gpuFrameTime;
+                }
+            }
+            _frameRing.Add(Time.realtimeSinceStartupAsDouble, gapMs, mainWork,
+                render > 0.0 ? (float)render : -1f,
+                gpu > 0.0 ? (float)gpu : -1f);
+        }
 
         private void StartMeasuring()
         {
@@ -1121,11 +1212,7 @@ namespace FFXU.Runtime
                 if (!_traceHooked) { UI.PcMenuMeasurements.FrameStarted += ReportTrace.FrameStart; _traceHooked = true; }
                 ReportTrace.Begin(_keyFrame);
             }
-            _main = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
-            _present = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
-            _fps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
-            _render = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
-            _gpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            EnsureRecorders();
             _measuring = true;
         }
 
@@ -1135,7 +1222,7 @@ namespace FFXU.Runtime
         /// (<see cref="ReportTrace"/>), the frame's systems are taken here for its line.</summary>
         private void Sample()
         {
-            double present = Ms(_present), fps = Ms(_fps), render = Ms(_render), gpu = Ms(_gpu);
+            double present = Math.Max(Ms(_presentWait), Ms(_present)), fps = Ms(_fps), render = Ms(_render), gpu = Ms(_gpu);
             if (_main.Valid && _main.LastValue > 0)
             {
                 double work = Math.Max(0, _main.LastValue * 1e-6 - present - fps);
@@ -1160,7 +1247,6 @@ namespace FFXU.Runtime
         {
             if (!_measuring) return;
             _measuring = false;
-            _main.Dispose(); _present.Dispose(); _fps.Dispose(); _render.Dispose(); _gpu.Dispose();
             LastCosts = MakeCosts();
         }
 
@@ -1330,6 +1416,15 @@ namespace FFXU.Runtime
                 if (room.Length != 0 && !d.PlaceName.Contains(room)) { ok = false; why += $" (the place line names another room: {d.PlaceName})"; }
                 // the field, a battle and a game menu are never a dark screen (a cutscene's fade can be)
                 if (d.ScreenshotBlank && _testWhen != "cutscene") { ok = false; why += $" (the screenshot came back dark, taken {1 + _shotTries} times)"; }
+                // lane B231: the report carries recent frame times in report.md and snapshot.txt
+                if (d.FrameTimes == null || d.FrameTimes.Count == 0) { ok = false; why += " (no frame-time samples captured)"; }
+                else
+                {
+                    string md = File.ReadAllText(Path.Combine(LastFolder, BugReportFiles.MarkdownFile));
+                    string snap = File.ReadAllText(Path.Combine(LastFolder, BugReportFiles.SnapshotFile));
+                    if (!md.Contains("## Frame times", StringComparison.Ordinal)) { ok = false; why += " (report.md missing ## Frame times)"; }
+                    if (!snap.Contains("== FrameTimes ==", StringComparison.Ordinal)) { ok = false; why += " (snapshot.txt missing == FrameTimes ==)"; }
+                }
             }
             End:
             var lines = new List<string>();
