@@ -41,8 +41,8 @@ namespace FFXU.Runtime.Looks.Flora
             if (_atlas != null && _vineAtlas != null) return;
             lock (PrebuildLock)
             {
-                if (_atlas == null && _prebuild == null) _prebuild = Task.Run(BuildPixels);
-                if (_vineAtlas == null && _vinePrebuild == null) _vinePrebuild = Task.Run(BuildVinePixels);
+                if (_atlas == null && _prebuild == null) _prebuild = FrameWorkers.Run(BuildPixels);
+                if (_vineAtlas == null && _vinePrebuild == null) _vinePrebuild = FrameWorkers.Run(BuildVinePixels);
             }
         }
 

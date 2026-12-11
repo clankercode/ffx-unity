@@ -412,7 +412,7 @@ namespace FFXU.Runtime.RoomMap
             {
                 _placesLanguage = language;
                 // the names come from the player's own files; parsing the catalogue is too slow for a frame
-                _loadingPlaces = Task.Run(() => MapData.ParsePlaces(game.ClassicMapCatalogue(language)));
+                _loadingPlaces = FrameWorkers.Run(() => MapData.ParsePlaces(game.ClassicMapCatalogue(language)));
             }
             if (_loadingPlaces is { IsCompleted: true })
             {
@@ -424,7 +424,7 @@ namespace FFXU.Runtime.RoomMap
             if (_loading == null)
             {
                 _loadingLevel = level; _loadingMap = map;
-                _loading = Task.Run(() =>
+                _loading = FrameWorkers.Run(() =>
                 {
                     var data = MapData.Parse(game.ClassicMapGameData(level), map);
                     return (data, data?.Walk != null ? WalkGeometry.Build(data.Walk, data.Exits) : null);

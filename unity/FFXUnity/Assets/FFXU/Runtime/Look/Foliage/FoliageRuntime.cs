@@ -1324,7 +1324,7 @@ namespace FFXU.Runtime.Looks.Foliage
             string level = setup.Room;
             int map = snap.World.Map;
             var ct = setup.Cts.Token;
-            setup.FloorTask = Task.Run(() =>
+            setup.FloorTask = FrameWorkers.Run(() =>
             {
                 long began = Stopwatch.GetTimestamp();
                 try
@@ -1730,7 +1730,7 @@ namespace FFXU.Runtime.Looks.Foliage
         private void LaunchWorker(RoomSetup setup)
         {
             var ct = setup.Cts.Token;
-            setup.WorkerTask = Task.Run(() =>
+            setup.WorkerTask = FrameWorkers.Run(() =>
             {
                 long began = Stopwatch.GetTimestamp();
                 long bytes = Allocation.AllocCounter.TotalBytes();

@@ -25,6 +25,10 @@ namespace FFXU.Runtime.Media
         /// <summary>True while a movie is open (playing or waiting for a skip to finish).</summary>
         public bool IsActive => _active != null;
         public bool PictureVisible => _visible;
+        /// <summary>Lane B235: true while the movie view is showing either the movie's picture or its still (a kept
+        /// frame or the dark card with the movie's name). Covers above MovieView (OpeningView's boot curtain,
+        /// LoadingScreen) yield while this is true.</summary>
+        internal bool Showing => _visible || Still != StillKind.None;
         /// <summary>Lane B223, for the checks and the trace: the open movie's decoder, its stock file's import and
         /// the moments of its picture, in seconds from the movie's begin (-1: not yet).</summary>
         internal bool DecoderPrepared => _video != null && _video.isPrepared;
@@ -2307,12 +2311,12 @@ namespace FFXU.Runtime.Media
             }
 
             /// <summary>What is wrong with a card whose name is <paramref name="name"/> and whose picture read
-            /// <paramref name="reading"/>: "" when nothing is. A picture that is black all over is not judged while the
-            /// check fills the thread pool (<paramref name="poolFilled"/>).</summary>
-            internal static string Fault(string name, Reading reading, bool poolFilled)
+            /// <paramref name="reading"/>: "" when nothing is. Lane B235: a picture that is black all over is always a
+            /// fault, including while the thread pool is filled.</summary>
+            internal static string Fault(string name, Reading reading)
             {
                 if (name.Length == 0) return "the card shows no name (its text is empty)";
-                if (reading.Black) return poolFilled ? "" : "the window's picture is black all over while the card shows";
+                if (reading.Black) return "the window's picture is black all over while the card shows";
                 if (reading.Mean >= MeanMost) return $"the card is light (mean grey {reading.Mean:F0} over its box, {MeanMost:F0} at most)";
                 if (reading.Ink < InkLeast) return $"the card shows no writing ({reading.Ink} px of it over its box, {InkLeast} at least)";
                 return "";

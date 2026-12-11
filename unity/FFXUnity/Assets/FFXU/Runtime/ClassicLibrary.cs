@@ -136,10 +136,10 @@ namespace FFXU.Runtime
             if (kind == "map") MapTrace?.Invoke("read-start", name, "");
             try
             {
-                var extras = await Task.Run(() => GltfExtras.Read(path), cancel);
+                var extras = await FrameWorkers.Run(() => GltfExtras.Read(path), cancel);
                 names = TextureNames(extras, kind, name);
                 foreach (var n in names) if (n != null) Log.Note("texture", n, "asked");
-                var defer = new BudgetDeferAgent(kind == "map" || kind == "map2d" ? 0.014 : 0.004);
+                var defer = new BudgetDeferAgent(kind == "map" || kind == "map2d" ? 0.014 : 0.004) { InlineDurationDefer = true };
                 import = new GltfImport(deferAgent: defer, materialGenerator: NoopMaterialGenerator.Instance);
                 import.AddImportAddonInstance(new ClassicTextureLoader(Log, names, extras.Images.Length));
                 var settings = new ImportSettings
@@ -148,7 +148,16 @@ namespace FFXU.Runtime
                     GenerateMipMaps = true,
                     AnisotropicFilterLevel = 4,
                 };
-                if (!await import.Load(new Uri(path), settings, cancel))
+                bool loaded;
+                try
+                {
+                    loaded = await import.Load(new Uri(path), settings, cancel);
+                }
+                finally
+                {
+                    defer.InlineDurationDefer = false;
+                }
+                if (!loaded)
                     throw new InvalidDataException("glTFast could not load the model");
                 int loadedTextures = 0;
                 for (int i = 0; i < names.Length; i++)
@@ -204,6 +213,11 @@ namespace FFXU.Runtime
             private readonly double _budgetSeconds;
             private int _frame = -1;
             private double _start;
+            /// <summary>Lane B235: while true (<see cref="GltfImport.Load"/>), duration-predicted defers return false
+            /// so glTFast parses GLB streams and JSON inline rather than calling <c>Task.Run</c> on the shared .NET
+            /// thread pool (which stalls room reveal if the pool is filled). Per-frame <see cref="ShouldDefer()"/> and
+            /// <see cref="BreakPoint()"/> still enforce the frame budget.</summary>
+            internal bool InlineDurationDefer;
 
             internal BudgetDeferAgent(double budgetSeconds) => _budgetSeconds = budgetSeconds;
 
@@ -216,9 +230,9 @@ namespace FFXU.Runtime
             }
 
             public bool ShouldDefer() => Application.isPlaying && Elapsed() >= _budgetSeconds;
-            public bool ShouldDefer(float duration) => Application.isPlaying && Elapsed() + duration >= _budgetSeconds;
+            public bool ShouldDefer(float duration) => !InlineDurationDefer && Application.isPlaying && Elapsed() + duration >= _budgetSeconds;
             public Task BreakPoint() => ShouldDefer() ? YieldOnce() : Task.CompletedTask;
-            public Task BreakPoint(float duration) => ShouldDefer(duration) ? YieldOnce() : Task.CompletedTask;
+            public Task BreakPoint(float duration) => (Application.isPlaying && Elapsed() + duration >= _budgetSeconds) ? YieldOnce() : Task.CompletedTask;
 
             private static async Task YieldOnce() => await Task.Yield();
         }
@@ -336,7 +350,7 @@ namespace FFXU.Runtime
                 string? texName = _loadNames.Count > 0 ? _loadNames.Dequeue() : null;
                 if (texName != null) _log.Note("texture", texName, "running");
                 byte[] bytes = data.AsReadOnlySpan().ToArray();
-                var decoded = await Task.Run(() =>
+                var decoded = await FrameWorkers.Run(() =>
                 {
                     if (PngDecoder.TryDecodeRgbaBottomUp(bytes, out int w, out int h, out byte[] rgba))
                         return new DecodedImage(w, h, rgba);
@@ -715,7 +729,7 @@ namespace FFXU.Runtime
             {
                 try
                 {
-                    var data = await Task.Run(() => LoopSubdivider.SubdivideHandsData(snapshot, cancel), cancel);
+                    var data = await FrameWorkers.Run(() => LoopSubdivider.SubdivideHandsData(snapshot, cancel), cancel);
                     if (_disposed || cancel.IsCancellationRequested)
                     {
                         _smoothingTasks.Remove(source);

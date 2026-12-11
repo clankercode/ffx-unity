@@ -794,7 +794,7 @@ namespace FFXU.Runtime.Cameras
             }
             _walkLevel = level; _walkMap = map; _walk = null; _exits = Array.Empty<MapExit>();
             if (GameHost.Instance?.Game is not { } game || level.Length == 0) return;
-            _walkLoading = Task.Run(() =>
+            _walkLoading = FrameWorkers.Run(() =>
             {
                 var data = MapData.Parse(game.ClassicMapGameData(level), map);
                 return (data?.Walk != null ? WalkGeometry.Build(data.Walk, null, WallFieldSize) : null, data?.Exits ?? Array.Empty<MapExit>());
