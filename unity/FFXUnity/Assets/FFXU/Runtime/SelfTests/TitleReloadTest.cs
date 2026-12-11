@@ -203,7 +203,7 @@ namespace FFXU.Runtime
             Release();
             _host?.Capture(this, false);
             Debug.Log($"ffx selftest: {(success ? "PASS" : "FAIL")} (title reload: {note})");
-            Application.Quit(success ? 0 : 1);
+            SelfTestExit.Quit(success ? 0 : 1);
         }
     }
 }

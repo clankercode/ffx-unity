@@ -616,7 +616,7 @@ namespace FFXU.Runtime.SelfTests
             BackgroundPower.TestProbe = null;
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-background: {why})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
             enabled = false;
         }
     }

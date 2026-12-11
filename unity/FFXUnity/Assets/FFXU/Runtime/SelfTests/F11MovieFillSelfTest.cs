@@ -609,7 +609,7 @@ namespace FFXU.Runtime.SelfTests
             _done = true;
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-f11-fill: stage={_stage}; {note})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private static double Mean(List<double> v)

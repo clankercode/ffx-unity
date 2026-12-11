@@ -1736,7 +1736,7 @@ namespace FFXU.Runtime.UI.Battle
             _finish = true;
             _clip?.Close();
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} ({message})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

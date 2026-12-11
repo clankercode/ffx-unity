@@ -414,7 +414,7 @@ namespace FFXU.Runtime.Looks
         private void Pass(string note)
         {
             Debug.Log($"ffx look-test: PASS ({note})");
-            Application.Quit(0);
+            SelfTestExit.Quit(0);
         }
 
         private void Fail(string note)
@@ -422,7 +422,7 @@ namespace FFXU.Runtime.Looks
             _busy = true; _ready = false;
             enabled = false;
             Debug.LogError($"ffx look-test: FAIL ({note})");
-            Application.Quit(1);
+            SelfTestExit.Quit(1);
         }
 
         /// <summary>

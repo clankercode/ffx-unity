@@ -221,7 +221,7 @@ namespace FFXU.Runtime
         {
             if (GameSettings.Arg("bench") is not { } scene) return;
             if (scene is not ("besaid" or "besaid-walk" or "luca" or "battle" or "field" or "summon"))
-            { Debug.LogError($"ffx bench: unknown scene '{scene}'"); Application.Quit(2); return; }
+            { Debug.LogError($"ffx bench: unknown scene '{scene}'"); SelfTestExit.Quit(2); return; }
             var runner = new GameObject("Benchmark runner").AddComponent<BenchTest>();
             runner._scene = scene;
             int explicitDevsave = GameSettings.Int("devsave", 0);
@@ -609,7 +609,7 @@ namespace FFXU.Runtime
                         ? string.Format(CultureInfo.InvariantCulture, "{0:F1} KB GC a frame", report.gc_alloc_kb_per_frame)
                         : AllocCounter.NotMeasurable,
                     report.width, report.height, report.look));
-                Application.Quit(0);
+                SelfTestExit.Quit(0);
             }
             catch (Exception e) { Fail(e.Message); }
         }
@@ -621,7 +621,7 @@ namespace FFXU.Runtime
             BenchProbe.Reset();
             if (_walking) Walk(false);
             Debug.LogError($"ffx bench: FAIL ({detail})");
-            Application.Quit(1);
+            SelfTestExit.Quit(1);
         }
 
         private void OnDestroy()
