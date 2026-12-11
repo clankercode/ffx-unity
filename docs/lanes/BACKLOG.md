@@ -824,6 +824,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   ~20 s) with "timed out waiting for another read"; the C# caller logs and marks the movie failed. No native quit
   signal exists to cut it short (B229's quit is all C#). (j) closed by evidence: no lock inside a block, only a
   kernel D-state read can stall there, and the movie watch already sees progress stop. 3 thread tests, 20/20 runs.
+  (l) → **lane B235 `pool-black`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B235-pool-black.md`).
   (i) → **lane B232 `import-tests`** (agy Gemini 4 Neon; brief `docs/lanes/briefs/B232-import-tests.md`).
   **Landed 62765a78f** (B232; agy Neon lane + agy Neon review: land, 2 fixes: `--test NAME` routing checked
   (unknown or duplicate names refused, exit 2), the skip file removed on exit). `tools/native.sh test` now runs
