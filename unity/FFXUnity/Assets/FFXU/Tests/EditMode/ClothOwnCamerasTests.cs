@@ -21,6 +21,8 @@ namespace FFXU.Tests.EditMode
         {
             foreach (var go in _made) if (go != null) UnityEngine.Object.DestroyImmediate(go);
             _made.Clear();
+            // review B241: how a test chose the steps run is not left to the classes that run after it
+            ClothFallbackJob.ModeOverride = -1;
             ClothFallback.ClearCaches();
         }
 
@@ -241,14 +243,139 @@ namespace FFXU.Tests.EditMode
             var t = st.Topo!;
             var drawn = new Vector3[t.Count];
             for (int i = 0; i < t.Count; i++) drawn[i] = texels[2 * i];
-            if (kind == ClothFallback.StepKind.FarHold) ClothFallback.StepRan(st, kind, dt, false);
+            // as ClothView.CompleteStep keeps the books (review B241: from the step's own report of whether it began again)
+            if (kind == ClothFallback.StepKind.FarHold && (r.Status & ClothFallbackJob.Started) == 0) ClothFallback.StepRan(st, kind, dt, false);
             else
             {
                 ClothFallback.AfterJob(st, r, start, 0);
-                if (start) { st.Far = false; st.FarClock = 0f; }
-                else ClothFallback.StepRan(st, kind, dt, st.Snapped);
+                if (st.Snapped) { st.Far = false; st.FarClock = 0f; }
+                else ClothFallback.StepRan(st, kind, dt, false);
             }
             return (drawn, r, kind, time);
+        }
+
+        /// <summary>A cloth binding on a renderer of its own, its surface on <paramref name="frame"/>: what ClothView ticks.</summary>
+        private (ClothView.Binding Item, ClothFallback.State State) Surface(ClothFallback.BoneFrame frame)
+        {
+            var go = new GameObject("cloth-renderer");
+            _made.Add(go);
+            var st = On(RowsOnBones(3, 3, 2), frame);
+            return (new ClothView.Binding { Renderer = go.AddComponent<MeshRenderer>(), Fallback = st }, st);
+        }
+
+        [Test]
+        public void AStepThatRanOnIsNotAStartInTheViewsBooks()
+        {
+            // review B241: the view took every full-rate step for a start (AfterJob's flag from the step's kind), so every
+            // surface near the camera was counted as started each frame (51 a frame in the hall), and its slip and its
+            // pins' speed were never recorded: the checks that read them saw nothing
+            float dt = 1f / 60f;
+            var (frame, bone) = Rider();
+            var (item, st) = Surface(frame);
+            using var cloth = new ClothView();
+            var items = new[] { item };
+            bool Step(bool cut)
+            {
+                if (!cloth.StepForTest(items, dt, cut)) return false;
+                cloth.CompleteStep();
+                return true;
+            }
+            Assert.IsTrue(Step(cut: true));
+            Assert.AreEqual(1, ClothView.FallbackStarts, "a cut begins the surface: one start");
+            Assert.IsTrue(st.Snapped && st.Running);
+            Assert.Greater(st.MaxStretch, 0f, "measured");
+            Assert.AreEqual(0, ClothView.FallbackFar);
+            Assert.IsFalse(cloth.StepPending, "completed: no step is left in flight");
+            for (int f = 1; f <= 60; f++)
+            {
+                bone.position += new Vector3(0.02f, 0f, 0f);
+                Assert.IsTrue(Step(cut: false), $"frame {f}: stepped");
+                Assert.AreEqual(0, ClothView.FallbackStarts, $"frame {f}: a step that ran on began nothing");
+            }
+            Assert.IsFalse(st.Snapped);
+            Assert.IsFalse(st.Far, "near the camera: never at half rate");
+            Assert.AreEqual(0, ClothView.FallbackFar);
+            Assert.Greater(cloth.FallbackPeakPinSpeed, 1f, "the pins' speed is recorded (0.02 units a frame is 1.2 a second)");
+            Assert.Greater(cloth.FallbackPeakSlip, 0f, "and the step's slip (a start's is not measured: it read 0 on every frame)");
+            Assert.Greater(cloth.FallbackEdges, 0L);
+            // a teleport begins it: counted once, in its own frame
+            bone.position += new Vector3(50f, 0f, 0f);
+            Assert.IsTrue(Step(cut: false));
+            Assert.AreEqual(1, ClothView.FallbackStarts, "a warp begins the surface");
+            Assert.IsTrue(st.Snapped);
+            bone.position += new Vector3(0.02f, 0f, 0f);
+            Assert.IsTrue(Step(cut: false));
+            Assert.AreEqual(0, ClothView.FallbackStarts, "and not the frame after");
+        }
+
+        [Test]
+        public void TheViewsBooksCountAHeldFrameAndAWarpOnOne()
+        {
+            float dt = 1f / 60f;
+            var (frame, bone) = Rider();
+            var (item, st) = Surface(frame);
+            int slot = -1;
+            for (int i = 0; i < st.Topo!.Count; i++) if (!st.Topo.Pinned[i]) { slot = i; break; }
+            using var cloth = new ClothView();
+            var items = new[] { item };
+            void Step(bool cut)
+            {
+                Assert.IsTrue(cloth.StepForTest(items, dt, cut, 0), "stepped: this character is far");
+                cloth.CompleteStep();
+            }
+            Step(cut: true);
+            Assert.AreEqual(1, ClothView.FallbackStarts);
+            Assert.AreEqual(0, ClothView.FallbackFar, "a cut is a full step");
+            Step(cut: false);                                   // entering far: a full step
+            Assert.IsTrue(st.Far);
+            Assert.AreEqual(0, ClothView.FallbackFar);
+            Assert.AreEqual(0, ClothView.FallbackStarts);
+            for (int f = 0; f < 6; f++)                         // held, step, held, step ...
+            {
+                Step(cut: false);
+                Assert.AreEqual(1, ClothView.FallbackFar, $"far frame {f}");
+                Assert.AreEqual(f % 2 == 0 ? 1 : 0, ClothView.FallbackFarHeld, $"far frame {f}: every other frame is held");
+                Assert.AreEqual(0, ClothView.FallbackStarts, $"far frame {f}");
+                Assert.IsFalse(st.Snapped);
+            }
+            // a teleport on the next held frame: begun there (a start, so not a held frame), at full rate from there
+            bone.position += new Vector3(30f, 0f, 0f);
+            Step(cut: false);
+            Assert.AreEqual(1, ClothView.FallbackStarts, "a warp on a held frame begins the surface that frame");
+            Assert.AreEqual(1, ClothView.FallbackFar);
+            Assert.AreEqual(0, ClothView.FallbackFarHeld);
+            Assert.IsTrue(st.Snapped && st.Running);
+            Assert.IsFalse(st.Far);
+            Assert.AreEqual(0f, st.FarClock);
+            Assert.Greater(st.X[slot].x, 25f, $"from this frame's skin, where the body is now ({st.X[slot].x:F1})");
+            Step(cut: false);                                   // far again: enters with a full step, then holds
+            Assert.IsTrue(st.Far);
+            Assert.AreEqual(0, ClothView.FallbackStarts);
+            Assert.AreEqual(0, ClothView.FallbackFar);
+            Step(cut: false);
+            Assert.AreEqual(1, ClothView.FallbackFar);
+            Assert.AreEqual(1, ClothView.FallbackFarHeld);
+        }
+
+        [Test]
+        public void AStepInFlightWhoseBuffersAreFreedCompletesToNothing()
+        {
+            // review B241: ClothView.CompleteStep reads the job's results per surface of its batch: freed while the step was
+            // in flight (ClothFallbackJob.Dispose), they are nothing, and the frame ends on the atlas as it is
+            float dt = 1f / 60f;
+            var (frame, _) = Rider();
+            var (item, st) = Surface(frame);
+            using var cloth = new ClothView();
+            var items = new[] { item };
+            Assert.IsTrue(cloth.StepForTest(items, dt, cut: true));
+            Assert.IsTrue(cloth.StepPending);
+            ClothFallbackJob.Dispose();
+            cloth.CompleteStep();
+            Assert.IsFalse(cloth.StepPending);
+            Assert.IsFalse(ClothFallbackJob.HasBuffers);
+            Assert.IsFalse(st.Running, "the surface is left as it was; the frame one of them steps begins it again");
+            Assert.AreEqual(0, ClothView.FallbackStarts, "nothing came back to count");
+            Assert.IsFalse(cloth.StepForTest(new ClothView.Binding[] { }, dt, cut: false), "nothing to step");
         }
 
         private (ClothFallback.BoneFrame Frame, Transform Bone) Rider()
@@ -291,7 +418,7 @@ namespace FFXU.Tests.EditMode
 
             // far: a step every other frame; the time stepped adds up to the frames' own; what is drawn moves every frame
             int entries = 0, steps = 0, holds = 0, fulls = 0;
-            float stepped = 0f, farStretch = 0f, farSpeed = 0f;
+            float stepped = 0f, farStretch = 0f, farSpeed = 0f, heldStretch = 0f;
             const int frames = 120;
             for (int f = 0; f < frames; f++)
             {
@@ -306,7 +433,12 @@ namespace FFXU.Tests.EditMode
                     case ClothFallback.StepKind.EnterFar: entries++; break;
                     case ClothFallback.StepKind.FarStep:
                         steps++; farStretch = Mathf.Max(farStretch, r.MaxStretch); farSpeed = Mathf.Max(farSpeed, r.MaxSpeed); break;
-                    case ClothFallback.StepKind.FarHold: holds++; break;
+                    case ClothFallback.StepKind.FarHold:
+                        // review B241: the frame between two steps is measured as drawn (its free slots ahead of their state)
+                        holds++; heldStretch = Mathf.Max(heldStretch, r.MaxStretch);
+                        Assert.Greater(r.Edges, 0, $"held frame {f}: its edges are measured");
+                        Assert.AreEqual(0, r.Status & ClothFallbackJob.Started, $"held frame {f}: nothing began again");
+                        break;
                 }
                 // held or stepped, a far surface's cloth goes the bone's way every frame: it is drawn a frame ahead of its
                 // last step, at that step's velocity, so it neither steps at 30 Hz nor trails its pins
@@ -320,6 +452,7 @@ namespace FFXU.Tests.EditMode
             // every step simulates just the frames it covers: 119 frames' time here, the last held frame's being still to come
             Assert.That(stepped, Is.EqualTo((frames - 1) * dt).Within(1e-4f), "no game time is lost or stepped twice");
             Assert.That(farStretch, Is.LessThan(lastStretch + 0.1f), $"stretch at half rate {farStretch:F3} against {lastStretch:F3}");
+            Assert.That(heldStretch, Is.LessThan(lastStretch + 0.1f), $"stretch on the held frames {heldStretch:F3} against {lastStretch:F3}");
             Assert.IsTrue(st.Far);
             Assert.That(st.FarClock, Is.InRange(0f, dt + 1e-5f));
 
@@ -376,6 +509,182 @@ namespace FFXU.Tests.EditMode
                 for (int i = 0; i < apart.Topo!.Count; i++)
                     Assert.That(Vector3.Distance(together.X[i], apart.X[i]), Is.LessThan(1e-4f), $"slot {i}");
             }
+        }
+
+        /// <summary>Review B241: far and running, then the frame after its next half-rate step (a held one).</summary>
+        private (ClothFallback.State State, Transform Bone, int Slot, ClothFallback.StepKind Last) ToAHeldFrame()
+        {
+            float dt = 1f / 60f;
+            var (frame, bone) = Rider();
+            var st = On(RowsOnBones(3, 3, 2), frame);
+            int slot = -1;
+            for (int i = 0; i < st.Topo!.Count; i++) if (!st.Topo.Pinned[i]) { slot = i; break; }
+            Assert.GreaterOrEqual(slot, 0, "a free slot to watch");
+            ClothFallback.StepKind kind = ClothFallback.StepKind.Full;
+            for (int f = 0; f < 16 && kind != ClothFallback.StepKind.FarStep; f++) kind = Frame(st, dt, true).Kind;
+            Assert.AreEqual(ClothFallback.StepKind.FarStep, kind, "far and running: a half-rate step just ended");
+            return (st, bone, slot, kind);
+        }
+
+        [Test]
+        public void AWarpOnAHeldFrameBeginsTheSurfaceAgainThatFrame()
+        {
+            // review B241: the frame between two half-rate steps ran no warp test, so a teleport there was drawn a frame
+            // late (the cloth where the body was), and caught one frame late by the next step
+            float dt = 1f / 60f, limit = ClothFallback.PinJumpBind(dt);   // a held frame's pins move in one frame's game time
+            var (st, bone, slot, _) = ToAHeldFrame();
+
+            // a pin at its usual speed on a held frame: its move is measured there, nothing begins, the half rate goes on
+            bone.position += new Vector3(0.02f, 0f, 0f);
+            var (drawn, r, kind, _) = Frame(st, dt, true);
+            Assert.AreEqual(ClothFallback.StepKind.FarHold, kind, "the frame between two steps");
+            Assert.AreEqual(0, r.Status & ClothFallbackJob.Started, "at its usual speed: a held frame begins nothing");
+            Assert.IsTrue(st.Far);
+            Assert.That(r.PinMove * st.Scale, Is.EqualTo(0.02f).Within(1e-3f), "the held frame's pins' move, as a step's");
+            float ahead = (drawn[slot] - st.X[slot]).magnitude;
+            Assert.That(ahead, Is.LessThan(0.5f), $"a held frame draws its state a frame ahead, not at the pins ({ahead:F2} units)");
+
+            // the half-rate step between; then the body teleports on the next held frame: over the limit for a frame's
+            // game time (not a paused frame's teleport size, and not a half-rate step's doubled time)
+            bone.position += new Vector3(0.02f, 0f, 0f);
+            Assert.AreEqual(ClothFallback.StepKind.FarStep, Frame(st, dt, true).Kind);
+            Assert.That(ClothFallback.LagAt(st, ClothFallback.StepKind.FarHold, dt), Is.EqualTo(dt).Within(1e-6f), "the next frame is held");
+            float jump = limit * 1.5f;
+            Assert.That(jump, Is.LessThan(ClothFallback.PinJumpBind(2f * dt)), "...a jump the next step alone would let pass");
+            bone.position += new Vector3(jump, 0f, 0f);
+            Vector3 was = st.X[slot];
+            var (after, warped, kind2, _) = Frame(st, dt, true);
+            Assert.AreEqual(ClothFallback.StepKind.FarHold, kind2);
+            Assert.AreNotEqual(0, warped.Status & ClothFallbackJob.Started, "a held frame tests its pins: it began again that frame");
+            Assert.IsTrue(st.Snapped && st.Running);
+            Assert.IsFalse(st.Far, "at full rate from here, as any surface that began again");
+            Assert.AreEqual(0f, st.FarClock);
+            // from this frame's skin: the cloth is drawn where the body is now, not where it was a frame ago
+            Assert.That(st.Skin[slot].x - was.x, Is.EqualTo(jump).Within(0.5f), "the state's skin is this frame's");
+            Assert.That(after[slot].x - was.x, Is.GreaterThan(jump - 3f), $"the cloth drew at the body's new place ({after[slot].x - was.x:F1} of {jump:F1})");
+
+            // the frame after enters far again from that place (nothing moves), and the half rate goes on as before
+            var (next, r3, kind3, _) = Frame(st, dt, true);
+            Assert.AreEqual(ClothFallback.StepKind.EnterFar, kind3);
+            Assert.AreEqual(0, r3.Status & ClothFallbackJob.Started, "no second start");
+            Assert.That((next[slot] - after[slot]).magnitude, Is.LessThan(0.5f), "no jump the frame after");
+            Assert.IsTrue(st.Far);
+            Assert.AreEqual(ClothFallback.StepKind.FarHold, Frame(st, dt, true).Kind);
+        }
+
+        [Test]
+        public void AStepInFlightIsCompletedBeforeItsBuffersAreFreed()
+        {
+            // review B241: the buffers are freed on quit, before a domain reload and when the caches are cleared. A step
+            // scheduled but not completed is waited for first, and its completion returns nothing (no throw, no stale copy)
+            float dt = 1f / 60f;
+            var (frame, _) = Rider();
+            var st = On(RowsOnBones(3, 3, 2), frame);
+            var results = new List<ClothFallbackJob.Result>();
+            ClothFallbackJob.ModeOverride = 1;
+            void Pack()
+            {
+                Assert.IsTrue(ClothFallback.PoseNow(st));
+                ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
+                ClothFallbackJob.BatchFar.Clear(); ClothFallbackJob.BatchLag.Clear();
+                ClothFallbackJob.Batch.Add(st); ClothFallbackJob.BatchDt.Add(dt); ClothFallbackJob.BatchStart.Add(true); ClothFallbackJob.BatchFresh.Add(false);
+                ClothFallbackJob.BatchFar.Add(0); ClothFallbackJob.BatchLag.Add(0f);
+                ClothFallbackJob.HalfRate = true;
+                Assert.AreEqual(1, ClothFallbackJob.Pack(0, 0));
+            }
+            for (int round = 0; round < 3; round++)
+            {
+                Pack();
+                Assert.IsTrue(ClothFallbackJob.HasBuffers);
+                ClothFallbackJob.Schedule();
+                ClothFallbackJob.Dispose();
+                ClothFallbackJob.Complete(results);   // ClothView.CompleteStep's call, after the frame ended early
+                Assert.AreEqual(0, results.Count, "nothing comes back for a step whose buffers are gone");
+                Assert.IsFalse(ClothFallbackJob.HasBuffers, "the buffers stay freed");
+                Assert.IsFalse(ClothFallbackJob.Pending);
+                Assert.IsFalse(ClothFallbackJob.HalfRate);
+                Assert.IsFalse(st.Running, "the surface's state is not touched");
+                // and the next step packs, is scheduled and completed again (the buffers are made anew)
+                Pack();
+                ClothFallbackJob.Schedule();
+                ClothFallbackJob.Complete(results);
+                Assert.AreEqual(1, results.Count, $"round {round}: scheduled, then completed");
+                Assert.AreNotEqual(0, results[0].Status & ClothFallbackJob.Started, "a first frame begins");
+                Assert.AreEqual(0, results[0].Status & ClothFallbackJob.SkinBad);
+                Assert.Greater(results[0].MaxStretch, 0f, "a measured step came back");
+                ClothFallback.AfterJob(st, results[0], true, 0);
+                Assert.IsTrue(st.Running);
+                st.Running = false;
+            }
+        }
+
+        [Test]
+        public void AFrameIsSharedOnlyOverTheSameSkeleton()
+        {
+            // review B241: a shared frame's bones and bind poses skin every surface that takes it (a renderer's bones are
+            // read once a pass), so a surface may take one only when both are its own: a renderer's mesh swapped in
+            // place (ClassicLibrary.SwapSkinnedMesh) brings its bind poses, and a binding may still be on the last mesh's
+            var bones = new[] { Bone(Vector3.zero, Vector3.zero), Bone(new Vector3(1f, 2f, 3f), new Vector3(0f, 30f, 0f)) };
+            var bind = new[] { Matrix4x4.identity, Matrix4x4.Translate(new Vector3(0.5f, -1f, 0f)) };
+            var swapped = new[] { Matrix4x4.identity, Matrix4x4.Translate(new Vector3(0.25f, -2f, 0f)) };
+            var go = new GameObject("cloth-renderer");
+            _made.Add(go);
+            var renderer = go.AddComponent<MeshRenderer>();
+            var modelCloth = new List<ClothView.Binding>();
+            ClothFallback.State Of(Transform[] b, Matrix4x4[] p)
+            {
+                var st = new ClothFallback.State
+                {
+                    Topo = RowsOnBones(3, 3, 2), Bones = b, Bindposes = p, Capsules = Array.Empty<ClothFallback.Capsule>(),
+                };
+                ClothFallback.Allocate(st);
+                st.Frame = ClothFallback.SharedFrame(st, renderer, modelCloth);
+                Assert.IsNotNull(st.Frame);
+                return st;
+            }
+            void Bind(ClothFallback.State st) => modelCloth.Add(new ClothView.Binding { Renderer = renderer, Fallback = st });
+
+            var first = Of(bones, bind);
+            Assert.IsNull(ClothFallback.SharedFrame(new ClothFallback.State { Bones = null, Bindposes = null }, renderer, modelCloth), "a rigid surface: no frame");
+            Bind(first);
+            // the same skeleton, as a renderer gives it twice (other arrays, the same bones and bind poses): shared
+            var second = Of(new[] { bones[0], bones[1] }, new[] { Matrix4x4.identity, Matrix4x4.Translate(new Vector3(0.5f, -1f, 0f)) });
+            Assert.AreSame(first.Frame, second.Frame, "a surface of the same skeleton shares the renderer's frame");
+            Assert.AreEqual(2, second.SkinM.Length);
+            // another mesh's bind poses on the same bones, or another bone in the list, or another count: a frame of its own
+            var other = Of(bones, swapped);
+            Assert.AreNotSame(first.Frame, other.Frame, "another mesh's bind poses are not a frame's to share");
+            Assert.AreEqual(swapped[1], other.Frame!.Bindposes[1]);
+            var reboned = Of(new[] { bones[0], Bone(Vector3.zero, Vector3.zero) }, bind);
+            Assert.AreNotSame(first.Frame, reboned.Frame, "a replaced bone is not shared");
+            var one = Of(new[] { bones[1] }, new[] { bind[1] });
+            Assert.AreNotSame(first.Frame, one.Frame, "another count is not shared");
+
+            // the renderer's mesh is swapped in place: its surfaces are prepared again over the new bind poses, while a
+            // binding earlier in the list is still on the last mesh's. The next surface of the swapped mesh takes the
+            // swapped frame, and every surface is skinned from its own skeleton
+            modelCloth.Clear();
+            Bind(second);                                    // still the last mesh's
+            var again = Of(new[] { bones[0], bones[1] }, new[] { swapped[0], swapped[1] });
+            Bind(again);                                     // the first surface, prepared again
+            Assert.AreSame(again.Frame, ClothFallback.SharedFrame(again, renderer, modelCloth), "asked again: its own frame");
+            var late = Of(new[] { bones[0], bones[1] }, new[] { swapped[0], swapped[1] });
+            Assert.AreSame(again.Frame, late.Frame, "a second surface of the swapped mesh shares its frame");
+            Assert.AreNotSame(second.Frame, late.Frame);
+            Bind(late);
+            Bind(reboned);
+            Bind(one);
+            var batch = new List<ClothFallback.State> { second, again, late, reboned, one };
+            ClothFallback.BoneReads = 0;
+            ClothFallback.PoseShared(batch);
+            foreach (var st in batch)
+                foreach (int i in st.SkinBones)
+                    if (i < st.Bones!.Length) Same(st.Bones[i].localToWorldMatrix * st.Bindposes![i], st.SkinM[i], $"bone {i} of a surface over its own frame");
+            // each skeleton's bones are read once: 2 for the last mesh's frame, 2 for the swapped one (two surfaces), 1 each
+            // for the reboned and the one-bone surface
+            Assert.AreEqual(7, ClothFallback.BoneReads);
+            Assert.AreEqual(again.SkinM[1], late.SkinM[1]);
+            Assert.AreNotEqual(second.SkinM[1], late.SkinM[1], "the last mesh's bind pose does not skin the swapped mesh's cloth");
         }
 
         [Test]
