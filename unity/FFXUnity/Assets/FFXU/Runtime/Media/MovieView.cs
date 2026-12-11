@@ -499,6 +499,7 @@ namespace FFXU.Runtime.Media
                     _revision = -1;
                     _openedAt = Time.realtimeSinceStartupAsDouble;
                     _quitAttempts = 0; // lane B229: the quits from outside are counted per movie
+                    QuitFromOutside = false;
                     Debug.Log($"ffx: movies: opened {e.name} (open {e.seq})");
                 }
                 else if (!e.opened && e.player == _active?.player) Close();
@@ -1961,6 +1962,7 @@ namespace FFXU.Runtime.Media
             SayQuit(QuitUnderWay(_quitAskedAt, now)
                 ? $"refused: a quit is under way, left to it ({state})"
                 : $"refused: {state}; the quit over the movie is begun");
+            QuitFromOutside = true;
             BeginQuit(FromOutside, OutsideExitCode(_runFailed), now);
             return false;
         }
@@ -2040,6 +2042,9 @@ namespace FFXU.Runtime.Media
         private int _quitCode;
         /// <summary>Lane B229: a failing self-test line was logged in this run (<see cref="OutsideExitCode"/>).</summary>
         private bool _runFailed;
+        /// <summary>Lane B229: a quit from outside (<see cref="WantsToQuit"/>) was refused over this movie and begun the
+        /// safe way; the checks read it to say a run passed. Forget a movie's quits when the next opens.</summary>
+        internal bool QuitFromOutside { get; private set; }
         /// <summary>Lane B229: the quit over the movie's own <see cref="Application.Quit"/> is being asked: the hook
         /// (<see cref="WantsToQuit"/>) lets it through, whenever the player raises it for that call.</summary>
         private bool _quitThrough;

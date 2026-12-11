@@ -647,17 +647,29 @@ namespace FFXU.Runtime
         /// and a signal come from outside). The check judges nothing but the time: it fails when the player is still
         /// running 5 s and the quit's bound (<see cref="MovieView.QuitBound"/>) later. The view's lines say what the ask
         /// found (<c>ffx: movies: quit asked from outside ...</c>) and which way it went (<c>ffx: movies: quitting over
-        /// ...</c>); a player that hangs says neither's end, and its run ends by the timeout.
+        /// ...</c>). When the movie view says that ask was refused and the quit over the movie begun
+        /// (<see cref="MovieView.QuitFromOutside"/>), the check passes and ends without asking a quit of its own: the
+        /// one from outside ends the player. A player that hangs says neither's end, and its run ends by the timeout.
         /// </summary>
         private IEnumerator OutsideQuit(float after, string name)
         {
             yield return new WaitForSecondsRealtime(after);
             string file = Path.Combine(Paths.Data, "movie-quit-ready");
             bool seek = MovieView.Instance is { SeekInFlightNow: true };
+            double wrote = Time.realtimeSinceStartupAsDouble;
             File.WriteAllText(file, FormattableString.Invariant($"{Time.realtimeSinceStartupAsDouble:F3} seek in flight {seek}\n"));
             Say($"movie-quit-ready is written into the run's data folder: the run script may close the window or signal the player now (a seek in flight {seek})");
             float wait = 5f + (float)MovieView.QuitBound;
-            yield return new WaitForSecondsRealtime(wait);
+            while (Time.realtimeSinceStartupAsDouble - wrote < wait)
+            {
+                if (MovieView.Instance is { QuitFromOutside: true })
+                {
+                    Finish(true, $"{name}: a quit asked from outside {Time.realtimeSinceStartupAsDouble - wrote:F2} s after movie-quit-ready was written " +
+                        $"(a seek in flight {seek} then) was begun the safe way: the player ends with it", end: false);
+                    yield break;
+                }
+                yield return null;
+            }
             Say($"the player is still running {wait:F0} s after movie-quit-ready was written");
             Finish(false, $"{name}: the player was still running {wait:F0} s after the run script was told it may end it from outside (a window close or a signal)");
         }
@@ -1055,7 +1067,10 @@ namespace FFXU.Runtime
             _heldKey = -1;
         }
 
-        private void Finish(bool pass, string why)
+        /// <param name="why">The check's last words, in its verdict line.</param>
+        /// <param name="end">Lane B229: false when a quit from outside is ending the player already (<see cref="OutsideQuit"/>):
+        /// then the check says its verdict and asks no quit of its own.</param>
+        private void Finish(bool pass, string why, bool end = true)
         {
             if (_finished) return;
             _finished = true;
@@ -1064,7 +1079,7 @@ namespace FFXU.Runtime
             if (_backgroundSet) { InputSystem.settings.backgroundBehavior = _background; _backgroundSet = false; }
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-movie-close: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
-            StartCoroutine(Exit(pass));
+            if (end) StartCoroutine(Exit(pass));
         }
 
         private static IEnumerator Exit(bool pass)
