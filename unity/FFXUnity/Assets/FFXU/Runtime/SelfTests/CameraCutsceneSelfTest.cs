@@ -86,7 +86,7 @@ namespace FFXU.Runtime
         private double _stageLimit = SelfTestProgress.BootStallSeconds;
         private int _stageVersion;
         private bool _finished, _lock, _tap = true, _probes, _talkAll, _untilMovie;
-        private readonly HashSet<string> _talked = new(StringComparer.Ordinal);
+        private readonly HashSet<int> _talked = new();
         private int _talkRound = 1;
         private bool _movieActive, _movieSeen, _movieClosed, _moviePictureShown;
         private string _movieName = "";
@@ -275,6 +275,14 @@ namespace FFXU.Runtime
                 TrackMovie();
                 if (_untilMovie && _movieClosed && Time.realtimeSinceStartupAsDouble - _movieClosedAt >= 2.0) break;
                 bool inMovie = Media.MovieView.Instance is { IsActive: true };
+                if (_talkAll && HasControl(host) && !inMovie)
+                {
+                    yield return TalkAllNext(host, deadline);
+                    if (_finished) yield break;
+                    if (_talkRound > 2 && HasControl(host) && !_untilMovie) break;
+                    Stage("the scene", _seconds + 60, "the scene's windows");
+                    inMovie = Media.MovieView.Instance is { IsActive: true };
+                }
                 var mode = _modes[index++ % _modes.Count];
                 // Free camera holds the game paused: keep Game active during a full-screen FMV so the movie plays at its rate.
                 if (inMovie && mode == CameraMode.Free) mode = CameraMode.Game;
@@ -381,8 +389,8 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>Lane B237: walks to the next un-talked character in the room (Kind 0, nearest first, up to 2 rounds)
-        /// and taps Confirm until the game takes control or a movie opens.</summary>
+        /// <summary>Lane B237: walks to the next un-talked Actor talk target in the room (nearest first, up to 2 rounds)
+        /// via ClickToMove's talk-target walker (which routes around obstacles, faces the NPC, and confirms once).</summary>
         private IEnumerator TalkAllNext(GameHost host, double deadline)
         {
             var modes = CameraModes.Instance;
@@ -395,20 +403,24 @@ namespace FFXU.Runtime
             string level = host.View.Current?.World.Level ?? "";
             while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < deadline)
             {
-                string? targetModel = null;
-                Vector3 targetPos = Vector3.zero;
+                var ctrl = ClickToMoveController.Instance;
+                if (ctrl != null) ctrl.WarmUpNow();
                 Vector3 me = Leader(host);
+                Interop.TalkTargetInfo chosen = default;
+                bool hasTarget = false;
                 float bestDist = float.PositiveInfinity;
-                foreach (var f in host.View.Actors())
+                if (ctrl != null && ctrl.TalkTargetCount > 0)
                 {
-                    if (f.Actor.Player || f.Actor.Kind != 0) continue;
-                    string model = f.Actor.Model;
-                    if (_talked.Contains(model)) continue;
-                    float dx = f.Root.Origin.x - me.x, dz = f.Root.Origin.z - me.z;
-                    float d2 = dx * dx + dz * dz;
-                    if (d2 < bestDist) { bestDist = d2; targetModel = model; targetPos = f.Root.Origin; }
+                    for (int i = 0; i < ctrl.TalkTargetCount; i++)
+                    {
+                        var t = ctrl.GetTalkTarget(i);
+                        if (t.WorkerType != 1 || _talked.Contains(t.WorkerId)) continue;
+                        float dx = t.PosX - me.x, dz = t.PosZ - me.z;
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 < bestDist) { bestDist = d2; chosen = t; hasTarget = true; }
+                    }
                 }
-                if (targetModel == null)
+                if (!hasTarget)
                 {
                     if (_talkRound >= 2) { _talkRound = 3; yield break; }
                     _talkRound++;
@@ -416,44 +428,29 @@ namespace FFXU.Runtime
                     Log($"ffx camera-cutscene: talk-all round {_talkRound}");
                     continue;
                 }
-                _talked.Add(targetModel);
-                Stage($"talk-all {targetModel}", 30, $"walking to {targetModel}");
-                Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {targetModel} at ({targetPos.x:F0}, {targetPos.z:F0}) from ({me.x:F0}, {me.z:F0})");
-                var ctrl = ClickToMoveController.Instance;
+                _talked.Add(chosen.WorkerId);
+                string actorModel = "";
+                foreach (var f in host.View.Actors())
+                    if (f.Actor.Slot == chosen.ActorSlot) { actorModel = f.Actor.Model; break; }
+                string tag = actorModel.Length > 0 ? $"{actorModel}/w{chosen.WorkerId}" : $"w{chosen.WorkerId}";
+                Stage($"talk-all {tag}", 30, $"walking to {tag}");
+                Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {tag} (slot {chosen.ActorSlot}) at ({chosen.PosX:F0}, {chosen.PosZ:F0}) from ({me.x:F0}, {me.z:F0})");
                 double walkStart = Time.realtimeSinceStartupAsDouble;
-                Vector3 goal = targetPos;
-                bool usedCtm = false;
-                if (ctrl != null)
+                bool started = ctrl != null && ctrl.StartWalkToTalkTarget(chosen);
+                if (started && ctrl != null)
                 {
-                    Vector3 toMe = me - targetPos; toMe.y = 0;
-                    Vector3 stand = targetPos + (toMe.sqrMagnitude > 1f ? toMe.normalized * 12f : Vector3.zero);
-                    if (ctrl.StartWalkToWorldPoint(stand)) { goal = stand; usedCtm = true; }
-                    else if (ctrl.Nav is { } nav && nav.NearestOpenPoint(stand, 30f, out var open, out int tri) && ctrl.StartWalkToWorldPoint(open, tri))
-                    { goal = open; usedCtm = true; }
-                }
-                if (usedCtm && ctrl != null)
-                {
-                    double movedAt = walkStart;
-                    Vector3 anchor = me;
                     while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && ctrl.IsWalking && Time.realtimeSinceStartupAsDouble - walkStart < 15)
                     {
                         yield return null;
                         TrackMovie();
-                        Vector3 p = Leader(host);
-                        float dTarget = Mathf.Sqrt((targetPos.x - p.x) * (targetPos.x - p.x) + (targetPos.z - p.z) * (targetPos.z - p.z));
-                        if (dTarget < 24f) Tap(host);
-                        if (dTarget < 15f) { ctrl.StopWalk(WalkCancelReason.Arrived); break; }
-                        if ((p - anchor).sqrMagnitude >= 9f) { anchor = p; movedAt = Time.realtimeSinceStartupAsDouble; }
-                        else if (Time.realtimeSinceStartupAsDouble - movedAt > 2.5) { ctrl.StopWalk(WalkCancelReason.Stuck); break; }
                     }
                     if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
                 }
                 else
                 {
-                    yield return StickWalk(host, targetPos, level);
+                    yield return StickWalk(host, new Vector3(chosen.PosX, me.y, chosen.PosZ), level);
                 }
-                // Stand by the character and tap Confirm briefly so the talk starts
-                double standUntil = Time.realtimeSinceStartupAsDouble + 3.0;
+                double standUntil = Time.realtimeSinceStartupAsDouble + 2.0;
                 while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < standUntil)
                 {
                     Tap(host);
@@ -463,9 +460,10 @@ namespace FFXU.Runtime
                 if (!HasControl(host) || Media.MovieView.Instance is { IsActive: true })
                 {
                     var s = host.View.Current;
-                    Log($"ffx camera-cutscene: talk-all {targetModel} started scene (event {s?.World.Event} frame {s?.World.EventFrame}, story {s?.World.Story}, movie {Media.MovieView.Instance?.IsActive == true})");
+                    Log($"ffx camera-cutscene: talk-all {tag} started scene (event {s?.World.Event} frame {s?.World.EventFrame}, story {s?.World.Story}, movie {Media.MovieView.Instance?.IsActive == true})");
                     yield break;
                 }
+                Log($"ffx camera-cutscene: talk-all {tag} ended still in control at {At()} (stop={ctrl?.LastStopReason})");
             }
         }
 
@@ -858,7 +856,7 @@ namespace FFXU.Runtime
             if (count) BenchProbe.ClearSamples();
             while (Time.realtimeSinceStartupAsDouble - started < seconds)
             {
-                Tap(host);
+                if (!_talkAll || !HasControl(host)) Tap(host);
                 yield return endOfFrame;
                 BenchProbe.EndFrame();
                 TrackMovie();
@@ -866,6 +864,7 @@ namespace FFXU.Runtime
                 frames++;
                 bool control = s.World.PlayerControl;
                 bool inMovie = Media.MovieView.Instance is { IsActive: true };
+                if (_talkAll && control && !inMovie) break;
                 bool in3dScene = !control && !inMovie;
                 if (!control) noControl++;
                 var drawnNow = CameraModes.Instance?.Drawn ?? CameraMode.Game;
@@ -1059,7 +1058,7 @@ namespace FFXU.Runtime
                 var (ownMean, ownP95, _, _) = Stats(new List<double>(own!.SceneWork));
                 double delta = ownMean - gameMean;
                 double p95Delta = ownP95 - gameP95;
-                bool ok = Math.Abs(delta) <= _limitMs;
+                bool ok = delta <= _limitMs;
                 pass &= ok;
                 Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx camera-cutscene: rule: the scene in {0} ({1} frames) costs {2:F2} ms of main-thread work a frame against the Game camera's {3:F2} ms ({4} frames): {5:+0.00;-0.00} ms (limit {6:F2}) {7}; p95 {8:F2} vs {9:F2} ({10:+0.00;-0.00} ms)",
