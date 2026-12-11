@@ -285,5 +285,38 @@ namespace FFXU.Tests
                 Object.DestroyImmediate(root);
             }
         }
+
+        [Test]
+        public void PaddedActorBoundsIsNeverSmallerThanFallbackBox()
+        {
+            var origin = new Vector3(10f, -5f, 40f);
+            var fallback = GameStateView.FallbackActorBounds(origin);
+            var cases = new (Bounds Local, Quaternion Rot, Vector3 Scale, string Label)[]
+            {
+                (new Bounds(Vector3.zero, new Vector3(1f, 1f, 1f)), Quaternion.identity, Vector3.one, "tiny prop"),
+                (new Bounds(new Vector3(0f, 9f, 0.15f), new Vector3(14f, 18.2f, 4.9f)), Quaternion.Euler(0f, 37f, 0f), Vector3.one, "humanoid c001"),
+                (new Bounds(new Vector3(0f, 0f, 60f), new Vector3(10f, 10f, 80f)), Quaternion.Euler(0f, 90f, 0f), Vector3.one, "offset one-sided body"),
+                (new Bounds(Vector3.zero, new Vector3(2f, 2f, 2f)), Quaternion.Euler(15f, 45f, 0f), new Vector3(0.5f, 0.5f, 0.5f), "shrunk prop"),
+            };
+            foreach (var c in cases)
+            {
+                var padded = GameStateView.PaddedActorBounds(origin, c.Rot, c.Scale, c.Local);
+                Assert.That(padded.min.x, Is.LessThanOrEqualTo(fallback.min.x + 1e-4f), c.Label + " min.x");
+                Assert.That(padded.min.y, Is.LessThanOrEqualTo(fallback.min.y + 1e-4f), c.Label + " min.y");
+                Assert.That(padded.min.z, Is.LessThanOrEqualTo(fallback.min.z + 1e-4f), c.Label + " min.z");
+                Assert.That(padded.max.x, Is.GreaterThanOrEqualTo(fallback.max.x - 1e-4f), c.Label + " max.x");
+                Assert.That(padded.max.y, Is.GreaterThanOrEqualTo(fallback.max.y - 1e-4f), c.Label + " max.y");
+                Assert.That(padded.max.z, Is.GreaterThanOrEqualTo(fallback.max.z - 1e-4f), c.Label + " max.z");
+            }
+
+            // A humanoid positioned 32 u outside the right frustum edge (inside the old 35 u box, outside 7 + 20 = 27 u)
+            // must still count as in so nothing drawn before B231 is culled now.
+            var planes = Frustum16x9();
+            var nearOldEdge = new Vector3(98f, 0f, 140f); // right edge at z = 140 is x ≈ 66.7 => ~31.3 u outside
+            var smallBounds = new Bounds(new Vector3(0f, 9f, 0.15f), new Vector3(14f, 18.2f, 4.9f));
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearOldEdge), Is.True, "old 35u box includes root 31.3 u outside");
+            Assert.That(GameStateView.InPaddedFrustum(planes, nearOldEdge, Quaternion.identity, Vector3.one, smallBounds), Is.True,
+                "size-aware box for humanoid must not cull what the old 35u box drew");
+        }
     }
 }

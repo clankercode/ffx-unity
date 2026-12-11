@@ -724,10 +724,16 @@ public sealed class GameStateView
         GeometryUtility.CalculateFrustumPlanes(proj * worldToCam, into);
     }
 
+    /// <summary>Fallback 35-unit padded box around <paramref name="rootOrigin"/> (the rule before B231, and the minimum floor for every actor).</summary>
+    internal static Bounds FallbackActorBounds(Vector3 rootOrigin) =>
+        new Bounds(rootOrigin + Vector3.up * 12f,
+            new Vector3(FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f));
+
     /// <summary>
     /// Lane B231: world-space padded AABB for an actor with known bind-pose <paramref name="localBounds"/> (in
     /// actor-root space at unit scale), placed at <paramref name="rootOrigin"/>, oriented by <paramref name="rootBasis"/>
-    /// and scaled by <paramref name="rootScale"/>.
+    /// and scaled by <paramref name="rootScale"/>. Always contains <see cref="FallbackActorBounds"/> so nothing that
+    /// was drawn under the fixed 35-unit box is culled now.
     /// </summary>
     internal static Bounds PaddedActorBounds(Vector3 rootOrigin, in Basis rootBasis, Vector3 rootScale, Bounds localBounds)
     {
@@ -747,7 +753,9 @@ public sealed class GameStateView
             Mathf.Abs(rx.x) * se.x + Mathf.Abs(ry.x) * se.y + Mathf.Abs(rz.x) * se.z + FrustumTurnPadding,
             Mathf.Abs(rx.y) * se.x + Mathf.Abs(ry.y) * se.y + Mathf.Abs(rz.y) * se.z + FrustumTurnPadding,
             Mathf.Abs(rx.z) * se.x + Mathf.Abs(ry.z) * se.y + Mathf.Abs(rz.z) * se.z + FrustumTurnPadding);
-        return new Bounds(worldCenter, worldExtents * 2f);
+        var box = new Bounds(worldCenter, worldExtents * 2f);
+        box.Encapsulate(FallbackActorBounds(rootOrigin));
+        return box;
     }
 
     internal static Bounds PaddedActorBounds(Vector3 rootOrigin, Quaternion rootRotation, Vector3 rootScale, Bounds localBounds)
@@ -757,12 +765,8 @@ public sealed class GameStateView
     }
 
     /// <summary>True when the fallback padded box around <paramref name="rootOrigin"/> intersects <paramref name="planes"/>.</summary>
-    internal static bool InPaddedFrustum(Plane[] planes, Vector3 rootOrigin)
-    {
-        var box = new Bounds(rootOrigin + Vector3.up * 12f,
-            new Vector3(FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f, FrustumActorHalfExtent * 2f));
-        return GeometryUtility.TestPlanesAABB(planes, box);
-    }
+    internal static bool InPaddedFrustum(Plane[] planes, Vector3 rootOrigin) =>
+        GeometryUtility.TestPlanesAABB(planes, FallbackActorBounds(rootOrigin));
 
     /// <summary>Lane B231: size-aware frustum test using the model's kept bind-pose <paramref name="localBounds"/>.</summary>
     internal static bool InPaddedFrustum(Plane[] planes, Vector3 rootOrigin, in Basis rootBasis, Vector3 rootScale, Bounds localBounds) =>
