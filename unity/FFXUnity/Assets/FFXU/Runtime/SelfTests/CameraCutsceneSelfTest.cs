@@ -1290,6 +1290,17 @@ namespace FFXU.Runtime
             using var recFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
             using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+            bool counted = false;
+            ProfilerRecorder recDraws = default, recBatches = default, recSetPass = default, recTris = default;
+            if (_probes)
+            {
+                // lane B240: what a camera draws, from Unity's own counters (invalid where a player does not keep them)
+                recDraws = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
+                recBatches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Total Batches Count");
+                recSetPass = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
+                recTris = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
+                counted = recDraws.Valid && recBatches.Valid && recSetPass.Valid && recTris.Valid;
+            }
             var work = new List<double>(512);
             var sceneWork = new List<double>(512);
             var render = new List<double>(512);
@@ -1301,77 +1312,100 @@ namespace FFXU.Runtime
             long updates0 = host.View.Current?.Update ?? 0;
             double ticks0 = LastTicks(game), gameTime0 = host.View.Current?.GameTime ?? 0;
             ulong bypassed0 = game.FxCullBypassed;
-            int frames = 0, noControl = 0, fxDraws = 0, fxUpdate = 0, shown = 0, running = 0;
+            int frames = 0, noControl = 0, fxDraws = 0, fxUpdate = 0, shown = 0, running = 0, rendered = 0;
+            long draws = 0, batches = 0, setPass = 0, tris = 0;
             double poseMs = 0;
             var drawnNames = new Dictionary<string, int>();
+            var cameraNames = new Dictionary<string, int>();
             string why = "";
             double started = Time.realtimeSinceStartupAsDouble;
             if (count) BenchProbe.ClearSamples();
-            while (Time.realtimeSinceStartupAsDouble - started < seconds)
+            FrameMarks.Begin(cameraNames);
+            Coroutine? clock = _probes ? StartCoroutine(FrameMarks.Clock()) : null;
+            try
             {
-                if (TalkAllTaps(_talkAll, HasControl(host))) Tap(host);
-                yield return endOfFrame;
-                BenchProbe.EndFrame();
-                TrackMovie();
-                if (GameHost.Instance is not { View: { Current: { } s } }) continue;
-                frames++;
-                bool control = s.World.PlayerControl;
-                bool inMovie = Media.MovieView.Instance is { IsActive: true };
-                if (_talkAll && control && !inMovie) break;
-                bool in3dScene = !control && !inMovie;
-                if (!control) noControl++;
-                var drawnNow = CameraModes.Instance?.Drawn ?? CameraMode.Game;
-                string drawnName = CameraMath.Names[(int)drawnNow];
-                drawnNames[drawnName] = drawnNames.TryGetValue(drawnName, out int times) ? times + 1 : 1;
-                Sum? sum = count ? SumOf(drawnNow) : null;
-                if (sum != null)
+                while (Time.realtimeSinceStartupAsDouble - started < seconds)
                 {
-                    sum.Frames++;
-                    if (!control) { sum.NoControl++; _sawScene = true; }
-                }
-                fxDraws = Math.Max(fxDraws, EffectsRuntime.Instance?.Draw?.Capture?.Draws.Count ?? 0);
-                fxUpdate = (int)Math.Max(fxUpdate, EffectsRuntime.Instance?.Draw?.Capture?.Update ?? 0L);
-                running = Math.Max(running, s.Effects.Running.Count);
-                why = CameraModes.Instance?.Suspended ?? "";
-                poseMs = StateView3D.Instance?.PoseMs ?? 0;
-                shown = 0;
-                foreach (var f in host.View.Actors()) if (f.Shown) shown++;
-                double presentMs = Ms(recPresent), fpsWaitMs = Ms(recFps);
-                double mainMs = Ms(recMain);
-                double workSample = -1;
-                if (mainMs > 0)
-                {
-                    workSample = Math.Max(0, mainMs - presentMs - fpsWaitMs);
-                    work.Add(workSample);
-                    if (in3dScene) sceneWork.Add(workSample);
+                    if (TalkAllTaps(_talkAll, HasControl(host))) Tap(host);
+                    yield return endOfFrame;
+                    FrameMarks.Close();
+                    BenchProbe.EndFrame();
+                    TrackMovie();
+                    if (counted)
+                    {
+                        draws += recDraws.LastValue; batches += recBatches.LastValue; setPass += recSetPass.LastValue; tris += recTris.LastValue;
+                    }
+                    rendered += FrameMarks.Rendered;
+                    FrameMarks.Rendered = 0;
+                    if (GameHost.Instance is not { View: { Current: { } s } }) continue;
+                    frames++;
+                    bool control = s.World.PlayerControl;
+                    bool inMovie = Media.MovieView.Instance is { IsActive: true };
+                    if (_talkAll && control && !inMovie) break;
+                    bool in3dScene = !control && !inMovie;
+                    if (!control) noControl++;
+                    var drawnNow = CameraModes.Instance?.Drawn ?? CameraMode.Game;
+                    string drawnName = CameraMath.Names[(int)drawnNow];
+                    drawnNames[drawnName] = drawnNames.TryGetValue(drawnName, out int times) ? times + 1 : 1;
+                    Sum? sum = count ? SumOf(drawnNow) : null;
                     if (sum != null)
                     {
-                        sum.Work.Add(workSample);
-                        if (in3dScene) sum.SceneWork.Add(workSample);
-                        else if (inMovie) _movieWork.Add(workSample);
+                        sum.Frames++;
+                        if (!control) { sum.NoControl++; _sawScene = true; }
+                    }
+                    fxDraws = Math.Max(fxDraws, EffectsRuntime.Instance?.Draw?.Capture?.Draws.Count ?? 0);
+                    fxUpdate = (int)Math.Max(fxUpdate, EffectsRuntime.Instance?.Draw?.Capture?.Update ?? 0L);
+                    running = Math.Max(running, s.Effects.Running.Count);
+                    why = CameraModes.Instance?.Suspended ?? "";
+                    poseMs = StateView3D.Instance?.PoseMs ?? 0;
+                    shown = 0;
+                    foreach (var f in host.View.Actors()) if (f.Shown) shown++;
+                    double presentMs = Ms(recPresent), fpsWaitMs = Ms(recFps);
+                    double mainMs = Ms(recMain);
+                    double workSample = -1;
+                    if (mainMs > 0)
+                    {
+                        workSample = Math.Max(0, mainMs - presentMs - fpsWaitMs);
+                        work.Add(workSample);
+                        if (in3dScene) sceneWork.Add(workSample);
+                        if (sum != null)
+                        {
+                            sum.Work.Add(workSample);
+                            if (in3dScene) sum.SceneWork.Add(workSample);
+                            else if (inMovie) _movieWork.Add(workSample);
+                        }
+                    }
+                    double renderMs = Ms(recRender), gpuMs = Ms(recGpu);
+                    if (renderMs > 0) render.Add(renderMs);
+                    if (gpuMs > 0) gpu.Add(gpuMs);
+                    double gapMs = Time.unscaledDeltaTime * 1000.0;
+                    gap.Add(gapMs);
+                    if (sum != null)
+                    {
+                        if (renderMs > 0)
+                        {
+                            sum.Render.Add(renderMs);
+                            if (in3dScene) sum.SceneRender.Add(renderMs);
+                            else if (inMovie) _movieRender.Add(renderMs);
+                        }
+                        if (gpuMs > 0)
+                        {
+                            sum.Gpu.Add(gpuMs);
+                            if (in3dScene) sum.SceneGpu.Add(gpuMs);
+                            else if (inMovie) _movieGpu.Add(gpuMs);
+                        }
+                        sum.Gap.Add(gapMs);
+                        if (in3dScene) sum.SceneGap.Add(gapMs);
                     }
                 }
-                double renderMs = Ms(recRender), gpuMs = Ms(recGpu);
-                if (renderMs > 0) render.Add(renderMs);
-                if (gpuMs > 0) gpu.Add(gpuMs);
-                double gapMs = Time.unscaledDeltaTime * 1000.0;
-                gap.Add(gapMs);
-                if (sum != null)
+            }
+            finally
+            {
+                if (clock != null) StopCoroutine(clock);
+                FrameMarks.End();
+                if (_probes)
                 {
-                    if (renderMs > 0)
-                    {
-                        sum.Render.Add(renderMs);
-                        if (in3dScene) sum.SceneRender.Add(renderMs);
-                        else if (inMovie) _movieRender.Add(renderMs);
-                    }
-                    if (gpuMs > 0)
-                    {
-                        sum.Gpu.Add(gpuMs);
-                        if (in3dScene) sum.SceneGpu.Add(gpuMs);
-                        else if (inMovie) _movieGpu.Add(gpuMs);
-                    }
-                    sum.Gap.Add(gapMs);
-                    if (in3dScene) sum.SceneGap.Add(gapMs);
+                    recDraws.Dispose(); recBatches.Dispose(); recSetPass.Dispose(); recTris.Dispose();
                 }
             }
             double elapsed = Time.realtimeSinceStartupAsDouble - started;
@@ -1411,10 +1445,20 @@ namespace FFXU.Runtime
             Vector3 place = CameraModes.Instance?.LeaderPosition ?? Vector3.zero;
             var drawnText = new StringBuilder();
             foreach (var pair in drawnNames) drawnText.Append(drawnText.Length > 0 ? "/" : "").Append(pair.Key);
+            // lane B240: the cameras the pipeline rendered a frame and what they drew (Unity's render counters; a
+            // frame's mean), so a window says how much more of the room a camera draws
+            var cameraText = new StringBuilder();
+            foreach (var pair in cameraNames) cameraText.Append(cameraText.Length > 0 ? "/" : "").Append(pair.Key);
+            int someFrames = Math.Max(frames, 1);
+            string drew = !_probes ? "" : !counted ? " | draws not counted (this player keeps no render counters)"
+                : string.Format(CultureInfo.InvariantCulture,
+                    " | rendered {0:F1} cameras a frame ({1}), a frame's draws {2:F0} batches {3:F0} setpass {4:F0} tris {5:F0}k",
+                    (double)rendered / someFrames, cameraText, (double)draws / someFrames, (double)batches / someFrames,
+                    (double)setPass / someFrames, tris / 1000.0 / someFrames);
             Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx camera-cutscene: {0} {1} asked {2} drawn {3}{4} at {5} s, control {6}, event frame {7}: {8}f {9:F1} fps, game {10:F1} upd/s {11:F1} ticks/s ({12:F2}x) | " +
                 "work {13}/{14}/{15}/max {16:F1} ms render {17}/{18}/{19} gpu {20}/{21}/{22} gap {23}/{24}/{25} | " +
-                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0}) | cameras {40:F2}",
+                "shown {26} fx draws {27} update {28} running {29} bypassed +{30} pose {31:F2} | scene {32}f work {33}/{34}/{35}{36}{37} | at ({38:F0}, {39:F0}) | cameras {40:F2}{41}",
                 count ? "window" : "settle", _windows, CameraMath.Names[(int)mode], drawnText,
                 why.Length > 0 ? $" ({why})" : "", at, noControl * 100 / Math.Max(frames, 1),
                 (long)(host.View.Current?.World.EventFrame ?? 0), frames, frames / Math.Max(elapsed, 1e-3),
@@ -1422,11 +1466,91 @@ namespace FFXU.Runtime
                 F(wMean), F(wP95), F(wP99), wMax, F(rMean), F(rP95), F(rP99), F(gMean), F(gP95), F(gP99), F(dMean), F(dP95), F(dP99),
                 shown, fxDraws, fxUpdate, running, game.FxCullBypassed - bypassed0, poseMs,
                 sceneWork.Count, F(sMean), F(sP95), F(sP99), probeText,
-                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z, CameraModes.Instance?.CostMs ?? 0));
+                hostLine.Length > 0 ? " | host: " + hostLine : "", place.x, place.z, CameraModes.Instance?.CostMs ?? 0, drew));
             if (count) _windows++;
         }
 
         private static double Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? r.LastValue * 1e-6 : 0.0;
+
+        /// <summary>
+        /// Lane B240: the parts of a frame's main-thread work that no probe of ours covers, as spans a frame. A clock
+        /// coroutine stamps the frame after its Update phase and <see cref="Application.onBeforeRender"/> stamps it when
+        /// the render pipeline is about to start: the two make <c>frame/late</c> (the late update, Unity's animation,
+        /// the camera). The pipeline's own callbacks bracket its rendering: <c>render/frame</c> (culling, the passes'
+        /// recording, the submission). The work beyond both is the update phase and the frame's end.
+        /// </summary>
+        private static class FrameMarks
+        {
+            private static long _afterUpdate, _beforeRender, _frameBegan, _renderTicks;
+            private static Dictionary<string, int> _names = new();
+            /// <summary>the cameras the pipeline rendered since the last <see cref="Close"/>.</summary>
+            internal static int Rendered;
+
+            internal static void Begin(Dictionary<string, int> names)
+            {
+                _names = names;
+                Clear();
+                Application.onBeforeRender += BeforeRender;
+                RenderPipelineManager.beginFrameRendering += FrameBegan;
+                RenderPipelineManager.endFrameRendering += FrameEnded;
+                RenderPipelineManager.endCameraRendering += CameraEnded;
+            }
+
+            internal static void End()
+            {
+                Application.onBeforeRender -= BeforeRender;
+                RenderPipelineManager.beginFrameRendering -= FrameBegan;
+                RenderPipelineManager.endFrameRendering -= FrameEnded;
+                RenderPipelineManager.endCameraRendering -= CameraEnded;
+            }
+
+            /// <summary>Runs while a window is timed: one stamp a frame, after the frame's Update phase.</summary>
+            internal static IEnumerator Clock()
+            {
+                while (true)
+                {
+                    _afterUpdate = System.Diagnostics.Stopwatch.GetTimestamp();
+                    yield return null;
+                }
+            }
+
+            // the first call a frame (a pipeline may call it once a camera)
+            private static void BeforeRender()
+            {
+                if (_beforeRender == 0) _beforeRender = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+            private static void FrameBegan(ScriptableRenderContext context, Camera[] cameras)
+            {
+                // no stamp from onBeforeRender in a pipeline: the frame's rendering starts at the same point
+                if (_beforeRender == 0) _beforeRender = System.Diagnostics.Stopwatch.GetTimestamp();
+                _frameBegan = _beforeRender;
+            }
+            private static void FrameEnded(ScriptableRenderContext context, Camera[] cameras)
+            {
+                _renderTicks += System.Diagnostics.Stopwatch.GetTimestamp() - _frameBegan;
+            }
+
+            private static void CameraEnded(ScriptableRenderContext _, Camera camera)
+            {
+                Rendered++;
+                string name = camera.name;
+                _names[name] = _names.TryGetValue(name, out int times) ? times + 1 : 1;
+            }
+
+            /// <summary>Closes the frame's stamps into its spans (before <see cref="BenchProbe.EndFrame"/>).</summary>
+            internal static void Close()
+            {
+                if (_afterUpdate != 0 && _beforeRender > _afterUpdate) BenchProbe.AddTicks("frame/late", _beforeRender - _afterUpdate);
+                BenchProbe.AddTicks("render/frame", _renderTicks);
+                Clear();
+            }
+
+            private static void Clear()
+            {
+                _afterUpdate = _beforeRender = _frameBegan = _renderTicks = 0;
+                Rendered = 0;
+            }
+        }
 
         private static double LastTicks(Interop.FfxGame game)
         {
