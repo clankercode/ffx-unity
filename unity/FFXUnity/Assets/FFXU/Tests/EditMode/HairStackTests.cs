@@ -597,6 +597,46 @@ namespace FFXU.Tests.EditMode
                 $"{split.W[split.CapLeft[7]]:F3} on both sides of the cut; free end {Max(split.W, split.Cap):F3}");
         }
 
+        [Test]
+        public void AnalyzeStrandsOnlyBuildsVerticesAndNormalsWhenAsked()
+        {
+            // Lane B230 (d): Prepare and default AnalyzeStrands skip Vertices/Normals (only tests/self-tests ask for them).
+            PartyHairMeshPrep.FieldForced = PartyHairMeshPrep.FieldDefaultRadius;
+            using var sm = Build(withCap: true, napeY: -15.40f);
+            PartyHairMeshPrep.FieldForced = 0f;
+
+            Assert.That(sm.Strands, Is.Not.Empty);
+            foreach (var st in sm.Strands)
+            {
+                Assert.That(st.Vertices, Is.Empty, "default AnalyzeStrands skips Vertices");
+                Assert.That(st.Normals, Is.Empty, "default AnalyzeStrands skips Normals");
+                Assert.That(st.RootVertices, Is.Not.Empty, "roots still built");
+                Assert.That(st.TipVertices, Is.Not.Empty, "tips still built");
+            }
+
+            Matrix4x4 inv = sm.Prepared.bindposes[sm.Info!.HeadUnityBone].inverse;
+            var head = new Vector3(inv.m03, inv.m13, inv.m23);
+            var profile = PartyHairProfile.ForModel("c102")!;
+            PartyHairMeshPrep.FieldForced = PartyHairMeshPrep.FieldDefaultRadius;
+            var withGeo = PartyHairMeshPrep.AnalyzeStrands(
+                sm.Prepared, sm.Mats, null, sm.Info.HeadUnityBone, head, sm.Info.HairSubmeshes, profile,
+                out var cantWithGeo, out _, out _, includeGeometry: true);
+            var withoutGeo = PartyHairMeshPrep.AnalyzeStrands(
+                sm.Prepared, sm.Mats, null, sm.Info.HeadUnityBone, head, sm.Info.HairSubmeshes, profile,
+                out var cantWithoutGeo, out _, out _, includeGeometry: false);
+            PartyHairMeshPrep.FieldForced = 0f;
+
+            Assert.That(withGeo.Count, Is.EqualTo(withoutGeo.Count));
+            Assert.That(cantWithoutGeo, Is.EqualTo(cantWithGeo), "weights are identical without geometry");
+            foreach (var st in withGeo)
+            {
+                Assert.That(st.Vertices, Is.Not.Empty, "includeGeometry populates Vertices");
+                Assert.That(st.Normals.Length, Is.EqualTo(st.Vertices.Length), "Normals match Vertices");
+                foreach (var n in st.Normals)
+                    Assert.That(n.magnitude, Is.EqualTo(1f).Within(1e-3f), "bind-pose normal is unit length");
+            }
+        }
+
         /// <summary>
         /// Lane B227: whether hair at <paramref name="offset"/> from a vertex of one card lies on that card; the census
         /// tells lying pairs from crossing ones by it (parallel within 45 degrees, or in front of or behind it along a
@@ -655,7 +695,8 @@ namespace FFXU.Tests.EditMode
                 Matrix4x4 plainInv = plain.bindposes[plainInfo!.HeadUnityBone].inverse;
                 Vector3 head = new Vector3(plainInv.m03, plainInv.m13, plainInv.m23);
                 var plainStrands = PartyHairMeshPrep.AnalyzeStrands(
-                    plain, plainMats, plainCloth, plainInfo.HeadUnityBone, head, plainInfo.HairSubmeshes, profile!, out _, out _, out _);
+                    plain, plainMats, plainCloth, plainInfo.HeadUnityBone, head, plainInfo.HairSubmeshes, profile!,
+                    out _, out _, out _, includeGeometry: true);
                 var w0 = Weights(plain);
                 float maxPlain = MaxOf(w0);
                 var pts = plain.vertices;
