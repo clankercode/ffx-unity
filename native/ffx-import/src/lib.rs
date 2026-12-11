@@ -813,9 +813,10 @@ impl Importer {
     /// As [`Importer::import_movie`], with `read` telling how far the
     /// archive's read has got: the movie is read one 64 KiB block at a time
     /// ([`Importer::read_movie`]), `done` counts its bytes, and a `cancel`
-    /// seen between two blocks ends the read with [`Error::Cancelled`]
-    /// (nothing is written to the cache). A movie already in the cache
-    /// counts as read whole. The read itself is the same as
+    /// set before the read or between two of its blocks ends it with
+    /// [`Error::Cancelled`] (nothing is written to the cache): one the
+    /// watcher set before the read began is not cleared. A movie already in
+    /// the cache counts as read whole. The read itself is the same as
     /// [`Importer::read`]'s: each block is the archive's own.
     ///
     /// # Errors
@@ -834,7 +835,8 @@ impl Importer {
         }
         let name = format!("{stem}.webm");
         let out = cache.join("movies").join(&name);
-        read.cancel.store(false, Relaxed);
+        // `cancel` is not cleared here: the watcher may have told this read to end after its ask was
+        // made known and before the read began (lane B226's review), and that one is honoured
         read.total.store(0, Relaxed);
         read.done.store(0, Relaxed);
         if out.is_file() && !out.is_symlink() {
