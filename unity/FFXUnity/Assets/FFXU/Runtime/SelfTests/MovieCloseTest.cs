@@ -62,7 +62,10 @@ namespace FFXU.Runtime
     /// stopped: without that, asked 0.1 s after a picture that came late, the player did not end in 6 of 7 runs).
     /// <c>--movie-quit-menu=S</c> (the review of lane B226) has that quit made the way a player makes it: the Esc menu
     /// is opened at the quit moment and its Quit to desktop confirmed S seconds (1.5) later through the menu's own input,
-    /// which calls <see cref="MovieView.Quit"/> itself.
+    /// which calls <see cref="MovieView.Quit"/> itself. <c>--movie-quit-seek-unlanded</c> has the check's own quit
+    /// (<c>--movie-quit-after-picture</c>) wait on a seek that never lands, the way of a decoder stopped with its seek
+    /// still in flight: its wait is the seek's whole second, then the player quits 0.25 s after the stop (no real seek is
+    /// in flight: the check shows the way, not the hang).
     /// The still card is read off the window half a second after it came: its name must not be empty, and the picture
     /// over its box must be dark and carry writing.</para>
     /// </summary>
@@ -523,11 +526,19 @@ namespace FFXU.Runtime
         /// lands first, then a movie that shows is closed and its decoder stopped), said so when it is still running 5 s
         /// later (lane B226: without
         /// that, where the picture came late, after a second without one, and the quit followed within 0.1 s, 6 of 7 such
-        /// runs never ended).</summary>
+        /// runs never ended). <c>--movie-quit-seek-unlanded</c> (the review of lane B226) first notes a seek as asked for
+        /// that never lands (no real one is: <see cref="MovieView.SeekUnlandedForTest"/>), so the quit waits the seek's
+        /// whole second and then goes the way of one that did not land: the decoder stopped with it in flight and the
+        /// player quitting 0.25 s after that stop. The check shows that way's line and that the player ends; the hang
+        /// itself needs a real seek in flight, which no fault makes.</summary>
         private IEnumerator QuitNow(float after)
         {
             yield return new WaitForSecondsRealtime(after);
-            Say($"the player is asked to quit as the game's Quit does ({(MovieView.Instance is { IsActive: true } ? "a seek in flight lands, then its movie is closed and its decoder stopped" : "no movie shows")})");
+            bool unlanded = GameSettings.Flag("movie-quit-seek-unlanded");
+            // the stand-in is noted only once no real seek is in flight: a real one landing would report it landed
+            while (unlanded && MovieView.Instance is { SeekInFlightNow: true }) yield return null;
+            if (unlanded && MovieView.Instance is { } view) view.SeekUnlandedForTest();
+            Say($"the player is asked to quit as the game's Quit does ({(MovieView.Instance is { IsActive: true } ? "a seek in flight lands, then its movie is closed and its decoder stopped" : "no movie shows")}{(unlanded ? "; a seek that never lands is noted as in flight (--movie-quit-seek-unlanded; no real one is)" : "")})");
             MovieView.Quit(0);
             yield return new WaitForSecondsRealtime(5f);
             Say("the player is still running 5 s after it was asked to quit");
