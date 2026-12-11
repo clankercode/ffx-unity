@@ -50,7 +50,9 @@ namespace FFXU.Runtime
     /// <see cref="TalksTo"/>) so an event of many talks goes on into its scene; with <c>--camera-cutscene-until-movie</c>
     /// the run goes on until a full-screen movie has opened and closed (<see cref="TrackMovie"/>). A talk counts only
     /// when the walk arrived (<see cref="TalkCounts"/>, lane B240), and the farthest character whose path is clear is
-    /// walked to next (<see cref="NextTalkTarget"/>), or one talked to before beside whom such a path starts.</item>
+    /// walked to next (<see cref="NextTalkTarget"/>), or one talked to before beside whom such a path starts. A run of
+    /// failed walks with no talk between them gives the room up (<see cref="TalkGivesUp"/>): a check that walks stops
+    /// when it is stuck.</item>
     /// </list>
     /// </summary>
     internal sealed class CameraCutsceneSelfTest : MonoBehaviour
@@ -107,6 +109,12 @@ namespace FFXU.Runtime
         /// arrived, to bring the leader to a place an un-talked one has a clear path from (<see cref="NextTalkTarget"/>).
         /// Each is gone to once between two talks: a second walk there would end the same way.</summary>
         private readonly HashSet<int> _stonesTried = new();
+        /// <summary>talk-all (lane B240's review): walks in a row that did not arrive, nobody talked to between them, since
+        /// the last arrival, round or room. Past <see cref="TalkGivesUp"/> talk-all gives the room up.</summary>
+        private int _talkFailedInARow;
+        /// <summary>talk-all (lane B240's review): <see cref="TalkGivesUp"/> gave this room up. Talk-all's later calls in it
+        /// return at once, so the failing walks are not started over; another room clears it.</summary>
+        private bool _talkGivenUp;
         /// <summary>talk-all: the round (1 or 2; 3: done), how many the round walked to, whether the room's people were ever
         /// walked to, the room <see cref="_talked"/> is for, and since when the player has held the control without a break
         /// (-1: not now).</summary>
@@ -518,6 +526,29 @@ namespace FFXU.Runtime
         private static bool EndedByWalker(WalkCancelReason stop) => stop == WalkCancelReason.Arrived
             || stop == WalkCancelReason.Stuck || stop == WalkCancelReason.TalkRefused || stop == WalkCancelReason.None;
 
+        /// <summary>Failed walks in a row that talk-all makes besides one for every person not talked to before it gives the
+        /// room up (<see cref="TalkGivesUp"/>).</summary>
+        internal const int FailedWalksEach = 3;
+
+        /// <summary>
+        /// Whether talk-all gives the room up (lane B240's review): <paramref name="failedInARow"/> walks in a row did not
+        /// arrive and nobody was talked to between them, more than one for each person not talked to
+        /// (<paramref name="unTalked"/>) and <see cref="FailedWalksEach"/> more. So each of them is walked to once before it.
+        /// After that the choice is the last
+        /// resort of <see cref="NextTalkTarget"/>: the character itself, walked to again from where its last walk ended, or
+        /// two characters whose walks failed, walked to in turn. Each of those walks ends as the one before did, several a
+        /// second when the walker refuses a talk at once, and left alone they would go on until the run's time was up. A
+        /// check that walks stops when it is stuck (RULES); the room's people who were never reached are in the log.
+        /// </summary>
+        internal static bool TalkGivesUp(int failedInARow, int unTalked) => failedInARow > unTalked + FailedWalksEach;
+
+        /// <summary>Whether a stick walk's arrival is the walk's arrival by itself (lane B240's review): the stick walk
+        /// brought the leader into the character's talk range (<paramref name="stickInRange"/>) and the walker could not
+        /// take over from there (<paramref name="walkerTurns"/> false: a room without a walk mesh, where the walker cannot
+        /// run), so the stand's Confirm is given as before lane B240. When the walker takes over, it turns the leader to
+        /// the character and confirms, or refuses when the game's own talk check would pick another: its word stands.</summary>
+        internal static bool StickArrived(bool stickInRange, bool walkerTurns) => stickInRange && !walkerTurns;
+
         /// <summary>
         /// talk-all (lane B240): the character walked to next, or -1 when nobody un-talked is offered. A character whose
         /// walk failed before (<paramref name="failedFrom"/>: where it ended) is not walked to again while the leader is
@@ -530,7 +561,8 @@ namespace FFXU.Runtime
         /// those that never failed first. Last, with every un-talked character one whose walk ended where the leader
         /// stands, a character talked to before is walked to again to bring the leader away from that place
         /// (<see cref="EscapeStone"/>) and, failing that, the nearest un-talked one is walked to again all the same: the
-        /// room may have changed, and talk-all must never stand still while somebody is un-talked. Nearest first (before)
+        /// room may have changed, and talk-all never stands still while somebody is un-talked until a run of failed walks
+    /// gives the room up (<see cref="TalkGivesUp"/>). Nearest first (before)
         /// took c005 across the Great Hall from beside c006, and that walk never arrived; farthest first crosses the room
         /// once and works back.
         /// </summary>
@@ -757,9 +789,34 @@ namespace FFXU.Runtime
             return $"w{workerId}";
         }
 
-        /// <summary>Why a walk that did not arrive ended as it did, for the log.</summary>
-        private static string NotArrived(bool started, bool stillWalking, ClickToMoveController ctrl, string stickEnd) =>
-            !started ? "no path for the walker; the stick walk " + stickEnd
+        /// <summary>talk-all (lane B240): the people whose last walk did not arrive and whom nobody talked to since, for the
+        /// log; "" when there is none.</summary>
+        private string NeverReached(GameHost host, ClickToMoveController? ctrl)
+        {
+            string never = "";
+            foreach (var failure in _talkFailedFrom)
+                if (!_talked.Contains(failure.Key))
+                    never += $"{(never.Length > 0 ? "; " : "")}{TagOf(host, ctrl, failure.Key)} (its last walk ended at ({failure.Value.x:F0}, {failure.Value.z:F0}))";
+            return never;
+        }
+
+        /// <summary>talk-all: how many of the room's people among its talk targets (<see cref="TalksTo"/>) are not talked
+        /// to (<see cref="TalkGivesUp"/>).</summary>
+        private int UnTalked(GameHost host, ClickToMoveController ctrl)
+        {
+            int unTalked = 0;
+            for (int i = 0; i < ctrl.TalkTargetCount; i++)
+            {
+                var t = ctrl.GetTalkTarget(i);
+                if (t.WorkerType == 1 && !_talked.Contains(t.WorkerId) && TalksTo(KindOf(host, t.ActorSlot))) unTalked++;
+            }
+            return unTalked;
+        }
+
+        /// <summary>Why a walk that did not arrive ended as it did, for the log (<paramref name="walkerRan"/>: the walker
+        /// walked, or turned the leader to the character after a stick walk).</summary>
+        private static string NotArrived(bool walkerRan, bool stillWalking, ClickToMoveController ctrl, string stickEnd) =>
+            !walkerRan ? "no path for the walker; the stick walk " + stickEnd
             : stillWalking ? "the walker was still on its way when the walk ran out of its 15 s"
             : ctrl.LastStopReason == WalkCancelReason.Stuck ? "the walker gave up, stuck"
             : ctrl.LastStopReason == WalkCancelReason.TalkRefused ? "the walker reached it, but the game's talk check would pick another character from there"
@@ -787,7 +844,8 @@ namespace FFXU.Runtime
         /// <see cref="NoTarget"/> rules the moments nobody is offered. A talk counts only when the walk arrived (lane
         /// B240, <see cref="TalkCounts"/>): the Confirm at the stand is given only then, a walk that ended anywhere else
         /// leaves the character un-talked and is logged, and a walk the game cuts short is no talk either (lane B239).
-        /// Between two walks the run taps only while the game has the control.</summary>
+        /// Between two walks the run taps only while the game has the control. A run of failed walks with no talk between
+        /// them gives the room up (<see cref="TalkGivesUp"/>).</summary>
         private IEnumerator TalkAllNext(GameHost host, double deadline)
         {
             var modes = CameraModes.Instance;
@@ -807,12 +865,16 @@ namespace FFXU.Runtime
                 _talkSaid.Clear();
                 _talkFailedFrom.Clear();
                 _stonesTried.Clear();
+                _talkFailedInARow = 0;
+                _talkGivenUp = false;
                 _talkRound = 1;
                 _talkedInRound = 0;
                 _talkedEver = false;
             }
             while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < deadline)
             {
+                // gave this room up (TalkGivesUp): no walk is started in it again
+                if (_talkGivenUp) yield break;
                 var ctrl = ClickToMoveController.Instance;
                 if (ctrl != null) ctrl.WarmUpNow();
                 Vector3 me = Leader(host);
@@ -843,13 +905,11 @@ namespace FFXU.Runtime
                             _talked.Clear();
                             _talkedInRound = 0;
                             _stonesTried.Clear();
+                            _talkFailedInARow = 0;
                             Log($"ffx camera-cutscene: talk-all round {_talkRound}");
                             continue;
                         case TalkStep.Finished:
-                            string never = "";
-                            foreach (var failure in _talkFailedFrom)
-                                if (!_talked.Contains(failure.Key))
-                                    never += $"{(never.Length > 0 ? "; " : "")}{TagOf(host, ctrl, failure.Key)} (its last walk ended at ({failure.Value.x:F0}, {failure.Value.z:F0}))";
+                            string never = NeverReached(host, ctrl);
                             Log(_talkedEver
                                 ? $"ffx camera-cutscene: talk-all: done in {level} after round {_talkRound}{(never.Length > 0 ? "; never reached: " + never : "")}"
                                 : $"ffx camera-cutscene: talk-all: nobody to talk to in {level}");
@@ -867,6 +927,7 @@ namespace FFXU.Runtime
                     _talked.Clear();
                     _talkedInRound = 0;
                     _stonesTried.Clear();
+                    _talkFailedInARow = 0;
                 }
                 // a character talked to before is walked to again only to bring the leader to a place an un-talked one has a
                 // clear path from, or away from where a walk failed (NextTalkTarget); it stays talked to, come what may
@@ -894,7 +955,7 @@ namespace FFXU.Runtime
                 Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {tag} (slot {chosen.ActorSlot}) at ({chosen.PosX:F0}, {chosen.PosZ:F0}) from ({me.x:F0}, {me.z:F0}), event frame {Frame(host)}: StartWalkToTalkTarget {started}, stop {ctrl.LastStopReason}, confirms {confirms0}, {(!started ? (ctrl.HasNav ? "no path" : "no walk mesh") : Corners(ctrl))}, stick walk {(started ? "none" : "next")}");
                 if (!PathClear(host, ctrl, chosen, me, out string by))
                     Log($"ffx camera-cutscene: talk-all {tag}: the path from here is not clear ({by}); walked to anyway: nobody is offered over a clear path");
-                bool cutShort = false, confirmed = false, stickInRange = false, stillWalking = false;
+                bool cutShort = false, confirmed = false, stickInRange = false, stillWalking = false, walkerTurns = false;
                 if (started)
                 {
                     while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && ctrl.IsWalking
@@ -917,9 +978,12 @@ namespace FFXU.Runtime
                     stickEnd = _stickEnd;
                     // the stick walk may have brought the leader into the character's talk range: the walker turns the
                     // leader to it and confirms, as after a walk of its own
+                    // Where the walker cannot run (no walk mesh), the stick's arrival is the walk's arrival: the stand's
+                    // Confirm is given as before lane B240 (StickArrived)
                     stickInRange = HasControl(host) && Media.MovieView.Instance is not { IsActive: true }
-                        && ClickToMoveMath.EvaluateTalkReach(chosen, Leader(host), out _, out _) && ctrl.StartWalkToTalkTarget(chosen);
-                    if (stickInRange)
+                        && ClickToMoveMath.EvaluateTalkReach(chosen, Leader(host), out _, out _);
+                    walkerTurns = stickInRange && ctrl.StartWalkToTalkTarget(chosen);
+                    if (walkerTurns)
                     {
                         double turnUntil = Time.realtimeSinceStartupAsDouble + 5;
                         while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && ctrl.IsWalking
@@ -931,24 +995,28 @@ namespace FFXU.Runtime
                         if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
                     }
                 }
+                // the walker walked, or turned the leader to the character after a stick walk
+                bool walkerRan = started || walkerTurns;
                 confirmed = ctrl.ConfirmsSent > confirms0;
                 Vector3 endAt = Leader(host);
                 float endDx = chosen.PosX - endAt.x, endDz = chosen.PosZ - endAt.z;
                 double ran = Time.realtimeSinceStartupAsDouble - walkStart;
-                Log($"ffx camera-cutscene: talk-all {tag}: the walk ended {ran:F1} s at ({endAt.x:F1}, {endAt.z:F1}), event frame {Frame(host)}: StartWalkToTalkTarget {started}, stop {ctrl.LastStopReason}, confirms {ctrl.ConfirmsSent} (before {confirms0}), {(confirmed ? "the walker confirmed" : "the walker confirmed nothing")}{(stickInRange ? ", and the stick walk brought the leader into the talk range" : "")}, stick walk {stickEnd}, {(endAt - me).magnitude:F0} units from the start, {Mathf.Sqrt(endDx * endDx + endDz * endDz):F0} from the target (reach {chosen.Reach:F0}), {(HasControl(host) ? "the control" : "the game has the control")}, messages {host.View.Current?.Messages.Count ?? 0}");
+                Log($"ffx camera-cutscene: talk-all {tag}: the walk ended {ran:F1} s at ({endAt.x:F1}, {endAt.z:F1}), event frame {Frame(host)}: StartWalkToTalkTarget {started}, stop {ctrl.LastStopReason}, confirms {ctrl.ConfirmsSent} (before {confirms0}), {(confirmed ? "the walker confirmed" : "the walker confirmed nothing")}{(stickInRange ? $", and the stick walk brought the leader into the talk range{(walkerTurns ? " (the walker turned him from there)" : " (the walker cannot run: no walk mesh)")}" : "")}, stick walk {stickEnd}, {(endAt - me).magnitude:F0} units from the start, {Mathf.Sqrt(endDx * endDx + endDz * endDz):F0} from the target (reach {chosen.Reach:F0}), {(HasControl(host) ? "the control" : "the game has the control")}, messages {host.View.Current?.Messages.Count ?? 0}");
                 if (cutShort)
                 {
                     // TalkCutShort took the character out of this round's talked: the next moment of the control
-                    // walks to it again
+                    // walks to it again. A character walked to again as a way to another may be gone to again too:
+                    // the game, not the walk, ended this one
+                    if (again) _stonesTried.Remove(chosen.WorkerId);
                     Log($"ffx camera-cutscene: talk-all {tag}: the game took the control at {At()} before the walk arrived: not a talk, walked to again");
                     yield break;
                 }
-                if (!TalkCounts(confirmed, stickInRange) || (stickInRange && !confirmed))
+                if (!TalkCounts(confirmed, StickArrived(stickInRange, walkerTurns)))
                 {
                     // no talk (lane B240): the character is not counted, and nothing is tapped at the stand. A walk that
                     // went on for a while could not reach the character from where it began: it is walked to again over a
                     // clear path, from further than RetryFromElsewhere from where this one ended.
-                    bool tried = TalkFailed(ran, started, ctrl.LastStopReason);
+                    bool tried = TalkFailed(ran, walkerRan, ctrl.LastStopReason);
                     string left;
                     if (again)
                     {
@@ -965,7 +1033,7 @@ namespace FFXU.Runtime
                             ? $" and walked to again over a clear path from further than {RetryFromElsewhere:F0} units from ({endAt.x:F0}, {endAt.z:F0})"
                             : "");
                     }
-                    Log($"ffx camera-cutscene: talk-all {tag}: no talk: {NotArrived(started, stillWalking, ctrl, stickEnd)}; {left}");
+                    Log($"ffx camera-cutscene: talk-all {tag}: no talk: {NotArrived(walkerRan, stillWalking, ctrl, stickEnd)}; {left}");
                     if (!HasControl(host) || Media.MovieView.Instance is not { IsActive: true })
                     {
                         // the game's own scene began, with nothing of ours on its way
@@ -974,11 +1042,22 @@ namespace FFXU.Runtime
                         yield break;
                     }
                     if (!tried) yield break;
+                    // a run of failed walks with no talk between them gives the room up (TalkGivesUp): from here each
+                    // walk would end as the last did
+                    if (TalkGivesUp(++_talkFailedInARow, UnTalked(host, ctrl)))
+                    {
+                        string unreached = NeverReached(host, ctrl);
+                        _talkGivenUp = true;
+                        _talkRound = 3;
+                        Log($"ffx camera-cutscene: talk-all: {_talkFailedInARow} walks in a row did not arrive in {level} ({UnTalked(host, ctrl)} not talked to): giving up{(unreached.Length > 0 ? "; never reached: " + unreached : "")}");
+                        yield break;
+                    }
                     continue;
                 }
                 // arrived: the stand's taps go on while the game has the control. A talk with somebody new ends the pass
                 // over the characters walked to again as a way to another
                 if (!again) _stonesTried.Clear();
+                _talkFailedInARow = 0;
                 double standUntil = Time.realtimeSinceStartupAsDouble + 2.0;
                 while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < standUntil)
                 {

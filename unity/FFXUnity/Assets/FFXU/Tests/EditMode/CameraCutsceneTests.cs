@@ -738,6 +738,43 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TalkAllGivesARoomUpWhenWalksKeepFailing()
+        {
+            // Lane B240's review: with every un-talked character one whose walk ended where the leader stands, the last
+            // resort is that character again, and its walk ends as before. Left alone, talk-all went on making it until
+            // the run's time was up; a check that walks stops when it is stuck.
+            Assert.That(CameraCutsceneSelfTest.FailedWalksEach, Is.EqualTo(3));
+            // two people not talked to in the Great Hall (c004 and c005, lane B240's middle run): a walk for each, then
+            // three more, give up on the sixth in a row
+            Assert.That(CameraCutsceneSelfTest.TalkGivesUp(2, 2), Is.False, "each of the two has had a walk");
+            Assert.That(CameraCutsceneSelfTest.TalkGivesUp(5, 2), Is.False, "three more");
+            Assert.That(CameraCutsceneSelfTest.TalkGivesUp(6, 2), Is.True);
+            // one left: the walk for it, three more, give up on the fifth in a row
+            Assert.That(CameraCutsceneSelfTest.TalkGivesUp(4, 1), Is.False);
+            Assert.That(CameraCutsceneSelfTest.TalkGivesUp(5, 1), Is.True);
+            // nobody failed yet
+            Assert.That(CameraCutsceneSelfTest.TalkGivesUp(0, 1), Is.False);
+            Assert.That(CameraCutsceneSelfTest.TalkGivesUp(0, 0), Is.False);
+        }
+
+        [Test]
+        public void AStickWalksArrivalCountsWhereTheWalkerCannotRun()
+        {
+            // Lane B240's review: the stick walk brought the leader into the character's talk range. With a walk mesh the
+            // walker turns him and confirms there, or refuses when the game's talk check would pick another: its word
+            // stands (lane B240). Without a walk mesh the walker cannot start at all, and before lane B240 the stand's
+            // Confirm was given: so it is again.
+            Assert.That(CameraCutsceneSelfTest.StickArrived(stickInRange: true, walkerTurns: false), Is.True);
+            Assert.That(CameraCutsceneSelfTest.StickArrived(true, true), Is.False, "the walker's confirm or refusal decides");
+            Assert.That(CameraCutsceneSelfTest.StickArrived(false, false), Is.False, "the stick walk did not arrive");
+            Assert.That(CameraCutsceneSelfTest.StickArrived(false, true), Is.False);
+            // so a talk counts on the walker's confirm, or on that arrival alone
+            Assert.That(CameraCutsceneSelfTest.TalkCounts(walkerConfirmed: false, CameraCutsceneSelfTest.StickArrived(true, false)), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalkCounts(false, CameraCutsceneSelfTest.StickArrived(true, true)), Is.False);
+            Assert.That(CameraCutsceneSelfTest.TalkCounts(true, CameraCutsceneSelfTest.StickArrived(true, true)), Is.True);
+        }
+
+        [Test]
         public void AWalkTheGameCutsShortIsNoTalk()
         {
             var talked = new HashSet<int> { 3, 5 };
