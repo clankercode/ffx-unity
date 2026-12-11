@@ -8,6 +8,7 @@ using System.Text;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine.Rendering;
 
 namespace FFXU.Tests.EditMode
 {
@@ -241,6 +242,116 @@ namespace FFXU.Tests.EditMode
             Assert.That(capped, Is.False);
             Assert.That(dest[0].Time, Is.EqualTo(6.0).Within(1e-5));
             Assert.That(dest[count - 1].Time, Is.EqualTo(16.0).Within(1e-5));
+        }
+
+        // Unity's manual names one case without GPU frame time: Linux with the OpenGL API. B237 measured it (0 on every
+        // OpenGLCore timing there), so the label claims it only there; elsewhere 0 samples only names the API.
+        [TestCase(GraphicsDeviceType.OpenGLCore, true, "unavailable (Unity provides no GPU timer on Linux OpenGLCore)")]
+        [TestCase(GraphicsDeviceType.OpenGLCore, false, "unavailable (no GPU timing samples on OpenGLCore)")]
+        [TestCase(GraphicsDeviceType.OpenGLES3, true, "unavailable (no GPU timing samples on OpenGLES3)")]
+        [TestCase(GraphicsDeviceType.OpenGLES3, false, "unavailable (no GPU timing samples on OpenGLES3)")]
+        [TestCase(GraphicsDeviceType.Vulkan, true, "unavailable (no GPU timing samples on Vulkan)")]
+        [TestCase(GraphicsDeviceType.Vulkan, false, "unavailable (no GPU timing samples on Vulkan)")]
+        [TestCase(GraphicsDeviceType.Null, true, "unavailable (null graphics device)")]
+        [TestCase(GraphicsDeviceType.Null, false, "unavailable (null graphics device)")]
+        [TestCase(GraphicsDeviceType.Direct3D11, false, "unavailable (no GPU timing samples on Direct3D11)")]
+        public void GpuUnavailableLabelNamesALimitOnlyForLinuxOpengl(GraphicsDeviceType api, bool onLinux, string expected)
+        {
+            Assert.That(FrameTimeSnapshot.GpuUnavailableLabel(api.ToString(), onLinux), Is.EqualTo(expected));
+        }
+
+        [TestCase("", true, "unavailable")]
+        [TestCase("   ", false, "unavailable")]
+        [TestCase("SomeNewApi", true, "unavailable (no GPU timing samples on SomeNewApi)")]
+        [TestCase(" openglcore ", true, "unavailable (Unity provides no GPU timer on Linux OpenGLCore)")]
+        public void GpuUnavailableLabelHandlesUnknownEmptyAndOddCaseApis(string? api, bool onLinux, string expected)
+        {
+            Assert.That(FrameTimeSnapshot.GpuUnavailableLabel(api, onLinux), Is.EqualTo(expected));
+            Assert.That(FrameTimeSnapshot.GpuUnavailableLabel(null, onLinux), Is.EqualTo("unavailable"));
+        }
+
+        [Test]
+        public void GpuUnavailableLabelOfThePlayerApiReadsThisMachinesPlatform()
+        {
+            // the overload the player code uses takes the platform from the machine; it must agree with the explicit one
+            foreach (GraphicsDeviceType api in new[] { GraphicsDeviceType.OpenGLCore, GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLES3 })
+                Assert.That(FrameTimeSnapshot.GpuUnavailableLabel(api),
+                    Is.EqualTo(FrameTimeSnapshot.GpuUnavailableLabel(api.ToString(), FrameTimeSnapshot.OnLinux)));
+        }
+
+        [Test]
+        public void OpenGlReportAndSnapshotExplainMissingGpuTimerWhileVulkanNumbersStayUnchanged()
+        {
+            // the block and the snapshot read the platform from the machine, so the expected text is derived the same way
+            string glLabel = FrameTimeSnapshot.GpuUnavailableLabel(nameof(GraphicsDeviceType.OpenGLCore), FrameTimeSnapshot.OnLinux);
+            Assert.That(glLabel, Is.EqualTo(FrameTimeSnapshot.OnLinux
+                ? "unavailable (Unity provides no GPU timer on Linux OpenGLCore)"
+                : "unavailable (no GPU timing samples on OpenGLCore)"));
+
+            var glRing = new FrameTimeRing(capacity: 16);
+            glRing.Add(1.0, gapMs: 16.0f, mainWorkMs: 3.5f, renderMs: 2.1f, gpuMs: -1f);
+            glRing.Add(2.0, gapMs: 16.0f, mainWorkMs: 3.9f, renderMs: 2.3f, gpuMs: 0f);
+            var glSnap = glRing.Capture(nowSeconds: 2.5, windowSeconds: 10.0, cameraMode: "Game", look: "Remastered", speed: "1×",
+                graphicsApi: nameof(GraphicsDeviceType.OpenGLCore));
+
+            var glMd = new StringBuilder();
+            glSnap.AppendMarkdown(glMd);
+            Assert.That(glMd.ToString(), Does.Contain("- GPU: " + glLabel + "\n"));
+            Assert.That(glMd.ToString(), Does.Contain("- Render thread: mean 2.20 ms"));
+
+            using var glSw = new StringWriter();
+            glSnap.WriteSnapshotSection(glSw);
+            string glFull = glSw.ToString();
+            Assert.That(glFull, Does.Contain("GraphicsApi: OpenGLCore\n"));
+            Assert.That(glFull, Does.Contain("Gpu: " + glLabel));
+
+            // Vulkan with no GPU sample is not OpenGL: no known limit is claimed for it.
+            var vkDryRing = new FrameTimeRing(capacity: 4);
+            vkDryRing.Add(1.0, gapMs: 16.0f, mainWorkMs: 3.5f, renderMs: 1.1f, gpuMs: -1f);
+            var vkDry = vkDryRing.Capture(nowSeconds: 1.5, windowSeconds: 10.0, graphicsApi: nameof(GraphicsDeviceType.Vulkan));
+            var vkDryMd = new StringBuilder();
+            vkDry.AppendMarkdown(vkDryMd);
+            Assert.That(vkDryMd.ToString(), Does.Contain("- GPU: unavailable (no GPU timing samples on Vulkan)\n"));
+            Assert.That(vkDryMd.ToString(), Does.Not.Contain("GPU timer"));
+
+            var vkRing = new FrameTimeRing(capacity: 16);
+            vkRing.Add(1.0, gapMs: 16.0f, mainWorkMs: 3.5f, renderMs: 1.1f, gpuMs: 2.8f);
+            var vkSnap = vkRing.Capture(nowSeconds: 1.5, windowSeconds: 10.0, cameraMode: "Game", look: "Remastered", speed: "1×",
+                graphicsApi: nameof(GraphicsDeviceType.Vulkan));
+            var vkMd = new StringBuilder();
+            vkSnap.AppendMarkdown(vkMd);
+            Assert.That(vkMd.ToString(), Does.Contain("- GPU: mean 2.80 ms, p95 2.80 ms, p99 2.80 ms, worst 2.80 ms"));
+            Assert.That(vkMd.ToString(), Does.Not.Contain("unavailable"));
+        }
+
+        // The self-test's PASS line carries the report's costs (BugReports.Costs.Line()). B237 rebuilt its second half so
+        // a missing render or GPU sample reads as unavailable instead of a made-up 0.000: every figure must stay in its place.
+        [Test]
+        public void CostsLineKeepsEachFigureInItsPlaceAndSaysUnavailableForMissingThreads()
+        {
+            var work = new List<double> { 2.0, 3.0, 4.0 };
+            string api = nameof(GraphicsDeviceType.OpenGLCore);
+            string label = FrameTimeSnapshot.GpuUnavailableLabel(api, FrameTimeSnapshot.OnLinux);
+
+            var measured = new BugReports.Costs(1.5, 2.5, 6.0, 3.0, 0.25, 0.75, work, new List<double> { 0.5 },
+                new List<double> { 1.25 }, 500, 4.0, "", "", "", 0, 0, 0, 9.0, 0.5, api);
+            Assert.That(measured.Line(), Does.Contain(
+                "main-thread work: the key's frame 6.00 ms (gathering 1.50, the snapshot dump 2.50), the box's first frame 3.00 ms, " +
+                "the submit frame 0.25 ms, the toast's frame 0.75 ms; over the 3 frames from the key to the toast: longest 4.00 ms, " +
+                "mean 3.000, p95 4.000, p99 4.000; render thread mean 0.500, p95 0.500, p99 0.500, longest 0.50 ms; " +
+                "GPU mean 1.250, p95 1.250, p99 1.250, longest 1.25 ms; 500 ms from the key to the toast;"));
+            Assert.That(measured.Line(), Does.Not.Contain("unavailable"));
+
+            // OpenGL: the render thread is timed, the GPU is not
+            var noGpu = new BugReports.Costs(0, 0, 0, 0, 0, 0, work, new List<double> { 0.5 }, new List<double>(),
+                0, 0, "", "", "", 0, 0, 0, 0, 0, api);
+            Assert.That(noGpu.Line(), Does.Contain("render thread mean 0.500, p95 0.500, p99 0.500, longest 0.50 ms; GPU " + label + "; 0 ms from the key to the toast"));
+            Assert.That(noGpu.Line(), Does.Not.Contain("GPU mean"));
+
+            // nothing timed and no API known: the bare word, never a 0.000 figure
+            var none = new BugReports.Costs(0, 0, 0, 0, 0, 0, work, new List<double>(), new List<double>(), 0, 0, "", "", "", 0, 0, 0, 0, 0);
+            Assert.That(none.Line(), Does.Contain("; render thread unavailable; GPU unavailable; 0 ms from the key to the toast"));
+            Assert.That(none.Line(), Does.Not.Contain("0.000"));
         }
     }
 }
