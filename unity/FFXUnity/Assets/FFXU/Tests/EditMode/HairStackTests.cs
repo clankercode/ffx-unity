@@ -24,6 +24,10 @@ namespace FFXU.Tests.EditMode
         private static Vector3 FringeAt(int row, int col) =>
             new Vector3(-0.4f + 0.2f * col, -15.95f + 0.30f * row, -0.50f - 0.10f * row);
 
+        /// <summary>A card standing on the crown and leaning back over the cap's top rows (lane B227 review: an upright card).</summary>
+        private static Vector3 SpikeAt(int row, int col) =>
+            new Vector3(-0.1f + 0.1f * col, -16.05f - 0.15f * row, 0.60f + 0.10f * row);
+
         private static float[] Weights(Mesh prepared)
         {
             var uv4 = new List<Vector2>();
@@ -78,6 +82,7 @@ namespace FFXU.Tests.EditMode
             public int[] CapRoots = Array.Empty<int>();
             public int[] Lower = Array.Empty<int>();
             public int[] Fringe = Array.Empty<int>();
+            public int[] Spike = Array.Empty<int>();
 
             public void Dispose()
             {
@@ -91,7 +96,7 @@ namespace FFXU.Tests.EditMode
         /// A skull lattice, a cap card rooted on the crown and hanging down the back of the head, a nape strand rooted
         /// on the skin below it (HD Yuna's cards 15 and 20), and a fringe over the face. Bind space: -y is up.
         /// </summary>
-        private static StackMesh Build(bool withCap, float? napeY)
+        private static StackMesh Build(bool withCap, float? napeY, bool withSpike = false)
         {
             var sm = new StackMesh();
             var verts = new List<Vector3>();
@@ -154,6 +159,13 @@ namespace FFXU.Tests.EditMode
             {
                 ScalpPatch(c => CapAt(0, c), 3);
                 sm.Cap = Card(CapAt, 4, 3, out sm.CapRoots);
+            }
+            if (withSpike)
+            {
+                // its top quarter is farther from the skull than its root row, so the analysis takes it for an upright
+                // card (a spike, a fringe standing up from the crown)
+                ScalpPatch(c => SpikeAt(0, c), 3);
+                sm.Spike = Card(SpikeAt, 4, 3, out _);
             }
             if (napeY.HasValue)
             {
@@ -369,6 +381,29 @@ namespace FFXU.Tests.EditMode
                 Assert.That(fieldNear.W[fieldNear.Fringe[i]], Is.EqualTo(plainNear.W[plainNear.Fringe[i]]).Within(1e-6f), $"fringe vertex {i} never touched");
         }
 
+        [Test]
+        public void AnUprightCardNeitherHoldsNorIsHeld()
+        {
+            // Lane B227 review: upright cards (a fringe standing up from the crown, a spike) are not in the field. With a
+            // hanging card within reach they neither come down nor hold it. The radius is 0.30 (reach 0.75) so the spike's
+            // root row lies within reach of the cap's; the fringe is too far from both to count.
+            PartyHairMeshPrep.FieldForced = 0f;
+            using var plain = Build(withCap: true, napeY: null, withSpike: true);
+            PartyHairMeshPrep.FieldForced = 0.30f;
+            using var field = Build(withCap: true, napeY: null, withSpike: true);
+            PartyHairMeshPrep.FieldForced = 0f;
+            Assert.That(ComponentOf(field.Strands, field.Spike).IsUpright, Is.True, "the spike is an upright card");
+            Assert.That(ComponentOf(field.Strands, field.Cap).IsUpright, Is.False, "the cap hangs");
+            float apart = Vector3.Distance(plain.Prepared.vertices[plain.Spike[0]], plain.Prepared.vertices[plain.Cap[0]]);
+            Assert.That(apart, Is.LessThan(2.5f * 0.30f), "the two cards are within reach of each other");
+            TestContext.WriteLine($"upright card beside a hanging one: {apart:F2} apart (reach 0.75); spike tip {Max(field.W, field.Spike):F3}, cap free end {Max(field.W, field.Cap):F3}");
+            Assert.That(ComponentOf(field.Strands, field.Spike).FieldVertices, Is.Zero, "the upright card is not in the field");
+            Assert.That(ComponentOf(field.Strands, field.Cap).FieldVertices, Is.Zero, "nothing holds the cap: the card within reach is upright");
+            Assert.That(field.W.Length, Is.EqualTo(plain.W.Length));
+            for (int v = 0; v < field.W.Length; v++)
+                Assert.That(field.W[v], Is.EqualTo(plain.W[v]).Within(1e-6f), $"vertex {v}: an upright card beside a hanging one changes nothing");
+        }
+
         /// <summary>
         /// Lane B227: whether hair at <paramref name="offset"/> from a vertex of one card lies on that card; the census
         /// tells lying pairs from crossing ones by it (parallel within 45 degrees, or in front of or behind it along a
@@ -405,6 +440,12 @@ namespace FFXU.Tests.EditMode
             float[] radii = { 0.07f, 0.10f, 0.12f, 0.15f, 0.20f };   // 0.10 is the default; the others show the trade
             float use = PartyHairMeshPrep.FieldDefaultRadius;
             var problems = new List<string>();
+            var sharedHairMaterials = new Dictionary<string, string>
+            {
+                ["c001"] = "material 0 on submeshes 4",      // standard Tidus: submesh 4 draws with the material of his hair submesh 0
+                ["c003"] = "material 1 on submeshes 1,16",   // standard Auron
+                ["c006"] = "material 1 on submeshes 1",      // standard Lulu
+            };
             static long Key(int x, int y, int z) => ((long)(x + 4096) << 26) | ((long)(y + 4096) << 13) | (long)(z + 4097);
             foreach (string id in models)
             {
@@ -513,6 +554,8 @@ namespace FFXU.Tests.EditMode
                             sway += w[v];
                             if (w[v] < w0[v] - 1e-4f) lowered++;
                         }
+                        int rose = 0;
+                        for (int v = 0; v < w.Length; v++) if (w[v] > w0[v] + 1e-5f) rose++;
                         for (int v = 0; v < w.Length; v++) maxW = Mathf.Max(maxW, w[v]);
                         int wideOver = 0, wideOver0 = 0, wideCross = 0, wideCross0 = 0, wideSame = 0, notHeld = 0;
                         float gap = 0f, gap0 = 0f;
@@ -541,6 +584,7 @@ namespace FFXU.Tests.EditMode
                             }
                         }
                         int[] materialIndices = MaterialIndicesOf(path);
+                        Assert.That(materialIndices.Length, Is.EqualTo(plain.subMeshCount), $"{id}: every primitive's material was read");
                         var hairMaterials = new List<int>(info.HairSubmeshes.Length);
                         var sharedMaterials = new List<string>(info.HairSubmeshes.Length);
                         foreach (int submesh in info.HairSubmeshes)
@@ -554,13 +598,20 @@ namespace FFXU.Tests.EditMode
                         }
                         if (radius == use && sharedMaterials.Count > 0 && id.StartsWith("c1", StringComparison.Ordinal))
                             problems.Add($"{id}: an HD model's hair material is drawn by another submesh too ({sharedMaterials[0]})");
+                        // the standard models whose hair shares a material with a submesh that is not hair: the fact that
+                        // made the lane's first form (by material index) wrong. HairOnlyMaterialsOf leaves those materials
+                        // alone, and the hair slots take a copy without the caster (ClassicLibrary.StopHairCasting).
+                        if (radius == use && sharedHairMaterials.TryGetValue(id, out string? known)
+                            && string.Join("; ", sharedMaterials) != known)
+                            problems.Add($"{id}: the hair materials shared with other submeshes are [{string.Join("; ", sharedMaterials)}], expected [{known}]");
                         TestContext.WriteLine(
                             $"field census {id} radius {radius:F2}: hanging cards {cards}, {taking} take the field; free vertices lowered " +
                             $"{lowered} of {free.Count}; sway kept {100f * sway / Mathf.Max(1e-6f, sway0):F0} %; close pairs {pairs.Count}: " +
                             $"{overlaps} on two cards lying on each other, {crossings} crossing; the lying pairs more than 0.30 apart " +
                             $"{wideOver0} without the field, {wideOver} with ({notHeld} with the freer vertex not held down); crossing pairs " +
                             $"{wideCross0} without, {wideCross} with; on one card {wideSame} with; greatest weight gap {gap0:F3} without the field, " +
-                            $"{gap:F3} with; maxRootW={maxRootW:F4} maxTipW={maxTipW:F3} frontTipW={frontTipW:F3} maxW={maxW:F3}; " +
+                            $"{gap:F3} with; vertices above their weight without the field {rose}; " +
+                            $"maxRootW={maxRootW:F4} maxTipW={maxTipW:F3} frontTipW={frontTipW:F3} maxW={maxW:F3}; " +
                             $"prepare {plainClock.Elapsed.TotalMilliseconds:F0} ms without the field, {clock.Elapsed.TotalMilliseconds:F0} ms with" +
                             (radius == use
                                 ? $"; hair submeshes [{string.Join(",", info.HairSubmeshes)}] on materials [{string.Join(",", hairMaterials)}]; " +
@@ -570,6 +621,7 @@ namespace FFXU.Tests.EditMode
                                   "; this is the default radius"
                                 : ""));
                         foreach (string e in examples) TestContext.WriteLine("   lying on each other: " + e);
+                        if (rose > 0) problems.Add($"{id} radius {radius:F2}: {rose} vertices swing more than without the field");
                         if (radius != use) continue;
                         if (maxRootW > 1e-5f) problems.Add($"{id}: roots pinned (greatest root weight {maxRootW:F4})");
                         if (maxTipW < 0.45f) problems.Add($"{id}: the tips still sway (greatest tip weight {maxTipW:F3})");
@@ -593,32 +645,58 @@ namespace FFXU.Tests.EditMode
             Assert.That(problems, Is.Empty, "the field on the real party models");
         }
 
-        /// <summary>The glTF material index of each submesh of a model's first mesh (submesh i is primitive i).</summary>
+        /// <summary>
+        /// The glTF material index of each primitive of a model's first mesh (submesh i is primitive i), -1 when a
+        /// primitive has none. The test assembly has no JSON library, so the GLB's JSON chunk is walked by hand, outside
+        /// strings and with every bracket of a nested value counted. (The lane's first walker stopped at the first
+        /// bracket inside a primitive's extras, so 12 of the 14 models read as having no material on their hair, and the
+        /// census's rule about hair materials shared with other submeshes held on nothing.)
+        /// </summary>
         private static int[] MaterialIndicesOf(string path)
         {
-            // the test assembly has no JSON library: the GLB's JSON chunk is walked for the first mesh's primitives
             byte[] data = File.ReadAllBytes(path);
             int jsonLen = BitConverter.ToInt32(data, 12);
             var json = System.Text.Encoding.UTF8.GetString(data, 20, jsonLen);
-            static int After(string text, int from, char c) => text.IndexOf(c, Math.Max(0, from));
-            int first = After(json, After(json, json.IndexOf("\"meshes\"", StringComparison.Ordinal), '[') + 1, '{');
-            int primitives = After(json, json.IndexOf("\"primitives\"", first, StringComparison.Ordinal), '[');
+            int array = -1;
+            for (int at = json.IndexOf("\"meshes\"", StringComparison.Ordinal); at >= 0; at = json.IndexOf("\"meshes\"", at + 1, StringComparison.Ordinal))
+            {
+                int v = at + 8;
+                while (v < json.Length && (json[v] == ' ' || json[v] == ':')) v++;
+                if (v < json.Length && json[v] == '[') { array = v; break; }
+            }
+            Assert.That(array, Is.GreaterThanOrEqualTo(0), $"{Path.GetFileName(path)}: a meshes array");
+            int prim = json.IndexOf("\"primitives\"", array + 1, StringComparison.Ordinal);
+            int open = prim + 12;
+            while (open < json.Length && (json[open] == ' ' || json[open] == ':')) open++;
+            Assert.That(prim >= 0 && open < json.Length && json[open] == '[',
+                $"{Path.GetFileName(path)}: the first mesh's primitives");
             var result = new List<int>();
-            int depth = 0, start = -1;
-            for (int i = primitives + 1; i < json.Length && depth >= 0; i++)
+            int depth = 0, material = -1;
+            for (int i = open + 1; i < json.Length; i++)
             {
                 char c = json[i];
-                if (c == '{') { if (depth++ == 0) start = i; }
-                else if (c == '}')
+                if (c == '"')
                 {
-                    if (--depth > 0) continue;
-                    int at = json.Substring(start, i - start).IndexOf("\"material\":", StringComparison.Ordinal);
-                    int value = -1;
-                    for (int d = start + at + 11; at >= 0 && d < i && char.IsDigit(json[d]); d++)
-                        value = value < 0 ? json[d] - '0' : value * 10 + (json[d] - '0');
-                    result.Add(value);
+                    bool key = string.CompareOrdinal(json, i, "\"material\"", 0, 10) == 0;
+                    for (i++; i < json.Length && json[i] != '"'; i++)
+                        if (json[i] == '\\') i++;                       // an escaped quote is part of the string
+                    if (key && depth == 1)                                // the primitive's own material
+                    {
+                        int v = i + 1;
+                        while (v < json.Length && (json[v] == ' ' || json[v] == ':')) v++;
+                        int end = v;
+                        while (end < json.Length && json[end] >= '0' && json[end] <= '9') end++;
+                        material = end > v ? int.Parse(json.Substring(v, end - v), System.Globalization.CultureInfo.InvariantCulture) : -1;
+                    }
+                    continue;
                 }
-                else if (c == ']') break;
+                if (c == '{' || c == '[') { if (depth == 0 && c == '{') material = -1; depth++; }
+                else if (c == '}' || c == ']')
+                {
+                    if (depth == 0) break;                              // the primitives array has closed
+                    depth--;
+                    if (depth == 0 && c == '}') result.Add(material);   // a primitive has closed
+                }
             }
             return result.ToArray();
         }
