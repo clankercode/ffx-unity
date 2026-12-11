@@ -306,7 +306,14 @@ namespace FFXU.Runtime
                 {
                     modes.Ask(mode);
                     double until = Time.realtimeSinceStartupAsDouble + 2.5;
-                    while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < until) { Tap(host); TrackMovie(); yield return null; }
+                    // talk-all taps only once it has walked to a character (lane B239): a tap at a moment of the control
+                    // talks to whoever stands near, the Great Hall's one-line talks, and cuts talk-all's next walk short
+                    while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < until)
+                    {
+                        if (TalkAllTaps(_talkAll, HasControl(host))) Tap(host);
+                        TrackMovie();
+                        yield return null;
+                    }
                 }
                 NoteWhere(host);
                 yield return Measure(host, mode, _settle, false);
@@ -441,6 +448,26 @@ namespace FFXU.Runtime
         /// the review a run there measured the sphere's menu until its time was up.</summary>
         internal static bool TalksTo(int kind) => kind != ObjectKind;
 
+        /// <summary>Whether the run taps Confirm now. talk-all taps only while the game has the control (lane B239): a tap
+        /// in a moment of the player's control talks to whoever stands near (the Great Hall's one-line talks) and cuts the
+        /// walk to the next character short. A run without talk-all taps as it always did, whoever has the control.</summary>
+        internal static bool TalkAllTaps(bool talkAll, bool playerHasControl) => !talkAll || !playerHasControl;
+
+        /// <summary>A walk the game cut short by taking the control while the walker was still on its way is no talk (lane
+        /// B239): the walker had not reached the character and confirmed nothing, and a talk begins only by Confirm. The
+        /// character stops counting as talked, so the next moment of the control walks to it again. A walk that stopped
+        /// while the player still has the control (no path, out of time: the stick walk takes over) and a walk whose
+        /// walker confirmed stay counted, as before. Says whether the walk was cut short.</summary>
+        internal static bool TalkCutShort(bool playerHasControl, bool walkerIsWalking, int workerId, HashSet<int> talked,
+            ref int talkedInRound, bool talkedEverBefore, ref bool talkedEver)
+        {
+            if (playerHasControl || !walkerIsWalking) return false;
+            talked.Remove(workerId);
+            talkedInRound--;
+            talkedEver = talkedEverBefore;
+            return true;
+        }
+
         private static int KindOf(GameHost host, int slot)
         {
             foreach (var f in host.View.Actors()) if (f.Actor.Slot == slot) return f.Actor.Kind;
@@ -456,7 +483,10 @@ namespace FFXU.Runtime
         /// <summary>Lane B237: walks to the next un-talked talk target of a character in the room (nearest first, two
         /// rounds at most; the room's things are skipped, <see cref="TalksTo"/>) via ClickToMove's talk-target walker
         /// (which routes around obstacles, faces the NPC, and confirms once);
-        /// with the game's stick when the walk mesh gives no path. <see cref="NoTarget"/> rules the moments nobody is offered.</summary>
+        /// with the game's stick when the walk mesh gives no path. <see cref="NoTarget"/> rules the moments nobody is
+        /// offered. A walk the game cuts short by taking the control before it arrives is no talk (lane B239): the
+        /// character is walked to again at the next moment of the control, and between two walks the run taps only
+        /// while the game has the control.</summary>
         private IEnumerator TalkAllNext(GameHost host, double deadline)
         {
             var modes = CameraModes.Instance;
@@ -532,6 +562,7 @@ namespace FFXU.Runtime
                     _talked.Clear();
                     _talkedInRound = 0;
                 }
+                bool talkedEverBefore = _talkedEver;
                 _talked.Add(chosen.WorkerId);
                 _talkedInRound++;
                 _talkedEver = true;
@@ -545,6 +576,7 @@ namespace FFXU.Runtime
                 Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {tag} (slot {chosen.ActorSlot}) at ({chosen.PosX:F0}, {chosen.PosZ:F0}) from ({me.x:F0}, {me.z:F0})");
                 double walkStart = Time.realtimeSinceStartupAsDouble;
                 bool started = ctrl != null && ctrl.StartWalkToTalkTarget(chosen);
+                bool cutShort = false;
                 if (started && ctrl != null)
                 {
                     while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && ctrl.IsWalking && Time.realtimeSinceStartupAsDouble - walkStart < 15)
@@ -552,11 +584,23 @@ namespace FFXU.Runtime
                         yield return null;
                         TrackMovie();
                     }
+                    // the game took the control while the walk was still on its way (the Great Hall's first scene starts by
+                    // itself, and a moment of the control between two parts of an event lasts a few frames, lane B239): the
+                    // walker had not reached the character and confirmed nothing, so no talk of ours began
+                    cutShort = TalkCutShort(HasControl(host), ctrl.IsWalking, chosen.WorkerId, _talked,
+                        ref _talkedInRound, talkedEverBefore, ref _talkedEver);
                     if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
                 }
                 else
                 {
                     yield return StickWalk(host, new Vector3(chosen.PosX, me.y, chosen.PosZ), level);
+                }
+                if (cutShort)
+                {
+                    // TalkCutShort took the character out of this round's talked: the next moment of the control
+                    // walks to it again
+                    Log($"ffx camera-cutscene: talk-all {tag}: the game took the control at {At()} before the walk arrived: not a talk, walked to again");
+                    yield break;
                 }
                 double standUntil = Time.realtimeSinceStartupAsDouble + 2.0;
                 while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < standUntil)
@@ -964,7 +1008,7 @@ namespace FFXU.Runtime
             if (count) BenchProbe.ClearSamples();
             while (Time.realtimeSinceStartupAsDouble - started < seconds)
             {
-                if (!_talkAll || !HasControl(host)) Tap(host);
+                if (TalkAllTaps(_talkAll, HasControl(host))) Tap(host);
                 yield return endOfFrame;
                 BenchProbe.EndFrame();
                 TrackMovie();
