@@ -1503,7 +1503,7 @@ namespace FFXU.Runtime
             double clothPackMs = 0, clothStepMs = 0, clothBackMs = 0;
             int clothStepFrames = 0;
             double clothRunMs = 0;
-            int clothRunFrames = 0, clothOffScreen = 0;
+            int clothRunFrames = 0, clothOffScreen = 0, clothStarts = 0;
             long draws = 0, batches = 0, setPass = 0, tris = 0;
             double poseMs = 0;
             var drawnNames = new Dictionary<string, int>();
@@ -1545,6 +1545,7 @@ namespace FFXU.Runtime
                             if (ClothView.FallbackStepScheduled) { clothStepMs += ClothView.FallbackStepMs; clothStepFrames++; }
                             else { clothRunMs += ClothView.FallbackStepMs; clothRunFrames++; }
                             clothOffScreen += effects.Cloth.FallbackOffScreen;
+                            clothStarts += ClothView.FallbackStarts;
                             clothWriteMs += ClothView.FallbackWriteMs;
                         }
                     }
@@ -1677,8 +1678,8 @@ namespace FFXU.Runtime
                 // lane B241: the job's own parts (the surfaces packed in, the Burst step, the state copied back), the step
                 // when it ran on the main thread (--cloth-job=run) beside the scheduled one (--cloth-job=abab), the job
                 // system's workers, and the surfaces a frame skipped as off screen
-                + string.Format(CultureInfo.InvariantCulture, " [job: pack {0:F2}, step {1:F2}, back {2:F2} ms; off screen {3:F1} a frame]",
-                clothPackMs / stepped, clothStepMs / Math.Max(clothStepFrames, 1), clothBackMs / stepped, clothOffScreen / stepped)
+                + string.Format(CultureInfo.InvariantCulture, " [job: pack {0:F2}, step {1:F2}, back {2:F2} ms; off screen {3:F1}, started {4:F2} a frame]",
+                clothPackMs / stepped, clothStepMs / Math.Max(clothStepFrames, 1), clothBackMs / stepped, clothOffScreen / stepped, clothStarts / stepped)
                 + string.Format(CultureInfo.InvariantCulture, " [run: step {0:F2} ms in {1} of {2} frames; {3} workers]",
                 clothRunMs / Math.Max(clothRunFrames, 1), clothRunFrames, clothFrames, ClothFallbackJob.Workers);
             Log(string.Format(CultureInfo.InvariantCulture,
