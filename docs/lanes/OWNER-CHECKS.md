@@ -1677,6 +1677,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      glance at Tidus and other characters in battle: hair and card-made parts should blend, with their ground
      shadows.
      Result:
+216. **Movies with no picture, and quitting during a movie** (B226 movie-watch, 19407679e).
+     - If a movie's picture is late, a dark card with the movie's name shows after about a second (never white,
+       never plain black); then the picture comes and the card goes. Skip FMV and Esc work as before.
+     - Quit from the pause menu during a movie a few times, also right after a refused skip: the game ends each
+       time within about a second (before, it could hang at the quit).
+     Result:
 
 ## Done
 
