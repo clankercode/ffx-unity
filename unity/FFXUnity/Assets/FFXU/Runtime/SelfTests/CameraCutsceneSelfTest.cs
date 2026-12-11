@@ -39,9 +39,15 @@ namespace FFXU.Runtime
     /// for it) and BenchProbe's spans; one line per mode sums them up. A frame counts for the camera drawn in it.</item>
     /// <item><c>--camera-cutscene-pause=S</c> holds the game paused for S seconds (<c>--camera-cutscene-pause-at=T</c>
     /// seconds into the scene, 10), the bug report's hold: the windows before and after it show what a pause changes.</item>
-    /// <item>The rule (lane B221): the scene's frames (the game has the control) in an own camera cost the Game
-    /// camera's main-thread work within <c>--camera-cutscene-limit-ms</c> (1.0); the run's last line says PASS or
-    /// FAIL. The frames in which the player walks are not the rule's: they are summed apart.</item>
+    /// <item>The rule (lane B221): the scene's frames (the game has the control; a full-screen movie's frames are never
+    /// the rule's) in an own camera cost the Game camera's main-thread work within
+    /// <c>--camera-cutscene-limit-ms</c> (1.0): in the mean, and in the p95 once both have <see cref="P95Frames"/> scene
+    /// frames (<see cref="Rule"/>). The run's last line says PASS or FAIL. The frames in which the player walks are not
+    /// the rule's: they are summed apart. Free holds the game still, so its scene frames lack the game's update: against
+    /// the running Game camera they are not like for like, and the rule line says so (<see cref="UnlikeNote"/>).</item>
+    /// <item>Lane B237: <c>--camera-cutscene-talk-all</c> walks to each non-player character in the room in turn
+    /// (<see cref="TalkAllNext"/>) so an event of many talks goes on into its scene; with <c>--camera-cutscene-until-movie</c>
+    /// the run goes on until a full-screen movie has opened and closed (<see cref="TrackMovie"/>).</item>
     /// </list>
     /// </summary>
     internal sealed class CameraCutsceneSelfTest : MonoBehaviour
@@ -1001,6 +1007,45 @@ namespace FFXU.Runtime
             return (sum / xs.Count, xs[Math.Min(xs.Count - 1, (int)(xs.Count * .95))], xs[Math.Min(xs.Count - 1, (int)(xs.Count * .99))], xs[xs.Count - 1]);
         }
 
+        /// <summary>Scene frames both cameras need before the rule judges the p95: under it the percentile rests on a few frames.</summary>
+        internal const int P95Frames = 200;
+
+        /// <summary>
+        /// The rule's verdict for one own camera against the Game camera, over their scene frames (main-thread work a frame).
+        /// The mean may be at most <paramref name="limitMs"/> over the Game camera's, and so may the p95 once both have
+        /// <see cref="P95Frames"/> frames: a camera that is fine on average and over the limit on the slow frames is worse to
+        /// play. Under that the p95 is reported and not judged. A cheaper camera passes: the rule is one-sided (B237).
+        /// <paramref name="pass"/> is false when a judged figure is over.
+        /// </summary>
+        internal static string Rule(double ownMean, double ownP95, int ownFrames, double gameMean, double gameP95, int gameFrames,
+            double limitMs, out bool pass)
+        {
+            double delta = ownMean - gameMean, p95Delta = ownP95 - gameP95;
+            bool meanOk = delta <= limitMs;
+            bool judgeP95 = ownFrames >= P95Frames && gameFrames >= P95Frames;
+            bool p95Ok = !judgeP95 || p95Delta <= limitMs;
+            pass = meanOk && p95Ok;
+            string p95Verdict = judgeP95
+                ? string.Format(CultureInfo.InvariantCulture, "limit {0:F2}: {1}", limitMs, p95Ok ? "within" : "OVER")
+                : string.Format(CultureInfo.InvariantCulture, "not checked: {0} and {1} scene frames, under {2}", ownFrames, gameFrames, P95Frames);
+            return string.Format(CultureInfo.InvariantCulture,
+                "{0:+0.00;-0.00} ms (limit {1:F2}) {2}; p95 {3:F2} vs {4:F2} ({5:+0.00;-0.00} ms, {6})",
+                delta, limitMs, meanOk ? "within" : "OVER", ownP95, gameP95, p95Delta, p95Verdict);
+        }
+
+        /// <summary>
+        /// The rule line's note when the own camera's windows ran the game at under a tenth of the Game camera's updates a
+        /// second (Free holds the game still): its scene frames then lack the game's update, so the two are not like for like.
+        /// A pass on that shows little; an OVER stands, since the camera costs more with less to do. Null when they ran alike.
+        /// </summary>
+        internal static string? UnlikeNote(string name, double ownUps, double gameUps) =>
+            gameUps > 0 && ownUps < gameUps / 10
+                ? string.Format(CultureInfo.InvariantCulture,
+                    "; not like for like: {0} held the game still ({1:F1} upd/s in its windows, the Game camera's {2:F1}), " +
+                    "so its scene frames lack the game's update: a pass here shows little, an OVER stands",
+                    name, ownUps, gameUps)
+                : null;
+
         private void Summarize()
         {
             Sum? game = null;
@@ -1056,13 +1101,15 @@ namespace FFXU.Runtime
                 }
                 var (gameMean, gameP95, _, _) = Stats(new List<double>(game.SceneWork));
                 var (ownMean, ownP95, _, _) = Stats(new List<double>(own!.SceneWork));
-                double delta = ownMean - gameMean;
-                double p95Delta = ownP95 - gameP95;
-                bool ok = delta <= _limitMs;
+                var (gameUps, _, _, _) = Stats(new List<double>(game.UpdatesPerSecond));
+                var (ownUps, _, _, _) = Stats(new List<double>(own.UpdatesPerSecond));
+                string verdict = Rule(ownMean, ownP95, ownFrames, gameMean, gameP95, game.SceneWork.Count, _limitMs, out bool ok);
                 pass &= ok;
+                // Free holds the game still: its scene frames lack the game's update, so they are not the Game camera's like for like
+                string unlike = UnlikeNote(name, ownUps, gameUps) ?? "";
                 Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx camera-cutscene: rule: the scene in {0} ({1} frames) costs {2:F2} ms of main-thread work a frame against the Game camera's {3:F2} ms ({4} frames): {5:+0.00;-0.00} ms (limit {6:F2}) {7}; p95 {8:F2} vs {9:F2} ({10:+0.00;-0.00} ms)",
-                    name, ownFrames, ownMean, gameMean, game.SceneWork.Count, delta, _limitMs, ok ? "within" : "OVER", ownP95, gameP95, p95Delta));
+                    "ffx camera-cutscene: rule: the scene in {0} ({1} frames) costs {2:F2} ms of main-thread work a frame against the Game camera's {3:F2} ms ({4} frames): {5}{6}",
+                    name, ownFrames, ownMean, gameMean, game.SceneWork.Count, verdict, unlike));
             }
             if (_untilMovie && !_movieClosed)
             {

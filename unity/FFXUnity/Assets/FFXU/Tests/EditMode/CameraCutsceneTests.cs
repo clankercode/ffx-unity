@@ -371,5 +371,82 @@ namespace FFXU.Tests
                 Viewport.Update(savedVp.WindowAspect > 0.1f ? savedVp.WindowAspect : 16f / 9f, false);
             }
         }
+
+        // ---- the rule of --selftest-camera-cutscene (B221; the p95 and the unlike note came with B237's review) ----
+
+        private static string Rule(double ownMean, double ownP95, int ownFrames, double gameMean, double gameP95, int gameFrames, out bool pass) =>
+            CameraCutsceneSelfTest.Rule(ownMean, ownP95, ownFrames, gameMean, gameP95, gameFrames, 1.0, out pass);
+
+        [Test]
+        public void TheRulePassesACameraWithinTheLimitOnAverageAndAtP95()
+        {
+            string line = Rule(5.75, 10.25, 1000, 5.5, 9.5, 1200, out bool pass);
+            Assert.That(pass, Is.True);
+            Assert.That(line, Is.EqualTo("+0.25 ms (limit 1.00) within; p95 10.25 vs 9.50 (+0.75 ms, limit 1.00: within)"));
+
+            // at the limit exactly is within
+            line = Rule(6.5, 10.5, 1000, 5.5, 9.5, 1200, out pass);
+            Assert.That(pass, Is.True);
+            Assert.That(line, Is.EqualTo("+1.00 ms (limit 1.00) within; p95 10.50 vs 9.50 (+1.00 ms, limit 1.00: within)"));
+
+            // a cheaper camera passes: the rule is one-sided (with Math.Abs it failed Free for costing less)
+            line = Rule(4.03, 4.92, 5396, 5.30, 8.72, 5200, out pass);
+            Assert.That(pass, Is.True);
+            Assert.That(line, Is.EqualTo("-1.27 ms (limit 1.00) within; p95 4.92 vs 8.72 (-3.80 ms, limit 1.00: within)"));
+        }
+
+        [Test]
+        public void TheRuleFailsACameraOverTheLimitOnAverageOrAtP95()
+        {
+            // fine on average, 1.25 ms worse on the slow frames: before the review this passed (the p95 was only logged)
+            string line = Rule(5.75, 10.75, 1000, 5.5, 9.5, 1200, out bool pass);
+            Assert.That(pass, Is.False);
+            Assert.That(line, Is.EqualTo("+0.25 ms (limit 1.00) within; p95 10.75 vs 9.50 (+1.25 ms, limit 1.00: OVER)"));
+
+            // cheaper on average and over at p95
+            line = Rule(4.0, 10.75, 1000, 5.5, 9.5, 1200, out pass);
+            Assert.That(pass, Is.False);
+            Assert.That(line, Is.EqualTo("-1.50 ms (limit 1.00) within; p95 10.75 vs 9.50 (+1.25 ms, limit 1.00: OVER)"));
+
+            // over on average, fine at p95
+            line = Rule(6.75, 9.0, 1000, 5.5, 9.5, 1200, out pass);
+            Assert.That(pass, Is.False);
+            Assert.That(line, Is.EqualTo("+1.25 ms (limit 1.00) OVER; p95 9.00 vs 9.50 (-0.50 ms, limit 1.00: within)"));
+        }
+
+        [Test]
+        public void TheRuleJudgesTheP95OnlyWith200SceneFramesOnBothSides()
+        {
+            // 120 own frames: the p95 would be over, but it is not judged; the mean is
+            string line = Rule(5.75, 10.75, 120, 5.5, 9.5, 1300, out bool pass);
+            Assert.That(pass, Is.True);
+            Assert.That(line, Is.EqualTo("+0.25 ms (limit 1.00) within; p95 10.75 vs 9.50 (+1.25 ms, not checked: 120 and 1300 scene frames, under 200)"));
+
+            // 199 Game frames: still not judged; 200 and 200: judged
+            Assert.That(Rule(5.75, 10.75, 1300, 5.5, 9.5, 199, out pass), Does.EndWith("not checked: 1300 and 199 scene frames, under 200)"));
+            Assert.That(pass, Is.True);
+            Assert.That(Rule(5.75, 10.75, 200, 5.5, 9.5, 200, out pass), Does.EndWith("limit 1.00: OVER)"));
+            Assert.That(pass, Is.False);
+
+            // too few frames for the p95 does not hide a mean over the limit
+            Assert.That(Rule(6.75, 9.0, 120, 5.5, 9.5, 1300, out pass), Does.StartWith("+1.25 ms (limit 1.00) OVER;"));
+            Assert.That(pass, Is.False);
+        }
+
+        [Test]
+        public void ARuleLineSaysWhenACameraHeldTheGameStill()
+        {
+            // Free in the Great Hall (the lane's hall3-free log): 0 upd/s in its windows, the Game camera's 30.1
+            Assert.That(CameraCutsceneSelfTest.UnlikeNote("Free", 0, 30.1), Is.EqualTo(
+                "; not like for like: Free held the game still (0.0 upd/s in its windows, the Game camera's 30.1), " +
+                "so its scene frames lack the game's update: a pass here shows little, an OVER stands"));
+            // cameras that let the game run are like for like, and nothing is said when neither ran the game
+            Assert.That(CameraCutsceneSelfTest.UnlikeNote("Third person", 29.9, 29.9), Is.Null);
+            Assert.That(CameraCutsceneSelfTest.UnlikeNote("First person", 31.0, 29.9), Is.Null);
+            Assert.That(CameraCutsceneSelfTest.UnlikeNote("Free", 0, 0), Is.Null);
+            // under a tenth of the Game camera's updates a second
+            Assert.That(CameraCutsceneSelfTest.UnlikeNote("Free", 2.9, 30.0), Is.Not.Null);
+            Assert.That(CameraCutsceneSelfTest.UnlikeNote("Free", 3.0, 30.0), Is.Null);
+        }
     }
 }
