@@ -187,6 +187,18 @@
   (the A/B); `--movie-quit-raw[=CODE]` has the check's own quit be a raw `Application.Quit` with that code instead of
   `SelfTestExit.Quit`; `--movie-quit-code=N` (lane B236, default 0) sets the exit code passed to `SelfTestExit.Quit`
   without logging a FAIL line. A movie's close line ends with its longest seek in seconds.
+- **A close while the window is minimized** (lane B238): no hang, and the same lines. With a movie playing, the window
+  minimized by its PID (`xdotool windowminimize`; on x-left only with `--api glcore`, since the default Vulkan window
+  there is a Wayland client no X11 tool sees) and closed from outside 2-3 s later, the Mono player ended with exit
+  code 0 in 1.06-2.06 s on x-left (18 runs: a plain run, Save power, "Pause while minimized"; mean 1.57 s) and in
+  0.85-1.12 s on x-boss (3 runs). FFXU's part is short: the hook runs 0.04-0.18 s after the close (the loop is at
+  30 Hz hidden, 10 Hz paused) and the game thread has ended 0.09-0.31 s after the close. The rest is Unity's own
+  shutdown: from the game thread's end to its first cleanup line (`[Physics::Module] Cleanup`) it takes 0.37-0.45 s
+  with the window shown or on x-boss, and 0.45-1.45 s on x-left with the window minimized, where the main thread
+  waits on a futex while `UnityGfxDeviceW` sits in `poll` on the X server or the compositor (samples of
+  `/proc/PID/task`; x-boss's KWin has no such wait). So neither a throttled loop nor the paused decoder is the
+  cause. Restoring the player's own frame pace in `OnApplicationQuit` made no difference (8 + 8 runs: mean 1.52 s
+  against 1.51 s) and is not kept. The IL2CPP player behaves the same (1.23-1.55 s, 3 runs).
 - **Ending a hidden run from a script** (x-boss; measured in lane B229): the player's PID is in tmc's run state
   (`game_pid`), and only that one is signalled. SIGTERM and SIGINT end it through the hook above (tmc ends a run at its
   run limit with SIGTERM, which the run tool reports as exit 124). A window is closed the way a window manager does it:
@@ -784,6 +796,9 @@ their pace.
   `FfxGame.SetAudioPaused`). Both release at once on restore; any other active holder (such as an open Esc menu or F12)
   keeps its hold. Under Save power Unity's loop stays at 10 Hz / 1 picture per second (including during a paused movie),
   and `ffxu_set_hidden` is not set because 0 updates run while parked.
+- **Quitting while minimized** (lane B238): a close from outside ends the player in 1.06-2.06 s on x-left and
+  0.85-1.12 s on x-boss, with the usual quit lines. Unity's own shutdown waits on the X server for a minimized window
+  on x-left; see "A close while the window is minimized" above.
 - **Behind another window (Unfocused, visible):** with Save power, capped to "Frame limit when unfocused" (default
   30 fps, never above the player's own Frame limit; Unlimited keeps the player's own limit and VSync), VSync off when
   capped. Never paused.
@@ -1084,6 +1099,14 @@ other builds and `tools/release.sh` are unchanged. Set `FFXU_PLAYER_DIR` to keep
   doesn't copy it.
 - **Run it** like any player: `FFXU_PLAYER_DIR=... tools/xleft.sh sync`, with `FFXU_XLEFT_DIR` naming another box
   folder when a Mono player of the same checkout is synced too.
+- **Quits** (lane B238): the quit checks of lanes B229 and B236 ran on that player. A window manager's close over a
+  movie ended it with exit code 0 in 0.95-1.29 s (3 hidden runs on x-boss) and 0.93-1.09 s (3 windowed runs on
+  x-left); the Mono player of the same tree took 0.96-0.98 s and 0.89-0.94 s. `SelfTestExit.Quit(1)` over a movie
+  ended with 1, a passing self-test with 0 and a failing one with 1. The `ffx: movies: quit asked from outside (...)`
+  line reads `asked through SayQuit < Internal_ApplicationWantsToQuit` there, as on Mono: `MovieView.AskedThrough`'s
+  stack walk names the same frames under IL2CPP. It only labels the line. The hook lets the player's own quit through
+  by the flag `MovieView.QuitNow` sets, on both backends. A close while minimized ends it as on Mono (1.23-1.55 s on
+  x-left, 3 runs; see "A close while the window is minimized" above).
 - **Code that must stay IL2CPP-safe:** a delegate passed to native code is a static method marked
   `[AOT.MonoPInvokeCallback]` (see `FfxGame.WithProgress`); `Assets/link.xml` keeps the assemblies that use reflection
   (MoonSharp, Newtonsoft.Json, the FFXU assemblies) whole.
