@@ -453,6 +453,60 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void DisplacedClothHairSharingMaterialIndexKeepsClothShaderAndStopsCasting()
+        {
+            // Review B230: ClothView.BindDisplacement creates a per-instance ClassicCloth clone for displaced hair.
+            // If its glTF material index is also used by a non-hair submesh, StopHairCasting must turn off ShadowCaster
+            // on the cloth clone in place rather than replacing it with a ClassicCharacter HairCopy.
+            var clothShader = Resources.Load<Shader>("ClassicCloth");
+            Assert.That(clothShader, Is.Not.Null, "ClassicCloth shader");
+            var extras = GltfExtras.Parse(
+                "{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\"," +
+                "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]},\"ffx_passes\":[{\"pass\":\"Opaque\",\"alpha_to_coverage\":true,\"depth_write\":true,\"ps_reads\":[\"MaterialColour\"]}]}}]}");
+            var go0 = new GameObject("HairClothPart");
+            var go1 = new GameObject("BodyPart");
+            var mesh0 = new Mesh { name = "m0" };
+            var mesh1 = new Mesh { name = "m1" };
+            using var asset = new HairAsset(extras, "chr", "test_b230_disp_shared");
+            UnityEngine.Material? clothClone = null;
+            try
+            {
+                var r0 = go0.AddComponent<MeshRenderer>();
+                var r1 = go1.AddComponent<MeshRenderer>();
+                var baseMat = asset.MaterialFor(0, 0);
+                clothClone = new UnityEngine.Material(baseMat) { shader = clothShader };
+                clothClone.SetFloat("_ClothUV", 2f);
+                r0.sharedMaterials = new[] { clothClone };
+                r1.sharedMaterials = new[] { baseMat };
+                Assert.That(baseMat.GetShaderPassEnabled("ShadowCaster"), Is.True);
+                Assert.That(clothClone.GetShaderPassEnabled("ShadowCaster"), Is.True);
+
+                var parts = new List<ClassicLibrary.Part>
+                {
+                    new ClassicLibrary.Part(r0, mesh0, default, 0, 0, materialIndices: new[] { 0 }),
+                    new ClassicLibrary.Part(r1, mesh1, default, 0, 1, materialIndices: new[] { 0 }),
+                };
+                asset.ApplyHairCasting(parts, new int[]?[] { new[] { 0 }, null });
+
+                Assert.That(r0.sharedMaterials[0], Is.SameAs(clothClone), "displaced hair keeps its ClassicCloth clone");
+                Assert.That(clothClone.shader, Is.SameAs(clothShader), "ClassicCloth shader is preserved");
+                Assert.That(clothClone.GetFloat("_ClothUV"), Is.EqualTo(2f), "_ClothUV displacement channel is preserved");
+                Assert.That(clothClone.GetShaderPassEnabled("ShadowCaster"), Is.False, "displaced hair clone stops casting");
+                Assert.That(r1.sharedMaterials[0], Is.SameAs(baseMat), "other renderer keeps base material");
+                Assert.That(baseMat.GetShaderPassEnabled("ShadowCaster"), Is.True, "shared base material still casts");
+                Assert.That(asset.MaterialFor(0, 0).GetShaderPassEnabled("ShadowCaster"), Is.True, "future MaterialFor(0) still casts");
+            }
+            finally
+            {
+                if (clothClone != null) UnityEngine.Object.DestroyImmediate(clothClone);
+                UnityEngine.Object.DestroyImmediate(go0);
+                UnityEngine.Object.DestroyImmediate(go1);
+                UnityEngine.Object.DestroyImmediate(mesh0);
+                UnityEngine.Object.DestroyImmediate(mesh1);
+            }
+        }
+
+        [Test]
         public void HairCopyIsReturnedByMaterialsOfAndDrivenByTextureAnimations()
         {
             // Lane B230 (c): Asset.MaterialsOf returns HairCopy alongside the base material so texture animations drive both.

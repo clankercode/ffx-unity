@@ -895,7 +895,14 @@ namespace FFXU.Runtime
                         var m = materials[i];
                         if (!hair[i] || m == null) continue;
                         int index = (uint)i < (uint)materialIndices.Length ? materialIndices[i] : -1;
-                        bool shared = nonHairMats.Contains(m) || (index >= 0 && nonHairIndices.Contains(index));
+                        // Review B230: a displaced hair submesh carries its own per-instance ClassicCloth clone
+                        // (ClothView.BindDisplacement). When it is not directly shared with a non-hair slot, turning
+                        // off its caster in place keeps ClassicCloth and _ClothUV instead of replacing it with a
+                        // ClassicCharacter HairCopy.
+                        bool isClothClone = m.shader != null
+                            && string.Equals(m.shader.name, "FFXU/Classic/Cloth", StringComparison.Ordinal);
+                        bool shared = nonHairMats.Contains(m)
+                            || (!isClothClone && index >= 0 && nonHairIndices.Contains(index));
                         if (shared)
                         {
                             var copy = index >= 0 ? hairCopy(index) : null;
