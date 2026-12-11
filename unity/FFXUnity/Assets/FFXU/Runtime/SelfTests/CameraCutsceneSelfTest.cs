@@ -70,8 +70,8 @@ namespace FFXU.Runtime
         {
             /// <summary>Every frame's main-thread work minus its waits.</summary>
             internal readonly List<double> Work = new(4096);
-            /// <summary>The frames in which the game had the control (the scene): the rule's frames.</summary>
-            internal readonly List<double> SceneWork = new(4096);
+            /// <summary>The frames in which the game had the control (the 3D scene, excluding full-screen FMV): the rule's frames.</summary>
+            internal readonly List<double> SceneWork = new(4096), SceneRender = new(4096), SceneGpu = new(4096), SceneGap = new(4096);
             internal readonly List<double> Render = new(4096), Gpu = new(4096), Gap = new(4096), UpdateMs = new(512), UpdatesPerSecond = new(64);
             internal int Windows, Frames, NoControl;
             internal long Updates, Ticks;
@@ -85,7 +85,15 @@ namespace FFXU.Runtime
         private string _stage = "camera-cutscene start", _stageWait = "the camera-cutscene setup";
         private double _stageLimit = SelfTestProgress.BootStallSeconds;
         private int _stageVersion;
-        private bool _finished, _lock, _tap = true, _probes;
+        private bool _finished, _lock, _tap = true, _probes, _talkAll, _untilMovie;
+        private readonly HashSet<string> _talked = new(StringComparer.Ordinal);
+        private int _talkRound = 1;
+        private bool _movieActive, _movieSeen, _movieClosed, _moviePictureShown;
+        private string _movieName = "";
+        private double _movieOpenAt, _movieClosedAt, _moviePicAt = -1, _movieBehindSum, _movieBehindMax;
+        private long _movieFirstFrame = -1, _movieLastFrame = -1, _movieFirstDec = -1, _movieLastDec = -1;
+        private int _movieBehindSamples;
+        private readonly List<double> _movieWork = new(2048), _movieRender = new(2048), _movieGpu = new(2048);
         private float _window = 2f, _settle = .5f, _seconds = 40f, _walkMs, _pauseSeconds, _pauseAt = 10f, _controlWait = 30f, _tapEvery = .45f;
         private double _limitMs = 1.0, _sceneBegan = -1;
         private int _fps = 60, _windows, _walks;
@@ -143,6 +151,8 @@ namespace FFXU.Runtime
             }
             _tap = !GameSettings.Flag("camera-cutscene-no-tap");
             _probes = !GameSettings.Flag("camera-cutscene-no-probes");
+            _talkAll = GameSettings.Flag("camera-cutscene-talk-all");
+            _untilMovie = GameSettings.Flag("camera-cutscene-until-movie");
             foreach (string step in (GameSettings.Arg("camera-cutscene-route") ?? "").Split(','))
             {
                 string text = step.Trim();
@@ -231,7 +241,7 @@ namespace FFXU.Runtime
             }
             yield return Wait(1.0);
             var s0 = host.View.Current!;
-            Log($"ffx camera-cutscene: {s0.World.Level} (map {s0.World.Map:x}, story {s0.World.Story}, event {s0.World.Event}), control {s0.World.PlayerControl}, speed {GameSettings.Arg("speed") ?? "setting"}: modes {string.Join(",", _modes)}, lock {(_lock ? "on" : "off")}, windows of {_window:0.##} s");
+            Log($"ffx camera-cutscene: {s0.World.Level} (map {s0.World.Map:x}, story {s0.World.Story}, event {s0.World.Event}), control {s0.World.PlayerControl}, speed {GameSettings.Arg("speed") ?? "setting"}, window {Screen.width}x{Screen.height} ({SystemInfo.graphicsDeviceType}): modes {string.Join(",", _modes)}, lock {(_lock ? "on" : "off")}, windows of {_window:0.##} s");
 
             // the camera lock from the start, before the game takes the control: the leader followed is kept through the scene
             CameraModes.CameraLocked = _lock;
@@ -239,17 +249,18 @@ namespace FFXU.Runtime
             Application.targetFrameRate = _fps > 0 ? _fps : -1;
             _sceneBegan = Time.realtimeSinceStartupAsDouble;
 
-            if (_walkMs > 0 || _route.Count > 0 || _exits != null || _lookStep > 0 || _tour.Count > 0)
+            if (_walkMs > 0 || _route.Count > 0 || _exits != null || _lookStep > 0 || _tour.Count > 0 || _talkAll)
             {
                 // a load's hold (the game keeps the control while the room comes up) ends first
                 Stage("waiting for the control", _controlWait + 10, "the control after the load");
                 double until = Time.realtimeSinceStartupAsDouble + _controlWait;
                 while (!HasControl(host) && Time.realtimeSinceStartupAsDouble < until) yield return null;
                 var s1 = host.View.Current;
-                Log($"ffx camera-cutscene: {(HasControl(host) ? "the control" : "no control")} {Time.realtimeSinceStartupAsDouble - _sceneBegan:F1} s in (event {s1?.World.Event} frame {s1?.World.EventFrame}); {(_exits != null ? "walking to the room's exits" : _tour.Count > 0 ? $"walking to {_tour.Count} places of the tour" : _lookStep > 0 ? $"looking around in steps of {_lookStep:0.#}" : _route.Count > 0 ? "walking the route " + GameSettings.Arg("camera-cutscene-route") : $"walking up to {_walkMs:0} ms a direction")}");
+                Log($"ffx camera-cutscene: {(HasControl(host) ? "the control" : "no control")} {Time.realtimeSinceStartupAsDouble - _sceneBegan:F1} s in (event {s1?.World.Event} frame {s1?.World.EventFrame}); {(_talkAll ? "talking to every character in the room" : _exits != null ? "walking to the room's exits" : _tour.Count > 0 ? $"walking to {_tour.Count} places of the tour" : _lookStep > 0 ? $"looking around in steps of {_lookStep:0.#}" : _route.Count > 0 ? "walking the route " + GameSettings.Arg("camera-cutscene-route") : $"walking up to {_walkMs:0} ms a direction")}");
                 if (_tour.Count > 0) yield return Tour(host);
                 if (_lookStep > 0) yield return LookAround(host);
                 if (_exits != null) yield return Exits(host);
+                else if (_talkAll) yield return TalkAllNext(host, deadline);
                 else if (_walkMs > 0 || _route.Count > 0) yield return Walk(host);
             }
 
@@ -261,13 +272,18 @@ namespace FFXU.Runtime
             int index = 0;
             while (Time.realtimeSinceStartupAsDouble - _sceneBegan < _seconds)
             {
+                TrackMovie();
+                if (_untilMovie && _movieClosed && Time.realtimeSinceStartupAsDouble - _movieClosedAt >= 2.0) break;
+                bool inMovie = Media.MovieView.Instance is { IsActive: true };
                 var mode = _modes[index++ % _modes.Count];
+                // Free camera holds the game paused: keep Game active during a full-screen FMV so the movie plays at its rate.
+                if (inMovie && mode == CameraMode.Free) mode = CameraMode.Game;
                 // entering an own mode waits for the scene to be clear for half a second (CameraMath.Settled)
                 if (CameraModes.Asked != mode)
                 {
                     modes.Ask(mode);
                     double until = Time.realtimeSinceStartupAsDouble + 2.5;
-                    while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < until) { Tap(host); yield return null; }
+                    while (modes.Drawn != mode && Time.realtimeSinceStartupAsDouble < until) { Tap(host); TrackMovie(); yield return null; }
                 }
                 NoteWhere(host);
                 yield return Measure(host, mode, _settle, false);
@@ -277,7 +293,16 @@ namespace FFXU.Runtime
                     yield return Hold(host, _pauseSeconds);
                 }
                 yield return Measure(host, mode, _window, true);
-                if (!StillInScene(host))
+                TrackMovie();
+                if (_untilMovie && _movieClosed && Time.realtimeSinceStartupAsDouble - _movieClosedAt >= 2.0) break;
+                if (_talkAll && HasControl(host) && Media.MovieView.Instance is not { IsActive: true })
+                {
+                    yield return TalkAllNext(host, deadline);
+                    if (_finished) yield break;
+                    if (_talkRound > 2 && HasControl(host) && !_untilMovie) break;
+                    Stage("the scene", _seconds + 60, "the scene's windows");
+                }
+                else if (!StillInScene(host) && !_untilMovie)
                 {
                     // the scene ended (or a save that starts in the field met nothing): walk into the next part
                     if (_walkMs <= 0 && _route.Count == 0 || _walks >= _maxWalks) break;
@@ -287,6 +312,7 @@ namespace FFXU.Runtime
                 }
                 if (Time.realtimeSinceStartupAsDouble > deadline) { Finish(false, "timed out in the scene"); yield break; }
             }
+            TrackMovie();
             BenchProbe.On = false;
             modes.Ask(CameraMode.Game);
             Summarize();
@@ -296,6 +322,151 @@ namespace FFXU.Runtime
         {
             if (!_sums.TryGetValue(mode, out var sum)) _sums[mode] = sum = new Sum();
             return sum;
+        }
+
+        /// <summary>Lane B237: tracks FMV playback rate and audio/video sync when a full-screen movie plays.</summary>
+        private void TrackMovie()
+        {
+            var mv = Media.MovieView.Instance;
+            bool active = mv is { IsActive: true };
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (active && !_movieActive)
+            {
+                _movieActive = true;
+                _movieSeen = true;
+                _movieClosed = false;
+                _movieName = mv!.MovieName;
+                _movieOpenAt = now;
+                _moviePicAt = mv.PictureVisible ? now : -1;
+                _moviePictureShown = mv.PictureVisible;
+                _movieFirstFrame = mv.Playback.frame;
+                _movieLastFrame = mv.Playback.frame;
+                _movieFirstDec = mv.DecoderFrame;
+                _movieLastDec = mv.DecoderFrame;
+                _movieBehindSum = 0;
+                _movieBehindMax = 0;
+                _movieBehindSamples = 0;
+                Log($"ffx camera-cutscene: movie opened {_movieName} at {now - _sceneBegan:F1} s");
+            }
+            if (active && mv != null)
+            {
+                if (mv.PictureVisible)
+                {
+                    if (!_moviePictureShown) { _moviePictureShown = true; _moviePicAt = now; }
+                    if (_movieFirstFrame <= 0 && mv.Playback.frame > 0) _movieFirstFrame = mv.Playback.frame;
+                    if (mv.Playback.frame > _movieLastFrame) _movieLastFrame = mv.Playback.frame;
+                    if (_movieFirstDec < 0 && mv.DecoderFrame >= 0) _movieFirstDec = mv.DecoderFrame;
+                    if (mv.DecoderFrame > _movieLastDec) _movieLastDec = mv.DecoderFrame;
+                    double behindMs = Math.Abs(mv.HeardBehind) * 1000.0;
+                    _movieBehindSum += behindMs;
+                    if (behindMs > _movieBehindMax) _movieBehindMax = behindMs;
+                    _movieBehindSamples++;
+                }
+            }
+            else if (!active && _movieActive)
+            {
+                _movieActive = false;
+                _movieClosed = true;
+                _movieClosedAt = now;
+                double wall = Math.Max(now - _movieOpenAt, 1e-3);
+                double picWall = _moviePicAt >= 0 ? Math.Max(now - _moviePicAt, 1e-3) : wall;
+                long nativeDelta = Math.Max(0, _movieLastFrame - Math.Max(0, _movieFirstFrame));
+                long decDelta = _movieFirstDec >= 0 && _movieLastDec >= _movieFirstDec ? _movieLastDec - _movieFirstDec : 0;
+                double meanBehind = _movieBehindSamples > 0 ? _movieBehindSum / _movieBehindSamples : 0;
+                Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx camera-cutscene: movie closed {0}: played {1:F2} s (picture {2:F2} s), native frames {3}..{4} ({5:F2} fps), " +
+                    "decoder frames {6}..{7} ({8:F2} fps), sync |behind| mean {9:F0} ms / max {10:F0} ms, picture shown {11}",
+                    _movieName, wall, picWall, _movieFirstFrame, _movieLastFrame, nativeDelta / picWall,
+                    _movieFirstDec, _movieLastDec, decDelta / picWall, meanBehind, _movieBehindMax, _moviePictureShown));
+            }
+        }
+
+        /// <summary>Lane B237: walks to the next un-talked character in the room (Kind 0, nearest first, up to 2 rounds)
+        /// and taps Confirm until the game takes control or a movie opens.</summary>
+        private IEnumerator TalkAllNext(GameHost host, double deadline)
+        {
+            var modes = CameraModes.Instance;
+            if (modes != null && CameraModes.Asked == CameraMode.Free)
+            {
+                modes.Ask(CameraMode.Game);
+                double until = Time.realtimeSinceStartupAsDouble + 1.5;
+                while (modes.Drawn != CameraMode.Game && Time.realtimeSinceStartupAsDouble < until) yield return null;
+            }
+            string level = host.View.Current?.World.Level ?? "";
+            while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                string? targetModel = null;
+                Vector3 targetPos = Vector3.zero;
+                Vector3 me = Leader(host);
+                float bestDist = float.PositiveInfinity;
+                foreach (var f in host.View.Actors())
+                {
+                    if (f.Actor.Player || f.Actor.Kind != 0) continue;
+                    string model = f.Actor.Model;
+                    if (_talked.Contains(model)) continue;
+                    float dx = f.Root.Origin.x - me.x, dz = f.Root.Origin.z - me.z;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < bestDist) { bestDist = d2; targetModel = model; targetPos = f.Root.Origin; }
+                }
+                if (targetModel == null)
+                {
+                    if (_talkRound >= 2) { _talkRound = 3; yield break; }
+                    _talkRound++;
+                    _talked.Clear();
+                    Log($"ffx camera-cutscene: talk-all round {_talkRound}");
+                    continue;
+                }
+                _talked.Add(targetModel);
+                Stage($"talk-all {targetModel}", 30, $"walking to {targetModel}");
+                Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {targetModel} at ({targetPos.x:F0}, {targetPos.z:F0}) from ({me.x:F0}, {me.z:F0})");
+                var ctrl = ClickToMoveController.Instance;
+                double walkStart = Time.realtimeSinceStartupAsDouble;
+                Vector3 goal = targetPos;
+                bool usedCtm = false;
+                if (ctrl != null)
+                {
+                    Vector3 toMe = me - targetPos; toMe.y = 0;
+                    Vector3 stand = targetPos + (toMe.sqrMagnitude > 1f ? toMe.normalized * 12f : Vector3.zero);
+                    if (ctrl.StartWalkToWorldPoint(stand)) { goal = stand; usedCtm = true; }
+                    else if (ctrl.Nav is { } nav && nav.NearestOpenPoint(stand, 30f, out var open, out int tri) && ctrl.StartWalkToWorldPoint(open, tri))
+                    { goal = open; usedCtm = true; }
+                }
+                if (usedCtm && ctrl != null)
+                {
+                    double movedAt = walkStart;
+                    Vector3 anchor = me;
+                    while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && ctrl.IsWalking && Time.realtimeSinceStartupAsDouble - walkStart < 15)
+                    {
+                        yield return null;
+                        TrackMovie();
+                        Vector3 p = Leader(host);
+                        float dTarget = Mathf.Sqrt((targetPos.x - p.x) * (targetPos.x - p.x) + (targetPos.z - p.z) * (targetPos.z - p.z));
+                        if (dTarget < 24f) Tap(host);
+                        if (dTarget < 15f) { ctrl.StopWalk(WalkCancelReason.Arrived); break; }
+                        if ((p - anchor).sqrMagnitude >= 9f) { anchor = p; movedAt = Time.realtimeSinceStartupAsDouble; }
+                        else if (Time.realtimeSinceStartupAsDouble - movedAt > 2.5) { ctrl.StopWalk(WalkCancelReason.Stuck); break; }
+                    }
+                    if (ctrl.IsWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
+                }
+                else
+                {
+                    yield return StickWalk(host, targetPos, level);
+                }
+                // Stand by the character and tap Confirm briefly so the talk starts
+                double standUntil = Time.realtimeSinceStartupAsDouble + 3.0;
+                while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < standUntil)
+                {
+                    Tap(host);
+                    TrackMovie();
+                    yield return null;
+                }
+                if (!HasControl(host) || Media.MovieView.Instance is { IsActive: true })
+                {
+                    var s = host.View.Current;
+                    Log($"ffx camera-cutscene: talk-all {targetModel} started scene (event {s?.World.Event} frame {s?.World.EventFrame}, story {s?.World.Story}, movie {Media.MovieView.Instance?.IsActive == true})");
+                    yield break;
+                }
+            }
         }
 
         /// <summary>Walks into the scene: up, right, down and left in turn, each for <c>--camera-cutscene-walk</c>
@@ -690,9 +861,12 @@ namespace FFXU.Runtime
                 Tap(host);
                 yield return endOfFrame;
                 BenchProbe.EndFrame();
+                TrackMovie();
                 if (GameHost.Instance is not { View: { Current: { } s } }) continue;
                 frames++;
                 bool control = s.World.PlayerControl;
+                bool inMovie = Media.MovieView.Instance is { IsActive: true };
+                bool in3dScene = !control && !inMovie;
                 if (!control) noControl++;
                 var drawnNow = CameraModes.Instance?.Drawn ?? CameraMode.Game;
                 string drawnName = CameraMath.Names[(int)drawnNow];
@@ -712,15 +886,17 @@ namespace FFXU.Runtime
                 foreach (var f in host.View.Actors()) if (f.Shown) shown++;
                 double presentMs = Ms(recPresent), fpsWaitMs = Ms(recFps);
                 double mainMs = Ms(recMain);
+                double workSample = -1;
                 if (mainMs > 0)
                 {
-                    double w = Math.Max(0, mainMs - presentMs - fpsWaitMs);
-                    work.Add(w);
-                    if (!control) sceneWork.Add(w);
+                    workSample = Math.Max(0, mainMs - presentMs - fpsWaitMs);
+                    work.Add(workSample);
+                    if (in3dScene) sceneWork.Add(workSample);
                     if (sum != null)
                     {
-                        sum.Work.Add(w);
-                        if (!control) sum.SceneWork.Add(w);
+                        sum.Work.Add(workSample);
+                        if (in3dScene) sum.SceneWork.Add(workSample);
+                        else if (inMovie) _movieWork.Add(workSample);
                     }
                 }
                 double renderMs = Ms(recRender), gpuMs = Ms(recGpu);
@@ -739,9 +915,20 @@ namespace FFXU.Runtime
                 gap.Add(gapMs);
                 if (sum != null)
                 {
-                    if (renderMs > 0) sum.Render.Add(renderMs);
-                    if (gpuMs > 0) sum.Gpu.Add(gpuMs);
+                    if (renderMs > 0)
+                    {
+                        sum.Render.Add(renderMs);
+                        if (in3dScene) sum.SceneRender.Add(renderMs);
+                        else if (inMovie) _movieRender.Add(renderMs);
+                    }
+                    if (gpuMs > 0)
+                    {
+                        sum.Gpu.Add(gpuMs);
+                        if (in3dScene) sum.SceneGpu.Add(gpuMs);
+                        else if (inMovie) _movieGpu.Add(gpuMs);
+                    }
                     sum.Gap.Add(gapMs);
+                    if (in3dScene) sum.SceneGap.Add(gapMs);
                 }
             }
             double elapsed = Time.realtimeSinceStartupAsDouble - started;
@@ -827,18 +1014,33 @@ namespace FFXU.Runtime
                 if (sum.Windows == 0 && sum.Frames == 0) continue;
                 var (wMean, wP95, wP99, _) = Stats(new List<double>(sum.Work));
                 var (sMean, sP95, sP99, sMax) = Stats(new List<double>(sum.SceneWork));
-                var (rMean, _, _, _) = Stats(new List<double>(sum.Render));
-                var (gMean, gP95, _, _) = Stats(new List<double>(sum.Gpu));
-                var (dMean, dP95, dP99, _) = Stats(new List<double>(sum.Gap));
+                var (rMean, rP95, rP99, rMax) = Stats(new List<double>(sum.SceneRender.Count > 0 ? sum.SceneRender : sum.Render));
+                var gpuSrc = sum.SceneGpu.Count > 0 ? sum.SceneGpu : sum.Gpu;
+                var (gMean, gP95, gP99, gMax) = Stats(new List<double>(gpuSrc));
+                var (dMean, dP95, dP99, _) = Stats(new List<double>(sum.SceneGap.Count > 0 ? sum.SceneGap : sum.Gap));
                 var (uMean, _, _, uMax) = Stats(new List<double>(sum.UpdateMs));
                 var (upsMean, _, _, _) = Stats(new List<double>(sum.UpdatesPerSecond));
+                string gpuText = gpuSrc.Count > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "{0}/{1}/{2}/max {3:F1}", F(gMean), F(gP95), F(gP99), gMax)
+                    : FrameTimeSnapshot.GpuUnavailableLabel(SystemInfo.graphicsDeviceType);
                 string line = string.Format(CultureInfo.InvariantCulture,
                     "mode {0}: {1} frames ({2} in the scene), the game {3:F1} upd/s, its update {4:F2} ms (max {5:F1}) | " +
-                    "scene work {6}/{7}/{8}/max {9:F1} ms render {10:F2} gpu {11:F2}/{12:F2} gap {13:F2}/{14:F2}/{15:F2} | all frames work {16:F2}/{17:F2}/{18:F2}",
+                    "scene work {6}/{7}/{8}/max {9:F1} ms render {10}/{11}/{12}/max {13:F1} gpu {14} gap {15}/{16}/{17} | all frames work {18}/{19}/{20}",
                     CameraMath.Names[(int)pair.Key], sum.Frames, sum.SceneWork.Count, upsMean, uMean, uMax,
-                    F(sMean), F(sP95), F(sP99), sMax, rMean, gMean, F(gP95), F(dMean), F(dP95), F(dP99), F(wMean), F(wP95), F(wP99));
+                    F(sMean), F(sP95), F(sP99), sMax, F(rMean), F(rP95), F(rP99), rMax, gpuText,
+                    F(dMean), F(dP95), F(dP99), F(wMean), F(wP95), F(wP99));
                 Log($"ffx camera-cutscene: {line}");
                 summary.Append(line).Append(" | ");
+            }
+            if (_movieSeen)
+            {
+                var (mwMean, mwP95, mwP99, mwMax) = Stats(new List<double>(_movieWork));
+                var (mrMean, mrP95, mrP99, _) = Stats(new List<double>(_movieRender));
+                var (mgMean, mgP95, mgP99, _) = Stats(new List<double>(_movieGpu));
+                Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx camera-cutscene: movie summary {0} (closed {1}, {2} frames): work {3}/{4}/{5}/max {6:F1} ms render {7}/{8}/{9} gpu {10}/{11}/{12}",
+                    _movieName, _movieClosed, _movieWork.Count, F(mwMean), F(mwP95), F(mwP99), mwMax,
+                    F(mrMean), F(mrP95), F(mrP99), F(mgMean), F(mgP95), F(mgP99)));
             }
             // the rule: every own mode asked is held to it, also one that gave way the whole scene (then it drew nothing of its own)
             foreach (var askedMode in _modes)
@@ -853,13 +1055,20 @@ namespace FFXU.Runtime
                     Log($"ffx camera-cutscene: rule: {name} drew {ownFrames} scene frames of its own against the Game camera's {(game?.SceneWork.Count ?? 0)}: not checked (a scene needs 30 frames in both)");
                     continue;
                 }
-                double gameMean = Mean(game.SceneWork), ownMean = Mean(own!.SceneWork);
+                var (gameMean, gameP95, _, _) = Stats(new List<double>(game.SceneWork));
+                var (ownMean, ownP95, _, _) = Stats(new List<double>(own!.SceneWork));
                 double delta = ownMean - gameMean;
+                double p95Delta = ownP95 - gameP95;
                 bool ok = Math.Abs(delta) <= _limitMs;
                 pass &= ok;
                 Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx camera-cutscene: rule: the scene in {0} ({1} frames) costs {2:F2} ms of main-thread work a frame against the Game camera's {3:F2} ms ({4} frames): {5:+0.00;-0.00} ms (limit {6:F2}) {7}",
-                    name, ownFrames, ownMean, gameMean, game.SceneWork.Count, delta, _limitMs, ok ? "within" : "OVER"));
+                    "ffx camera-cutscene: rule: the scene in {0} ({1} frames) costs {2:F2} ms of main-thread work a frame against the Game camera's {3:F2} ms ({4} frames): {5:+0.00;-0.00} ms (limit {6:F2}) {7}; p95 {8:F2} vs {9:F2} ({10:+0.00;-0.00} ms)",
+                    name, ownFrames, ownMean, gameMean, game.SceneWork.Count, delta, _limitMs, ok ? "within" : "OVER", ownP95, gameP95, p95Delta));
+            }
+            if (_untilMovie && !_movieClosed)
+            {
+                pass = false;
+                Log($"ffx camera-cutscene: rule: --camera-cutscene-until-movie asked, movie seen={_movieSeen}, closed={_movieClosed}");
             }
             if (game == null) Log("ffx camera-cutscene: rule: the Game camera drew no scene frame: not checked");
             File.WriteAllText(Path.Combine(Paths.Data, "camera-cutscene.txt"), _file.ToString());
