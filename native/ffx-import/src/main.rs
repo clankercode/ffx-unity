@@ -907,7 +907,9 @@ fn destinations(imp: &ffx_import::Importer) -> ExitCode {
         b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]]))
     };
     let op_id = |name: &str| OPCODES.iter().position(|o| o.name == name);
-    let (Some(pushimm), Some(pushc), Some(pushv)) = (op_id("pushimm"), op_id("pushc"), op_id("pushv")) else {
+    let (Some(push_imm), Some(push_const), Some(push_var)) =
+        (op_id("pushimm"), op_id("pushc"), op_id("pushv"))
+    else {
         return ExitCode::FAILURE;
     };
 
@@ -967,8 +969,8 @@ fn destinations(imp: &ffx_import::Importer) -> ExitCode {
                     let constant = |i: &ffx_script::Instr| -> Option<i32> {
                         let v = i.operand?;
                         match usize::from(i.opcode) {
-                            o if o == pushimm => Some(i32::from(v.cast_signed())),
-                            o if o == pushc => script.int_const(w, v),
+                            o if o == push_imm => Some(i32::from(v.cast_signed())),
+                            o if o == push_const => script.int_const(w, v),
                             _ => None,
                         }
                     };
@@ -1008,13 +1010,13 @@ fn destinations(imp: &ffx_import::Importer) -> ExitCode {
                     let constant = |i: &ffx_script::Instr| -> Option<i32> {
                         let v = i.operand?;
                         match usize::from(i.opcode) {
-                            o if o == pushimm => Some(i32::from(v.cast_signed())),
-                            o if o == pushc => script.int_const(w, v),
+                            o if o == push_imm => Some(i32::from(v.cast_signed())),
+                            o if o == push_const => script.int_const(w, v),
                             _ => None,
                         }
                     };
                     for k in 0..code.len() {
-                        if usize::from(code[k].opcode) != pushv {
+                        if usize::from(code[k].opcode) != push_var {
                             continue;
                         }
                         let Some(var) = code[k].operand else {
@@ -1023,7 +1025,8 @@ fn destinations(imp: &ffx_import::Importer) -> ExitCode {
                         let Some((loc, _)) = script.variable(w, var) else {
                             continue;
                         };
-                        if (loc >> 25) & 7 == 0 && (loc & 0x00ff_ffff) == 0x0a00 {
+                        let storage = (loc >> 25) & 7;
+                        if storage == 0 && (loc & 0x00ff_ffff) == 0x0a00 {
                             if let Some(c) = code.get(k + 1).and_then(constant) {
                                 story_points.insert(c);
                             } else if let Some(c) = k.checked_sub(1).and_then(|j| constant(&code[j])) {
@@ -1039,8 +1042,7 @@ fn destinations(imp: &ffx_import::Importer) -> ExitCode {
                 let place = ev
                     .place_index
                     .and_then(|p| places.get(usize::from(p)))
-                    .map(String::as_str)
-                    .unwrap_or("");
+                    .map_or("", String::as_str);
                 let stat_s: Vec<String> = static_dests
                     .iter()
                     .map(|(w, f)| format!("w{w}:0x{f:x}"))

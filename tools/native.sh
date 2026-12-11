@@ -47,6 +47,11 @@ own_crates_newest() {
         printf 'native: the shared Cargo target was last built from another checkout; rebuilding this one'"'"'s crates\n' >&2
     fi
 }
+default_crates=(ffx-unity-core ffx-import ffx-state-cs)
+default_pkg_args=()
+for crate in "${default_crates[@]}"; do
+    default_pkg_args+=(-p "$crate")
+done
 if [[ "$command" == test ]]; then
     # Game-gated tests (the editors' round trips, the archive readers, the headless boot, ffx-import)
     # run only with the game; without FFX_GAME_DIR they returned early and passed unseen in lanes and
@@ -68,11 +73,10 @@ if [[ "$command" == test ]]; then
     fi
 
     # Extra arguments after the optional platform go to cargo test (B205:
-    # `tools/native.sh test linux --test fast_paths_census`). Default runs ffx-unity-core,
-    # ffx-import, and ffx-state-cs; an explicit -p/--package/--workspace/--all is passed through,
-    # and an unqualified --test NAME targets the single default crate that owns tests/NAME.rs
-    # (or tests/NAME/main.rs), failing loudly if zero or multiple crates own it.
-    default_test_crates=(ffx-unity-core ffx-import ffx-state-cs)
+    # `tools/native.sh test linux --test fast_paths_census`). Default runs default_crates
+    # (ffx-unity-core, ffx-import, ffx-state-cs); an explicit -p/--package/--workspace/--all
+    # is passed through, and an unqualified --test NAME targets the single default crate that
+    # owns tests/NAME.rs (or tests/NAME/main.rs), failing loudly if zero or multiple crates own it.
     has_pkg=0
     test_targets=()
     for ((i = 0; i < ${#test_args[@]}; i++)); do
@@ -108,14 +112,14 @@ if [[ "$command" == test ]]; then
                     exit 2
                 fi
                 owners=()
-                for crate in "${default_test_crates[@]}"; do
+                for crate in "${default_crates[@]}"; do
                     if [[ -f "$repo/native/$crate/tests/$target_name.rs" || -f "$repo/native/$crate/tests/$target_name/main.rs" ]]; then
                         owners+=("$crate")
                     fi
                 done
                 if (( ${#owners[@]} == 0 )); then
                     printf "native test: no default crate (%s) owns --test '%s'; pass -p <crate> if it lives elsewhere\n" \
-                        "${default_test_crates[*]}" "$target_name" >&2
+                        "${default_crates[*]}" "$target_name" >&2
                     exit 2
                 elif (( ${#owners[@]} > 1 )); then
                     printf "native test: --test '%s' is owned by multiple crates (%s); pass -p <crate>\n" \
@@ -132,7 +136,7 @@ if [[ "$command" == test ]]; then
             done
             pkg_args=(-p "$routed_crate")
         else
-            pkg_args=(-p ffx-unity-core -p ffx-import -p ffx-state-cs)
+            pkg_args=("${default_pkg_args[@]}")
         fi
     fi
 fi
@@ -192,7 +196,7 @@ case "$command" in
         rm -f -- "$skips"
         exit "$status"
         ;;
-    clippy) "${cap[@]}" cargo clippy -j "${CARGO_BUILD_JOBS:-4}" -p ffx-unity-core --all-targets -- -D warnings ;;
+    clippy) "${cap[@]}" cargo clippy -j "${CARGO_BUILD_JOBS:-4}" "${default_pkg_args[@]}" --all-targets -- -D warnings ;;
     install-unity)
         if [[ ! -f "$own" ]]; then
             printf 'No plug-in built in this checkout (%s): run tools/native.sh build %s first.\n' "$own" "$platform" >&2
