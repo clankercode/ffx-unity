@@ -45,11 +45,19 @@ and the job is scheduled before the effects' work of the frame and completed aft
 `Schedule`, `Complete`; `EffectsRuntime.LateUpdate` calls `ClothView.CompleteStep`), so the main thread pays only
 for what is left of the step when it comes back. Far from the drawing camera (`ClothFallback.FarNow`: the body would
 be under 80 pixels high on that camera; back to full rate at 104) a character's cloth steps every other frame, over
-both frames' game time (`FarStep`, one sub-step), and the frame between draws the cloth that frame ahead of the last
-step, at that step's velocity (`FarHold`, `Task.Lag`): never a visible 30 Hz step, and no lag behind the pins, which
-are drawn as skinned now. The step back near covers the time the held frames owed, in full sub-steps (`LeaveFar`).
-A forced or off-screen character is never far; `--no-cloth-far` and `--cloth-far=all` are for A/B runs.
-`--cloth-job=run|abab` steps on the main thread instead (a check of what the workers save).
+both frames' game time (`FarStep`, one sub-step). The frame between (`FarHold`) does not move the surface's state:
+the job draws the cloth at this frame's pins, each free slot its state's ahead by the frame's time at the state's
+velocity (`Task.Lag`), with a sub-step's constraint passes over those places (edges, tethers, the body's capsules),
+and tests its pins for a warp as a step's. That frame is measured as drawn and counts in the accuracy sample. Drawn
+as it came, without the constraints, a pin moving fast left edges at 4-9x on the kino07 orbit (the B241 review;
+the steps draw 1.5-1.8x). So the cloth never steps at a visible 30 Hz and does not trail its pins, which are drawn
+as skinned now. The step back near covers the time the held frames owed, in full sub-steps (`LeaveFar`). A forced
+or off-screen character is never far; `--no-cloth-far` and `--cloth-far=all` are for A/B runs.
+A surface that began again (a cut, a first frame, a warp, a non-finite step) is known from the step's own report
+(`ClothFallbackJob.Result.Started`), never from its kind: `ClothView.CompleteStep` counts starts, slip and the pins'
+speed from it. Two surfaces of one renderer share a bone frame only over one skeleton, the same bones and bind poses
+(`ClothFallback.SameSkeleton`). `--cloth-job=run|abab` steps on the main thread instead (a check of what the
+workers save).
 
 ## Recreated effects (the replacement seam)
 
