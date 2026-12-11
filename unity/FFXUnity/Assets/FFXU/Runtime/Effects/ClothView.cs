@@ -731,6 +731,7 @@ namespace FFXU.Runtime.Effects
             long job = System.Diagnostics.Stopwatch.GetTimestamp();
             ClothFallbackJob.Run(_batchResults, _update, _roomGeneration);
             FallbackJobMs = MsSince(job);
+            long wrote = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int b = 0; b < batch.Count; b++)
             {
                 var entry = _fallback[_batchAt[b]];
@@ -802,7 +803,7 @@ namespace FFXU.Runtime.Effects
                 speed = Mathf.Max(speed, st.MaxSpeed);
                 slip = Mathf.Max(slip, st.MaxSlip);
             }
-            FallbackWriteMs = MsSince(job);
+            FallbackWriteMs = MsSince(wrote);
             FallbackPeakStretch = Mathf.Max(FallbackPeakStretch, stretch);
             FallbackPeakSpeed = Mathf.Max(FallbackPeakSpeed, speed);
             FallbackPeakSlip = Mathf.Max(FallbackPeakSlip, slip);
