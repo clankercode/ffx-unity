@@ -2045,6 +2045,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   the face, which B198's fringe tests keep moving). Data: lane B225's scratch (`stack-census.txt`, `stack-back.txt`).
   → **lane B227 `hair-sway-seam`** (glm-5.4; brief `docs/lanes/briefs/B227-hair-sway-seam.md`), with the dark
   first frames and "Hair cards shadow the hair".
+  **Landed 0e8d8954c** (lane cb84f94cd; glm-5.4 high review: land with follow-ups, 6 fixes). Each free vertex of a
+  hanging card swings at most the least local average weight of the hanging cards within 2.5 sigma (radius 0.10 bind
+  units; `PartyHairMeshPrep.ApplyField`); roots stay 0, nothing swings more, upright cards are untouched. Yuna HD
+  fixed-camera close-up: 339 → 1 new dark px (clip mean 273 → 13.6); sway weight kept c102 48 %, c101/c107 61 %,
+  c001 63 %, c106 67 %. Stack rule and mean-field experiments removed. Hair-only submeshes stop casting (copy
+  material owned by the asset; non-hair submeshes on a hair material still cast); hair still receives. Lead read
+  the pictures: no wedge; one run had a 1-2 frame hairline like sway-off's strand slits (accepted). Prepare +31 ms
+  on c101 once per load. Follow-ups: (a) a census on the player's two-renderer layout; (b) a hair material drawn
+  by the other renderer is not guarded; (c) `HairCopy` materials skip texture animation (no party texanims today);
+  (d) `HairStrandComponent.Vertices/Normals` built on every Prepare for tests only; (e) a pose run whose cover
+  outlasts the watch passes without a close-up.
 - **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done by B225 for the field and battle: dev-tools "Character cards". Left: a sweep picture check in a room with
   characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
   materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),

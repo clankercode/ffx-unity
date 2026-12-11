@@ -1672,8 +1672,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 215. **The back of Yuna's hair** (B225 hair-blend, e4bc37f1). guad06 (Guadosalam mansion's Great Hall),
      Remastered, free camera behind and above Yuna, standard and high-detail models: the hair edges should be soft,
-     with no hard sawtooth points or dark gaps between the layers, and the hair no darker than before. With hair sway
-     on, say whether a horizontal seam still shows at the back of the high-detail hair (a known follow-up). Also
+     with no hard sawtooth points or dark gaps between the layers, and the hair no darker than before. The seam with
+     hair sway on is check 217. Also
      glance at Tidus and other characters in battle: hair and card-made parts should blend, with their ground
      shadows.
      Result:
@@ -1682,6 +1682,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        never plain black); then the picture comes and the card goes. Skip FMV and Esc work as before.
      - Quit from the pause menu during a movie a few times, also right after a refused skip: the game ends each
        time within about a second (before, it could hang at the quit).
+     Result:
+217. **No dark wedge in swaying hair** (B227 hair-sway-seam, 0e8d8954c). guad06 or any room, Remastered,
+     high-detail models, hair sway on: from behind and above Yuna (also Tidus, Lulu, Rikku), the back of the hair
+     should be one sheet with no dark triangle or wedge opening as it sways. A thin line for a frame is fine, a
+     wedge is not. The hair should still visibly sway (a bit less than before on long layered hair), and the
+     fringe should still move. The hair should look a touch lighter on itself (hair no longer shadows the hair);
+     ground and body shadows stay.
      Result:
 
 ## Done
