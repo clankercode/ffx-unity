@@ -507,6 +507,83 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void FindDisplacedHairSubmeshesMatchesHeadCardsAndSkipsOpaqueClothAndLowerBody()
+        {
+            // Review B230: pins all four gates of FindDisplacedHairSubmeshes:
+            // 1) alpha-masked head-region displacement target -> matched,
+            // 2) opaque displacement target (_AlphaThreshold == 0, e.g. Lulu c106 prim 2) -> skipped,
+            // 3) native cloth submesh (clothSubmeshes[s] == true, e.g. capes/skirts/belts/sash/coat) -> skipped,
+            // 4) lower-body alpha-masked displacement target on a split renderer (using modelMinY) -> skipped.
+            var shader = Resources.Load<Shader>("ClassicCloth") ?? Shader.Find("Hidden/InternalErrorShader");
+            var alphaMat = new UnityEngine.Material(shader) { name = "alpha" };
+            alphaMat.SetFloat("_AlphaThreshold", 0.5f);
+            var opaqueMat = new UnityEngine.Material(shader) { name = "opaque" };
+            opaqueMat.SetFloat("_AlphaThreshold", 0f);
+
+            static Mesh BuildGridSubmeshes(float[] yTops)
+            {
+                var verts = new List<Vector3>();
+                var subTris = new List<int[]>();
+                for (int s = 0; s < yTops.Length; s++)
+                {
+                    int b = verts.Count;
+                    // 6x5 grid = 30 unique vertices spanning 1.0 in X and 1.2 in Y.
+                    for (int r = 0; r < 5; r++)
+                        for (int c = 0; c < 6; c++)
+                            verts.Add(new Vector3(-0.5f + c * 0.2f, yTops[s] + r * 0.3f, 0.2f));
+                    var tris = new List<int>();
+                    for (int r = 0; r < 4; r++)
+                        for (int c = 0; c < 5; c++)
+                        {
+                            int i0 = b + r * 6 + c;
+                            tris.Add(i0); tris.Add(i0 + 6); tris.Add(i0 + 1);
+                            tris.Add(i0 + 1); tris.Add(i0 + 6); tris.Add(i0 + 7);
+                        }
+                    subTris.Add(tris.ToArray());
+                }
+                var m = new Mesh { name = "disp_test", subMeshCount = yTops.Length };
+                m.SetVertices(verts);
+                for (int s = 0; s < yTops.Length; s++) m.SetTriangles(subTris[s], s);
+                m.RecalculateBounds();
+                return m;
+            }
+
+            var headMesh = BuildGridSubmeshes(new[] { -16.0f, -16.0f, -16.0f, -16.0f, -8.0f });
+            var lowerMesh = BuildGridSubmeshes(new[] { -8.0f });
+            try
+            {
+                var dummy = new ClothRetargetMap.DisplacementGroup(
+                    0, 0,
+                    Array.Empty<ClothRetargetMap.DisplacementSegment>(),
+                    Array.Empty<ClothRetargetMap.DisplacementCluster>());
+                var retarget = new ClothRetargetMap("c005", "c105");
+                retarget.DisplacementTargets[(0, 10)] = dummy; // head alpha hair card
+                retarget.DisplacementTargets[(0, 11)] = dummy; // head opaque bun (Lulu c106 prim 2)
+                retarget.DisplacementTargets[(0, 12)] = dummy; // native cloth submesh
+                // prim 13 not a displacement target
+                retarget.DisplacementTargets[(0, 14)] = dummy; // waist-height displaced skirt/sash
+
+                var mats = new[] { alphaMat, opaqueMat, alphaMat, alphaMat, alphaMat };
+                var clothMask = new[] { false, false, true, false, false };
+                var prims = new[] { 10, 11, 12, 13, 14 };
+
+                var found = PartyHairMeshPrep.FindDisplacedHairSubmeshes(headMesh, mats, clothMask, 0, prims, retarget, modelMinY: -16.0f);
+                Assert.That(found, Is.EqualTo(new[] { 0 }), "only the alpha-masked head displacement target stops casting");
+
+                // Split renderer containing only a waist-height displaced cloth part: modelMinY prevents false match.
+                var lowerFound = PartyHairMeshPrep.FindDisplacedHairSubmeshes(
+                    lowerMesh, new[] { alphaMat }, new[] { false }, 0, new[] { 14 }, retarget, modelMinY: -16.0f);
+                Assert.That(lowerFound, Is.Empty, "model-wide crown Y excludes a lower-body displaced part on a split renderer");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(headMesh);
+                UnityEngine.Object.DestroyImmediate(lowerMesh);
+                Destroy(alphaMat, opaqueMat);
+            }
+        }
+
+        [Test]
         public void HairCopyIsReturnedByMaterialsOfAndDrivenByTextureAnimations()
         {
             // Lane B230 (c): Asset.MaterialsOf returns HairCopy alongside the base material so texture animations drive both.
