@@ -449,7 +449,14 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx pose: warped to {seen} (map {s.World.Map}) after {Time.realtimeSinceStartupAsDouble - start:F1} s");
                     }
                     if (arrived && s.World.Level != seen) seen = s.World.Level;
-                    if (arrived && s.World.Level == seen && s.World.PlayerControl && Ready(world!, s)) yield break;
+                    if (arrived && s.World.Level == seen && s.World.PlayerControl && Ready(world!, s))
+                    {
+                        // lane B227 review: the jump is done. The flag was never cleared, so the update went on returning
+                        // at "warping" and the run neither watched nor failed (it ended at the run limit)
+                        _warpMap = 0;
+                        _warping = false;
+                        yield break;
+                    }
                 }
                 yield return null;
             }
