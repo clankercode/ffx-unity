@@ -60,7 +60,6 @@ namespace FFXU.Runtime
             _presentWaits = new(BenchSamples.Capacity), _renderMs = new(BenchSamples.Capacity), _gpuMs = new(BenchSamples.Capacity),
             _unityMain = new(BenchSamples.Capacity);
         private long _allocStart;
-        private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
         private readonly BenchSeries _workUpdate = new(BenchSamples.Capacity), _workBetween = new(BenchSamples.Capacity);
         private long _decodedSeen = -1;
         private double _fxDraws, _fxVertices, _fxIndices;
@@ -279,6 +278,9 @@ namespace FFXU.Runtime
                 var recorder = ProfilerRecorder.StartNew(desc.Category, desc.Name, 1, options);
                 if (recorder.Valid) _timings.Add(new Timing { Name = desc.Name, Recorder = recorder });
             }
+            // `frame timing stats`: the setting in ProjectSettings (off), which a bench log shows a run was taken with.
+            // It gates nothing here: with it off, FrameTimingManager still gives these same counters' numbers, never
+            // a second source (B239's probe), so no measure falls back to it.
             Debug.Log($"ffx bench: {_scene}, {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsDeviceType}), " +
                 $"recorders main {_main.Valid}, render {_render.Valid}, gpu {_gpu.Valid}, present wait {_presentWait.Valid}, " +
                 $"frame timing stats {FrameTimingManager.IsFeatureEnabled()}");
@@ -400,18 +402,10 @@ namespace FFXU.Runtime
             Read(_draws, ref _drawSum, ref _drawCount);
             Read(_gpu, ref _gpuSum, ref _gpuCount);
             if (_main.Valid && _main.Count > 0 && _main.LastValue > 0) _unityMain.Add(_main.LastValue * 1e-6);
-            // the render thread and the GPU: the profiler counters, else the frame timing manager (a few frames behind)
+            // the render thread and the GPU: the profiler counters (-1 where the player gives none, as Linux OpenGL
+            // gives no GPU time; FrameTimingManager gives these same counters' numbers, so it is no fallback, B239)
             double render = _render.Valid && _render.Count > 0 && _render.LastValue > 0 ? _render.LastValue * 1e-6 : -1;
             double gpu = _gpu.Valid && _gpu.Count > 0 && _gpu.LastValue > 0 ? _gpu.LastValue * 1e-6 : -1;
-            if (render < 0 || gpu < 0)
-            {
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, _timingsBuffer) > 0)
-                {
-                    if (render < 0 && _timingsBuffer[0].cpuRenderThreadFrameTime > 0) render = _timingsBuffer[0].cpuRenderThreadFrameTime;
-                    if (gpu < 0 && _timingsBuffer[0].gpuFrameTime > 0) gpu = _timingsBuffer[0].gpuFrameTime;
-                }
-            }
             if (render > 0) _renderMs.Add(render);
             if (gpu > 0) _gpuMs.Add(gpu);
             foreach (var timing in _timings)
