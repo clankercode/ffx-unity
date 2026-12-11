@@ -230,12 +230,14 @@ namespace FFXU.Runtime.Looks.Hair
             Vector3 headPosBind = new Vector3(headInvBind.m03, headInvBind.m13, headInvBind.m23);
 
             // Analyze connected hair strand components and compute strictly root-pinned geodesic cantilever weights.
-            var strands = AnalyzeStrands(
+            // Lane B230 (d): Prepare only needs the weights and strand count; skip HairStrandComponent / Vertices / Normals.
+            AnalyzeStrandsCore(
                 source, materials, clothSubmeshes, headBone, headPosBind,
                 candidateSubs, profile,
-                out var vertexCantilever, out var vertexIsUpright, out var vertexInQualifyingSub);
+                buildComponents: false, includeGeometry: false,
+                out int strandCount, out var vertexCantilever, out var vertexIsUpright, out var vertexInQualifyingSub);
 
-            if (strands.Count == 0) return source;
+            if (strandCount == 0) return source;
 
             // Preserve any existing UV4/UV5 channels on non-hair submeshes (e.g. PS2 cloth index UVs on channels 4/5).
             var uv4List = new List<Vector2>(vCount);
@@ -408,10 +410,12 @@ namespace FFXU.Runtime.Looks.Hair
         }
 
         /// <summary>
-        /// Lane B198: partitions qualifying hair submeshes into welded connected strand components, identifies each
-        /// strand's scalp-attached root vertices (exact opaque-head contact, bone-seam boundaries, skull-base radial
-        /// fans, and curved multi-bin root edges), and computes per-vertex geodesic quadratic cantilever weights
-        /// strictly equal to 0 at every root vertex.
+        /// Lane B198 / B230 (d): partitions qualifying hair submeshes into welded connected strand components,
+        /// identifies each strand's scalp-attached root vertices (exact opaque-head contact, bone-seam boundaries,
+        /// skull-base radial fans, and curved multi-bin root edges), and computes per-vertex geodesic quadratic
+        /// cantilever weights strictly equal to 0 at every root vertex.
+        /// <see cref="HairStrandComponent.Vertices"/> and <see cref="HairStrandComponent.Normals"/> (and the
+        /// bind-pose surface normal pass behind them) are built only when <paramref name="includeGeometry"/> is true.
         /// </summary>
         internal static List<HairStrandComponent> AnalyzeStrands(
             Mesh source,
@@ -423,15 +427,37 @@ namespace FFXU.Runtime.Looks.Hair
             PartyHairProfile profile,
             out float[] vertexCantilever,
             out bool[] vertexIsUpright,
+            out bool[] vertexInQualifyingSub,
+            bool includeGeometry = false) =>
+            AnalyzeStrandsCore(
+                source, materials, clothSubmeshes, headBone, headPosBind,
+                candidateSubmeshes, profile,
+                buildComponents: true, includeGeometry: includeGeometry,
+                out _, out vertexCantilever, out vertexIsUpright, out vertexInQualifyingSub);
+
+        private static List<HairStrandComponent> AnalyzeStrandsCore(
+            Mesh source,
+            Material[]? materials,
+            bool[]? clothSubmeshes,
+            int headBone,
+            Vector3 headPosBind,
+            IList<int> candidateSubmeshes,
+            PartyHairProfile profile,
+            bool buildComponents,
+            bool includeGeometry,
+            out int strandCount,
+            out float[] vertexCantilever,
+            out bool[] vertexIsUpright,
             out bool[] vertexInQualifyingSub)
         {
             var verts = source.vertices;
             int vCount = verts.Length;
             var weights = source.boneWeights;
+            strandCount = 0;
             vertexCantilever = new float[vCount];
             vertexIsUpright = new bool[vCount];
             vertexInQualifyingSub = new bool[vCount];
-            var result = new List<HairStrandComponent>(32);
+            var result = buildComponents ? new List<HairStrandComponent>(32) : new List<HairStrandComponent>(0);
             if (vCount == 0 || weights.Length != vCount || candidateSubmeshes.Count == 0) return result;
 
             // Build spatial hash of opaque head/scalp vertices (excluding cloth and alpha-masked hair submeshes).
@@ -582,31 +608,35 @@ namespace FFXU.Runtime.Looks.Hair
                     AddEdge(adj, c, a);
                 }
 
-                // Lane B227: each welded vertex's surface normal, for the field's test of what lies on what. Faces count
-                // with their area, each turned to the side of the first face met at the vertex, so a card drawn double-sided
-                // (the same triangles wound the other way) does not cancel itself out.
-                var wNormal = new Vector3[wCount];
-                var firstFace = new Vector3[wCount];
-                void AddNormal(int u, Vector3 dir, float area)
+                // Lane B227 / B230 (d): each welded vertex's surface normal, only built when tests ask for
+                // HairStrandComponent.Vertices/Normals (ApplyField uses distance only). Faces count with their area,
+                // each turned to the side of the first face met at the vertex, so double-sided cards do not cancel.
+                Vector3[]? wNormal = null;
+                if (buildComponents && includeGeometry)
                 {
-                    if (firstFace[u].sqrMagnitude < 0.5f) firstFace[u] = dir;
-                    wNormal[u] += Vector3.Dot(dir, firstFace[u]) >= 0f ? dir * area : -dir * area;
+                    wNormal = new Vector3[wCount];
+                    var firstFace = new Vector3[wCount];
+                    void AddNormal(int u, Vector3 dir, float area)
+                    {
+                        if (firstFace[u].sqrMagnitude < 0.5f) firstFace[u] = dir;
+                        wNormal[u] += Vector3.Dot(dir, firstFace[u]) >= 0f ? dir * area : -dir * area;
+                    }
+                    for (int ti = 0; ti < tris.Length; ti += 3)
+                    {
+                        if (!v2w.TryGetValue(tris[ti], out int a)
+                            || !v2w.TryGetValue(tris[ti + 1], out int b)
+                            || !v2w.TryGetValue(tris[ti + 2], out int c))
+                            continue;
+                        Vector3 face = Vector3.Cross(wPos[b] - wPos[a], wPos[c] - wPos[a]);
+                        float area = face.magnitude;
+                        if (area < 1e-10f) continue;
+                        Vector3 dir = face / area;
+                        AddNormal(a, dir, area);
+                        AddNormal(b, dir, area);
+                        AddNormal(c, dir, area);
+                    }
+                    for (int i = 0; i < wCount; i++) wNormal[i] = wNormal[i].sqrMagnitude > 1e-12f ? wNormal[i].normalized : firstFace[i];
                 }
-                for (int ti = 0; ti < tris.Length; ti += 3)
-                {
-                    if (!v2w.TryGetValue(tris[ti], out int a)
-                        || !v2w.TryGetValue(tris[ti + 1], out int b)
-                        || !v2w.TryGetValue(tris[ti + 2], out int c))
-                        continue;
-                    Vector3 face = Vector3.Cross(wPos[b] - wPos[a], wPos[c] - wPos[a]);
-                    float area = face.magnitude;
-                    if (area < 1e-10f) continue;
-                    Vector3 dir = face / area;
-                    AddNormal(a, dir, area);
-                    AddNormal(b, dir, area);
-                    AddNormal(c, dir, area);
-                }
-                for (int i = 0; i < wCount; i++) wNormal[i] = wNormal[i].sqrMagnitude > 1e-12f ? wNormal[i].normalized : firstFace[i];
 
                 var seen = new bool[wCount];
                 var q = new Queue<int>(64);
@@ -792,8 +822,8 @@ namespace FFXU.Runtime.Looks.Hair
                     float invSpan = 1f / Mathf.Max(maxGeo, 0.20f);
                     float tipCut = maxGeo * 0.80f;
 
-                    var rootOrig = new List<int>(roots.Count * 2);
-                    var tipOrig = new List<int>(n);
+                    var rootOrig = buildComponents ? new List<int>(roots.Count * 2) : null;
+                    var tipOrig = buildComponents ? new List<int>(n) : null;
 
                     for (int ci = 0; ci < n; ci++)
                     {
@@ -808,7 +838,7 @@ namespace FFXU.Runtime.Looks.Hair
 
                         var orig = w2v[u];
                         bool isRoot = roots.Contains(u);
-                        bool isTip = float.IsFinite(gd) && gd >= tipCut;
+                        bool isTip = buildComponents && float.IsFinite(gd) && gd >= tipCut;
                         for (int oi = 0; oi < orig.Count; oi++)
                         {
                             int vi = orig[oi];
@@ -817,40 +847,54 @@ namespace FFXU.Runtime.Looks.Hair
                                 // Roots take strict precedence over any duplicate overlap across submeshes.
                                 vertexPinned[vi] = true;
                                 vertexCantilever[vi] = 0f;
-                                rootOrig.Add(vi);
+                                rootOrig?.Add(vi);
                             }
                             else if (!vertexPinned[vi] && cant > vertexCantilever[vi])
                             {
                                 vertexCantilever[vi] = cant;
                                 vertexIsUpright[vi] = isUpright;
                             }
-                            if (isTip) tipOrig.Add(vi);
+                            if (isTip) tipOrig!.Add(vi);
                         }
                     }
 
                     // Lane B227, the field: the card as the pass after this loop reads it; its component is built
-                    // after that pass.
+                    // after that pass when requested.
                     var card = new HairCard(
-                        comp, roots, subOfVertex[w2v[comp[0]][0]], rootOrig.ToArray(), tipOrig.ToArray(), isUpright,
+                        comp, roots, subOfVertex[w2v[comp[0]][0]],
+                        rootOrig != null ? rootOrig.ToArray() : Array.Empty<int>(),
+                        tipOrig != null ? tipOrig.ToArray() : Array.Empty<int>(),
+                        isUpright,
                         (sumZ / n) < headPosBind.z - 0.15f, sharedIdx.Count, maxGeo);
                     hairCards.Add(card);
                 }
 
+                strandCount = hairCards.Count;
                 // Lane B227, the field: one amplitude for a position.
-                ApplyField(hairCards, wPos, wNormal, w2v, vertexPinned, vertexCantilever);
-                for (int i = 0; i < hairCards.Count; i++)
+                ApplyField(hairCards, wPos, w2v, vertexPinned, vertexCantilever);
+                if (buildComponents)
                 {
-                    var c = hairCards[i];
-                    var cardVertices = new List<int>(c.Comp.Count * 2);
-                    var cardNormals = new List<Vector3>(c.Comp.Count * 2);
-                    for (int k = 0; k < c.Comp.Count; k++)
-                        foreach (int vi in w2v[c.Comp[k]])
+                    for (int i = 0; i < hairCards.Count; i++)
+                    {
+                        var c = hairCards[i];
+                        int[]? vertsArr = null;
+                        Vector3[]? normsArr = null;
+                        if (includeGeometry && wNormal != null)
                         {
-                            cardVertices.Add(vi); cardNormals.Add(wNormal[c.Comp[k]]);
+                            var cardVertices = new List<int>(c.Comp.Count * 2);
+                            var cardNormals = new List<Vector3>(c.Comp.Count * 2);
+                            for (int k = 0; k < c.Comp.Count; k++)
+                                foreach (int vi in w2v[c.Comp[k]])
+                                {
+                                    cardVertices.Add(vi); cardNormals.Add(wNormal[c.Comp[k]]);
+                                }
+                            vertsArr = cardVertices.ToArray();
+                            normsArr = cardNormals.ToArray();
                         }
-                    result.Add(new HairStrandComponent(
-                        c.Submesh, c.RootOrig, c.TipOrig, c.Upright, c.Front, c.Shared, c.MaxGeo,
-                        c.FieldCount, c.FieldShift, cardVertices.ToArray(), cardNormals.ToArray()));
+                        result.Add(new HairStrandComponent(
+                            c.Submesh, c.RootOrig, c.TipOrig, c.Upright, c.Front, c.Shared, c.MaxGeo,
+                            c.FieldCount, c.FieldShift, vertsArr, normsArr));
+                    }
                 }
             }
 
@@ -911,7 +955,6 @@ namespace FFXU.Runtime.Looks.Hair
         private static int ApplyField(
             IReadOnlyList<HairCard> cards,
             List<Vector3> wPos,
-            Vector3[] wNormal,
             List<List<int>> w2v,
             bool[] pinned,
             float[] cant)
