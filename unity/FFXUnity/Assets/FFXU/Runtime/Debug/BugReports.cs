@@ -130,7 +130,7 @@ namespace FFXU.Runtime
         // the costs, for the checks: per frame, the main thread's time (less its waits and the box's hold on it), the render
         // thread and the GPU. Kept active while enabled so the bug report carries the last ~10 s of frame times (lane B231).
         private ProfilerRecorder _main, _presentWait, _present, _fps, _render, _gpu;
-        private bool _recordersOpen;
+        private bool _recordersOpen, _skipNextFrameTime;
         private readonly FrameTiming[] _timingsBuffer = new FrameTiming[1];
         private readonly FrameTimeRing _frameRing = new(FrameTimeRing.DefaultCapacity);
         private readonly FrameTimeSample[] _frameCopy = new FrameTimeSample[FrameTimeRing.DefaultCapacity];
@@ -1166,6 +1166,17 @@ namespace FFXU.Runtime
         private void RecordFrameTime()
         {
             if (!_recordersOpen) EnsureRecorders();
+            // Do not record throttled/non-rendered minimized ticks (B61/B81) or the single wake-up sleep frame.
+            if (BackgroundPower.State == WindowState.Hidden || !OnDemandRendering.willCurrentFrameRender)
+            {
+                _skipNextFrameTime = true;
+                return;
+            }
+            if (_skipNextFrameTime)
+            {
+                _skipNextFrameTime = false;
+                return;
+            }
             float gapMs = Time.unscaledDeltaTime * 1000f;
             float mainWork = -1f;
             if (_main.Valid && _main.LastValue > 0)

@@ -180,5 +180,67 @@ namespace FFXU.Tests.EditMode
             Assert.That(emptyMd.ToString(), Does.Contain("No frame-time samples recorded."));
             Assert.That(emptyMd.ToString(), Does.Contain("look Classic, camera Third, speed 1×"));
         }
+
+        [Test]
+        public void LongPauseExcludesStaleFramesAndInvalidSamplesAreDropped()
+        {
+            var ring = new FrameTimeRing(capacity: 32);
+            // Record 20 frames at t = 1..20 s, intermixed with zero/NaN/negative/Infinity samples that must be dropped.
+            for (int i = 1; i <= 20; i++)
+            {
+                ring.Add(i, gapMs: 16.67f, mainWorkMs: 2.5f, renderMs: 0.4f, gpuMs: 1.1f);
+                ring.Add(i + 0.1, gapMs: 0f, mainWorkMs: 1f);
+                ring.Add(i + 0.2, gapMs: float.NaN, mainWorkMs: 1f);
+                ring.Add(i + 0.3, gapMs: float.PositiveInfinity, mainWorkMs: 1f);
+                ring.Add(i + 0.4, gapMs: -5f, mainWorkMs: 1f);
+                ring.Add(double.NaN, gapMs: 16.67f, mainWorkMs: 1f);
+            }
+            Assert.That(ring.Count, Is.EqualTo(20), "invalid gap/timestamp samples do not enter the ring");
+
+            // After a 30 s pause (now = 50 s) with no new frames yet, no stale pre-pause frames appear.
+            var dest = new FrameTimeSample[32];
+            int staleCount = ring.CopyWindow(nowSeconds: 50.0, windowSeconds: 10.0, dest, out bool staleCapped);
+            Assert.That(staleCount, Is.EqualTo(0), "frames older than 10 s before a long pause are excluded");
+            Assert.That(staleCapped, Is.False);
+
+            // Once 3 fresh frames arrive after the pause (t = 50.1, 50.2, 50.3), only those 3 appear.
+            ring.Add(50.1, gapMs: 16.5f, mainWorkMs: 2.0f);
+            ring.Add(50.2, gapMs: 16.5f, mainWorkMs: 2.1f);
+            ring.Add(50.3, gapMs: 16.5f, mainWorkMs: 2.2f);
+            int freshCount = ring.CopyWindow(nowSeconds: 50.3, windowSeconds: 10.0, dest, out _);
+            Assert.That(freshCount, Is.EqualTo(3));
+            Assert.That(dest[0].Time, Is.EqualTo(50.1).Within(1e-6));
+            Assert.That(dest[2].Time, Is.EqualTo(50.3).Within(1e-6));
+
+            // Non-finite query bounds return 0 cleanly.
+            Assert.That(ring.CopyWindow(double.NaN, 10.0, dest, out _), Is.EqualTo(0));
+            Assert.That(ring.CopyWindow(50.3, double.NaN, dest, out _), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void WindowHandlesFpsChangesAcrossRingWrapAround()
+        {
+            // Capacity 200: 150 slow frames (10 fps, 15 s) followed by 100 fast frames (100 fps, 1 s) -> wraps capacity.
+            var ring = new FrameTimeRing(capacity: 200);
+            double t = 0.0;
+            for (int i = 0; i < 150; i++)
+            {
+                t += 0.1;
+                ring.Add(t, gapMs: 100f, mainWorkMs: 5f);
+            }
+            for (int i = 0; i < 100; i++)
+            {
+                t += 0.01;
+                ring.Add(t, gapMs: 10f, mainWorkMs: 2f);
+            }
+            // t = 16.0 s; last 10 s is [6.0, 16.0]:
+            //   91 slow frames (t = 6.0 .. 15.0) + 100 fast frames (t = 15.01 .. 16.00) = 191 frames (< capacity 200).
+            var dest = new FrameTimeSample[200];
+            int count = ring.CopyWindow(nowSeconds: t, windowSeconds: 10.0, dest, out bool capped);
+            Assert.That(count, Is.EqualTo(191));
+            Assert.That(capped, Is.False);
+            Assert.That(dest[0].Time, Is.EqualTo(6.0).Within(1e-5));
+            Assert.That(dest[count - 1].Time, Is.EqualTo(16.0).Within(1e-5));
+        }
     }
 }
